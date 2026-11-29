@@ -175,11 +175,11 @@ class ClueCreditMixin:
             scene = self.scene()
             # 结算弹窗可能透出房间特征，不能在弹窗上点击家具交互。
             if self.find("materiel_ico") or self._clue_access_record_visible():
-                return False
+                break
             if scene == Scene.CLUE_MESSAGE_BOARD:
                 return True
             if scene != Scene.INFRA_DETAILS:
-                return False
+                break
             if self.find("room_detail"):
                 # 侧栏打开时，点击家具交互按钮只会关闭侧栏，不会唤出入口。
                 logger.info("关闭会客室入住信息侧栏，再唤出信息板入口")
@@ -208,21 +208,26 @@ class ClueCreditMixin:
                     self.sleep(0.1)
                 else:
                     self.recog.update()
-                if (
-                    self.scene() != Scene.INFRA_DETAILS
-                    or self.find("materiel_ico")
-                    or self._clue_access_record_visible()
-                ):
-                    return False
+                room_ready = (
+                    self.scene() == Scene.INFRA_DETAILS
+                    and not self.find("materiel_ico")
+                    and not self._clue_access_record_visible()
+                )
+                if not room_ready:
+                    break
                 if board_pos := self.find("clue/message_board"):
                     break
+            if not room_ready:
+                break
             if board_pos:
                 # 家具交互提示只短暂显示，使用当前帧的位置及时点击。
                 logger.info("点击会客室信息板入口")
                 self.tap(board_pos)
-                if self._wait_clue_message_board():
+                if self._wait_clue_message_board(archive_on_failure=False):
                     logger.info("已确认打开会客室信息板")
                     return True
+                if self.scene() == Scene.CONNECTING:
+                    break
             elif not was_visible:
                 # 唤出前后均无入口，没有状态变化时不重复点击。
                 break
@@ -242,7 +247,9 @@ class ClueCreditMixin:
             Scene.CLUE_ACCESS_RECORD,
         )
 
-    def _wait_clue_message_board(self, *, confirm_collection=False):
+    def _wait_clue_message_board(
+        self, *, confirm_collection=False, archive_on_failure=True
+    ):
         """处理已识别的结算和奖励页，等待信息板并核实领取按钮状态。"""
         if getattr(self, "_clue_access_record_exhausted", False):
             self.recog.update()
@@ -253,11 +260,26 @@ class ClueCreditMixin:
         record_dismissed = False
         record_frames = 0
         cleared_frames = 0
-        for _ in range(8):
+        waited_for_connection = False
+        observations_left = 8
+        while observations_left:
             self.recog.update()
             scene = self.scene()
+            observations_left -= 1
+            if scene == Scene.CONNECTING:
+                cleared_frames = 0
+                record_frames = 0
+                if not waited_for_connection:
+                    waited_for_connection = True
+                    if not self.waiting_solver(
+                        restart_on_timeout=False, first_check=0.5
+                    ):
+                        break
+                    # 联网提示消失后，信息板仍可能在播放入场动画。
+                    observations_left = 8
+                    continue
             # 奖励页可能透出底层信息板特征，必须先检查弹窗。
-            if self.find("materiel_ico") or scene == Scene.MATERIEL:
+            elif self.find("materiel_ico") or scene == Scene.MATERIEL:
                 cleared_frames = 0
                 record_frames = 0
                 if not reward_dismissed:
@@ -290,11 +312,12 @@ class ClueCreditMixin:
             self.sleep(0.5)
         if record_dismissed:
             self._clue_access_record_exhausted = True
-        logger.warning(
-            "信息板%s，保留现场截图",
-            "领取未确认" if confirm_collection else "页面未确认",
-            extra={"archive_screenshots": True},
-        )
+        if archive_on_failure:
+            logger.warning(
+                "信息板%s，保留现场截图",
+                "领取未确认" if confirm_collection else "页面未确认",
+                extra={"archive_screenshots": True},
+            )
         return False
 
     def _collect_clue_message_board(self, *, collect_current=True):

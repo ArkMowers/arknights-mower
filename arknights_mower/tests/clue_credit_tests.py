@@ -15,7 +15,7 @@ with pytest.MonkeyPatch.context() as import_context:
 
 from arknights_mower.solvers import clue_credit
 from arknights_mower.solvers.shop import CreditShop
-from arknights_mower.utils import config, rapidocr
+from arknights_mower.utils import config, rapidocr, solver
 from arknights_mower.utils import datetime as server_datetime
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
@@ -1535,7 +1535,7 @@ def test_already_open_board_is_not_activated_again(board_navigation):
 
 
 def test_failed_board_click_is_recovered_after_fresh_activation(board_navigation):
-    scheduler, _, state, ui, _ = board_navigation
+    scheduler, _, state, ui, warning = board_navigation
     ui.open_failures = 1
     state.previous = 300
 
@@ -1545,6 +1545,59 @@ def test_failed_board_click_is_recovered_after_fresh_activation(board_navigation
     assert ui.events == ["open", "open", "back"]
     assert state.balance == 300
     assert state.current == 300
+    warning.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("submission_start", "submission_end"),
+    [(0.0, 7.0), (3.5, 9.0), (0.0, None)],
+    ids=["slow", "late-connecting", "timeout"],
+)
+def test_board_open_waits_for_submitted_request(
+    board_navigation, monkeypatch, submission_start, submission_end
+):
+    scheduler, _, state, ui, warning = board_navigation
+    original_tap = scheduler.tap.side_effect
+    elapsed = 0.0
+    monkeypatch.setattr(config.conf.waiting_scene, "CONNECTING", (1, 10))
+    monkeypatch.setattr(solver, "time", SimpleNamespace(monotonic=lambda: elapsed))
+
+    def tap(position, **kwargs):
+        original_tap(position, **kwargs)
+        if position == (500, 500):
+            ui.panel = "transition"
+            state.scene = Scene.INFRA_DETAILS if submission_start else Scene.CONNECTING
+
+    def sleep(interval):
+        nonlocal elapsed
+        if ui.panel != "transition":
+            return
+        elapsed += interval
+        if elapsed < submission_start:
+            return
+        if submission_end is None or elapsed < submission_end:
+            state.scene = Scene.CONNECTING
+            return
+        # The frame can briefly look like the room after network submission clears.
+        state.scene = Scene.INFRA_DETAILS
+        if elapsed >= submission_end + 1.5:
+            ui.panel = "board"
+            state.scene = Scene.CLUE_MESSAGE_BOARD
+
+    scheduler.tap.side_effect = tap
+    scheduler.sleep.side_effect = sleep
+
+    completed = scheduler._collect_clue_message_board(collect_current=False)
+
+    assert completed is (submission_end is not None)
+    assert ui.entry_actions == ["activate", "open"]
+    if completed:
+        assert ui.events == ["open", "back"]
+        warning.assert_not_called()
+    else:
+        assert elapsed == 10.0
+        assert ui.events == ["open"]
+        assert warning.call_args.kwargs["extra"]["archive_screenshots"] is True
 
 
 def test_short_lived_board_entry_is_clicked_before_it_expires(board_navigation):
