@@ -23375,8 +23375,15 @@ class BaseSchedulerSolver(
                     else:
                         fresh_room_entry = False
                         two_slot_room = False
+                        entry_tap_limit = 4
+                        final_tap_timing = None
                         while self.find("confirm_blue") is None:
-                            if error_count > 3:
+                            if error_count >= entry_tap_limit:
+                                if final_tap_timing is not None:
+                                    deadline, poll_interval = final_tap_timing
+                                    if (remaining := deadline - monotonic()) > 0:
+                                        self.sleep(min(poll_interval, remaining))
+                                        continue
                                 raise Exception("未成功进入干员选择界面")
                             guarded_selection = self._is_ordinary_facility_arrangement(
                                 self.task
@@ -23401,6 +23408,15 @@ class BaseSchedulerSolver(
                             if guarded_selection:
                                 self._open_room_selection(room)
                             else:
+                                if (
+                                    self.task.type == TaskTypes.RUN_ORDER
+                                    and error_count == entry_tap_limit - 1
+                                ):
+                                    entry_profile = self.performance_profile
+                                    final_tap_timing = (
+                                        monotonic() + entry_profile.transition_timeout,
+                                        entry_profile.poll_interval,
+                                    )
                                 self.tap((self.recog.w * 0.82, self.recog.h * 0.2))
                             error_count += 1
                             fresh_room_entry = True

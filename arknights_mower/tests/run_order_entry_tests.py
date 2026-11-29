@@ -120,6 +120,81 @@ def test_ready_page_keeps_original_button_matching_and_adds_no_wait(
 
 
 @pytest.mark.parametrize("restoration", [False, True])
+@pytest.mark.parametrize(
+    ("page_delay", "transition_timeout"), [(1.65, 2.5), (None, 2.25)]
+)
+def test_fourth_entry_tap_observes_until_configured_deadline(
+    solver, monkeypatch, restoration, page_delay, transition_timeout
+):
+    task, state = entry_screen(
+        solver, monkeypatch, [Scene.INFRA_DETAILS], restoration=restoration
+    )
+    solver._selection_profile_snapshot = SimpleNamespace(
+        mode="xhigh",
+        low_frame_rate=False,
+        transition_timeout=transition_timeout,
+        poll_interval=0.4,
+        screenshot_interval=500,
+    )
+    original_plan = copy.deepcopy(task.plan)
+    original_time = task.time
+    enter_room = solver.enter_room.side_effect
+    find_button = solver.find.side_effect
+    taps = []
+
+    def enter(room):
+        enter_room(room)
+        state["scene"] = Scene.INFRA_DETAILS
+        taps.append([])
+
+    def tap(_point, *_args, **_kwargs):
+        if not state["selection_started"]:
+            taps[-1].append(state["clock"])
+            state["clock"] += 1
+
+    def find(name, *args, **kwargs):
+        if name != "confirm_blue" or state["selection_started"]:
+            return find_button(name, *args, **kwargs)
+        if (
+            page_delay is not None
+            and len(taps[-1]) == 4
+            and state["clock"] - taps[-1][-1] >= page_delay
+        ):
+            state["scene"] = Scene.INFRA_ARRANGE_ORDER
+            return ((1609, 990), (1740, 1030))
+        return None
+
+    solver.enter_room.side_effect = enter
+    solver.tap.side_effect = tap
+    solver.find.side_effect = find
+
+    if page_delay is None:
+        with pytest.raises(Exception, match="未成功进入干员选择界面"):
+            solver.agent_arrange_room({}, ROOM, task.plan)
+
+        solver.choose_agent.assert_not_called()
+        solver.tap_confirm.assert_not_called()
+        assert task.plan == original_plan
+        assert any(queued is task for queued in solver.tasks)
+        assert bool(getattr(task, "run_order_restore_pending", False)) is restoration
+        attempt_ends = [attempt[0] for attempt in taps[1:]] + [state["clock"]]
+        for attempt, end in zip(taps, attempt_ends):
+            assert end - attempt[-1] == pytest.approx(transition_timeout)
+        assert len(taps) == 4
+    else:
+        solver.agent_arrange_room({}, ROOM, task.plan)
+
+        solver.choose_agent.assert_called_once()
+        solver.tap_confirm.assert_called_once()
+        assert ROOM not in task.plan
+        assert len(taps) == 1
+        assert state["clock"] - taps[0][-1] == pytest.approx(1.8)
+
+    assert all(len(attempt) == 4 for attempt in taps)
+    assert task.time == original_time
+
+
+@pytest.mark.parametrize("restoration", [False, True])
 @pytest.mark.parametrize("scene", [Scene.UNKNOWN, Scene.UNDEFINED])
 def test_unknown_page_waits_for_new_normal_observation_before_selection(
     solver, monkeypatch, restoration, scene
