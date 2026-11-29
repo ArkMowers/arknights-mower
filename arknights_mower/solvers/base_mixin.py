@@ -140,7 +140,9 @@ def agent_card_selected(img, scope, *, train=False):
         return None
     frame = cv2.cvtColor(img[top:bottom, left:right], cv2.COLOR_RGB2HSV)
     # 卡片右侧阴影使蓝框亮度降到约 140，仍须满足色相和饱和度条件。
-    blue = cv2.inRange(frame, (96, 140, 160 if train else 140), (105, 255, 255)) > 0
+    blue_min = (96, 140, 160 if train else 140)
+    blue_max = (105, 255, 255)
+    blue = cv2.inRange(frame, blue_min, blue_max) > 0
     # 略过角落；完整边框用上下沿及任一侧确认。
     upper = blue[:8, 8:-8].mean()
     lower = blue[-8:, 8:-8].mean()
@@ -153,20 +155,29 @@ def agent_card_selected(img, scope, *, train=False):
     lower_inner = blue[-8:-5, 8:-8].mean()
     if lower_inner > 0.45 and min(left_side, right_side) > 0.45:
         return True
-    # 上沿的青色状态图标与下排蓝框可同时覆盖少量横边。
-    # 两条竖边及下沿前段均缺失时，普通卡片明确未选中。
-    if (
-        not train
-        and max(upper, lower) < 0.45
-        and lower_inner < 0.20
-        and max(left_side, right_side) < 0.20
+    if max(upper, lower) >= 0.45:
+        return None
+    if min(upper, lower) < 0.20:
+        return False
+    if train or lower_inner >= 0.20:
+        return None
+    # 状态图标和下排蓝框可以同时进入横边取样。通过卡片外侧的下沿前段，
+    # 确认取样中的竖边能否由同排相邻卡片的蓝框解释。
+    half_width = (right - left) // 2
+    for side, start, end in (
+        (left_side, left - half_width, left - 8),
+        (right_side, right + 8, right + half_width),
     ):
-        return False
-    # 相邻卡片只隔几像素，前一张的边框可能擦到本卡一条边；
-    # 另一条边仍明显缺失时判为未选中，避免整页校验一直等待。
-    if min(upper, lower) < 0.20 and max(upper, lower) < 0.45:
-        return False
-    return None
+        if side < 0.20:
+            continue
+        if start < 0 or end > img.shape[1]:
+            return None
+        neighbor = cv2.cvtColor(
+            img[bottom - 8 : bottom - 5, start:end], cv2.COLOR_RGB2HSV
+        )
+        if (cv2.inRange(neighbor, blue_min, blue_max) > 0).mean() <= 0.45:
+            return None
+    return False
 
 
 def selection_title_matches(img, room_type):
