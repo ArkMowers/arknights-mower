@@ -228,3 +228,45 @@ def test_full_horizontal_border_without_sides_remains_unknown(top):
     frame[top : top + 8, 617:826] = (0, 180, 230)
 
     assert agent_card_selected(frame, ((631, 488), (820, 520))) is None
+
+
+@pytest.mark.parametrize("low_frame_rate", [False, True])
+@pytest.mark.parametrize("neighbor_dx", [-216, 216], ids=["left", "right"])
+def test_scan_selects_card_with_badge_between_selected_neighbors(
+    monkeypatch, low_frame_rate, neighbor_dx
+):
+    monkeypatch.setattr(config.conf, "low_frame_rate_mode", low_frame_rate)
+    frame = np.full((1080, 1920, 3), 50, dtype=np.uint8)
+    blue = (0, 180, 230)
+    frame[113:121, 930:995] = blue
+    cv2.rectangle(frame, (825, 538), (1046, 953), blue, 7)
+    cv2.rectangle(frame, (825 + neighbor_dx, 117), (1046 + neighbor_dx, 531), blue, 7)
+    target = ("月见夜", ((847, 488), (1036, 520)))
+    lower = ("孑", ((847, 909), (1036, 941)))
+    side = ("银灰", ((847 + neighbor_dx, 488), (1036 + neighbor_dx, 520)))
+    page = tuple(sorted((target, lower, side), key=lambda card: card[1][0]))
+    solver = BaseMixin()
+    solver.recog = SimpleNamespace(img=frame, update=MagicMock())
+    solver.find = MagicMock(return_value=False)
+    solver.tap = MagicMock()
+    solver.wait_for_agent_page = MagicMock(return_value=page)
+    monkeypatch.setattr(base_mixin, "operator_list", lambda img, **kwargs: page)
+    targets = [name for name, _ in page]
+
+    selected, _ = solver.scan_agent(targets)
+
+    assert selected == [name for name, _ in page]
+    assert targets == []
+    solver.tap.assert_called_once()
+    assert solver.tap.call_args.args == (target[1],)
+
+
+def test_partial_badge_with_unexplained_vertical_border_remains_unknown():
+    frame = np.full((1080, 1920, 3), 50, dtype=np.uint8)
+    blue = (0, 180, 230)
+    frame[113:121, 715:780] = blue
+    frame[121:528, 826:834] = blue
+    cv2.rectangle(frame, (609, 538), (830, 953), blue, 7)
+    cv2.rectangle(frame, (825, 538), (1046, 953), blue, 7)
+
+    assert agent_card_selected(frame, ((631, 488), (820, 520))) is None
