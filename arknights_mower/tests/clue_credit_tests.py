@@ -15,7 +15,7 @@ with pytest.MonkeyPatch.context() as import_context:
 
 from arknights_mower.solvers import clue_credit
 from arknights_mower.solvers.shop import CreditShop
-from arknights_mower.utils import config, rapidocr
+from arknights_mower.utils import config, rapidocr, solver
 from arknights_mower.utils import datetime as server_datetime
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
@@ -1554,12 +1554,13 @@ def test_failed_board_click_is_recovered_after_fresh_activation(board_navigation
     ids=["slow", "late-connecting", "timeout"],
 )
 def test_board_open_waits_for_submitted_request(
-    board_navigation, submission_start, submission_end
+    board_navigation, monkeypatch, submission_start, submission_end
 ):
     scheduler, _, state, ui, warning = board_navigation
     original_tap = scheduler.tap.side_effect
     elapsed = 0.0
-    config.conf.waiting_scene.CONNECTING = (1, 10)
+    monkeypatch.setattr(config.conf.waiting_scene, "CONNECTING", (1, 10))
+    monkeypatch.setattr(solver, "time", SimpleNamespace(monotonic=lambda: elapsed))
 
     def tap(position, **kwargs):
         original_tap(position, **kwargs)
