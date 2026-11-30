@@ -1992,18 +1992,25 @@ class BaseMixin:
                         continue
                     self.tap(visible_room, interval=0.2)
                     room_deadline = perf_counter() + profile.transition_timeout
+                    waited_for_connection = False
                     while True:
-                        # 点击后的地图、连接中和未知画面共用同一确认期限。
                         if not self.find("connecting"):
                             self._handle_room_entry_reward(room)
                             if entered_room():
                                 return
                         # 先识别再检查期限，保留超时后的首帧；截图耗时计入等待。
-                        if perf_counter() >= room_deadline:
+                        if perf_counter() < room_deadline:
+                            self.sleep(poll_interval)
+                            continue
+                        if not self.find("connecting"):
                             break
-                        self.sleep(poll_interval)
-                    if self.find("connecting"):
-                        break
+                        if waited_for_connection or not self.waiting_solver(
+                            restart_on_timeout=False
+                        ):
+                            raise RuntimeError(f"未成功进入房间 {room}：联网等待超时")
+                        waited_for_connection = True
+                        # 联网提示消失后，房间仍可能在播放进入动画。
+                        room_deadline = perf_counter() + profile.transition_timeout
                     # 收取产物后仍可能停在地图，沿用本轮点击上限继续进入。
                     if self.find("control_central") and not self.find("order_label"):
                         continue

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import cv2
 import numpy as np
@@ -260,13 +260,17 @@ def test_right_side_rooms_can_swap_without_moving_other_facilities():
         np.testing.assert_array_equal(swapped[room], ordinary[room])
 
 
+class MapNavigationSolver(BaseMixin, BaseSolver):
+    pass
+
+
 def adjustment_solver(monkeypatch, width=1920, height=1080):
     monkeypatch.setattr(config, "stop_mower", Event())
-    solver = BaseMixin()
-    solver.recog = SimpleNamespace(w=width, h=height, update=MagicMock())
-    solver.device = SimpleNamespace(swipe_ext=MagicMock())
+    solver = MapNavigationSolver(
+        device=SimpleNamespace(swipe_ext=MagicMock(), exit=MagicMock()),
+        recog=SimpleNamespace(w=width, h=height, update=MagicMock()),
+    )
     solver.sleep = MagicMock(side_effect=lambda *_, **kwargs: solver.recog.update())
-    solver.swipe_noinertia = BaseSolver.swipe_noinertia.__get__(solver)
     return solver
 
 
@@ -489,6 +493,83 @@ def test_collection_leaving_map_retries_room_click_without_home_recovery(
     solver.back_to_infrastructure.assert_not_called()
 
 
+@pytest.fixture
+def room_entry_network(monkeypatch):
+    monkeypatch.setattr(config.conf.waiting_scene, "CONNECTING", (1, 3))
+    monkeypatch.setattr(config.conf, "waiting_scene_network_adaptive", False)
+    monkeypatch.setattr(config.conf, "run_order_network_adaptive", False)
+
+    def build(frames):
+        solver, _ = navigation_solver(monkeypatch, frames)
+        solver.scene.side_effect = lambda: {
+            "mask": Scene.CONNECTING,
+            "map": Scene.INFRA_MAIN,
+            "room": Scene.INFRA_DETAILS,
+        }[solver.recog.img["kind"]]
+        return solver
+
+    return build
+
+
+@pytest.mark.parametrize("retry_from_map", [False, True])
+def test_room_entry_waits_for_late_network_response(room_entry_network, retry_from_map):
+    first_position = rectangle(450, 350, 750, 600)
+    updated_position = rectangle(460, 350, 760, 600)
+    # The network overlay outlasts the 2-second room feedback window.
+    solver = room_entry_network(
+        [map_frame(first_position)]
+        + [{"kind": "mask"}] * 22
+        + [map_frame(updated_position)] * (21 if retry_from_map else 1)
+        + [{"kind": "room"}]
+    )
+
+    solver.enter_room(ROOM)
+
+    assert solver.recog.img["kind"] == "room"
+    assert solver.tap.call_count == (2 if retry_from_map else 1)
+    np.testing.assert_array_equal(solver.tap.call_args_list[0].args[0], first_position)
+    if retry_from_map:
+        np.testing.assert_array_equal(
+            solver.tap.call_args_list[1].args[0], updated_position
+        )
+    assert solver.sleep.call_args_list.count(call(1)) == 2
+    solver.back_to_index.assert_not_called()
+    solver.back_to_infrastructure.assert_not_called()
+    solver.device.exit.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome", ["timeout", "reappears", "cancelled"])
+def test_room_entry_network_wait_stays_bounded(room_entry_network, outcome):
+    room_map = map_frame(rectangle(450, 350, 750, 600))
+    mask = {"kind": "mask"}
+    frames = [room_map, mask]
+    if outcome == "reappears":
+        frames = [room_map] + [mask] * 21 + [room_map, mask]
+    solver = room_entry_network(frames)
+    sleep = solver.sleep.side_effect
+
+    def wait(interval=1):
+        if interval == 1 and outcome == "cancelled":
+            raise MowerExit
+        sleep(interval)
+
+    solver.sleep.side_effect = wait
+    if outcome == "cancelled":
+        with pytest.raises(MowerExit):
+            solver.enter_room(ROOM)
+    else:
+        with pytest.raises(RuntimeError, match="未成功进入房间 .*联网等待超时"):
+            solver.enter_room(ROOM)
+
+    assert solver.sleep.call_args_list.count(call(1)) == (
+        3 if outcome == "timeout" else 1
+    )
+    solver.tap.assert_called_once()
+    solver.back_to_index.assert_not_called()
+    solver.back_to_infrastructure.assert_not_called()
+    solver.device.exit.assert_not_called()
+
+
 @pytest.mark.parametrize("max_attempts", [1, 3])
 def test_unknown_map_keeps_existing_click_and_home_recovery_limits(
     monkeypatch, max_attempts
@@ -692,7 +773,7 @@ def test_every_entry_click_waits_for_confirmation_before_navigation(
     solver.back_to_infrastructure.assert_not_called()
 
 
-@pytest.mark.parametrize("phase,clicks", [("map", 5), ("mask", 1), ("entering", 1)])
+@pytest.mark.parametrize("phase,clicks", [("map", 5), ("entering", 1)])
 def test_unconfirmed_clicks_each_exhaust_two_seconds_before_retry(
     monkeypatch, phase, clicks
 ):
