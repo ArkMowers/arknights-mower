@@ -493,6 +493,89 @@ def test_new_recovery_does_not_replace_explicit_dorm_resident(restored_group_sol
     assert projected.get_dorm_by_name("旅骨")[1].position != (room, index)
 
 
+@pytest.mark.parametrize("explicit_task", [False, True], ids=["roster", "task"])
+def test_backup_keeps_former_dynamic_resident_at_its_fixed_position(
+    solver, explicit_task
+):
+    recovery_room, fixed_room = "dormitory_1", "dormitory_2"
+    default = solver.global_plan["default_plan"]
+    main = {room: default.plan[room] for room in (recovery_room, fixed_room)}
+    default.plan = main
+    main[recovery_room][2:4] = [Room("黑键", "", []), Room("蜜莓", "", [])]
+    main[fixed_room][2:4] = [Room("杜林", "", []), Room("聆音", "", [])]
+    fixed_slots = deepcopy(main[fixed_room])
+    fixed_slots[4] = Room("至简", "", [])
+    explicit = {fixed_room: ["Current"] * 4 + ["至简"]}
+    solver.global_plan["backup_plans"] = [
+        Plan(
+            {fixed_room: fixed_slots},
+            PlanConfig("", "", ""),
+            trigger=LogicExpression("True", "==", "True"),
+            task=explicit if explicit_task else None,
+        )
+    ]
+    assert solver.initialize_operators() is None
+    data = solver.op_data
+    for op in data.operators.values():
+        op._current_room, op.current_index = op.room, op.index
+    observed = datetime.now()
+    data.add(Operator("八幡海铃", ""))
+    data.add(Operator("至简", ""))
+    for room, name, mood in ((recovery_room, "八幡海铃", 19), (fixed_room, "至简", 24)):
+        op = data.operators[name]
+        op._current_room, op.current_index = room, 4
+        op.mood, op.time_stamp = mood, observed
+        bed = next(bed for bed in data.dorm if bed.position == (room, 4))
+        bed.name = name
+
+    generated = []
+    changed_staffing = solver.backup_plan_solver(generated_tasks=generated)
+
+    assert data.plan_condition == [True]
+    staffing = [task for task in generated if task.plan]
+    assert [task.plan for task in staffing] == ([explicit] if explicit_task else [])
+    assert changed_staffing is explicit_task
+    projected = data.project_arrangements([task.plan for task in staffing])
+    assert projected.get_current_operator(fixed_room, 4).name == "至简"
+    assert projected.get_current_operator(recovery_room, 4).name == "八幡海铃"
+
+
+def test_backup_dorm_migration_keeps_explicit_dynamic_destination(solver):
+    source, destination = "dormitory_1", "dormitory_2"
+    data = solver.op_data
+    data.add(Operator("至简", ""))
+    data.add(Operator("八幡海铃", ""))
+    observed = datetime.now()
+    for name, mood in (("至简", 24), ("八幡海铃", 19)):
+        op = data.operators[name]
+        op.mood, op.time_stamp = mood, observed
+    current = {
+        source: ["Current"] * 2 + ["至简"],
+        destination: ["Current"] * 4 + ["八幡海铃"],
+    }
+    solver.op_data = data.project_arrangements([current])
+    backup = solver.op_data.backup_plans[0]
+    source_roster = deepcopy(solver.op_data.plan[source])
+    source_roster[2] = Room("真言", "", [])
+    backup.plan = {source: source_roster}
+    backup.task = {destination: ["Current"] * 4 + ["至简"]}
+    backup.trigger = LogicExpression("True", "==", "True")
+
+    generated = []
+    assert solver.backup_plan_solver(generated_tasks=generated)
+
+    staffing = [task.plan for task in generated if task.plan]
+    assert len(staffing) == 1
+    assert staffing[0][destination][4] == "至简"
+    assert sum(row.count("至简") for row in staffing[0].values()) == 1
+    projected = solver.op_data.project_arrangements(staffing)
+    assert projected.get_current_operator(source, 2).name == "真言"
+    assert projected.get_current_operator(destination, 4).name == "至简"
+    _, displaced = projected.get_dorm_by_name("八幡海铃")
+    assert displaced is not None
+    assert displaced.position != (destination, 4)
+
+
 @pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("full", [False, True])
 def test_exit_does_not_recall_another_resting_group(solver, explicit, full):

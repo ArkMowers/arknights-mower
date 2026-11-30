@@ -1908,8 +1908,14 @@ def rebalance_plan_swap_dorms(
                 and bed.name not in reserved_names
             ),
         ]
-    # 显式安排可能把原住客移到另一锁定床位；按投影后的住客保护，
-    # 不能重复分配已安置者，也不能漏掉被新安排挤出的原住客。
+    # 原动态住客已在生效排班的固定位置时，按固定驻员保护该位置。
+    locked_positions.update(
+        (op.room, op.index)
+        for bed in sources
+        if (op := op_data.operators[bed.name]).room.startswith("dormitory_")
+        and (op.current_room, op.current_index) == (op.room, op.index)
+    )
+    # 按投影后的住客保护显式安排，继续为让出床位的原住客分配床位。
     locked_residents = {
         current.name
         for position in locked_positions

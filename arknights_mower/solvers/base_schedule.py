@@ -9052,6 +9052,7 @@ class BaseSchedulerSolver(
                 positions=group_dorm_positions,
             )
 
+        backup_entry_slots = self._backup_explicit_slots(original, conditions)
         current_dorm_layout = dorm_rebalance_signature(self.op_data)
         priority_changed = (
             previous_dorm_layout is not None
@@ -9077,7 +9078,7 @@ class BaseSchedulerSolver(
                         if name != "Current"
                     }
                     if priority_changed
-                    else waiting_slots
+                    else waiting_slots | (explicit_dorm_slots & backup_entry_slots)
                 ),
             )
             _merge_shift_transition(transition_plan, dorm_migration, self.op_data)
@@ -9141,7 +9142,7 @@ class BaseSchedulerSolver(
             self.op_data,
             transition_plan,
             previous_retention_names,
-            explicit_slots=self._backup_explicit_slots(original, conditions),
+            explicit_slots=backup_entry_slots,
             reserved_names=reserved_names,
             reserved_slots=reserved_slots,
         )
