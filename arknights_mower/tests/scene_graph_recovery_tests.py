@@ -59,6 +59,23 @@ def test_equal_length_scene_paths_keep_existing_first_transitions():
     ]
 
 
+def test_credit_shop_from_base_opens_navigation_bar():
+    assert graph.DG.shortest_path(Scene.INFRA_MAIN, Scene.SHOP_CREDIT) == [
+        Scene.INFRA_MAIN,
+        Scene.NAVIGATION_BAR,
+        Scene.SHOP_OTHERS,
+        Scene.SHOP_CREDIT,
+    ]
+
+
+def test_other_shop_from_credit_goes_back_first():
+    assert graph.DG.shortest_path(Scene.SHOP_CREDIT, Scene.SHOP_OTHERS) == [
+        Scene.SHOP_CREDIT,
+        Scene.INDEX,
+        Scene.SHOP_OTHERS,
+    ]
+
+
 def test_navigation_follows_the_lowest_total_weight(navigation):
     solver, state, transition = navigation
     first = Mock(side_effect=lambda _: state.update(scene=Scene.NAVIGATION_BAR))
