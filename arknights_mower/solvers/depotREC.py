@@ -57,6 +57,7 @@ def 提取特征点(模板):
 _COLOR_ICON_MASK = np.ones((133, 133), dtype=np.uint8)
 # 屏蔽右下角数量区域，给模板的八像素位移留出余量。
 _COLOR_ICON_MASK[97:, 72:] = 0
+_SINGLE_HEADHUNTING_PERMITS = frozenset(("寻访凭证", "中坚寻访凭证"))
 
 
 @lru_cache(maxsize=2)
@@ -93,6 +94,16 @@ def _color_scores(region, templates, window_norms=None):
     return sorted(scores, reverse=True)
 
 
+def _color_correction_thresholds(predicted, winner):
+    if (
+        predicted != winner
+        and predicted in _SINGLE_HEADHUNTING_PERMITS
+        and winner in _SINGLE_HEADHUNTING_PERMITS
+    ):
+        return 0.96, 0.08
+    return 0.98, 0.025
+
+
 def _refine_item_color(item, predicted, classes):
     if classes is None:
         return predicted
@@ -114,17 +125,24 @@ def _refine_item_color(item, predicted, classes):
     if energy.min() > 0.01 * power.sum():
         window_norms = np.sqrt(energy.astype(np.float64))
     scores = _color_scores(region, templates, window_norms)
-    if window_norms is not None and len(scores) >= 2:
-        best, second = scores[0][0], scores[1][0]
+    if len(scores) < 2:
+        return predicted
+    best, winner = scores[0]
+    lead = best - scores[1][0]
+    min_score, min_lead = _color_correction_thresholds(predicted, winner)
+    if window_norms is not None:
         # 分数或领先差值接近判定门槛时，由原有匹配结果决定物品名称。
-        if abs(best - 0.98) <= 1e-4 or abs(best - second - 0.025) <= 1e-4:
+        if abs(best - min_score) <= 1e-4 or abs(lead - min_lead) <= 1e-4:
             scores = _color_scores(region, templates)
-    if len(scores) < 2 or scores[0][0] < 0.98:
-        return predicted
+            if len(scores) < 2:
+                return predicted
+            best, winner = scores[0]
+            lead = best - scores[1][0]
+            min_score, min_lead = _color_correction_thresholds(predicted, winner)
     # 同图标的周年与感谢庆典凭证保留原模型结果，不用名称排序打破并列。
-    if scores[0][0] - scores[1][0] < 0.025:
+    if best < min_score or lead < min_lead:
         return predicted
-    return scores[0][1]
+    return winner
 
 
 def _same_depot_icon_positions(before, after):

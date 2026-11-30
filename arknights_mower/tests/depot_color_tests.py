@@ -121,11 +121,13 @@ def test_recorded_training_invitation_is_not_downgraded(solver, models):
     ]
 
 
+@pytest.mark.parametrize("brightness", [0, 40])
 def test_recorded_ordinary_and_kernel_permits_keep_separate_counts(
-    solver, models, monkeypatch
+    solver, models, monkeypatch, brightness
 ):
     # Two slots from the same recorded basic-item page: ordinary 1, kernel 14.
     slots = loadimg(FIXTURES / "depot/headhunting_permits_20261118.png")
+    slots = cv2.add(slots, (brightness, brightness, brightness, 0))
     frame = np.full((1080, 1920, 3), 255, dtype=np.uint8)
     frame[154:700, 1228:1488] = slots
     monkeypatch.setattr(solver, "_category_frames", lambda: iter([(0, frame)]))
@@ -224,6 +226,52 @@ def test_unmatched_color_does_not_override_the_model():
             ("寻访凭证", "中坚寻访凭证"),
         )
         == "中坚寻访凭证"
+    )
+
+
+@pytest.mark.parametrize(
+    "predicted,winner,top,second,expected",
+    [
+        ("中坚寻访凭证", "寻访凭证", 0.97, 0.88, "寻访凭证"),
+        ("寻访凭证", "中坚寻访凭证", 0.97, 0.88, "中坚寻访凭证"),
+        ("寻访凭证", "中坚寻访凭证", 0.959, 0.82, "寻访凭证"),
+        ("寻访凭证", "中坚寻访凭证", 0.989, 0.918, "寻访凭证"),
+        ("十连中坚寻访凭证", "中坚寻访凭证", 0.97, 0.88, "十连中坚寻访凭证"),
+        ("寻访凭证", "十连中坚寻访凭证", 0.97, 0.88, "寻访凭证"),
+    ],
+)
+def test_single_voucher_override_uses_score_and_lead_over_all_templates(
+    monkeypatch, predicted, winner, top, second, expected
+):
+    names = ("寻访凭证", "中坚寻访凭证", "十连中坚寻访凭证")
+    other = next(name for name in names if name not in (predicted, winner))
+    monkeypatch.setattr(
+        module,
+        "_color_scores",
+        lambda *_: [(top, winner), (second, other), (0.8, predicted)],
+    )
+
+    assert module._refine_item_color(icon(winner, 0), predicted, names) == expected
+
+
+@pytest.mark.parametrize(
+    "fast_score,masked_score,second",
+    [(0.96003, 0.95997, 0.82), (0.97003, 0.96997, 0.89)],
+)
+def test_single_voucher_near_threshold_rechecks_masked_scores(
+    monkeypatch, fast_score, masked_score, second
+):
+    original, winner = "寻访凭证", "中坚寻访凭证"
+
+    def score_templates(region, templates, window_norms=None):
+        score = fast_score if window_norms is not None else masked_score
+        return [(score, winner), (second, original)]
+
+    monkeypatch.setattr(module, "_color_scores", score_templates)
+
+    assert (
+        module._refine_item_color(icon(winner, 0), original, (original, winner))
+        == original
     )
 
 
