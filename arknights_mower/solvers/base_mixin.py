@@ -2009,6 +2009,8 @@ class BaseMixin:
                         ):
                             raise RuntimeError(f"未成功进入房间 {room}：联网等待超时")
                         waited_for_connection = True
+                        # 保留当前截图，供房间专用识别重新判断页面。
+                        self.recog.scene = Scene.UNDEFINED
                         # 联网提示消失后，房间仍可能在播放进入动画。
                         room_deadline = perf_counter() + profile.transition_timeout
                     # 收取产物后仍可能停在地图，沿用本轮点击上限继续进入。

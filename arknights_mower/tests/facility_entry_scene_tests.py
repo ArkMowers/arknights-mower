@@ -99,6 +99,78 @@ def test_room_entry_preserves_facility_scene_on_same_frame(
     assert solver.sleep.call_count == wait_frames
 
 
+@pytest.mark.parametrize(
+    "room,reader,response_at,expected",
+    [
+        pytest.param("train", "train_scene", None, None, id="timeout"),
+        pytest.param("train", "train_scene", 12.0, "TRAIN_MAIN", id="training-room"),
+        pytest.param(
+            "factory", "factory_scene", 12.0, "FACTORY_DASHBOARD", id="workshop"
+        ),
+    ],
+)
+def test_room_entry_network_wait_does_not_restart_game(
+    entry_modules, monkeypatch, room, reader, response_at, expected
+):
+    from arknights_mower.utils import config, recognize
+
+    monkeypatch.setattr(config.conf, "run_order_delay", 0.1)
+    monkeypatch.setattr(config.conf, "screenshot_interval", 100)
+    monkeypatch.setattr(config.conf, "selection_transition_timeout", 2)
+    monkeypatch.setattr(config.conf.waiting_scene, "CONNECTING", (1, 10))
+    monkeypatch.setattr(config.conf, "waiting_scene_network_adaptive", False)
+    monkeypatch.setattr(config.conf, "run_order_network_adaptive", False)
+
+    solver = entry_solver(entry_modules, monkeypatch, room)
+    recog = solver.recog
+    del recog.check_freeze
+    recog.last_scene = None
+    solver.device = recog.device = SimpleNamespace(exit=MagicMock())
+    solver.back_to_index = MagicMock()
+    solver.back_to_infrastructure = MagicMock()
+    find = recog.find.side_effect
+    origin = datetime(2026, 11, 30)
+    elapsed = 0.0
+    first_response_capture = None
+
+    def sleep(interval=1):
+        nonlocal elapsed
+        elapsed += interval + 0.05
+        recog.update()
+
+    def find_with_network(name, *args, **kwargs):
+        nonlocal first_response_capture
+        match = find(name, *args, **kwargs)
+        if name == "connecting" and solver.tap.called:
+            if response_at is None or elapsed < response_at:
+                return ((100, 100), (200, 200))
+            if first_response_capture is None:
+                first_response_capture = recog.start.call_count
+        return match
+
+    monkeypatch.setattr(entry_modules.mixin, "perf_counter", lambda: elapsed)
+    monkeypatch.setattr(
+        recognize,
+        "datetime",
+        SimpleNamespace(now=lambda: origin + timedelta(seconds=elapsed)),
+    )
+    solver.sleep.side_effect = sleep
+    recog.find.side_effect = find_with_network
+
+    if response_at is None:
+        with pytest.raises(RuntimeError, match="未成功进入房间 .*联网等待超时"):
+            solver.enter_room(room)
+    else:
+        solver.enter_room(room)
+        assert getattr(solver, reader)() == getattr(entry_modules.scene, expected)
+        assert recog.start.call_count == first_response_capture
+
+    solver.device.exit.assert_not_called()
+    solver.back_to_index.assert_not_called()
+    solver.back_to_infrastructure.assert_not_called()
+    solver.tap.assert_called_once()
+
+
 @pytest.mark.parametrize("planned", [False, True], ids=["legacy", "support-plan"])
 def test_support_swap_dispatch_confirms_room_before_consuming_task(
     entry_modules, monkeypatch, offline_maintenance, income_db, planned

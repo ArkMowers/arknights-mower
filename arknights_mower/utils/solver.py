@@ -1011,6 +1011,17 @@ class BaseSolver:
 
     def waiting_solver(self, *, restart_on_timeout: bool = True, first_check=None):
         """等待当前场景变化；超时返回 False，可由调用方禁止重启。"""
+        if restart_on_timeout or self.recog.__dict__.get(
+            "_network_wait_without_restart"
+        ):
+            return self._wait_for_scene_change(restart_on_timeout, first_check)
+        self.recog._network_wait_without_restart = True
+        try:
+            return self._wait_for_scene_change(False, first_check)
+        finally:
+            self.recog.__dict__.pop("_network_wait_without_restart", None)
+
+    def _wait_for_scene_change(self, restart_on_timeout, first_check):
         self._observation_remaining()
         scene = self.scene()
         self._observation_remaining()

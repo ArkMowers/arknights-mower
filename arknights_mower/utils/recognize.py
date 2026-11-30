@@ -240,7 +240,9 @@ class Recognizer:
         if self.scene not in (Scene.CONNECTING, Scene.LOADING):
             self.__dict__.pop("_network_wait_episode", None)
             return False
-        return isinstance(getattr(self, "_network_wait_guard", None), NetworkWaitGuard)
+        return getattr(self, "_network_wait_without_restart", False) or isinstance(
+            getattr(self, "_network_wait_guard", None), NetworkWaitGuard
+        )
 
     def check_freeze(self, current_time):
         # 等待函数按同一截止时间决定是否重启，此处不提前关闭游戏。

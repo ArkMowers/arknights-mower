@@ -8,6 +8,7 @@ from arknights_mower.utils import config
 from arknights_mower.utils import recognize as recognize_module
 from arknights_mower.utils import solver as solver_module
 from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.recognize import Recognizer, Scene
 
 
@@ -38,6 +39,27 @@ def test_freeze_during_wait_entry_releases_dispatch_with_invalidated_frame(subje
     subject.device.exit.assert_called_once()
     subject.sleep.assert_not_called()
     subject.check_current_focus.assert_not_called()
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_wait_without_restart_owns_connecting_watchdog_until_wait_ends(
+    subject, cancelled
+):
+    subject.recog.scene = Scene.CONNECTING
+    subject.recog.last_scene = Scene.CONNECTING
+    subject.recog.last_scene_time = datetime.now() - timedelta(minutes=10)
+
+    if cancelled:
+        subject.sleep.side_effect = MowerExit
+        with pytest.raises(MowerExit):
+            subject.waiting_solver(restart_on_timeout=False)
+    else:
+        assert subject.waiting_solver(restart_on_timeout=False) is False
+
+    subject.device.exit.assert_not_called()
+    subject.recog.last_scene_time = datetime.now() - timedelta(minutes=10)
+    assert subject.scene() == Scene.UNDEFINED
+    subject.device.exit.assert_called_once()
 
 
 @pytest.mark.parametrize("scene", [Scene.INDEX, Scene.FACTORY_ROOM])
