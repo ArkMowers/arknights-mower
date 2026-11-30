@@ -23528,6 +23528,7 @@ class BaseSchedulerSolver(
                     room,
                     plan,
                     settle_entry=choose_error == 0 and not selection_attempted,
+                    confirmed_without_selection=same and not selection_attempted,
                     observed=final_observation,
                 )
                 if selection_attempted or choose_error > 0:
@@ -23655,6 +23656,7 @@ class BaseSchedulerSolver(
         plan,
         *,
         settle_entry=False,
+        confirmed_without_selection=False,
         observed=None,
     ):
         # 收尾返回仍属本轮安排；超时交回房间恢复，实读复核后再提交完成。
@@ -23689,6 +23691,7 @@ class BaseSchedulerSolver(
                         early_feedback=early_feedback,
                         retry_room=room
                         if room in ("meeting", "factory", "contact")
+                        or (early_feedback and confirmed_without_selection)
                         else None,
                     )
                 except RecognizeError as exc:

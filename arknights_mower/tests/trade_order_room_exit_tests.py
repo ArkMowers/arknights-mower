@@ -24,6 +24,7 @@ from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.device.adb_client.server import SharedADBError
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.recognize import RecognizeError, Scene
+from arknights_mower.utils.scheduler_task import TaskTypes
 
 
 def restoration_exit_screen(solver, monkeypatch, *, confirmation_failed=False):
@@ -557,6 +558,39 @@ def test_confirmed_room_exit_needs_no_extra_sleep(solver):
 
     solver.recog.update.assert_called_once_with()
     solver.sleep.assert_not_called()
+
+
+def test_correction_with_matching_roster_retries_back_without_reentering(
+    solver, monkeypatch
+):
+    task, state, events = restoration_exit_screen(solver, monkeypatch)
+    task.type = TaskTypes.SELF_CORRECTION
+    del task.run_order_restore_pending
+    del task.run_order_original_roster
+    task.arrangement_retry_room = ROOM
+    task.arrangement_retry_count = 1
+    original_time = task.time
+    solver._selection_profile_snapshot.transition_timeout = 2.5
+    solver._selection_profile_snapshot.poll_interval = 0.1
+    solver.detect_room = MagicMock(return_value=ROOM)
+
+    def back(interval):
+        assert state["page"] == "room" and task.plan == {ROOM: ORIGINAL}
+        events.append(("back", interval))
+        state["clock"] += interval
+        if interval == 0:
+            state["page"] = "map"
+
+    solver.back.side_effect = back
+
+    solver.agent_arrange(task.plan)
+
+    assert events == [("read", ORIGINAL), ("back", 0.075), ("back", 0)]
+    assert state["page"] == "map" and task.plan == {}
+    assert task.time == original_time and not getattr(task, "execution_failure", None)
+    solver.enter_room.assert_called_once_with(ROOM)
+    solver.choose_agent.assert_not_called()
+    solver.tap_confirm.assert_not_called()
 
 
 @pytest.mark.parametrize("room", ["meeting", "factory", "contact"])
