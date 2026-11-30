@@ -266,7 +266,8 @@ def index_to_headhunting(solver: BaseSolver):
 @edge(Scene.BUSINESS_CARD, Scene.NAVIGATION_BAR)
 @edge(Scene.FRIEND_LIST, Scene.NAVIGATION_BAR)
 @edge(Scene.SHOP_OTHERS, Scene.NAVIGATION_BAR)
-@edge(Scene.SHOP_CREDIT, Scene.NAVIGATION_BAR)
+# 信用兑换处的导航栏选中商店会停在原页，切换商店页时优先返回。
+@edge(Scene.SHOP_CREDIT, Scene.NAVIGATION_BAR, interval=2)
 @edge(Scene.TERMINAL_MAIN, Scene.NAVIGATION_BAR)
 @edge(Scene.TERMINAL_MAIN_THEME, Scene.NAVIGATION_BAR)
 @edge(Scene.TERMINAL_EPISODE, Scene.NAVIGATION_BAR)
@@ -319,7 +320,8 @@ def nav_recruit(solver: BaseSolver):
     solver.tap_nav_element("recruit")
 
 
-@edge(Scene.NAVIGATION_BAR, Scene.SHOP_OTHERS)
+# 从基建通过导航栏进店，返回时可以直接回到基建。
+@edge(Scene.NAVIGATION_BAR, Scene.SHOP_OTHERS, interval=0)
 def nav_shop(solver: BaseSolver):
     solver.tap_nav_element("shop")
 
