@@ -26,6 +26,7 @@ from arknights_mower.utils.emergency_recovery import (
     emergency_dorm_plan,
     recovery_target,
 )
+from arknights_mower.utils.operators import Operator
 from arknights_mower.utils.scheduler_task import SchedulerTask
 
 
@@ -373,6 +374,37 @@ def release_room_readback(solver, monkeypatch):
         return observed
 
     solver.get_agent_from_room = MagicMock(side_effect=read)
+
+
+def test_rescue_release_replaces_recovered_resident_before_fiammetta(
+    group_return, monkeypatch
+):
+    solver, state = group_return.solver, group_return.state
+    room = "dormitory_1"
+    name = PRIMARY[0]
+    state["targets"] = {name: state["targets"][name]}
+    data = solver.op_data
+    data.operators["菲亚梅塔"] = Operator("菲亚梅塔", room, index=3, time_stamp=NOW)
+    data.plan[room][3].agent = "菲亚梅塔"
+    data.operators["傀影"] = Operator("傀影", "", mood=24, time_stamp=NOW)
+    solver.op_data = data.project_arrangements(
+        [{room: ["塑心", "冰酿", name, "菲亚梅塔", ""]}]
+    )
+    state["dorm_layout"][room] = [slot.agent for slot in data.plan[room]]
+    release_room_readback(solver, monkeypatch)
+    solver.prepare_dorm_selection = (
+        base_schedule.BaseSchedulerSolver.prepare_dorm_selection.__get__(solver)
+    )
+
+    assert solver._emergency_release_ready()
+    occupants = solver.op_data.get_current_room(room, True)
+    assert occupants[2] and name not in occupants
+    assert occupants[3] == "菲亚梅塔"
+    assert name in state["ready_members"]
+    assert "release_plan" not in state
+    solver.choose_agent.reset_mock()
+    assert not solver._emergency_release_ready()
+    solver.choose_agent.assert_not_called()
 
 
 @pytest.mark.parametrize("combined_fill", [False, True])

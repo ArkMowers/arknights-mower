@@ -17951,6 +17951,20 @@ class BaseSchedulerSolver(
             if self.task is not None
             else set()
         )
+        if getattr(self.task, "emergency_recovery_release", False):
+            recovery_targets = (self.emergency_state or {}).get("targets", {})
+            for name in getattr(self.task, "emergency_staffing_members", ()):
+                op = self.op_data.operators.get(name)
+                target = recovery_targets.get(name)
+                if (
+                    op is not None
+                    and op.current_room == room
+                    and target is not None
+                    and not self.op_data.is_free_room_excluded(name)
+                    and scheduling_mood_reaches(self.op_data, name, target)
+                ):
+                    # 救急清退名单已核对恢复目标，补位不能把本人选回原床。
+                    moving.add(name)
         # 名单可能在任务入队后才修改；已写明新入住者的旧补床任务也须保床。
         # 本次已明确上班或换床的原入住者可移动，不能仅因上限清退为空闲。
         for index in range(len(agents)):

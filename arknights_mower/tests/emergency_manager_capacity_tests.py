@@ -139,6 +139,47 @@ def test_saved_explicit_manager_swap_uses_current_capacity(solver, monkeypatch):
     assert solver.tasks[0].plan[room][:2] == [sleeper, "闪灵"]
 
 
+@pytest.mark.parametrize("clear_last_bed", [False, True])
+def test_rescue_bed_replan_settles_optional_padding_before_fiammetta(
+    solver, clear_last_bed
+):
+    room = "dormitory_1"
+    data, state = setup_episode(solver, 0, fiammetta=True)
+    data.plan[room][0].agent = "冰酿"
+    data.plan[room][3].agent = "菲亚梅塔"
+    state["dorm_layout"][room] = [slot.agent for slot in data.plan[room]]
+    resident, last = COVERS[:2]
+    actual = ["冰酿", "闪灵", resident, "菲亚梅塔", last]
+    solver.op_data = data.project_arrangements([{room: actual}])
+    state["dorm_replan_pending"] = True
+    state["dorm_replan_plan"] = {
+        room: ["Current", "Current", "", "菲亚梅塔", "" if clear_last_bed else last]
+    }
+    order = SchedulerTask(
+        task_type=TaskTypes.RUN_ORDER, task_plan={"room_1_1": ["但书"]}
+    )
+    solver.tasks.append(order)
+    original_time = order.time
+
+    solver._emergency_plan_beds(state)
+
+    if clear_last_bed:
+        task = solver.tasks.pop()
+        assert task.emergency_dorm
+        assert task.plan[room] == [*actual[:2], "Free", "菲亚梅塔", ""]
+        assert state["dorm_replan_pending"]
+        solver.op_data = solver.op_data.project_arrangements(
+            [{room: [*actual[:4], ""]}]
+        )
+    else:
+        assert not state["dorm_replan_pending"]
+    solver._emergency_plan_beds(state)
+    assert solver.tasks == [order]
+    assert order.time == original_time
+    assert not state["dorm_replan_pending"]
+    assert "dorm_replan_plan" not in state
+
+
 def test_saved_manager_swap_leaves_reserved_former_bed_alone(solver):
     room = "dormitory_1"
     data, state = setup_episode(solver, 0)
