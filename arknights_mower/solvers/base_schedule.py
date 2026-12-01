@@ -7050,15 +7050,19 @@ class BaseSchedulerSolver(
                 logger.error("九色鹿因果数字模板匹配失败，停止加工")
                 return None
 
-            if agent not in [s.operator for s in settings]:
+            operator_setting = next((s for s in settings if s.operator == agent), None)
+            if operator_setting is None:
                 logger.info(f"当前干员{agent}不在加工站配置中")
                 return
-            item_list = next((s.items for s in settings if s.operator == agent))
+            manual_selection = operator_setting.source == "manual" and not is_9colored
+            from arknights_mower.utils.workshop_recipes import manual_elite_recipe_order
             from arknights_mower.utils.workshop_recommendation import (
                 scope_workshop_items,
             )
 
-            item_list = scope_workshop_items(agent, item_list, workshop_formula)
+            item_list = scope_workshop_items(
+                agent, operator_setting.items, workshop_formula
+            )
             if not item_list:
                 logger.info(f"{agent}没有符合材料范围的加工配置，跳过")
                 return
@@ -7103,41 +7107,45 @@ class BaseSchedulerSolver(
             blocked_materials = set()
             gap = None
 
-            def available_groups():
+            def available_queue():
                 rejected = blocked_workshop_recipes(inventory_data)
-                eligible_groups = {
-                    tab: eligible
-                    for tab, entries in group.items()
-                    if (
-                        eligible := {
-                            name: setting
-                            for name, setting in entries.items()
-                            if name not in blocked_materials
-                            and name not in rejected
-                            and (
-                                not is_9colored
-                                or gap is None
-                                or deer_recipe_ready(workshop_formula[name], gap)
-                            )
-                            and recipe_moods[name] <= mood_budget
-                            and batch_limit(
-                                name,
-                                workshop_formula[name],
-                                setting,
-                                inventory_data,
-                                operator=agent,
-                            )
-                            > 0
-                        }
-                    )
-                }
-                if is_9colored and eligible_groups:
-                    tab, entries = next(iter(eligible_groups.items()))
-                    name, setting = next(iter(entries.items()))
-                    return {tab: {name: setting}}
-                return eligible_groups
+                queue = deque()
+                for tab, entries in group.items():
+                    eligible = {
+                        name: setting
+                        for name, setting in entries.items()
+                        if name not in blocked_materials
+                        and name not in rejected
+                        and (
+                            not is_9colored
+                            or gap is None
+                            or deer_recipe_ready(workshop_formula[name], gap)
+                        )
+                        and recipe_moods[name] <= mood_budget
+                        and batch_limit(
+                            name,
+                            workshop_formula[name],
+                            setting,
+                            inventory_data,
+                            operator=agent,
+                        )
+                        > 0
+                    }
+                    if not eligible:
+                        continue
+                    if is_9colored:
+                        queue.append((tab, (next(iter(eligible)),)))
+                        break
+                    if manual_selection and tab == "精英材料":
+                        for name in manual_elite_recipe_order(
+                            eligible, workshop_formula, inventory_data
+                        ):
+                            queue.append((tab, (name,)))
+                    else:
+                        queue.append((tab, eligible))
+                return queue
 
-            tab_queue = deque(available_groups().items())
+            tab_queue = available_queue()
             reset_scan = True
             if not tab_queue:
                 logger.info(
@@ -7201,7 +7209,7 @@ class BaseSchedulerSolver(
                             gap = observed_gap
                             if gap is None:
                                 return
-                            tab_queue = deque(available_groups().items())
+                            tab_queue = available_queue()
                             if not tab_queue:
                                 logger.info(
                                     "九色鹿当前因果阶段没有可加工材料，结束加工"
@@ -7224,7 +7232,7 @@ class BaseSchedulerSolver(
                         )
                         if batch_count == 0:
                             tasks.insert(0, "select")
-                            tab_queue = deque(available_groups().items())
+                            tab_queue = available_queue()
                             reset_scan = True
                             continue
                         ap_cost = current_material["apCost"]
@@ -7236,7 +7244,7 @@ class BaseSchedulerSolver(
                         if batch_count == 0:
                             blocked_materials.add(current_name)
                             tasks.insert(0, "select")
-                            tab_queue = deque(available_groups().items())
+                            tab_queue = available_queue()
                             reset_scan = True
                             continue
                         is_crit = ap_cost == 4 and material_tab == "精英材料"
@@ -7262,7 +7270,7 @@ class BaseSchedulerSolver(
                                 if mood >= 4:
                                     if not is_crit:
                                         tasks.insert(0, "select")
-                                        tab_queue = deque(available_groups().items())
+                                        tab_queue = available_queue()
                                         reset_scan = True
                                         logger.info(
                                             "检测到九色鹿即将暴击，即将切换成暴击用材料"
@@ -7275,7 +7283,7 @@ class BaseSchedulerSolver(
                             if gap >= 5:
                                 if is_crit:
                                     tasks.insert(0, "select")
-                                    tab_queue = deque(available_groups().items())
+                                    tab_queue = available_queue()
                                     reset_scan = True
                                     logger.info("切换成垫刀材料")
                                     continue
@@ -7312,7 +7320,7 @@ class BaseSchedulerSolver(
                                 reject_workshop_recipe(current_name, inventory_data)
                                 blocked_materials.add(current_name)
                                 tasks.insert(0, "select")
-                                tab_queue = deque(available_groups().items())
+                                tab_queue = available_queue()
                                 reset_scan = True
                                 logger.info("检测到当前材料用完，切换其他材料")
                                 continue
@@ -7433,7 +7441,7 @@ class BaseSchedulerSolver(
                             operator.mood = mood_budget
                             operator.time_stamp = datetime.now()
                             operator.mood_is_prediction = True
-                        tab_queue = deque(available_groups().items())
+                        tab_queue = available_queue()
                         if not tab_queue:
                             logger.info(
                                 f"{agent}当前心情{mood_budget:.2f}，已无可加工材料，结束加工"
@@ -7539,7 +7547,14 @@ class BaseSchedulerSolver(
                         ):
                             # The first candidate may have been rejected on screen.
                             # Rebuild in saved order so this visit can use its fallback.
-                            tab_queue = deque(available_groups().items())
+                            tab_queue = available_queue()
+                            reset_scan = True
+                        elif (
+                            tasks[0] == "select"
+                            and tab_queue
+                            and tab_queue[0][0] == tab
+                        ):
+                            # 同页签的下一目标可能在刚刚扫过的上一屏。
                             reset_scan = True
 
                 elif scene == Scene.FACTORY_PRODUCT_COLLECT:

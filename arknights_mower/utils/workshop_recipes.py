@@ -130,6 +130,20 @@ def scope_workshop_items(name, items, formulas=None):
     return result
 
 
+def manual_elite_recipe_order(eligible, formulas, inventory):
+    """同档同上限的手动精英配方优先补低库存，各组及同库存配方沿用配置顺序。"""
+
+    groups = {}
+    for name, setting in eligible.items():
+        key = (formulas[name]["apCost"], setting.self_upper_limit)
+        groups.setdefault(key, []).append(name)
+
+    for names in groups.values():
+        yield from sorted(
+            names, key=lambda name: inventory[formulas[name].get("output_name", name)]
+        )
+
+
 def rule_matches(rule, name, recipe):
     category = {"技巧概要": "book", "精英材料": "material"}.get(recipe.get("tab"))
     return (
