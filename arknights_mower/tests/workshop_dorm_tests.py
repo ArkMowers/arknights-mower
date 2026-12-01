@@ -13,7 +13,7 @@ from arknights_mower.utils import config  # noqa: E402
 from arknights_mower.utils.operators import Operator  # noqa: E402
 from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
 from arknights_mower.utils.resting_priority import RestingTier  # noqa: E402
-from arknights_mower.utils.scheduler_task import TaskTypes  # noqa: E402
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
 
 
 @pytest.fixture
@@ -173,7 +173,9 @@ def test_free_placeholder_requires_replacement_below_takeover_threshold(
     for name in ["红", "陈", "年"]:
         dorm_solver.op_data.operators[name].mood = mood if name == "红" else 24
     agents = ["塑心", "冰酿", "银灰", "Free", "伊内丝"]
-    dorm_solver.task = MagicMock(plan={"dormitory_1": agents})
+    dorm_solver.task = SchedulerTask(
+        task_plan={"dormitory_1": agents}, task_type=TaskTypes.FILL_DORM
+    )
     dorm_solver.preserve_resting_crafters(agents, "dormitory_1")
     assert agents[3] == expected
 
@@ -186,7 +188,9 @@ def test_each_recovering_replacement_can_take_one_lower_crafter_bed(dorm_solver)
     dorm_solver.op_data.operators["红"].mood = 18
     dorm_solver.op_data.operators["陈"].mood = 19.2
     agents = ["塑心", "冰酿", "银灰", "Free", "Free"]
-    dorm_solver.task = MagicMock(plan={"dormitory_1": agents})
+    dorm_solver.task = SchedulerTask(
+        task_plan={"dormitory_1": agents}, task_type=TaskTypes.FILL_DORM
+    )
     dorm_solver.preserve_resting_crafters(agents, "dormitory_1")
     assert agents[3:] == ["红", "陈"]
 
@@ -198,7 +202,9 @@ def test_replacement_identity_controls_bed_allocation_and_ui_selection(dorm_solv
     # 两人都是普通替班，同级休息者不互踢。
     assert dorm_solver.op_data.assign_dorm("红") is None
     agents = ["塑心", "冰酿", "银灰", "Free", "伊内丝"]
-    dorm_solver.task = MagicMock(plan={"dormitory_1": agents})
+    dorm_solver.task = SchedulerTask(
+        task_plan={"dormitory_1": agents}, task_type=TaskTypes.FILL_DORM
+    )
     dorm_solver.preserve_resting_crafters(agents, "dormitory_1")
     assert agents[3] == "空爆"
     # 实际 Free 选人也按普通替班层级与心情排序。
@@ -217,6 +223,8 @@ def test_actual_free_placeholder_prefers_replacement_over_lower_mood_idle(dorm_s
     dorm_solver.op_data.operators["陈"].mood = 23
     dorm_solver.op_data.operators["空爆"].mood = 0
     agents = ["塑心", "冰酿", "银灰", "Free", "伊内丝"]
-    dorm_solver.task = MagicMock(plan={"dormitory_1": agents})
+    dorm_solver.task = SchedulerTask(
+        task_plan={"dormitory_1": agents}, task_type=TaskTypes.FILL_DORM
+    )
     dorm_solver.preserve_resting_crafters(agents, "dormitory_1")
     assert agents[3] == "红"
