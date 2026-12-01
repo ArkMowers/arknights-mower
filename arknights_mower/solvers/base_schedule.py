@@ -24882,9 +24882,7 @@ class BaseSchedulerSolver(
                         reason,
                         extra={"log_group": "maa-integration"},
                     )
-                    if progress.finite_done and switch_after_shop(
-                        task, config.conf.maa_event_shop, manager
-                    ):
+                    if switch_after_shop(task, config.conf.maa_event_shop, manager):
                         logger.info(
                             "活动商店有限商品已兑换完毕，刷理智方案从 %s 切换为 %s",
                             task["source"],
