@@ -1211,6 +1211,7 @@ def board_navigation(shopping, monkeypatch):
         activation_count=0,
         require_activation=False,
         entry_visible=True,
+        nav_button_visible=True,
         open_failures=0,
         entry_actions=[],
         events=[],
@@ -1243,6 +1244,8 @@ def board_navigation(shopping, monkeypatch):
     def find(name):
         if name == "clue/access_record" and ui.panel == "record" and ui.record_visible:
             return ((600, 140), (1320, 650))
+        if name == "nav_button" and ui.panel == "room" and ui.nav_button_visible:
+            return ((26, 20), (559, 93))
         if name == "clue/message_board" and ui.panel == "room" and ui.entry_visible:
             return (500, 500)
         if name == "materiel_ico" and ui.panel == "reward":
@@ -2008,14 +2011,23 @@ def test_unconfirmed_access_record_does_not_trigger_clicks(board_navigation, sce
     assert ui.events == ["open"]
 
 
-@pytest.mark.parametrize("claim_works", [True, False])
-def test_shopping_reopens_from_reception_room_after_each_board_visit(
-    board_navigation, claim_works
+@pytest.mark.parametrize(
+    ("claim_works", "nav_button_visible", "expected_shop_start"),
+    [
+        (True, True, Scene.INFRA_DETAILS),
+        (False, True, Scene.INFRA_DETAILS),
+        (True, False, Scene.INFRA_MAIN),
+    ],
+    ids=["claimed", "unconfirmed-claim", "missing-navigation-button"],
+)
+def test_shopping_reopens_from_reception_room_when_navigation_is_available(
+    board_navigation, claim_works, nav_button_visible, expected_shop_start
 ):
     scheduler, shop, state, ui, _ = board_navigation
     state.scene = Scene.SHOP_CREDIT
     state.products = [product()]
     ui.claim_works = claim_works
+    ui.nav_button_visible = nav_button_visible
     navigate = shop.scene_graph_navigation
     shop_start_scenes = []
 
@@ -2026,7 +2038,7 @@ def test_shopping_reopens_from_reception_room_after_each_board_visit(
     shop.scene_graph_navigation = navigate_to_shop
     scheduler._run_clue_shop()
 
-    assert shop_start_scenes == [Scene.INFRA_DETAILS, Scene.INFRA_DETAILS]
+    assert shop_start_scenes == [expected_shop_start, expected_shop_start]
     assert state.scene == Scene.INFRA_MAIN
     assert ui.events == (
         ["open", "back", "open", "claim", "dismiss", "back"]

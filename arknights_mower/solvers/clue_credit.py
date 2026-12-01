@@ -145,8 +145,12 @@ class ClueCreditMixin:
             and not self._clue_access_record_cleared()
         ):
             return False
-        # 会客室可以直接打开导航栏。页面有遮挡或未回到会客室时，先退出再购物。
-        if self.scene() != Scene.INFRA_DETAILS or self.find("materiel_ico"):
+        # 会客室的导航按钮可识别且没有物资奖励弹窗时，可以直接进店。
+        if (
+            self.scene() != Scene.INFRA_DETAILS
+            or self.find("materiel_ico")
+            or self.find("nav_button") is None
+        ):
             self.scene_graph_navigation(Scene.INFRA_MAIN)
         return completed
 
