@@ -2008,15 +2008,30 @@ def test_unconfirmed_access_record_does_not_trigger_clicks(board_navigation, sce
     assert ui.events == ["open"]
 
 
-@pytest.mark.parametrize("collect_current", [False, True])
-def test_real_board_navigation_returns_to_infra(board_navigation, collect_current):
-    scheduler, _, state, ui, _ = board_navigation
+@pytest.mark.parametrize("claim_works", [True, False])
+def test_shopping_reopens_from_reception_room_after_each_board_visit(
+    board_navigation, claim_works
+):
+    scheduler, shop, state, ui, _ = board_navigation
+    state.scene = Scene.SHOP_CREDIT
+    state.products = [product()]
+    ui.claim_works = claim_works
+    navigate = shop.scene_graph_navigation
+    shop_start_scenes = []
 
-    assert scheduler._visit_clue_message_board(collect_current=collect_current) is True
+    def navigate_to_shop(target):
+        shop_start_scenes.append(state.scene)
+        navigate(target)
 
+    shop.scene_graph_navigation = navigate_to_shop
+    scheduler._run_clue_shop()
+
+    assert shop_start_scenes == [Scene.INFRA_DETAILS, Scene.INFRA_DETAILS]
     assert state.scene == Scene.INFRA_MAIN
     assert ui.events == (
-        ["open", "claim", "dismiss", "back"] if collect_current else ["open", "back"]
+        ["open", "back", "open", "claim", "dismiss", "back"]
+        if claim_works
+        else ["open", "back", "open", "claim", "back"]
     )
 
 
@@ -2100,13 +2115,21 @@ def test_automatic_credit_is_spent_even_if_board_page_is_unrecognized(
 
 
 def test_unknown_settlement_page_cannot_trigger_current_week_claim(board_navigation):
-    scheduler, _, state, ui, _ = board_navigation
+    scheduler, shop, state, ui, _ = board_navigation
+    state.scene = Scene.SHOP_CREDIT
     state.previous = 30
     state.products = [product()]
     ui.unknown_on_open = True
+    navigate = shop.scene_graph_navigation
 
+    def navigate_to_shop(target):
+        assert state.scene == Scene.INFRA_MAIN
+        navigate(target)
+
+    shop.scene_graph_navigation = MagicMock(side_effect=navigate_to_shop)
     scheduler._run_clue_shop()
 
+    shop.scene_graph_navigation.assert_called_once_with(Scene.SHOP_CREDIT)
     assert state.purchased == []
     assert state.balance == 30
     assert state.current == 300
