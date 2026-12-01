@@ -62,6 +62,32 @@ def test_batch_budget(name, stock, upper, lower, expected):
     )
 
 
+@pytest.mark.parametrize(
+    "carbon,lmd,batches,reason",
+    [
+        (200, 40000, 99, None),
+        (53, 40000, 3, None),
+        (53, 400, 2, None),
+        (50, 40000, 0, "material_shortage"),
+        (53, 199, 0, "lmd_shortage"),
+    ],
+)
+def test_unlimited_furniture_keeps_batch_and_resource_limits(
+    carbon, lmd, batches, reason
+):
+    name = "家具零件_碳素组"
+    stock = {"家具零件": 1000000, "碳素组": carbon, "龙门币": lmd}
+    setting = WorkShopItem(
+        item_names=[name], children_lower_limit=50, self_upper_limit=0
+    )
+    assert (
+        workshop_limits.batch_limit(name, workshop_formula[name], setting, stock)
+        == batches
+    )
+    block = workshop_limits.workshop_material_block_reason("空爆", [setting], stock)
+    assert (block.code if block else None) == reason
+
+
 def test_furniture_recipes_share_real_output_stock():
     name = "家具零件_碳素组"
     output, count, _ = workshop_limits.recipe_quantities(name, workshop_formula[name])

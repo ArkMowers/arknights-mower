@@ -47,6 +47,7 @@ def deer_manual_t4(inventory, reserved, formulas):
                 ):
                     continue
                 output = recipe.get("output_name", name)
+                single_output_limit = inventory.get(output, 0) + 1
                 setting = WorkShopItem(
                     **{
                         **item,
@@ -58,7 +59,8 @@ def deer_manual_t4(inventory, reserved, formulas):
                             ]
                         ),
                         "self_upper_limit": min(
-                            item["self_upper_limit"], inventory.get(output, 0) + 1
+                            item["self_upper_limit"] or single_output_limit,
+                            single_output_limit,
                         ),
                     }
                 )

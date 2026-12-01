@@ -116,7 +116,7 @@ export const useConfigStore = defineStore('config', () => {
     {
       item_names: ['碳素', '碳素组', '家具零件_碳素组'],
       children_lower_limit: 20,
-      self_upper_limit: 9999
+      self_upper_limit: 0
     }
   ]
   const workshop_deer_fodder = ref(defaultDeerFodder())

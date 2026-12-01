@@ -114,6 +114,12 @@ def crafting_lmd_cost(metadata, operator=None):
     return int(metadata.get("goldCost") or 0)
 
 
+def _output_batch_limit(upper_limit, stock, output_count):
+    if upper_limit == 0:
+        return 99
+    return min(99, (upper_limit - stock) // output_count)
+
+
 def batch_limit(name, metadata, setting, inventory, *, operator=None):
     if not workshop_recipe_allowed(metadata):
         return 0
@@ -132,9 +138,8 @@ def batch_limit(name, metadata, setting, inventory, *, operator=None):
     return max(
         0,
         min(
-            99,
             gold_limit,
-            (setting.self_upper_limit - inventory[output]) // count,
+            _output_batch_limit(setting.self_upper_limit, inventory[output], count),
             *(
                 (
                     inventory[child]
@@ -227,7 +232,10 @@ def workshop_material_block_reason(
                             missing[0],
                         )
                     )
-                elif inventory[output] + count > item.self_upper_limit:
+                elif (
+                    _output_batch_limit(item.self_upper_limit, inventory[output], count)
+                    < 1
+                ):
                     blocked.append(
                         WorkshopBlock(
                             "output_limit",
