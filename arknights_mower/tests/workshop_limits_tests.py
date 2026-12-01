@@ -402,6 +402,90 @@ def test_manual_elite_restarts_scan_for_fallback_when_preferred_recipe_unavailab
     ) == (not missing)
 
 
+@pytest.mark.parametrize("fallback_valid_on_return", [True, False])
+def test_eight_missing_manual_recipes_share_one_five_page_scan(
+    game, inventory, fallback_valid_on_return
+):
+    solver, state, base = game
+    setting = config.conf.workshop_settings[0]
+    fallback = "切削原液"
+    missing = [
+        name
+        for name, recipe in workshop_formula.items()
+        if recipe["tab"] == "精英材料" and recipe["apCost"] == 4 and name != fallback
+    ][:8]
+    assert len(missing) == 8
+    names = [*missing, fallback]
+    setting.items = [
+        WorkShopItem(item_names=names, children_lower_limit=0, self_upper_limit=20)
+    ]
+    stock = {child: 100 for name in names for child in workshop_formula[name]["items"]}
+    stock.update(dict.fromkeys(missing, 0))
+    stock[fallback] = 5
+    inventory.save_inventory_counts(stock)
+    solver.op_data.operators[setting.operator].mood = 4
+
+    page = 0
+    visits = []
+    swipes = []
+    listing = solver.item_list()
+    _, box, _ = listing[0]
+
+    def read_page():
+        visits.append(page)
+        if page == 0:
+            return [(fallback, box, len(visits) == 1 or fallback_valid_on_return)]
+        return [(f"其他材料{page}", box, True)]
+
+    def scroll(*args, **kwargs):
+        nonlocal page
+        swipes.append(page)
+        page = min(page + 1, 4)
+
+    tap = solver.tap
+
+    def select(pos, **kwargs):
+        nonlocal page
+        if pos == base.scale_point(solver.recog, base.FORMULA_TABS["芯片"]):
+            page = 0
+        tap(pos, **kwargs)
+
+    solver.tap = select
+    solver.item_list = read_page
+    solver.swipe_noinertia = scroll
+    solver.generate_product(setting.operator)
+    base.save_exception.assert_not_called()
+    assert state.crafts == ([(fallback, 1)] if fallback_valid_on_return else [])
+    assert visits == [0, 1, 2, 3, 4, 4, 0]
+    assert len(swipes) == 5
+
+
+def test_ranked_scan_returns_to_best_observed_page_and_reads_new_position(game):
+    solver, _, _ = game
+    box = ((0, 0), (10, 10))
+    moved = ((30, 40), (50, 60))
+    solver.item_list = MagicMock(
+        side_effect=[
+            [("首屏候补", box, True)],
+            [("优先候补", box, True)],
+            [("其他配方", box, True)],
+            [("其他配方", box, True)],
+            [("优先候补", moved, True)],
+        ]
+    )
+    solver.tap = MagicMock()
+    selected = solver._find_workshop_recipe(
+        "精英材料",
+        ["缺失首选", "优先候补", "首屏候补"],
+        ranked=True,
+        reject=MagicMock(),
+        can_scan=lambda: True,
+    )
+    assert selected == ("优先候补", moved)
+    assert solver.item_list.call_count == 5
+    assert solver.swipe_noinertia.call_count == 4
+
+
 @pytest.mark.parametrize("source,low_stock", [("manual", 3), ("mastery", 0)])
 def test_equal_stock_keeps_configuration_order_and_mastery_keeps_screen_order(
     game, inventory, source, low_stock

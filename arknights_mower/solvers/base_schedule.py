@@ -7004,6 +7004,72 @@ class BaseSchedulerSolver(
             )
             send_message(msg, subject="训练室受保护，已跳过排班纠错", level="WARNING")
 
+    def _find_workshop_recipe(self, tab, candidates, *, ranked, reject, can_scan):
+        """扫描当前页签；有优先级时记住候补所在页，返回前重新确认。"""
+        active = dict.fromkeys(candidates)
+        observed = {}
+        previous = None
+        page = 0
+
+        def scroll():
+            self.swipe_noinertia(
+                (0.5 * self.recog.w, 0.9 * self.recog.h), (0, -700), interval=1
+            )
+
+        def visible_recipes(rows):
+            visible = {}
+            for name, box, valid in rows:
+                if name not in active:
+                    continue
+                if valid:
+                    visible[name] = box
+                    if not ranked:
+                        break
+                else:
+                    reject(name)
+                    del active[name]
+                    observed.pop(name, None)
+                    visible.pop(name, None)
+            return visible
+
+        while active and can_scan():
+            rows = self.item_list()
+            visible = visible_recipes(rows)
+            if visible and not ranked:
+                return next(iter(visible.items()))
+            for name in visible:
+                observed.setdefault(name, page)
+
+            preferred = next(iter(active), None)
+            if preferred in visible:
+                return preferred, visible[preferred]
+            names = tuple(name for name, _, _ in rows)
+            logger.debug(f"[workshop-scan] tab={tab} page={page} current_scan={names}")
+            if not active or preferred in observed or names == previous:
+                break
+            previous = names
+            scroll()
+            page += 1
+
+        target = next((name for name in active if name in observed), None)
+        if target is None or not can_scan():
+            return None
+        if target in visible:
+            return target, visible[target]
+
+        # 只保存页码。返回候补所在页后，以当前画面确认名称、可用状态和点击位置。
+        self.tap(scale_point(self.recog, FORMULA_TABS["芯片"]), interval=0.2)
+        self.tap(scale_point(self.recog, FORMULA_TABS[tab]), interval=0.2)
+        for _ in range(observed[target]):
+            if not can_scan():
+                return None
+            scroll()
+        if can_scan():
+            visible = visible_recipes(self.item_list())
+            if target in visible:
+                return target, visible[target]
+        return None
+
     def generate_product(self, agent: str, *, task=None, snapshot=None):
         """
         Process materials in a factory with specified operators
@@ -7137,12 +7203,12 @@ class BaseSchedulerSolver(
                         queue.append((tab, (next(iter(eligible)),)))
                         break
                     if manual_selection and tab == "精英材料":
-                        for name in manual_elite_recipe_order(
-                            eligible, workshop_formula, inventory_data
-                        ):
-                            queue.append((tab, (name,)))
-                    else:
-                        queue.append((tab, eligible))
+                        eligible = tuple(
+                            manual_elite_recipe_order(
+                                eligible, workshop_formula, inventory_data
+                            )
+                        )
+                    queue.append((tab, eligible))
                 return queue
 
             tab_queue = available_queue()
@@ -7160,13 +7226,31 @@ class BaseSchedulerSolver(
             current_name = None
             tasks = ["enter", "select", "process"]
             inf_material = "基建材料"
-            start_time = datetime.now()
+            deadline = datetime.now() + timedelta(minutes=5)
+
+            def can_scan():
+                return snapshot.is_current() and datetime.now() <= deadline
+
+            def selection_log(name):
+                quantities = recipe_quantities(name, workshop_formula[name])
+                return {
+                    "log_room": "factory",
+                    "log_event": {
+                        "type": "workshop-material",
+                        "name": name,
+                        "item": quantities[0] if quantities else name,
+                    },
+                }
+
+            def reject_visible_recipe(name):
+                reject_workshop_recipe(name, inventory_data)
+                blocked_materials.add(name)
+                logger.info(f"检测到{name}不满足条件，跳过", extra=selection_log(name))
+
             while tasks:
                 if not snapshot.is_current():
                     break
-                if datetime.now() - start_time > timedelta(
-                    minutes=5
-                ):  # 检测是否超过 5 分钟
+                if datetime.now() > deadline:
                     raise Exception("循环运行时间超过 5 分钟，可能卡死")
                 scene = self.factory_scene()
                 if tasks[0] == "open_formula" and scene in (
@@ -7465,96 +7549,35 @@ class BaseSchedulerSolver(
                             logger.info("没有任何材料满足条件，任务结束")
                             tasks = []
                             continue
-                        tab, item_list = tab_queue.popleft()
-                        item_list = set(item_list)
+                        tab, candidates = tab_queue.popleft()
                         self.tap(tab_pos[tab], interval=0.2)
                         logger.info(f"开始检索{tab}的材料")
-                        logger.debug(
-                            f"[workshop-scan] tab={tab} initial_candidates={sorted(item_list)}"
+                        selected = self._find_workshop_recipe(
+                            tab,
+                            candidates,
+                            ranked=manual_selection and tab == "精英材料",
+                            reject=reject_visible_recipe,
+                            can_scan=can_scan,
                         )
-                        last_scaned = []
-                        scan_round = 0
-                        while item_list:
-                            scanned_items = self.item_list()
-                            current_scan = [item for item, pos, valid in scanned_items]
-                            logger.debug(
-                                f"[workshop-scan] tab={tab} round={scan_round} "
-                                f"current_scan={current_scan} remaining_candidates={sorted(item_list)}"
+                        if selected is not None:
+                            current_name, pos = selected
+                            current_material = workshop_formula[current_name]
+                            logger.info(
+                                f"检测到{current_name}满足条件，开始加工",
+                                extra=selection_log(current_name),
                             )
-                            if current_scan == last_scaned:
-                                logger.debug(
-                                    f"[workshop-scan] tab={tab} reached_bottom "
-                                    f"round={scan_round} last_scan={last_scaned}"
-                                )
-                                logger.info("已经到底了")
-                                break
-                            last_scaned = current_scan
-                            for item, pos, valid in scanned_items:
-                                if item in item_list:
-                                    recipe = workshop_formula[item]
-                                    quantities = recipe_quantities(item, recipe)
-                                    produced_item = (
-                                        quantities[0] if quantities else item
-                                    )
-                                    log_extra = {
-                                        "log_room": "factory",
-                                        "log_event": {
-                                            "type": "workshop-material",
-                                            "name": item,
-                                            "item": produced_item,
-                                        },
-                                    }
-                                    good_to_go = True
-                                    if is_9colored:
-                                        good_to_go = deer_recipe_ready(recipe, gap)
-                                    if valid and good_to_go:
-                                        logger.info(
-                                            f"检测到{item}满足条件，开始加工",
-                                            extra=log_extra,
-                                        )
-                                        self.tap(
-                                            (
-                                                (pos[0][0] + pos[1][0]) / 2,
-                                                (pos[0][1] + pos[1][1]) / 2,
-                                            ),
-                                            interval=0.5,
-                                        )
-                                        current_material = recipe
-                                        current_name = item
-                                        item_list = []
-                                        del tasks[0]
-                                        break
-                                    else:
-                                        if not valid:
-                                            reject_workshop_recipe(item, inventory_data)
-                                            blocked_materials.add(item)
-                                        logger.info(
-                                            f"检测到{item}不满足条件，跳过",
-                                            extra=log_extra,
-                                        )
-                                        item_list.remove(item)
-                            scan_round += 1
-                            self.swipe_noinertia(
-                                (0.5 * self.recog.w, 0.9 * self.recog.h),
-                                (0, -700),
-                                interval=1,
+                            self.tap(
+                                (
+                                    (pos[0][0] + pos[1][0]) / 2,
+                                    (pos[0][1] + pos[1][1]) / 2,
+                                ),
+                                interval=0.5,
                             )
-                        if (
-                            is_9colored
-                            and tasks
-                            and tasks[0] == "select"
-                            and not item_list
+                            del tasks[0]
+                        elif is_9colored and any(
+                            name in blocked_materials for name in candidates
                         ):
-                            # The first candidate may have been rejected on screen.
-                            # Rebuild in saved order so this visit can use its fallback.
                             tab_queue = available_queue()
-                            reset_scan = True
-                        elif (
-                            tasks[0] == "select"
-                            and tab_queue
-                            and tab_queue[0][0] == tab
-                        ):
-                            # 同页签的下一目标可能在刚刚扫过的上一屏。
                             reset_scan = True
 
                 elif scene == Scene.FACTORY_PRODUCT_COLLECT:
