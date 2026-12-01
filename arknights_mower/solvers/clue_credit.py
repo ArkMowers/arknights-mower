@@ -145,8 +145,13 @@ class ClueCreditMixin:
             and not self._clue_access_record_cleared()
         ):
             return False
-        # 打开信息板就可能有信用到账；其他未确认页面仍先退出，再由商店读取余额。
-        self.scene_graph_navigation(Scene.INFRA_MAIN)
+        # 会客室的导航按钮可识别且没有物资奖励弹窗时，可以直接进店。
+        if (
+            self.scene() != Scene.INFRA_DETAILS
+            or self.find("materiel_ico")
+            or self.find("nav_button") is None
+        ):
+            self.scene_graph_navigation(Scene.INFRA_MAIN)
         return completed
 
     def _prepare_clue_room(self):
