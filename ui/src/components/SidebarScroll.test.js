@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NScrollbar } from 'naive-ui'
 import SidebarScroll from './SidebarScroll.vue'
+import { setSmoothScrollEnabled } from '@/utils/smoothScroll'
 
 const hooks = vi.hoisted(() => ({}))
 vi.mock('vue', async (original) => ({
@@ -81,22 +82,31 @@ describe('sidebar scrollbar endpoints', () => {
   })
 
   it('scrolls by a readable step and stops at the actual boundaries', () => {
+    // 测试环境没有动画帧，平滑滚动直接到位。
     component.scroll(1)
-    expect(internalScrollTo).toHaveBeenLastCalledWith({ top: 140, behavior: 'smooth' }, undefined)
+    expect(container.scrollTop).toBe(140)
     container.scrollTop = 360
     component.sync()
     component.scroll(1)
-    expect(internalScrollTo).toHaveBeenLastCalledWith({ top: 400, behavior: 'smooth' }, undefined)
+    expect(container.scrollTop).toBe(400)
     container.scrollTop = 40
     component.sync()
     component.scroll(-1)
-    expect(internalScrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: 'smooth' }, undefined)
+    expect(container.scrollTop).toBe(0)
   })
 
-  it('uses immediate scrolling when reduced motion is requested', () => {
-    window.matchMedia = () => ({ matches: true })
+  it('eases toward the step and jumps directly when smooth scrolling is off', () => {
+    const frames = []
+    vi.stubGlobal('requestAnimationFrame', (callback) => frames.push(callback))
+    vi.stubGlobal('cancelAnimationFrame', () => {})
     component.scroll(1)
-    expect(internalScrollTo).toHaveBeenCalledWith({ top: 140, behavior: 'auto' }, undefined)
+    expect(container.scrollTop).toBe(0)
+    for (let time = 16; frames.length; time += 16) frames.shift()(time)
+    expect(container.scrollTop).toBe(140)
+    setSmoothScrollEnabled(false)
+    component.scroll(1)
+    expect(container.scrollTop).toBe(280)
+    setSmoothScrollEnabled(true)
   })
 
   it('measures the DOM with the actual public NScrollbar instance', () => {
@@ -106,7 +116,7 @@ describe('sidebar scrollbar endpoints', () => {
     expect(component.scrollRange.value).toBe(400)
     expect(observer.observe).toHaveBeenCalledWith(container)
     component.scroll(1)
-    expect(internalScrollTo).toHaveBeenCalledWith({ top: 140, behavior: 'smooth' }, undefined)
+    expect(container.scrollTop).toBe(140)
   })
 
   it('releases both resize observations when the sidebar unmounts', () => {

@@ -175,17 +175,30 @@ onUnmounted(() => {
       <n-button v-if="savesPaused" size="small" @click="reload">刷新页面</n-button>
     </n-space>
   </template>
-  <n-card v-else title="进程操作" class="process-control">
-    <n-space vertical :size="16">
-      <p class="process-control-summary">
-        仅操作当前实例{{ info?.name ? `（${info.name}）` : '' }}，其他实例和多开管理器不受影响。
-      </p>
-      <div class="process-control-actions">
-        <div v-if="effectiveRunning" class="process-control-row" data-settings-label="重启续接">
-          <div class="process-control-copy">
-            <span>重启续接</span>
-            <p>保存当前配置后重启当前实例，并保留任务队列继续运行。</p>
+  <!-- 设置中的“进程”分组：与设置分组使用同一套样式类。 -->
+  <section
+    v-else
+    id="process"
+    class="settings-group process-control"
+    aria-labelledby="process-title"
+  >
+    <header class="settings-group-header">
+      <div class="settings-group-heading">
+        <h3 id="process-title" class="settings-group-title">进程</h3>
+        <p class="settings-group-description">
+          只影响当前实例{{ info?.name ? `（${info.name}）` : '' }}，其他实例和多开管理器不受影响。
+        </p>
+      </div>
+    </header>
+    <div class="settings-group-surface">
+      <div v-if="effectiveRunning" class="settings-row" data-settings-label="重启续接">
+        <div class="settings-row-text">
+          <div class="settings-row-label">重启续接</div>
+          <div class="settings-row-description">
+            保存当前配置后重启当前实例，保留任务队列继续运行。修改了需要重启才生效的设置时使用。
           </div>
+        </div>
+        <div class="settings-row-control">
           <n-popconfirm
             style="max-width: min(360px, calc(100vw - 32px))"
             @positive-click="submit('restart_resume')"
@@ -198,15 +211,15 @@ onUnmounted(() => {
             保存当前配置后重启当前实例，并保留任务队列继续运行。
           </n-popconfirm>
         </div>
-        <div
-          v-if="!props.resumeOnly"
-          class="process-control-row"
-          data-settings-label="重启 Mower 进程"
-        >
-          <div class="process-control-copy">
-            <span>重启 Mower 进程</span>
-            <p>保留名称、数据目录、端口和启动参数。原本运行中的任务将重置运行缓存后重新开始。</p>
+      </div>
+      <div v-if="!props.resumeOnly" class="settings-row" data-settings-label="重启 Mower 进程">
+        <div class="settings-row-text">
+          <div class="settings-row-label">重启 Mower 进程</div>
+          <div class="settings-row-description">
+            保留名称、数据目录、端口和启动参数。正在运行的任务会重置运行缓存后重新开始。
           </div>
+        </div>
+        <div class="settings-row-control">
           <n-popconfirm
             style="max-width: min(360px, calc(100vw - 32px))"
             @positive-click="submit('restart')"
@@ -219,15 +232,13 @@ onUnmounted(() => {
             重启当前实例，保留名称、数据目录、端口和启动参数；原本运行中的任务将重置运行缓存后重新开始。
           </n-popconfirm>
         </div>
-        <div
-          v-if="!props.resumeOnly"
-          class="process-control-row"
-          data-settings-label="结束 Mower 进程"
-        >
-          <div class="process-control-copy">
-            <span>结束 Mower 进程</span>
-            <p>正常停止当前任务并结束此实例，网页连接将断开。</p>
-          </div>
+      </div>
+      <div v-if="!props.resumeOnly" class="settings-row" data-settings-label="结束 Mower 进程">
+        <div class="settings-row-text">
+          <div class="settings-row-label">结束 Mower 进程</div>
+          <div class="settings-row-description">正常停止当前任务并结束此实例，网页连接将断开。</div>
+        </div>
+        <div class="settings-row-control">
           <n-popconfirm
             style="max-width: min(360px, calc(100vw - 32px))"
             @positive-click="submit('stop')"
@@ -241,80 +252,32 @@ onUnmounted(() => {
           </n-popconfirm>
         </div>
       </div>
-      <n-text v-if="props.resumeOnly && !effectiveRunning" depth="3">
+      <p v-if="props.resumeOnly && !effectiveRunning" class="settings-block process-control-idle">
         当前没有运行中的任务，无需重启续接。
-      </n-text>
-      <n-alert v-if="savesPaused" type="info">
-        配置自动保存已暂停。配置导入或进程操作结束后，请刷新页面重新读取配置再编辑。
-        <n-button v-if="!busy" size="small" @click="reload">刷新页面</n-button>
-      </n-alert>
-      <n-alert v-if="message" :type="failed ? 'error' : 'info'" aria-live="polite">
-        {{ message }}
-      </n-alert>
-    </n-space>
-  </n-card>
+      </p>
+      <div v-if="savesPaused" class="settings-note settings-note--warning" role="note">
+        <div class="settings-note-body">
+          配置自动保存已暂停。配置导入或进程操作结束后，请刷新页面重新读取配置再编辑。
+        </div>
+        <div v-if="!busy" class="settings-note-action">
+          <n-button size="small" @click="reload">刷新页面</n-button>
+        </div>
+      </div>
+      <div
+        v-if="message"
+        class="settings-note"
+        :class="failed ? 'settings-note--error' : 'settings-note--info'"
+        aria-live="polite"
+      >
+        <div class="settings-note-body">{{ message }}</div>
+      </div>
+    </div>
+  </section>
 </template>
 
 <style>
-.process-control {
-  container: process-control / inline-size;
-}
-
-.process-control-summary {
+.process-control-idle {
   margin: 0;
   color: var(--mower-text-muted);
-  font-size: 12px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-
-.process-control-actions {
-  display: grid;
-}
-
-.process-control-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 16px 0;
-}
-
-.process-control-row:first-child {
-  padding-top: 0;
-}
-
-.process-control-row:last-child {
-  padding-bottom: 0;
-}
-
-.process-control-row + .process-control-row {
-  border-top: 1px solid var(--settings-card-border);
-}
-
-.process-control-copy {
-  min-width: 0;
-  font-size: 14px;
-}
-
-.process-control-copy p {
-  margin: 4px 0 0;
-  color: var(--mower-text-muted);
-  font-size: 12px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
-}
-
-.process-control-row > .n-button {
-  flex: none;
-}
-
-@container process-control (max-width: 400px) {
-  .process-control-row {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 10px;
-  }
 }
 </style>

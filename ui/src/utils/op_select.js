@@ -44,6 +44,8 @@ const renderTag = ({ option, handleClose }) => {
 }
 
 const renderLabel = (option) => {
+  // 还没有选择干员时只显示文字，不显示加载失败的头像。
+  if (!option?.value) return h('span', option?.label ?? '')
   return h(
     'div',
     {

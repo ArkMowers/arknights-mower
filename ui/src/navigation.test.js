@@ -8,16 +8,18 @@ import {
   sidebarNavigationItems
 } from './navigation'
 import { routes } from './routes'
+import { configurationIcons } from './configuration/icons'
 import SettingsOutline from '@vicons/ionicons5/es/SettingsOutline'
 
-// Production page paths exclude the catch-all and the development-only taskflow prototype.
+// Production page paths exclude the catch-all; a page's optional entry segment keeps its base path.
 function pagePaths(records, parent = '') {
   const paths = []
   for (const route of records) {
-    if (route.path.includes(':')) continue
-    const path = route.path.startsWith('/') ? route.path : `${parent}/${route.path}`
+    const own = route.path.replace(/\/:entry\([^)]*\)\?$/, '')
+    if (own.includes(':')) continue
+    const path = own.startsWith('/') ? own : `${parent}/${own}`
     const normalized = path.replace(/\/+/g, '/').replace(/\/$/, '') || '/'
-    if (route.component && normalized !== '/taskflow-prototype') paths.push(normalized)
+    if (route.component) paths.push(normalized)
     if (route.children) paths.push(...pagePaths(route.children, normalized))
   }
   return paths
@@ -29,7 +31,6 @@ const externalItems = navigationItems.filter((item) => item.href)
 describe('[INV-UI-04] Single Navigation Definition', () => {
   it('lists every production page route exactly once', () => {
     expect(internalItems.map((item) => item.to).toSorted()).toEqual(pagePaths(routes).toSorted())
-    expect(internalItems.some((item) => item.to === '/taskflow-prototype')).toBe(false)
   })
 
   it('gives every entry a unique key, a label, an icon and exactly one target', () => {
@@ -52,7 +53,7 @@ describe('[INV-UI-04] Single Navigation Definition', () => {
       title: '常用',
       items: [
         { key: 'log' },
-        { key: 'task-settings', label: '全部设置', to: '/settings' },
+        { key: 'tasks', label: '任务配置', to: '/tasks', activeOnSubpages: true },
         { key: 'plan' },
         { key: 'rescue-plan' },
         { key: 'mastery' }
@@ -60,19 +61,42 @@ describe('[INV-UI-04] Single Navigation Definition', () => {
     })
   })
 
-  it('hides the rescue page from the sidebar and uses one settings entry', () => {
+  it('hides the rescue page from the sidebar and keeps one settings entry in the footer', () => {
     expect(sidebarNavigationItems.map((item) => item.key)).not.toContain('mower-settings')
     expect(sidebarNavigationItems.map((item) => item.key)).not.toContain('rescue-plan')
     const settings = navigationItems.find((item) => item.key === 'task-settings')
+    expect(settings).toMatchObject({
+      label: '设置',
+      to: '/settings',
+      activeOnSubpages: true,
+      footer: true
+    })
     expect(settings.icon).toBe(SettingsOutline)
     expect(settings.shortLabel).toBe('设置')
+    // 设置与业务页面分开，固定在侧栏底部的 AI 助手下方。
+    expect(sidebarNavigationItems.filter((item) => item.footer).map((item) => item.key)).toEqual([
+      'chat',
+      'task-settings'
+    ])
+    expect(navigationSections.some((section) => section.items.some((item) => item.footer))).toBe(
+      false
+    )
     expect(mobileTabs.some((item) => item.key === 'mower-settings')).toBe(false)
   })
 
-  it('uses the general settings icon for the idle long task shortcut', () => {
-    expect(settingsShortcuts({}).find((item) => item.key === 'settings-long').icon).toBe(
-      SettingsOutline
-    )
+  it('opens task and settings shortcuts at their own addresses with their own icons', () => {
+    const shortcuts = settingsShortcuts()
+    expect(shortcuts.find((item) => item.key === 'settings-long')).toMatchObject({
+      label: '空闲长任务',
+      to: '/tasks/long',
+      icon: configurationIcons.long
+    })
+    expect(shortcuts.find((item) => item.key === 'settings-device')).toMatchObject({
+      label: '连接与启动',
+      to: '/settings/device',
+      icon: configurationIcons.device
+    })
+    expect(new Set(shortcuts.map((item) => item.key)).size).toBe(shortcuts.length)
   })
 
   it('opens external entries over canonical https URLs only', () => {
@@ -91,29 +115,31 @@ describe('[INV-UI-04] Single Navigation Definition', () => {
       expect(tab.shortLabel, tab.key).toBeTruthy()
     }
     expect(mobileTabs.map((tab) => tab.shortLabel)).toEqual([
-      '设置',
+      '任务',
       '排班',
       '养成',
       '日志',
       '报表',
       '基建技能'
     ])
-    expect(mobileTabs.find((tab) => tab.key === 'task-settings')).toMatchObject({
-      label: '全部设置',
-      to: '/settings'
+    expect(mobileTabs.find((tab) => tab.key === 'tasks')).toMatchObject({
+      label: '任务配置',
+      to: '/tasks'
     })
+    // 设置使用频率较低，放在“更多”中。
+    expect(mobileTabs.some((tab) => tab.key === 'task-settings')).toBe(false)
   })
 
   it('groups scheduling routes for highlighting while the plan tab opens its direct route', () => {
     const plan = mobileTabs.find((tab) => tab.key === 'plan')
-    const settings = mobileTabs.find((tab) => tab.key === 'task-settings')
+    const tasks = mobileTabs.find((tab) => tab.key === 'tasks')
     expect(plan.to).toBe('/plan-editor')
     expect(plan.items).toBeUndefined()
     expect(mobileTabItems(plan).map((item) => item.to)).toEqual([
       '/plan-editor',
       '/rescue-plan-editor'
     ])
-    expect(mobileTabItems(settings).map((item) => item.to)).toEqual(['/settings'])
+    expect(mobileTabItems(tasks).map((item) => item.to)).toEqual(['/tasks'])
     expect(internalItems.some((item) => item.to === '/maasettings')).toBe(false)
     const pages = mobileTabs.flatMap(mobileTabItems)
     expect(new Set(pages).size).toBe(pages.length)

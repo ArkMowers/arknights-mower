@@ -48,19 +48,21 @@
                 :id="`support-${stage.level}`"
                 v-model:value="stage.operator"
                 :options="options"
+                :render-label="render_op_label"
                 filterable
                 :disabled="stage.level <= editableAfter || saving"
               />
               <template v-if="stage.level < plan.target_level">
-                <label :for="`reducer-${stage.level}`">后段接班者（可留空）</label>
+                <label :for="`reducer-${stage.level}`">后段接班者（留空则不换人）</label>
                 <n-select
                   :id="`reducer-${stage.level}`"
                   v-model:value="stage.swap_target"
                   :options="options"
+                  :render-label="render_op_label"
                   filterable
                   clearable
                   :disabled="stage.level <= editableAfter || saving"
-                  placeholder="不换人"
+                  placeholder="选择干员"
                 />
               </template>
               <n-text v-if="stage.activate_with" depth="3"
@@ -94,6 +96,7 @@
 import { computed, ref, watch } from 'vue'
 import axios from 'axios'
 import { supportEditableAfter } from '@/utils/masterySupport'
+import { render_op_label } from '@/utils/op_select'
 import { NAlert, NButton, NCard, NEmpty, NModal, NSelect, NSpace, NSpin, NText } from 'naive-ui'
 
 const props = defineProps({ show: Boolean, plan: Object, name: String })

@@ -1,4 +1,5 @@
 <script setup>
+import { settingsAnchorLocation } from '@/configuration/catalog'
 import { storeToRefs } from 'pinia'
 import { computed, inject, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import AlertCircleOutline from '@vicons/ionicons5/es/AlertCircleOutline'
@@ -46,6 +47,7 @@ import {
   weekStart
 } from '@/skland/statistics'
 import '@/skland/skland.css'
+const sklandAccountsLink = settingsAnchorLocation('accounts', 'skland-accounts')
 
 const axios = inject('axios')
 const relayPage = isRelayPage()
@@ -1215,7 +1217,7 @@ onUnmounted(() => {
         </SklandFailures>
         <div v-else class="no-history">
           <h2>还没有签到记录</h2>
-          <SessionLink to="/settings#task-accounts">管理森空岛账号</SessionLink>
+          <SessionLink :to="sklandAccountsLink">管理森空岛账号</SessionLink>
         </div>
         <div
           v-if="calendar && !records.length && latestPair && latestPair.last_date <= today"

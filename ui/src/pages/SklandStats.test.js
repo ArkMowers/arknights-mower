@@ -160,7 +160,7 @@ async function render({
   })
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ['/', '/settings'].map((path) => ({
+    routes: ['/', '/settings/accounts'].map((path) => ({
       path,
       component: { render: () => null }
     }))
@@ -798,7 +798,7 @@ describe('森空岛签到统计页面', () => {
     })
     const list = html.split('aria-label="失败记录"')[1]
     expect(list).toContain('今天有 1 项签到失败')
-    expect(list).toContain('/settings?token=session-token#task-accounts')
+    expect(list).toContain('/settings/accounts?token=session-token')
     expect(list).toMatch(/class="is-error"[^>]*>添加任务失败！！请确保Mower正在运行</)
   })
 
@@ -1629,7 +1629,7 @@ describe('森空岛签到统计页面', () => {
       payload: { ...history(), pairs: [], accounts: [], games: [], records: [] }
     })
     expect(html).toContain('还没有签到记录')
-    expect(html).toContain('/settings?token=session-token#task-accounts')
+    expect(html).toContain('/settings/accounts?token=session-token')
   })
 
   it('未读取到角色时仍显示当天账号失败并可提交签到任务', async () => {
@@ -1656,7 +1656,7 @@ describe('森空岛签到统计页面', () => {
     expect(html).toContain('今天有 1 项签到失败')
     expect(html).toContain(failure.messages[0])
     expect(html).toContain('重新签到')
-    expect(html).toContain('/settings?token=session-token#task-accounts')
+    expect(html).toContain('/settings/accounts?token=session-token')
     expect(axios.post).toHaveBeenCalledWith(
       expect.stringMatching(/\/task$/),
       { task: expect.objectContaining({ task_type: '森空岛签到' }) },

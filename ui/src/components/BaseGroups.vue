@@ -1061,11 +1061,9 @@ h4 {
 }
 .member-card :deep(.n-avatar) {
   flex: none;
-  outline: 1px solid rgb(0 0 0 / 10%);
+  /* 细边颜色跟随文字颜色，深色主题下自动变成浅色细边。 */
+  outline: 1px solid color-mix(in srgb, var(--mower-text, #333639) 10%, transparent);
   outline-offset: -1px;
-}
-:global(.provider--dark) .member-card :deep(.n-avatar) {
-  outline-color: rgb(255 255 255 / 10%);
 }
 .avatar-missing {
   opacity: 0.4;

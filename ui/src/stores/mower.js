@@ -71,6 +71,7 @@ export const useMowerStore = defineStore('mower', () => {
   const scheduled_start_at = ref(null)
   const stop_after_round = ref(false)
   const maintenance_pause = ref(null)
+  const host_clock = ref(null)
   const auto_start_handled = ref(false)
   const desktop_startup_handled = ref(false)
   const ai_assistant_enabled = ref(null)
@@ -235,6 +236,16 @@ export const useMowerStore = defineStore('mower', () => {
     statusRequest = axios
       .get(`${import.meta.env.VITE_HTTP_URL}/status`, { timeout: 10000 })
       .then((response) => {
+        const clock = response.data.host_clock
+        host_clock.value =
+          Number.isInteger(clock?.weekday) &&
+          clock.weekday >= 0 &&
+          clock.weekday <= 6 &&
+          Number.isInteger(clock.minute_of_day) &&
+          clock.minute_of_day >= 0 &&
+          clock.minute_of_day < 1440
+            ? clock
+            : null
         if (revision !== runningRevision) return
         status.value = response.data.status
         running.value = status.value !== 'stopped'
@@ -362,6 +373,7 @@ export const useMowerStore = defineStore('mower', () => {
     scheduled_start_at,
     stop_after_round,
     maintenance_pause,
+    host_clock,
     cancel_maintenance_pause,
     set_stop_after_round,
     auto_start_handled,

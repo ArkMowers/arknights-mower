@@ -147,9 +147,11 @@ function update_trigger(data) {
           />
         </n-form-item>
         <n-form-item label="副表类型" :show-feedback="false">
-          <n-radio-group v-model:value="current_backup.type">
-            <n-radio-button value="global">全局副表</n-radio-button>
-            <n-radio-button value="exclusive">互斥副表</n-radio-button>
+          <n-radio-group v-model:value="current_backup.type" name="backup-type">
+            <n-space :size="20">
+              <n-radio value="global">全局副表</n-radio>
+              <n-radio value="exclusive">互斥副表</n-radio>
+            </n-space>
           </n-radio-group>
         </n-form-item>
       </n-form>

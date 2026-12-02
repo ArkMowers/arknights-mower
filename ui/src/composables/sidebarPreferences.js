@@ -6,7 +6,7 @@ import {
   settingsShortcuts,
   sidebarNavigationItems
 } from '@/navigation'
-import { useConfigStore } from '@/stores/config'
+import { canonicalShortcutKey } from '@/configuration/catalog'
 
 export const SIDEBAR_STORAGE_KEY = 'mower.sidebar-preferences.v1'
 const MAX_GROUPS = 20
@@ -16,7 +16,7 @@ const fixedItemKeys = new Set(
 )
 const editableItems = sidebarNavigationItems.filter((item) => !item.footer)
 const editableKeys = new Set(editableItems.map((item) => item.key))
-const shortcutKeys = new Set(settingsShortcuts({}).map((item) => item.key))
+const shortcutKeys = new Set(settingsShortcuts().map((item) => item.key))
 const defaultKnownKeys = [...editableKeys, ...defaultSidebarShortcuts.map((item) => item.key)]
 const MAX_PLACEMENTS = (editableKeys.size + shortcutKeys.size) * (MAX_GROUPS + 2)
 
@@ -37,7 +37,9 @@ const defaultPlacements = navigationSections.flatMap((section) =>
 defaultPlacements.push(
   ...defaultSidebarShortcuts.map((item) => ({ ...item, visible: true, pinned: false }))
 )
-defaultPlacements.push({ key: 'chat', group: 'footer', visible: true, pinned: false })
+defaultPlacements.push(
+  ...[...fixedItemKeys].map((key) => ({ key, group: 'footer', visible: true, pinned: false }))
+)
 defaultPlacements.sort(
   (left, right) => Number(fixedItemKeys.has(left.key)) - Number(fixedItemKeys.has(right.key))
 )
@@ -83,7 +85,9 @@ function normalize(saved) {
   const placedKeys = new Set()
   const placedIds = new Set(fixedItemKeys)
   const occupied = new Set()
-  for (const placement of Array.isArray(saved.placements) ? saved.placements : []) {
+  for (const entry of Array.isArray(saved.placements) ? saved.placements : []) {
+    // 已合并的设置分类沿用它现在所在分类的快捷入口，保存的位置和置顶状态不变。
+    const placement = entry && { ...entry, key: canonicalShortcutKey(entry.key) }
     if (!placement || !(editableKeys.has(placement.key) || shortcutKeys.has(placement.key)))
       continue
     const id = legacy ? placement.key : placement.id
@@ -117,8 +121,9 @@ function normalize(saved) {
     }
     if (placedKeys.has(item.key) || (!legacy && knownKeys.has(item.key))) continue
     const id = placedIds.has(item.key) ? newKey('entry') : item.key
+    // 任务配置跟随运行日志所在的分组；该分组不存在时放在运行日志旁边。
     const logPlacements =
-      item.key === 'task-settings' && !groupKeys.has(item.group)
+      item.key === 'tasks' && !groupKeys.has(item.group)
         ? placements.filter((entry) => entry.key === 'log' && !entry.pinned)
         : []
     const group = groupKeys.has(item.group)
@@ -161,7 +166,6 @@ function browserStorage() {
 
 export function createSidebarPreferences({
   storage = browserStorage(),
-  settingsConfig = {},
   key = SIDEBAR_STORAGE_KEY,
   transport = null,
   endpoint = `${import.meta.env.VITE_HTTP_URL || ''}/gui/sidebar`
@@ -184,7 +188,7 @@ export function createSidebarPreferences({
     }
   }
   const state = ref(transport ? defaults() : readLocal() || defaults())
-  const catalog = computed(() => [...editableItems, ...settingsShortcuts(settingsConfig)])
+  const catalog = computed(() => [...editableItems, ...settingsShortcuts()])
   const itemMap = computed(
     () =>
       new Map(
@@ -511,9 +515,6 @@ export function createSidebarPreferences({
 let sharedPreferences
 
 export function useSidebarPreferences() {
-  sharedPreferences ??= createSidebarPreferences({
-    transport: axios,
-    settingsConfig: useConfigStore()
-  })
+  sharedPreferences ??= createSidebarPreferences({ transport: axios })
   return sharedPreferences
 }

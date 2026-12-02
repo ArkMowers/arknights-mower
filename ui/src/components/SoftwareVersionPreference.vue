@@ -3,6 +3,7 @@ import { onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import SoftwareVersionBadge from '@/components/SoftwareVersionBadge.vue'
 import SettingsSegmented from '@/components/SettingsSegmented.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 import { useGuiStore } from '@/stores/gui'
 
 const gui = useGuiStore()
@@ -26,13 +27,12 @@ onMounted(() => void gui.load())
 </script>
 
 <template>
-  <n-form-item
+  <SettingsRow
     class="software-version-preference"
+    label="软件版本显示"
+    description="侧栏中 Mower 版本的显示方式：完整的版本号，或者它属于哪种版本。"
     data-settings-keywords="软件版本 类型 源码部署 source alpha 公测版 nightly 开发版 stable 正式版"
   >
-    <template #label>
-      <span>软件版本显示</span>
-    </template>
     <SettingsSegmented
       class="version-display-switch"
       :value="softwareVersionDisplay"
@@ -42,78 +42,82 @@ onMounted(() => void gui.load())
       label="软件版本显示"
       @update:value="gui.setSoftwareVersionDisplay"
     />
-  </n-form-item>
-  <n-form-item class="settings-row-wide version-preview-row">
-    <div class="version-preference-content">
-      <div class="version-display-preview" aria-label="软件版本显示预览">
-        <div class="version-preview-header">
-          <span data-settings-label="软件版本显示预览">显示预览</span>
-          <SettingsSegmented
-            class="version-preview-language"
-            data-settings-label="版本类型语言"
-            data-settings-keywords="版本类型语言 中文 English"
-            :value="softwareVersionLanguage"
-            :options="languageOptions"
-            :disabled="displayDisabled"
-            :busy="saving"
-            label="版本类型语言"
-            @update:value="gui.setSoftwareVersionLanguage"
-          />
-        </div>
-        <div class="version-build-workflow">
-          <div class="version-workflow-source">
-            <div
-              class="version-workflow-job version-workflow-job--source"
-              data-version-kind="source"
-            >
-              <SoftwareVersionBadge
-                version="4.1.6-alpha.12+8c3f2a1"
-                deployment="source"
-                :display-mode="softwareVersionDisplay"
-                read-only
-              />
-            </div>
-          </div>
-          <svg
-            class="version-workflow-links"
-            viewBox="0 0 48 192"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M 0 32 H 48 M 0 32 C 16 32 24 40 24 56 V 136 C 24 152 32 160 48 160 M 24 96 H 48"
+    <template #extra>
+      <div class="version-preference-content">
+        <div class="version-display-preview" aria-label="软件版本显示预览">
+          <div class="version-preview-header">
+            <span data-settings-label="软件版本显示预览">显示预览</span>
+            <SettingsSegmented
+              class="version-preview-language"
+              data-settings-label="版本类型语言"
+              data-settings-keywords="版本类型语言 中文 English"
+              :value="softwareVersionLanguage"
+              :options="languageOptions"
+              :disabled="displayDisabled"
+              :busy="saving"
+              label="版本类型语言"
+              @update:value="gui.setSoftwareVersionLanguage"
             />
-          </svg>
-          <div class="version-workflow-targets">
-            <div
-              v-for="example in buildExamples"
-              :key="example.kind"
-              class="version-workflow-target"
-            >
-              <div class="version-workflow-job" :data-version-kind="example.kind">
+          </div>
+          <div class="version-build-workflow">
+            <div class="version-workflow-source">
+              <div
+                class="version-workflow-job version-workflow-job--source"
+                data-version-kind="source"
+              >
                 <SoftwareVersionBadge
-                  :version="example.version"
-                  deployment="release"
+                  version="4.1.6-alpha.12+8c3f2a1"
+                  deployment="source"
                   :display-mode="softwareVersionDisplay"
                   read-only
                 />
               </div>
             </div>
+            <svg
+              class="version-workflow-links"
+              viewBox="0 0 48 192"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M 0 32 H 48 M 0 32 C 16 32 24 40 24 56 V 136 C 24 152 32 160 48 160 M 24 96 H 48"
+              />
+            </svg>
+            <div class="version-workflow-targets">
+              <div
+                v-for="example in buildExamples"
+                :key="example.kind"
+                class="version-workflow-target"
+              >
+                <div class="version-workflow-job" :data-version-kind="example.kind">
+                  <SoftwareVersionBadge
+                    :version="example.version"
+                    deployment="release"
+                    :display-mode="softwareVersionDisplay"
+                    read-only
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         </div>
+        <span class="version-preference-status" role="status">{{ saving ? '正在保存…' : '' }}</span>
+        <n-alert v-if="error" type="error" :show-icon="false" role="alert">
+          {{ error }}
+          <n-button size="small" text :disabled="displayDisabled && gui.loading" @click="gui.retry">
+            重试
+          </n-button>
+        </n-alert>
       </div>
-      <span class="version-preference-status" role="status">{{ saving ? '正在保存…' : '' }}</span>
-      <n-alert v-if="error" type="error" :show-icon="false" role="alert">
-        {{ error }}
-        <n-button size="small" text :disabled="displayDisabled && gui.loading" @click="gui.retry">
-          重试
-        </n-button>
-      </n-alert>
-    </div>
-  </n-form-item>
+    </template>
+  </SettingsRow>
 </template>
 
 <style scoped>
+.version-display-switch {
+  width: 220px;
+  max-width: 100%;
+}
 .version-preference-content {
   position: relative;
   display: grid;
@@ -123,6 +127,7 @@ onMounted(() => void gui.load())
 }
 .version-display-preview {
   width: 100%;
+  max-width: 560px;
   min-width: 0;
   box-sizing: border-box;
   padding: 12px;

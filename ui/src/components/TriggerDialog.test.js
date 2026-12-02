@@ -32,6 +32,7 @@ vi.mock('naive-ui', async () => {
         'NFormItem',
         'NSelect',
         'NRadioGroup',
+        'NRadio',
         'NRadioButton',
         'NText',
         'NSpace',

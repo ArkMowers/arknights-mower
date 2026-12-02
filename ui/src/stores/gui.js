@@ -2,7 +2,6 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import axios from 'axios'
 import { DEFAULT_RUNNING_LOG_LAYOUT, isValidRunningLogLayout } from '@/utils/logLayoutConfig'
-import { defaultSettingsFavorites, validSettingsFavorites } from '@/task-workflow/model'
 
 const appearanceUrl = `${import.meta.env.VITE_HTTP_URL || ''}/gui/appearance`
 const validDisplay = (value) => value === 'version' || value === 'channel'
@@ -11,13 +10,38 @@ const validLayout = (value) => value === 'checklist' || value === 'waterfall'
 const validTaskQueueDisplay = (value) => value === 'portraits' || value === 'names'
 const validReportMode = (value) => value === 'standard' || value === 'stock'
 const validHalloweenMode = (value) => value === 'auto' || value === 'on' || value === 'off'
+const validConfigurationLayout = (value) => value === 'separate' || value === 'combined'
+const validIdList = (value) =>
+  Array.isArray(value) &&
+  value.every((id) => typeof id === 'string' && id) &&
+  new Set(value).size === value.length
+// 任务配置和设置右侧导航的顺序：分组和条目两个标识列表，都为空时按默认顺序排列。
+const validNavigationOrder = (value) =>
+  Boolean(value) &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  validIdList(value.groups ?? []) &&
+  validIdList(value.entries ?? [])
+const emptyNavigationOrder = () => ({ groups: [], entries: [] })
+// 右侧导航的宽度（CSS 像素），任务配置和设置共用；null 时按页面默认宽度显示。
+const validNavigationWidth = (value) =>
+  value === null || (Number.isInteger(value) && value >= 160 && value <= 640)
+const navigationOrderKeys = {
+  tasks: 'task_navigation_order',
+  settings: 'settings_navigation_order'
+}
+
+function normalizedOrder(value) {
+  return validNavigationOrder(value)
+    ? { groups: [...(value.groups ?? [])], entries: [...(value.entries ?? [])] }
+    : emptyNavigationOrder()
+}
 
 export const useGuiStore = defineStore('gui', () => {
   const softwareVersionDisplay = ref('version')
   const softwareVersionLanguage = ref('en')
+  // 旧版全部设置的显示方式；保留读写以兼容已保存的偏好，页面不再使用。
   const taskSettingsLayout = ref('checklist')
-  const settingsFavorites = ref([...defaultSettingsFavorites])
-  const settingsFavoritesSaving = ref(false)
   const taskQueueDisplay = ref('portraits')
   const runningLogLayout = ref(DEFAULT_RUNNING_LOG_LAYOUT)
   const runningLogLayoutDialogOpen = ref(false)
@@ -32,6 +56,11 @@ export const useGuiStore = defineStore('gui', () => {
   const watermarkVisible = ref(true)
   const baseReportMode = ref('standard')
   const halloweenMode = ref('auto')
+  // 任务配置与设置分成两页（separate），或连成一页、从任务一直滑到设置（combined）。
+  const configurationLayout = ref('separate')
+  const taskNavigationOrder = ref(emptyNavigationOrder())
+  const settingsNavigationOrder = ref(emptyNavigationOrder())
+  const configurationNavigationWidth = ref(null)
   const loaded = ref(false)
   const loading = ref(false)
   const saving = ref(false)
@@ -41,6 +70,8 @@ export const useGuiStore = defineStore('gui', () => {
   const watermarkSaving = ref(false)
   const reportModeSaving = ref(false)
   const halloweenSaving = ref(false)
+  const configurationLayoutSaving = ref(false)
+  const navigationOrderSaving = ref(false)
   const error = ref('')
   const layoutError = ref('')
   const taskQueueDisplayError = ref('')
@@ -48,6 +79,8 @@ export const useGuiStore = defineStore('gui', () => {
   const watermarkError = ref('')
   const reportModeError = ref('')
   const halloweenError = ref('')
+  const configurationLayoutError = ref('')
+  const navigationOrderError = ref('')
   const displayDisabled = computed(
     () =>
       !loaded.value ||
@@ -58,7 +91,9 @@ export const useGuiStore = defineStore('gui', () => {
       runningLogLayoutSaving.value ||
       watermarkSaving.value ||
       reportModeSaving.value ||
-      halloweenSaving.value
+      halloweenSaving.value ||
+      configurationLayoutSaving.value ||
+      navigationOrderSaving.value
   )
   const layoutDisabled = displayDisabled
   const runningLogLayoutDisabled = displayDisabled
@@ -73,6 +108,8 @@ export const useGuiStore = defineStore('gui', () => {
   let failedWatermark = null
   let failedReportMode = null
   let failedHalloweenMode = null
+  let failedConfigurationLayout = null
+  let navigationWidthSave = Promise.resolve(false)
 
   async function load() {
     if (loadRequest) return loadRequest
@@ -85,6 +122,8 @@ export const useGuiStore = defineStore('gui', () => {
     watermarkError.value = ''
     reportModeError.value = ''
     halloweenError.value = ''
+    configurationLayoutError.value = ''
+    navigationOrderError.value = ''
     loadRequest = (async () => {
       try {
         const { data } = await axios.get(appearanceUrl, { timeout: 5000 })
@@ -107,11 +146,22 @@ export const useGuiStore = defineStore('gui', () => {
           throw new Error()
         if (data.halloween_mode !== undefined && !validHalloweenMode(data.halloween_mode))
           throw new Error()
+        if (
+          data.configuration_layout !== undefined &&
+          !validConfigurationLayout(data.configuration_layout)
+        )
+          throw new Error()
+        for (const key of Object.values(navigationOrderKeys)) {
+          if (data[key] !== undefined && !validNavigationOrder(data[key])) throw new Error()
+        }
+        if (
+          data.configuration_navigation_width !== undefined &&
+          !validNavigationWidth(data.configuration_navigation_width)
+        )
+          throw new Error()
         softwareVersionDisplay.value = data.software_version_display
         softwareVersionLanguage.value = data.software_version_language ?? 'en'
         taskSettingsLayout.value = data.task_settings_layout ?? 'checklist'
-        if (validSettingsFavorites(data.task_settings_favorites))
-          settingsFavorites.value = data.task_settings_favorites
         taskQueueDisplay.value = data.task_queue_display ?? 'portraits'
         runningLogLayout.value = isValidRunningLogLayout(data.running_log_layout)
           ? data.running_log_layout
@@ -119,6 +169,10 @@ export const useGuiStore = defineStore('gui', () => {
         watermarkVisible.value = data.watermark_visible ?? true
         baseReportMode.value = data.base_report_mode ?? 'standard'
         halloweenMode.value = data.halloween_mode ?? 'auto'
+        configurationLayout.value = data.configuration_layout ?? 'separate'
+        taskNavigationOrder.value = normalizedOrder(data.task_navigation_order)
+        settingsNavigationOrder.value = normalizedOrder(data.settings_navigation_order)
+        configurationNavigationWidth.value = data.configuration_navigation_width ?? null
         loaded.value = true
         return true
       } catch {
@@ -129,6 +183,8 @@ export const useGuiStore = defineStore('gui', () => {
         watermarkError.value = '版本水印设置读取失败，请重试。'
         reportModeError.value = '基建报表显示偏好读取失败，请重试。'
         halloweenError.value = '万圣节装饰设置读取失败，请重试。'
+        configurationLayoutError.value = '任务配置与设置的排列方式读取失败，请重试。'
+        navigationOrderError.value = '导航顺序读取失败，请重试。'
         return false
       } finally {
         loading.value = false
@@ -228,26 +284,6 @@ export const useGuiStore = defineStore('gui', () => {
 
   function retryTaskSettingsLayout() {
     return loaded.value ? setTaskSettingsLayout(failedLayout) : load()
-  }
-
-  async function setSettingsFavorites(value) {
-    if (settingsFavoritesSaving.value || !validSettingsFavorites(value)) return false
-    settingsFavoritesSaving.value = true
-    try {
-      if (!(await load())) return false
-      const { data } = await axios.put(
-        appearanceUrl,
-        { task_settings_favorites: value },
-        { timeout: 5000 }
-      )
-      if (JSON.stringify(data?.task_settings_favorites) !== JSON.stringify(value)) return false
-      settingsFavorites.value = [...value]
-      return true
-    } catch {
-      return false
-    } finally {
-      settingsFavoritesSaving.value = false
-    }
   }
 
   async function setTaskQueueDisplay(value) {
@@ -358,6 +394,85 @@ export const useGuiStore = defineStore('gui', () => {
     return loaded.value ? setHalloweenMode(failedHalloweenMode) : load()
   }
 
+  async function setConfigurationLayout(value) {
+    if (displayDisabled.value || !validConfigurationLayout(value)) return false
+    if (value === configurationLayout.value) return true
+    const previous = configurationLayout.value
+    configurationLayout.value = value
+    configurationLayoutSaving.value = true
+    configurationLayoutError.value = ''
+    failedConfigurationLayout = null
+    try {
+      const { data } = await axios.put(
+        appearanceUrl,
+        { configuration_layout: value },
+        { timeout: 5000 }
+      )
+      if (data?.configuration_layout !== value) throw new Error()
+      return true
+    } catch {
+      configurationLayout.value = previous
+      failedConfigurationLayout = value
+      configurationLayoutError.value =
+        '任务配置与设置的排列方式保存失败，已恢复原来的排列。请重试。'
+      return false
+    } finally {
+      configurationLayoutSaving.value = false
+    }
+  }
+
+  function retryConfigurationLayout() {
+    return loaded.value ? setConfigurationLayout(failedConfigurationLayout) : load()
+  }
+
+  // 拖动导航边缘时只改变显示的宽度，松开后再保存。
+  function previewConfigurationNavigationWidth(width) {
+    if (validNavigationWidth(width)) configurationNavigationWidth.value = width
+  }
+
+  // 保存导航宽度；与运行日志的栏宽一样，保存失败时保留当前显示，下次打开时按已保存的宽度显示。
+  async function setConfigurationNavigationWidth(width) {
+    if (!validNavigationWidth(width)) return false
+    configurationNavigationWidth.value = width
+    if (!loaded.value) return false
+    const save = navigationWidthSave.then(async () => {
+      if (navigationWidthSave !== save) return false
+      try {
+        const { data } = await axios.put(
+          appearanceUrl,
+          { configuration_navigation_width: width },
+          { timeout: 5000 }
+        )
+        return data?.configuration_navigation_width === width
+      } catch {
+        return false
+      }
+    })
+    navigationWidthSave = save
+    return save
+  }
+
+  // 保存右侧导航的顺序（kind 为 tasks 或 settings）。保存成功后页面和导航才换成新顺序；
+  // 失败时保留原来的顺序，调整顺序的窗口显示错误并可以再次保存。
+  async function setNavigationOrder(kind, order) {
+    const key = navigationOrderKeys[kind]
+    if (!key || displayDisabled.value || !validNavigationOrder(order)) return false
+    const value = normalizedOrder(order)
+    navigationOrderSaving.value = true
+    navigationOrderError.value = ''
+    try {
+      const { data } = await axios.put(appearanceUrl, { [key]: value }, { timeout: 5000 })
+      if (JSON.stringify(normalizedOrder(data?.[key])) !== JSON.stringify(value)) throw new Error()
+      ;(kind === 'tasks' ? taskNavigationOrder : settingsNavigationOrder).value = value
+      return true
+    } catch {
+      navigationOrderError.value = '顺序保存失败，原来的顺序没有改变。请重试。'
+      return false
+    } finally {
+      navigationOrderSaving.value = false
+    }
+  }
+
   async function setWatermarkVisible(value, confirmation = '') {
     if (watermarkDisabled.value || typeof value !== 'boolean') return false
     if (value === watermarkVisible.value) return true
@@ -394,9 +509,6 @@ export const useGuiStore = defineStore('gui', () => {
     softwareVersionDisplay,
     softwareVersionLanguage,
     taskSettingsLayout,
-    settingsFavorites,
-    settingsFavoritesSaving,
-    setSettingsFavorites,
     taskQueueDisplay,
     runningLogLayout,
     runningLogLayoutDialogOpen,
@@ -405,6 +517,10 @@ export const useGuiStore = defineStore('gui', () => {
     watermarkVisible,
     baseReportMode,
     halloweenMode,
+    configurationLayout,
+    taskNavigationOrder,
+    settingsNavigationOrder,
+    configurationNavigationWidth,
     loaded,
     loading,
     saving,
@@ -414,6 +530,8 @@ export const useGuiStore = defineStore('gui', () => {
     watermarkSaving,
     reportModeSaving,
     halloweenSaving,
+    configurationLayoutSaving,
+    navigationOrderSaving,
     error,
     layoutError,
     taskQueueDisplayError,
@@ -421,6 +539,8 @@ export const useGuiStore = defineStore('gui', () => {
     watermarkError,
     reportModeError,
     halloweenError,
+    configurationLayoutError,
+    navigationOrderError,
     displayDisabled,
     layoutDisabled,
     runningLogLayoutDisabled,
@@ -436,11 +556,16 @@ export const useGuiStore = defineStore('gui', () => {
     setBaseReportMode,
     setHalloweenMode,
     setWatermarkVisible,
+    setConfigurationLayout,
+    setNavigationOrder,
+    previewConfigurationNavigationWidth,
+    setConfigurationNavigationWidth,
     retry,
     retryTaskSettingsLayout,
     retryTaskQueueDisplay,
     retryReportMode,
     retryHalloweenMode,
-    retryWatermarkVisible
+    retryWatermarkVisible,
+    retryConfigurationLayout
   }
 })

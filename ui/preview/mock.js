@@ -1,4 +1,3 @@
-import { defaultSettingsFavorites, validSettingsFavorites } from '../src/task-workflow/model'
 import axios, { AxiosError } from 'axios'
 import { items as materialCatalog } from '../../arknights_mower/data/skill_data.json'
 import workshopFormula from '../../arknights_mower/data/workshop_formula.json'
@@ -98,6 +97,21 @@ export function createPreviewConfiguration(config, theme = 'light') {
     adb: '127.0.0.1:16384',
     simulator: { name: 'MuMu12', index: 0 },
     maa_weekly_plan_active: '默认',
+    // 示例周计划：周一和周日先打当期剿灭，资源关卡排在开放日，其余时间刷 1-7。
+    maa_weekly_plan: [
+      ['周一', ['Annihilation', 'AP-5', '1-7'], 0],
+      ['周二', ['CE-6', '1-7'], 0],
+      ['周三', ['CA-5', '1-7'], 0],
+      ['周四', ['CE-6', '1-7'], 0],
+      ['周五', ['PR-A-2', '1-7'], 0],
+      ['周六', ['CE-6', '1-7'], 0],
+      ['周日', ['Annihilation', 'CE-6', '1-7'], 2]
+    ].map(([weekday, stage, medicine]) => ({ weekday, stage, medicine, sanity_threshold: 0 })),
+    // 示例长任务时段：工作日凌晨打集成战略，周末下午打保全派驻。
+    maa_long_task_weekly_windows: [
+      { start: '0:00', end: '8:00', weekdays: [0, 1, 2, 3, 4] },
+      { start: '13:00', end: '18:00', weekdays: [5, 6], task_type: 'sss' }
+    ],
     maa_long_task_extra_windows: [],
     maa_rg_sleep_min: '0:00',
     maa_rg_sleep_max: '0:00',
@@ -762,13 +776,41 @@ export function createPreviewData(config) {
       software_version_language: 'en',
       watermark_visible: true,
       task_settings_layout: 'checklist',
-      task_settings_favorites: [...defaultSettingsFavorites],
+      task_settings_favorites: [...legacySettingsFavorites],
+      configuration_layout: 'separate',
+      task_navigation_order: { groups: [], entries: [] },
+      settings_navigation_order: { groups: [], entries: [] },
+      configuration_navigation_width: null,
       base_report_mode: previewReportMode(),
       halloween_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     }
   }
+}
+
+// 后端仍读写旧版全部设置的常用列表；页面不再使用它，离线预览保留相同的默认值和校验。
+const legacySettingsFavorites = ['device', 'stage-plan', 'long']
+
+function validLegacySettingsFavorites(value) {
+  return (
+    Array.isArray(value) &&
+    value.length <= 100 &&
+    value.every((id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(id)) &&
+    new Set(value).size === value.length
+  )
+}
+
+// 任务配置和设置右侧导航的顺序：分组和条目两个标识列表，缺少的一项按空列表保存。
+function validNavigationOrder(value) {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).every((key) => key === 'groups' || key === 'entries') &&
+    (!Object.hasOwn(value, 'groups') || validLegacySettingsFavorites(value.groups)) &&
+    (!Object.hasOwn(value, 'entries') || validLegacySettingsFavorites(value.entries))
+  )
 }
 
 function merge(target, patch) {
@@ -942,6 +984,60 @@ export function createPreviewAdapter(data, requests = []) {
   }
   let logBackground = null
   let growthChipFarming = null
+  // 刷理智方案：离线预览在内存中保存各方案的周计划，并提供一期示例活动；
+  // 方案包含示例活动关卡时，活动结束时间为预览打开约三天半之后。
+  const weeklyPlans = {}
+  const weeklyPlanInventory = {}
+  const weeklyPlanFallbacks = {}
+  const weeklyPlanSwitchTimes = {}
+  const previewEventEnd = Math.floor((Date.now() + 3.5 * 86400000) / 1000)
+  // 常驻关卡的主要掉落，与后端 maa_stage_inventory.DEFAULT_STAGE_DROP_IDS 一致。
+  const previewStageDrops = [
+    ['1-7', '固源岩'],
+    ['LS-6', '高级作战记录', '中级作战记录'],
+    ['CE-6', '龙门币'],
+    ['AP-5', '采购凭证'],
+    ['SK-5', '碳素组', '碳素', '家具零件'],
+    ['CA-5', '技巧概要·卷3', '技巧概要·卷2', '技巧概要·卷1'],
+    ['PR-A-1', '重装芯片', '医疗芯片'],
+    ['PR-A-2', '重装芯片组', '医疗芯片组'],
+    ['PR-B-1', '狙击芯片', '术师芯片'],
+    ['PR-B-2', '狙击芯片组', '术师芯片组'],
+    ['PR-C-1', '先锋芯片', '辅助芯片'],
+    ['PR-C-2', '先锋芯片组', '辅助芯片组'],
+    ['PR-D-1', '近卫芯片', '特种芯片'],
+    ['PR-D-2', '近卫芯片组', '特种芯片组']
+  ]
+
+  const previewEventStages = [
+    ['XS-8', '30013', '固源岩组', 42],
+    ['XS-7', '30023', '糖组', 17],
+    ['XS-6', '30033', '聚酸酯组', 9]
+  ].map(([code, id, name, count]) => ({
+    value: code,
+    label: `${code}:${name}(库存:${count})`,
+    code,
+    materials: [{ id, name }]
+  }))
+  const emptyInventory = () => ({ enabled: false, limit_rules: [], ratio_rules: [] })
+  function ensureWeeklyPlans() {
+    const active = data.config.maa_weekly_plan_active || '默认'
+    if (!weeklyPlans[active]) weeklyPlans[active] = clone(data.config.maa_weekly_plan || [])
+    return active
+  }
+  function weeklyPlanMetadata() {
+    const eventValues = new Set(previewEventStages.map((stage) => stage.value))
+    const endTimes = {}
+    for (const [key, plan] of Object.entries(weeklyPlans)) {
+      if (plan.some((day) => (day.stage || []).some((stage) => eventValues.has(stage))))
+        endTimes[key] = previewEventEnd
+    }
+    return {
+      activity_fallbacks: clone(weeklyPlanFallbacks),
+      activity_fallback_switch_times: clone(weeklyPlanSwitchTimes),
+      activity_plan_end_times: endTimes
+    }
+  }
   // 养成规划示例数据按需加载，其他预览页面不必创建这部分示例对象。
   let growthAdapter = null
   let growthLoading = null
@@ -1123,10 +1219,16 @@ export function createPreviewAdapter(data, requests = []) {
             .map(([name]) => name)
         }
         if (kind !== 'workshop-materials') return ['龙门币', '赤金', '源岩']
-        return Object.entries(workshopFormula).map(([name, { tab, output_name }]) => ({
-          name,
-          rarity: tab === '精英材料' ? (materialRarities.get(output_name) ?? null) : null
-        }))
+        return Object.entries(workshopFormula).map(
+          ([name, { tab, output_name, costs, goldCost, output_count }]) => ({
+            name,
+            item: output_name ?? name,
+            rarity: tab === '精英材料' ? (materialRarities.get(output_name) ?? null) : null,
+            costs: costs ?? {},
+            gold: goldCost ?? 0,
+            count: output_count ?? 1
+          })
+        )
       },
       '/report/getReportData': () => clone(data.baseReport.report),
       '/report/getOrundumData': () => clone(data.baseReport.orundum),
@@ -1187,15 +1289,22 @@ export function createPreviewAdapter(data, requests = []) {
         '白面鸮',
         '赫默'
       ],
-      '/status': () => ({
-        status: data.status,
-        deployment: 'release',
-        auto_start_handled: true,
-        desktop_startup_handled: true,
-        ai_assistant_enabled: false,
-        updates_enabled: true,
-        plan_condition: []
-      }),
+      '/status': () => {
+        const now = new Date()
+        return {
+          status: data.status,
+          host_clock: {
+            weekday: (now.getDay() + 6) % 7,
+            minute_of_day: now.getHours() * 60 + now.getMinutes()
+          },
+          deployment: 'release',
+          auto_start_handled: true,
+          desktop_startup_handled: true,
+          ai_assistant_enabled: false,
+          updates_enabled: true,
+          plan_condition: []
+        }
+      },
       // 游戏日按 UTC+4 计算，即北京时间凌晨 4 点开始新的一天；示例覆盖三种记录状态。
       '/daily-status': () => ({
         game_day: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Dubai' }),
@@ -1259,11 +1368,29 @@ export function createPreviewAdapter(data, requests = []) {
       '/task': () => (data.status === 'running' ? clone(data.tasks) : []),
       '/plan': () => clone(data.plan),
       '/rescue-plan': () => clone(data.plan),
-      '/weekly-plans': () => ({
-        plans: ['默认'],
-        active: '默认',
-        growth_chip_farming: growthChipFarming === null ? {} : { 默认: growthChipFarming },
-        inventory_config: { enabled: false, limit_rules: [], ratio_rules: [] }
+      '/weekly-plans': () => {
+        const active = ensureWeeklyPlans()
+        return {
+          plans: Object.keys(weeklyPlans),
+          active,
+          growth_chip_farming: growthChipFarming === null ? {} : { 默认: growthChipFarming },
+          inventory_config: clone(weeklyPlanInventory[active] ?? emptyInventory()),
+          ...weeklyPlanMetadata()
+        }
+      },
+      '/stage/latest-activity': () => clone(previewEventStages),
+      '/stage/inventory-rules': () => ({
+        stages: previewStageDrops.map(([code, ...names]) => ({
+          value: code,
+          label: `${code}：${names.join('、')}`,
+          code,
+          activity: false,
+          materials: names.map((name) => ({ id: name, name }))
+        })),
+        items: [],
+        inventory: {},
+        inventory_updated_at: null,
+        activity_ratio_suggestion: null
       }),
       '/getwatermark': () => '离线预览 · 示例数据',
       '/resource-version': () => {
@@ -1316,7 +1443,45 @@ export function createPreviewAdapter(data, requests = []) {
     if (path.startsWith('/config-profiles') && method !== 'GET' && data.status === 'running')
       fail(config, '请先停止 Mower 后操作示例配置', 423)
     if (method === 'GET' && reads[path]) result = reads[path]()
-    else if (method === 'POST' && path === '/growth-chip-farming') {
+    else if (method === 'POST' && path === '/weekly-plans/active') {
+      const source = ensureWeeklyPlans()
+      const key = typeof body?.active === 'string' ? body.active.trim() : ''
+      if (!key) fail(config, '周计划方案不能为空', 400)
+      if (body.create_only === true && Object.hasOwn(weeklyPlans, key)) {
+        const message = '同名方案已存在'
+        throw new AxiosError(message, 'ERR_PREVIEW_OPERATION', config, undefined, {
+          status: 409,
+          data: { error: 'weekly_plan_already_exists', message },
+          config
+        })
+      }
+      if (body.source_inventory_config)
+        weeklyPlanInventory[source] = clone(body.source_inventory_config)
+      // 带计划时保存为该方案（新方案以当前计划为底）；不带计划时切换到已有方案。
+      if (Array.isArray(body.plan)) {
+        weeklyPlans[key] = clone(body.plan)
+        if (body.inventory_config) weeklyPlanInventory[key] = clone(body.inventory_config)
+      } else if (!weeklyPlans[key]) fail(config, '方案不存在', 400)
+      data.config.maa_weekly_plan_active = key
+      data.config.maa_weekly_plan = clone(weeklyPlans[key])
+      result = {
+        active: key,
+        plan: clone(weeklyPlans[key]),
+        inventory_config: clone(weeklyPlanInventory[key] ?? emptyInventory()),
+        ...weeklyPlanMetadata()
+      }
+    } else if (method === 'POST' && path === '/weekly-plans/activity-fallback') {
+      ensureWeeklyPlans()
+      const source = typeof body?.source === 'string' ? body.source.trim() : ''
+      const target = typeof body?.target === 'string' ? body.target.trim() : ''
+      if (!weeklyPlans[source] || (target && (!weeklyPlans[target] || target === source)))
+        fail(config, 'Invalid activity fallback plan binding', 400)
+      if (target) weeklyPlanFallbacks[source] = target
+      else delete weeklyPlanFallbacks[source]
+      if (body.switch_time === null || !target) delete weeklyPlanSwitchTimes[source]
+      else if (Number.isFinite(body.switch_time)) weeklyPlanSwitchTimes[source] = body.switch_time
+      result = weeklyPlanMetadata()
+    } else if (method === 'POST' && path === '/growth-chip-farming') {
       const { plan_key, enabled, filter_stage_by_availability } = body || {}
       if (plan_key !== '默认') fail(config, '请选择要设置芯片刷取的周计划', 400)
       growthChipFarming = enabled ? filter_stage_by_availability : null
@@ -1429,11 +1594,13 @@ export function createPreviewAdapter(data, requests = []) {
       data.incomeSettings = { ...body, base_algorithm_saved: true }
       result = clone(data.incomeSettings)
     } else if (method === 'PUT' && path === '/gui/appearance') {
+      const navigationOrders = ['task_navigation_order', 'settings_navigation_order']
       const choices = {
         software_version_display: ['version', 'channel'],
         software_version_language: ['zh', 'en'],
         watermark_visible: [true, false],
         task_settings_layout: ['checklist', 'waterfall'],
+        configuration_layout: ['separate', 'combined'],
         base_report_mode: ['standard', 'stock'],
         halloween_mode: ['auto', 'on', 'off'],
         task_queue_display: ['portraits', 'names']
@@ -1445,7 +1612,10 @@ export function createPreviewAdapter(data, requests = []) {
         Object.keys(changes).length === 0 ||
         Object.entries(changes).some(([key, value]) => {
           if (key === 'running_log_layout') return !isValidRunningLogLayout(value)
-          if (key === 'task_settings_favorites') return !validSettingsFavorites(value)
+          if (key === 'task_settings_favorites') return !validLegacySettingsFavorites(value)
+          if (navigationOrders.includes(key)) return !validNavigationOrder(value)
+          if (key === 'configuration_navigation_width')
+            return value !== null && !(Number.isInteger(value) && value >= 160 && value <= 640)
           return !Object.hasOwn(choices, key) || !choices[key].includes(value)
         }) ||
         (Object.hasOwn(body, 'watermark_confirmation') && body.watermark_visible !== false) ||
@@ -1453,6 +1623,11 @@ export function createPreviewAdapter(data, requests = []) {
           body.watermark_confirmation !== '反馈问题时务必说明具体版本')
       )
         fail(config, '外观配置无效')
+      for (const key of Object.keys(changes)) {
+        if (navigationOrders.includes(key)) {
+          changes[key] = { groups: changes[key].groups ?? [], entries: changes[key].entries ?? [] }
+        }
+      }
       Object.assign(data.appearance, clone(changes))
       result = clone(changes)
     } else if (method === 'POST' && path === '/network/settings') {

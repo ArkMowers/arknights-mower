@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { MAX_MOOD_VIEW_OPERATORS } from '@/utils/mood_observation'
+import { render_op_label, render_op_tag } from '@/utils/op_select'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -23,6 +24,9 @@ const options = computed(() =>
     value: item.name
   }))
 )
+// 选项带头像并写出记录条数；选中后的标签只写干员名。
+const renderOperatorTag = ({ option, handleClose }) =>
+  render_op_tag({ option: { ...option, label: option.value }, handleClose })
 watch(
   () => [props.show, props.view],
   () => {
@@ -70,6 +74,8 @@ function close() {
         <n-select
           v-model:value="selected"
           :options="options"
+          :render-label="render_op_label"
+          :render-tag="renderOperatorTag"
           multiple
           filterable
           tag

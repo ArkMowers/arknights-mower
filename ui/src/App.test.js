@@ -3,7 +3,6 @@ import { parse } from '@vue/compiler-sfc'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   compile,
-  computed,
   createApp,
   createRenderer,
   createSSRApp,
@@ -57,7 +56,6 @@ const state = vi.hoisted(() => ({
   shellState: null,
   sidebarInitialize: vi.fn(async () => true),
   sidebarFlush: vi.fn(async () => {}),
-  settingsDialogClose: null,
   navigated: []
 }))
 vi.mock('./router.js', () => ({
@@ -172,16 +170,6 @@ vi.mock('@/components/ConfigProfilesController.vue', () => ({ default: { render:
 vi.mock('@/components/AppSidebar.vue', () => ({
   default: defineComponent(() => () => h('nav', { 'data-sidebar': 'main' }))
 }))
-vi.mock('@/components/SettingsDialog.vue', () => ({
-  default: defineComponent({
-    props: ['show'],
-    emits: ['close'],
-    setup(props, { emit }) {
-      state.settingsDialogClose = () => emit('close')
-      return () => (props.show ? h('section', { 'data-settings-dialog': true }) : null)
-    }
-  })
-}))
 vi.mock('@/components/MobileTabBar.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/CrashRecoveryNotice.vue', () => ({ default: { render: () => null } }))
 vi.mock('naive-ui', async (original) => {
@@ -275,7 +263,6 @@ describe('desktop page startup', () => {
     state.shellState = ref({ maximized: false, minimized: false })
     state.route = reactive({ meta: {} })
     state.navigated = []
-    state.settingsDialogClose = null
     state.router = {
       push: vi.fn(async () => {}),
       resolve: vi.fn((path) => ({
@@ -651,7 +638,6 @@ describe('desktop page startup', () => {
           [
             'ConfigSaveNotice',
             'CrashRecoveryNotice',
-            'SettingsDialog',
             'ChatBot',
             'Feedback',
             'GlobalUpdateDrop',
@@ -698,11 +684,7 @@ describe('desktop page startup', () => {
       routes: [
         { path: '/', name: 'log', component: logComponent },
         { path: '/record/depot', component: { render: () => null } },
-        {
-          path: '/mowersettings',
-          meta: { settings: true, settingsSidebar: true },
-          component: { render: () => null }
-        }
+        { path: '/mowersettings', component: { render: () => null } }
       ]
     })
     if (initial) await router.push(initial)
@@ -800,7 +782,7 @@ describe('desktop page startup', () => {
   it.each([false, true])(
     'changes settings, page and titlebar together without colour transitions (reduced motion %s)',
     async (reducedMotion) => {
-      state.route.meta = { settings: true, settingsSidebar: true }
+      state.route.meta = { configurationPage: 'settings' }
       window.matchMedia = vi.fn(() => ({ matches: reducedMotion }))
       const component = await mount()
       const root = document.documentElement
@@ -815,7 +797,6 @@ describe('desktop page startup', () => {
       const html = await renderShell(component)
       expect(html).toContain('data-page-theme="dark"')
       expect(html).toContain('data-window-theme="dark"')
-      expect(html).toContain('data-settings-dialog="true"')
       expect(flushStyles).toHaveBeenCalledOnce()
       expect(root.classList.remove).toHaveBeenCalledWith('mower-theme-changing')
       expect(flushStyles.mock.invocationCallOrder[0]).toBeLessThan(
@@ -1134,18 +1115,15 @@ describe('desktop page startup', () => {
     return router
   }
 
-  it.each(['/settings', '/mowersettings?token=existing#interface'])(
-    'collapses the main sidebar for a direct visit to %s and expands it when space allows',
+  it.each(['/settings', '/mowersettings?token=existing#interface', '/tasks/long'])(
+    'keeps the expanded sidebar for a direct visit to %s',
     async (path) => {
       const router = await useAllSettingsRouter(path)
       const component = await mount()
-      expect(router.currentRoute.value.name).toBe('settings')
-      expect(component.sidebarCollapsed.value).toBe(true)
+      expect(router.currentRoute.value.meta.configurationPage).toBeTruthy()
+      expect(component.sidebarCollapsed.value).toBe(false)
       expect(component.sidebarHidden.value).toBe(false)
       expect(component.mobileMenuOpen.value).toBe(false)
-      window.innerWidth = 1440
-      component.actions_on_resize()
-      expect(component.sidebarCollapsed.value).toBe(false)
       const html = await renderShell(component)
       expect(html).toContain('data-collapsed="false"')
       expect(html).toContain('data-sidebar="main"')
@@ -1153,80 +1131,57 @@ describe('desktop page startup', () => {
   )
 
   it.each([
-    [1600, 1, false],
-    [1600, 1.25, true],
-    [1399, 1, true],
-    [1400, 1, false]
+    [900, 1],
+    [1200, 1],
+    [1600, 1.25]
   ])(
-    'uses available width when opening settings at %spx and zoom %s',
-    async (width, zoom, collapsed) => {
+    'leaves the sidebar as it was when opening settings at %spx and zoom %s',
+    async (width, zoom) => {
       window.innerWidth = width
       const router = await useAllSettingsRouter()
       const component = await mount()
       document.documentElement.style.zoom = String(zoom)
-      component.expandSidebar()
-      await router.push('/settings')
-      expect(component.sidebarCollapsed.value).toBe(collapsed)
-      window.innerWidth = 1800
-      document.documentElement.style.zoom = '1'
       component.actions_on_resize()
       expect(component.sidebarCollapsed.value).toBe(false)
-      await router.push('/')
+      await router.push('/settings')
       expect(component.sidebarCollapsed.value).toBe(false)
-      expect(component.userToggledSidebar.value).toBe(true)
+      await router.push('/tasks')
+      expect(component.sidebarCollapsed.value).toBe(false)
+      document.documentElement.style.zoom = '1'
+      expect(component.userToggledSidebar.value).toBe(false)
     }
   )
 
-  it('collapses on entering all settings and preserves manual expansion until the next visit', async () => {
-    const router = await useAllSettingsRouter()
-    const component = await mount()
-    component.expandSidebar()
-    await router.push('/settings')
-    expect(component.sidebarCollapsed.value).toBe(true)
-
-    component.toggleSidebar()
-    expect(component.sidebarCollapsed.value).toBe(false)
-    await router.push('/settings?search=maa#task-maa')
-    expect(component.sidebarCollapsed.value).toBe(false)
-    component.actions_on_resize()
-    expect(component.sidebarCollapsed.value).toBe(false)
-
-    await router.push('/')
-    expect(component.sidebarCollapsed.value).toBe(false)
-    await router.push('/mowersettings#interface')
-    expect(component.sidebarCollapsed.value).toBe(true)
-    expect(component.sidebarHidden.value).toBe(false)
-    expect(component.mobileMenuOpen.value).toBe(false)
-  })
-
   it.each([false, true])(
-    'restores the previous sidebar collapse state after leaving settings (%s)',
+    'keeps a manual sidebar choice (collapsed %s) across settings and task configuration',
     async (collapsed) => {
+      window.innerWidth = 1200
       const router = await useAllSettingsRouter()
       const component = await mount()
-      component.sidebarCollapsed.value = collapsed
-      component.userToggledSidebar.value = true
-      await router.push('/settings')
-      expect(component.sidebarCollapsed.value).toBe(true)
+      component.sidebarCollapsed.value = !collapsed
       component.toggleSidebar()
-      expect(component.sidebarCollapsed.value).toBe(false)
-      await router.push('/plan-editor')
+      expect(component.sidebarCollapsed.value).toBe(collapsed)
+      for (const path of ['/settings', '/settings/updates', '/tasks/long', '/plan-editor']) {
+        await router.push(path)
+        expect(component.sidebarCollapsed.value).toBe(collapsed)
+      }
+      component.actions_on_resize()
       expect(component.sidebarCollapsed.value).toBe(collapsed)
       expect(component.userToggledSidebar.value).toBe(true)
     }
   )
 
-  it('restores automatic responsive collapsing after leaving settings', async () => {
+  it('keeps automatic responsive collapsing on configuration pages', async () => {
     const router = await useAllSettingsRouter()
     const component = await mount()
-    expect(component.userToggledSidebar.value).toBe(false)
     await router.push('/settings')
-    component.toggleSidebar()
-    await router.push('/')
     expect(component.userToggledSidebar.value).toBe(false)
     window.innerWidth = 720
     component.actions_on_resize()
     expect(component.sidebarCollapsed.value).toBe(true)
+    window.innerWidth = 1200
+    component.actions_on_resize()
+    expect(component.sidebarCollapsed.value).toBe(false)
   })
 
   it.each([false, true])(
@@ -1260,9 +1215,9 @@ describe('desktop page startup', () => {
     expect(state.mower.running).toBe(false)
   })
 
-  it('opens sidebar editing while preserving the settings dialog and hidden sidebar', async () => {
+  it('opens sidebar editing while preserving the hidden sidebar on a configuration page', async () => {
     const component = await mount()
-    state.route.meta.settingsSidebar = true
+    state.route.meta.configurationPage = 'settings'
     component.sidebarHidden.value = true
     component.sidebarCollapsed.value = true
     await component.handleViewAction('edit-sidebar')
@@ -1271,7 +1226,6 @@ describe('desktop page startup', () => {
     expect(component.sidebarEditorOpen.value).toBe(true)
     const html = await renderShell(component)
     expect(html).toContain('data-sidebar-editor="true"')
-    expect(html).toContain('data-settings-dialog="true"')
     expect(state.router.push).not.toHaveBeenCalled()
   })
 
@@ -1750,30 +1704,6 @@ describe('desktop page startup', () => {
     expect(state.loaded.value).toBe(true)
   })
 
-  it('keeps the originating page behind settings and restores its query and hash on close', async () => {
-    const origin = '/record/depot?tab=history#stock'
-    const router = await useSettingsRouter(origin)
-    const component = await mount()
-    await router.push('/mowersettings')
-    let html = await renderShell(component)
-    expect(html).toContain('data-settings-dialog="true"')
-    expect(html).toContain(`data-content-route="${origin}"`)
-
-    await router.push('/mowersettings#mower-data')
-    html = await renderShell(component)
-    expect(html).toContain(`data-content-route="${origin}"`)
-    expect(html).toContain('data-settings-dialog="true"')
-    expect(router.currentRoute.value.hash).toBe('#mower-data')
-
-    const push = vi.spyOn(router, 'push')
-    state.settingsDialogClose()
-    await push.mock.results.at(-1).value
-    expect(router.currentRoute.value.fullPath).toBe(origin)
-    html = await renderShell(component)
-    expect(html).toContain(`data-content-route="${origin}"`)
-    expect(html).not.toContain('data-settings-dialog="true"')
-  })
-
   it('navigates before requesting a device action and reopens the same editor', async () => {
     const component = await mount()
     state.client.post.mockClear()
@@ -1782,7 +1712,7 @@ describe('desktop page startup', () => {
       () => new Promise((resolve) => (finishNavigation = resolve))
     )
     const opening = component.openDeviceConnection('settings')
-    expect(state.router.push).toHaveBeenCalledWith({ name: 'settings', hash: '#task-devices' })
+    expect(state.router.push).toHaveBeenCalledWith('/settings/device')
     expect(component.deviceConnectionNavigation.request.value).toBeNull()
     finishNavigation()
     await opening
@@ -1818,7 +1748,7 @@ describe('desktop page startup', () => {
       history: createMemoryHistory(),
       routes: [
         { path: '/', name: 'log', component: { render: () => null } },
-        { path: '/settings', name: 'settings', component: { render: () => null } },
+        { path: '/settings/device', name: 'settings', component: { render: () => null } },
         { path: '/other', component: { render: () => null } }
       ]
     })
@@ -1838,10 +1768,10 @@ describe('desktop page startup', () => {
       history: createMemoryHistory(),
       routes: [
         { path: '/', name: 'log', component: { render: () => null } },
-        { path: '/settings', name: 'settings', component: { render: () => null } }
+        { path: '/settings/device', name: 'settings', component: { render: () => null } }
       ]
     })
-    await router.push({ name: 'settings', hash: '#task-devices' })
+    await router.push('/settings/device')
     state.router = router
     const component = await mount()
 
@@ -1850,7 +1780,7 @@ describe('desktop page startup', () => {
     expect(component.deviceConnectionNavigation.request.value).toEqual({ action: 'select' })
   })
 
-  it('retains task configuration drafts and selection while ordinary pages remount', async () => {
+  it('retains configuration drafts and selection while ordinary pages remount', async () => {
     const { descriptor } = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8'))
     const findView = (node) =>
       node.tag === 'router-view' ? node : node.children?.map(findView).find(Boolean)
@@ -1859,7 +1789,7 @@ describe('desktop page startup', () => {
     const drafts = []
     let ordinaryMounts = 0
     const taskPage = defineComponent({
-      name: 'TaskSettings',
+      name: 'TaskConfigPage',
       setup() {
         const draft = reactive({ address: '', selectedId: 'devices' })
         drafts.push(draft)
@@ -1880,11 +1810,11 @@ describe('desktop page startup', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/settings', name: 'settings', component: taskPage },
+        { path: '/tasks/:entry?', name: 'tasks', component: taskPage },
         { path: '/', name: 'log', component: ordinaryPage }
       ]
     })
-    await router.push('/settings')
+    await router.push('/tasks')
     const node = (tag, text = '') => ({
       tag,
       text,
@@ -1918,11 +1848,7 @@ describe('desktop page startup', () => {
       }
     })
     const app = renderer.createApp({
-      setup: () => ({
-        loaded: true,
-        contentRoute: computed(() => router.currentRoute.value),
-        releaseBoot
-      }),
+      setup: () => ({ loaded: true, releaseBoot }),
       render: compile(contentView.loc.source)
     })
     app.use(router)
@@ -1945,7 +1871,7 @@ describe('desktop page startup', () => {
       expect(ordinaryMounts).toBe(1)
       const ordinaryElement = find('data-ordinary-page')
 
-      await router.push('/settings#task-daily')
+      await router.push('/tasks/skland')
       await nextTick()
       expect(drafts).toHaveLength(1)
       expect(find('data-task-settings')).toBe(taskElement)
@@ -1961,10 +1887,8 @@ describe('desktop page startup', () => {
     }
   })
 
-  it('falls back to the log page for a direct settings visit and removes the route hook', async () => {
-    const logPage = { render: () => null }
-    const loadLog = vi.fn(async () => logPage)
-    const router = await useSettingsRouter('/mowersettings#mower-updates', loadLog)
+  it('removes the log refresh route hook when the shell unmounts', async () => {
+    const router = await useSettingsRouter('/')
     const removeHook = vi.fn()
     const afterEach = router.afterEach.bind(router)
     vi.spyOn(router, 'afterEach').mockImplementation((callback) => {
@@ -1974,76 +1898,16 @@ describe('desktop page startup', () => {
         remove()
       }
     })
-    const component = await mount()
-    await vi.waitFor(() => {
-      expect(loadLog).toHaveBeenCalledOnce()
-      expect(component.contentRoute.value?.matched[0].components.default).toBe(logPage)
-    })
-    let html = await renderShell(component)
-    expect(html).toContain('data-content-route="/"')
-    expect(html).toContain('data-settings-dialog="true"')
-    const push = vi.spyOn(router, 'push')
-    state.settingsDialogClose()
-    await push.mock.results.at(-1).value
-    expect(router.currentRoute.value.name).toBe('log')
-    html = await renderShell(component)
-    expect(html).toContain('data-content-route="/"')
-    expect(html).not.toContain('data-settings-dialog="true"')
+    await mount()
     unmount()
     expect(removeHook).toHaveBeenCalledOnce()
   })
 
-  it('resolves the log background when a cold-start settings route arrives after App mounts', async () => {
-    const logPage = { render: () => null }
-    let finishLoading
-    const loadLog = vi.fn(() => new Promise((resolve) => (finishLoading = resolve)))
-    const router = await useSettingsRouter(undefined, loadLog)
-    const component = await mount()
-    expect(loadLog).not.toHaveBeenCalled()
-
-    await router.push('/mowersettings#mower-data')
-    await vi.waitFor(() => expect(loadLog).toHaveBeenCalledOnce())
-    let html = await renderShell(component)
-    expect(html).toContain('data-settings-dialog="true"')
-    expect(html).not.toContain('data-content-route=')
-
-    finishLoading(logPage)
-    await vi.waitFor(() => {
-      expect(component.contentRoute.value?.fullPath).toBe('/')
-      expect(component.contentRoute.value?.matched[0].components.default).toBe(logPage)
-    })
-    html = await renderShell(component)
-    expect(html).toContain('data-content-route="/"')
-    expect(html).toContain('data-settings-dialog="true"')
-  })
-
-  it.each([
-    [false, false],
-    [true, false],
-    [false, true],
-    [true, true]
-  ])(
-    'preserves the main sidebar when settings opens (collapsed %s, hidden %s)',
-    async (collapsed, hidden) => {
-      const router = await useSettingsRouter('/')
-      const component = await mount()
-      component.sidebarCollapsed.value = collapsed
-      component.sidebarHidden.value = hidden
-      await router.push('/mowersettings')
-      expect(component.sidebarCollapsed.value).toBe(collapsed)
-      expect(component.sidebarHidden.value).toBe(hidden)
-      const html = await renderShell(component)
-      expect(html).toContain('data-sidebar="main"')
-      expect(html).toContain('data-settings-dialog="true"')
-      expect(html).toContain(`data-collapsed="${collapsed}"`)
-    }
-  )
-
   it.each([
     [{}, false],
-    [{ settings: true, settingsSidebar: true }, false],
+    [{ configurationPage: 'settings' }, false],
     [{}, true],
-    [{ settings: true, settingsSidebar: true }, true]
+    [{ configurationPage: 'tasks' }, true]
   ])('keeps the same sidebar width and brand for %s, collapsed %s', async (meta, collapsed) => {
     state.route.meta = meta
     const component = await mount()
@@ -2195,33 +2059,6 @@ describe('desktop page startup', () => {
       expect(permanentOnly).toContain('活动「卫戍协议:规程」长期开放')
     }
   )
-
-  it.each([
-    [{ settings: true, settingsSidebar: true }, true],
-    [{ settings: true }, false]
-  ])('uses the same settings dialog on mobile for %s: %s', async (meta, dialogAvailable) => {
-    state.route.meta = meta
-    const component = await mount()
-    component.isMobileNav.value = true
-    const html = await renderShell(component)
-    expect(html.includes('data-settings-dialog="true"')).toBe(dialogAvailable)
-    expect(html).not.toContain('mobile-settings-header')
-    expect(html).not.toContain('← 返回')
-    expect(html).not.toContain('aria-label="设置目录"')
-  })
-
-  it('closes the mobile settings dialog when returning to logs', async () => {
-    const router = await useSettingsRouter('/')
-    const component = await mount()
-    component.isMobileNav.value = true
-    await router.push('/mowersettings')
-    expect(await renderShell(component)).toContain('data-settings-dialog="true"')
-    const push = vi.spyOn(router, 'push')
-    state.settingsDialogClose()
-    await push.mock.results.at(-1).value
-    expect(router.currentRoute.value.name).toBe('log')
-    expect(await renderShell(component)).not.toContain('data-settings-dialog="true"')
-  })
 
   it.each([
     [892, 1.5, true],

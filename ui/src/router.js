@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { routes } from '@/routes'
+import { redirectLegacyHash, routes } from '@/routes'
 import { sessionLocation } from '@/utils/sessionNavigation'
 
 import { consumeRelayLinkToken } from '@/utils/instanceToken'
@@ -14,6 +14,7 @@ const router = createRouter({
 router.beforeEach((to, from) => {
   const destination = sessionLocation(to, from)
   if (destination !== to) return destination
+  return redirectLegacyHash(to)
 })
 
 export default router

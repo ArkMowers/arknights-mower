@@ -1,5 +1,7 @@
 <script setup>
 import { computed } from 'vue'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 import { useConfigStore } from '@/stores/config'
 import { storeToRefs } from 'pinia'
 const store = useConfigStore()
@@ -39,6 +41,9 @@ const deepseekModels = [
   { label: 'DeepSeek Flash（deepseek-flash）', value: 'deepseek-flash' },
   { label: 'DeepSeek V4 Pro（deepseek-v4-pro）', value: 'deepseek-v4-pro' }
 ]
+// 自定义的模型 ID 可能很长：选择框和下拉选项都换行显示完整 ID，不在末尾截断，
+// 以免看不到区分版本的后缀。
+const modelMenuProps = { class: 'settings-select-menu' }
 const protocolOptions = [
   { label: '自动（默认）', value: 'auto' },
   { label: 'OpenAI Chat Completions', value: 'chat-completions' },
@@ -53,171 +58,111 @@ const protocolDescription = computed(() => {
   }
   return 'OpenAI 官方在线地址优先使用 Responses，遇到模型不支持等错误时尝试 Chat Completions；其他地址使用 Chat Completions。'
 })
-const selectMenuProps = { class: 'settings-select-menu' }
 </script>
 <template>
-  <n-card
-    title="AI 助手与模型服务"
-    class="ai-settings-card"
-    data-settings-keywords="DeepSeek Flash Pro OpenAI 本地模型 在线模型 中转商 接口地址 模型名称 模型 ID API 密钥 协议 Responses Chat Completions 上下文 长度 token 自动压缩"
+  <SettingsGroup
+    anchor="ai"
+    title="AI 模型服务"
+    description="Mower AI 助手和报错分析使用的模型。分析报错时，所选报错的精简日志会发送到这里配置的服务。"
   >
-    <div class="ai-settings-summary">
-      <p>配置 AI 助手和报错分析使用的模型服务。</p>
-      <span>修改后自动保存</span>
-    </div>
-    <n-form label-placement="top" class="model-form settings-form-stacked" :show-feedback="false">
-      <n-form-item label="模型服务">
-        <n-select
-          v-model:value="ai_type"
-          class="settings-select-wrap"
-          :options="type_options"
-          placement="bottom-end"
-          :virtual-scroll="false"
-          :menu-props="selectMenuProps"
-          :consistent-menu-width="false"
-          aria-label="模型服务"
-        />
-        <p class="ai-field-description">
-          {{
-            ai_type === 'deepseek'
-              ? '选择预设或填写模型 ID，使用 DeepSeek 官方服务。'
-              : ai_type === 'custom-local'
-                ? '连接本机或局域网中的 OpenAI 兼容服务。'
-                : '使用服务商提供的 HTTPS 接口和模型 ID。'
-          }}
-        </p>
-      </n-form-item>
-      <n-form-item v-if="ai_type === 'deepseek'" label="DeepSeek 模型">
-        <n-select
-          v-model:value="ai_deepseek_model"
-          class="settings-select-wrap"
-          :consistent-menu-width="false"
-          :options="deepseekModels"
-          placement="bottom-end"
-          :virtual-scroll="false"
-          :menu-props="selectMenuProps"
-          aria-label="DeepSeek 模型"
-          filterable
-          tag
-          placeholder="选择预设，或输入模型 ID 后回车"
-        />
-      </n-form-item>
-      <template v-if="customModel">
-        <n-form-item label="接口地址">
-          <n-input
-            v-model:value="ai_base_url"
-            :input-props="{ 'aria-label': '接口地址', spellcheck: false }"
-            :placeholder="
-              ai_type === 'custom-local'
-                ? 'http://127.0.0.1:11434/v1'
-                : 'https://api.example.com/v1'
-            "
-          />
-        </n-form-item>
-        <n-form-item label="API 协议">
-          <n-select
-            v-model:value="ai_api_protocol"
-            class="settings-select-wrap"
-            :options="protocolOptions"
-            placement="bottom-end"
-            :virtual-scroll="false"
-            :menu-props="selectMenuProps"
-            :consistent-menu-width="false"
-            aria-label="API 协议"
-          />
-          <p class="ai-field-description">{{ protocolDescription }}</p>
-        </n-form-item>
-        <n-form-item label="模型名称">
-          <n-input
-            v-model:value="ai_model"
-            :input-props="{ 'aria-label': '模型名称', spellcheck: false }"
-            placeholder="填写服务商提供的模型 ID"
-          />
-        </n-form-item>
-      </template>
-      <n-form-item v-if="ai_type" label="上下文长度（token）">
-        <n-input-number
-          v-model:value="contextTokens"
-          :min="8192"
-          :max="4000000"
-          :precision="0"
-          :step="1000"
-          :input-props="{ 'aria-label': '上下文长度（token）' }"
-          style="width: 100%"
-        />
-        <p class="ai-field-description">
-          {{ customModel ? '自定义服务默认 256K（256,000）' : 'DeepSeek 默认 1M（1,000,000）' }}
-          token，可按模型实际容量调整。助手估算用量并预留回复空间，接近上限时自动压缩较早的工具记录；压缩会增加模型调用。
-        </p>
-      </n-form-item>
-      <n-form-item label="API 密钥">
+    <SettingsRow
+      label="模型服务"
+      :description="
+        ai_type === 'deepseek'
+          ? '使用 DeepSeek 官方服务，选择预设或填写模型 ID。'
+          : ai_type === 'custom-local'
+            ? '连接本机或局域网中的 OpenAI 兼容服务。'
+            : ai_type === 'custom-online'
+              ? '使用服务商提供的 HTTPS 接口和模型 ID。'
+              : '选择后即可使用 AI 助手。'
+      "
+    >
+      <n-select
+        v-model:value="ai_type"
+        :options="type_options"
+        :consistent-menu-width="false"
+        placeholder="选择模型服务"
+        aria-label="模型服务"
+      />
+    </SettingsRow>
+    <SettingsRow v-if="ai_type === 'deepseek'" label="DeepSeek 模型">
+      <n-select
+        v-model:value="ai_deepseek_model"
+        class="settings-select-wrap"
+        :options="deepseekModels"
+        :consistent-menu-width="false"
+        :menu-props="modelMenuProps"
+        :virtual-scroll="false"
+        filterable
+        tag
+        placeholder="选择预设，或输入模型 ID 后回车"
+        aria-label="DeepSeek 模型"
+      />
+    </SettingsRow>
+    <template v-if="customModel">
+      <SettingsRow label="接口地址" description="在线接口必须使用 HTTPS。">
         <n-input
-          type="password"
-          v-model:value="modelKey"
-          :placeholder="ai_type === 'custom-local' ? '本地接口通常可留空' : '请输入 API 密钥'"
-          show-password-on="click"
-          autocomplete="off"
-          :input-props="{ 'aria-label': 'API 密钥' }"
+          v-model:value="ai_base_url"
+          :input-props="{ 'aria-label': '接口地址', spellcheck: false }"
+          :placeholder="
+            ai_type === 'custom-local' ? 'http://127.0.0.1:11434/v1' : 'https://api.example.com/v1'
+          "
         />
-        <p v-if="ai_type === 'deepseek'" class="ai-field-description">
-          前往
-          <a href="https://platform.deepseek.com/api_keys" target="_blank">DeepSeek 官网</a> 获取
-          API 密钥。
-        </p>
-      </n-form-item>
-    </n-form>
-    <div class="ai-service-note">
-      <p>所选报错的精简日志会发送到这里配置的模型服务。</p>
-      <p v-if="customModel">接口需支持所选的 OpenAI API 协议，在线接口必须使用 HTTPS。</p>
-    </div>
-  </n-card>
+      </SettingsRow>
+      <SettingsRow label="API 协议" :description="protocolDescription">
+        <n-select
+          v-model:value="ai_api_protocol"
+          :options="protocolOptions"
+          :consistent-menu-width="false"
+          aria-label="API 协议"
+        />
+      </SettingsRow>
+      <SettingsRow label="模型名称">
+        <n-input
+          v-model:value="ai_model"
+          :input-props="{ 'aria-label': '模型名称', spellcheck: false }"
+          placeholder="服务商提供的模型 ID"
+        />
+      </SettingsRow>
+    </template>
+    <SettingsRow
+      v-if="ai_type"
+      label="上下文长度"
+      :description="`${customModel ? '自定义服务默认 256,000' : 'DeepSeek 默认 1,000,000'} token，可按模型实际容量调整。接近上限时，助手会自动压缩较早的工具记录，这会增加模型调用。`"
+    >
+      <n-input-number
+        v-model:value="contextTokens"
+        :min="8192"
+        :max="4000000"
+        :precision="0"
+        :step="1000"
+        :input-props="{ 'aria-label': '上下文长度（token）' }"
+      >
+        <template #suffix>token</template>
+      </n-input-number>
+    </SettingsRow>
+    <SettingsRow label="API 密钥">
+      <template v-if="ai_type === 'deepseek'" #description>
+        在
+        <a
+          class="settings-link"
+          href="https://platform.deepseek.com/api_keys"
+          target="_blank"
+          rel="noopener noreferrer"
+          >DeepSeek 开放平台</a
+        >
+        创建。
+      </template>
+      <template v-else-if="ai_type === 'custom-local'" #description
+        >本地接口通常可以留空。</template
+      >
+      <n-input
+        v-model:value="modelKey"
+        type="password"
+        show-password-on="click"
+        :placeholder="ai_type === 'custom-local' ? '可留空' : '请输入 API 密钥'"
+        :input-props="{ 'aria-label': 'API 密钥', autocomplete: 'off' }"
+      />
+    </SettingsRow>
+  </SettingsGroup>
 </template>
-
-<style scoped>
-.ai-settings-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  margin-bottom: 20px;
-  color: var(--mower-text-muted);
-  font-size: 12px;
-  line-height: 1.65;
-}
-
-.ai-settings-summary p,
-.ai-field-description,
-.ai-service-note p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.ai-field-description,
-.ai-service-note {
-  color: var(--mower-text-muted);
-  font-size: 12px;
-  line-height: 1.65;
-}
-
-.ai-service-note {
-  margin-top: 20px;
-  padding: 12px 14px;
-  border-radius: calc(8px * var(--mower-corner-scale));
-  corner-shape: var(--mower-corner-shape);
-  background: var(--mower-control-surface);
-}
-
-.ai-service-note p + p {
-  margin-top: 4px;
-}
-
-.ai-settings-card .model-form {
-  display: grid;
-  gap: 18px;
-}
-
-.model-form :deep(.n-form-item) {
-  min-width: 0;
-}
-</style>

@@ -5,6 +5,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { compile, createRenderer, h, nextTick, ssrContextKey } from 'vue'
 import axios from 'axios'
 import Preference from './LogBackgroundPreference.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
+
+// 设置行在测试中按客户端方式渲染，模板与页面中的设置行一致。
+const ClientSettingsRow = {
+  ...SettingsRow,
+  ssrRender: undefined,
+  render: compile(
+    parse(readFileSync(new URL('../configuration/kit/SettingsRow.vue', import.meta.url), 'utf8'))
+      .descriptor.template.content,
+    { hoistStatic: false }
+  ),
+  setup: (props, context) => ({ ...SettingsRow.setup(props, context) })
+}
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), put: vi.fn(), delete: vi.fn() } }))
 
@@ -54,6 +67,7 @@ function mount() {
   const pinia = createPinia()
   app.use(pinia)
   app.provide(ssrContextKey, { modules: new Set() })
+  app.component('SettingsRow', ClientSettingsRow)
   app.component('NFormItem', {
     setup:
       (_, { attrs, slots }) =>

@@ -1,19 +1,23 @@
 <script setup>
-import { onServerPrefetch, ref, shallowRef, watch } from 'vue'
+import { computed, inject, onServerPrefetch, ref, shallowRef, watch } from 'vue'
+import { routeLocationKey } from 'vue-router'
 import { useLazyForm } from '@/composables/lazyForm'
 import { onFirstPanelVisit } from '@/composables/firstPanelVisit'
 
 const props = defineProps({
   load: { type: Function, required: true },
   title: { type: String, required: true },
+  anchor: String,
   eager: Boolean
 })
+const route = inject(routeLocationKey, null)
+const eager = computed(() => props.eager || (props.anchor && route?.hash === `#${props.anchor}`))
 const host = ref(null)
 const { component, failed, open } = useLazyForm(() => props.load())
 const visibleComponent = shallowRef(null)
-const { active } = onFirstPanelVisit(host, open, () => props.eager)
-watch([component, active, () => props.eager], ([form, current, eager]) => {
-  if ((current || eager) && form) visibleComponent.value = form
+const { active } = onFirstPanelVisit(host, open, () => eager.value)
+watch([component, active, eager], ([form, current, requested]) => {
+  if ((current || requested) && form) visibleComponent.value = form
 })
 onServerPrefetch(async () => {
   await open()

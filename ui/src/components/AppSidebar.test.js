@@ -148,14 +148,16 @@ describe('自定义侧边栏', () => {
     for (const item of sidebarNavigationItems.filter((item) => !item.footer)) {
       expect(body).toContain(`aria-label="管理${item.label}"`)
     }
-    expect(body).toContain('aria-label="管理全部设置"')
-    expect(body).toContain('href="/settings#settings-stage-plan"')
+    expect(body).toContain('aria-label="管理任务配置"')
+    expect(body).not.toContain('aria-label="管理设置"')
+    expect(body).toContain('href="/tasks/stage-plan"')
     expect(body).toContain('aria-label="管理刷理智"')
     expect(mobile).not.toContain('data-sidebar-item="rescue-plan"')
     expect(mobile).not.toContain('data-sidebar-item="mower-settings"')
     expect(body).toContain('aria-label="管理常用分组"')
     const footer = mobile.slice(mobile.indexOf('class="app-sidebar__footer"'))
     expect(footer).not.toContain('app-sidebar__menu')
+    expect(footer).toContain('href="/settings"')
   })
 
   it('keeps navigation available after loading fails, blocks edits, and retries the saved layout', async () => {
@@ -229,15 +231,19 @@ describe('自定义侧边栏', () => {
     expect(component.groupOptions('daily')).toContainEqual({ key: 'add', label: '添加页面' })
   })
 
-  it('keeps the assistant footer fixed without group controls, menus or dragging', async () => {
+  it('keeps the assistant and settings footer fixed without group controls, menus or dragging', async () => {
     for (const item of preferences.catalog.value) {
       expect(preferences.moveItem(item.key, 'footer')).toBe(false)
     }
     const html = await render()
     const footer = html.slice(html.indexOf('class="app-sidebar__footer"'))
-    expect(footer.match(/data-sidebar-item=/g)).toHaveLength(1)
-    expect(footer).toContain('data-sidebar-item="chat"')
-    expect(footer).not.toContain('data-sidebar-item="task-settings"')
+    // AI 助手在上，设置在最下方；设置不在上方的分组中重复出现。
+    expect([...footer.matchAll(/data-sidebar-item="([^"]+)"/g)].map((match) => match[1])).toEqual([
+      'chat',
+      'task-settings'
+    ])
+    expect(html.match(/data-sidebar-item="task-settings"/g)).toHaveLength(1)
+    expect(footer).toContain('href="/settings"')
     expect(html).not.toContain('data-sidebar-item="mower-settings"')
     expect(html).toContain('aria-label="管理常用分组"')
     expect(footer).not.toContain('app-sidebar__heading')
@@ -246,6 +252,8 @@ describe('自定义侧边栏', () => {
     expect(footer).not.toContain('data-sidebar-group=')
     const component = mount()
     component.startPageSort(pageSortStart('chat'))
+    expect(component.dragKey).toBeNull()
+    component.startPageSort(pageSortStart('task-settings'))
     expect(component.dragKey).toBeNull()
   })
 
@@ -320,7 +328,7 @@ describe('自定义侧边栏', () => {
       groupItems('daily')
         .slice(0, 3)
         .map((item) => item.key)
-    ).toEqual(['task-settings', 'log', 'plan'])
+    ).toEqual(['tasks', 'log', 'plan'])
     expect(component.canMovePage(pageMove(element, group))).toBe(true)
     component.onPageSort({ added: { element, newIndex: 0 } }, group)
     const afterTargetAdded = JSON.stringify(preferences.state.value)
@@ -335,7 +343,7 @@ describe('自定义侧边栏', () => {
     expect(component.canMovePage(pageMove(element, 'footer'))).toBe(false)
     component.onPageSort({ added: { element, newIndex: 0 } }, 'footer')
     expect(preferences.pinnedItems.value.map((item) => item.key)).toEqual(['log', 'record-depot'])
-    expect(preferences.footerItems.value.map((item) => item.key)).toEqual(['chat'])
+    expect(preferences.footerItems.value.map((item) => item.key)).toEqual(['chat', 'task-settings'])
   })
 
   it('ignores unrelated drags and cancels a drag without changing preferences', () => {
@@ -476,6 +484,10 @@ describe('自定义侧边栏', () => {
     component.activate(groupItems('daily').find((item) => item.key === 'log'))
     expect(openChat).toHaveBeenCalledOnce()
     expect(navigate).toHaveBeenCalledOnce()
+    // 底部的设置是普通页面入口：打开设置并关闭移动端页面抽屉。
+    component.activate(preferences.footerItems.value.find((item) => item.key === 'task-settings'))
+    expect(openChat).toHaveBeenCalledOnce()
+    expect(navigate).toHaveBeenCalledTimes(2)
   })
 
   it.each(['log', 'arkntools'])(
@@ -586,7 +598,7 @@ describe('自定义侧边栏', () => {
       groupItems('daily')
         .slice(0, 2)
         .map((entry) => entry.key)
-    ).toEqual(['task-settings', 'log'])
+    ).toEqual(['tasks', 'log'])
     component.onPageSort({ moved: { element: item, newIndex: 0 } }, 'daily')
     expect(groupItems('daily')[0].key).toBe('log')
     act('pin')

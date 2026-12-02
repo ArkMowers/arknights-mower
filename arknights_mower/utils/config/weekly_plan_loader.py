@@ -4,6 +4,7 @@ from typing import Optional
 from uuid import uuid4
 
 import yaml
+from pydantic import ValidationError
 
 from arknights_mower.utils.config import atomic_write, weekly_plans_path
 from arknights_mower.utils.config.app_state import read_app_state, write_app_state
@@ -572,7 +573,13 @@ class WeeklyPlanManager:
         return True
 
     def create_or_update_plan(
-        self, key: str, plan_data: list[dict], inventory_config=_UNSET
+        self,
+        key: str,
+        plan_data: list[dict],
+        inventory_config=_UNSET,
+        *,
+        create_only: bool = False,
+        source_inventory_config=_UNSET,
     ) -> bool:
         key = (key or "").strip()
         if not key:
@@ -580,23 +587,47 @@ class WeeklyPlanManager:
         data = self._read_weekly_plans()
         plans = data.get("plans") or {}
         is_new = key not in plans
-        plans[key] = plan_data
-        data["plans"] = plans
+        if create_only:
+            from arknights_mower.utils.config.conf import RegularTaskPart
+
+            if not is_new or (
+                inventory_config is not _UNSET
+                and not isinstance(inventory_config, dict)
+            ):
+                return False
+            try:
+                plan_data = [
+                    RegularTaskPart.MaaDailyPlan.model_validate(row).model_dump()
+                    for row in plan_data
+                ]
+            except ValidationError:
+                return False
         raw_inventory_configs = data.get(self.INVENTORY_CONFIGS_KEY)
         inventory_configs = (
             dict(raw_inventory_configs)
             if isinstance(raw_inventory_configs, dict)
             else {}
         )
-        if inventory_config is not _UNSET:
-            try:
+        try:
+            if source_inventory_config is not _UNSET:
+                source_key = self.get_active_plan_key()
+                if source_key not in plans or not isinstance(
+                    source_inventory_config, dict
+                ):
+                    return False
+                inventory_configs[source_key] = self._normalize_inventory_config(
+                    source_inventory_config
+                )
+            if inventory_config is not _UNSET:
                 inventory_configs[key] = self._normalize_inventory_config(
                     inventory_config
                 )
-            except (TypeError, ValueError):
-                return False
-        elif is_new:
-            inventory_configs[key] = self._empty_inventory_config()
+            elif is_new:
+                inventory_configs[key] = self._empty_inventory_config()
+        except (TypeError, ValueError):
+            return False
+        plans[key] = plan_data
+        data["plans"] = plans
         data[self.INVENTORY_CONFIGS_KEY] = inventory_configs
         raw_fallbacks = data.get(self.ACTIVITY_FALLBACKS_KEY)
         fallbacks = dict(raw_fallbacks) if isinstance(raw_fallbacks, dict) else {}

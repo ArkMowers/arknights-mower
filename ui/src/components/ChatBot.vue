@@ -1,4 +1,5 @@
 <script setup>
+import { configurationLocation } from '@/configuration/catalog'
 import { instanceToken, relaySocketUrl } from '@/utils/instanceToken'
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -432,7 +433,7 @@ const layoutActions = computed(() => [
   { label: '展开工作区', key: 'expanded' },
   { label: '悬浮窗口', key: 'floating' },
   { type: 'divider', key: 'divider' },
-  { label: 'Mower 设置', key: 'settings' }
+  { label: 'AI 助手设置', key: 'settings' }
 ])
 function selectLayout(key) {
   if (key === 'settings') return openSettings()
@@ -932,7 +933,7 @@ function openFeedback() {
 }
 function openSettings() {
   show.value = false
-  router.push('/mowersettings')
+  router.push(configurationLocation('assistant'))
 }
 function assistantAllowed() {
   if (mower.ai_assistant_enabled === true) return true

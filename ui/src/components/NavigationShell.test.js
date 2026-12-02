@@ -94,7 +94,7 @@ const isActive = (tag) => /\bclass="[^"]*\bis-active\b/.test(tag)
 const moreButton = (html) =>
   html.match(/<button\b[^>]*\bclass="[^"]*\bmobile-tab-bar__more\b[^"]*"[^>]*>/)[0]
 const internalPaths = sidebarNavigationItems.filter((item) => item.to).map((item) => item.to)
-const sanityPath = '/settings#settings-stage-plan'
+const sanityPath = '/tasks/stage-plan'
 
 it.each([
   ['sidebar', AppSidebar, [...internalPaths, sanityPath]],
@@ -104,7 +104,7 @@ it.each([
     MobileTabBar,
     [
       '/',
-      '/settings',
+      '/tasks',
       '/plan-editor',
       '/mastery-recommendation',
       '/BasementSkill',
@@ -162,9 +162,7 @@ describe('[INV-UI-04] AppSidebar', () => {
 
   it('renders the sanity icon and marks the settings shortcut for its fragment', async () => {
     const html = await render(AppSidebar, {}, sanityPath)
-    const shortcut = html.match(
-      /<a\b[^>]*href="\/settings#settings-stage-plan"[^>]*>[\s\S]*?<\/a>/
-    )?.[0]
+    const shortcut = html.match(/<a\b[^>]*href="\/tasks\/stage-plan"[^>]*>[\s\S]*?<\/a>/)?.[0]
     expect(shortcut).toContain('aria-current="location"')
     expect(shortcut).toContain('刷理智')
     expect(shortcut).toContain(await renderToString(createSSRApp(SanityIcon)))
@@ -174,13 +172,13 @@ describe('[INV-UI-04] AppSidebar', () => {
     expect(html).not.toContain('空闲长任务')
   })
 
-  it('starts with logs and all settings and keeps only the assistant in the footer', async () => {
+  it('starts with logs and task configuration and keeps the assistant and settings in the footer', async () => {
     const html = await render(AppSidebar)
     expect(
       links(html)
         .slice(0, 3)
         .map((link) => link.href)
-    ).toEqual(['/', '/settings', '/plan-editor'])
+    ).toEqual(['/', '/tasks', '/plan-editor'])
     expect(html).toContain('排班编辑')
     expect(html).not.toContain('救急排班编辑')
     expect(html).not.toContain('Mower 设置')
@@ -189,12 +187,15 @@ describe('[INV-UI-04] AppSidebar', () => {
     const scrolling = html.slice(0, footerStart)
     const footer = html.slice(footerStart)
     expect(links(scrolling).some((link) => link.href === '/maasettings')).toBe(false)
-    expect(links(footer)).toEqual([])
+    expect(links(scrolling).some((link) => link.href === '/settings')).toBe(false)
+    // 设置固定在底部，位于 AI 助手下方。
+    expect(links(footer).map((link) => link.href)).toEqual(['/settings'])
     const assistant = footer.match(
       /<button\b[^>]*title="Mower AI 助手"[^>]*>[\s\S]*?<\/button>/
     )?.[0]
     const icon = await renderToString(createSSRApp(MowerAIIcon))
     expect(assistant).toContain(icon)
+    expect(footer.indexOf('title="Mower AI 助手"')).toBeLessThan(footer.indexOf('href="/settings"'))
   })
 
   it('opens external entries in a new tab without opener access', async () => {
@@ -347,13 +348,21 @@ describe('[INV-UI-04] MobileTabBar', () => {
     }
   )
 
-  it('links the settings tab straight to all settings', async () => {
-    const html = await render(MobileTabBar, {}, '/settings')
+  it('links the task tab straight to task configuration and keeps it active on each task', async () => {
+    const html = await render(MobileTabBar, {}, '/tasks')
     const current = links(html).filter((link) => isActive(link.tag))
-    expect(current.map((link) => link.href)).toEqual(['/settings'])
+    expect(current.map((link) => link.href)).toEqual(['/tasks'])
     expect(current[0].tag).toContain('aria-current="page"')
-    expect(html).not.toContain('设置，选择页面')
+    expect(html).not.toContain('任务配置，选择页面')
     expect(html).not.toContain('href="/maasettings"')
+    const task = await render(MobileTabBar, {}, '/tasks/long')
+    expect(
+      links(task)
+        .filter((link) => isActive(link.tag))
+        .map((link) => link.href)
+    ).toEqual(['/tasks'])
+    // 设置在“更多”中打开，底栏的“更多”随之高亮。
+    expect(isActive(moreButton(await render(MobileTabBar, {}, '/settings/updates')))).toBe(true)
   })
 
   it('links directly to base skills and uses the same inactive treatment for the log', async () => {
@@ -375,13 +384,13 @@ describe('[INV-UI-04] MobileTabBar', () => {
     expect(isActive(moreButton(html))).toBe(false)
   })
 
-  it('shows compact settings and report labels with complete accessible names', async () => {
-    const html = await render(MobileTabBar, {}, '/settings')
-    const task = links(html).find((link) => link.href === '/settings')
-    expect(task.tag).toContain('aria-label="全部设置"')
+  it('shows compact task and report labels with complete accessible names', async () => {
+    const html = await render(MobileTabBar, {}, '/tasks')
+    const task = links(html).find((link) => link.href === '/tasks')
+    expect(task.tag).toContain('aria-label="任务配置"')
     expect(task.tag).toContain('aria-current="page"')
     expect(html).toContain('aria-label="数据报表，选择页面"')
-    expect(html).toMatch(/class="mobile-tab-bar__label"[^>]*>\s*设置\s*</)
+    expect(html).toMatch(/class="mobile-tab-bar__label"[^>]*>\s*任务\s*</)
     expect(html).toMatch(/class="mobile-tab-bar__label"[^>]*>\s*报表\s*</)
   })
 

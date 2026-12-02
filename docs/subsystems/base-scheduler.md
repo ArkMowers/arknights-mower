@@ -547,7 +547,7 @@ An exhausted Access Records dismissal does not complete a manual or timed clue t
 
 #### Credit Shop Value Settings
 
-Credit shopping always uses the value-shopping policy, including when friend visits are disabled. `credit_shop_value_threshold` defaults to 0.045 sanity per credit and accepts finite nonnegative numbers. The UI offers three decimal places. Priority purchases and the blacklist remain editable; runner choices, policy switches and legacy overflow controls are absent.
+Credit shopping always uses the value-shopping policy, including when friend visits are disabled. `credit_shop_value_threshold` defaults to 0.045 sanity per credit and accepts finite nonnegative numbers. 任务配置 → 信用商店购物 selects the threshold by base layout: 二电 writes 0.045 and 三电 writes 0.036, and 带线索号 lowers them to 0.043 and 0.032. 自定义 accepts any other value with three decimal places, and a saved value that matches no reference opens as 自定义. When the plan places two or three power stations, the hint states their number, and if the selected reference belongs to the other layout, it offers to switch to the matching one. The selection writes only the threshold; no layout choice is saved. Priority purchases and the blacklist remain editable; runner choices, policy switches and legacy overflow controls are absent.
 
 The active value-shopping branch first selects the cheapest remaining priority card using the observed sale price, independently of the configured priority-list order, discount percentage and value threshold. Equal prices retain shop order. A priority selection takes precedence over the blacklist, as in the existing purchase flow. Each confirmed purchase is followed by another reading of the balance and unsold cards. Balance equal to price permits purchase. If the cheapest priority card is unaffordable, the shop run ends without buying ordinary or overflow goods.
 
@@ -625,6 +625,7 @@ Confirmation and training-room readback wait for submission feedback before read
 ### 2.9 Worker Status
 - `/status` reports `starting` while a live worker initializes without a scheduler, and `recovering` while the device state is failed or paused. An established scheduler also reports `recovering` during device startup; its task times and backup-plan metadata remain visible. Normal dispatch retains `working` and `sleeping`.
 - Only a missing or finished worker reports `stopped`. The log toolbar retains Stop during startup and recovery and labels those states explicitly; device settings remain locked while the worker owns the target. Stopping the worker releases that lock through the existing cleanup and settings cancellation boundaries.
+- `/status` returns the scheduler host's local `host_clock` while running or stopped, with `weekday` numbered from Monday at 0 and `minute_of_day` counted from local midnight. The [long-task timeline](web-access.md#task-configuration-page) uses this clock for its current-time marker.
 - The [shared ADB recovery decision](../../.agents/notes/implemented/simplification/2026-10-01-shared-adb-recovery.md) retains status and repair regressions independently of shared-server recovery.
 
 #### Read-only task status
@@ -870,7 +871,7 @@ Mood waits retain the original task and timestamp under [Runtime Task Failure](#
 <a id="mastery-collection-screenshots"></a>
 ### Mastery Collection Screenshots
 
-The default-off `save_mastery_screenshots` switch appears after the automatic mastery settings on the 全部设置 page, with its label and control on one row. Both planned collection and collection without a matching plan save at most three existing observations: the first wait for the collection button, its later appearance when observed, and the result after skipping the animation. A button visible on the first observation shares that first screenshot. The existing bounded waits remain unchanged; screenshot saving adds no capture, delay or retry.
+The default-off `save_mastery_screenshots` switch appears in 任务配置 → 技能专精 below the link to 养成规划, with its label, description and control on one row. Both planned collection and collection without a matching plan save at most three existing observations: the first wait for the collection button, its later appearance when observed, and the result after skipping the animation. A button visible on the first observation shares that first screenshot. The existing bounded waits remain unchanged; screenshot saving adds no capture, delay or retry.
 
 Images use `screenshot/mastery` and the existing important-screenshot queue and cleanup policy, retaining the latest 100 images even when ordinary screenshot retention is zero. Queue limits and background encoding or disk failures can still omit images. A screenshot submission failure does not interrupt collection; cancellation and Device Control recovery retain their existing propagation. Disabling automatic mastery preserves the saved screenshot preference. [Focused screenshot tests](../../arknights_mower/tests/mastery_screenshot_tests.py) cover the collection callers, waiting and retry paths, disabled saving, persistence and cleanup offline.
 

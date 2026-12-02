@@ -80,7 +80,7 @@
               </n-space>
             </n-radio-group>
             <n-checkbox v-model:checked="closeRemember" :disabled="closeBusy">
-              记住我的选择（可在「Mower 设置 → 界面与窗口」中更改）
+              记住我的选择（可在「设置 → 界面 → 桌面窗口」中更改）
             </n-checkbox>
             <n-alert v-if="closeError" type="error">{{ closeError }}</n-alert>
             <n-text v-if="closeStatus" depth="3">{{ closeStatus }}</n-text>
@@ -190,21 +190,11 @@
                   </n-alert>
                   <ConfigSaveNotice />
                   <CrashRecoveryNotice v-if="loaded" />
-                  <router-view
-                    v-if="loaded && contentRoute"
-                    v-slot="{ Component }"
-                    :route="contentRoute"
-                  >
-                    <keep-alive include="TaskSettings">
+                  <router-view v-if="loaded" v-slot="{ Component }">
+                    <keep-alive :include="['ConfigurationPage', 'TaskConfigPage', 'SettingsPage']">
                       <component :is="Component" @vue:mounted="releaseBoot('first-page')" />
                     </keep-alive>
                   </router-view>
-                  <SettingsDialog
-                    v-if="loaded"
-                    :show="settingsDirectoryMode"
-                    :style="mowerCssVariables"
-                    @close="leaveSettings"
-                  />
                   <component :is="Feedback" v-if="Feedback" v-model:show="showFeedback" />
                   <FormLoadNotice
                     :show="feedbackLoadFailed"
@@ -306,6 +296,7 @@
         </n-dialog-provider>
       </n-message-provider>
     </n-notification-provider>
+    <HoverTips />
   </n-config-provider>
 </template>
 
@@ -326,7 +317,6 @@ import {
 } from 'vue'
 import AppSidebar from '@/components/AppSidebar.vue'
 import { bootRevealed, bootScreenActive, failBoot, holdBoot, releaseBoot } from '@/boot/bootScreen'
-import SettingsDialog from '@/components/SettingsDialog.vue'
 import GlobalUpdateDrop from '@/components/GlobalUpdateDrop.vue'
 import CrashRecoveryNotice from '@/components/CrashRecoveryNotice.vue'
 import ConfigSaveNotice from '@/components/ConfigSaveNotice.vue'
@@ -336,6 +326,8 @@ import WindowTitlebar from '@/components/WindowTitlebar.vue'
 import AppMenuBar from '@/components/AppMenuBar.vue'
 import HelpDialog from '@/components/HelpDialog.vue'
 import HalloweenBackdrop from '@/components/HalloweenBackdrop.vue'
+import HoverTips from '@/components/HoverTips.vue'
+import { installSmoothWheel } from '@/utils/smoothScroll'
 import ConfigProfilesController from '@/components/ConfigProfilesController.vue'
 import SidebarUpdateChecks from '@/components/SidebarUpdateChecks.vue'
 import { useSidebarPreferences } from '@/composables/sidebarPreferences'
@@ -365,14 +357,8 @@ import { createSaveCoordinator } from '@/utils/configPersistence'
 import { configProfilesKey, createConfigProfiles } from '@/composables/configProfiles'
 import { readProcessActionStatus, submitProcessAction } from '@/utils/processAction'
 import { resolveCloseIntent } from '@/utils/closePreference'
-import {
-  isNavigationFailure,
-  loadRouteLocation,
-  NavigationFailureType,
-  useRoute,
-  useRouter
-} from 'vue-router'
-import { createSettingsNavigation, settingsNavigationKey } from '@/composables/settingsNavigation'
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
+import { configurationLocation } from '@/configuration/catalog'
 import {
   createDeviceConnectionNavigation,
   deviceConnectionNavigationKey
@@ -442,12 +428,10 @@ function toggleSidebar() {
     return
   }
   userToggledSidebar.value = true
-  if (allSettingsOpen.value) settingsSidebarManuallyToggled = true
   sidebarCollapsed.value = !sidebarCollapsed.value
 }
 function expandSidebar() {
   userToggledSidebar.value = true
-  if (allSettingsOpen.value) settingsSidebarManuallyToggled = true
   sidebarHidden.value = false
   sidebarCollapsed.value = false
 }
@@ -500,50 +484,23 @@ watch(
 )
 const route = useRoute()
 const router = useRouter()
-const settingsDirectoryMode = computed(() => route.meta.settingsSidebar === true)
-const settingsReturnTo = ref('/')
-const settingsBackgroundRoute = shallowRef(null)
-const contentRoute = computed(() =>
-  settingsDirectoryMode.value ? settingsBackgroundRoute.value : route
-)
-watch(
-  settingsDirectoryMode,
-  async (open) => {
-    if (!open || settingsBackgroundRoute.value) return
-    try {
-      const background = await loadRouteLocation(router.resolve('/'))
-      if (!settingsBackgroundRoute.value) settingsBackgroundRoute.value = background
-    } catch (error) {
-      console.error('设置背景页加载失败', error)
-    }
-  },
-  { immediate: true }
-)
-const settingsNavigation = createSettingsNavigation()
-provide(settingsNavigationKey, settingsNavigation)
 const deviceConnectionNavigation = createDeviceConnectionNavigation()
 provide(deviceConnectionNavigationKey, deviceConnectionNavigation)
+// 连接菜单打开“设置 → 连接与启动”，再由设备编辑器执行选择、测试或打开设置的请求。
 async function openDeviceConnection(action) {
   if (config_store.manager_owned_device) return
   if (configProfiles.busy.value || configProfiles.stale.value || configProfiles.pendingReload.value)
     return
   if (action === 'test' && (running.value || deviceConnectionNavigation.locked.value)) return
-  const failure = await router.push({ name: 'settings', hash: '#task-devices' })
+  const failure = await router.push(configurationLocation('device'))
   if (failure && !isNavigationFailure(failure, NavigationFailureType.duplicated)) return
   deviceConnectionNavigation.open(action)
 }
 const removeRouteHook = router.afterEach((to, from, failure) => {
   if (failure) return
-  if (to.meta.settings && !from.meta.settings && from.matched.length) {
-    settingsReturnTo.value = from.fullPath
-    settingsBackgroundRoute.value = from
-  }
   if (to.name === 'log' && from.name !== 'log' && from.matched.length) refreshLogSubscription()
 })
 onBeforeUnmount(removeRouteHook)
-function leaveSettings() {
-  void router.push(settingsReturnTo.value)
-}
 const showChatBot = ref(false)
 provide('chat_panel_visible', showChatBot)
 const chatBotMounted = ref(false)
@@ -623,6 +580,12 @@ provide(themeSelectionKey, setTheme)
 const mowerCssVariables = computed(() =>
   theme.value === 'dark' ? mowerDarkCssVariables : mowerLightCssVariables
 )
+// 鼠标滚轮在整个界面平滑滚动，规则见 utils/smoothScroll.js。
+let removeSmoothWheel = () => {}
+onMounted(() => {
+  removeSmoothWheel = installSmoothWheel(window)
+})
+onBeforeUnmount(() => removeSmoothWheel())
 watch(
   theme,
   () => {
@@ -903,27 +866,7 @@ const isMobileNav = ref(false)
 const mobile = ref(false)
 provide('mobile', mobile)
 const mobileBrowser = computed(() => mobile.value && !windowShellActive.value)
-const allSettingsOpen = computed(() => route.name === 'settings')
-let sidebarBeforeSettings = null
-let settingsSidebarManuallyToggled = false
-watch(
-  allSettingsOpen,
-  (open) => {
-    if (open && !isMobileNav.value) {
-      sidebarBeforeSettings = {
-        collapsed: sidebarCollapsed.value,
-        userToggled: userToggledSidebar.value
-      }
-      settingsSidebarManuallyToggled = false
-      actions_on_resize()
-    } else if (!open && sidebarBeforeSettings) {
-      sidebarCollapsed.value = sidebarBeforeSettings.collapsed
-      userToggledSidebar.value = sidebarBeforeSettings.userToggled
-      sidebarBeforeSettings = null
-    }
-  },
-  { immediate: true }
-)
+// 主侧栏的展开状态只由窗口宽度和用户的操作决定；打开任务配置或设置不会改变它。
 // The page drawer belongs to the mobile layout; widening the window closes it.
 watch(isMobileNav, (mobileNav) => {
   if (!mobileNav) {
@@ -936,9 +879,7 @@ function actions_on_resize() {
   const width = (window.innerWidth || document.documentElement.clientWidth) / zoom
   isMobileNav.value = width < 680
   mobile.value = width < 850
-  if (allSettingsOpen.value && sidebarBeforeSettings && !settingsSidebarManuallyToggled) {
-    sidebarCollapsed.value = sidebarBeforeSettings.collapsed || width < 1400
-  } else if (!userToggledSidebar.value) {
+  if (!userToggledSidebar.value) {
     sidebarCollapsed.value = width < 850
   }
 }
@@ -1266,6 +1207,14 @@ body {
   overflow: hidden;
 }
 
+/* Naive UI 的弹窗和抽屉打开时锁住根节点滚动，把 innerWidth 与 <html> 的 offsetWidth 之差当作
+   滚动条宽度，加成 <html> 的右外边距。界面缩放写在 <html> 的 zoom 上，放大后这个差值是缩放造成的
+   宽度差（125% 时约为窗口宽度的五分之一），整个界面会在弹窗打开时缩窄、关闭时弹回。根节点从不
+   滚动，也没有滚动条，不需要这项补偿。 */
+html {
+  margin-right: 0 !important;
+}
+
 #app {
   height: 100%;
   width: 100%;
@@ -1286,9 +1235,12 @@ body {
   background: var(--window-shell-frame-surface);
 }
 
+/* 深色下投影在深色背景上看不出来：侧栏和标题栏用比内容区更暗的颜色，
+   内容区的上边和左边加一条浅色细线，两者一眼能分开。 */
 html[data-window-shell-theme='dark'] .provider--window-shell {
-  --window-shell-frame-surface: #18181c;
+  --window-shell-frame-surface: #0a0a0d;
   --window-shell-content-surface: #101014;
+  --window-shell-content-edge: rgba(255, 255, 255, 0.08);
   --window-shell-content-shadow-left: rgba(0, 0, 0, 0.34);
   --window-shell-content-shadow-top: rgba(0, 0, 0, 0.2);
   --window-shell-content-shadow-corner: rgba(0, 0, 0, 0.26);
@@ -1354,6 +1306,19 @@ html[data-window-shell-theme='dark'] .provider--window-shell {
     -7px 0 18px -14px var(--window-shell-content-shadow-left),
     0 -6px 16px -14px var(--window-shell-content-shadow-top),
     -5px -5px 20px -16px var(--window-shell-content-shadow-corner);
+}
+
+/* 细线画在内容之上，页面中吸顶的标题不会盖住它；浅色主题没有这条线。 */
+.provider--window-shell .layout-content-container::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  border-top: 1px solid var(--window-shell-content-edge, transparent);
+  border-left: 1px solid var(--window-shell-content-edge, transparent);
+  border-radius: inherit;
+  corner-shape: inherit;
+  pointer-events: none;
 }
 
 /* shadcn / 现代精致输入框（n-input / n-input-number）：

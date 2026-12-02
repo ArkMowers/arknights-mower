@@ -65,6 +65,31 @@ class ServerStatusTests(unittest.TestCase):
             tasks=[],
         )
 
+    def test_status_reads_host_clock_only_with_instance_token(self):
+        self.worker.is_alive.return_value = False
+        clock = Mock()
+        clock.now.return_value = datetime.datetime(2026, 12, 2, 0, 17)
+        with patch.object(self.server, "datetime", SimpleNamespace(datetime=clock)):
+            for method in ("GET", "HEAD"):
+                for headers in ({}, {"token": "invalid-token"}):
+                    with self.subTest(method=method, headers=headers):
+                        response = self.client.open(
+                            "/status", method=method, headers=headers
+                        )
+                        self.assertEqual(response.status_code, 403)
+            clock.now.assert_not_called()
+
+            response = self.client.get("/status", headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json["host_clock"], {"weekday": 2, "minute_of_day": 17}
+            )
+            clock.now.assert_called_once_with()
+
+            response = self.client.head("/status", headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data, b"")
+
     def test_status_reports_desktop_deployment_without_running_update_checks(self):
         self.worker.is_alive.return_value = False
         with (

@@ -76,42 +76,24 @@ describe('sidebar editing window', () => {
     expect(emit).toHaveBeenCalledWith('update:show', false)
   })
 
-  it('offers task settings in the editing window and restores its route through the page picker', async () => {
-    const renderEditor = () => renderToString(createSSRApp(SidebarEditor, props))
-    const original = component.groups.value
-      .find((group) => group.key === 'daily')
-      .items.find((item) => item.key === 'task-settings')
-    expect(original).toMatchObject({ label: '全部设置', to: '/settings' })
-    expect(await renderEditor()).toContain('aria-label="移除全部设置"')
-    expect(state.preferences.removeEntry(original.id)).toBe(true)
-    expect(await renderEditor()).not.toContain('aria-label="移除全部设置"')
-
-    const editorWithPicker = {
-      ...SidebarEditor,
-      setup(props, context) {
-        const bindings = SidebarEditor.setup(props, context)
-        bindings.pickerGroup.value = 'daily'
-        return bindings
-      }
-    }
-    const pickerHtml = await renderToString(createSSRApp(editorWithPicker, props))
-    expect(pickerHtml).toContain('aria-label="添加全部设置"')
-    expect(pickerHtml.match(/<input[^>]*data-page-key="task-settings"/)[0]).not.toContain(
-      'disabled'
+  it('leaves settings out of the editing window and the page picker because the footer holds it', async () => {
+    const editable = [...component.groups.value, ...component.outerSections.value].flatMap(
+      (section) => section.items
+    )
+    expect(editable.some((item) => item.key === 'task-settings')).toBe(false)
+    expect(await renderToString(createSSRApp(SidebarEditor, props))).not.toContain(
+      'aria-label="移除设置"'
     )
     const picker = scope.run(() =>
       SidebarCustomize.setup(reactive({ groupKey: 'daily' }), { expose: vi.fn(), emit: vi.fn() })
     )
-    picker.search.value = '全部设置'
-    expect(picker.availableEntries.value.map((item) => item.key)).toEqual(['task-settings'])
-    picker.selectedKeys.value = ['task-settings']
-    picker.confirm()
-
-    const restored = component.groups.value
-      .find((group) => group.key === 'daily')
-      .items.find((item) => item.key === 'task-settings')
-    expect(restored).toMatchObject({ label: '全部设置', to: '/settings' })
-    expect(await renderEditor()).toContain('aria-label="移除全部设置"')
+    picker.search.value = '设置'
+    expect(picker.availableEntries.value.map((item) => item.key)).not.toContain('task-settings')
+    expect(state.preferences.addEntry('task-settings', 'daily')).toBe(false)
+    expect(state.preferences.footerItems.value.map((item) => item.key)).toEqual([
+      'chat',
+      'task-settings'
+    ])
   })
 
   it('does not offer removed settings or rescue entries through the page picker', async () => {
@@ -120,7 +102,11 @@ describe('sidebar editing window', () => {
     )
     for (const query of ['Mower 设置', '救急排班编辑']) {
       picker.search.value = query
-      expect(picker.availableEntries.value).toEqual([])
+      // 其他设置快捷入口可能同时含有这些词，例如运行设置的关键词中有“Mower”。
+      const offered = picker.availableEntries.value
+      expect(offered.map((item) => item.key)).not.toContain('mower-settings')
+      expect(offered.map((item) => item.key)).not.toContain('rescue-plan')
+      expect(offered.map((item) => item.label)).not.toContain(query)
     }
     const html = await renderToString(createSSRApp(SidebarEditor, props))
     expect(html).not.toContain('救急排班编辑')

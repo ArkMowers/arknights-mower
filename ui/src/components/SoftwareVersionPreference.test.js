@@ -9,6 +9,7 @@ import { useGuiStore } from '@/stores/gui'
 import SoftwareVersionPreference from './SoftwareVersionPreference.vue'
 import SoftwareVersionBadge from './SoftwareVersionBadge.vue'
 import SettingsSegmented from './SettingsSegmented.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), put: vi.fn() } }))
 vi.mock('naive-ui', async () => {
@@ -91,10 +92,16 @@ const ClientBadge = clientComponent(SoftwareVersionBadge, './SoftwareVersionBadg
 const ClientSegmented = clientComponent(SettingsSegmented, './SettingsSegmented.vue', {
   ...NaiveUI
 })
+const ClientRow = clientComponent(SettingsRow, '../configuration/kit/SettingsRow.vue')
 const ClientPreference = clientComponent(
   SoftwareVersionPreference,
   './SoftwareVersionPreference.vue',
-  { ...NaiveUI, SoftwareVersionBadge: ClientBadge, SettingsSegmented: ClientSegmented }
+  {
+    ...NaiveUI,
+    SoftwareVersionBadge: ClientBadge,
+    SettingsSegmented: ClientSegmented,
+    SettingsRow: ClientRow
+  }
 )
 const mounted = []
 const exampleVersions = {

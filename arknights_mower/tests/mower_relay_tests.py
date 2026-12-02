@@ -105,8 +105,9 @@ def test_dispatch_scope_and_instance_token(relay):
     assert request("/getwatermark", relay.app.token)["status"] == 200
     response = request("/item?kind=workshop-materials", relay.app.token)
     assert response["status"] == 200
-    assert {"name": "聚合剂", "rarity": 5} in json.loads(
-        base64.b64decode(response["body"])
+    options = json.loads(base64.b64decode(response["body"]))
+    assert any(
+        option["name"] == "聚合剂" and option["rarity"] == 5 for option in options
     )
     for target in (
         "/relay/settings",

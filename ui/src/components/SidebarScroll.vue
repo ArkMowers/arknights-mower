@@ -1,4 +1,5 @@
 <script setup>
+import { smoothScrollTo } from '@/utils/smoothScroll'
 import { NScrollbar } from 'naive-ui'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
@@ -22,8 +23,7 @@ function scroll(direction) {
   if (!container) return
   const step = Math.max(36, container.clientHeight * 0.7)
   const top = Math.max(0, Math.min(scrollRange.value, container.scrollTop + direction * step))
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  scrollbar.value.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' })
+  smoothScrollTo(container, top)
 }
 
 onMounted(() => {
