@@ -2938,6 +2938,9 @@ class AgentInstructionCheckTests(unittest.TestCase):
     def test_cli_lists_single_language_changes_and_rejects_archive_edits(self):
         implemented = f"{NOTES}/implemented/feature"
         archived = f"{NOTES}/archived/feature"
+        beta = (
+            "This decision and its original evidence remain useful after archiving.\n"
+        )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             base = self.init_repo(
@@ -2945,7 +2948,7 @@ class AgentInstructionCheckTests(unittest.TestCase):
                 {
                     f"{implemented}/2026-10-01-alpha.md": "Alpha.\n",
                     f"{implemented}/2026-10-01-alpha.zh.md": "甲。\n",
-                    f"{implemented}/2026-10-02-beta.md": "Beta.\n",
+                    f"{implemented}/2026-10-02-beta.md": beta,
                     f"{implemented}/2026-10-02-beta.zh.md": "乙。\n",
                     f"{archived}/2026-09-01-gamma.md": "Gamma.\n",
                     f"{archived}/2026-09-01-gamma.zh.md": "丙。\n",
@@ -2961,6 +2964,9 @@ class AgentInstructionCheckTests(unittest.TestCase):
                     f"{implemented}/2026-10-02-beta{suffix}",
                     f"{archived}/2026-10-02-beta{suffix}",
                 )
+            (root / f"{archived}/2026-10-02-beta.md").write_text(
+                beta + "Status: archived.\n", encoding="utf-8"
+            )
             moved = self.run_cli(INSTRUCTION_SCRIPT, root, "--base", base)
             (root / f"{archived}/2026-09-01-gamma.md").write_text(
                 "Gamma, repaired.\n", encoding="utf-8"
@@ -2978,6 +2984,23 @@ class AgentInstructionCheckTests(unittest.TestCase):
             self.assertIn(
                 f"frozen: {archived}/2026-09-01-gamma.md was edited", edited.stdout
             )
+
+    def test_cli_rejects_edits_when_archived_records_are_renamed(self):
+        archived = f"{NOTES}/archived/feature"
+        original = f"{archived}/2026-09-01-gamma.md"
+        renamed = f"{archived}/2026-09-01-gamma-renamed.md"
+        body = "The archived decision preserves its original context.\n" * 10
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = self.init_repo(root, {original: body})
+            self.git(root, "mv", original, renamed)
+            moved = self.run_cli(INSTRUCTION_SCRIPT, root, "--base", base)
+            (root / renamed).write_text(body + "New sentence.\n", encoding="utf-8")
+            edited = self.run_cli(INSTRUCTION_SCRIPT, root, "--base", base)
+
+            self.assertEqual(moved.returncode, 0, moved.stdout + moved.stderr)
+            self.assertEqual(edited.returncode, 1, edited.stdout + edited.stderr)
+            self.assertIn(f"frozen: {original} was edited", edited.stdout)
 
     def test_repository_skill_entries_and_budgets_hold(self):
         self.assertEqual(check_claude_entries(REPOSITORY), [])

@@ -250,6 +250,7 @@ def bilingual_changes(
             repo,
             "diff",
             "--unified=0",
+            "-M",
             "--ignore-cr-at-eol",
             "--no-ext-diff",
             ancestor,
@@ -269,15 +270,20 @@ def bilingual_changes(
     }
     changed, errors = set(untracked.splitlines()), []
     for line in status.splitlines():
-        fields = line.split("\t")
-        if fields[0] == "M" and fields[1] not in edited:
+        kind, original, *destinations = line.split("\t")
+        if kind == "M" and original not in edited:
             continue
-        changed.update(fields[1:])
-        if fields[0] == "M" and fields[1].startswith(ARCHIVED):
-            if Path(fields[1]).name != "AGENTS.md":
-                errors.append(
-                    f"Archived decision records are frozen: {fields[1]} was edited"
-                )
+        changed.add(original)
+        changed.update(destinations)
+        if (
+            (kind == "M" or kind.startswith("R"))
+            and original.startswith(ARCHIVED)
+            and Path(original).name != "AGENTS.md"
+            and (destinations[0] if destinations else original) in edited
+        ):
+            errors.append(
+                f"Archived decision records are frozen: {original} was edited"
+            )
     warnings = []
     for path in sorted(changed):
         if path.startswith(ARCHIVED) or Path(path).name in {"AGENTS.md", "README.md"}:
