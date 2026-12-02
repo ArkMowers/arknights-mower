@@ -1,5 +1,5 @@
 <template>
-  <div ref="depotPageRef" class="depot-page">
+  <div ref="depotPageRef" class="depot-page" data-native-wheel>
     <n-alert v-if="preferences.error" type="warning" class="preferences-alert">
       {{ preferences.error }}
       <template #action>
