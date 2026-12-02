@@ -45,7 +45,7 @@
             <mower-input-number
               size="large"
               :value="item.self_upper_limit"
-              @update:value="item.self_upper_limit = $event ?? 0"
+              @update:value="item.self_upper_limit = $event ?? item.self_upper_limit"
               :min="0"
               :max="999999"
               :precision="0"
@@ -61,7 +61,7 @@
       block
       secondary
       :disabled="disabled || loading || !!error"
-      @click="items.push({ item_names: [], children_lower_limit: 20, self_upper_limit: 9999 })"
+      @click="items.push({ item_names: [], children_lower_limit: 20, self_upper_limit: 0 })"
       class="fodder-button"
       >新增素材设置</n-button
     >

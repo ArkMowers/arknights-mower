@@ -62,6 +62,32 @@ def test_batch_budget(name, stock, upper, lower, expected):
     )
 
 
+@pytest.mark.parametrize(
+    "carbon,lmd,batches,reason",
+    [
+        (200, 40000, 99, None),
+        (53, 40000, 3, None),
+        (53, 400, 2, None),
+        (50, 40000, 0, "material_shortage"),
+        (53, 199, 0, "lmd_shortage"),
+    ],
+)
+def test_unlimited_furniture_keeps_batch_and_resource_limits(
+    carbon, lmd, batches, reason
+):
+    name = "家具零件_碳素组"
+    stock = {"家具零件": 1000000, "碳素组": carbon, "龙门币": lmd}
+    setting = WorkShopItem(
+        item_names=[name], children_lower_limit=50, self_upper_limit=0
+    )
+    assert (
+        workshop_limits.batch_limit(name, workshop_formula[name], setting, stock)
+        == batches
+    )
+    block = workshop_limits.workshop_material_block_reason("空爆", [setting], stock)
+    assert (block.code if block else None) == reason
+
+
 def test_furniture_recipes_share_real_output_stock():
     name = "家具零件_碳素组"
     output, count, _ = workshop_limits.recipe_quantities(name, workshop_formula[name])
@@ -223,7 +249,15 @@ def game(monkeypatch, inventory):
     solver.factory_scene = lambda: state.scene
     solver.find = lambda name: name == "factory_warning" and state.remaining == 0
     solver.item_valid = lambda: state.remaining > 0
-    materials = ["切削原液", "异铁块", "固源岩", "固源岩组", "聚合剂"]
+    materials = [
+        "切削原液",
+        "异铁块",
+        "固源岩",
+        "固源岩组",
+        "聚合剂",
+        "双极纳米片",
+        "提纯源岩",
+    ]
     positions = {
         name: ((10 + i * 20, 10), (20 + i * 20, 20)) for i, name in enumerate(materials)
     }
@@ -280,6 +314,249 @@ def game(monkeypatch, inventory):
             )
         )
     return solver, state, base
+
+
+@pytest.mark.parametrize(
+    "first,lowest,ingredient,expected_second",
+    [("切削原液", "异铁块", "异铁组", 5), ("聚合剂", "双极纳米片", "白马醇", 2)],
+)
+@pytest.mark.parametrize("upper_limit", [0, 20])
+def test_manual_elite_scans_lowest_stock_first_then_uses_remaining_mood(
+    game, inventory, first, lowest, ingredient, expected_second, upper_limit
+):
+    solver, state, base = game
+    setting = config.conf.workshop_settings[0]
+    setting.items = [
+        WorkShopItem(
+            item_names=[first, lowest],
+            children_lower_limit=5,
+            self_upper_limit=upper_limit,
+        )
+    ]
+    stock = {
+        child: 100
+        for name in (first, lowest)
+        for child in workshop_formula[name]["items"]
+    }
+    stock.update(
+        {
+            first: 4,
+            lowest: 0,
+            ingredient: 5 + workshop_formula[lowest]["costs"][ingredient],
+        }
+    )
+    inventory.save_inventory_counts(stock)
+    solver.generate_product(setting.operator)
+    base.save_exception.assert_not_called()
+    assert state.crafts == [(lowest, 1), (first, expected_second)]
+    assert inventory.get_inventory_counts()[ingredient] == 5
+    assert solver.op_data.operators[setting.operator].mood == 0
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_manual_elite_restarts_scan_for_fallback_when_preferred_recipe_unavailable(
+    game, inventory, missing
+):
+    solver, state, base = game
+    setting = config.conf.workshop_settings[0]
+    setting.items = [
+        WorkShopItem(
+            item_names=["切削原液", "异铁块"],
+            self_upper_limit=6,
+            children_lower_limit=0,
+        )
+    ]
+    page = 0
+    listing = solver.item_list()
+
+    def read_page():
+        if page == 0:
+            return [listing[0]]
+        if missing:
+            return [listing[2]]
+        name, pos, _ = listing[1]
+        return [(name, pos, False)]
+
+    def swipe(*args, **kwargs):
+        nonlocal page
+        page = 1
+
+    tap = solver.tap
+
+    def select(pos, **kwargs):
+        nonlocal page
+        if pos == base.scale_point(solver.recog, base.FORMULA_TABS["芯片"]):
+            page = 0
+        tap(pos, **kwargs)
+
+    solver.tap = select
+    solver.swipe_noinertia = swipe
+    solver.item_list = MagicMock(side_effect=read_page)
+    solver.generate_product(setting.operator)
+    base.save_exception.assert_not_called()
+    assert state.crafts == [("切削原液", 3)]
+    assert solver.item_list.call_count <= 8
+    assert (
+        "异铁块"
+        in workshop_limits.blocked_workshop_recipes(inventory.get_inventory_counts())
+    ) == (not missing)
+
+
+@pytest.mark.parametrize("fallback_valid_on_return", [True, False])
+def test_eight_missing_manual_recipes_share_one_five_page_scan(
+    game, inventory, fallback_valid_on_return
+):
+    solver, state, base = game
+    setting = config.conf.workshop_settings[0]
+    fallback = "切削原液"
+    missing = [
+        name
+        for name, recipe in workshop_formula.items()
+        if recipe["tab"] == "精英材料" and recipe["apCost"] == 4 and name != fallback
+    ][:8]
+    assert len(missing) == 8
+    names = [*missing, fallback]
+    setting.items = [
+        WorkShopItem(item_names=names, children_lower_limit=0, self_upper_limit=20)
+    ]
+    stock = {child: 100 for name in names for child in workshop_formula[name]["items"]}
+    stock.update(dict.fromkeys(missing, 0))
+    stock[fallback] = 5
+    inventory.save_inventory_counts(stock)
+    solver.op_data.operators[setting.operator].mood = 4
+
+    page = 0
+    visits = []
+    swipes = []
+    listing = solver.item_list()
+    _, box, _ = listing[0]
+
+    def read_page():
+        visits.append(page)
+        if page == 0:
+            return [(fallback, box, len(visits) == 1 or fallback_valid_on_return)]
+        return [(f"其他材料{page}", box, True)]
+
+    def scroll(*args, **kwargs):
+        nonlocal page
+        swipes.append(page)
+        page = min(page + 1, 4)
+
+    tap = solver.tap
+
+    def select(pos, **kwargs):
+        nonlocal page
+        if pos == base.scale_point(solver.recog, base.FORMULA_TABS["芯片"]):
+            page = 0
+        tap(pos, **kwargs)
+
+    solver.tap = select
+    solver.item_list = read_page
+    solver.swipe_noinertia = scroll
+    solver.generate_product(setting.operator)
+    base.save_exception.assert_not_called()
+    assert state.crafts == ([(fallback, 1)] if fallback_valid_on_return else [])
+    assert visits == [0, 1, 2, 3, 4, 4, 0]
+    assert len(swipes) == 5
+
+
+def test_ranked_scan_returns_to_best_observed_page_and_reads_new_position(game):
+    solver, _, _ = game
+    box = ((0, 0), (10, 10))
+    moved = ((30, 40), (50, 60))
+    solver.item_list = MagicMock(
+        side_effect=[
+            [("首屏候补", box, True)],
+            [("优先候补", box, True)],
+            [("其他配方", box, True)],
+            [("其他配方", box, True)],
+            [("优先候补", moved, True)],
+        ]
+    )
+    solver.tap = MagicMock()
+    selected = solver._find_workshop_recipe(
+        "精英材料",
+        ["缺失首选", "优先候补", "首屏候补"],
+        ranked=True,
+        reject=MagicMock(),
+        can_scan=lambda: True,
+    )
+    assert selected == ("优先候补", moved)
+    assert solver.item_list.call_count == 5
+    assert solver.swipe_noinertia.call_count == 4
+
+
+@pytest.mark.parametrize("grayed_out", [False, True])
+def test_ranked_scan_skips_lost_target_and_uses_best_visible_fallback(game, grayed_out):
+    solver, _, _ = game
+    box = ((0, 0), (10, 10))
+    moved = ((30, 40), (50, 60))
+    candidates = ["缺失首选", "原候补", "次候补", "末位候补"]
+    returned = [("末位候补", box, True), ("次候补", moved, True)]
+    if grayed_out:
+        returned.append(("原候补", box, False))
+    solver.item_list = MagicMock(
+        side_effect=[
+            [(name, box, True) for name in candidates[1:]],
+            [("其他配方", box, True)],
+            [("其他配方", box, True)],
+            returned,
+        ]
+    )
+    solver.tap = MagicMock()
+    reject = MagicMock()
+    selected = solver._find_workshop_recipe(
+        "精英材料", candidates, ranked=True, reject=reject, can_scan=lambda: True
+    )
+    assert selected == ("次候补", moved)
+    assert solver.item_list.call_count == 4
+    assert solver.swipe_noinertia.call_count == 2
+    if grayed_out:
+        reject.assert_called_once_with("原候补")
+    else:
+        reject.assert_not_called()
+
+
+@pytest.mark.parametrize("source,low_stock", [("manual", 3), ("mastery", 0)])
+def test_equal_stock_keeps_configuration_order_and_mastery_keeps_screen_order(
+    game, inventory, source, low_stock
+):
+    solver, state, base = game
+    setting = config.conf.workshop_settings[0]
+    setting.source = source
+    setting.items = [
+        WorkShopItem(
+            item_names=["异铁块", "切削原液"],
+            self_upper_limit=10,
+            children_lower_limit=0,
+        )
+    ]
+    inventory.save_inventory_counts({"异铁块": low_stock, "切削原液": 3})
+    solver.op_data.operators[setting.operator].mood = 4
+    solver.generate_product(setting.operator)
+    base.save_exception.assert_not_called()
+    assert state.crafts == [("异铁块" if source == "manual" else "切削原液", 1)]
+
+
+@pytest.mark.parametrize("other,other_limit", [("固源岩组", 10), ("提纯源岩", 20)])
+def test_lowest_stock_comparison_respects_tier_and_cap_across_config_entries(
+    game, inventory, other, other_limit
+):
+    solver, state, base = game
+    setting = config.conf.workshop_settings[0]
+    setting.items = [
+        WorkShopItem(item_names=[name], self_upper_limit=limit, children_lower_limit=0)
+        for name, limit in [("切削原液", 10), (other, other_limit), ("异铁块", 10)]
+    ]
+    stock = {child: 200 for child in workshop_formula[other]["items"]}
+    stock.update({other: 0, "切削原液": 5, "异铁块": 2})
+    inventory.save_inventory_counts(stock)
+    listing = solver.item_list
+    solver.item_list = lambda: sorted(listing(), key=lambda row: row[0] != other)
+    solver.op_data.operators[setting.operator].mood = 4
+    solver.generate_product(setting.operator)
+    base.save_exception.assert_not_called()
+    assert state.crafts == [("异铁块", 1)]
 
 
 def test_multiple_operators_recheck_caps_after_each_confirmed_batch(game, inventory):

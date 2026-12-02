@@ -120,14 +120,19 @@ def test_insufficient_project_emits_no_deer_quota(deer_case):
     assert generate(deer_case).settings == []
 
 
-def test_manual_t4_fallback_caps_one_extra_output_and_preserves_saved_limits(deer_case):
+@pytest.mark.parametrize("upper_limit", [0, 5])
+def test_manual_t4_fallback_caps_one_extra_output_and_preserves_saved_limits(
+    deer_case, upper_limit
+):
     case = deer_case
     case.stock["t4"] = 1
     case.stock["t3"] = 3
     manual = RIICPart.WorkShopSetting(
         operator="九色鹿",
         items=[
-            WorkShopItem(item_names=["t4"], children_lower_limit=1, self_upper_limit=5),
+            WorkShopItem(
+                item_names=["t4"], children_lower_limit=1, self_upper_limit=upper_limit
+            ),
         ],
     )
     config.conf.workshop_manual_backup = [manual]

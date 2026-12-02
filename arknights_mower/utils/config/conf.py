@@ -717,7 +717,7 @@ class WorkShopItem(ConfModel):
 class WorkshopDeerFodderItem(WorkShopItem):
     material_rarities: list[Literal[2, 3]] = Field(default_factory=list)
     children_lower_limit: int = Field(default=20, ge=0, le=999999)
-    self_upper_limit: int = Field(default=9999, ge=0, le=999999)
+    self_upper_limit: int = Field(default=0, ge=0, le=999999)
 
 
 class RIICPart(ConfModel):
@@ -933,7 +933,7 @@ class RIICPart(ConfModel):
         {
             "item_names": ["碳素", "碳素组", "家具零件_碳素组"],
             "children_lower_limit": 20,
-            "self_upper_limit": 9999,
+            "self_upper_limit": 0,
         }
     ]
     "九色鹿垫刀素材，独立于自动生成的配置"

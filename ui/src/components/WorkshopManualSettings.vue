@@ -176,7 +176,7 @@ function createNewItem() {
               <div class="workshop-material-picker">
                 <div class="workshop-material-label">
                   <span>成品库存上限</span>
-                  <help-text>成品库存达到此数量后停止合成</help-text>
+                  <help-text>成品库存达到上限后停止合成，设为 0 表示无上限。</help-text>
                 </div>
                 <mower-input-number
                   v-model:value="value.self_upper_limit"

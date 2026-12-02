@@ -94,6 +94,8 @@ def test_new_options_do_not_change_default_fodder_selection(next_skill):
     assert defaults[0].item_names == ["碳素", "碳素组", "家具零件_碳素组"]
     assert defaults[0].material_rarities == []
     assert WorkshopDeerFodderItem().material_rarities == []
+    assert defaults[0].self_upper_limit == 0
+    assert WorkshopDeerFodderItem().self_upper_limit == 0
     assert defaults[0].children_lower_limit == 20
     assert WorkshopDeerFodderItem().children_lower_limit == 20
     assert WorkshopDeerFodderItem(children_lower_limit=0).children_lower_limit == 0

@@ -84,6 +84,15 @@ function selectedLabels(html) {
 }
 
 describe('partial configuration saves', () => {
+  it('uses the default Deer fodder limit when missing and respects a saved limit', async () => {
+    const saved = { item_names: ['碳素组'], children_lower_limit: 50, self_upper_limit: 9999 }
+    await setup()
+    expect(store.workshop_deer_fodder[0].self_upper_limit).toBe(0)
+    store.$dispose()
+    await setup({ workshop_deer_fodder: [saved] })
+    expect(store.workshop_deer_fodder).toEqual([saved])
+  })
+
   it('defaults information-board collection on without saving defaults', async () => {
     await setup()
     expect(store.clue_message_board_enable).toBe(true)
