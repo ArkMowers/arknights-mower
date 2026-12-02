@@ -19,6 +19,32 @@ afterEach(() => {
 })
 
 describe('offline preview', () => {
+  it('keeps both saved plans when a create-only request repeats a known name', async () => {
+    const client = axios.create({
+      adapter: createPreviewAdapter(createPreviewData({ maa_weekly_plan_active: '当前方案' }))
+    })
+    const path = '/weekly-plans/active'
+    const saved = [{ weekday: '周一', stage: ['1-7'] }]
+    await client.post(path, { active: '活动方案', create_only: true, plan: saved })
+    await client.post(path, { active: '当前方案' })
+
+    await expect(
+      client.post(path, {
+        active: '活动方案',
+        create_only: true,
+        plan: [],
+        source_inventory_config: { enabled: true }
+      })
+    ).rejects.toMatchObject({
+      response: { status: 409, data: { error: 'weekly_plan_already_exists' } }
+    })
+    expect((await client.get('/weekly-plans')).data).toMatchObject({
+      active: '当前方案',
+      inventory_config: { enabled: false }
+    })
+    expect((await client.post(path, { active: '活动方案' })).data.plan).toEqual(saved)
+  })
+
   it('generates date records and ordinal rewards from the same sign-ins across a missed day', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-11-19T04:00:00Z'))
@@ -208,6 +234,10 @@ describe('offline preview', () => {
       watermark_visible: true,
       task_settings_layout: 'checklist',
       task_settings_favorites: ['device', 'stage-plan', 'long'],
+      configuration_layout: 'separate',
+      task_navigation_order: { groups: [], entries: [] },
+      settings_navigation_order: { groups: [], entries: [] },
+      configuration_navigation_width: null,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
       task_queue_display: 'portraits',
@@ -216,6 +246,9 @@ describe('offline preview', () => {
     await client.put('/gui/appearance', { task_settings_layout: 'waterfall' })
     const favorites = ['recruit', 'stage-plan']
     await client.put('/gui/appearance', { task_settings_favorites: favorites })
+    await client.put('/gui/appearance', { configuration_layout: 'combined' })
+    await client.put('/gui/appearance', { task_navigation_order: { entries: ['stage-plan'] } })
+    await client.put('/gui/appearance', { configuration_navigation_width: 320 })
     await client.put('/gui/appearance', { software_version_display: 'channel' })
     await client.put('/gui/appearance', { software_version_language: 'zh' })
     const customLayout = 'custom:split:daily,log,tasks|screenshot'
@@ -238,6 +271,10 @@ describe('offline preview', () => {
       watermark_visible: false,
       task_settings_layout: 'waterfall',
       task_settings_favorites: favorites,
+      configuration_layout: 'combined',
+      task_navigation_order: { groups: [], entries: ['stage-plan'] },
+      settings_navigation_order: { groups: [], entries: [] },
+      configuration_navigation_width: 320,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
       task_queue_display: 'portraits',
@@ -261,6 +298,10 @@ describe('offline preview', () => {
       watermark_visible: true,
       task_settings_layout: 'checklist',
       task_settings_favorites: favorites,
+      configuration_layout: 'combined',
+      task_navigation_order: { groups: [], entries: ['stage-plan'] },
+      settings_navigation_order: { groups: [], entries: [] },
+      configuration_navigation_width: 320,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
       task_queue_display: 'portraits',
@@ -291,6 +332,8 @@ describe('offline preview', () => {
     { software_version_display: 'channel', watermark_visible: 'true' },
     { task_settings_layout: 'waterfall', unknown: true },
     { task_settings_layout: 'waterfall', constructor: 'channel' },
+    { unknown_navigation_order: {} },
+    { settings_navigation_order: { groups: null } },
     { base_report_mode: 'grid' },
     { base_report_mode: null },
     { base_report_mode: true },

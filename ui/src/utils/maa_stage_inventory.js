@@ -43,7 +43,7 @@ export function createLimitRule(stageOption, limit = 0) {
     operator: 'and',
     enabled: true,
     items: (stageOption.materials || []).map((item) => ({
-      item_id: item.id,
+      item_id: String(item.id ?? ''),
       item_name: item.name,
       limit
     }))

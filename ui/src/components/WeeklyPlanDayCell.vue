@@ -25,25 +25,24 @@ defineEmits(['toggle'])
 
 <style scoped lang="scss">
 .weekly-plan-day-cell {
-  height: 44px;
-  background: rgba(240, 160, 32, 0.08);
+  height: 40px;
 }
 
 .weekly-plan-day-cell.selected {
-  background: rgba(32, 128, 240, 0.22);
-  color: #096dd9;
+  background: color-mix(in srgb, var(--mower-primary) 16%, transparent);
+  color: var(--mower-primary);
   font-weight: 600;
 }
 
 .weekly-plan-day-cell.unavailable:not(.selected) {
-  background: rgba(128, 128, 128, 0.06);
-  color: rgba(128, 128, 128, 0.45);
+  background: var(--mower-control-surface);
+  color: var(--mower-text-muted);
 }
 
 .weekly-plan-day-cell button {
   display: block;
   width: 100%;
-  min-height: 44px;
+  min-height: 40px;
   padding: 0;
   border: 0;
   color: inherit;
@@ -58,11 +57,22 @@ defineEmits(['toggle'])
   }
 
   &:hover:not(:disabled) {
-    background: rgba(32, 128, 240, 0.08);
+    background: var(--mower-control-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mower-primary);
+    outline-offset: -2px;
   }
 
   &:disabled {
     cursor: not-allowed;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weekly-plan-day-cell button {
+    transition: none;
   }
 }
 </style>

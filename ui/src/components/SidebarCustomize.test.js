@@ -163,9 +163,23 @@ describe('sidebar page dialog', () => {
     expect(html).not.toContain('data-page-key="mower-settings"')
     component.search.value = '  PrTs  '
     expect(availableKeys()).toEqual(['prts'])
-    component.search.value = '心情'
+    component.search.value = '心情报表'
     expect(availableKeys()).toEqual(['record-line'])
-    expect(html).toContain('设置快捷入口')
+    // 任务配置中的条目同样可以搜索，例如说明中提到心情的自动救急。
+    component.search.value = '心情'
+    expect(availableKeys()).toEqual(['record-line', 'settings-base'])
+    // 快捷入口按所在页面分成“任务配置”和“设置”两组。
+    const groups = Object.fromEntries(
+      html
+        .split('sidebar-customize__group-title')
+        .slice(1)
+        .map((part) => [part.slice(part.indexOf('>') + 1, part.indexOf('<')), part])
+    )
+    expect(Object.keys(groups)).toEqual(['页面', '任务配置', '设置'])
+    expect(groups['任务配置']).toContain('data-sidebar-entry="settings-stage-plan"')
+    expect(groups['任务配置']).not.toContain('data-sidebar-entry="settings-device"')
+    expect(groups['设置']).toContain('data-sidebar-entry="settings-device"')
+    expect(groups['设置']).not.toContain('data-sidebar-entry="settings-stage-plan"')
     component.search.value = '理智药'
     expect(availableKeys()).toEqual(['settings-stage-plan'])
     component.selectedKeys.value = ['settings-stage-plan']
@@ -176,7 +190,7 @@ describe('sidebar page dialog', () => {
       expect.arrayContaining([
         expect.objectContaining({
           key: 'settings-stage-plan',
-          to: { path: '/settings', hash: '#settings-stage-plan' }
+          to: '/tasks/stage-plan'
         })
       ])
     )

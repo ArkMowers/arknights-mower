@@ -31,7 +31,9 @@ vi.mock('naive-ui', async () => {
       'NDivider',
       'NForm',
       'NFormItem',
+      'NIcon',
       'NInput',
+      'NInputGroup',
       'NProgress',
       'NRadio',
       'NRadioGroup',
@@ -49,6 +51,18 @@ vi.mock('./HelpText.vue', () => ({
         slots.default?.()
   }
 }))
+vi.mock('./SessionLink.vue', async () => {
+  const { h } = await import('vue')
+  return {
+    default: {
+      props: ['to'],
+      setup:
+        (props, { slots }) =>
+        () =>
+          h('a', { href: props.to }, slots.default?.())
+    }
+  }
+})
 vi.mock('@/stores/config', () => ({ useConfigStore: () => ({}) }))
 vi.mock('@/stores/mower', () => ({ useMowerStore: () => ({}) }))
 vi.mock('pinia', () => ({ storeToRefs: () => state.config }))
@@ -118,7 +132,7 @@ describe('MAA connection and theme settings', () => {
       const html = await renderToString(createSSRApp(Component))
       expect(html).toContain('日常任务结束后恢复主题')
       expect(html).toContain('目标主题')
-      for (const label of ['MAA目录', '连接配置', '触控模式', '测试连接', 'CDK', '更新 MAA']) {
+      for (const label of ['MAA 目录', '连接配置', '触控模式', '测试连接', 'CDK', '更新 MAA']) {
         expect(html).not.toContain(label)
       }
       expect(html).not.toContain('Android 应用管理')
@@ -133,9 +147,18 @@ describe('MAA connection and theme settings', () => {
   it('keeps connection controls for independently launched instances', async () => {
     state.config.runtime_platform.value = 'windows'
     const html = await renderToString(createSSRApp(Component))
-    for (const label of ['MAA目录', '连接配置', '触控模式', '测试连接', '日常任务结束后恢复主题']) {
+    for (const label of [
+      'MAA 目录',
+      '连接配置',
+      '触控模式',
+      '测试连接',
+      '日常任务结束后恢复主题'
+    ]) {
       expect(html).toContain(label)
     }
+    // MAA 更新在同一分类中，连接面板不再链接到“更新”。
+    expect(html).not.toContain('/settings/updates')
+    expect(html).not.toContain('前往更新')
   })
 
   it('never loads update endpoints from the MAA connection panel', async () => {

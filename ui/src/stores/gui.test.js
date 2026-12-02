@@ -34,29 +34,14 @@ afterEach(() => {
 })
 
 describe('shared GUI appearance preferences', () => {
-  it('loads and saves an ordered favorites list, including an empty list', async () => {
+  it('ignores the former settings favorites list that no page uses', async () => {
     const { store } = createStore()
-    expect(store.settingsFavorites).toEqual(['device', 'stage-plan', 'long'])
     axios.get.mockResolvedValueOnce({
-      data: {
-        software_version_display: 'version',
-        task_settings_favorites: ['accounts', 'recruit']
-      }
+      data: { software_version_display: 'version', task_settings_favorites: ['accounts'] }
     })
     expect(await store.load()).toBe(true)
-    expect(store.settingsFavorites).toEqual(['accounts', 'recruit'])
-    expect(await store.setSettingsFavorites(['accounts', 'accounts'])).toBe(false)
+    expect(store).not.toHaveProperty('settingsFavorites')
     expect(axios.put).not.toHaveBeenCalled()
-    axios.put.mockRejectedValueOnce(new Error('save failed'))
-    expect(await store.setSettingsFavorites([])).toBe(false)
-    expect(store.settingsFavorites).toEqual(['accounts', 'recruit'])
-    expect(await store.setSettingsFavorites([])).toBe(true)
-    expect(store.settingsFavorites).toEqual([])
-    expect(axios.put).toHaveBeenLastCalledWith(
-      expect.stringMatching(/\/gui\/appearance$/),
-      { task_settings_favorites: [] },
-      { timeout: 5000 }
-    )
   })
 
   it('saves only the task list display choice and restores it on a later load', async () => {
@@ -1008,5 +993,112 @@ describe('shared Halloween decoration preference', () => {
     expect(await reloaded.setTaskSettingsLayout('checklist')).toBe(true)
     expect(reloaded.halloweenMode).toBe('on')
     expect(saved.halloween_mode).toBe('on')
+  })
+})
+
+describe('configuration layout and navigation preferences', () => {
+  it('loads the layout, navigation orders and width with the shared read', async () => {
+    const { store } = createStore()
+    expect(store.configurationLayout).toBe('separate')
+    expect(store.taskNavigationOrder).toEqual({ groups: [], entries: [] })
+    expect(store.configurationNavigationWidth).toBeNull()
+    axios.get.mockResolvedValueOnce({
+      data: {
+        software_version_display: 'version',
+        configuration_layout: 'combined',
+        task_navigation_order: { groups: ['periodic'], entries: ['stage-plan'] },
+        settings_navigation_order: { groups: ['app'] },
+        configuration_navigation_width: 320
+      }
+    })
+    expect(await store.load()).toBe(true)
+    expect(store.configurationLayout).toBe('combined')
+    expect(store.taskNavigationOrder).toEqual({ groups: ['periodic'], entries: ['stage-plan'] })
+    expect(store.settingsNavigationOrder).toEqual({ groups: ['app'], entries: [] })
+    expect(store.configurationNavigationWidth).toBe(320)
+  })
+
+  it('saves only the layout and restores it when the save fails', async () => {
+    const { store } = createStore()
+    await store.load()
+    expect(await store.setConfigurationLayout('combined')).toBe(true)
+    expect(axios.put).toHaveBeenLastCalledWith(
+      expect.any(String),
+      { configuration_layout: 'combined' },
+      expect.any(Object)
+    )
+    axios.put.mockRejectedValueOnce(new Error('offline'))
+    expect(await store.setConfigurationLayout('separate')).toBe(false)
+    expect(store.configurationLayout).toBe('combined')
+    expect(store.configurationLayoutError).toContain('保存失败')
+    expect(await store.retryConfigurationLayout()).toBe(true)
+    expect(store.configurationLayout).toBe('separate')
+    expect(await store.setConfigurationLayout('merged')).toBe(false)
+  })
+
+  it('applies a navigation order only after it is saved', async () => {
+    const { store } = createStore()
+    await store.load()
+    const order = { groups: ['periodic', 'base'], entries: ['stage-plan'] }
+    axios.put.mockRejectedValueOnce(new Error('offline'))
+    expect(await store.setNavigationOrder('tasks', order)).toBe(false)
+    expect(store.taskNavigationOrder).toEqual({ groups: [], entries: [] })
+    expect(store.navigationOrderError).toContain('原来的顺序没有改变')
+    expect(await store.setNavigationOrder('tasks', order)).toBe(true)
+    expect(store.taskNavigationOrder).toEqual(order)
+    expect(axios.put).toHaveBeenLastCalledWith(
+      expect.any(String),
+      { task_navigation_order: order },
+      expect.any(Object)
+    )
+    expect(await store.setNavigationOrder('settings', { groups: ['app'], entries: [] })).toBe(true)
+    expect(store.settingsNavigationOrder).toEqual({ groups: ['app'], entries: [] })
+    expect(await store.setNavigationOrder('unknown', order)).toBe(false)
+    expect(await store.setNavigationOrder('tasks', { groups: ['base', 'base'] })).toBe(false)
+  })
+
+  it('previews a dragged width and saves it when the drag ends', async () => {
+    const { store } = createStore()
+    store.previewConfigurationNavigationWidth(300)
+    expect(store.configurationNavigationWidth).toBe(300)
+    expect(axios.put).not.toHaveBeenCalled()
+    // 读取完成前只改变显示，不保存。
+    expect(await store.setConfigurationNavigationWidth(320)).toBe(false)
+    await store.load()
+    expect(await store.setConfigurationNavigationWidth(320)).toBe(true)
+    expect(axios.put).toHaveBeenLastCalledWith(
+      expect.any(String),
+      { configuration_navigation_width: 320 },
+      expect.any(Object)
+    )
+    expect(await store.setConfigurationNavigationWidth(null)).toBe(true)
+    expect(store.configurationNavigationWidth).toBeNull()
+    expect(await store.setConfigurationNavigationWidth(100)).toBe(false)
+    expect(store.configurationNavigationWidth).toBeNull()
+  })
+
+  it('waits for an active width save and persists only the newest queued edit', async () => {
+    const { store } = createStore()
+    await store.load()
+    const response = deferred()
+    axios.put.mockReturnValueOnce(response.promise)
+
+    const first = store.setConfigurationNavigationWidth(280)
+    await vi.waitFor(() => expect(axios.put).toHaveBeenCalledTimes(1))
+    const replaced = store.setConfigurationNavigationWidth(296)
+    const latest = store.setConfigurationNavigationWidth(312)
+    expect(store.configurationNavigationWidth).toBe(312)
+    expect(axios.put).toHaveBeenCalledTimes(1)
+
+    response.reject(new Error('offline'))
+    expect(await first).toBe(false)
+    expect(await replaced).toBe(false)
+    expect(await latest).toBe(true)
+    expect(axios.put).toHaveBeenCalledTimes(2)
+    expect(axios.put).toHaveBeenLastCalledWith(
+      expect.any(String),
+      { configuration_navigation_width: 312 },
+      { timeout: 5000 }
+    )
   })
 })

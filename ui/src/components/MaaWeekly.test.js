@@ -17,23 +17,49 @@ import { CHIP_STAGES, WEEKDAYS } from '@/utils/maa_weekly_plan'
 
 const state = vi.hoisted(() => ({
   config: {},
+  store: null,
   resource: null,
   editor: null,
+  planSelectors: null,
   tableProps: null,
   applyChips: null,
   showTable: null
 }))
 vi.mock('@/stores/resourceVersion', () => ({ useResourceVersionStore: () => state.resource }))
-vi.mock('@/stores/config', () => ({ useConfigStore: () => ({}) }))
+vi.mock('@/stores/config', () => ({ useConfigStore: () => state.store }))
 vi.mock('pinia', () => ({ storeToRefs: () => state.config }))
 vi.mock('axios', () => ({ default: { get: vi.fn(async () => ({ data: [] })) } }))
-vi.mock('./WeeklyPlanSelector.vue', () => ({ default: defineComponent(() => () => h('div')) }))
+vi.mock('./WeeklyPlanSelector.vue', async (original) => {
+  const { default: component } = await original()
+  return {
+    default: {
+      ...component,
+      setup(props, context) {
+        const bindings = component.setup(props, context)
+        state.planSelectors[props.part] = bindings
+        return bindings
+      }
+    }
+  }
+})
 vi.mock('./HelpText.vue', () => ({
   default: defineComponent(
     (_, { slots }) =>
       () =>
         h('div', slots.default?.())
   )
+}))
+vi.mock('@/configuration/TaskPanel.vue', () => ({
+  default: defineComponent({
+    props: ['task'],
+    setup:
+      (props, { slots }) =>
+      () =>
+        h('section', { 'data-task-panel': props.task }, [
+          h('header', [slots['title-extra']?.(), slots.actions?.()]),
+          slots.default?.()
+        ])
+  })
 }))
 vi.mock('./MowerInputNumber.vue', () => ({ default: defineComponent(() => () => h('div')) }))
 vi.mock('./MaaStageInventory.vue', () => ({
@@ -69,6 +95,7 @@ vi.mock('naive-ui', () => {
       [
         'NA',
         'NButton',
+        'NButtonGroup',
         'NCard',
         'NCheckbox',
         'NCheckboxGroup',
@@ -76,12 +103,15 @@ vi.mock('naive-ui', () => {
         'NFlex',
         'NForm',
         'NFormItem',
+        'NIcon',
         'NInput',
         'NModal',
         'NRadio',
         'NRadioGroup',
         'NSelect',
         'NSpace',
+        'NSwitch',
+        'NTab',
         'NTabs',
         'NTag'
       ].map((name) => [name, wrapper])
@@ -117,6 +147,13 @@ describe('周计划芯片按钮排序联动', () => {
       }
     })
     state.resource = reactive({ info: { current_version: 'old' } })
+    state.store = {
+      update_weekly_plan_active: vi.fn(),
+      delete_weekly_plan: vi.fn(),
+      update_weekly_plan_activity_fallback: vi.fn(),
+      refresh_weekly_plan_metadata: vi.fn()
+    }
+    state.planSelectors = {}
     axios.get.mockReset().mockResolvedValue({ data: [] })
     state.showTable = ref(false)
     state.tableProps = null
@@ -126,13 +163,20 @@ describe('周计划芯片按钮排序联动', () => {
         'stage_plan_runner',
         'medicine_expire_days',
         'medicine_use_all_date',
+        'maa_report_to_penguin',
         'maa_report_to_yituliu',
         'maa_yituliu_id',
         'maa_penguin_id',
-        'ap_fallback'
+        'ap_fallback',
+        'maa_weekly_plan_active'
       ].map((key) => [key, ref('')])
     )
     state.config.event_rerun = ref({ enabled: false, use_sanity_potion: true })
+    state.config.maa_weekly_plan_options = ref([])
+    state.config.maa_weekly_plan_activity_fallbacks = ref({})
+    state.config.maa_weekly_plan_activity_switch_times = ref({})
+    state.config.maa_weekly_plan_activity_end_times = ref({})
+    state.config.maa_event_shop = ref({})
     state.config.filterStageByAvailability = ref(true)
     state.config.maa_weekly_plan = ref([
       { weekday: '周一', stage: ['1-7', 'PR-B-2', 'Annihilation', 'PR-D-2'], medicine: 2 },
@@ -171,21 +215,72 @@ describe('周计划芯片按钮排序联动', () => {
     return app
   }
 
-  it.each([true, false])('启用控件显示为 %s 时保留计划帮助与关卡链接', async (showEnable) => {
-    const app = createSSRApp(MaaWeekly, { showEnable })
+  it('自上而下排列方案、每天的关卡和各组设置，启用开关由任务详情统一提供', async () => {
+    state.config.stage_plan_runner.value = 'maa'
+    const app = createSSRApp(MaaWeekly)
     app.provide('mobile', false)
     const html = await renderToString(app)
-    const header = html.match(/<header>([\s\S]*?)<\/header>/)?.[1] || ''
-    expect(html.includes('刷理智周计划')).toBe(showEnable)
-    expect(header.includes('aria-label="启用周计划"')).toBe(showEnable)
-    expect(html.split('aria-label="启用周计划"').length - 1).toBe(showEnable ? 1 : 0)
-    expect(html).toContain('支持 MAA 支持的所有关卡')
-    expect(html).toContain('优先刷复刻SS活动普通战斗关（每关一次）')
-    expect(html).toContain('用完理智药的日期')
-    expect(html).toContain('value-format="yyyy-MM-dd"')
-    expect(html).toContain('PRTS.wiki：关卡一览 / 资源收集')
+    const table = html.indexOf('weekly-plan-table')
+    expect(html).not.toContain('data-task-panel=')
+    expect(html).not.toContain('刷理智周计划')
+    expect(html).not.toContain('aria-label="启用周计划"')
+    expect(html.indexOf('支持 MAA 支持的所有关卡')).toBeLessThan(table)
+    expect(html).toContain('PRTS.wiki 关卡一览')
     expect(html).toContain('href="https://m.prts.wiki/')
+    // 不再分页签，有关联的设置相邻：执行方式紧跟着 MAA 的掉落上报，再是间隔；当前方案与活动结束后
+    // 的切换在同一组；理智药紧接每天的关卡；内容最长的库存选关在最后，不把其他各组压到下面。
+    expect(html).not.toContain('aria-label="刷理智设置"')
+    expect(html).toContain('优先刷复刻SS活动普通战斗关')
+    expect(html).toContain('用完理智药的日期')
+    expect(html).toContain('不受每天的每次吃药限制')
+    expect(html).toContain('value-format="yyyy-MM-dd"')
     expect(html).toContain('consistent-menu-width="false"')
+    expect(html.indexOf('每天的关卡')).toBeLessThan(table)
+    // 没有选关卡的日期提示选择关卡。
+    expect(html).toContain('placeholder="选择关卡"')
+    expect(html).not.toContain('不刷')
+    const titles = [...html.matchAll(/class="task-fields-title"[^>]*>([^<]+)</g)].map(
+      (match) => match[1]
+    )
+    expect(titles).toEqual(['执行', '方案', '理智药', '复刻活动'])
+    expect(html).not.toContain('>掉落上报<')
+    const order = [
+      '>执行方式<',
+      '>上报至企鹅物流<',
+      '>上报至一图流<',
+      '>日常任务间隔<',
+      '>当前方案<',
+      '>活动结束后切换到<',
+      'weekly-plan-table',
+      '>理智药<',
+      '>复刻活动<',
+      '>库存选关</h4>'
+    ].map((text) => html.indexOf(text))
+    expect(order.every((position) => position >= 0)).toBe(true)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    // 随方案保存的每天的关卡和库存选关在标题旁写出当前方案名，共用的各组没有；当前方案一行写明
+    // 哪些设置随方案保存。
+    expect(html).toContain('每天的关卡、库存选关与活动结束后的切换随方案保存')
+    expect(html.match(/class="weekly-plan-tag"/g)).toHaveLength(2)
+    const shared = html.slice(html.indexOf('>理智药<'), html.indexOf('>库存选关</h4>'))
+    expect(shared).not.toContain('weekly-plan-tag')
+    // 今天所在的一行用绿色标出，不再用表示错误的红色。
+    expect(html).not.toContain('mower-error')
+  })
+
+  it('Mower 执行时，关卡体力默认值紧跟执行方式，没有掉落上报', async () => {
+    state.config.stage_plan_runner.value = 'mower'
+    const app = createSSRApp(MaaWeekly)
+    app.provide('mobile', false)
+    const html = await renderToString(app)
+    const runner = html.indexOf('>执行方式<')
+    const fallback = html.indexOf('>关卡体力默认值<')
+    expect(runner).toBeGreaterThan(-1)
+    expect(fallback).toBeGreaterThan(runner)
+    expect(fallback).toBeLessThan(html.indexOf('>日常任务间隔<'))
+    expect(html).not.toContain('上报至企鹅物流')
+    expect(html).not.toContain('上报至一图流')
+    expect(html).toContain('不受每天的体力阈值限制')
   })
 
   it('游戏日刷新后清空过期日期的显示并保留以后日期', async () => {
@@ -206,6 +301,45 @@ describe('周计划芯片按钮排序联动', () => {
       app.unmount()
       vi.useRealTimers()
     }
+  })
+
+  it('保存切换目标时阻止切换方案，之后按新方案的目标保存切换时间', async () => {
+    const active = state.config.maa_weekly_plan_active
+    const fallbacks = state.config.maa_weekly_plan_activity_fallbacks
+    active.value = '活动 A'
+    state.config.maa_weekly_plan_options.value = ['活动 A', '活动 B', '常规 A', '常规 B']
+    fallbacks.value = { '活动 B': '常规 B' }
+    let finishFallback
+    state.store.update_weekly_plan_activity_fallback.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFallback = () => {
+            fallbacks.value = { ...fallbacks.value, '活动 A': '常规 A' }
+            resolve()
+          }
+        })
+    )
+    state.store.update_weekly_plan_active.mockImplementation(async (name) => (active.value = name))
+    const app = createSSRApp(MaaWeekly)
+    app.provide('mobile', false)
+    await renderToString(app)
+    const { plan, fallback } = state.planSelectors
+
+    const savingFallback = fallback.handleFallback('常规 A')
+    await plan.handleSelect('活动 B')
+    expect(state.store.update_weekly_plan_active).not.toHaveBeenCalled()
+    expect(active.value).toBe('活动 A')
+    finishFallback()
+    await savingFallback
+
+    await plan.handleSelect('活动 B')
+    expect(active.value).toBe('活动 B')
+    expect(fallback.fallbackValue.value).toBe('常规 B')
+    await fallback.handleFallbackTime(123000)
+    expect(state.store.update_weekly_plan_activity_fallback.mock.calls).toEqual([
+      ['常规 A'],
+      ['常规 B', 123]
+    ])
   })
 
   it('资源变更后重读活动并保留周计划选择', async () => {
@@ -254,7 +388,7 @@ describe('周计划芯片按钮排序联动', () => {
       defineComponent(() => () => h('div'))
     )
     const html = await renderToString(app)
-    expect(html).toContain('使用还剩')
+    expect(html).toContain('使用临期理智药')
     expect(html).not.toContain('只在周末')
     expect(state.tableProps).toBeNull()
     state.applyChips()

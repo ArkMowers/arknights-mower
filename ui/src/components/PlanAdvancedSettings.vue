@@ -403,7 +403,7 @@ const excludedGroupOptions = computed(() =>
           filterable
           tag
           clearable
-          placeholder="不排除任何组"
+          placeholder="选择要排除的组"
         />
       </n-form-item>
       <n-form-item v-if="group_rest_in_full_on_mood_gap" label="组内恢复时间差阈值">

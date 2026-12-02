@@ -1,14 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createSSRApp, defineComponent, getCurrentInstance, h } from 'vue'
+import { createSSRApp, defineComponent, getCurrentInstance, h, ref, shallowRef } from 'vue'
 import { renderToString } from 'vue/server-renderer'
+import ConfigProfilesController from './ConfigProfilesController.vue'
 import HelpDialog from './HelpDialog.vue'
 
 vi.mock('virtual:mower-changelog', () => ({
   default: '# CHANGELOG\n\n## 1.0.0\n\n- 新的版本说明'
 }))
 
-// n-modal 的 show 变为 false 后，弹窗还要淡出一段时间才移除。替身无论 show 是什么都画出标题和
-// 正文，并记下 show 和正文高度，用来检查淡出期间弹窗里显示的内容。
+// n-modal 的 show 变为 false 后，弹窗还要淡出一段时间才移除。替身无论 show 是什么都画出标题、
+// 正文和底栏，并记下 show 和正文高度，用来检查淡出期间弹窗里显示的内容。
 vi.mock('naive-ui', async (original) => {
   const library = await original()
   const modal = defineComponent({
@@ -18,7 +19,11 @@ vi.mock('naive-ui', async (original) => {
         h(
           'dialog',
           { 'data-show': String(props.show), 'data-height': props.contentStyle?.height },
-          [h('header', props.title), h('main', slots.default?.())]
+          [
+            h('header', props.title),
+            h('main', slots.default?.()),
+            slots.footer ? h('footer', slots.footer()) : null
+          ]
         )
     }
   })
@@ -60,7 +65,8 @@ async function renderWhileClosing(component, props, close) {
     show: dialog.match(/data-show="([^"]*)"/)[1],
     height: dialog.match(/data-height="([^"]*)"/)?.[1],
     title: part('header'),
-    content: part('main')
+    content: part('main'),
+    footer: part('footer')
   }
 }
 
@@ -96,5 +102,36 @@ describe('弹窗关闭时淡出期间保留关闭前的内容', () => {
     expect(dialog.title).toBe('更新日志')
     expect(dialog.content).toContain('新的版本说明')
     expect(dialog.content).not.toContain('正在加载更新日志')
+  })
+
+  it('档案弹窗淡出时保留原操作的标题、说明和确认按钮', async () => {
+    const controller = {
+      dialog: ref({ action: 'activate', target: 'second', targetName: '备用账号' }),
+      name: ref(''),
+      selected: ref([]),
+      file: shallowRef(null),
+      sections: ref([]),
+      busy: ref(false),
+      loading: ref(false),
+      error: ref(''),
+      message: ref(''),
+      stale: ref(false),
+      pendingReload: ref(false),
+      writeDisabled: ref(false),
+      selectFile: vi.fn(),
+      toggleSection: vi.fn(),
+      submit: vi.fn(),
+      reloadPage: vi.fn(),
+      refresh: vi.fn(),
+      state: shallowRef({ active_id: 'first', profiles: [] })
+    }
+    const dialog = await renderWhileClosing(ConfigProfilesController, { controller }, () => {
+      controller.dialog.value = null
+    })
+    expect(dialog.show).toBe('false')
+    expect(dialog.title).toBe('切换档案')
+    expect(dialog.content).toContain('切换到「备用账号」')
+    expect(dialog.content).not.toContain('未勾选的项目使用默认值')
+    expect(dialog.footer).toContain('切换档案')
   })
 })

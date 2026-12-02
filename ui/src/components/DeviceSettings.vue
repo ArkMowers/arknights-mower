@@ -4,7 +4,9 @@ import { useDialog, useMessage } from 'naive-ui'
 import { useConfigStore } from '@/stores/config'
 import { deviceConnectionNavigationKey } from '@/composables/deviceConnectionNavigation'
 import PerformanceSettings from './PerformanceSettings.vue'
-import DeviceProfileField from './DeviceProfileField.vue'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsNote from '@/configuration/kit/SettingsNote.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 import {
   deviceSettingsState,
   sameDeviceProfile,
@@ -24,6 +26,7 @@ import {
 import { file_dialog, folder_dialog } from '@/utils/dialog'
 
 const props = defineProps({ expanded: { type: Boolean, default: false } })
+const pathFields = ['installation_path', 'manager_path', 'config_path', 'adb_path']
 const config = useConfigStore()
 const axios = inject('axios')
 const connectionNavigation = inject(deviceConnectionNavigationKey, null)
@@ -507,468 +510,498 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="device-settings" aria-label="设备连接">
+  <div class="device-settings settings-stack">
     <template v-if="managerOwned">
-      <n-alert type="info" :show-icon="false"
-        >设备连接、截图命令、游戏启动与性能设置由多开管理器配置。请退出当前实例后，在多开管理器的“连接与启动”中修改。</n-alert
-      >
-      <p>
-        {{ config.device_profile?.preset_id }} ·
-        {{ config.device_profile?.instance_name || config.device_profile?.instance_id }} ·
-        {{ config.device_profile?.last_serial || '尚无连接地址' }}
-      </p>
-      <n-space align="center"
-        ><n-tag>{{ state.statusDisplayLabel }}</n-tag
-        ><n-button
-          :disabled="busy || state.locked"
-          :loading="busy"
-          @click="detect('preflight', null, false)"
-          >测试已配置连接</n-button
-        ></n-space
-      >
-      <n-alert v-if="requestError || statusError" type="error">{{
-        requestError || statusError
-      }}</n-alert>
-      <n-alert v-if="result?.error" type="warning">{{ result.error.message }}</n-alert>
-      <PerformanceSettings :observation="performanceObservation" :test-enabled="!state.locked" />
-    </template>
-    <template v-else>
-      <div class="device-card">
-        <div class="device-card-header">
-          <div class="device-title-row">
-            <span class="device-title">{{ state.presetTitle || '尚未绑定设备' }}</span>
-            <n-tag :type="state.statusTagType" size="small" round :bordered="false">
-              {{ state.statusDisplayLabel }}
-            </n-tag>
-            <help-text>{{ state.connectionHelp }}</help-text>
-          </div>
-          <div class="device-sub-row">
-            <span
-              v-if="
-                (draft.instance_name || draft.instance_id) &&
-                (draft.preset_id !== 'macos.mumu_pro' || draft.topology_fingerprint)
-              "
-              class="sub-item"
-            >
-              实例：{{ draft.instance_name || draft.instance_id }}
-            </span>
-            <span v-if="draft.last_serial" class="sub-item">
-              ADB 地址：{{ draft.last_serial }}
-            </span>
-            <span class="sub-item">{{ state.hostLabel }}</span>
-            <span v-if="dirty" class="sub-dirty">（已修改，测试连接后保存）</span>
-            <span v-else-if="savedHint" class="sub-saved">（设置已保存）</span>
-          </div>
-        </div>
-      </div>
-
-      <n-form-item :label-width="158" v-if="state.compatibilityLabel" label="兼容层级">
-        {{ state.compatibilityLabel }}
-      </n-form-item>
-      <n-form-item :label-width="158" v-if="state.discoveryLabel" label="发现能力">
-        {{ state.discoveryLabel }}
-      </n-form-item>
-      <n-text v-if="state.compatibilityNote" depth="3">{{ state.compatibilityNote }}</n-text>
-
-      <n-space class="device-actions" align="center">
-        <drop-down
-          v-if="state.actions.detect.options.length > 1"
-          :select="selectDetect"
-          :options="state.actions.detect.options"
-          type="primary"
-        >
-          <n-button
-            type="primary"
-            :loading="busy"
-            :disabled="state.actions.detect.disabled"
-            @click="detect()"
-          >
-            {{ state.actions.detect.label }}
-          </n-button>
-        </drop-down>
-        <n-button
-          v-else
-          type="primary"
-          :loading="busy"
-          :disabled="state.actions.detect.disabled"
-          @click="detect()"
-        >
-          {{ state.actions.detect.label }}
-        </n-button>
-        <n-button
-          v-if="state.actions.discover.visible && state.actions.detect.endpoint !== 'discover'"
-          :disabled="state.actions.discover.disabled"
-          @click="detect('discover')"
-        >
-          {{ state.actions.discover.label }}
-        </n-button>
-
-        <n-button v-if="!expanded" quaternary @click="advanced = !advanced">
-          {{ advanced ? '收起高级设置' : '高级设置' }}
-        </n-button>
-      </n-space>
-
-      <n-alert v-if="state.bindingHelp" type="info" :show-icon="false" class="device-notice">
-        {{ state.bindingHelp }}
-      </n-alert>
-
-      <n-alert v-if="metadata.active" :show-icon="false" class="device-notice">
-        设备会话运行中，目标与后端设置已锁定。其他设置仍可保存。
-      </n-alert>
-      <n-alert v-if="state.message" type="warning" class="device-notice" :show-icon="false">
-        {{ state.message }}
-      </n-alert>
-      <n-alert
-        v-if="state.manualMumuWarning"
-        type="warning"
-        class="device-notice"
-        :show-icon="false"
-      >
-        {{ state.manualMumuWarning }}
-      </n-alert>
-      <n-alert
-        v-if="state.screenshotAlternativeMessage"
-        type="info"
-        class="device-notice"
-        :show-icon="false"
-      >
-        {{ state.screenshotAlternativeMessage }}
-      </n-alert>
-      <n-alert
-        v-if="state.touchAlternativeMessage"
-        type="info"
-        class="device-notice"
-        :show-icon="false"
-      >
-        {{ state.touchAlternativeMessage }}
-      </n-alert>
-      <n-button
-        v-if="state.actions.manualFallback.visible"
-        :disabled="state.actions.manualFallback.disabled"
-        @click="enterManual(state.actions.manualFallback.preset, true)"
-      >
-        {{ state.actions.manualFallback.label }}
-      </n-button>
-      <n-alert v-if="state.guidance" type="info" class="device-notice" :show-icon="false">
-        {{ state.guidance }}
-      </n-alert>
-
-      <n-alert
-        v-if="state.actions.prepare.visible"
-        type="info"
-        class="device-notice"
-        :show-icon="false"
-      >
-        <n-space vertical>
-          <n-text>
-            默认只检查显示尺寸。临时整备只授权本次运行，结束时确认尺寸仍为 mower 写入值后还原。
-            请先将设备手动切到横屏；mower 不修改旋转、密度或导航栏。
-          </n-text>
-          <n-button :disabled="state.actions.prepare.disabled" @click="prepare">
-            {{ state.actions.prepare.label }}
-          </n-button>
-        </n-space>
-      </n-alert>
-      <n-alert
-        v-if="state.preparationMessage"
-        type="warning"
-        class="device-notice"
-        :show-icon="false"
-      >
-        {{ state.preparationMessage }}
-      </n-alert>
-      <n-text v-if="preparationNotice" role="status">{{ preparationNotice }}</n-text>
-      <n-text v-if="manual" depth="3">
-        当前截图：{{ draft.screenshot_backend }}；触控：{{
-          draft.touch_backend
-        }}。可在下方“连接与恢复”修改。
-      </n-text>
-      <n-alert v-if="requestError" type="error" class="device-notice" :show-icon="false">
-        {{ requestError }}
-      </n-alert>
-      <n-alert v-if="statusError" type="error" class="device-notice" :show-icon="false">
-        {{ statusError }}
-      </n-alert>
-
-      <div
-        v-if="state.instances?.options.length || state.fields.length || state.connectionVisible"
-        class="device-fields"
-      >
-        <n-grid cols="1 s:2 m:2" :x-gap="14" :y-gap="6">
-          <n-gi v-if="state.instances?.options.length" :span="2">
-            <n-form-item :label-width="158">
-              <template #label>
-                <span>选择实例</span>
-                <help-text>从当前主机上检测到的模拟器列表中，选择要绑定的目标实例。</help-text>
-              </template>
-              <n-select
-                :value="state.instances.value"
-                :options="state.instances.options"
-                :disabled="state.instances.disabled"
-                placeholder="请选择要绑定的模拟器实例"
-                @update:value="(key) => detect('preflight', key)"
-              />
-            </n-form-item>
-          </n-gi>
-
-          <n-gi v-for="field in state.fields" :key="field.key" :span="field.span || 1"
-            ><DeviceProfileField :field="field" @edit="edit" @browse="browsePath"
-          /></n-gi>
-
-          <!-- 截图后端与触控后端是日常会换的选择项，且在“高级设置”之外修改即保存；
-             超时、重试与老板键属于调参，仍随“高级设置”折叠。三行同处一个网格，
-             行距才一致：拆成两个网格时“旋转截图”的上边距会比上面两行小。 -->
-          <template v-if="state.connectionVisible">
-            <n-gi v-for="field in state.connectionFields" :key="field.key" :span="field.span || 1"
-              ><DeviceProfileField :field="field" @edit="edit"
-            /></n-gi>
-            <n-gi v-if="draft.screenshot_backend === 'droidcast'" :span="2">
-              <n-form-item :label-width="158">
-                <template #label>
-                  <span>旋转截图</span>
-                  <help-text>部分模拟器横屏画面可能出现 180 度颠倒，开启后自动纠正旋转。</help-text>
-                </template>
-                <n-switch v-model:value="config.droidcast.rotate" :disabled="state.locked" />
-              </n-form-item>
-            </n-gi>
-            <n-gi v-if="draft.screenshot_backend === 'custom'" :span="2">
-              <n-form-item :label-width="158">
-                <template #label>
-                  <span>截图命令</span>
-                  <help-text>向 STDOUT 打印图像原始数据的自定义命令行。</help-text>
-                </template>
-                <n-input
-                  v-model:value="config.custom_screenshot.command"
-                  type="textarea"
-                  :disabled="state.locked"
-                  :autosize="true"
-                />
-              </n-form-item>
-            </n-gi>
-          </template>
-        </n-grid>
-      </div>
-
-      <PerformanceSettings
-        :observation="performanceObservation"
-        :disabled="busy"
-        :test-enabled="!dirty && !state.locked"
-      />
-
-      <template v-if="showAdvanced">
-        <div class="advanced-divider">
-          <n-divider dashed title-placement="left">超时保护与高级控制</n-divider>
-        </div>
-        <n-grid cols="1 s:2 m:3" :x-gap="14" :y-gap="6">
-          <n-gi v-if="draft.preset_id !== 'manual.physical'" :span="1">
-            <n-form-item :label-width="158">
-              <template #label>
-                <span>启动保护时间 (秒)</span>
-                <help-text>
-                  模拟器启动后，在这段时间内等待设备就绪，不再次自动重启。设备提前就绪即可继续；等待仍受连接超时限制。保留原“模拟器启动时间”设置的值。
-                </help-text>
-              </template>
-              <n-input-number
-                v-model:value="startupWait"
-                :min="0"
-                :precision="0"
-                :disabled="state.locked"
-              />
-            </n-form-item>
-          </n-gi>
-          <n-gi :span="1">
-            <n-form-item :label-width="158">
-              <template #label>
-                <span>连接超时 (秒)</span>
-                <help-text>
-                  开始连接设备（或中途掉线尝试恢复）时，从模拟器启动、建立连接到异常重试全过程允许的最大总等待时间（超时后终止本次连接流程，避免无限等待）。
-                </help-text>
-              </template>
-              <n-input-number
-                :value="draft.recovery_timeout ?? 180"
-                :min="10"
-                :max="600"
-                :step="10"
-                :disabled="state.locked"
-                @update:value="(v) => edit('recovery_timeout', v)"
-              />
-            </n-form-item>
-          </n-gi>
-          <n-gi :span="1">
-            <n-form-item :label-width="158">
-              <template #label>
-                <span>最大重试次数</span>
-                <help-text> ADB 断连或设备异常时的最大重试轮次。 </help-text>
-              </template>
-              <n-input-number
-                :value="draft.recovery_attempts ?? 3"
-                :min="1"
-                :max="10"
-                :disabled="state.locked"
-                @update:value="(v) => edit('recovery_attempts', v)"
-              />
-            </n-form-item>
-          </n-gi>
-          <n-gi :span="1">
-            <n-form-item :label-width="158">
-              <template #label>
-                <span>重试间隔 (秒)</span>
-                <help-text> 每次发送重连指令后等待设备重新响应的时间。 </help-text>
-              </template>
-              <n-input-number
-                :value="draft.recovery_local_wait ?? 10"
-                :min="1"
-                :max="60"
-                :disabled="state.locked"
-                @update:value="(v) => edit('recovery_local_wait', v)"
-              />
-            </n-form-item>
-          </n-gi>
-          <n-gi :span="1">
-            <n-form-item :label-width="158">
-              <template #label>
-                <span>关停上限 (秒)</span>
-                <help-text>
-                  执行模拟器完整重启时，等待模拟器进程及多开实例完全退出停止的最长时间。若超过该时间仍未退出，则取消本次重启以保护环境。
-                </help-text>
-              </template>
-              <n-input-number
-                :value="draft.recovery_shutdown_wait ?? 30"
-                :min="5"
-                :max="120"
-                :step="5"
-                :disabled="state.locked"
-                @update:value="(v) => edit('recovery_shutdown_wait', v)"
-              />
-            </n-form-item>
-          </n-gi>
-          <n-gi :span="1">
-            <n-form-item :label-width="158">
-              <template #label>
-                <span>状态检测超时 (秒)</span>
-                <help-text>
-                  检测多开实例运行状态（如是否已启动/已停止）时的单次最大等待时间。若多开较多或模拟器卡顿导致频繁误报未响应，可适当调大。
-                </help-text>
-              </template>
-              <n-input-number
-                :value="draft.manager_query_timeout ?? 10"
-                :min="1"
-                :max="30"
-                :step="0.5"
-                :disabled="state.locked"
-                @update:value="(v) => edit('manager_query_timeout', v)"
-              />
-            </n-form-item>
-          </n-gi>
-          <n-gi :span="1">
-            <n-form-item :label-width="158">
-              <template #label>
-                <span>老板键延迟 (秒)</span>
-                <help-text>
-                  启动模拟器后，等待窗口完全显示再按下老板键的延时时间。电脑性能较好或冷启动较快可设为
-                  1~2 秒；若启动较慢导致老板键未生效，可适当调大。
-                </help-text>
-              </template>
-              <n-input-number
-                :value="draft.simulator_hotkey_delay ?? 3"
-                :min="0.5"
-                :max="30"
-                :step="0.5"
-                :disabled="state.locked"
-                @update:value="(v) => edit('simulator_hotkey_delay', v)"
-              />
-            </n-form-item>
-          </n-gi>
-          <n-gi :span="1">
-            <n-form-item :label-width="158">
-              <template #label>
-                <span>模拟器老板键</span>
-                <help-text>
-                  <div>启动模拟器后自动触发此快捷键以隐藏窗口。</div>
-                  <div>请先在模拟器自身设置中配置相同的老板键（如 alt+q、ctrl+alt+w）。</div>
-                  <div>若不需要此功能，请留空；组合键用“+”连接，不要空格。</div>
-                </help-text>
-              </template>
-              <n-input
-                :value="draft.simulator_hotkey ?? ''"
-                placeholder="例如 alt+q，留空禁用"
-                :disabled="state.locked"
-                @update:value="(v) => edit('simulator_hotkey', v)"
-              />
-              <n-button
-                class="dialog-btn"
-                :disabled="state.locked || !draft.simulator_hotkey"
-                :loading="testingBossKey"
-                @click="testBossKey"
+      <SettingsGroup anchor="target" title="已配置的连接">
+        <div class="device-status">
+          <div class="device-status-text">
+            <div class="device-status-title">
+              <span>{{ state.presetTitle }}</span>
+              <n-tag :type="state.statusTagType" size="small" round :bordered="false">
+                {{ state.statusDisplayLabel }}
+              </n-tag>
+            </div>
+            <div class="device-status-meta">
+              <span
+                v-if="config.device_profile?.instance_name || config.device_profile?.instance_id"
               >
-                测试老板键
-              </n-button>
-            </n-form-item>
-          </n-gi>
-        </n-grid>
-      </template>
+                实例：{{
+                  config.device_profile?.instance_name || config.device_profile?.instance_id
+                }}
+              </span>
+              <span>{{ config.device_profile?.last_serial || '尚无连接地址' }}</span>
+            </div>
+          </div>
+          <div class="device-status-actions">
+            <n-button
+              :disabled="busy || state.locked"
+              :loading="busy"
+              @click="detect('preflight', null, false)"
+            >
+              测试已配置连接
+            </n-button>
+          </div>
+        </div>
+        <SettingsNote v-if="requestError || statusError" type="error">
+          {{ requestError || statusError }}
+        </SettingsNote>
+        <SettingsNote v-if="result?.error" type="warning">{{ result.error.message }}</SettingsNote>
+      </SettingsGroup>
+      <SettingsGroup anchor="performance" title="设备性能">
+        <PerformanceSettings :observation="performanceObservation" :test-enabled="!state.locked" />
+      </SettingsGroup>
     </template>
-  </section>
+
+    <template v-else>
+      <SettingsGroup
+        anchor="target"
+        title="模拟器与设备"
+        description="检测并绑定 Mower 要操作的模拟器实例或设备。"
+      >
+        <div class="device-status">
+          <div class="device-status-text">
+            <div class="device-status-title">
+              <span>{{ state.presetTitle || '尚未绑定设备' }}</span>
+              <n-tag :type="state.statusTagType" size="small" round :bordered="false">
+                {{ state.statusDisplayLabel }}
+              </n-tag>
+              <help-text>{{ state.connectionHelp }}</help-text>
+            </div>
+            <div class="device-status-meta">
+              <span
+                v-if="
+                  (draft.instance_name || draft.instance_id) &&
+                  (draft.preset_id !== 'macos.mumu_pro' || draft.topology_fingerprint)
+                "
+              >
+                实例：{{ draft.instance_name || draft.instance_id }}
+              </span>
+              <span v-if="draft.last_serial">ADB 地址：{{ draft.last_serial }}</span>
+              <span>{{ state.hostLabel }}</span>
+              <span v-if="dirty" class="device-status-dirty">已修改，测试连接后保存</span>
+              <span v-else-if="savedHint" class="device-status-saved">设置已保存</span>
+            </div>
+            <div v-if="state.compatibilityLabel || state.discoveryLabel" class="device-status-meta">
+              <span v-if="state.compatibilityLabel">兼容层级：{{ state.compatibilityLabel }}</span>
+              <span v-if="state.discoveryLabel">发现能力：{{ state.discoveryLabel }}</span>
+            </div>
+            <p v-if="state.compatibilityNote" class="device-status-note">
+              {{ state.compatibilityNote }}
+            </p>
+          </div>
+          <div class="device-status-actions">
+            <drop-down
+              v-if="state.actions.detect.options.length > 1"
+              :select="selectDetect"
+              :options="state.actions.detect.options"
+              type="primary"
+            >
+              <n-button
+                type="primary"
+                :loading="busy"
+                :disabled="state.actions.detect.disabled"
+                @click="detect()"
+              >
+                {{ state.actions.detect.label }}
+              </n-button>
+            </drop-down>
+            <n-button
+              v-else
+              type="primary"
+              :loading="busy"
+              :disabled="state.actions.detect.disabled"
+              @click="detect()"
+            >
+              {{ state.actions.detect.label }}
+            </n-button>
+            <n-button
+              v-if="state.actions.discover.visible && state.actions.detect.endpoint !== 'discover'"
+              :disabled="state.actions.discover.disabled"
+              @click="detect('discover')"
+            >
+              {{ state.actions.discover.label }}
+            </n-button>
+            <n-button v-if="!expanded" quaternary @click="advanced = !advanced">
+              {{ advanced ? '收起高级设置' : '高级设置' }}
+            </n-button>
+          </div>
+        </div>
+
+        <SettingsNote v-if="state.bindingHelp">{{ state.bindingHelp }}</SettingsNote>
+        <SettingsNote v-if="metadata.active" type="managed">
+          设备会话运行中，目标与后端设置已锁定。其他设置仍可保存。
+        </SettingsNote>
+        <SettingsNote v-if="state.message" type="warning">
+          <span class="device-multiline">{{ state.message }}</span>
+        </SettingsNote>
+        <SettingsNote v-if="state.manualMumuWarning" type="warning">
+          {{ state.manualMumuWarning }}
+        </SettingsNote>
+        <SettingsNote v-if="state.screenshotAlternativeMessage">
+          {{ state.screenshotAlternativeMessage }}
+        </SettingsNote>
+        <SettingsNote v-if="state.touchAlternativeMessage">
+          {{ state.touchAlternativeMessage }}
+        </SettingsNote>
+        <SettingsNote v-if="state.actions.manualFallback.visible" type="info">
+          自动检测没有找到可用的目标时，可以手动填写连接地址。
+          <template #action>
+            <n-button
+              size="small"
+              :disabled="state.actions.manualFallback.disabled"
+              @click="enterManual(state.actions.manualFallback.preset, true)"
+            >
+              {{ state.actions.manualFallback.label }}
+            </n-button>
+          </template>
+        </SettingsNote>
+        <SettingsNote v-if="state.guidance">{{ state.guidance }}</SettingsNote>
+        <SettingsNote v-if="state.actions.prepare.visible">
+          默认只检查显示尺寸。临时整备只授权本次运行，结束时确认尺寸仍为 mower 写入值后还原。
+          请先将设备手动切到横屏；mower 不修改旋转、密度或导航栏。
+          <template #action>
+            <n-button size="small" :disabled="state.actions.prepare.disabled" @click="prepare">
+              {{ state.actions.prepare.label }}
+            </n-button>
+          </template>
+        </SettingsNote>
+        <SettingsNote v-if="state.preparationMessage" type="warning">
+          {{ state.preparationMessage }}
+        </SettingsNote>
+        <SettingsNote v-if="preparationNotice" type="success">
+          <span role="status">{{ preparationNotice }}</span>
+        </SettingsNote>
+        <SettingsNote v-if="manual">
+          当前截图：{{ draft.screenshot_backend }}；触控：{{
+            draft.touch_backend
+          }}。可在下方“截图与触控”修改。
+        </SettingsNote>
+        <SettingsNote v-if="requestError" type="error">{{ requestError }}</SettingsNote>
+        <SettingsNote v-if="statusError" type="error">{{ statusError }}</SettingsNote>
+
+        <SettingsRow
+          v-if="state.instances?.options.length"
+          label="选择实例"
+          description="从当前主机上检测到的模拟器中，选择要绑定的实例。"
+        >
+          <n-select
+            :value="state.instances.value"
+            :options="state.instances.options"
+            :disabled="state.instances.disabled"
+            :consistent-menu-width="false"
+            placeholder="请选择要绑定的模拟器实例"
+            aria-label="选择实例"
+            @update:value="(key) => detect('preflight', key)"
+          />
+        </SettingsRow>
+        <SettingsRow v-for="field in state.fields" :key="field.key" :description="field.source">
+          <template #label>
+            {{ field.label }}
+            <help-text v-if="field.help">{{ field.help }}</help-text>
+          </template>
+          <n-select
+            v-if="field.kind === 'select'"
+            :value="field.value || null"
+            :options="field.options"
+            :disabled="field.disabled"
+            :tag="field.tag"
+            :filterable="field.tag"
+            :consistent-menu-width="false"
+            :placeholder="field.placeholder || '请选择明确目标'"
+            :aria-label="field.label"
+            @update:value="(value) => edit(field.key, value)"
+          />
+          <n-input-group v-else-if="pathFields.includes(field.key)">
+            <n-input
+              :value="field.value"
+              :disabled="field.disabled"
+              :placeholder="field.placeholder"
+              :aria-label="field.label"
+              @update:value="(value) => edit(field.key, value)"
+            />
+            <n-button
+              :disabled="field.disabled"
+              :aria-label="`选择${field.label}`"
+              @click="browsePath(field.key)"
+              >选择</n-button
+            >
+          </n-input-group>
+          <n-input
+            v-else
+            :value="field.value"
+            :disabled="field.disabled"
+            :placeholder="field.placeholder"
+            :aria-label="field.label"
+            @update:value="(value) => edit(field.key, value)"
+          />
+        </SettingsRow>
+      </SettingsGroup>
+
+      <!-- 截图与触控后端不决定操作哪台设备，修改后立即保存，不放在高级设置中。 -->
+      <SettingsGroup
+        v-if="state.connectionVisible"
+        anchor="capture"
+        title="截图与触控"
+        description="Mower 读取画面和点击屏幕的方式。画面异常或点击不准时再更换。"
+      >
+        <SettingsRow
+          v-for="field in state.connectionFields"
+          :key="field.key"
+          :description="field.source"
+        >
+          <template #label>
+            {{ field.label }}
+            <help-text v-if="field.help">{{ field.help }}</help-text>
+          </template>
+          <n-select
+            :value="field.value || null"
+            :options="field.options"
+            :disabled="field.disabled"
+            :consistent-menu-width="false"
+            :placeholder="field.placeholder || '请选择'"
+            :aria-label="field.label"
+            @update:value="(value) => edit(field.key, value)"
+          />
+        </SettingsRow>
+        <SettingsRow
+          v-if="draft.screenshot_backend === 'droidcast'"
+          label="旋转截图"
+          description="部分模拟器的横屏画面会上下颠倒，开启后自动纠正。"
+        >
+          <n-switch
+            v-model:value="config.droidcast.rotate"
+            :disabled="state.locked"
+            aria-label="旋转截图"
+          />
+        </SettingsRow>
+        <SettingsRow
+          v-if="draft.screenshot_backend === 'custom'"
+          label="截图命令"
+          description="向标准输出打印图像原始数据的命令。"
+          stacked
+        >
+          <n-input
+            v-model:value="config.custom_screenshot.command"
+            type="textarea"
+            :disabled="state.locked"
+            :autosize="{ minRows: 2 }"
+            :input-props="{ 'aria-label': '截图命令', spellcheck: false }"
+          />
+        </SettingsRow>
+      </SettingsGroup>
+
+      <slot name="launch" />
+
+      <SettingsGroup anchor="performance" title="设备性能">
+        <PerformanceSettings
+          :observation="performanceObservation"
+          :disabled="busy"
+          :test-enabled="!dirty && !state.locked"
+        />
+      </SettingsGroup>
+
+      <SettingsGroup
+        v-if="showAdvanced"
+        anchor="recovery"
+        title="超时与重连"
+        description="连接或掉线恢复时最多等多久、重试几次，用完后停止等待并报告问题。通常保持默认。"
+      >
+        <SettingsRow
+          v-if="draft.preset_id !== 'manual.physical'"
+          label="启动保护时间"
+          description="模拟器启动后等待它就绪的时间，期间不会再次重启模拟器；提前就绪会立即继续。"
+        >
+          <n-input-number
+            v-model:value="startupWait"
+            :min="0"
+            :precision="0"
+            :disabled="state.locked"
+            :input-props="{ 'aria-label': '启动保护时间' }"
+          >
+            <template #suffix>秒</template>
+          </n-input-number>
+        </SettingsRow>
+        <SettingsRow
+          label="连接超时"
+          description="一次连接或掉线恢复（含启动模拟器、建立连接和重试）最多等待的总时间。"
+        >
+          <n-input-number
+            :value="draft.recovery_timeout ?? 180"
+            :min="10"
+            :max="600"
+            :step="10"
+            :disabled="state.locked"
+            :input-props="{ 'aria-label': '连接超时' }"
+            @update:value="(v) => edit('recovery_timeout', v)"
+          >
+            <template #suffix>秒</template>
+          </n-input-number>
+        </SettingsRow>
+        <SettingsRow label="最大重试次数" description="ADB 断连或设备异常时最多重试几轮。">
+          <n-input-number
+            :value="draft.recovery_attempts ?? 3"
+            :min="1"
+            :max="10"
+            :disabled="state.locked"
+            :input-props="{ 'aria-label': '最大重试次数' }"
+            @update:value="(v) => edit('recovery_attempts', v)"
+          >
+            <template #suffix>次</template>
+          </n-input-number>
+        </SettingsRow>
+        <SettingsRow label="重试间隔" description="每次发送重连指令后，等待设备重新响应的时间。">
+          <n-input-number
+            :value="draft.recovery_local_wait ?? 10"
+            :min="1"
+            :max="60"
+            :disabled="state.locked"
+            :input-props="{ 'aria-label': '重试间隔' }"
+            @update:value="(v) => edit('recovery_local_wait', v)"
+          >
+            <template #suffix>秒</template>
+          </n-input-number>
+        </SettingsRow>
+        <SettingsRow
+          label="关停上限"
+          description="完整重启模拟器时，等待它和多开实例完全退出的最长时间；超时则取消这次重启。"
+        >
+          <n-input-number
+            :value="draft.recovery_shutdown_wait ?? 30"
+            :min="5"
+            :max="120"
+            :step="5"
+            :disabled="state.locked"
+            :input-props="{ 'aria-label': '关停上限' }"
+            @update:value="(v) => edit('recovery_shutdown_wait', v)"
+          >
+            <template #suffix>秒</template>
+          </n-input-number>
+        </SettingsRow>
+        <SettingsRow
+          label="状态检测超时"
+          description="查询多开实例是否在运行时单次最多等待的时间。多开较多或模拟器卡顿导致误报时调大。"
+        >
+          <n-input-number
+            :value="draft.manager_query_timeout ?? 10"
+            :min="1"
+            :max="30"
+            :step="0.5"
+            :disabled="state.locked"
+            :input-props="{ 'aria-label': '状态检测超时' }"
+            @update:value="(v) => edit('manager_query_timeout', v)"
+          >
+            <template #suffix>秒</template>
+          </n-input-number>
+        </SettingsRow>
+        <SettingsRow
+          label="模拟器老板键"
+          description="启动模拟器后自动按下这个快捷键来隐藏窗口。请先在模拟器中设置相同的老板键，组合键用“+”连接；留空则不使用。"
+        >
+          <n-input
+            :value="draft.simulator_hotkey ?? ''"
+            placeholder="例如 alt+q"
+            :disabled="state.locked"
+            :input-props="{ 'aria-label': '模拟器老板键', spellcheck: false }"
+            class="device-hotkey"
+            @update:value="(v) => edit('simulator_hotkey', v)"
+          />
+          <n-button
+            :disabled="state.locked || !draft.simulator_hotkey"
+            :loading="testingBossKey"
+            @click="testBossKey"
+          >
+            测试
+          </n-button>
+        </SettingsRow>
+        <SettingsRow
+          label="老板键延迟"
+          description="模拟器启动后等待多久再按老板键。电脑较快可设 1~2 秒；按键没有生效时调大。"
+        >
+          <n-input-number
+            :value="draft.simulator_hotkey_delay ?? 3"
+            :min="0.5"
+            :max="30"
+            :step="0.5"
+            :disabled="state.locked"
+            :input-props="{ 'aria-label': '老板键延迟' }"
+            @update:value="(v) => edit('simulator_hotkey_delay', v)"
+          >
+            <template #suffix>秒</template>
+          </n-input-number>
+        </SettingsRow>
+      </SettingsGroup>
+    </template>
+  </div>
 </template>
 
 <style scoped>
 .device-settings {
-  margin-bottom: 16px;
+  min-width: 0;
 }
-:deep(.n-form-item-label__text) {
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-}
-:deep(.n-form-item-label__text) .help {
-  margin-left: 4px;
-}
-.device-card {
-  padding: 12px 14px;
-  background-color: rgba(128, 128, 128, 0.08);
-  border-radius: calc(8px * var(--mower-corner-scale));
-  corner-shape: var(--mower-corner-shape);
-  margin-bottom: 14px;
-}
-.device-title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 6px;
-}
-.device-title {
-  font-size: 15px;
-  font-weight: 600;
-}
-.device-sub-row {
+
+.device-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px var(--settings-row-inline);
+}
+
+.device-status-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.device-status-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.device-status-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 4px;
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.device-status-dirty {
+  color: var(--mower-warning);
+}
+
+.device-status-saved {
+  color: var(--mower-success);
+}
+
+.device-status-note {
+  margin: 6px 0 0;
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.device-status-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  font-size: 13px;
-  color: #888;
 }
-.sub-item:not(:last-child)::after {
-  content: '·';
-  margin-left: 8px;
+
+.device-multiline {
+  white-space: pre-line;
 }
-.sub-dirty {
-  color: #e6a23c;
-}
-.sub-saved {
-  color: #18a058;
-}
-.device-actions {
-  margin-bottom: 12px;
-}
-.device-notice {
-  margin: 10px 0;
-}
-.device-fields {
-  margin-top: 12px;
-}
-.advanced-divider {
-  margin: 16px 0 8px 0;
+
+.device-hotkey {
+  width: 12rem;
 }
 </style>

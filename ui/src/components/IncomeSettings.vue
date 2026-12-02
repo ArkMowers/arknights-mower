@@ -2,6 +2,8 @@
 import { computed, inject, onMounted, reactive, ref } from 'vue'
 import { incomeAlgorithms, incomeSettingsUrl, loadIncomeSettings } from '@/utils/incomeSettings'
 import SkeletonField from './SkeletonField.vue'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 import { createSkeletonShape } from '@/utils/skeletonShape'
 const axios = inject('axios')
 const valuation = ref(null)
@@ -91,163 +93,209 @@ function formatTime(at) {
 onMounted(loadSettings)
 </script>
 <template>
-  <n-card title="材料价值与基报算法">
-    <!-- 第一次读到设置之前画出骨架屏；之后重新读取或保存时在原内容上转圈。 -->
-    <!-- 首次读取时说明、按钮和字段标签照常显示，读到的数值和输入框画成同样大小的占位块。 -->
-    <n-spin
-      :show="(settingsLoading && !placeholder) || settingsBusy"
+  <!-- 第一次读到设置之前，说明、按钮和标签照常显示，读到的数值和输入框画成同样大小的占位块；
+       之后重新读取或保存时在原内容上转圈。 -->
+  <n-spin :show="(settingsLoading && !placeholder) || settingsBusy" class="income-settings">
+    <SettingsGroup
+      anchor="income"
+      title="材料价值与基报收益"
+      description="基建报表、回收站材料统计和养成统计按这里的材料价值和算法计算收益。默认值适合大多数人。"
       :aria-busy="placeholder || null"
     >
-      <p class="settings-description">
-        默认采用所提供计算表的材料价值、CE6 / 0.23456 算法与 SS
-        活动计价（含代币折币）。导入“物品价值表”Excel
-        可更新价值或添加新材料，未提供的项目保留原值。回收站与养成统计共用此设置。
-      </p>
-      <div v-if="placeholder" class="valuation-source">
-        <span><span class="skeleton-bone skeleton-text" style="--skeleton-w: 9em" /></span>
-        <span><span class="skeleton-bone skeleton-text" style="--skeleton-w: 2em" /> 项价值</span>
-        <span><span class="skeleton-bone skeleton-text" style="--skeleton-w: 4em" /></span>
-      </div>
-      <div v-else-if="valuation" class="valuation-source">
-        <span>{{ valuation.source }}</span>
-        <span>{{ Object.keys(valuation.prices).length }} 项价值</span>
-        <span>{{ valuation.imported_at ? formatTime(valuation.imported_at) : '内置快照' }}</span>
-      </div>
-      <!-- 第一次读取时按钮照常显示，只是不可操作，读完后不会从灰色变亮。 -->
-      <div class="valuation-actions" :inert="placeholder || undefined">
-        <input ref="importInput" type="file" accept=".xlsx" hidden @change="importValues" />
-        <n-button
-          secondary
-          :disabled="!placeholder && (!valuation || settingsBusy || settingsLoading)"
-          @click="importInput.click()"
-          >导入一图流材料价值</n-button
-        >
-        <n-button
-          quaternary
-          :disabled="!placeholder && (settingsBusy || settingsLoading)"
-          @click="loadSettings"
-          >重新读取</n-button
-        >
-        <n-button
-          quaternary
-          :disabled="!placeholder && (!valuation || settingsBusy || settingsLoading)"
-          @click="updateSettings('reset')"
-          >恢复全部默认值</n-button
-        >
-      </div>
-      <n-text depth="3" style="font-size: 12px">
-        <n-a href="https://ark.yituliu.cn/material/value" target="_blank" rel="noopener noreferrer"
-          >一图流物品价值表</n-a
-        >
-        ·
-        <n-a
-          href="https://creativecommons.org/licenses/by-nc/4.0/deed.zh"
-          target="_blank"
-          rel="noopener noreferrer"
-          >CC BY-NC 4.0</n-a
-        >
-      </n-text>
-      <n-collapse style="margin-top: 14px">
-        <n-collapse-item title="默认估值口径" name="default-method">
-          <n-text depth="3" style="font-size: 13px; line-height: 1.8">
-            龙门币按 CE6、钱书按 0.23456 算法；蓝材料按 SS 活动计价，包含代币和龙门币价值。
-            扭转醇、轻锰矿、研磨石、RMA70-12 按代币等价龙门币计价。
-            绿→蓝按九色鹿因果价值联立计算，蓝→紫用蚀清（18%固定异铁组副产物），紫→金用年／芳汀（20%副产物）。
-            紫糖、紫酯保留加工价值。电极单元按 SS 掉率 0.7 预估，白材料等其他价值沿用所提供计算表。
-          </n-text>
-        </n-collapse-item>
-      </n-collapse>
-      <n-divider />
-      <label class="algorithm-field"
-        ><span>基报收益算法</span
-        ><SkeletonField v-if="placeholder" kind="select" width="12em" /><n-select
+      <SettingsRow label="材料价值" stacked>
+        <template #description>
+          <span v-if="placeholder" class="valuation-source">
+            <span class="skeleton-bone skeleton-text" style="--skeleton-w: 9em" />
+            <span
+              ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 2em" /> 项价值</span
+            >
+            <span class="skeleton-bone skeleton-text" style="--skeleton-w: 4em" />
+          </span>
+          <span v-else-if="valuation" class="valuation-source">
+            <span>{{ valuation.source }}</span>
+            <span>{{ Object.keys(valuation.prices).length }} 项价值</span>
+            <span>{{
+              valuation.imported_at ? formatTime(valuation.imported_at) : '内置快照'
+            }}</span>
+          </span>
+          <span class="valuation-hint">
+            默认采用 CE6 / 0.23456 算法与 SS
+            活动计价（含代币折币）。导入一图流“物品价值表”可以更新价值或添加新材料，没有提供的项目保留原值。
+          </span>
+        </template>
+        <!-- 第一次读取时按钮照常显示，只是不可操作，读完后不会从灰色变亮。 -->
+        <div class="valuation-actions" :inert="placeholder || undefined">
+          <input ref="importInput" type="file" accept=".xlsx" hidden @change="importValues" />
+          <n-button
+            secondary
+            :disabled="!placeholder && (!valuation || settingsBusy || settingsLoading)"
+            @click="importInput.click()"
+            >导入一图流材料价值</n-button
+          >
+          <n-button
+            quaternary
+            :disabled="!placeholder && (!valuation || settingsBusy || settingsLoading)"
+            @click="updateSettings('reset')"
+            >恢复全部默认值</n-button
+          >
+          <n-button
+            quaternary
+            :disabled="!placeholder && (settingsBusy || settingsLoading)"
+            @click="loadSettings"
+            >重新读取</n-button
+          >
+        </div>
+        <template #extra>
+          <details class="valuation-method">
+            <summary>默认估值口径</summary>
+            <p>
+              龙门币按 CE6、钱书按 0.23456 算法；蓝材料按 SS 活动计价，包含代币和龙门币价值。
+              扭转醇、轻锰矿、研磨石、RMA70-12 按代币等价龙门币计价。
+              绿→蓝按九色鹿因果价值联立计算，蓝→紫用蚀清（18%固定异铁组副产物），紫→金用年／芳汀（20%副产物）。
+              紫糖、紫酯保留加工价值。电极单元按 SS 掉率 0.7
+              预估，白材料等其他价值沿用所提供计算表。
+            </p>
+          </details>
+          <p class="valuation-credit">
+            <a
+              class="settings-link"
+              href="https://ark.yituliu.cn/material/value"
+              target="_blank"
+              rel="noopener noreferrer"
+              >一图流物品价值表</a
+            >
+            ·
+            <a
+              class="settings-link"
+              href="https://creativecommons.org/licenses/by-nc/4.0/deed.zh"
+              target="_blank"
+              rel="noopener noreferrer"
+              >CC BY-NC 4.0</a
+            >
+          </p>
+        </template>
+      </SettingsRow>
+      <SettingsRow
+        label="基报收益算法"
+        description="基建报表与回收站等效制造站效率使用同一组产物系数。回收站理论收益按固定效率估算，排班演算按实际驻员计算产出次数。"
+      >
+        <SkeletonField v-if="placeholder" kind="select" width="12em" />
+        <n-select
           v-else
           v-model:value="algorithm"
           :options="incomeAlgorithms"
+          :consistent-menu-width="false"
           :disabled="!valuation || settingsBusy || settingsLoading"
+          aria-label="基报收益算法"
           @update:value="selectAlgorithm"
-      /></label>
-      <p class="settings-description">
-        基建报表与回收站等效制造站效率使用同一组产物系数。回收站理论收益采用固定效率作参考，排班演算按实际驻员计算产出次数。
-      </p>
-      <div class="ratio-fields">
-        <label
-          v-for="field in [
-            { key: 'experience', label: '经验书价值比例' },
-            { key: 'gold', label: '赤金价值比例' },
-            { key: 'order', label: '订单价值比例' }
-          ]"
-          :key="field.key"
-        >
-          <span>{{ field.label }}</span>
-          <SkeletonField v-if="placeholder" width="3.5em" :disabled="!skeletonShape.custom" />
-          <n-input-number
-            v-else
-            v-model:value="ratios[field.key]"
-            :min="field.key === 'experience' ? 0.000001 : 0"
-            :max="1000"
-            :disabled="!valuation || settingsBusy || settingsLoading || algorithm !== -1"
-            :show-button="false"
-          />
-        </label>
-      </div>
-      <n-button
-        type="primary"
-        :loading="settingsBusy"
-        :disabled="!placeholder && (!valuation || settingsLoading)"
-        :inert="placeholder || undefined"
-        @click="updateSettings('ratios')"
-        >保存收益设置</n-button
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="产物价值比例"
+        description="经验书、赤金和订单相对龙门币的价值。选择自定义算法后才能修改。"
+        stacked
       >
-      <n-alert v-if="settingsError" type="error" class="settings-feedback">{{
-        settingsError
-      }}</n-alert>
-      <p v-if="settingsMessage" class="settings-feedback">{{ settingsMessage }}</p>
-    </n-spin>
-  </n-card>
+        <div class="ratio-fields">
+          <label
+            v-for="field in [
+              { key: 'experience', label: '经验书' },
+              { key: 'gold', label: '赤金' },
+              { key: 'order', label: '订单' }
+            ]"
+            :key="field.key"
+          >
+            <span>{{ field.label }}</span>
+            <SkeletonField v-if="placeholder" width="3.5em" :disabled="!skeletonShape.custom" />
+            <n-input-number
+              v-else
+              v-model:value="ratios[field.key]"
+              :min="field.key === 'experience' ? 0.000001 : 0"
+              :max="1000"
+              :disabled="!valuation || settingsBusy || settingsLoading || algorithm !== -1"
+              :show-button="false"
+              :input-props="{ 'aria-label': `${field.label}价值比例` }"
+            />
+          </label>
+        </div>
+      </SettingsRow>
+      <SettingsRow label="保存" description="算法和比例需要保存后才会用于报表。">
+        <n-button
+          type="primary"
+          :loading="settingsBusy"
+          :disabled="!placeholder && (!valuation || settingsLoading)"
+          :inert="placeholder || undefined"
+          @click="updateSettings('ratios')"
+          >保存收益设置</n-button
+        >
+        <template v-if="settingsError || settingsMessage" #extra>
+          <p v-if="settingsError" class="settings-output settings-output--error" role="alert">
+            {{ settingsError }}
+          </p>
+          <p v-if="settingsMessage" class="settings-output" role="status">{{ settingsMessage }}</p>
+        </template>
+      </SettingsRow>
+    </SettingsGroup>
+  </n-spin>
 </template>
+
 <style scoped>
-.settings-description,
 .valuation-source {
-  font-size: 13px;
-  line-height: 1.8;
-  opacity: 0.75;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--mower-text);
 }
-.settings-description {
-  margin: 0 0 14px;
+
+.valuation-hint {
+  display: block;
+  margin-top: 2px;
 }
-.algorithm-field {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.valuation-source,
+
 .valuation-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  margin: 12px 0;
+  gap: 8px;
 }
+
+.valuation-method {
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.valuation-method summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--mower-text);
+}
+
+.valuation-method p {
+  margin: 6px 0 0;
+}
+
+.valuation-credit {
+  margin: 8px 0 0;
+  color: var(--mower-text-muted);
+  font-size: 12px;
+}
+
 .ratio-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  margin: 18px 0;
+  grid-template-columns: repeat(3, minmax(0, 9rem));
+  gap: 12px 16px;
 }
+
 .ratio-fields label {
   display: grid;
-  gap: 8px;
-  font-size: 13px;
+  gap: 6px;
   min-width: 0;
+  color: var(--mower-text-muted);
+  font-size: 13px;
 }
-.settings-feedback {
-  margin-top: 12px;
-}
-@media (max-width: 480px) {
+
+@container settings-group (max-width: 420px) {
   .ratio-fields {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

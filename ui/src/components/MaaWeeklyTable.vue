@@ -6,6 +6,7 @@ import '@/styles/drag.css'
 import { normalizeSortablePreview } from '@/utils/sortablePreview'
 import { useConfigStore } from '@/stores/config'
 import { useGameWeekdayIndex } from '@/composables/gameWeekday'
+import { itemIconUrl } from '@/utils/itemIconUrl'
 import WeeklyPlanDayCell from './WeeklyPlanDayCell.vue'
 import {
   WEEKDAYS,
@@ -29,6 +30,11 @@ const props = defineProps({
   },
   latestActivityOptions: {
     type: Array,
+    default: () => []
+  },
+  // 给出关卡主要掉落的材料名，在关卡名前画图标。
+  stageIcons: {
+    type: Function,
     default: () => []
   },
   filterStageByAvailability: {
@@ -245,6 +251,21 @@ async function applyStageOrder() {
                   >
                     ⋮⋮
                   </button>
+                  <span
+                    class="stage-icons"
+                    :class="{ 'stage-icons--pair': stageIcons(option.value).length > 1 }"
+                    aria-hidden="true"
+                  >
+                    <img
+                      v-for="name in stageIcons(option.value)"
+                      :key="name"
+                      class="weekly-stage-icon"
+                      :src="itemIconUrl(name)"
+                      alt=""
+                      draggable="false"
+                      loading="lazy"
+                    />
+                  </span>
                   <span class="stage-name">
                     <span class="stage-name-main">{{ option.stageLabel }}</span>
                     <span v-if="option.inventoryLabel" class="stage-inventory">
@@ -374,6 +395,32 @@ th.stage-column {
   line-height: 1.35;
   text-align: left;
   word-break: break-word;
+}
+
+/* 关卡的主要掉落图标放大排在名称左侧；没有图标的关卡也留出这一格，各行的名称对齐。
+   芯片关的两种芯片缩小一些叠放。 */
+.stage-icons {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+}
+
+.stage-icons .weekly-stage-icon {
+  width: 28px;
+  height: 28px;
+  margin: 0;
+}
+
+.stage-icons--pair .weekly-stage-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.stage-icons--pair .weekly-stage-icon + .weekly-stage-icon {
+  margin-left: -12px;
 }
 
 .stage-name {

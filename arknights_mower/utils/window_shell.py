@@ -40,7 +40,7 @@ _SPI_GETWORKAREA = 0x0030
 
 _BACKGROUND_COLORS = {
     "light": "#FAF9F7",
-    "dark": "#18181C",
+    "dark": "#0A0A0D",
 }
 
 # Cache logical pixels so window creation and persistence share the same units,

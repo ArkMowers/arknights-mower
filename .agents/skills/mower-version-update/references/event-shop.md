@@ -63,7 +63,7 @@ write_event_shop_data(
 ```bash
 python -m pytest arknights_mower/tests/event_shop_generation_tests.py arknights_mower/tests/activity_navigation_tests.py arknights_mower/tests/activity_banner_navigation_tests.py arknights_mower/tests/maa_event_shop_tests.py arknights_mower/tests/maa_large_task_navigation_tests.py arknights_mower/tests/event_shop_defaults_tests.py
 python -m pytest arknights_mower/tests/res_version_tests.py arknights_mower/tests/resource_version_tests.py
-npm --prefix ui test -- src/components/MaaEventShop.test.js src/stores/maaProtocolSync.test.js
+npm --prefix ui test -- src/configuration/tasks/tasks.test.js src/stores/maaProtocolSync.test.js
 ```
 
 商店准入仍要求当前理智周计划包含关卡数据中已收录的当期活动关卡，不额外推断尚未收录的 EX、S 关卡归属。即使章节资源已提供 EX、S 标题，仅有这些未收录关卡的周计划也应跳过商店；关卡导航继续支持使用章节信息进入 EX、S。

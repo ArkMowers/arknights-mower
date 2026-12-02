@@ -587,6 +587,14 @@ const rangeText = computed(() => {
   scrollbar-color: var(--gp-hair) transparent;
 }
 
+/* 深色下浮层用比页面和卡片亮一级的表面和浅色细边，不与下面的干员卡片混在一起。 */
+:global(html[data-mower-theme='dark'] .growth-filters__popover) {
+  background: var(--gp-surface-3);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    var(--gp-shadow-float);
+}
+
 /* 浮层是唯一的卡片表面：内层筛选区透明、无圆角，
    避免“圆角里再套一个圆角”的接缝（尤其底部两角）。 */
 .growth-filters__popover :deep(.survey) {

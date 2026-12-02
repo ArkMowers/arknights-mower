@@ -159,7 +159,7 @@ async function returnToSettings() {
   if (!requireEditing()) return
   try {
     await drainConfigurationSaves(config_store, plan_store)
-    await router.push('/maasettings')
+    await router.push('/tasks/rescue')
   } catch (error) {
     message.error(error.message || '保存排班失败，请重试')
   }
@@ -743,7 +743,7 @@ function movePlanForward() {
             <template #trigger>
               <n-button
                 class="plan-restore-button"
-                :aria-label="rescue ? '返回全部设置' : '还原为当前运行排班表及高级设置'"
+                :aria-label="rescue ? '返回自动救急' : '还原为当前运行排班表及高级设置'"
                 :disabled="edit_locked || (!rescue && !running)"
                 :loading="restoring_running_plan"
                 @click="rescue ? returnToSettings() : restoreRunningPlan()"
@@ -755,7 +755,7 @@ function movePlanForward() {
             </template>
             {{
               rescue
-                ? '返回全部设置'
+                ? '返回自动救急'
                 : running
                   ? '还原为当前运行排班表及高级设置'
                   : 'Mower 运行时可还原排班表及高级设置'

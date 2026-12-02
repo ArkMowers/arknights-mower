@@ -24,24 +24,3 @@ export function matchesSettingsSearch(query, ...sources) {
   const haystack = normalize(sources.flat().join(' '))
   return words.every((word) => haystack.includes(normalize(word)))
 }
-
-// 只收集标签、说明和选项名称，避免把用户输入的账号、密钥等配置值加入索引。
-export function settingsElementKeywords(element) {
-  if (!element) return ''
-  const labels =
-    element.querySelectorAll?.(
-      '[data-settings-keywords], [data-settings-label], .n-form-item-label, .n-radio__label, .n-checkbox__label, .settings-segmented-choice, .settings-row-description'
-    ) ?? []
-  return [
-    element.getAttribute?.('data-settings-keywords'),
-    ...Array.from(
-      labels,
-      (node) =>
-        node.getAttribute?.('data-settings-keywords') ||
-        node.getAttribute?.('data-settings-label') ||
-        node.textContent
-    )
-  ]
-    .filter(Boolean)
-    .join(' ')
-}

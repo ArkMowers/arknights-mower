@@ -1,4 +1,6 @@
 <script setup>
+import { render_op_label } from '@/utils/op_select'
+
 const model = defineModel({ default: () => [] })
 defineProps({ options: { type: Array, default: () => [] } })
 function update(index, key, value) {
@@ -13,6 +15,7 @@ function update(index, key, value) {
       <n-select
         :value="item.name"
         :options="options"
+        :render-label="render_op_label"
         filterable
         tag
         placeholder="干员中文名"

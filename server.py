@@ -2091,9 +2091,20 @@ def workshop_material_options():
     from arknights_mower.data import workshop_formula
     from arknights_mower.utils.workshop_recipes import workshop_material_rarities
 
+    # 配方表只读一次：稀有度和配方（产物、原料与数量、龙门币、产出数量）来自同一份数据，
+    # 前端用配方画出原料到产物的合成关系。家具零件的几种配方名称不同（家具零件_碳……），
+    # 产物都是家具零件，前端按产物显示图标。
+    formulas = dict(workshop_formula.items())
     return [
-        {"name": name, "rarity": rarity}
-        for name, rarity in workshop_material_rarities(workshop_formula).items()
+        {
+            "name": name,
+            "item": formulas[name].get("output_name") or name,
+            "rarity": rarity,
+            "costs": dict(formulas[name].get("costs") or {}),
+            "gold": formulas[name].get("goldCost") or 0,
+            "count": formulas[name].get("output_count") or 1,
+        }
+        for name, rarity in workshop_material_rarities(formulas).items()
     ]
 
 
@@ -2283,7 +2294,12 @@ def get_status():
     crash_notice = crash_recovery.status()
     with scheduled_start_lock:
         start_at = scheduled_start_at.isoformat() if scheduled_start_at else None
+    now = datetime.datetime.now()
     response = {
+        "host_clock": {
+            "weekday": now.weekday(),
+            "minute_of_day": now.hour * 60 + now.minute,
+        },
         "deployment": runtime_deployment(),
         "updates_enabled": app.config["UPDATES_ENABLED"],
         "ai_assistant_enabled": app.config["AI_ASSISTANT_ENABLED"],
@@ -2343,9 +2359,7 @@ def get_status():
                     "%Y-%m-%d %H:%M:%S"
                 )
                 response["remaining_seconds"] = int(
-                    (
-                        base_scheduler.tasks[0].time - datetime.datetime.now()
-                    ).total_seconds()
+                    (base_scheduler.tasks[0].time - now).total_seconds()
                 )
     return response
 
@@ -5284,31 +5298,44 @@ def update_active_weekly_plan():
     from arknights_mower.utils.config.weekly_plan_loader import get_weekly_plan_manager
 
     try:
-        req = request.json or {}
-        manager = get_weekly_plan_manager()
-        source_key = manager.get_active_plan_key()
+        req = request.get_json(silent=True)
+        if not isinstance(req, dict):
+            return {"error": "Expected a JSON object"}, 400
 
-        active_key = str(req.get("active", "")).strip()
+        create_only = req.get("create_only", False)
+        plan_data = req.get("plan")
+        if type(create_only) is not bool:
+            return {"error": "create_only must be a boolean"}, 400
+        active = req.get("active", "")
+        if create_only and not isinstance(active, str):
+            return {"error": "Plan key must be a string"}, 400
+        active_key = str(active).strip()
         if not active_key:
             return {"error": "Plan key cannot be empty"}, 400
+        if create_only and not isinstance(plan_data, list):
+            return {"error": "A plan is required when create_only is true"}, 400
 
-        if "source_inventory_config" in req and not manager.set_inventory_config(
-            source_key, req.get("source_inventory_config")
+        manager = get_weekly_plan_manager()
+        plan_options = {}
+        if "inventory_config" in req:
+            plan_options["inventory_config"] = req["inventory_config"]
+        if create_only:
+            # 配置请求锁覆盖名称核对与后续写入。
+            if active_key in manager.get_plans():
+                return {
+                    "error": "weekly_plan_already_exists",
+                    "message": "同名方案已存在",
+                }, 409
+            plan_options["create_only"] = True
+            if "source_inventory_config" in req:
+                plan_options["source_inventory_config"] = req["source_inventory_config"]
+        elif "source_inventory_config" in req and not manager.set_inventory_config(
+            manager.get_active_plan_key(), req["source_inventory_config"]
         ):
             return {"error": "Invalid source plan inventory config"}, 400
 
-        plan_data = req.get("plan")
-
         if plan_data is not None:
-            if "inventory_config" in req:
-                updated = manager.create_or_update_plan(
-                    active_key,
-                    plan_data,
-                    inventory_config=req.get("inventory_config"),
-                )
-            else:
-                updated = manager.create_or_update_plan(active_key, plan_data)
-            if not updated:
+            if not manager.create_or_update_plan(active_key, plan_data, **plan_options):
                 return {"error": f"Failed to create or update plan '{active_key}'"}, 400
         else:
             if not manager.set_active_plan(active_key):

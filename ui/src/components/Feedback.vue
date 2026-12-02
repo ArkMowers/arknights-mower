@@ -195,12 +195,12 @@ function copy_descrioption() {
       </template>
 
       <!-- 反馈内容输入 -->
-      <n-form-item label="反馈内容（期望+实际）" path="description">
+      <n-form-item label="反馈内容（期望与实际）" path="description">
         <n-input
           type="textarea"
           v-model:value="feedbackData.description"
           :autosize="{ minRows: 2, maxRows: 6 }"
-          placeholder="请详描述你期望Mower的操作是什么+实际Mower的操作"
+          placeholder="请详细描述期望 Mower 执行的操作，以及 Mower 实际执行的操作"
         />
       </n-form-item>
 

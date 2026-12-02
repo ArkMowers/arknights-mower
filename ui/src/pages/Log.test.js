@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   compile,
   createRenderer,
-  defineComponent,
   effectScope,
   h,
   nextTick,
@@ -22,7 +21,6 @@ import { routeLocationKey, routerKey } from 'vue-router'
 
 import LogPage from './Log.vue'
 import LogDailyStatus from '@/components/LogDailyStatus.vue'
-import TaskConfiguration from '@/task-workflow/TaskConfiguration.vue'
 import { useLogBackgroundStore } from '@/stores/logBackground'
 import { useGuiStore } from '@/stores/gui'
 import { logViewMenuKey } from '@/stores/logWorkspace'
@@ -72,8 +70,7 @@ const state = vi.hoisted(() => ({
   logViewMenu: null,
   preview: null,
   previewOptions: null,
-  realPreview: false,
-  configurationMounts: 0
+  realPreview: false
 }))
 
 vi.mock('pinia', async (original) => {
@@ -115,14 +112,6 @@ vi.mock('@/stores/plan', () => ({ usePlanStore: () => state.plan }))
 vi.mock('@/stores/config', () => ({ useConfigStore: () => state.config }))
 vi.mock('@/components/TaskDialog.vue', () => ({
   default: { name: 'TaskDialog', render: () => h('div', { 'data-task-form': true }) }
-}))
-vi.mock('@/task-workflow/TaskConfiguration.vue', () => ({
-  default: defineComponent({
-    setup() {
-      state.configurationMounts += 1
-      return () => h('div', { 'data-task-configuration': true })
-    }
-  })
 }))
 vi.mock('@/utils/screenshotPreview', async (original) => {
   const actual = await original()
@@ -179,7 +168,6 @@ describe('log page', () => {
         plan: ref({ room_1_1: { name: '贸易站' } })
       }
     }
-    state.configurationMounts = 0
     state.taskVisibility = null
     state.route = reactive({ hash: '', query: {}, redirectedFrom: null })
     state.router = { push: vi.fn(), replace: vi.fn() }
@@ -769,7 +757,6 @@ describe('log page', () => {
           props.actions.map((action) => action.subject + action.action).join('；')
         )
     })
-    app.component('TaskConfiguration', TaskConfiguration)
     const root = node('root')
     app.mount(root)
     const all = (target = root) => [target, ...target.children.flatMap(all)]
@@ -840,7 +827,6 @@ describe('log page', () => {
     expect(all().some((target) => target.props.class === 'log-resizer log-resizer-task')).toBe(
       false
     )
-    expect(state.configurationMounts).toBe(0)
     expect(all().some((target) => target.props.title === '全部设置')).toBe(false)
     expect(all().some((target) => target.props.class === 'task-configuration-trigger')).toBe(false)
     expect(state.client.get).not.toHaveBeenCalled()
@@ -1069,7 +1055,6 @@ describe('log page', () => {
     expect(all(rows()[1]).filter((target) => target.props.class === 'task-facility')).toHaveLength(
       2
     )
-    expect(state.configurationMounts).toBe(0)
 
     state.mower.refs.task_list.value = [state.mower.refs.task_list.value[1]]
     await nextTick()
@@ -1832,16 +1817,24 @@ describe('log page', () => {
     '#task-long',
     '#task-accounts',
     '#task-maa'
-  ])('redirects a direct legacy %s link to the task configuration page', (hash) => {
+  ])('redirects a direct legacy %s link to its new configuration page', (hash) => {
     state.route.hash = hash
     state.route.query = { profile: 'default' }
     mountWorkspace()
+    const path = {
+      '#task-devices': '/settings/device',
+      '#task-runtime': '/settings/advanced',
+      '#task-base': '/tasks/rescue',
+      '#task-daily': '/tasks/skland',
+      '#task-long': '/tasks/long',
+      '#task-accounts': '/settings/accounts',
+      '#task-maa': '/settings/maa'
+    }[hash]
     expect(state.router.replace).toHaveBeenCalledExactlyOnceWith({
-      name: 'settings',
+      path,
       query: { profile: 'default' },
-      hash
+      hash: ''
     })
-    expect(state.configurationMounts).toBe(0)
     expect(state.client.get).not.toHaveBeenCalled()
     expect(state.client.post).not.toHaveBeenCalled()
   })
@@ -1855,19 +1848,17 @@ describe('log page', () => {
     state.route.hash = '#task-base'
     await nextTick()
     expect(state.router.replace).toHaveBeenCalledExactlyOnceWith({
-      name: 'settings',
+      path: '/tasks/rescue',
       query: {},
-      hash: '#task-base'
+      hash: ''
     })
     expect(log.scrollTop).toBe(137)
-    expect(state.configurationMounts).toBe(0)
   })
 
   it('leaves the legacy settings path redirect to the router', () => {
     state.route.redirectedFrom = { name: 'maasettings' }
     mountWorkspace()
     expect(state.router.replace).not.toHaveBeenCalled()
-    expect(state.configurationMounts).toBe(0)
   })
 
   it('locates the task queue on return without saving or running tasks', async () => {

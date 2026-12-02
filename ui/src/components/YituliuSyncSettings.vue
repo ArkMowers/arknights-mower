@@ -1,5 +1,7 @@
 <script setup>
 import { inject, onMounted, ref } from 'vue'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 
 const axios = inject('axios')
 const token = ref('')
@@ -59,57 +61,77 @@ onMounted(loadStatus)
 </script>
 
 <template>
-  <n-card title="一图流干员同步">
-    <n-space vertical :size="14">
-      <n-text depth="3">
+  <SettingsGroup
+    anchor="yituliu"
+    title="一图流干员同步"
+    description="把干员练度同步到一图流，方便在一图流规划养成。仓库和登录凭据不会上传。"
+  >
+    <SettingsRow label="同步状态">
+      <template #description>
+        <template v-if="status.last_synced_at">
+          最近同步：{{ new Date(status.last_synced_at * 1000).toLocaleString() }} ·
+          {{ status.last_synced_count }} 名干员
+        </template>
+        <template v-else-if="status.configured">保存令牌后，森空岛刷新成功时自动同步。</template>
+        <template v-else>填入一图流令牌后开启自动同步。</template>
+      </template>
+      <n-tag :bordered="false" round :type="status.configured ? 'success' : 'default'">
+        {{ status.configured ? '自动同步已开启' : '未配置' }}
+      </n-tag>
+    </SettingsRow>
+    <SettingsRow label="干员只写 PAT" stacked>
+      <template #description>
         在一图流个人中心的“第三方 API PAT”中选择“生成干员只写
-        PAT”，将令牌粘贴到下方。保存后，每次森空岛刷新成功时自动同步。无前缀的旧令牌使用 OAuth
-        接口。
-        <n-a href="https://ark.yituliu.cn/account/home" target="_blank" rel="noopener noreferrer"
-          >打开一图流个人中心</n-a
+        PAT”，将令牌粘贴到下方。无前缀的旧令牌仍使用 OAuth 接口。
+        <a
+          class="settings-link"
+          href="https://ark.yituliu.cn/account/home"
+          target="_blank"
+          rel="noopener noreferrer"
+          >打开一图流个人中心</a
         >
-      </n-text>
+      </template>
       <n-input
         v-model:value="token"
         type="password"
         show-password-on="click"
-        autocomplete="new-password"
         :disabled="busy"
-        :placeholder="
-          status.configured ? '••••••••（已保存，输入新 PAT 可替换）' : '粘贴一图流干员只写 PAT'
-        "
-        aria-label="一图流干员只写 PAT"
+        :placeholder="status.configured ? '已保存，输入新令牌可替换' : '粘贴一图流干员只写 PAT'"
+        :input-props="{ 'aria-label': '一图流干员只写 PAT', autocomplete: 'new-password' }"
       />
-      <n-space align="center" :size="8">
-        <n-button :disabled="busy || !token.trim()" @click="act('save')">保存令牌</n-button>
-        <n-button :disabled="busy || !status.configured" @click="act('clear')"
-          >清除本地令牌</n-button
+      <n-button :disabled="busy || !token.trim()" @click="act('save')">保存令牌</n-button>
+      <n-button :disabled="busy || !status.configured" @click="act('clear')">
+        清除本地令牌
+      </n-button>
+    </SettingsRow>
+    <SettingsRow
+      label="立即同步"
+      description="先刷新森空岛，再上传游戏 UID 和干员练度；内容没有变化时跳过上传。"
+    >
+      <n-button
+        type="primary"
+        :disabled="busy || !status.configured || !!token.trim()"
+        :loading="busy"
+        @click="act('sync')"
+      >
+        立即同步
+      </n-button>
+      <template v-if="feedback || status.last_sync_error" #extra>
+        <p
+          v-if="status.last_sync_error && !feedback"
+          class="settings-output settings-output--error"
         >
-        <n-button
-          type="primary"
-          :disabled="busy || !status.configured || !!token.trim()"
-          :loading="busy"
-          @click="act('sync')"
-          >立即同步</n-button
+          最近一次同步未完成：{{ status.last_sync_error }}
+        </p>
+        <p
+          v-if="feedback"
+          class="settings-output"
+          :class="{ 'settings-output--error': failed }"
+          aria-live="polite"
         >
-        <n-tag :bordered="false" :type="status.configured ? 'success' : 'default'">
-          {{ status.configured ? '自动同步已开启' : '未配置' }}
-        </n-tag>
-      </n-space>
-      <n-alert type="info" :bordered="false">
-        点击“立即同步”先刷新森空岛，再上传游戏 UID
-        和干员练度；内容未变则跳过上传。仓库和登录凭据不会上传。
-      </n-alert>
-      <n-text v-if="status.last_synced_at" depth="3">
-        最近同步：{{ new Date(status.last_synced_at * 1000).toLocaleString() }} ·
-        {{ status.last_synced_count }} 名干员
-      </n-text>
-      <n-text v-if="status.last_sync_error" type="warning">
-        最近一次同步未完成：{{ status.last_sync_error }}
-      </n-text>
-      <n-text v-if="feedback" :type="failed ? 'error' : 'success'" aria-live="polite">
-        {{ feedback }}
-      </n-text>
-    </n-space>
-  </n-card>
+          {{ feedback }}
+        </p>
+      </template>
+    </SettingsRow>
+  </SettingsGroup>
 </template>

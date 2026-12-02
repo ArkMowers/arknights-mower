@@ -31,6 +31,23 @@ vi.mock('vue', async (original) => ({
   onUnmounted: (fn) => state.unmount.push(fn),
   useSSRContext: () => ({ modules: new Set() })
 }))
+// 页头“技能专精”是带会话参数的站内链接，需要路由；渲染整页的测试不装路由，只画出链接本身。
+vi.mock('@/components/SessionLink.vue', async () => {
+  const { defineComponent, h } = await import('vue')
+  return {
+    default: defineComponent({
+      props: { to: { type: [String, Object], required: true } },
+      setup:
+        (props, { slots }) =>
+        () =>
+          h(
+            'a',
+            { href: typeof props.to === 'string' ? props.to : props.to.path },
+            slots.default?.()
+          )
+    })
+  }
+})
 
 let scope
 function setup() {

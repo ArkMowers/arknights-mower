@@ -16,7 +16,7 @@
   ],
   "test_suites": [
     "arknights_mower/tests/trust_rotation_tests.py",
-    "ui/src/components/TrustSettings.test.js",
+    "ui/src/configuration/tasks/tasks.test.js",
     "arknights_mower/tests/base_scheduler_tests.py",
     "arknights_mower/tests/name_template_cache_tests.py",
     "arknights_mower/tests/character_name_roi_tests.py"

@@ -14,7 +14,8 @@ const state = vi.hoisted(() => ({
   client: null,
   config: null,
   resource: null,
-  warning: vi.fn()
+  warning: vi.fn(),
+  smoothScrollIntoView: vi.fn()
 }))
 
 // Exercise the component's setup and lifecycle without launching a browser.
@@ -83,6 +84,10 @@ vi.mock('@/utils/updateDialog', () => ({
   showResourceUpdateDialog: vi.fn()
 }))
 vi.mock('@/stores/config', () => ({ useConfigStore: () => state.config }))
+vi.mock('@/utils/smoothScroll', async (original) => ({
+  ...(await original()),
+  smoothScrollIntoView: state.smoothScrollIntoView
+}))
 vi.mock('@/stores/plan', () => ({ usePlanStore: () => ({ load_operators: vi.fn() }) }))
 vi.mock('@/stores/resourceVersion', () => ({ useResourceVersionStore: () => state.resource }))
 
@@ -516,16 +521,16 @@ describe('offline software package installation', () => {
     )
     pendingSoftwarePackage.value = new File(['offline'], 'package.zip')
     component = scope.run(() => SoftwareUpdate.setup({}, { expose: () => {} }))
-    const scrollIntoView = vi.fn()
-    component.card.value = { $el: { querySelector: () => ({ scrollIntoView }) } }
+    const manual = {}
+    component.card.value = { $el: { querySelector: () => manual } }
     const mounting = Promise.all(state.mounted.map((callback) => callback()))
     await nextTick()
     expect(component.expandedDetails.value).toContain('manual')
-    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(state.smoothScrollIntoView).not.toHaveBeenCalled()
     finishInfo(await initialGet('/software-update/info'))
     await mounting
     await nextTick()
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+    expect(state.smoothScrollIntoView).toHaveBeenCalledWith(manual, { block: 'nearest' })
     expect(state.client.post).not.toHaveBeenCalled()
   })
 

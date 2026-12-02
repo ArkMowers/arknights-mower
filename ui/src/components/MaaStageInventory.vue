@@ -3,6 +3,9 @@ import axios from 'axios'
 import { storeToRefs } from 'pinia'
 import { useMessage } from 'naive-ui'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import AddOutline from '@vicons/ionicons5/es/AddOutline'
+import CloseOutline from '@vicons/ionicons5/es/CloseOutline'
+import TrashOutline from '@vicons/ionicons5/es/TrashOutline'
 import { useConfigStore } from '@/stores/config'
 import { useResourceVersionStore } from '@/stores/resourceVersion'
 import {
@@ -16,9 +19,17 @@ import {
   selectRatioMember
 } from '@/utils/maa_stage_inventory'
 import { WEEKDAYS, getGameWeekdayIndex } from '@/utils/maa_weekly_plan'
+import SettingsNote from '@/configuration/kit/SettingsNote.vue'
+import TaskField from '@/configuration/kit/TaskField.vue'
+import TaskFields from '@/configuration/kit/TaskFields.vue'
+import { renderItemLabel } from '@/utils/item_select'
+import { itemIconUrl } from '@/utils/itemIconUrl'
 
 const message = useMessage()
-const emit = defineEmits(['chip-limits-applied'])
+// stage-options 把读到的关卡及其主要掉落交给每天的关卡，用来画材料图标；
+// stageIcons 由每天的关卡传回，今日执行预览的关卡标签用同样的图标。
+defineProps({ stageIcons: { type: Function, default: () => [] } })
+const emit = defineEmits(['chip-limits-applied', 'stage-options'])
 const store = useConfigStore()
 const resourceVersion = useResourceVersionStore()
 const {
@@ -123,6 +134,17 @@ function stageOptionsFor(value) {
   return withCurrentOption(selectedStageOptions.value, value)
 }
 
+// 物品下拉的取值：旧配置或活动关卡中数字形式的物品编号按字符串比较。
+function itemValue(item) {
+  return item?.item_id ? String(item.item_id) : null
+}
+
+// 有两种以上物品时，怎样判断这条规则达到上限。
+const operatorOptions = [
+  { value: 'and', label: '全部达到才跳过' },
+  { value: 'or', label: '任一达到就跳过' }
+]
+
 function itemOptionsFor(item) {
   const value = String(item?.item_id || '')
   return withCurrentOption(itemOptions.value, value, item?.item_name || value)
@@ -191,6 +213,7 @@ async function loadInventoryRuleData() {
     inventory.value = response.data.inventory || {}
     inventoryUpdatedAt.value = response.data.inventory_updated_at || ''
     activityRatioSuggestion.value = response.data.activity_ratio_suggestion || null
+    emit('stage-options', stageOptions.value)
   } catch (error) {
     if (request !== inventoryRequest) return
     loadError.value = error?.response?.data?.message || error.message || '读取库存选关数据失败'
@@ -215,13 +238,14 @@ async function refreshInventory() {
   }
 }
 
-function addLimitRule() {
-  const stageOption = stageOptionMap.value.get(limitStageToAdd.value)
+// 在列表末尾选中关卡即添加这条规则，不需要再点按钮。
+function addLimitRule(stage = limitStageToAdd.value) {
+  const stageOption = stageOptionMap.value.get(stage)
+  limitStageToAdd.value = null
   if (!stageOption) {
     return
   }
   maa_stage_limit_rules.value.push(createLimitRule(stageOption))
-  limitStageToAdd.value = null
 }
 
 function applyChipLimits() {
@@ -242,7 +266,7 @@ function changeLimitRuleStage(rule, stage) {
   const stageOption = stageOptionMap.value.get(stage)
   rule.stage = stage
   rule.items = (stageOption?.materials || []).map((item) => ({
-    item_id: item.id,
+    item_id: String(item.id ?? ''),
     item_name: item.name,
     limit: 0
   }))
@@ -279,7 +303,8 @@ function changeRatioStage(member, stage) {
   const stageOption = stageOptionMap.value.get(stage)
   const defaultItem = stageOption?.materials?.[0]
   member.stage = stage
-  member.item_id = defaultItem?.id || ''
+  // 活动关卡的掉落物编号是数字，统一成字符串，物品下拉才能找到这一项并画出图标。
+  member.item_id = String(defaultItem?.id ?? '')
   member.item_name = defaultItem?.name || ''
   member.ratio = 0
 }
@@ -312,382 +337,446 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
 
 <template>
   <section class="inventory-panel">
-    <n-alert v-if="loadError" type="error" :closable="false">
+    <SettingsNote v-if="loadError" type="error" class="inventory-error">
       {{ loadError }}
-      <n-button text type="primary" @click="loadInventoryRuleData">重新读取</n-button>
-    </n-alert>
+      <template #action>
+        <n-button text type="primary" @click="loadInventoryRuleData">重新读取</n-button>
+      </template>
+    </SettingsNote>
 
     <n-spin :show="loading">
-      <n-card class="overview-card" size="small">
-        <n-flex justify="space-between" align="center" :wrap="true">
-          <div class="overview-copy">
-            <n-flex align="center" :size="8" :wrap="true">
-              <div class="overview-title">启用库存选关</div>
-              <n-tag
-                type="info"
-                size="small"
-                :bordered="false"
-                class="plan-scope-tag"
-                :title="activePlanLabel"
-              >
-                方案 · {{ activePlanLabel }}
-              </n-tag>
-            </n-flex>
-            <n-text depth="3">
-              当前只显示并编辑此方案的库存规则；切换方案时同步切换，且只作用于已选关卡。
-            </n-text>
-          </div>
-          <n-space align="center">
-            <n-text v-if="inventoryUpdatedAt" depth="3" class="update-time">
-              库存更新于 {{ inventoryUpdatedAt }}
-            </n-text>
-            <n-button :loading="refreshing" @click="refreshInventory">刷新库存</n-button>
-            <n-switch
-              v-model:value="maa_stage_inventory_enable"
-              size="large"
-              aria-label="启用库存选关"
-            />
-          </n-space>
-        </n-flex>
-        <n-divider />
-        <n-space vertical :size="4">
-          <n-text depth="3"
-            >• 使用本地库存选关，MAA 掉落回调自动更新库存；物品上限优先于比例。</n-text
-          >
-          <n-text depth="3">
-            • 剿灭优先；有效上限或比例绑定关卡仍需刷取时，只执行剿灭和这些关卡。
-          </n-text>
-          <n-text depth="3">
-            • 已选库存关卡全部达到上限后，才执行无有效库存规则的后备关卡（含上次作战）。
-          </n-text>
-          <n-text depth="3">
-            • MAA 保持自动连战，整组结算达标后停止该关；数量可能超过上限一组的掉落量。
-          </n-text>
-          <n-text depth="3">• 上限填 0 表示该物品不限上限。</n-text>
-          <n-text depth="3">• 比例填 0 表示该关卡不参与比例关系计算。</n-text>
-          <n-text depth="3">
-            • 全部关卡达标且无后备关卡时停止刷取，继续其他任务；剿灭和上次作战不参与绑定。
-          </n-text>
-        </n-space>
-      </n-card>
-
-      <n-alert v-if="!maa_stage_inventory_enable" type="info" :closable="false" class="top-gap">
-        库存选关未启用，物品上限和比例规则均不生效，将按原计划执行。
-      </n-alert>
-
-      <n-alert v-if="selectedStageValues.size === 0" type="info" :closable="false" class="top-gap">
+      <TaskFields>
+        <TaskField
+          label="启用库存选关"
+          inline
+          :hint="
+            maa_stage_inventory_enable
+              ? `按库存跳过或选择方案“${activePlanLabel}”中已选的关卡`
+              : '未启用：物品上限和比例规则均不生效，按原计划执行'
+          "
+        >
+          <n-switch v-model:value="maa_stage_inventory_enable" aria-label="启用库存选关" />
+          <template #help>
+            <ul class="inventory-rules">
+              <li>只对当前方案中已选的关卡生效，切换方案时同步切换；物品上限优先于比例。</li>
+              <li>使用本地库存选关，MAA 掉落回调自动更新库存。</li>
+              <li>剿灭优先；有效上限或比例绑定关卡仍需刷取时，只执行剿灭和这些关卡。</li>
+              <li>已选库存关卡全部达到上限后，才执行无有效库存规则的后备关卡（含上次作战）。</li>
+              <li>MAA 保持自动连战，整组结算达标后停止该关；数量可能超过上限一组的掉落量。</li>
+              <li>上限填 0 表示该物品不限上限；比例填 0 表示该关卡不参与比例关系计算。</li>
+              <li>全部关卡达标且无后备关卡时停止刷取，继续其他任务；剿灭和上次作战不参与绑定。</li>
+            </ul>
+          </template>
+        </TaskField>
+        <TaskField
+          label="库存"
+          :hint="inventoryUpdatedAt ? `更新于 ${inventoryUpdatedAt}` : 'MAA 掉落回调会自动更新库存'"
+        >
+          <n-button :loading="refreshing" @click="refreshInventory">刷新库存</n-button>
+        </TaskField>
+      </TaskFields>
+      <SettingsNote v-if="selectedStageValues.size === 0" type="info" class="top-gap">
         请先在方案“{{ activePlanLabel }}”的列表计划或表格计划中选择关卡，再配置库存上限或比例。
-      </n-alert>
+      </SettingsNote>
 
-      <n-tabs type="segment" class="top-gap">
-        <n-tab-pane name="limit" tab="物品上限">
-          <n-card size="small">
-            <n-flex align="center" class="add-toolbar">
-              <n-select
-                v-model:value="limitStageToAdd"
-                class="stage-picker"
-                filterable
-                clearable
-                :placeholder="
-                  selectedStageValues.size ? '选择要绑定的关卡' : '请先在周计划中选择关卡'
-                "
-                :options="limitStageOptions"
-              />
-              <n-button type="primary" :disabled="!limitStageToAdd" @click="addLimitRule">
-                添加关卡上限
-              </n-button>
-              <n-space align="center" :size="6" :wrap="false">
-                <n-button
-                  :disabled="loading || !!loadError || stageOptions.length === 0"
-                  @click="applyChipLimits"
-                >
-                  一键芯片上限
-                </n-button>
-                <help-text label="一键芯片上限说明">
-                  绑定全部 8 个芯片关卡：小芯片上限 5、芯片组上限 8，两种都达到才跳过。
-                  同时启用当前方案的库存选关，覆盖已有芯片上限，仅对当前方案已选关卡生效。
-                  同时勾选全部芯片关卡：开启开放日过滤时仅勾选开放日，关闭时每天勾选。
-                  将全部芯片关卡排在剿灭之后，保留原有其他关卡勾选；之后所有关卡均可自由拖动排序。
-                </help-text>
-              </n-space>
-              <n-text depth="3">
-                这里只列出周计划已经选择的关卡；绑定后自动载入常规掉落，也可添加自定义物品。
-              </n-text>
-            </n-flex>
-          </n-card>
-
-          <n-empty
-            v-if="maa_stage_limit_rules.length === 0"
-            :description="`方案“${activePlanLabel}”尚未设置物品上限`"
-            class="empty-block"
-          />
-
-          <n-card
-            v-for="(rule, ruleIndex) in maa_stage_limit_rules"
-            :key="`${rule.stage}-${ruleIndex}`"
-            size="small"
-            class="rule-card"
+      <section class="inventory-section" aria-labelledby="inventory-limit-title">
+        <div class="inventory-section-head">
+          <h4 id="inventory-limit-title" class="inventory-section-title">物品上限</h4>
+          <help-text label="物品上限说明">
+            只列出周计划中已选的关卡；绑定后自动载入常规掉落，也可以添加自定义物品。
+          </help-text>
+          <span class="inventory-section-spacer" />
+          <n-button
+            text
+            type="primary"
+            :disabled="loading || !!loadError || stageOptions.length === 0"
+            @click="applyChipLimits"
           >
-            <template #header>
-              <n-flex align="center" :wrap="true">
-                <n-switch v-model:value="rule.enabled" size="small" />
-                <n-select
-                  :value="rule.stage"
-                  class="rule-stage-select"
-                  filterable
-                  :options="stageOptionsFor(rule.stage)"
-                  @update:value="(value) => changeLimitRuleStage(rule, value)"
-                />
-                <n-tag v-if="!selectedStageValues.has(rule.stage)" type="warning" :bordered="false">
-                  周计划未选择，不会刷取
-                </n-tag>
-                <n-tag v-else-if="rule.enabled === false" :bordered="false">规则未启用</n-tag>
-                <n-tag v-else-if="!maa_stage_inventory_enable" :bordered="false">
-                  库存选关未启用，规则不生效
-                </n-tag>
-                <n-tag
-                  v-else-if="limitEvaluation(rule).active"
-                  :type="limitEvaluation(rule).reached ? 'error' : 'success'"
-                  :bordered="false"
-                >
-                  {{ limitEvaluation(rule).reached ? '已达上限，将跳过' : '未达上限' }}
-                </n-tag>
-                <n-tag v-else :bordered="false">未设置有效上限</n-tag>
-              </n-flex>
-            </template>
-            <template #header-extra>
-              <n-button quaternary type="error" @click="removeLimitRule(ruleIndex)">
-                删除
-              </n-button>
-            </template>
+            一键芯片上限
+          </n-button>
+          <help-text label="一键芯片上限说明">
+            绑定全部 8 个芯片关卡：小芯片上限 5、芯片组上限 8，两种都达到才跳过。
+            同时启用当前方案的库存选关，覆盖已有芯片上限，仅对当前方案已选关卡生效。
+            同时勾选全部芯片关卡：开启开放日过滤时仅勾选开放日，关闭时每天勾选。
+            将全部芯片关卡排在剿灭之后，保留原有其他关卡勾选；之后所有关卡均可自由拖动排序。
+          </help-text>
+        </div>
 
-            <n-flex align="center" class="operator-row">
-              <n-text>多物品规则</n-text>
-              <n-radio-group v-model:value="rule.operator" size="small">
-                <n-radio-button value="and">且：全部达到才跳过</n-radio-button>
-                <n-radio-button value="or">或：任一达到就跳过</n-radio-button>
-              </n-radio-group>
-            </n-flex>
+        <p v-if="maa_stage_limit_rules.length === 0" class="inventory-empty">
+          方案“{{ activePlanLabel }}”尚未设置物品上限。
+        </p>
 
-            <div class="limit-grid grid-header">
-              <span>物品</span>
-              <span>当前库存</span>
-              <span>数量上限</span>
-              <span>操作</span>
-            </div>
-            <div
-              v-for="(item, itemIndex) in rule.items"
-              :key="`${ruleIndex}-${itemIndex}`"
-              class="limit-grid item-row"
+        <!-- 每条规则只有一层表面：标题行是开关、关卡和状态，下面一行一种物品，写明库存和上限。 -->
+        <div
+          v-for="(rule, ruleIndex) in maa_stage_limit_rules"
+          :key="`${rule.stage}-${ruleIndex}`"
+          class="rule-card"
+        >
+          <div class="rule-head">
+            <n-switch
+              v-model:value="rule.enabled"
+              size="small"
+              :aria-label="`启用${rule.stage}的物品上限`"
+            />
+            <n-select
+              :value="rule.stage"
+              class="rule-stage"
+              :bordered="false"
+              filterable
+              :consistent-menu-width="false"
+              :options="stageOptionsFor(rule.stage)"
+              aria-label="关卡"
+              @update:value="(value) => changeLimitRuleStage(rule, value)"
+            />
+            <span
+              v-if="!selectedStageValues.has(rule.stage)"
+              class="rule-status rule-status--warning"
             >
-              <n-select
-                :value="item.item_id"
-                filterable
-                tag
-                clearable
-                :clear-created-options-on-clear="false"
-                placeholder="选择或输入物品"
-                :options="itemOptionsFor(item)"
-                :on-create="createInventoryItemOption"
-                @update:value="(value) => updateItem(item, value)"
-              />
-              <span class="inventory-number">{{ displayInventoryCount(item) }}</span>
+              周计划未选择，不会刷取
+            </span>
+            <span v-else-if="rule.enabled === false" class="rule-status">规则未启用</span>
+            <span
+              v-else-if="maa_stage_inventory_enable && limitEvaluation(rule).active"
+              class="rule-status"
+              :class="limitEvaluation(rule).reached ? 'rule-status--error' : 'rule-status--success'"
+            >
+              {{ limitEvaluation(rule).reached ? '已达上限，将跳过' : '未达上限' }}
+            </span>
+            <span v-else-if="maa_stage_inventory_enable" class="rule-status"> 未设置有效上限 </span>
+            <n-button
+              quaternary
+              circle
+              size="small"
+              class="rule-remove"
+              :aria-label="`删除${rule.stage}的物品上限`"
+              title="删除这条规则"
+              @click="removeLimitRule(ruleIndex)"
+            >
+              <template #icon><n-icon :component="TrashOutline" /></template>
+            </n-button>
+          </div>
+
+          <div
+            v-for="(item, itemIndex) in rule.items"
+            :key="`${ruleIndex}-${itemIndex}`"
+            class="rule-row rule-row--limit"
+          >
+            <n-select
+              :value="itemValue(item)"
+              class="rule-item"
+              filterable
+              tag
+              clearable
+              :clear-created-options-on-clear="false"
+              placeholder="选择或输入物品"
+              :options="itemOptionsFor(item)"
+              :render-label="renderItemLabel"
+              :on-create="createInventoryItemOption"
+              aria-label="物品"
+              @update:value="(value) => updateItem(item, value)"
+            />
+            <span class="rule-count">
+              库存 <b class="inventory-number">{{ displayInventoryCount(item) }}</b>
+            </span>
+            <label class="rule-number">
+              <span>上限</span>
               <mower-input-number
                 v-model:value="item.limit"
+                size="small"
                 :min="0"
                 :precision="0"
                 placeholder="0"
+                :input-props="{ 'aria-label': '数量上限' }"
               />
-              <n-button
-                quaternary
-                type="error"
-                aria-label="删除物品"
-                @click="rule.items.splice(itemIndex, 1)"
-              >
-                删除
-              </n-button>
-            </div>
-            <n-button dashed block class="row-add-button" @click="addLimitItem(rule)">
-              添加自定义物品
-            </n-button>
-          </n-card>
-        </n-tab-pane>
-
-        <n-tab-pane name="ratio" tab="关卡比例">
-          <n-card size="small">
-            <n-flex align="center" class="add-toolbar">
-              <n-button type="primary" @click="addRatioRule">新建比例规则</n-button>
-              <n-button
-                type="info"
-                secondary
-                :disabled="!activityRatioSuggestion"
-                @click="applyActivityRatioSuggestion"
-              >
-                一键绑定活动关卡
-              </n-button>
-              <n-text depth="3">
-                一键绑定只创建当前活动的关卡与掉落物关系，比例保持
-                0；关卡仍需在周计划中选中才会刷取。
-              </n-text>
-            </n-flex>
-          </n-card>
-
-          <n-empty
-            v-if="maa_stage_ratio_rules.length === 0"
-            :description="`方案“${activePlanLabel}”尚未设置关卡比例`"
-            class="empty-block"
-          />
-
-          <n-card
-            v-for="(rule, ruleIndex) in maa_stage_ratio_rules"
-            :key="`ratio-${ruleIndex}`"
-            size="small"
-            class="rule-card"
-          >
-            <template #header>
-              <n-flex align="center">
-                <n-switch v-model:value="rule.enabled" size="small" />
-                <n-input v-model:value="rule.name" class="ratio-name" placeholder="比例规则名称" />
-                <n-tag v-if="rule.enabled === false" :bordered="false">规则未启用</n-tag>
-                <n-tag v-else-if="!maa_stage_inventory_enable" :bordered="false">
-                  库存选关未启用，规则不生效
-                </n-tag>
-                <n-tag v-else-if="selectedRatioMember(rule)" type="info" :bordered="false">
-                  当前优先 {{ selectedRatioMember(rule).stage }}
-                </n-tag>
-                <n-tag
-                  v-if="
-                    (rule.members || []).some(
-                      (member) => member.stage && !selectedStageValues.has(member.stage)
-                    )
-                  "
-                  type="warning"
-                  :bordered="false"
-                >
-                  含周计划未选择的关卡
-                </n-tag>
-              </n-flex>
-            </template>
-            <template #header-extra>
-              <n-button quaternary type="error" @click="removeRatioRule(ruleIndex)">
-                删除
-              </n-button>
-            </template>
-
-            <div class="ratio-grid grid-header">
-              <span>关卡</span>
-              <span>对应物品</span>
-              <span>当前库存</span>
-              <span>比例</span>
-              <span>库存 ÷ 比例</span>
-              <span></span>
-            </div>
-            <div
-              v-for="(member, memberIndex) in rule.members"
-              :key="`${ruleIndex}-${memberIndex}`"
-              class="ratio-grid item-row"
+            </label>
+            <n-button
+              quaternary
+              circle
+              size="small"
+              class="rule-remove"
+              aria-label="删除物品"
+              title="删除这种物品"
+              @click="rule.items.splice(itemIndex, 1)"
             >
-              <n-select
-                :value="member.stage"
-                filterable
-                clearable
-                placeholder="选择关卡"
-                :options="ratioStageOptions(rule, memberIndex)"
-                @update:value="(value) => changeRatioStage(member, value)"
+              <template #icon><n-icon :component="CloseOutline" /></template>
+            </n-button>
+          </div>
+          <div class="rule-foot">
+            <n-button text size="small" @click="addLimitItem(rule)">
+              <template #icon><n-icon :component="AddOutline" /></template>
+              添加物品
+            </n-button>
+            <!-- 只有两种以上物品时才需要说明怎样判断达到上限。 -->
+            <n-select
+              v-if="rule.items.length > 1"
+              :value="rule.operator || 'and'"
+              class="rule-operator"
+              size="small"
+              :options="operatorOptions"
+              :consistent-menu-width="false"
+              aria-label="多物品规则"
+              @update:value="(value) => (rule.operator = value)"
+            />
+          </div>
+        </div>
+
+        <n-select
+          :value="limitStageToAdd"
+          class="rule-add"
+          filterable
+          :consistent-menu-width="false"
+          :placeholder="selectedStageValues.size ? '添加关卡上限' : '请先在周计划中选择关卡'"
+          :options="limitStageOptions"
+          :disabled="!selectedStageValues.size"
+          aria-label="添加关卡上限"
+          @update:value="addLimitRule"
+        />
+      </section>
+
+      <section class="inventory-section" aria-labelledby="inventory-ratio-title">
+        <div class="inventory-section-head">
+          <h4 id="inventory-ratio-title" class="inventory-section-title">关卡比例</h4>
+          <help-text label="关卡比例说明">
+            “库存 ÷ 比例”最小的关卡优先刷取；比例填 0
+            的关卡不参与，至少两个关卡参与时规则才生效。关卡仍需在周计划中选中才会刷取。
+          </help-text>
+          <span class="inventory-section-spacer" />
+          <n-button
+            text
+            type="primary"
+            :disabled="!activityRatioSuggestion"
+            @click="applyActivityRatioSuggestion"
+          >
+            一键绑定活动关卡
+          </n-button>
+          <help-text label="一键绑定活动关卡说明">
+            只创建当前活动的关卡与掉落物关系，比例保持 0；关卡仍需在周计划中选中才会刷取。
+          </help-text>
+        </div>
+
+        <p v-if="maa_stage_ratio_rules.length === 0" class="inventory-empty">
+          方案“{{ activePlanLabel }}”尚未设置关卡比例。
+        </p>
+
+        <div
+          v-for="(rule, ruleIndex) in maa_stage_ratio_rules"
+          :key="`ratio-${ruleIndex}`"
+          class="rule-card"
+        >
+          <div class="rule-head">
+            <n-switch
+              v-model:value="rule.enabled"
+              size="small"
+              :aria-label="`启用${rule.name || '比例规则'}`"
+            />
+            <n-input
+              v-model:value="rule.name"
+              class="rule-name"
+              :bordered="false"
+              placeholder="比例规则名称"
+              :input-props="{ 'aria-label': '比例规则名称' }"
+            />
+            <span v-if="rule.enabled === false" class="rule-status">规则未启用</span>
+            <span
+              v-else-if="maa_stage_inventory_enable && selectedRatioMember(rule)"
+              class="rule-status rule-status--info"
+            >
+              当前优先 {{ selectedRatioMember(rule).stage }}
+            </span>
+            <span
+              v-if="
+                (rule.members || []).some(
+                  (member) => member.stage && !selectedStageValues.has(member.stage)
+                )
+              "
+              class="rule-status rule-status--warning"
+            >
+              含周计划未选择的关卡
+            </span>
+            <n-button
+              quaternary
+              circle
+              size="small"
+              class="rule-remove"
+              :aria-label="`删除${rule.name || '比例规则'}`"
+              title="删除这条规则"
+              @click="removeRatioRule(ruleIndex)"
+            >
+              <template #icon><n-icon :component="TrashOutline" /></template>
+            </n-button>
+          </div>
+
+          <div
+            v-for="(member, memberIndex) in rule.members"
+            :key="`${ruleIndex}-${memberIndex}`"
+            class="rule-row rule-row--ratio"
+          >
+            <n-select
+              :value="member.stage || null"
+              class="rule-member-stage"
+              filterable
+              clearable
+              placeholder="选择关卡"
+              :consistent-menu-width="false"
+              :options="ratioStageOptions(rule, memberIndex)"
+              aria-label="关卡"
+              @update:value="(value) => changeRatioStage(member, value)"
+            />
+            <n-select
+              :value="itemValue(member)"
+              class="rule-item"
+              filterable
+              tag
+              clearable
+              :clear-created-options-on-clear="false"
+              placeholder="对应物品"
+              :options="itemOptionsFor(member)"
+              :render-label="renderItemLabel"
+              :on-create="createInventoryItemOption"
+              aria-label="对应物品"
+              @update:value="(value) => updateItem(member, value)"
+            />
+            <span class="rule-count">
+              库存 <b class="inventory-number">{{ displayInventoryCount(member) }}</b>
+            </span>
+            <label class="rule-number">
+              <span>比例</span>
+              <mower-input-number
+                v-model:value="member.ratio"
+                size="small"
+                :min="0"
+                placeholder="0"
+                :input-props="{ 'aria-label': '比例' }"
               />
-              <n-select
-                :value="member.item_id"
-                filterable
-                tag
-                clearable
-                :clear-created-options-on-clear="false"
-                placeholder="选择或输入物品"
-                :options="itemOptionsFor(member)"
-                :on-create="createInventoryItemOption"
-                @update:value="(value) => updateItem(member, value)"
-              />
-              <span class="inventory-number">{{ displayInventoryCount(member) }}</span>
-              <mower-input-number v-model:value="member.ratio" :min="0" placeholder="0" />
-              <n-tag v-if="memberScore(member) === null" size="small" :bordered="false">
-                不参与
-              </n-tag>
-              <span v-else class="score-number">{{ memberScore(member).toFixed(2) }}</span>
-              <n-button
-                quaternary
-                type="error"
-                aria-label="删除比例成员"
-                @click="rule.members.splice(memberIndex, 1)"
-              >
-                删除
-              </n-button>
-            </div>
-            <n-button dashed block class="row-add-button" @click="addRatioMember(rule)">
+            </label>
+            <span
+              class="rule-score"
+              :title="memberScore(member) === null ? '比例为 0 或没有物品时不参与' : '库存 ÷ 比例'"
+            >
+              {{ memberScore(member) === null ? '不参与' : `÷ ${memberScore(member).toFixed(2)}` }}
+            </span>
+            <n-button
+              quaternary
+              circle
+              size="small"
+              class="rule-remove"
+              aria-label="删除比例成员"
+              title="删除这个关卡"
+              @click="rule.members.splice(memberIndex, 1)"
+            >
+              <template #icon><n-icon :component="CloseOutline" /></template>
+            </n-button>
+          </div>
+          <div class="rule-foot">
+            <n-button text size="small" @click="addRatioMember(rule)">
+              <template #icon><n-icon :component="AddOutline" /></template>
               添加关卡
             </n-button>
-          </n-card>
-        </n-tab-pane>
-      </n-tabs>
+          </div>
+        </div>
 
-      <n-card title="今日执行预览" size="small" class="top-gap preview-card">
-        <template #header-extra>
+        <n-button text type="primary" class="rule-add-text" @click="addRatioRule">
+          <template #icon><n-icon :component="AddOutline" /></template>
+          新建比例规则
+        </n-button>
+      </section>
+
+      <div class="settings-group-surface top-gap preview-card">
+        <div class="preview-card-head">
+          <span class="preview-card-title">今日执行预览</span>
           <n-tag :type="maa_stage_inventory_enable ? 'success' : 'default'" :bordered="false">
             {{ maa_stage_inventory_enable ? '库存选关已启用' : '库存选关未启用' }}
           </n-tag>
-        </template>
-        <n-empty
-          v-if="currentPlanStages.length === 0"
-          :description="`${currentWeekday}未设置刷理智关卡`"
-        />
-        <n-space v-else vertical :size="10">
-          <div class="preview-line">
-            <n-text depth="3">原计划</n-text>
-            <n-space :size="6" wrap>
-              <n-tag v-for="(stage, index) in currentPlanStages" :key="`${stage}-${index}`">
-                {{ stageLabel(stage) }}
-              </n-tag>
-            </n-space>
-          </div>
-          <n-alert
-            v-if="!previewResult.stages.length && previewResult.limitSkipped.length"
-            type="info"
-            :closable="false"
-          >
-            全部已选关卡均已达到上限，本轮不刷取，继续其他任务。
-          </n-alert>
-          <div v-else-if="previewResult.limitSkipped.length" class="preview-line">
-            <n-text depth="3">达到上限</n-text>
-            <n-space :size="6" wrap>
-              <n-tag v-for="stage in previewResult.limitSkipped" :key="stage" type="error">
-                {{ stageLabel(stage) }}
-              </n-tag>
-            </n-space>
-          </div>
-          <div v-if="previewResult.ratioDecisions.length" class="preview-line">
-            <n-text depth="3">比例选择</n-text>
-            <n-space :size="6" wrap>
-              <n-tag
-                v-for="(decision, index) in previewResult.ratioDecisions"
-                :key="`${decision.name}-${index}`"
-                type="info"
-              >
-                {{ decision.name || `规则 ${index + 1}` }} → {{ decision.selected }}
-              </n-tag>
-            </n-space>
-          </div>
-          <div class="preview-line">
-            <n-text depth="3">实际执行</n-text>
-            <n-space :size="6" wrap>
-              <n-tag
-                v-for="(stage, index) in previewResult.stages"
-                :key="`selected-${stage}-${index}`"
-                type="success"
-              >
-                {{ stageLabel(stage) }}
-              </n-tag>
-            </n-space>
-          </div>
-        </n-space>
-      </n-card>
+        </div>
+        <div class="settings-block">
+          <p v-if="currentPlanStages.length === 0" class="inventory-empty">
+            {{ currentWeekday }}未设置刷理智关卡。
+          </p>
+          <n-space v-else vertical :size="10">
+            <div class="preview-line">
+              <n-text depth="3">原计划</n-text>
+              <n-space :size="6" wrap>
+                <n-tag
+                  v-for="(stage, index) in currentPlanStages"
+                  :key="`${stage}-${index}`"
+                  :class="{ 'weekly-stage-tag': stageIcons(stage).length }"
+                >
+                  <img
+                    v-for="name in stageIcons(stage)"
+                    :key="name"
+                    class="weekly-stage-icon"
+                    :src="itemIconUrl(name)"
+                    alt=""
+                    draggable="false"
+                    loading="lazy"
+                  />{{ stageLabel(stage) }}
+                </n-tag>
+              </n-space>
+            </div>
+            <n-alert
+              v-if="!previewResult.stages.length && previewResult.limitSkipped.length"
+              type="info"
+              :closable="false"
+            >
+              全部已选关卡均已达到上限，本轮不刷取，继续其他任务。
+            </n-alert>
+            <div v-else-if="previewResult.limitSkipped.length" class="preview-line">
+              <n-text depth="3">达到上限</n-text>
+              <n-space :size="6" wrap>
+                <n-tag
+                  v-for="stage in previewResult.limitSkipped"
+                  :key="stage"
+                  type="error"
+                  :class="{ 'weekly-stage-tag': stageIcons(stage).length }"
+                >
+                  <img
+                    v-for="name in stageIcons(stage)"
+                    :key="name"
+                    class="weekly-stage-icon"
+                    :src="itemIconUrl(name)"
+                    alt=""
+                    draggable="false"
+                    loading="lazy"
+                  />{{ stageLabel(stage) }}
+                </n-tag>
+              </n-space>
+            </div>
+            <div v-if="previewResult.ratioDecisions.length" class="preview-line">
+              <n-text depth="3">比例选择</n-text>
+              <n-space :size="6" wrap>
+                <n-tag
+                  v-for="(decision, index) in previewResult.ratioDecisions"
+                  :key="`${decision.name}-${index}`"
+                  type="info"
+                >
+                  {{ decision.name || `规则 ${index + 1}` }} → {{ decision.selected }}
+                </n-tag>
+              </n-space>
+            </div>
+            <div class="preview-line">
+              <n-text depth="3">实际执行</n-text>
+              <n-space :size="6" wrap>
+                <n-tag
+                  v-for="(stage, index) in previewResult.stages"
+                  :key="`selected-${stage}-${index}`"
+                  type="success"
+                  :class="{ 'weekly-stage-tag': stageIcons(stage).length }"
+                >
+                  <img
+                    v-for="name in stageIcons(stage)"
+                    :key="name"
+                    class="weekly-stage-icon"
+                    :src="itemIconUrl(name)"
+                    alt=""
+                    draggable="false"
+                    loading="lazy"
+                  />{{ stageLabel(stage) }}
+                </n-tag>
+              </n-space>
+            </div>
+          </n-space>
+        </div>
+      </div>
     </n-spin>
   </section>
 </template>
@@ -702,114 +791,212 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
   margin-top: 14px;
 }
 
-.update-time {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.overview-card {
-  border-left: 4px solid #18a058;
-}
-
-.overview-title {
-  font-size: 18px;
-  font-weight: 650;
-  text-wrap: balance;
-}
-
-.overview-copy {
-  min-width: 0;
-}
-
-.plan-scope-tag {
-  max-width: min(280px, 60vw);
-}
-
-.plan-scope-tag :deep(.n-tag__content) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.add-toolbar {
-  gap: 10px;
-}
-
-.stage-picker {
-  width: min(360px, 100%);
-}
-
-.empty-block {
-  margin: 40px 0;
-}
-
-.rule-card {
-  margin-top: 12px;
-}
-
-.rule-stage-select {
-  width: min(390px, 55vw);
-}
-
-.operator-row {
-  gap: 12px;
+.inventory-error {
   margin-bottom: 12px;
 }
 
-.grid-header {
-  color: var(--n-text-color-3);
-  font-size: 12px;
+/* 物品上限和关卡比例上下排列，各有标题；没有规则时只写一行说明。 */
+.inventory-section {
+  margin-top: 22px;
 }
 
-.limit-grid,
-.ratio-grid {
+.inventory-section-title {
+  margin: 0 2px 8px;
+  color: var(--mower-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.inventory-empty {
+  margin: 12px 0 0;
+  padding: 14px 16px;
+  border: 1px dashed var(--settings-border, var(--mower-border));
+  border-radius: var(--settings-radius, 12px);
+  corner-shape: var(--mower-corner-shape);
+  color: var(--mower-text-muted);
+  font-size: 13px;
+}
+
+.inventory-rules {
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+/* 每个部分的标题行：标题和说明在左，一键操作在右。 */
+.inventory-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0 2px 8px;
+}
+
+.inventory-section-head .inventory-section-title {
+  margin: 0;
+}
+
+.inventory-section-spacer {
+  flex: 1 1 auto;
+}
+
+/* 一条规则只有一层表面：标题行，下面一行一种物品或一个关卡，行间以细线分隔。 */
+.rule-card {
+  margin-top: 10px;
+  padding: 4px var(--settings-row-inline, 16px) 8px;
+  border: 1px solid var(--settings-border, var(--mower-border));
+  border-radius: var(--settings-radius, 12px);
+  corner-shape: var(--mower-corner-shape);
+  background: var(--mower-surface);
+}
+
+.rule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 44px;
+}
+
+.rule-stage {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 9rem;
+  max-width: min(26rem, 100%);
+  font-weight: 600;
+}
+
+.rule-name {
+  flex: 0 1 16rem;
+  min-width: 8rem;
+  font-weight: 600;
+}
+
+.rule-status {
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.rule-status--warning {
+  color: var(--mower-warning-text, var(--mower-warning));
+}
+
+.rule-status--error {
+  color: var(--mower-error);
+}
+
+.rule-status--success {
+  color: var(--mower-success-text, var(--mower-primary));
+}
+
+.rule-status--info {
+  color: var(--mower-primary-text, var(--mower-primary));
+}
+
+.rule-remove {
+  flex: none;
+  margin-left: auto;
+  color: var(--mower-text-muted);
+}
+
+.rule-row {
   display: grid;
   align-items: center;
-  gap: 8px;
+  gap: 8px 12px;
   min-width: 0;
-}
-
-.limit-grid > *,
-.ratio-grid > * {
-  min-width: 0;
-}
-
-.limit-grid {
-  grid-template-columns: minmax(180px, 1.8fr) 88px minmax(110px, 1fr) 64px;
-}
-
-.ratio-grid {
-  grid-template-columns:
-    minmax(0, 1fr) minmax(0, 1.25fr) 68px minmax(76px, 0.55fr)
-    88px 52px;
-}
-
-.item-row {
   min-height: 48px;
   padding: 6px 0;
-  border-top: 1px solid rgba(128, 128, 128, 0.14);
+  border-top: 1px solid var(--settings-border, rgba(128, 128, 128, 0.14));
 }
 
-.inventory-number,
-.score-number {
+.rule-row > * {
+  min-width: 0;
+}
+
+.rule-row--limit {
+  grid-template-columns: minmax(10rem, 1fr) 6.5rem 9rem 28px;
+}
+
+.rule-row--ratio {
+  grid-template-columns: minmax(8rem, 1fr) minmax(9rem, 1fr) 6.5rem 8rem 4.5rem 28px;
+}
+
+.rule-row .rule-remove {
+  margin-left: 0;
+}
+
+.rule-count,
+.rule-score {
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.rule-score {
   font-variant-numeric: tabular-nums;
 }
 
+.rule-number {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.rule-number > :last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .inventory-number {
-  font-size: 17px;
+  color: var(--mower-text);
+  font-size: 14px;
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
-.ratio-name {
-  width: min(260px, 45vw);
+.rule-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--settings-border, rgba(128, 128, 128, 0.14));
 }
 
-.row-add-button {
-  margin-top: 8px;
+.rule-operator {
+  width: 11rem;
+}
+
+/* 添加规则：列表末尾的选择，选中关卡即添加。 */
+.rule-add {
+  width: min(22rem, 100%);
+  margin-top: 10px;
+}
+
+.rule-add-text {
+  margin-top: 12px;
 }
 
 .preview-card {
   margin-bottom: 20px;
+}
+
+.preview-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px var(--settings-row-inline, 16px) 10px;
+}
+
+.preview-card-title {
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .preview-line {
@@ -820,38 +1007,19 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
 }
 
 @media (max-width: 780px) {
-  .update-time,
-  .grid-header {
-    display: none;
+  .rule-row--limit,
+  .rule-row--ratio {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
   }
 
-  .add-toolbar {
-    align-items: stretch !important;
-    flex-direction: column;
-  }
-
-  .stage-picker,
-  .rule-stage-select,
-  .ratio-name {
-    width: 100%;
-  }
-
-  .limit-grid,
-  .ratio-grid {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    padding: 12px 0;
-  }
-
-  .limit-grid > :first-child,
-  .ratio-grid > :first-child,
-  .ratio-grid > :nth-child(2) {
+  .rule-row--limit > .rule-item,
+  .rule-row--ratio > .rule-member-stage,
+  .rule-row--ratio > .rule-item {
     grid-column: 1 / -1;
   }
 
-  .operator-row {
-    align-items: flex-start !important;
-    flex-direction: column;
+  .rule-row--ratio > .rule-score {
+    grid-column: 1 / 3;
   }
 
   .preview-line {

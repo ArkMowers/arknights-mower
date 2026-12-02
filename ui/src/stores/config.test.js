@@ -379,9 +379,37 @@ describe('weekly plan inventory config', () => {
         ratio_rules: []
       }
     })
+    expect(axios.post.mock.calls[0][1]).not.toHaveProperty('create_only')
     expect(store.maa_weekly_plan_active).toBe('常规')
     expect(store.maa_stage_inventory_enable).toBe(false)
     expect(store.maa_stage_limit_rules).toEqual(targetInventory.limit_rules)
+  })
+
+  it('sends a create-only request and preserves local state when a stale name conflicts', async () => {
+    pinia = createPinia()
+    const app = createApp({})
+    app.use(pinia)
+    app.provide('loaded', ref(false))
+    store = app.runWithContext(() => useConfigStore())
+    store.maa_weekly_plan_active = '当前方案'
+    store.maa_weekly_plan_options = ['当前方案']
+    store.maa_stage_inventory_enable = true
+    const conflict = { response: { status: 409, data: { error: 'weekly_plan_already_exists' } } }
+    axios.post.mockRejectedValueOnce(conflict)
+
+    await expect(
+      store.update_weekly_plan_active('已有方案', store.maa_weekly_plan, { createOnly: true })
+    ).rejects.toBe(conflict)
+    expect(axios.post).toHaveBeenCalledWith(expect.stringContaining('/weekly-plans/active'), {
+      active: '已有方案',
+      create_only: true,
+      plan: expect.any(Array),
+      inventory_config: { enabled: true, limit_rules: [], ratio_rules: [] },
+      source_inventory_config: { enabled: true, limit_rules: [], ratio_rules: [] }
+    })
+    expect(store.maa_weekly_plan_active).toBe('当前方案')
+    expect(store.maa_weekly_plan_options).toEqual(['当前方案'])
+    expect(store.maa_stage_inventory_enable).toBe(true)
   })
 })
 

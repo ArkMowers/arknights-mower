@@ -1,4 +1,5 @@
 <script setup>
+import { smoothScrollIntoView } from '@/utils/smoothScroll'
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NCard, useDialog, useMessage } from 'naive-ui'
 import { pendingSoftwarePackage } from '@/stores/updateUpload'
@@ -431,7 +432,8 @@ watch(
   async ([currentInfo, file]) => {
     if (!currentInfo || !file) return
     await nextTick()
-    card.value?.$el?.querySelector('.update-manual')?.scrollIntoView({ block: 'nearest' })
+    const manual = card.value?.$el?.querySelector('.update-manual')
+    if (manual) smoothScrollIntoView(manual, { block: 'nearest' })
   },
   { flush: 'post' }
 )

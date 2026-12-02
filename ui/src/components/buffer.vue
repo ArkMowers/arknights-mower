@@ -157,11 +157,9 @@ td {
   text-decoration: underline;
 }
 .operator-link :deep(.n-avatar) {
-  outline: 1px solid rgb(0 0 0 / 10%);
+  /* 细边颜色跟随文字颜色，深色主题下自动变成浅色细边。 */
+  outline: 1px solid color-mix(in srgb, var(--mower-text, #333639) 10%, transparent);
   outline-offset: -1px;
-}
-:global(.provider--dark) .operator-link :deep(.n-avatar) {
-  outline-color: rgb(255 255 255 / 10%);
 }
 .skill-tag-placeholder {
   display: inline-block;

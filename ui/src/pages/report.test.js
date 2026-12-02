@@ -257,10 +257,10 @@ describe('基报读取 Mower 收益设置', () => {
     expect(page.orderCandles.value).toEqual([])
   })
 
-  it('收益设置入口保留会话凭证并定位全部设置的账号面板', async () => {
+  it('收益设置入口保留会话凭证并打开设置中的收益统计', async () => {
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: ['/', '/settings'].map((path) => ({
+      routes: ['/', '/settings/data'].map((path) => ({
         path,
         component: { render: () => null }
       }))
@@ -269,7 +269,7 @@ describe('基报读取 Mower 收益设置', () => {
     const app = createSSRApp(Report)
     app.use(router)
     const html = await renderToString(app)
-    expect(html).toContain('href="/settings?token=session-token#task-accounts"')
+    expect(html).toContain('href="/settings/data?token=session-token#income"')
     expect(html).toContain('管理收益设置')
   })
 
@@ -727,7 +727,7 @@ describe('基报读取 Mower 收益设置', () => {
     const renderPage = async () => {
       const router = createRouter({
         history: createMemoryHistory(),
-        routes: ['/', '/settings'].map((path) => ({
+        routes: ['/', '/settings/data'].map((path) => ({
           path,
           component: { render: () => null }
         }))
@@ -757,7 +757,7 @@ describe('基报读取 Mower 收益设置', () => {
   it('股票模式无数据时保留页头，有数据后才让终端占满内容区', async () => {
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: ['/', '/settings'].map((path) => ({
+      routes: ['/', '/settings/data'].map((path) => ({
         path,
         component: { render: () => null }
       }))
@@ -814,7 +814,7 @@ describe('基报读取 Mower 收益设置', () => {
       expect(page.isStock.value).toBe(false)
       const router = createRouter({
         history: createMemoryHistory(),
-        routes: ['/', '/settings'].map((path) => ({
+        routes: ['/', '/settings/data'].map((path) => ({
           path,
           component: { render: () => null }
         }))

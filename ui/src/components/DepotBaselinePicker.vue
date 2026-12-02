@@ -694,10 +694,12 @@ html[data-mower-theme='dark'] .baseline-trigger-btn {
   color: var(--mower-text, #ffffff);
 }
 
+/* 浮层用比页面和卡片亮一级的深灰，带浅色细边，不与下面的卡片混在一起。 */
 html[data-mower-theme='dark'] .baseline-popover-card {
-  background: var(--mower-surface, rgb(28, 28, 33));
-  border-color: var(--mower-border, rgba(255, 255, 255, 0.12));
+  background: rgb(46, 46, 52);
+  border-color: rgba(255, 255, 255, 0.12);
   color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.6);
 }
 
 html[data-mower-theme='dark'] .mode-hint,
@@ -738,11 +740,11 @@ html[data-mower-theme='dark'] .time-input-card {
 }
 
 html[data-mower-theme='dark'] .match-summary-card {
-  background: var(--mower-segment-rail, rgb(36, 36, 42));
+  background: rgba(255, 255, 255, 0.05);
 }
 
 html[data-mower-theme='dark'] .popover-action-row {
-  background: var(--mower-surface, rgb(28, 28, 33));
-  border-color: var(--mower-border, rgba(255, 255, 255, 0.08));
+  background: rgb(46, 46, 52);
+  border-color: rgba(255, 255, 255, 0.1);
 }
 </style>

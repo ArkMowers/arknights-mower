@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createSSRApp, effectScope } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { setup as setupCssRenderSsr } from '@css-render/vue3-ssr'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import GrowthHero from './GrowthHero.vue'
 
 vi.mock('vue', async (original) => ({
@@ -38,20 +39,23 @@ describe('当前训练真实状态', () => {
 })
 
 describe('养成自动化开关', () => {
-  it.each([false, true])('自动合成为 %s 时控制两项依赖开关', async (autoCrafting) => {
-    const app = createSSRApp(GrowthHero, { autoCrafting, autoMastery: true, maaGrowth: true })
+  it.each([false, true])('自动合成为 %s 时保留技能专精入口和干员培养开关', async (autoCrafting) => {
+    const app = createSSRApp(GrowthHero, { autoCrafting, maaGrowth: true })
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/tasks/mastery', component: { render: () => null } }]
+    })
+    app.use(router)
     setupCssRenderSsr(app)
     const html = await renderToString(app)
-    const switches = [
-      ...html.matchAll(/<[^>]*aria-label="(?:自动合成|自动专精|MAA 干员培养)"[^>]*>/g)
-    ].map(([tag]) => tag)
-    expect(switches).toHaveLength(3)
+    const switches = [...html.matchAll(/<[^>]*role="switch"[^>]*>/g)].map(([tag]) => tag)
+    expect(switches).toHaveLength(2)
     expect(switches[0]).toContain('aria-label="自动合成"')
     expect(switches[0]).not.toContain('n-switch--disabled')
-    for (const [index, label] of ['自动专精', 'MAA 干员培养'].entries()) {
-      expect(switches[index + 1]).toContain(`aria-label="${label}"`)
-      expect(switches[index + 1].includes('n-switch--disabled')).toBe(!autoCrafting)
-      expect(switches[index + 1]).toContain('aria-checked="true"')
-    }
+    expect(switches[1]).toContain('aria-label="MAA 干员培养"')
+    expect(switches[1].includes('n-switch--disabled')).toBe(!autoCrafting)
+    expect(switches[1]).toContain('aria-checked="true"')
+    const masteryLink = html.match(/<a [^>]*href="\/tasks\/mastery"[^>]*>.*?<\/a>/)?.[0]
+    expect(masteryLink).toContain('技能专精')
   })
 })

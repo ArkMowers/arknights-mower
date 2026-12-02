@@ -171,7 +171,6 @@ function set_auto_update(checked) {
           info.remote_version
         }}</span>
       </template>
-      <span v-else class="update-caption">检查更新以获取最新资源包。</span>
     </div>
     <ResourceActivityTimes v-if="!compact" :metadata="info.current_metadata" />
     <n-alert v-if="info.error" type="error" title="资源检查未完成" role="alert">{{

@@ -1,4 +1,4 @@
-import { createTaskWorkflow } from '@/task-workflow/model'
+import { configurationEntry } from '@/configuration/catalog'
 
 const definitions = [
   ['base', '基建排班'],
@@ -216,9 +216,6 @@ export function getTaskActivityItems(config, response) {
   if (!['live', 'saved'].includes(response?.source)) return []
   const activities = response.activities
   if (!activities || typeof activities !== 'object' || Array.isArray(activities)) return []
-  const titles = Object.fromEntries(
-    createTaskWorkflow(config).editors.map(({ id, title }) => [id, title])
-  )
   return definitions.flatMap(([id, fallback, switchKey]) => {
     const entry = activities[id]
     if (
@@ -228,6 +225,12 @@ export function getTaskActivityItems(config, response) {
       !isSelected(config, id, switchKey, entry, response.game_day)
     )
       return []
-    return [{ id, title: fallback ?? titles[id], ...present(entry, response, id) }]
+    return [
+      {
+        id,
+        title: fallback ?? configurationEntry(id)?.title,
+        ...present(entry, response, id)
+      }
+    ]
   })
 }

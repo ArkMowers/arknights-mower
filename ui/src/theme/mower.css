@@ -82,6 +82,22 @@
   corner-shape: var(--mower-corner-shape);
 }
 
+/* 选择框里的标签用接近选择框和输入框的圆角（7px，输入框为 8px），随圆角设置放大并切换形状，
+   看起来与旁边的输入框是同一套圆角。单独使用的标签保持主题的 3px。 */
+.n-base-selection .n-tag {
+  --n-border-radius: calc(7px * var(--mower-corner-scale)) !important;
+  corner-shape: var(--mower-corner-shape);
+}
+
+.n-base-selection .n-tag__border {
+  corner-shape: inherit;
+}
+
+/* 提示不画箭头，与应用自己的悬停提示（HoverTips）外观一致。 */
+.n-popover.n-tooltip .n-popover-arrow-wrapper {
+  display: none;
+}
+
 /* 阴影层级：每级由一层贴近边缘的清晰阴影和一层更远、更淡的柔和阴影组成，同级元素共用。
    浅色主题用接近正文颜色的深灰，深色主题用黑色并提高不透明度。
    1 级：放在内容上的控件，例如日志底栏按钮、视图切换栏和今日任务胶囊。
@@ -374,4 +390,9 @@ html[data-mower-theme='dark'] .n-checkbox-box {
   .n-tooltip.popover-transition-leave-active {
     transition: none !important;
   }
+}
+
+/* 深色主题中关闭的开关：圆钮用浅灰，在较亮的灰色轨道上也看得清；开启时仍是绿色轨道配深色圆钮。 */
+html[data-mower-theme='dark'] .n-switch:not(.n-switch--active) .n-switch__button {
+  background-color: rgb(206, 206, 212);
 }

@@ -1,14 +1,18 @@
 <script setup>
+import { computed, inject, ref } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useConfigStore } from '@/stores/config'
+import SettingsChoice from '@/components/SettingsChoice.vue'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsNote from '@/configuration/kit/SettingsNote.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
+
+// 邮件提醒：先决定要不要提醒、提醒哪些事，再填写发件邮箱，最后是收件人和邮件内容。
+// 测试邮件放在发件邮箱旁边，填完就能确认能否收到；关闭提醒时也可以测试。
 defineOptions({ name: 'EmailSettings' })
 
-import { useConfigStore } from '@/stores/config'
-import { storeToRefs } from 'pinia'
 const store = useConfigStore()
-
-import { computed, inject, ref } from 'vue'
-
 const axios = inject('axios')
-const mobile = inject('mobile', false)
 
 const test_result = ref('')
 const testing = ref(false)
@@ -45,321 +49,191 @@ async function test_email() {
 }
 
 const levels = [
-  { label: 'INFO - 接收正常通知、警告和错误', value: 'INFO' },
-  { label: 'WARNING - 仅接收警告和错误', value: 'WARNING' },
-  { label: 'ERROR - 仅接收错误', value: 'ERROR' }
+  { label: '全部', value: 'INFO' },
+  { label: '警告和错误', value: 'WARNING' },
+  { label: '仅错误', value: 'ERROR' }
 ]
-const selectMenuProps = { class: 'settings-select-menu' }
+const levelDescriptions = {
+  INFO: '基建报告、公招汇总和 MAA 作战掉落汇总，以及所有警告和错误。',
+  WARNING: '公招出现稀有标签、月卡即将到期、贸易站漏单等警告，以及所有错误。',
+  ERROR: '只在 Mower 启动失败、专精训练安排失败、MAA 调用出错等错误时发送。'
+}
 
 const mailboxTypes = [
-  { label: 'QQ邮箱', value: 'qq' },
-  { label: '自定义邮箱', value: 'custom' }
+  { label: 'QQ 邮箱', value: 'qq' },
+  { label: '自定义 SMTP', value: 'custom' }
 ]
 const mailboxType = computed({
   get: () => (custom_smtp_server.value.enable ? 'custom' : 'qq'),
   set: (value) => (custom_smtp_server.value.enable = value === 'custom')
 })
+const encryptionOptions = [
+  { label: 'SSL/TLS', value: 'tls' },
+  { label: 'STARTTLS', value: 'starttls' }
+]
 </script>
 
 <template>
-  <n-card
-    title="邮件提醒"
-    class="email-settings"
-    data-settings-keywords="发件邮箱 自定义邮箱 SMTP服务器 加密方式 SSL/TLS STARTTLS 端口号 账号 密码 授权码"
-  >
-    <template #default>
-      <div class="email-enable-row" data-settings-label="启用邮件提醒">
-        <div class="email-enable-copy">
-          <span>启用邮件提醒</span>
-          <p>通过邮件接收任务汇总和异常提醒。</p>
-        </div>
+  <div class="email-settings settings-stack">
+    <SettingsGroup anchor="email" title="邮件提醒">
+      <SettingsRow label="启用邮件提醒">
         <n-switch v-model:value="mail_enable" aria-label="启用邮件提醒" />
-      </div>
-      <h3 class="email-group-title">发件邮箱</h3>
-      <n-form
-        class="settings-form-stacked email-fields-grid"
-        label-placement="top"
-        :show-feedback="false"
+      </SettingsRow>
+      <SettingsRow label="通知等级" :description="levelDescriptions[notification_level] ?? ''">
+        <SettingsChoice
+          :value="notification_level"
+          :options="levels"
+          label="通知等级"
+          @update:value="notification_level = $event"
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="异常邮件附带截图"
+        description="画面相关的警告和错误附带近期截图，方便判断出了什么问题；基报和专三完成截图不受影响。"
+        :disabled="!mail_enable"
       >
-        <n-form-item label="邮箱类型" class="email-field-wide">
-          <n-select
-            v-model:value="mailboxType"
-            :options="mailboxTypes"
-            :consistent-menu-width="false"
-            aria-label="邮箱类型"
-          />
-        </n-form-item>
-        <n-form-item label="SMTP服务器" v-if="custom_smtp_server.enable" class="email-field-wide">
+        <n-switch
+          v-model:value="mail_attach_error_screenshot"
+          :disabled="!mail_enable"
+          aria-label="异常邮件附带截图"
+        />
+      </SettingsRow>
+    </SettingsGroup>
+
+    <SettingsGroup anchor="sender" title="发件邮箱" description="Mower 用这个邮箱发出提醒。">
+      <SettingsRow label="邮箱类型">
+        <SettingsChoice
+          :value="mailboxType"
+          :options="mailboxTypes"
+          label="邮箱类型"
+          @update:value="mailboxType = $event"
+        />
+      </SettingsRow>
+      <template v-if="custom_smtp_server.enable">
+        <SettingsRow label="SMTP 服务器" description="邮箱服务商提供的发信服务器地址。">
           <n-input
             v-model:value="custom_smtp_server.server"
-            :input-props="{ 'aria-label': 'SMTP服务器' }"
+            placeholder="例如 smtp.example.com"
+            :input-props="{ 'aria-label': 'SMTP服务器', spellcheck: false }"
           />
-        </n-form-item>
-        <n-form-item label="加密方式" v-if="custom_smtp_server.enable">
-          <n-radio-group v-model:value="custom_smtp_server.encryption" aria-label="加密方式">
-            <n-flex>
-              <n-radio value="tls" label="SSL/TLS" />
-              <n-radio value="starttls" label="STARTTLS" />
-            </n-flex>
-          </n-radio-group>
-        </n-form-item>
-        <n-form-item label="端口号" v-if="custom_smtp_server.enable">
+        </SettingsRow>
+        <SettingsRow label="加密方式">
+          <SettingsChoice
+            :value="custom_smtp_server.encryption"
+            :options="encryptionOptions"
+            label="加密方式"
+            @update:value="custom_smtp_server.encryption = $event"
+          />
+        </SettingsRow>
+        <SettingsRow label="端口号" description="SSL/TLS 通常为 465，STARTTLS 通常为 587。">
           <mower-input-number
             v-model:value="custom_smtp_server.ssl_port"
+            :show-button="false"
             :input-props="{ 'aria-label': '端口号' }"
           />
-        </n-form-item>
-        <n-form-item :label="custom_smtp_server.enable ? '账号' : 'QQ邮箱'">
-          <n-input
-            v-model:value="account"
-            :input-props="{ 'aria-label': custom_smtp_server.enable ? '账号' : 'QQ邮箱' }"
-          />
-        </n-form-item>
-        <n-form-item :label="custom_smtp_server.enable ? '密码' : '授权码'">
-          <template #label>
-            <span class="email-field-label">
-              {{ custom_smtp_server.enable ? '密码' : '授权码' }}
-              <help-text v-if="!custom_smtp_server.enable" label="查看 QQ邮箱授权码获取方法">
-                <n-button
-                  text
-                  tag="a"
-                  href="https://help.mail.qq.com/detail/106/985"
-                  target="_blank"
-                  type="primary"
-                >
-                  获取 QQ邮箱授权码
-                </n-button>
-              </help-text>
-            </span>
-          </template>
-          <n-input
-            v-model:value="pass_code"
-            type="password"
-            show-password-on="click"
-            :input-props="{ 'aria-label': custom_smtp_server.enable ? '密码' : '授权码' }"
-          />
-        </n-form-item>
-      </n-form>
-      <div class="email-content-group">
-        <h3 class="email-group-title">通知内容</h3>
-        <n-form
-          class="settings-form-stacked email-fields-grid"
-          label-placement="top"
-          :show-feedback="false"
-        >
-          <n-form-item label="通知等级" class="email-field-wide">
-            <template #label>
-              <span class="email-field-label">
-                通知等级
-                <help-text label="查看通知等级说明" :clickable="mobile">
-                  <div class="email-level-help">
-                    <div><strong>通知</strong> · 基建报告、公招汇总、MAA 作战掉落汇总</div>
-                    <div><strong>警告</strong> · 公招稀有标签、月卡即将到期、贸易站漏单</div>
-                    <div>
-                      <strong>错误</strong> · Mower 启动失败、专精训练安排失败、MAA 调用出错
-                    </div>
-                  </div>
-                </help-text>
-              </span>
-            </template>
-            <n-select
-              v-model:value="notification_level"
-              class="settings-select-wrap"
-              :options="levels"
-              placement="bottom-end"
-              :virtual-scroll="false"
-              :menu-props="selectMenuProps"
-              :consistent-menu-width="false"
-              aria-label="通知等级"
-            />
-          </n-form-item>
-          <n-form-item label="异常邮件附带截图" class="email-field-wide">
-            <div class="email-screenshot-setting">
-              <n-switch
-                v-model:value="mail_attach_error_screenshot"
-                :disabled="!mail_enable"
-                aria-label="异常邮件附带截图"
-              />
-              <span class="email-field-description">
-                画面相关的异常可附带近期截图；基报和专三完成截图不受此设置影响。
-              </span>
-            </div>
-          </n-form-item>
-          <n-form-item label="标题前缀">
-            <n-input
-              v-model:value="mail_subject"
-              :input-props="{
-                'aria-describedby': 'email-subject-description',
-                'aria-label': '标题前缀'
-              }"
-            />
-            <p id="email-subject-description" class="email-field-description">
-              用于区分多个 Mower 的邮件。
-            </p>
-          </n-form-item>
-          <n-form-item label="时差修正">
-            <template #label>
-              <span class="email-field-label">
-                时差修正
-                <help-text label="查看邮件时差修正说明">
-                  收件人时区与本地电脑的时差修正。比如你在中国帮美国的朋友代挂，发送邮件的任务时间会自动转化成当地时间。
-                </help-text>
-              </span>
-            </template>
-            <mower-input-number
-              v-model:value="timezone_offset"
-              :input-props="{
-                'aria-describedby': 'email-timezone-description',
-                'aria-label': '时差修正'
-              }"
-            />
-            <p id="email-timezone-description" class="email-field-description">
-              按收件人时区调整邮件中的任务时间。
-            </p>
-          </n-form-item>
-          <n-form-item label="收件人" class="email-field-wide">
-            <n-dynamic-input v-model:value="recipient" />
-            <p class="email-field-description">不填时将邮件发给自己。</p>
-          </n-form-item>
-        </n-form>
-      </div>
-      <div class="email-test" data-settings-label="发送测试邮件">
-        <div class="email-test-copy">
-          <span>检查邮件配置</span>
-          <p>发送一封测试邮件，确认邮箱能够收到提醒。</p>
-        </div>
-        <n-button :loading="testing" :disabled="testing" @click="test_email">发送测试邮件</n-button>
-      </div>
-      <p
-        v-if="test_result"
-        class="email-test-result"
-        :class="{ 'is-error': test_error }"
-        role="status"
+        </SettingsRow>
+      </template>
+      <SettingsRow :label="custom_smtp_server.enable ? '账号' : 'QQ 邮箱'">
+        <n-input
+          v-model:value="account"
+          :placeholder="custom_smtp_server.enable ? '发件邮箱账号' : '例如 12345@qq.com'"
+          :input-props="{
+            'aria-label': custom_smtp_server.enable ? '账号' : 'QQ邮箱',
+            spellcheck: false
+          }"
+        />
+      </SettingsRow>
+      <SettingsRow :label="custom_smtp_server.enable ? '密码' : '授权码'">
+        <template v-if="!custom_smtp_server.enable" #description>
+          在 QQ 邮箱设置中开启 SMTP 服务后获得的授权码，不是 QQ 密码。
+          <a
+            class="settings-link"
+            href="https://help.mail.qq.com/detail/106/985"
+            target="_blank"
+            rel="noopener noreferrer"
+            >查看获取方法</a
+          >
+        </template>
+        <n-input
+          v-model:value="pass_code"
+          type="password"
+          show-password-on="click"
+          :input-props="{
+            'aria-label': custom_smtp_server.enable ? '密码' : '授权码',
+            autocomplete: 'off'
+          }"
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="发送测试邮件"
+        description="按当前设置发一封测试邮件；没有开启提醒时也可以测试。"
       >
-        {{ test_result }}
-      </p>
-    </template>
-  </n-card>
+        <n-button :loading="testing" :disabled="testing" @click="test_email">发送测试邮件</n-button>
+        <template v-if="test_result" #extra>
+          <p
+            class="settings-output"
+            :class="{ 'settings-output--error': test_error }"
+            role="status"
+          >
+            {{ test_result }}
+          </p>
+        </template>
+      </SettingsRow>
+    </SettingsGroup>
+    <!-- 填好发件邮箱、收到测试邮件后容易漏开最上面的总开关：没有开启时在测试邮件下方提醒并可直接开启。 -->
+    <SettingsNote v-if="!mail_enable" type="warning" class="email-disabled-note">
+      邮件提醒尚未开启，Mower 不会发送提醒邮件。
+      <template #action>
+        <n-button text type="primary" @click="mail_enable = true">开启邮件提醒</n-button>
+      </template>
+    </SettingsNote>
+
+    <SettingsGroup anchor="content" title="收件与内容">
+      <SettingsRow
+        label="收件人"
+        description="不填写时，邮件发送到发件邮箱；可以添加多个地址。"
+        stacked
+      >
+        <n-dynamic-input
+          v-model:value="recipient"
+          placeholder="收件邮箱地址"
+          class="email-recipients"
+        />
+      </SettingsRow>
+      <SettingsRow label="标题前缀" description="写在邮件标题开头，用来区分多个 Mower 发出的邮件。">
+        <n-input
+          v-model:value="mail_subject"
+          placeholder="例如 [主号]"
+          :input-props="{ 'aria-label': '标题前缀' }"
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="时差修正"
+        description="收件人与这台电脑的时差。帮其他时区的朋友代挂时填写，邮件中的任务时间会换算成对方的当地时间。"
+      >
+        <mower-input-number
+          v-model:value="timezone_offset"
+          :precision="0"
+          :input-props="{ 'aria-label': '时差修正' }"
+        >
+          <template #suffix>小时</template>
+        </mower-input-number>
+      </SettingsRow>
+    </SettingsGroup>
+  </div>
 </template>
 
 <style scoped>
 .email-settings {
-  container: email-settings / inline-size;
-}
-
-.email-enable-row,
-.email-test {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.email-enable-row {
-  padding-bottom: 20px;
-  margin-bottom: 20px;
-  border-bottom: 1px solid var(--settings-card-border, var(--mower-border));
-}
-
-.email-enable-copy,
-.email-test-copy {
-  flex: 1 1 220px;
   min-width: 0;
 }
 
-.email-enable-copy > span,
-.email-test-copy > span {
-  font-size: 14px;
+/* 提醒紧贴在发件邮箱下方，和测试邮件看作同一处。 */
+.email-disabled-note {
+  margin-top: -16px;
 }
 
-.email-enable-copy p,
-.email-test-copy p,
-.email-field-description {
-  margin: 4px 0 0;
-  color: var(--mower-text-muted);
-  font-size: 12px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-
-.email-group-title {
-  margin: 0 0 16px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--mower-text-muted);
-}
-
-.email-settings .email-fields-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px 20px;
-}
-
-.email-settings .email-fields-grid > .n-form-item {
-  min-width: 0;
-  padding: 0;
-  border: 0;
-}
-
-.email-field-wide {
-  grid-column: 1 / -1;
-}
-
-.email-screenshot-setting {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-
-.email-field-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.email-level-help {
-  display: grid;
-  gap: 6px;
-}
-
-.email-content-group,
-.email-test {
-  margin-top: 24px;
-  padding-top: 24px;
-  border-top: 1px solid var(--settings-card-border, var(--mower-border));
-}
-
-.email-test-result {
-  margin: 16px 0 0;
-  padding: 12px 14px;
-  border-radius: calc(8px * var(--mower-corner-scale));
-  corner-shape: var(--mower-corner-shape);
-  background: var(--mower-control-surface);
-  font-size: 13px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.email-test-result.is-error {
-  color: var(--mower-error);
-}
-
-@container email-settings (max-width: 540px) {
-  .email-settings .email-fields-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .email-settings :deep(.n-dynamic-input-item) {
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .email-settings :deep(.n-dynamic-input-item__action) {
-    align-self: flex-end;
-    margin: 0;
-  }
+.email-recipients :deep(.n-dynamic-input-item + .n-dynamic-input-item) {
+  margin-top: 8px;
 }
 </style>

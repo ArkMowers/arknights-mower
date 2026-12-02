@@ -155,7 +155,8 @@ describe('AI chat interactions', () => {
         history: createMemoryHistory(),
         routes: [
           { path: '/', component: {} },
-          { path: '/mowersettings', component: {} }
+          { path: '/mowersettings', component: {} },
+          { path: '/settings/accounts', component: {} }
         ]
       })
       await router.push(path)
@@ -180,7 +181,9 @@ describe('AI chat interactions', () => {
       expect(props.show).toBe(false)
       expect(component.show.value).toBe(false)
       expect(visibleDuringNavigation.every((visible) => visible === false)).toBe(true)
-      expect(router.currentRoute.value.path).toBe('/mowersettings')
+      // AI 模型服务在账号与服务中，打开后直接定位到这一组。
+      expect(router.currentRoute.value.path).toBe('/settings/accounts')
+      expect(router.currentRoute.value.hash).toBe('#ai')
       expect(component.userInput.value).toBe('保留未发送的草稿')
       expect(component.chatHistory.value.at(-1).content).toBe('保留正在回复的内容')
       expect(socket.close).not.toHaveBeenCalled()

@@ -281,11 +281,16 @@ export const useConfigStore = defineStore('config', () => {
       params: { kind: 'workshop-materials' }
     })
     if (revision !== itemLoadRevision) return
-    item_list.value = data.map((option) =>
-      typeof option === 'string'
-        ? { value: option, label: option }
-        : { value: option.name, label: option.name, rarity: option.rarity }
-    )
+    // 每个材料带上配方：产物、原料与数量、龙门币和产出数量，加工配置据此画出合成关系。
+    // 较早的后端只返回名称和稀有度，这时不添加配方字段。
+    item_list.value = data.map((option) => {
+      if (typeof option === 'string') return { value: option, label: option }
+      const item = { value: option.name, label: option.name, rarity: option.rarity }
+      for (const key of ['item', 'costs', 'gold', 'count']) {
+        if (option[key] !== undefined) item[key] = option[key]
+      }
+      return item
+    })
   }
 
   function normalizeWeeklyPlan(rawPlan) {
@@ -407,7 +412,7 @@ export const useConfigStore = defineStore('config', () => {
     }
   }
 
-  async function update_weekly_plan_active(key, plan = undefined) {
+  async function update_weekly_plan_active(key, plan = undefined, { createOnly = false } = {}) {
     const activeKey = typeof key === 'string' ? key.trim() : ''
     if (!activeKey) {
       throw new Error('周计划方案不能为空')
@@ -423,6 +428,7 @@ export const useConfigStore = defineStore('config', () => {
         active: activeKey,
         source_inventory_config: currentInventoryConfig
       }
+      if (createOnly) payload.create_only = true
       if (plan !== undefined) {
         payload.plan = normalizeWeeklyPlan(plan)
         payload.inventory_config = currentInventoryConfig

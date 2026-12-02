@@ -1,4 +1,6 @@
 <script setup>
+import { smoothScrollIntoView } from '@/utils/smoothScroll'
+import { configurationLocation } from '@/configuration/catalog'
 import { publicAsset } from '@/utils/publicAsset'
 defineOptions({ name: 'BaseReportPage' })
 
@@ -67,6 +69,7 @@ import {
   tradingRange,
   withIncome
 } from '@/utils/baseReport'
+const incomeSettingsLink = configurationLocation('income')
 
 use([
   AriaComponent,
@@ -337,8 +340,9 @@ const palette = computed(() =>
         ...BASE_PRODUCT_COLORS.dark,
         grid: 'rgba(255, 255, 255, 0.07)',
         axis: 'rgba(255, 255, 255, 0.45)',
-        tooltip: 'rgba(36, 38, 44, 0.96)',
-        tooltipBorder: 'rgba(255, 255, 255, 0.1)',
+        // 悬停卡片比页面和卡片亮一级，带浅色细边，与界面其他浮层一致。
+        tooltip: 'rgba(48, 48, 54, 0.96)',
+        tooltipBorder: 'rgba(255, 255, 255, 0.12)',
         text: 'rgba(255, 255, 255, 0.88)'
       }
     : {
@@ -934,8 +938,7 @@ const changeByDate = computed(
 const detailPanel = ref(null)
 function pickRow(date) {
   selectDay(date)
-  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  detailPanel.value?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' })
+  if (detailPanel.value) smoothScrollIntoView(detailPanel.value, { block: 'nearest' })
 }
 function changeClass(date) {
   const change = changeByDate.value.get(date)
@@ -1053,7 +1056,7 @@ function cell(day, key) {
               <p>重新分析已有的贸易订单截图，完成后刷新报表，请勿重复发送请求。</p>
               <p>截图较多时需要等待较长时间。</p>
             </help-text>
-            <SessionLink to="/settings#task-accounts">管理收益设置</SessionLink>
+            <SessionLink :to="incomeSettingsLink">管理收益设置</SessionLink>
           </div>
         </template>
       </PageHeader>
@@ -1335,7 +1338,7 @@ function cell(day, key) {
               <button type="button" class="term-menu-extra__item" @click="openTerminalHelp(close)">
                 帮助说明
               </button>
-              <SessionLink class="term-menu-extra__link" to="/settings#task-accounts"
+              <SessionLink class="term-menu-extra__link" :to="incomeSettingsLink"
                 >管理收益设置</SessionLink
               >
             </div>

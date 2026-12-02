@@ -44,6 +44,7 @@ vi.mock('naive-ui', () => {
         'NDivider',
         'NEmpty',
         'NFlex',
+        'NIcon',
         'NInput',
         'NInputNumber',
         'NRadioButton',
@@ -70,14 +71,14 @@ const inventory = {
   近卫芯片组: 4
 }
 const stages = ['PR-A-1', 'PR-A-2', 'PR-D-1', 'PR-D-2', 'AP-5']
-const disabledNotice = '库存选关未启用，物品上限和比例规则均不生效，将按原计划执行。'
+const disabledNotice = '未启用：物品上限和比例规则均不生效，按原计划执行'
 const stoppedNotice = '全部已选关卡均已达到上限，本轮不刷取，继续其他任务。'
 
 function setPlan(selected) {
   state.config.maa_weekly_plan = WEEKDAYS.map((weekday) => ({ weekday, stage: [...selected] }))
 }
 
-async function renderInventory(onChipLimitsApplied) {
+async function renderInventory(onChipLimitsApplied, props = {}) {
   let setup
   const component = {
     ...MaaStageInventory,
@@ -87,7 +88,7 @@ async function renderInventory(onChipLimitsApplied) {
       return setup
     }
   }
-  const html = await renderToString(createSSRApp(component, { onChipLimitsApplied }))
+  const html = await renderToString(createSSRApp(component, { onChipLimitsApplied, ...props }))
   return {
     html,
     preview: html.split('今日执行预览')[1],
@@ -229,6 +230,21 @@ describe('库存选关生效状态', () => {
     expect(preview).not.toContain('达到上限')
     expect(preview).not.toContain('比例选择')
     for (const stage of stages) expect(execution).toContain(stage)
+  })
+
+  it('今日执行预览的关卡标签与每天的关卡一样带主要掉落图标', async () => {
+    const icons = { 'PR-A-1': ['重装芯片', '医疗芯片'] }
+    const { preview, execution } = await renderInventory(undefined, {
+      stageIcons: (stage) => icons[stage] ?? []
+    })
+    // 实际执行中，两种芯片的图标排在 PR-A-1 前面，其他关卡没有图标。
+    const at = execution.indexOf('PR-A-1')
+    for (const name of icons['PR-A-1']) {
+      expect(execution.slice(0, at)).toContain(`/depot/${encodeURIComponent(name)}.webp`)
+    }
+    expect(execution.slice(at)).not.toContain('weekly-stage-icon')
+    // 原计划和实际执行各画一次。
+    expect(preview.match(/class="weekly-stage-icon"/g)).toHaveLength(4)
   })
 })
 

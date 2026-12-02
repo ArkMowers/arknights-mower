@@ -52,6 +52,10 @@ class GuiAppearanceTests(unittest.TestCase):
                 "software_version_language": "en",
                 "task_settings_layout": "checklist",
                 "task_settings_favorites": ["device", "stage-plan", "long"],
+                "configuration_layout": "separate",
+                "task_navigation_order": {"groups": [], "entries": []},
+                "settings_navigation_order": {"groups": [], "entries": []},
+                "configuration_navigation_width": None,
                 "task_queue_display": "portraits",
                 "running_log_layout": "right_rail",
                 "base_report_mode": "standard",
@@ -106,6 +110,10 @@ class GuiAppearanceTests(unittest.TestCase):
                         "software_version_language": "en",
                         "task_settings_layout": "checklist",
                         "task_settings_favorites": ["device", "stage-plan", "long"],
+                        "configuration_layout": "separate",
+                        "task_navigation_order": {"groups": [], "entries": []},
+                        "settings_navigation_order": {"groups": [], "entries": []},
+                        "configuration_navigation_width": None,
                         "task_queue_display": "portraits",
                         "running_log_layout": "right_rail",
                         "base_report_mode": "standard",
@@ -130,6 +138,10 @@ class GuiAppearanceTests(unittest.TestCase):
                         "software_version_language": "en",
                         "task_settings_layout": "checklist",
                         "task_settings_favorites": ["device", "stage-plan", "long"],
+                        "configuration_layout": "separate",
+                        "task_navigation_order": {"groups": [], "entries": []},
+                        "settings_navigation_order": {"groups": [], "entries": []},
+                        "configuration_navigation_width": None,
                         "task_queue_display": "portraits",
                         "running_log_layout": "right_rail",
                         "base_report_mode": "standard",
@@ -214,6 +226,10 @@ class GuiAppearanceTests(unittest.TestCase):
                     {"halloween_mode": "off"},
                     {"task_queue_display": "names"},
                     {"task_settings_favorites": ["recruit"]},
+                    {"configuration_layout": "combined"},
+                    {"task_navigation_order": {"groups": ["base"], "entries": []}},
+                    {"settings_navigation_order": {"groups": [], "entries": ["run"]}},
+                    {"configuration_navigation_width": 320},
                     {"running_log_layout": "custom:split:daily,tasks|screenshot,log"},
                 ):
                     self.assertEqual(
@@ -253,6 +269,85 @@ class GuiAppearanceTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_configuration_layout_round_trips_and_follows_an_old_waterfall_choice(self):
+        self.assertEqual(self.read().json["configuration_layout"], "separate")
+        gui._update_gui_data(
+            task_settings_layout="waterfall", private_setting={"kept": True}
+        )
+        self.assertEqual(self.read().json["configuration_layout"], "combined")
+        for value in ("separate", "combined"):
+            response = self.client.put(
+                "/gui/appearance",
+                json={"configuration_layout": value},
+                headers=self.headers,
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json, {"configuration_layout": value})
+            self.assertEqual(self.read().json["configuration_layout"], value)
+            self.assertEqual(gui.read_gui_data()["private_setting"], {"kept": True})
+        before = self.path.read_bytes()
+        for value in ("merged", None, True, []):
+            response = self.client.put(
+                "/gui/appearance",
+                json={"configuration_layout": value},
+                headers=self.headers,
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_navigation_orders_are_validated_normalized_and_saved_independently(self):
+        empty = {"groups": [], "entries": []}
+        for key in ("task_navigation_order", "settings_navigation_order"):
+            with self.subTest(key=key):
+                self.assertEqual(self.read().json[key], empty)
+                response = self.client.put(
+                    "/gui/appearance",
+                    json={key: {"groups": ["periodic", "base"]}},
+                    headers=self.headers,
+                )
+                self.assertEqual(response.status_code, 200)
+                saved = {"groups": ["periodic", "base"], "entries": []}
+                self.assertEqual(response.json, {key: saved})
+                self.assertEqual(self.read().json[key], saved)
+                before = self.path.read_bytes()
+                for value in (
+                    [],
+                    {"groups": ["a", "a"]},
+                    {"entries": ["bad key"]},
+                    {"other": []},
+                    {"groups": "base"},
+                ):
+                    response = self.client.put(
+                        "/gui/appearance", json={key: value}, headers=self.headers
+                    )
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(self.path.read_bytes(), before)
+        gui._update_gui_data(task_navigation_order={"groups": [1]})
+        self.assertEqual(self.read().json["task_navigation_order"], empty)
+
+    def test_navigation_width_round_trips_resets_and_rejects_invalid_values(self):
+        self.assertIsNone(self.read().json["configuration_navigation_width"])
+        for value in (320, None):
+            response = self.client.put(
+                "/gui/appearance",
+                json={"configuration_navigation_width": value},
+                headers=self.headers,
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json, {"configuration_navigation_width": value})
+            self.assertEqual(self.read().json["configuration_navigation_width"], value)
+        before = self.path.read_bytes()
+        for value in (True, 159, 641, 300.5, "300", [300]):
+            response = self.client.put(
+                "/gui/appearance",
+                json={"configuration_navigation_width": value},
+                headers=self.headers,
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(self.path.read_bytes(), before)
+        gui._update_gui_data(configuration_navigation_width=True)
+        self.assertIsNone(self.read().json["configuration_navigation_width"])
 
     def test_saving_preserves_sidebar_window_and_unknown_fields_in_both_directions(
         self,
@@ -632,6 +727,10 @@ class GuiAppearanceTests(unittest.TestCase):
                 **response.json,
                 "software_version_language": "en",
                 "task_settings_favorites": ["device", "stage-plan", "long"],
+                "configuration_layout": "separate",
+                "task_navigation_order": {"groups": [], "entries": []},
+                "settings_navigation_order": {"groups": [], "entries": []},
+                "configuration_navigation_width": None,
                 "task_queue_display": "portraits",
                 "running_log_layout": "right_rail",
                 "base_report_mode": "standard",

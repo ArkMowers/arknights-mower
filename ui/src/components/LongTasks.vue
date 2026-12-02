@@ -1,41 +1,50 @@
 <script setup>
-defineProps({ showEnable: { type: Boolean, default: true } })
-import { computed, inject, ref, watch } from 'vue'
+import { smoothScrollIntoView } from '@/utils/smoothScroll'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import AddOutline from '@vicons/ionicons5/es/AddOutline'
 import { useConfigStore } from '@/stores/config'
+import { useMowerStore } from '@/stores/mower'
 import { WEEKDAYS } from '@/utils/maa_weekly_plan'
 import { longTaskConflictTime, longTaskWindowConflicts } from '@/utils/longTaskWindows'
+import { dragEdge, dragWindow, pieceEdges } from '@/utils/longTaskDrag'
+import {
+  effectiveLongTaskWindows,
+  formatClock,
+  longTaskDaySegments,
+  longTaskTypes
+} from '@/configuration/taskState'
+import SettingsNote from '@/configuration/kit/SettingsNote.vue'
+import TaskField from '@/configuration/kit/TaskField.vue'
+import TaskFields from '@/configuration/kit/TaskFields.vue'
 import LongTaskParameters from './LongTaskParameters.vue'
-import WeeklyPlanDayCell from './WeeklyPlanDayCell.vue'
+import LongTaskWeek from './LongTaskWeek.vue'
+import WeekdayToggle from './WeekdayToggle.vue'
+
+// 空闲长任务：先安排一周中的执行时段，再调整各类任务的配置。
+// 有冲突的时段编辑只保存在草稿中，修正冲突前继续使用上次保存的计划。
 const config_store = useConfigStore()
-const {
-  maa_rg_enable,
-  maa_long_task_type,
-  maa_long_task_extra_windows,
-  maa_long_task_weekly_windows,
-  maa_rg_sleep_min,
-  maa_rg_sleep_max
-} = storeToRefs(config_store)
-const longTaskEnabled = computed({
-  get: () => maa_rg_enable.value === true || maa_rg_enable.value === 1,
-  set: (value) => (maa_rg_enable.value = value)
-})
+const { maa_long_task_type, maa_long_task_weekly_windows } = storeToRefs(config_store)
 
 const everyDay = WEEKDAYS.map((_, day) => day)
 const validTime = (value) => /^(?:[01]?[0-9]|2[0-3]):[0-5][0-9]$/.test(value)
-const savedTimeWindows = computed(() => {
-  if (maa_long_task_weekly_windows.value !== null) return maa_long_task_weekly_windows.value
-  const daily = [
-    { start: maa_rg_sleep_max.value, end: maa_rg_sleep_min.value },
-    ...maa_long_task_extra_windows.value
-  ].filter(({ start, end }) => validTime(start) && validTime(end))
-  if (!daily.length) daily.push({ start: '0:00', end: '0:00' })
-  return daily.map((window) => ({ ...window, weekdays: everyDay.slice() }))
-})
+const savedTimeWindows = computed(() => effectiveLongTaskWindows(config_store))
 const draft = ref(null)
 const timeWindows = computed(() => draft.value?.windows ?? savedTimeWindows.value)
 const defaultTaskType = computed(() => draft.value?.defaultType ?? maa_long_task_type.value)
-const conflicts = computed(() => longTaskWindowConflicts(timeWindows.value, defaultTaskType.value))
+// 在本周安排中拖动色块时先只改显示：本周安排、冲突和下方的时间一起跟着变，松手后才保存。
+const dragPreview = ref(null)
+let dragOrigin = null
+const shownWindows = computed(() => {
+  const preview = dragPreview.value
+  if (!preview) return timeWindows.value
+  return timeWindows.value.map((window, index) =>
+    index === preview.row
+      ? { ...window, start: formatClock(preview.start), end: formatClock(preview.end) }
+      : window
+  )
+})
+const conflicts = computed(() => longTaskWindowConflicts(shownWindows.value, defaultTaskType.value))
 const conflictCells = computed(() => {
   return new Set(
     conflicts.value.flatMap(({ left, right }) =>
@@ -71,6 +80,7 @@ function addTimeWindow() {
 }
 
 function removeTimeWindow(index) {
+  focusRow.value = null
   updatePlan(
     timeWindows.value.filter((_, i) => i !== index),
     defaultTaskType.value,
@@ -107,19 +117,17 @@ function clockMinute(time) {
   return hour * 60 + minute
 }
 
-const mobile = inject('mobile')
+// 时间选择器按 H:mm 严格解析：已保存的 08:05、00:00 这类带前导零的时间去掉前导零后再显示，
+// 否则选择器会显示为空。保存的值只在用户修改时改变。
+function pickerTime(value) {
+  return validTime(value) ? String(value).replace(/^0(\d)/, '$1') : null
+}
 
-const taskOptions = [
-  { label: '集成战略 (MAA)', value: 'rogue' },
-  { label: '自动战斗／作业 (MAA)', value: 'copilot' },
-  { label: '悖论模拟 (MAA)', value: 'paradox' },
-  { label: '保全派驻 (MAA)', value: 'sss' },
-  { label: '生息演算 (MAA)', value: 'rcl' },
-  { label: '生息演算', value: 'ra' },
-  { label: '隐秘战线', value: 'sf' },
-  { label: '卫戍协议 · 个人极速模拟', value: 'garrison' }
-]
-const windowTaskOptions = [{ label: '跟随默认', value: 'default' }, ...taskOptions]
+const taskOptions = longTaskTypes.map(({ label, value }) => ({ label, value }))
+const windowTaskOptions = computed(() => [
+  { label: `跟随默认 · ${taskLabel(defaultTaskType.value) || '未选择'}`, value: 'default' },
+  ...taskOptions
+])
 const editingType = ref(null)
 const parameterType = computed({
   get: () => editingType.value ?? maa_long_task_type.value,
@@ -130,6 +138,12 @@ function taskLabel(type) {
   return taskOptions.find((option) => option.value === type)?.label ?? type
 }
 
+function kindOf(window) {
+  return window.task_type && window.task_type !== 'default'
+    ? window.task_type
+    : defaultTaskType.value
+}
+
 function describeConflict(conflict) {
   const { left, right } = conflict
   return (
@@ -138,251 +152,565 @@ function describeConflict(conflict) {
   )
 }
 
+// 执行时段下方是各类长任务的配置；时段的“配置”选中这段的任务并滚到配置处。
+const parametersSection = ref(null)
+
 function configureWindow(window) {
-  editingType.value = window.task_type ?? defaultTaskType.value
+  editingType.value = kindOf(window)
+  smoothScrollIntoView(parametersSection.value)
+}
+
+// 本周安排：同一天里同一任务重叠或相接的时段合成一块，并记下来自哪几段；
+// 不同任务重叠的块标为冲突。每类任务的颜色固定，增删时段或星期时颜色不会对调。
+const kindColors = {
+  rogue: 'var(--mower-primary)',
+  garrison: 'var(--mower-info)',
+  sss: 'var(--mower-warning)',
+  copilot: '#5b6ee1',
+  paradox: '#8a63d2',
+  rcl: '#d65a8a',
+  ra: '#1fa3b8',
+  sf: '#7d8aa3'
+}
+
+// 每一块的两条边和整块分别对应哪一段时段：拖动边改那一段的开始或停止时间，
+// 只由一段组成且不跨天的块可以整段移动。合并了几段的块，两条边各属于画出它的那一段。
+function blockEdges(windows, block) {
+  const edges = (piece) => {
+    const window = windows[piece.row]
+    return pieceEdges(clockMinute(window.start), clockMinute(window.end), piece)
+  }
+  const first = block.pieces.find((piece) => piece.start === block.start && edges(piece).start)
+  const last = block.pieces.findLast((piece) => piece.end === block.end && edges(piece).end)
+  const only = block.pieces.length === 1 ? block.pieces[0] : null
+  return {
+    startEdge: first ? { row: first.row, piece: { start: first.start, end: first.end } } : null,
+    endEdge: last ? { row: last.row, piece: { start: last.start, end: last.end } } : null,
+    moveRow: only && edges(only).move ? only.row : null
+  }
+}
+
+function dayBlocks(day) {
+  const windows = shownWindows.value
+  const blocks = []
+  const open = new Map()
+  for (const piece of longTaskDaySegments(windows, day, defaultTaskType.value)) {
+    const current = open.get(piece.kind)
+    if (current && piece.start <= current.end) {
+      current.end = Math.max(current.end, piece.end)
+      current.pieces.push(piece)
+      if (!current.rows.includes(piece.row)) current.rows.push(piece.row)
+      continue
+    }
+    const block = {
+      kind: piece.kind,
+      start: piece.start,
+      end: piece.end,
+      rows: [piece.row],
+      pieces: [piece]
+    }
+    open.set(piece.kind, block)
+    blocks.push(block)
+  }
+  return blocks.map(({ pieces, ...block }) => ({
+    ...block,
+    ...blockEdges(windows, { ...block, pieces }),
+    conflict: blocks.some(
+      (other) => other.kind !== block.kind && other.start < block.end && block.start < other.end
+    )
+  }))
+}
+
+function onDrag({ row, mode, minute, delta, piece }) {
+  const window = timeWindows.value[row]
+  if (!window) return
+  if (dragOrigin?.row !== row) {
+    dragOrigin = { row, start: clockMinute(window.start), end: clockMinute(window.end) }
+  }
+  const { start, end } = dragOrigin
+  const next =
+    mode === 'move' ? dragWindow(start, end, delta) : dragEdge(start, end, mode, minute, piece)
+  dragPreview.value = { row, ...next }
+}
+
+function onDragEnd(commit) {
+  const preview = dragPreview.value
+  const origin = dragOrigin
+  dragPreview.value = null
+  dragOrigin = null
+  if (!commit || !preview) return
+  if (origin && preview.start === origin.start && preview.end === origin.end) return
+  updateWindow(preview.row, {
+    start: formatClock(preview.start),
+    end: formatClock(preview.end)
+  })
+}
+
+const weekBlocks = computed(() => everyDay.map(dayBlocks))
+const legend = computed(() => {
+  const kinds = []
+  for (const blocks of weekBlocks.value) {
+    for (const block of blocks) if (!kinds.includes(block.kind)) kinds.push(block.kind)
+  }
+  return kinds.map((kind) => ({
+    kind,
+    label: taskLabel(kind) || '未选择任务',
+    color: kindColors[kind] ?? '#7d8aa3'
+  }))
+})
+
+function colorOf(kind) {
+  return kindColors[kind] ?? '#7d8aa3'
+}
+
+const mower = useMowerStore()
+const clockAvailable = ref(true)
+const hostClock = computed(() => (clockAvailable.value ? mower.host_clock : null))
+let clock
+async function refreshClock() {
+  try {
+    await mower.get_running()
+    clockAvailable.value = true
+  } catch {
+    clockAvailable.value = false
+  }
+}
+
+function startClock() {
+  clearInterval(clock)
+  void refreshClock()
+  clock = setInterval(refreshClock, 60000)
+}
+onMounted(startClock)
+onActivated(startClock)
+onDeactivated(() => clearInterval(clock))
+onUnmounted(() => clearInterval(clock))
+const week = computed(() =>
+  everyDay.map((day) => {
+    const blocks = weekBlocks.value[day].map((block) => ({
+      ...block,
+      color: colorOf(block.kind),
+      title: taskLabel(block.kind) || '未选择任务'
+    }))
+    const text = blocks.length
+      ? blocks
+          .map(
+            (block) =>
+              `${formatClock(block.start)}–${block.end >= 1440 ? '24:00' : formatClock(block.end)} ${block.title}`
+          )
+          .join('、')
+      : '不运行'
+    return { day, name: WEEKDAYS[day], blocks, label: `${WEEKDAYS[day]}：${text}` }
+  })
+)
+const hasActiveWindow = computed(() => timeWindows.value.some((window) => window.weekdays.length))
+
+// 本周安排与下方的时段互相对应：指向一块时，组成它的时段高亮；指向或聚焦一段时，它的色块高亮。
+const focusRow = ref(null)
+const windowList = ref(null)
+
+function revealWindow(row) {
+  const item = windowList.value?.children?.[row]
+  if (!item) return
+  smoothScrollIntoView(item, { block: 'nearest' })
 }
 </script>
 
 <template>
-  <n-card>
-    <template v-if="showEnable" #header>大型任务</template>
-    <n-form
-      class="long-task-setup"
-      :label-placement="mobile ? 'top' : 'left'"
-      :show-feedback="false"
-    >
-      <n-form-item v-if="showEnable" label="启用大型任务">
-        <n-switch v-model:value="longTaskEnabled" aria-label="启用大型任务" />
-      </n-form-item>
-      <n-form-item label="默认任务类型">
+  <div class="long-tasks">
+    <TaskFields>
+      <TaskField label="默认任务" hint="时段选择“跟随默认”时执行这项任务">
         <n-select
           :value="defaultTaskType"
           :options="taskOptions"
           :consistent-menu-width="false"
+          placeholder="选择任务"
           aria-label="默认任务类型"
           @update:value="updateDefaultType"
         />
-      </n-form-item>
-      <div class="long-task-weekly">
-        <div class="long-task-weekly-toolbar">
-          <span>
-            执行时段
-            <help-text label="大型任务时段说明">
-              按 Mower
-              运行机器的时间。相同任务的时段重叠或相接时合并，不同任务的时段不能重叠。起止时间相同表示当天全天，停止时间早于开始时间表示此任务运行到次日。
-            </help-text>
-          </span>
-          <n-button size="small" aria-label="添加执行时段" @click="addTimeWindow">
-            添加执行时段
-          </n-button>
-        </div>
-        <div class="long-task-table-wrap">
-          <table class="long-task-table" aria-label="大型任务周计划">
-            <thead>
-              <tr>
-                <th scope="col" class="select-all-column">全选</th>
-                <th scope="col" class="time-column">
-                  <div class="window-fields"><span>时间段</span><span>任务类型</span></div>
-                </th>
-                <th v-for="weekday in WEEKDAYS" :key="weekday" scope="col" class="weekday-column">
-                  {{ weekday.slice(1) }}
-                </th>
-                <th scope="col" class="window-action">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(window, index) in timeWindows" :key="index">
-                <td class="select-all-column">
-                  <n-checkbox
-                    :checked="allDaysSelected(window)"
-                    :indeterminate="window.weekdays.length > 0 && !allDaysSelected(window)"
-                    :aria-label="`第${index + 1}段全选`"
-                    @update:checked="
-                      updateWindow(index, { weekdays: $event ? everyDay.slice() : [] })
-                    "
-                  />
-                </td>
-                <td class="time-column">
-                  <div class="window-fields">
-                    <div class="time-inputs">
-                      <n-time-picker
-                        size="small"
-                        format="H:mm"
-                        :formatted-value="window.start"
-                        :aria-label="`第${index + 1}段开始时间`"
-                        @update:formatted-value="updateTimeWindow(index, 'start', $event)"
-                      />
-                      <span>至</span>
-                      <n-time-picker
-                        size="small"
-                        format="H:mm"
-                        :formatted-value="window.end"
-                        :aria-label="`第${index + 1}段停止时间`"
-                        @update:formatted-value="updateTimeWindow(index, 'end', $event)"
-                      />
-                      <small v-if="clockMinute(window.end) === clockMinute(window.start)"
-                        >全天</small
-                      >
-                      <small v-else-if="clockMinute(window.end) < clockMinute(window.start)"
-                        >次日</small
-                      >
-                    </div>
-                    <n-select
-                      size="small"
-                      :value="window.task_type ?? 'default'"
-                      :options="windowTaskOptions"
-                      :consistent-menu-width="false"
-                      :aria-label="`第${index + 1}段任务类型`"
-                      @update:value="
-                        updateWindow(index, { task_type: $event === 'default' ? null : $event })
-                      "
-                    />
-                  </div>
-                </td>
-                <WeeklyPlanDayCell
-                  v-for="day in everyDay"
-                  :key="day"
-                  :selected="window.weekdays.includes(day)"
-                  :class="{ 'window-conflict': conflictCells.has(`${index}:${day}`) }"
-                  :label="`第${index + 1}段${WEEKDAYS[day]}`"
-                  @toggle="toggleWeekday(index, day)"
-                >
-                  ✓
-                </WeeklyPlanDayCell>
-                <td class="window-action">
-                  <div class="window-buttons">
-                    <n-button
-                      type="primary"
-                      size="small"
-                      :aria-label="`配置第${index + 1}段任务`"
-                      @click="configureWindow(window)"
-                    >
-                      配置
-                    </n-button>
-                    <n-button
-                      type="error"
-                      size="small"
-                      :aria-label="`删除第${index + 1}段`"
-                      @click="removeTimeWindow(index)"
-                    >
-                      删除
-                    </n-button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <n-alert v-if="conflicts.length" type="error" role="alert" class="window-conflict-alert">
-          <template v-if="conflicts.length === 1">{{ describeConflict(conflicts[0]) }}</template>
-          <template v-else>有 {{ conflicts.length }} 处时段冲突。</template>
-          修正冲突前继续使用上次保存的计划。
-          <details v-if="conflicts.length > 1" class="window-conflict-details">
-            <summary>查看冲突时段</summary>
-            <ul>
-              <li v-for="(conflict, index) in conflicts" :key="index">
-                {{ describeConflict(conflict) }}
-              </li>
-            </ul>
-          </details>
-        </n-alert>
-        <n-text v-if="!timeWindows.some((window) => window.weekdays.length)" depth="3">
-          未选执行时段，大型任务暂停自动执行。
-        </n-text>
+      </TaskField>
+    </TaskFields>
+
+    <section class="long-task-section" aria-labelledby="long-task-week-title">
+      <div class="long-task-section-head">
+        <h4 id="long-task-week-title" class="long-task-section-title">本周安排</h4>
+        <help-text label="执行时段说明">
+          拖动色块两端可以调整开始或停止时间，拖动整块可以平移，以 15
+          分钟为单位；改的是这一段时段，它选中的每一天一起变化。按运行 Mower
+          的电脑时间。同一任务的时段重叠或相接时合并，不同任务的时段不能重叠；起止相同表示全天，停止早于开始表示运行到次日。
+        </help-text>
+        <ul v-if="legend.length" class="long-task-legend" aria-label="任务颜色">
+          <li v-for="item in legend" :key="item.kind">
+            <span class="long-task-legend-dot" :style="{ background: item.color }" />
+            {{ item.label }}
+          </li>
+        </ul>
       </div>
-    </n-form>
-    <section class="task-parameters" aria-label="任务参数">
-      <h3>任务参数</h3>
-      <n-form :label-placement="mobile ? 'top' : 'left'">
-        <n-form-item label="配置类型">
+      <LongTaskWeek
+        :days="week"
+        :today="hostClock?.weekday ?? null"
+        :now="hostClock?.minute_of_day ?? null"
+        :focus="focusRow"
+        aria-label="本周安排"
+        @focus="focusRow = $event"
+        @select="revealWindow"
+        @drag="onDrag"
+        @dragend="onDragEnd"
+      />
+    </section>
+
+    <section class="long-task-section" aria-labelledby="long-task-window-title">
+      <div class="long-task-section-head">
+        <h4 id="long-task-window-title" class="long-task-section-title">时段</h4>
+        <span v-if="timeWindows.length" class="long-task-section-count">
+          {{ timeWindows.length }} 段
+        </span>
+        <n-button
+          size="small"
+          secondary
+          type="primary"
+          class="long-task-add"
+          aria-label="添加执行时段"
+          @click="addTimeWindow"
+        >
+          <template #icon><n-icon :component="AddOutline" /></template>
+          添加时段
+        </n-button>
+      </div>
+      <ul
+        v-if="timeWindows.length"
+        ref="windowList"
+        class="long-task-windows"
+        aria-label="空闲长任务周计划"
+      >
+        <li
+          v-for="(window, index) in shownWindows"
+          :key="index"
+          class="long-task-window"
+          :class="{ 'long-task-window--focused': focusRow === index }"
+          :style="{ '--weekday-color': colorOf(kindOf(window)) }"
+          @mouseenter="focusRow = index"
+          @mouseleave="focusRow = null"
+          @focusin="focusRow = index"
+          @focusout="focusRow = null"
+        >
+          <div class="long-task-window-time">
+            <n-time-picker
+              size="small"
+              format="H:mm"
+              placeholder="开始"
+              :formatted-value="pickerTime(window.start)"
+              :aria-label="`第${index + 1}段开始时间`"
+              @update:formatted-value="updateTimeWindow(index, 'start', $event)"
+            />
+            <span class="long-task-window-dash" aria-hidden="true">–</span>
+            <n-time-picker
+              size="small"
+              format="H:mm"
+              placeholder="停止"
+              :formatted-value="pickerTime(window.end)"
+              :aria-label="`第${index + 1}段停止时间`"
+              @update:formatted-value="updateTimeWindow(index, 'end', $event)"
+            />
+            <span
+              v-if="clockMinute(window.end) === clockMinute(window.start)"
+              class="long-task-window-tag"
+              >全天</span
+            >
+            <span
+              v-else-if="clockMinute(window.end) < clockMinute(window.start)"
+              class="long-task-window-tag"
+              >次日</span
+            >
+          </div>
+          <div class="long-task-window-days" role="group" :aria-label="`第${index + 1}段星期`">
+            <WeekdayToggle
+              v-for="day in everyDay"
+              :key="day"
+              :selected="window.weekdays.includes(day)"
+              :conflict="conflictCells.has(`${index}:${day}`)"
+              :label="`第${index + 1}段${WEEKDAYS[day]}`"
+              @toggle="toggleWeekday(index, day)"
+            >
+              {{ WEEKDAYS[day].slice(1) }}
+            </WeekdayToggle>
+            <n-checkbox
+              class="long-task-window-everyday"
+              size="small"
+              :checked="allDaysSelected(window)"
+              :indeterminate="window.weekdays.length > 0 && !allDaysSelected(window)"
+              :aria-label="`第${index + 1}段每天执行`"
+              @update:checked="updateWindow(index, { weekdays: $event ? everyDay.slice() : [] })"
+            >
+              每天
+            </n-checkbox>
+          </div>
+          <n-select
+            class="long-task-window-kind"
+            size="small"
+            :value="window.task_type ?? 'default'"
+            :options="windowTaskOptions"
+            :consistent-menu-width="false"
+            :aria-label="`第${index + 1}段任务类型`"
+            @update:value="updateWindow(index, { task_type: $event === 'default' ? null : $event })"
+          />
+          <div class="long-task-window-actions">
+            <n-button
+              type="primary"
+              size="small"
+              quaternary
+              :aria-label="`配置第${index + 1}段任务`"
+              @click="configureWindow(window)"
+            >
+              配置
+            </n-button>
+            <n-button
+              type="error"
+              size="small"
+              quaternary
+              :aria-label="`删除第${index + 1}段`"
+              @click="removeTimeWindow(index)"
+            >
+              删除
+            </n-button>
+          </div>
+        </li>
+      </ul>
+      <SettingsNote v-if="conflicts.length" type="error">
+        <template v-if="conflicts.length === 1">{{ describeConflict(conflicts[0]) }}</template>
+        <template v-else>有 {{ conflicts.length }} 处时段冲突。</template>
+        修正冲突前继续使用上次保存的计划。
+        <details v-if="conflicts.length > 1" class="window-conflict-details">
+          <summary>查看冲突时段</summary>
+          <ul>
+            <li v-for="(conflict, index) in conflicts" :key="index">
+              {{ describeConflict(conflict) }}
+            </li>
+          </ul>
+        </details>
+      </SettingsNote>
+      <p v-if="!hasActiveWindow" class="long-task-empty">
+        未选执行时段，空闲长任务暂停自动执行。添加时段并选择星期后开始安排。
+      </p>
+    </section>
+    <section
+      ref="parametersSection"
+      class="long-task-section long-task-config"
+      aria-labelledby="long-task-config-title"
+    >
+      <div class="long-task-section-head">
+        <h4 id="long-task-config-title" class="long-task-section-title">长任务配置</h4>
+      </div>
+      <TaskFields>
+        <TaskField
+          label="任务"
+          help="各类任务的配置分别保存；点击时段的“配置”可以直接打开对应任务。"
+        >
           <n-select
             v-model:value="parameterType"
             :options="taskOptions"
             :consistent-menu-width="false"
+            placeholder="选择任务"
             aria-label="配置类型"
           />
-        </n-form-item>
-      </n-form>
-      <LongTaskParameters :task-type="parameterType" />
+        </TaskField>
+      </TaskFields>
+      <div class="long-task-parameters">
+        <LongTaskParameters :task-type="parameterType" />
+      </div>
     </section>
-  </n-card>
+  </div>
 </template>
 
 <style scoped>
-.long-task-setup {
-  margin-bottom: 16px;
-}
-
-.long-task-weekly {
-  width: 100%;
-  min-width: 0;
-  container-type: inline-size;
-}
-
-.long-task-weekly-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.long-task-table-wrap {
-  overflow-x: auto;
-  border-radius: calc(10px * var(--mower-corner-scale));
-  corner-shape: var(--mower-corner-shape);
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.06),
-    0 4px 12px rgba(0, 0, 0, 0.04);
-}
-
-.long-task-table {
-  width: 100%;
-  min-width: 872px;
-  table-layout: fixed;
-  border-collapse: separate;
-  border-spacing: 0;
-  text-align: center;
-}
-
-.long-task-table :is(th, td) {
-  padding: 0;
-  box-shadow: inset -1px -1px 0 rgba(0, 0, 0, 0.06);
-}
-
-.long-task-table th {
-  height: 40px;
-  font-weight: 600;
-}
-
-.select-all-column {
-  width: 40px;
-}
-
-.time-column {
-  text-align: left;
-}
-
-.window-fields {
+.long-tasks {
   display: grid;
-  grid-template-columns: 230px minmax(208px, 1fr);
-  align-items: center;
-  gap: 8px;
+  gap: 28px;
+  min-width: 0;
+  container: long-task-panel / inline-size;
 }
 
-@container (min-width: 872px) {
-  .weekday-column {
-    width: clamp(36px, calc(36px + (100cqw - 872px) / 12), 62px);
+/* 点“配置”滚到这里时，留出固定在页面顶部的任务标题的高度。 */
+.long-task-config {
+  scroll-margin-top: 96px;
+}
+
+.long-task-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.long-task-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 28px;
+  padding-inline: 2px;
+}
+
+.long-task-section-title {
+  margin: 0;
+  color: var(--mower-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.long-task-section-count {
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+}
+
+.long-task-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  color: var(--mower-text-muted);
+  font-size: 12px;
+  list-style: none;
+}
+
+.long-task-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.long-task-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.long-task-add {
+  margin-left: auto;
+}
+
+/* 时段列表：与设置行相同的带边框表面，一段一行；星期按钮使用这段任务在本周安排中的颜色。 */
+.long-task-windows {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius);
+  corner-shape: var(--mower-corner-shape);
+  background: var(--mower-surface);
+  list-style: none;
+  container: long-task-windows / inline-size;
+}
+
+.long-task-window {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto minmax(150px, 1fr) auto;
+  grid-template-areas: 'time days kind actions';
+  align-items: center;
+  gap: 10px 18px;
+  padding: 11px 10px 11px 16px;
+  transition: background-color 120ms ease;
+}
+
+.long-task-window + .long-task-window {
+  border-top: 1px solid var(--settings-border);
+}
+
+.long-task-window--focused {
+  background: color-mix(in srgb, var(--mower-control-hover) 60%, transparent);
+}
+
+.long-task-window:first-child {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
+.long-task-window:last-child {
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+
+.long-task-window-time {
+  display: flex;
+  grid-area: time;
+  align-items: center;
+  gap: 6px;
+}
+
+.long-task-window-time .n-time-picker {
+  width: 88px;
+}
+
+.long-task-window-dash {
+  color: var(--mower-text-muted);
+}
+
+.long-task-window-tag {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--mower-control-surface);
+  color: var(--mower-text-muted);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.long-task-window-days {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: days;
+  align-items: center;
+  gap: 4px;
+}
+
+.long-task-window-everyday {
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.long-task-window-kind {
+  grid-area: kind;
+  min-width: 0;
+}
+
+.long-task-window-actions {
+  display: flex;
+  grid-area: actions;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* 内容区较窄时一段分两行：上面是时间和任务，下面是星期和操作。 */
+@container long-task-windows (max-width: 860px) {
+  .long-task-window {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: 'time kind' 'days actions';
+  }
+
+  .long-task-window-kind {
+    justify-self: end;
+    width: 100%;
+    max-width: 300px;
   }
 }
 
-.long-task-table .weekly-plan-day-cell.window-conflict {
-  background: var(--mower-error-block, rgba(208, 48, 80, 0.1));
-  color: var(--mower-error-text, #d03050);
-}
+@container long-task-windows (max-width: 520px) {
+  .long-task-window {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'time' 'kind' 'days' 'actions';
+    padding-left: 16px;
+  }
 
-.window-conflict-alert {
-  margin-top: 8px;
+  .long-task-window-kind {
+    justify-self: stretch;
+    width: 100%;
+  }
+
+  .long-task-window-actions {
+    justify-content: flex-start;
+    margin-left: -8px;
+  }
 }
 
 .window-conflict-details {
@@ -398,85 +726,26 @@ function configureWindow(window) {
   padding-inline-start: 20px;
 }
 
-@container (max-width: 871px) {
-  .long-task-table {
-    min-width: 648px;
-  }
-
-  .time-column {
-    width: 224px;
-  }
-
-  .time-column .time-inputs {
-    column-gap: 4px;
-  }
-
-  td.time-column .window-fields {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-    padding: 5px 0;
-  }
-
-  th.time-column .window-fields {
-    grid-template-columns: auto auto;
-    justify-content: start;
-    gap: 0;
-  }
-
-  th.time-column .window-fields span + span::before {
-    content: '/';
-    margin-inline: 8px;
-  }
+.long-task-empty {
+  margin: 0;
+  padding-inline: 2px;
+  color: var(--mower-text-muted);
+  font-size: 13px;
 }
 
-.long-task-table .time-column {
-  padding: 0 8px;
+/* 各类长任务的配置仍是表单：放进与设置行相同的带边框表面，和上方的任务选择一致。 */
+.long-task-parameters {
+  container: long-task-parameters / inline-size;
+  padding: 16px var(--settings-row-inline);
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius);
+  corner-shape: var(--mower-corner-shape);
+  background: var(--mower-surface);
 }
 
-.window-action {
-  width: 112px;
-}
-
-.window-buttons {
-  display: flex;
-  justify-content: center;
-  gap: 6px;
-}
-
-@container (max-width: 700px) {
-  .long-task-table {
-    min-width: 616px;
+@media (prefers-reduced-motion: reduce) {
+  .long-task-window {
+    transition: none;
   }
-
-  .select-all-column {
-    width: 36px;
-  }
-
-  .window-action {
-    width: 92px;
-  }
-
-  .window-buttons {
-    gap: 4px;
-  }
-
-  .window-buttons :deep(.n-button) {
-    padding-inline: 6px;
-  }
-}
-
-.task-parameters h3 {
-  margin: 0 0 12px;
-}
-
-.time-inputs {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) 28px;
-  align-items: center;
-  gap: 6px;
-}
-
-.time-inputs small {
-  white-space: nowrap;
 }
 </style>

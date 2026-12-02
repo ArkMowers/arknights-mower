@@ -450,13 +450,17 @@ def load_task_settings_layout() -> str:
     return value if value in ("checklist", "waterfall") else "checklist"
 
 
-def _valid_task_settings_favorites(value: object) -> bool:
+def _valid_key_list(value: object) -> bool:
     return (
         isinstance(value, list)
         and len(value) <= _MAX_KNOWN_KEYS
         and all(_valid_key(item) for item in value)
         and len(set(value)) == len(value)
     )
+
+
+def _valid_task_settings_favorites(value: object) -> bool:
+    return _valid_key_list(value)
 
 
 def load_task_settings_favorites() -> list[str]:
@@ -466,6 +470,55 @@ def load_task_settings_favorites() -> list[str]:
         if _valid_task_settings_favorites(value)
         else ["device", "stage-plan", "long"]
     )
+
+
+def load_configuration_layout() -> str:
+    """任务配置与设置分成两页（separate），或连成一页（combined）。"""
+    data = read_gui_data(strict=True)
+    value = data.get("configuration_layout")
+    if value in ("separate", "combined"):
+        return value
+    # 旧版全部设置选择瀑布流（所有设置排成一页）的用户，默认把任务配置和设置连成一页。
+    return "combined" if data.get("task_settings_layout") == "waterfall" else "separate"
+
+
+def _valid_navigation_order(value: object) -> bool:
+    return (
+        isinstance(value, dict)
+        and value.keys() <= {"groups", "entries"}
+        and all(_valid_key_list(value.get(key, [])) for key in ("groups", "entries"))
+    )
+
+
+def _navigation_order(value: dict) -> dict:
+    return {
+        "groups": list(value.get("groups", [])),
+        "entries": list(value.get("entries", [])),
+    }
+
+
+def load_navigation_order(key: str) -> dict:
+    """任务配置或设置右侧导航的顺序；分组和条目都为空时按默认顺序排列。"""
+    value = read_gui_data(strict=True).get(key)
+    return (
+        _navigation_order(value)
+        if _valid_navigation_order(value)
+        else {"groups": [], "entries": []}
+    )
+
+
+_NAVIGATION_WIDTH_RANGE = (160, 640)
+
+
+def _valid_navigation_width(value: object) -> bool:
+    low, high = _NAVIGATION_WIDTH_RANGE
+    return value is None or (type(value) is int and low <= value <= high)
+
+
+def load_configuration_navigation_width() -> int | None:
+    """任务配置和设置右侧导航的宽度（CSS 像素）；没有保存时为 None，按页面默认宽度显示。"""
+    value = read_gui_data(strict=True).get("configuration_navigation_width")
+    return value if _valid_navigation_width(value) else None
 
 
 def load_task_queue_display() -> str:
@@ -561,6 +614,14 @@ def save_appearance(changes: dict) -> dict:
             "任务配置显示方式无效",
         ),
         "task_settings_favorites": (list, None, "常用设置列表无效"),
+        "configuration_layout": (
+            str,
+            ("separate", "combined"),
+            "任务配置与设置的排列方式无效",
+        ),
+        "task_navigation_order": (dict, None, "任务导航顺序无效"),
+        "settings_navigation_order": (dict, None, "设置导航顺序无效"),
+        "configuration_navigation_width": (object, None, "导航宽度无效"),
         "task_queue_display": (str, ("portraits", "names"), "任务列表显示方式无效"),
         "running_log_layout": (str, None, "运行日志布局无效"),
         "base_report_mode": (str, ("standard", "stock"), "基建报表显示方式无效"),
@@ -586,8 +647,18 @@ def save_appearance(changes: dict) -> dict:
                 key == "task_settings_favorites"
                 and not _valid_task_settings_favorites(value)
             )
+            or (
+                key.endswith("_navigation_order") and not _valid_navigation_order(value)
+            )
+            or (
+                key == "configuration_navigation_width"
+                and not _valid_navigation_width(value)
+            )
         ):
             raise ValueError(message)
+    for key, value in values.items():
+        if key.endswith("_navigation_order"):
+            values[key] = _navigation_order(value)
     if values.get("watermark_visible") is False:
         if changes.get("watermark_confirmation") != _WATERMARK_CONFIRMATION:
             raise ValueError("隐藏版本水印前，请输入：反馈问题时务必说明具体版本")

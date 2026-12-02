@@ -3,6 +3,7 @@ import { computed, inject, reactive, ref, watch, onBeforeUnmount } from 'vue'
 import { incomeSettingsUrl } from '@/utils/incomeSettings'
 import { createIncomeSanityValuation, sanityItems } from '@/riic/incomeSanity'
 import { potentialPresets, yellowValuePresets } from '@/riic/incomeCertificates'
+import { renderItemLabel } from '@/utils/item_select'
 
 const props = defineProps({ valuation: Object, recruitment: Array, disabled: Boolean })
 const emit = defineEmits(['saved', 'busy'])
@@ -151,6 +152,7 @@ const display = (value) =>
         ><n-select
           v-model:value="material"
           :options="materialOptions"
+          :render-label="renderItemLabel"
           filterable
           :disabled="disabled || busy || !valuation"
       /></label>
