@@ -326,10 +326,6 @@ onBeforeUnmount(() => observer?.disconnect())
   color: var(--mower-primary-text);
 }
 
-.settings-nav-row--active .settings-nav-label {
-  font-weight: 600;
-}
-
 .settings-nav-row--off:not(.settings-nav-row--active) .settings-nav-icon {
   opacity: 0.7;
 }

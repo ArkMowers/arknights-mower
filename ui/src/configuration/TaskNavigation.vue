@@ -301,10 +301,6 @@ onBeforeUnmount(() => observer?.disconnect())
   color: var(--mower-primary-text);
 }
 
-.task-nav-row--active .task-nav-label {
-  font-weight: 600;
-}
-
 .task-nav-row--off:not(.task-nav-row--active) .task-nav-link {
   color: var(--mower-text-muted);
 }
