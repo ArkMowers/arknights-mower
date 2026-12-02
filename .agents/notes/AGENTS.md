@@ -8,7 +8,7 @@ For creation, repair, supersession or consolidation, apply [record ownership](RE
 
 ## 2. Lifecycle Taxonomy
 
-For a state change, read [lifecycle criteria](README.md#lifecycle-criteria) and [body conversion](README.md#moving-between-lifecycles).
+For a state change, read [lifecycle criteria](README.md#lifecycle-criteria) and [body conversion](README.md#moving-between-lifecycles). For deleting, archiving or keeping active records in an audit, read [pruning](README.md#pruning-the-active-corpus). [Archived records](archived/AGENTS.md) are frozen.
 
 ## 3. Category Taxonomy
 

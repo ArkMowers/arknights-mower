@@ -17,7 +17,7 @@ A local repair that reveals an independent contract decision moves that decision
 
 ### Before Implementation
 
-New Python modules that emit application logs apply the [shared logger rule](skills/mower-code-review/SKILL.md#shared-logger).
+New Python modules that emit application logs apply the [shared logger rule](../CODING_STANDARDS.md#shared-logger).
 
 Before changing production behavior, check relevant prior work within the affected scope:
 
@@ -49,11 +49,16 @@ Use one primary workflow for each responsibility. Repository skills own reposito
 | Guarantee and test design | [mower-define-invariant](skills/mower-define-invariant/SKILL.md) | Generic testing skills support observable behavior verification; reuse existing guarantees first. |
 | Document placement | [mower-doc](skills/mower-doc/SKILL.md) | Domain modeling supplies concept analysis; repository routing and approval remain authoritative. |
 | Prose | [mower-prose-standard](skills/mower-prose-standard/SKILL.md) | General prose skills refine wording after placement, without adding records or invariants. |
-| Record transition | [mower-archive-agent-notes](skills/mower-archive-agent-notes/SKILL.md) | Use only for an actual lifecycle change; documentation merges can retain state. |
+| Writing-session residue in existing text | [mower-trim-cot-leakage](skills/mower-trim-cot-leakage/SKILL.md) | The prose standard owns the repository vantage rule; this skill owns the audit and repair workflow. |
+| UI layout, surfaces and navigation | [mower-ui](skills/mower-ui/SKILL.md) | Generic frontend design skills supply technique; its references own Mower's UI conventions. |
+| Record transition and pruning | [mower-archive-agent-notes](skills/mower-archive-agent-notes/SKILL.md) | Use for an actual lifecycle change or a record audit; documentation merges can retain state. |
+| Outgoing checks before a push | [mower-pre-push-checks](skills/mower-pre-push-checks/SKILL.md) | Generic verification skills supply technique; this skill maps changed surfaces to project checks and CI jobs. |
 | Commit writing | [mower-commit](skills/mower-commit/SKILL.md) | mower-commit owns the commit workflow and shared Chinese title rules; mower-pr reads those rules for PR titles. |
 | PR writing | [mower-pr](skills/mower-pr/SKILL.md) | Generic pr supplies presentation ideas; mower-pr owns PR fact selection, the body template and review. |
 
 Each selected skill declares inputs, outputs and a completion condition. Read only references relevant to the task. Do not execute the catalog as a pipeline.
+
+Skills live in `skills/`; generated entries in `../.claude/skills/` let Claude Code discover them and point back here. Instruction files have size budgets in [instruction_budgets.json](../scripts/instruction_budgets.json), counted as Latin words plus CJK characters. When an `AGENTS.md` or `SKILL.md` exceeds its budget, move detail that only some tasks need into a skill reference read on demand; raise a limit only for content every reader of that file needs.
 
 Formal text uses the shared [prose rules](skills/mower-prose-standard/SKILL.md) and their bilingual terminology sources. Apply them to drafts, reviews, skills, templates, reports and publication metadata; ordinary expressions do not automatically become domain concepts or glossary proposals.
 
@@ -69,8 +74,10 @@ Apply these checks when the change crosses a boundary:
 For documentation or governance changes, run:
 
 ```bash
-python scripts/verify_governance.py
+python scripts/verify_governance.py --quick --base <comparison-commit>
 ```
+
+`--quick` scans Avoid terms only in files changed since the comparison commit and widens to every file when the glossary, preserved sources or the scanner change; the other checks always cover the repository. Omit `--quick` for a full local run; CI always runs in full. After adding, renaming or redescribing a skill, regenerate its Claude Code entry with `python scripts/verify_agent_instructions.py --write`.
 
 When governance scripts change, also run their focused suite:
 

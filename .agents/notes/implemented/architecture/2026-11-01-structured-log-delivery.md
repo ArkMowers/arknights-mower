@@ -36,7 +36,7 @@ The file and terminal `BASIC_FORMAT` add an explicitly supplied business prefix 
 
 ## Verification
 
-The following measurements and test results were recorded during the original 2026-11-01 to 2026-11-04 work. They are historical evidence, not a fresh replay during this review:
+The following measurements and test results were recorded during the original 2026-11-01 to 2026-11-04 work. They are historical evidence, not a replay during the 2026-11-07–08 review:
 
 - Initial transport tests covered live delivery, history, gap-free subscription, token-authenticated forwarding, the local log-read exception and both frontend payload shapes. Queue consumers and screenshot/archive tests passed after changing from text to structured records.
 - Replaying the 169 local hourly files from 2026-10-22 to 2026-11-01 reduced `get_scene` INFO from 35,000 to 17,797 (49.2%), all scene INFO from 35,385 to 18,182 (48.6%), and all INFO from 79,932 to 62,729 (21.5%). Quiet periods from 30 to 300 seconds produced `get_scene` reductions between 48.7% and 49.4%; 2,592 remaining transitions were between base scenes 205 and 201. The maintainer accepted the measured reduction on 2026-11-01 instead of changing behavior to reach the proposed 50% target. The original estimate that this change alone halved all INFO was incorrect.
@@ -49,7 +49,7 @@ The following measurements and test results were recorded during the original 20
 
 The 2026-11-07–08 review passed focused transport, retention, authentication, business-log and frontend suites. [`log_history_tests.py`](../../../../arknights_mower/tests/log_history_tests.py) and [`log_stream_tests.py`](../../../../arknights_mower/tests/log_stream_tests.py) cover retained history and delivery, while [`log_display_payload_tests.py`](../../../../arknights_mower/tests/log_display_payload_tests.py) checks display snapshots. [`LogOutput.test.js`](../../../../ui/src/components/LogOutput.test.js) and [`mower.test.js`](../../../../ui/src/stores/mower.test.js) cover source copying, grouping, progress, scrolling and reconnection. The queue-order regression failed before the repair and passed after restricting same-time refresh grouping to adjacent tasks.
 
-This review performed no new browser or device run and did not repeat the historical volume replay. The unchanged upstream MAA daily-refresh fixture requires `time.tzset` and cannot run on Windows; that suite is not a passing result. Historical browser and build results describe their earlier source version.
+The 2026-11-07–08 review performed no browser or device run and did not repeat the historical volume replay. The unchanged upstream MAA daily-refresh fixture requires `time.tzset` and cannot run on Windows; that suite is not a passing result. Historical browser and build results describe their earlier source version.
 
 ## Consequences
 

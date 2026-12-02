@@ -8,7 +8,7 @@ Use the entries relevant to changed call paths. Follow each owning contract for 
 
 ## 1. Universal Hygiene & Resource Contracts (All Subsystems)
 
-- [ ] **Shared Logger**: Do application log calls follow the [shared logger rule](../SKILL.md#shared-logger), including import-cycle handling and the documented offline-analysis and output-channel exceptions?
+- [ ] **Shared Logger**: Do application log calls follow the [shared logger rule](../../../../CODING_STANDARDS.md#shared-logger), including import-cycle handling and the documented offline-analysis and output-channel exceptions?
 
 - [ ] **Zero Issue Numbers**: Does changed text follow the [root execution constraints](../../../../AGENTS.md#4-global-execution-constraints)?
 - [ ] **Monotonic Deadline Budgets**: Do process, socket and polling callers honor their deadlines through failure paths? See the [resource lifecycle contract](../../../../CODING_STANDARDS.md#3-concurrency--resource-lifecycle).
@@ -167,7 +167,7 @@ Use the entries relevant to changed call paths. Follow each owning contract for 
 
 ### 2.3 Presentation Layer (UI)
 
-- [ ] **Single Navigation Definition**: Do the desktop sidebar, mobile tab bar and mobile page drawer render each page from the shared navigation definition, with safe external links and route-derived highlighting? See the [navigation rules](../../../../ui/AGENTS.md#2-navigation-shell).
+- [ ] **Single Navigation Definition**: Do the desktop sidebar, mobile tab bar and mobile page drawer render each page from the shared navigation definition, with safe external links and route-derived highlighting? See the [navigation rules](../../mower-ui/references/navigation-shell.md).
 
 - [ ] **Read Only Base Groups**: Do immutable preset browsing and filters preserve browser storage, Scheduling Plans and unknown ownership? See the [group boundary](../../../../docs/subsystems/base-scheduler.md#read-only-base-groups).
 - [ ] **Isolated Group Estimates**: Do selected skill mode, average-output choice, manual Jaye stage and accessory conditions remain page-local, with facility outputs separated and invalid staffing withheld? Do roster and normalized facility conditions come from one cached snapshot? See the [estimate boundary](../../../../docs/subsystems/base-scheduler.md#isolated-group-estimates).

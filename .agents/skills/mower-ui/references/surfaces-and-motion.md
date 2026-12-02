@@ -1,0 +1,8 @@
+# Surfaces and Motion
+
+Conventions for hints, floating surfaces, scrolling and page decoration.
+
+- **Hover Tips**: A plain text hint is a `title` attribute; `components/HoverTips.vue`, mounted once in `App.vue`, shows it as the themed tip described in [Hover Tips](../../../../docs/subsystems/web-access.md#hover-tips). Do not wrap a plain text hint in `n-tooltip`; keep `n-tooltip` for content that is not plain text, such as help with links or formatting. Use `data-tip-placement` for another side and `aria-keyshortcuts` for a shortcut label.
+- **Dark Floating Surfaces**: In the dark theme, tips, hover cards, menus and chart tooltips sit on a gray surface lighter than the page and its cards, with a thin light outline, as `--mower-tooltip` and `styles/logGlassSurface.css` do. Do not give a floating surface the page or card color; it merges with the dark page.
+- **Smooth Wheel**: `utils/smoothScroll.js`, installed once in `App.vue`, animates mouse-wheel notches in every scroll area as described in [Smooth Scrolling](../../../../docs/subsystems/web-access.md#smooth-scrolling). Vertical positioning in code uses its `smoothScrollTo()` or `smoothScrollIntoView()` rather than `scrollIntoView` or `scrollTo` with `behavior: 'smooth'`, so the movement and the 设置 → 界面 → 平滑滚动 switch apply everywhere; do not tie scroll movement to `prefers-reduced-motion`. A component that handles the wheel itself calls `preventDefault()` or marks an ancestor with `data-native-wheel`; code that scrolls an area while a wheel movement may be running reads `pendingScrollTop()` or calls `stopSmoothScroll()` first, as `configuration/taskPageScroll.js` does.
+- **Content-Scoped Watermark**: The watermark covers `n-layout-content` only and never overlays navigation labels.

@@ -57,12 +57,12 @@ The frontend calculator derives maximum-stage skills as separate objects from th
 
 `Arknights数据处理器.获得干员基建描述` retains every upstream building skill. Known room codes use their display labels, including `RECYCLE` as 回收站; unknown room codes remain unchanged in `roomType` and do not abort generation. Skill descriptions, icons and phase conditions retain their upstream values. The frontend derives facility filters from the generated data.
 
-<a id="building-skill-facility-preservation"></a>**Building Skill Facility Preservation** governs this behavior. [Building skill facility preservation](../../.agents/notes/implemented/bug-fix/2026-10-09-resource-facility-preservation.md) records the repair and verification.
+<a id="building-skill-facility-preservation"></a>**Building Skill Facility Preservation** governs this behavior. [Building skill facility preservation](../../.agents/notes/archived/bug-fix/2026-10-09-resource-facility-preservation.md) records the repair and verification.
 
 
 `Arknights数据处理器.添加干员` converts every obtainable operator avatar into a decoded 96×96 WEBP before writing the operator directory. Missing or unreadable source images fail generation with the operator name and code. MowerResource fills missing images from a fixed `ArknightsAssets/ArknightsAssets2` `cn` commit and validates all directory avatars before publication.
 
-**Operator Avatar Completeness** governs this behavior. [Complete operator avatars](../../.agents/notes/implemented/bug-fix/2026-10-09-resource-avatar-completeness.md) records the source repair and verification.
+**Operator Avatar Completeness** governs this behavior. [Complete operator avatars](../../.agents/notes/archived/bug-fix/2026-10-09-resource-avatar-completeness.md) records the source repair and verification.
 
 Every bundled catalog entry has a decoded 96×96 WEBP avatar, and every referenced building-skill icon has a decoded WEBP resource. Room, selection and training name models cover all bundled operator names. The [bundled operator resource tests](../../arknights_mower/tests/bundled_operator_resources_tests.py) check these files independently of the resource-version digest; a matching digest alone does not establish coverage.
 

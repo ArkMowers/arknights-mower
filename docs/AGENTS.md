@@ -12,7 +12,7 @@ Select document content from the affected [Mower boundary](../.agents/skills/mow
 
 - Centralized manual note indices are prohibited.
 - Subsystem specifications link directly to the owning active decision; preserve necessary incoming and outgoing links during merges or lifecycle changes.
-- Relative documentation links resolve to existing targets, and Markdown fragments resolve to heading or explicit HTML anchors.
+- Relative documentation links resolve to existing targets, and Markdown fragments resolve to heading or explicit HTML anchors. Links inside [archived decision records](../.agents/notes/archived/AGENTS.md) are frozen and not checked; links into them must still resolve.
 
 ## 3. Controlled Language & Discipline
 

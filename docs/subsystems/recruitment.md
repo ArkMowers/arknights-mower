@@ -49,7 +49,7 @@ When the solver starts collecting a finished recruitment or opens the tags for a
 
 [Support robot tests](../../arknights_mower/tests/recruit_robot_tests.py) cover the default-off switch, saved configuration, both support robot preservation modes, valid and invalid cached potential, unavailable caches, mixed candidate pools, higher rarities and missing robot tags. Offline scene transitions verify tag selection, adjustment to 3 hours 50 minutes, starting below the permit threshold and refusing to start without a permit. Cache files use temporary directories; device input and notifications use substitutes.
 
-[Offline policy tests](../../arknights_mower/tests/recruit_policy_tests.py) cover both modes, both exception states, single and multiple choices, equivalent results and other rarities. Device initialization and notification delivery are replaced with offline substitutes. The [decision](../../.agents/notes/implemented/simplification/2026-10-11-recruit-manual-selection.md) records the condition correction.
+[Offline policy tests](../../arknights_mower/tests/recruit_policy_tests.py) cover both modes, both exception states, single and multiple choices, equivalent results and other rarities. Device initialization and notification delivery are replaced with offline substitutes. The [decision](../../.agents/notes/archived/simplification/2026-10-11-recruit-manual-selection.md) records the condition correction.
 
 [Progress log tests](../../arknights_mower/tests/recruit_log_tests.py) exercise the solver entry points offline to separate INFO outcomes from DEBUG data, verify both start-confirmation paths and repeated observations, retain manual selection and permit-threshold behavior, and preserve return values and notification inputs.
 

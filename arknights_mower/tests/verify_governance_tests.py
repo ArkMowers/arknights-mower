@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -14,7 +15,13 @@ from unittest.mock import patch
 
 import yaml
 
-from scripts.verify_agent_note_format import verify_agent_notes
+from scripts.verify_agent_instructions import (
+    budget_units,
+    check_budgets,
+    check_claude_entries,
+    write_claude_entries,
+)
+from scripts.verify_agent_note_format import historical_invariants, verify_agent_notes
 from scripts.verify_doc_links import verify_doc_links
 from scripts.verify_glossary_alignment import verify_glossary_alignment
 from scripts.verify_governance import run_all_checks
@@ -1379,6 +1386,9 @@ class VerifyGovernanceTests(unittest.TestCase):
             patch(
                 "scripts.verify_governance.verify_glossary_alignment", return_value=[]
             ),
+            patch(
+                "scripts.verify_governance.verify_agent_instructions", return_value=[]
+            ),
             redirect_stdout(output),
         ):
             result = run_all_checks()
@@ -1390,6 +1400,7 @@ class VerifyGovernanceTests(unittest.TestCase):
             "note structures/references, relative Markdown links and Avoid terms",
             report,
         )
+        self.assertIn("Claude Code skill entries, size budgets", report)
         self.assertIn("Not evaluated: behavior tests", report)
         self.assertIn(
             "concept meaning, glossary approval or implementation status", report
@@ -1401,6 +1412,7 @@ class VerifyGovernanceTests(unittest.TestCase):
             "verify_agent_notes",
             "verify_doc_links",
             "verify_glossary_alignment",
+            "verify_agent_instructions",
         )
         for failed_check in checks:
             with self.subTest(failed_check=failed_check), ExitStack() as stack:
@@ -1472,8 +1484,9 @@ class VerifyGovernanceTests(unittest.TestCase):
                 result, output = self.run_reference_gate(root)
                 self.assertEqual(result, 1)
                 self.assertIn(diagnostic, output)
-                self.assertIn("[Gate 2/3]", output)
-                self.assertIn("[Gate 3/3]", output)
+                self.assertIn("[Gate 2/4]", output)
+                self.assertIn("[Gate 3/4]", output)
+                self.assertIn("[Gate 4/4]", output)
                 self.assertNotIn("STRUCTURAL CHECKS PASSED", output)
 
     def test_invariant_mentions_and_fenced_examples_are_not_declarations(self):
@@ -1578,11 +1591,18 @@ class VerifyGovernanceTests(unittest.TestCase):
                     timeout=15,
                 )
                 self.commit_reference_fixture(root, "historical reference fixture")
-                metadata["test_suites"] = ["arknights_mower/tests/missing_tests.py"]
-                sidecar.write_text(json.dumps(metadata), encoding="utf-8")
+                if lifecycle == "archived":
+                    # An archived record is frozen, so its reference breaks when
+                    # the suite it names disappears rather than through an edit.
+                    missing = "field_tests.py"
+                    (root / "arknights_mower/tests" / missing).unlink()
+                else:
+                    missing = "missing_tests.py"
+                    metadata["test_suites"] = [f"arknights_mower/tests/{missing}"]
+                    sidecar.write_text(json.dumps(metadata), encoding="utf-8")
                 result, output = self.run_reference_gate(root)
                 self.assertEqual(result, expected, output)
-                self.assertIn("missing_tests.py", output)
+                self.assertIn(missing, output)
 
     def test_metadata_overlap_does_not_prove_duplicate_decisions(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2696,6 +2716,295 @@ class VerifyFormalTextTests(unittest.TestCase):
             )
             result = self.run_text_cli(root, "--pr-json", str(draft))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+GOVERNANCE_SCRIPT = REPOSITORY / "scripts/verify_governance.py"
+INSTRUCTION_SCRIPT = REPOSITORY / "scripts/verify_agent_instructions.py"
+NOTES = ".agents/notes"
+
+
+class AgentInstructionCheckTests(unittest.TestCase):
+    def git(self, root, *arguments):
+        return subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "core.hooksPath=",
+                "-c",
+                "commit.gpgsign=false",
+                *arguments,
+            ],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        ).stdout
+
+    def init_repo(self, root, files):
+        for name, text in files.items():
+            path = Path(root) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        self.git(root, "init", "-q")
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "fixture")
+        return self.git(root, "rev-parse", "HEAD").strip()
+
+    def run_cli(self, script, root, *arguments):
+        return subprocess.run(
+            [sys.executable, "-X", "utf8", str(script), *arguments],
+            cwd=root,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+
+    @unittest.skipIf(os.name == "nt", "Windows file names cannot contain ':'")
+    def test_history_reads_never_resolve_commit_paths_as_worktree_files(self):
+        declaration = "- **[INV-REC-07] Field Integrity**: Unread fields stay absent.\n"
+        with tempfile.TemporaryDirectory() as directory:
+            commit = self.init_repo(directory, {"CODING_STANDARDS.md": declaration})
+            # Git also looks up "<commit>:<path>" as a file name unless "--" ends
+            # the revisions; this file makes that lookup fail as it does on mounts
+            # that reject such names.
+            shadow = Path(directory) / f"{commit}:CODING_STANDARDS.md"
+            shadow.write_text("shadow\n", encoding="utf-8")
+            self.assertEqual(
+                historical_invariants(Path(directory), "HEAD"), {"[INV-REC-07]"}
+            )
+
+    def test_archived_records_are_link_targets_but_not_link_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            record = root / f"{NOTES}/archived/bug-fix/2026-09-30-old.md"
+            record.parent.mkdir(parents=True)
+            record.write_text("[moved](../../../../docs/removed.md)\n", "utf-8")
+            guide = root / f"{NOTES}/archived/AGENTS.md"
+            guide.write_text("[guide](missing.md)\n", encoding="utf-8")
+            current = root / "docs/current.md"
+            current.parent.mkdir()
+            current.write_text(
+                "[history](../.agents/notes/archived/bug-fix/2026-09-30-old.md)\n"
+                "[gone](../.agents/notes/archived/bug-fix/2026-09-30-gone.md)\n",
+                encoding="utf-8",
+            )
+
+            errors = verify_doc_links(root)
+
+            self.assertEqual(len(errors), 2, errors)
+            self.assertIn("missing.md", "\n".join(errors))
+            self.assertIn("2026-09-30-gone.md", "\n".join(errors))
+
+    def test_avoid_terms_skip_archived_records_but_check_active_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "CONTEXT.md").write_text(
+                "### Field\n- **_Avoid_**: `ForbiddenTerm`\n", encoding="utf-8"
+            )
+            for lifecycle in ("archived", "implemented"):
+                record = root / f"{NOTES}/{lifecycle}/bug-fix/2026-09-30-old.md"
+                record.parent.mkdir(parents=True)
+                record.write_text("Uses ForbiddenTerm.\n", encoding="utf-8")
+
+            errors = verify_glossary_alignment(root / "CONTEXT.md")
+
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("implemented/bug-fix/2026-09-30-old.md", errors[0])
+
+    def test_quick_cli_scans_changed_files_until_the_glossary_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = self.init_repo(
+                root,
+                {
+                    "CONTEXT.md": "### Field\n- **_Avoid_**: `ForbiddenTerm`\n",
+                    "docs/old.md": "Old ForbiddenTerm and LaterTerm.\n",
+                },
+            )
+            (root / "docs/new.md").write_text("New ForbiddenTerm.\n", "utf-8")
+
+            quick = self.run_cli(GOVERNANCE_SCRIPT, root, "--quick", "--base", base)
+            full = self.run_cli(GOVERNANCE_SCRIPT, root, "--base", base)
+            with (root / "CONTEXT.md").open("a", encoding="utf-8") as context:
+                context.write("### Later\n- **_Avoid_**: `LaterTerm`\n")
+            widened = self.run_cli(GOVERNANCE_SCRIPT, root, "--quick", "--base", base)
+
+            self.assertEqual(quick.returncode, 1, quick.stdout + quick.stderr)
+            self.assertIn("Quick mode", quick.stdout)
+            self.assertIn("docs/new.md:1", quick.stdout)
+            self.assertNotIn("docs/old.md", quick.stdout)
+            self.assertIn("docs/old.md:1", full.stdout)
+            self.assertIn(
+                "docs/old.md:1: Found prohibited term 'LaterTerm'", widened.stdout
+            )
+
+    def test_claude_entries_follow_repository_skills(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skill = root / ".agents/skills/demo-skill/SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text(
+                "---\nname: demo-skill\ndescription: Use when testing entries.\n"
+                "compatibility: repository-local\n---\n\n# Demo\n",
+                encoding="utf-8",
+            )
+            missing = check_claude_entries(root)
+            written = write_claude_entries(root)
+            entry = root / ".claude/skills/demo-skill/SKILL.md"
+            text = entry.read_text(encoding="utf-8")
+            current = check_claude_entries(root)
+
+            self.assertIn("Missing Claude Code entry", "\n".join(missing))
+            self.assertEqual(written, [])
+            self.assertTrue(
+                text.startswith(
+                    "---\nname: demo-skill\n"
+                    "description: Use when testing entries.\n---\n"
+                )
+            )
+            self.assertNotIn("compatibility", text)
+            link = re.search(r"\]\(([^)]+)\)", text)[1]
+            self.assertEqual((entry.parent / link).resolve(), skill.resolve())
+            self.assertEqual(current, [])
+
+            skill.write_text(
+                skill.read_text(encoding="utf-8").replace("testing", "rechecking"),
+                encoding="utf-8",
+            )
+            orphan = root / ".claude/skills/removed-skill"
+            orphan.mkdir()
+            (orphan / "SKILL.md").write_text(
+                text.replace("demo-skill", "removed-skill"), encoding="utf-8"
+            )
+            handwritten = root / ".claude/skills/local-only"
+            handwritten.mkdir()
+            (handwritten / "SKILL.md").write_text(
+                "---\nname: local-only\n---\n", encoding="utf-8"
+            )
+            stale = "\n".join(check_claude_entries(root))
+            rewritten = write_claude_entries(root)
+
+            self.assertIn("Stale Claude Code entry for skill demo-skill", stale)
+            self.assertIn(".claude/skills/removed-skill has no repository", stale)
+            self.assertFalse(orphan.exists())
+            self.assertTrue(handwritten.exists())
+            self.assertEqual(len(rewritten), 1, rewritten)
+            self.assertIn("rechecking", entry.read_text(encoding="utf-8"))
+            self.assertEqual(
+                check_claude_entries(root),
+                [
+                    "Claude Code entry .claude/skills/local-only has no repository "
+                    "skill; run python scripts/verify_agent_instructions.py --write"
+                ],
+            )
+
+    def test_instruction_budgets_count_words_and_cjk_characters(self):
+        self.assertEqual(budget_units("Read the 设置 page's notes"), 6)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "AGENTS.md").write_text("one two three four\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs/AGENTS.md").write_text("一二\n", encoding="utf-8")
+            budgets = root / "scripts/instruction_budgets.json"
+            budgets.parent.mkdir()
+            defaults = {"AGENTS.md": 3, "SKILL.md": 10}
+            budgets.write_text(json.dumps({"defaults": defaults, "files": {}}))
+            exceeded = check_budgets(root)
+            budgets.write_text(
+                json.dumps(
+                    {
+                        "defaults": defaults,
+                        "files": {"AGENTS.md": 4, "gone/AGENTS.md": 9},
+                    }
+                )
+            )
+            raised = check_budgets(root)
+
+            self.assertEqual(len(exceeded), 1, exceeded)
+            self.assertIn("in AGENTS.md: 4 > 3 words", exceeded[0])
+            self.assertEqual(
+                raised, ["Instruction budget names a missing file: gone/AGENTS.md"]
+            )
+
+    def test_cli_lists_single_language_changes_and_rejects_archive_edits(self):
+        implemented = f"{NOTES}/implemented/feature"
+        archived = f"{NOTES}/archived/feature"
+        beta = (
+            "This decision and its original evidence remain useful after archiving.\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = self.init_repo(
+                root,
+                {
+                    f"{implemented}/2026-10-01-alpha.md": "Alpha.\n",
+                    f"{implemented}/2026-10-01-alpha.zh.md": "甲。\n",
+                    f"{implemented}/2026-10-02-beta.md": beta,
+                    f"{implemented}/2026-10-02-beta.zh.md": "乙。\n",
+                    f"{archived}/2026-09-01-gamma.md": "Gamma.\n",
+                    f"{archived}/2026-09-01-gamma.zh.md": "丙。\n",
+                },
+            )
+            (root / f"{implemented}/2026-10-01-alpha.md").write_text(
+                "Alpha, revised.\n", encoding="utf-8"
+            )
+            for suffix in (".md", ".zh.md"):
+                self.git(
+                    root,
+                    "mv",
+                    f"{implemented}/2026-10-02-beta{suffix}",
+                    f"{archived}/2026-10-02-beta{suffix}",
+                )
+            (root / f"{archived}/2026-10-02-beta.md").write_text(
+                beta + "Status: archived.\n", encoding="utf-8"
+            )
+            moved = self.run_cli(INSTRUCTION_SCRIPT, root, "--base", base)
+            (root / f"{archived}/2026-09-01-gamma.md").write_text(
+                "Gamma, repaired.\n", encoding="utf-8"
+            )
+            edited = self.run_cli(INSTRUCTION_SCRIPT, root, "--base", base)
+
+            self.assertEqual(moved.returncode, 0, moved.stdout + moved.stderr)
+            self.assertIn(
+                f"{implemented}/2026-10-01-alpha.md changed without "
+                f"{implemented}/2026-10-01-alpha.zh.md",
+                moved.stdout,
+            )
+            self.assertNotIn("beta", moved.stdout)
+            self.assertEqual(edited.returncode, 1, edited.stdout + edited.stderr)
+            self.assertIn(
+                f"frozen: {archived}/2026-09-01-gamma.md was edited", edited.stdout
+            )
+
+    def test_cli_rejects_edits_when_archived_records_are_renamed(self):
+        archived = f"{NOTES}/archived/feature"
+        original = f"{archived}/2026-09-01-gamma.md"
+        renamed = f"{archived}/2026-09-01-gamma-renamed.md"
+        body = "The archived decision preserves its original context.\n" * 10
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = self.init_repo(root, {original: body})
+            self.git(root, "mv", original, renamed)
+            moved = self.run_cli(INSTRUCTION_SCRIPT, root, "--base", base)
+            (root / renamed).write_text(body + "New sentence.\n", encoding="utf-8")
+            edited = self.run_cli(INSTRUCTION_SCRIPT, root, "--base", base)
+
+            self.assertEqual(moved.returncode, 0, moved.stdout + moved.stderr)
+            self.assertEqual(edited.returncode, 1, edited.stdout + edited.stderr)
+            self.assertIn(f"frozen: {original} was edited", edited.stdout)
+
+    def test_repository_skill_entries_and_budgets_hold(self):
+        self.assertEqual(check_claude_entries(REPOSITORY), [])
+        self.assertEqual(check_budgets(REPOSITORY), [])
 
 
 if __name__ == "__main__":

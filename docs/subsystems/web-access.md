@@ -119,7 +119,7 @@ Warnings and errors with a usable timestamp in the running log link to time brow
 
 Ordinary export opens a separate start/end range initialized to one hour before and five minutes after the loaded center. Presets extend the preceding interval to six or twenty-four hours; custom ranges may span up to seven days. Unsubmitted browsing dates never change this export source. Screenshots are included by default and may be omitted for a smaller download. Export reads all retained runtime records in the requested interval, including hourly rotated files and complete multiline details, without the display row or detail limits. Log text is compressed and written incrementally; the temporary bundle spills to disk above 16 MiB and closes with the response. The manifest states the requested range and the actual counts of exported logs and screenshots. Expired records cannot be recovered by widening the range. Archive export retains its saved evidence and merged interval independently of ordinary export options.
 
-`GET /diagnostics/timeline?at=<milliseconds>` returns `logs`, `screenshots` (relative paths), and `truncated`. The existing log-read credential boundary applies. The [shared loader decision](../../.agents/notes/implemented/simplification/2026-10-10-log-window-navigation.md) records implementation and verification.
+`GET /diagnostics/timeline?at=<milliseconds>` returns `logs`, `screenshots` (relative paths), and `truncated`. The existing log-read credential boundary applies.
 
 `GET /diagnostics/export?at=<milliseconds>&start=<milliseconds>&end=<milliseconds>&screenshots=0|1` exports an explicit interval under the same log-read boundary. Start and end must be supplied together, start must be nonnegative and earlier than end, and the interval must not exceed seven days. End and the identifying `at` time may be at most one hour in the future. Invalid input returns HTTP 400 before file access. Omitting both range bounds preserves the legacy ten-minute export; omitting `screenshots` includes images. Retained error-archive images in the requested interval supplement ordinary images even after ordinary cleanup.
 
@@ -156,7 +156,7 @@ The startup worker waits for the active software update operation to finish. Whe
 
 Software update restarts preserve the recorded task-run state independently of `start_automatically`: running instances use the [update restart planning mode](process-recovery.md#update-restart-planning). Stopped tasks remain stopped, including after source Git updates and background restarts. Installation-failure rollback uses the same startup mode. Configuration, mastery plans and database records remain intact. [Task-run intent and startup modes](process-recovery.md#dispatch-recovery) define recovery and replacement-job handling. `MOWER_RESUME_MODE` values `0`, `1` and `3` select that task mode explicitly. Software update workers send mode `0` with `MOWER_UPDATE_REPLAN=1`; current desktop launchers select mode `3`, while older launchers retain the saved queue through mode `0`. Older update workers do not send the new flag and retain their original startup behavior. Ordinary process-operation restarts set `MOWER_RESUME_MODE=preserve`: `MOWER_RESUME_RUN=1` starts mode `2`, while a previously stopped task stays stopped regardless of the saved autostart option. A legacy update restart without an explicit mode also uses mode `2` when `MOWER_RESUME_RUN=1`. Other hosts that do not claim desktop startup ownership retain their existing frontend fallback; this change does not alter the separate Android launcher.
 
-The [desktop startup decision](../../.agents/notes/implemented/bug-fix/2026-10-11-desktop-process-autostart.md) records the cause and verification.
+The [desktop startup decision](../../.agents/notes/archived/bug-fix/2026-10-11-desktop-process-autostart.md) records the cause and verification.
 
 ## 6. Frontend Navigation
 
@@ -164,7 +164,7 @@ For GET and HEAD requests, an explicit positive `text/html` Accept entry and a m
 
 JSON clients, wildcard Accept requests and non-read methods retain API dispatch and credential checks. Documentation files and directories retain their static responses. Unknown APIs and missing assets retain 404 responses; unknown extensionless page navigation outside API and resource prefixes retains Vue's missing-page display.
 
-The [navigation dispatch decision](../../.agents/notes/implemented/bug-fix/2026-10-12-frontend-navigation-dispatch.md) records the defect and focused verification.
+The [navigation dispatch decision](../../.agents/notes/archived/bug-fix/2026-10-12-frontend-navigation-dispatch.md) records the defect and focused verification.
 
 ### Startup Screen
 

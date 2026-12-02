@@ -206,8 +206,10 @@ def historical_invariants(repo_root: Path, reference: str) -> set[str]:
         if not path:
             continue
         relative = path.decode("utf-8", errors="surrogateescape")
+        # The trailing "--" ends revisions, so Git does not also look up the
+        # "<commit>:<path>" argument as a worktree file name.
         content = subprocess.run(
-            ["git", "show", "--end-of-options", f"{reference}:{relative}"],
+            ["git", "show", "--end-of-options", f"{reference}:{relative}", "--"],
             cwd=repo_root,
             capture_output=True,
             timeout=10,
