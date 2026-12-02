@@ -11,6 +11,7 @@ import { evaluateDormitoryRecovery } from './vendor/engine/dormitoryRecovery'
 import { evaluateRecycleEfficiency } from './vendor/engine/supportFacilities/recycle'
 import { currentMoraleRates } from './vendor/engine/morale'
 import { clueEfficiency } from './incomeClues'
+import { recruitmentEfficiency } from './incomeRecruitment'
 import { calculateIncome } from './incomeWorker'
 import { defaultIncomeSettings } from './income'
 
@@ -154,6 +155,94 @@ it('runs all six new operators through cached-roster income calculation', () => 
   expect(result.success, result.error).toBe(true)
   expect(result.observedHours).toBeCloseTo(24, 6)
   expect(result.summary.orderLmd).toBeGreaterThan(0)
+  expect(result.summary.clueCount).toBeGreaterThan(0)
+  expect(
+    result.diagnostics.filter((d) => /UNKNOWN_OPERATOR|UNQUANTIFIED|INVALID/.test(d.code))
+  ).toEqual([])
+})
+
+it('applies Morpheus’s promoted bonus per level of the dormitory where Iris rests', () => {
+  for (const [phase, base, perLevel] of [
+    [0, 20, 0],
+    [2, 25, 3]
+  ]) {
+    const [c, room] = trade('莫菲丝', phase)
+    c.facilities.dormitories = [5, 2]
+    c.facilityOperatorIds.dormitories = [[], []]
+    c.operatorRecords = {
+      ...c.operatorRecords,
+      ...inventoryOperatorRecords(
+        compileOperatorInventory([{ operator: '爱丽丝', elitePhase: 0, level: 1 }])
+      )
+    }
+    const efficiency = () => evaluateOperators(room, c).efficiencyPercent
+    expect(efficiency()).toBe(103 + base)
+    c.facilityOperatorIds.dormitories[1] = [id('爱丽丝')]
+    c.zeroMoraleOperatorIds = [id('爱丽丝')]
+    expect(efficiency()).toBe(103 + base + 2 * perLevel)
+    c.facilityOperatorIds.dormitories.reverse()
+    expect(efficiency()).toBe(103 + base + 5 * perLevel)
+    c.zeroMoraleOperatorIds = [id('莫菲丝')]
+    expect(efficiency()).toBe(102)
+  }
+})
+
+it.each([
+  [0, 1.35, 0.15],
+  [2, 1.5, 0.2]
+])('applies the office and dormitory skills at elite phase %i', (phase, contact, recovery) => {
+  const c = config()
+  c.operatorRecords = inventoryOperatorRecords(
+    compileOperatorInventory(
+      ['初旬', '罗兰', '莫菲丝'].map((operator) => ({ operator, elitePhase: phase, level: 1 }))
+    )
+  )
+  c.facilities.office = 1
+  c.facilityOperatorIds.office = [id('初旬')]
+  expect(recruitmentEfficiency(c)).toBeCloseTo(contact)
+  expect(currentMoraleRates(c).rates[id('初旬')]).toBeCloseTo(2)
+  c.zeroMoraleOperatorIds = [id('初旬')]
+  expect(recruitmentEfficiency(c)).toBe(1)
+  c.facilities.dormitories = [1]
+  c.facilityOperatorIds.dormitories = [[id('莫菲丝'), id('罗兰')]]
+  const moods = new Map([
+    [id('莫菲丝'), 10],
+    [id('罗兰'), 10]
+  ])
+  expect(evaluateDormitoryRecovery(c, 0, moods, 0).rates.get(id('莫菲丝'))).toBeCloseTo(
+    1.6 + recovery
+  )
+})
+
+it('calculates orders, contacts and clues with the 星星不愿入睡 operators', () => {
+  const names = ['莫菲丝', '初旬', '罗兰']
+  const plans = (agent) => [{ agent, group: '', replacement: [] }]
+  const plan = {
+    default: 'plan1',
+    conf: { workaholic: names.join(',') },
+    backup_plans: [],
+    plan1: {
+      room_1_1: { name: '贸易站', product: 'lmd', plans: plans('莫菲丝') },
+      room_1_3: { name: '发电站', plans: [] },
+      contact: { name: '', plans: plans('初旬') },
+      meeting: { name: '', plans: plans('罗兰') }
+    }
+  }
+  const result = calculateIncome(plan, {
+    ...defaultIncomeSettings(),
+    warmupDays: 0,
+    sampleDays: 1,
+    weightMode: 'custom',
+    initialInventory: { gold: 10000 },
+    inventorySource: 'manual',
+    operatorMode: 'cache',
+    cachedOperators: fullCatalogIdleInventory().filter((op) =>
+      names.some((name) => id(name) === op.operator)
+    )
+  })
+  expect(result.success, result.error).toBe(true)
+  expect(result.summary.orderLmd).toBeGreaterThan(0)
+  expect(result.summary.recruitmentCount).toBeGreaterThan(0)
   expect(result.summary.clueCount).toBeGreaterThan(0)
   expect(
     result.diagnostics.filter((d) => /UNKNOWN_OPERATOR|UNQUANTIFIED|INVALID/.test(d.code))

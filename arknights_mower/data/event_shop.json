@@ -1,25 +1,20 @@
 [
   {
-    "activity": "雪山降临1101",
-    "activity_id": "act46sre",
-    "start_ts": 1795291200,
-    "end_ts": 1796155199,
-    "reward_end_ts": 1796500799,
+    "activity": "星星不愿入睡",
+    "activity_id": "act56side",
+    "start_ts": 1796166000,
+    "end_ts": 1797364799,
+    "reward_end_ts": 1797969599,
     "entry_names": [
-      "变革之路",
-      "喀兰之心",
-      "圣巡之旅"
+      "嬉闹惊梦",
+      "美梦时间"
     ],
     "chapters": {
-      "normal": "圣巡之旅",
-      "ex": "变革之路",
-      "s": "喀兰之心"
+      "normal": "美梦时间",
+      "ex": "嬉闹惊梦"
     },
     "token_ids": [
-      "act46side_token_detector_rep_1"
-    ],
-    "token_icon_ids": [
-      "act46side_token_detector"
+      "act56side_token_gift"
     ]
   }
 ]

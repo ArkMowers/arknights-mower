@@ -433,5 +433,10 @@
         "name": "丛林症结",
         "sortByYear": 8,
         "sortWithinYear": 2
+    },
+    {
+        "name": "星星不愿入睡",
+        "sortByYear": 8,
+        "sortWithinYear": 6
     }
 ]

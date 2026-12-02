@@ -1,10 +1,10 @@
 {
   "runtime": "quickjs-ng==0.17.0.2",
-  "sha256": "8abc78f71f5f024a04b9509f5df8331dacf9953ed290ceb0503c536709f06743",
-  "catalog_sha256": "84ea4980941281d3586a68e88c0bd48d8aaa48750ef10e963388c86c6438e9b7",
-  "rules_sha256": "5be16bcba8ef0aee20de565a0efadfefd6e2bdb853ea8ee2c624c51fdd8358bc",
+  "sha256": "5647e25e81570c4aa6b2d9178329b18f2893272ab9f02fd7a8cf9ff076e9725c",
+  "catalog_sha256": "9849aa263c7edc2fcf21389ec90c18ff76479c2752d44ded21389d051e1b2eef",
+  "rules_sha256": "4a55a67c7b3c62a8222253c10a33435233345b4df8e65c9378c088d10658ea18",
   "files": {
-    "arknights_mower/data/riic/operators.json": "84ea4980941281d3586a68e88c0bd48d8aaa48750ef10e963388c86c6438e9b7",
+    "arknights_mower/data/riic/operators.json": "9849aa263c7edc2fcf21389ec90c18ff76479c2752d44ded21389d051e1b2eef",
     "ui/src/riic/runtimeMood.ts": "903c3ada1ea5e8725d3e4d1636b3b3994a7f2cb3ffd634d6f49c83b8256c1448",
     "ui/src/riic/vendor/data/riic-term-evidence.json": "2554416a3e3bfa10e48a338b33279e3cb5bfd2b72861de70eb10166bb8e4d2b5",
     "ui/src/riic/vendor/domain/defaults.ts": "7323b6604de2a5eccb263b721ffbff1985bb4e182f4ef1e115f0ff7ed30da4b6",
@@ -31,7 +31,7 @@
     "ui/src/riic/vendor/engine/supportFacilities/conditions.ts": "5561e274aed8914b8ae88de06064b495ecd4c6e9ccfacffe32e829002f8742f2",
     "ui/src/riic/vendor/engine/supportRecovery.ts": "b8a0318f5249338a58937df7431624f5f0ba9abb5fdad7f3938b5ff813caa75e",
     "ui/src/riic/vendor/engine/timeDependentSkills.ts": "185b65ed925b3aa7abc4cf2ec99eeb5edd8808780dcbc8a6e86f8f47f53b14d2",
-    "ui/src/riic/vendor/engine/tradeConditionalRules.ts": "f2610c3492471b5666ef7e34420ce7be2456e85f83c6d75913cbb14b9dd59e8f",
+    "ui/src/riic/vendor/engine/tradeConditionalRules.ts": "0620f364ec26732bc38a4c18beee586ce2b73f7ef0734e8d5eb90199119eea6f",
     "ui/src/riic/vendor/workbench/compat/mowerAlphaMigration.ts": "ee9f1da604e710f977ad7a99985674853243e24e2bd609ca6db99d99c72e4683",
     "ui/src/riic/vendor/workbench/compat/mowerJson.ts": "5b80d31438e69316853e400911363f5aff41d6b6a76db6a246dd18289eeff841",
     "ui/src/riic/vendor/workbench/defaults.ts": "9c90d6d5f7474f388e3b54afde54245280cd47580dbeb31ba9525e035f519a57",
