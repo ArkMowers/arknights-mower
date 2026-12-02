@@ -12,7 +12,7 @@ vi.mock('pinia', () => ({ storeToRefs: () => state.refs }))
 vi.mock('naive-ui', () => ({ useMessage: () => ({ success: vi.fn(), error: vi.fn() }) }))
 
 const mounted = []
-function mountSetup(component) {
+function mountSetup(component, props) {
   const renderer = createRenderer({
     createElement: () => ({}),
     createText: () => ({}),
@@ -25,7 +25,7 @@ function mountSetup(component) {
     parentNode: () => null,
     nextSibling: () => null
   })
-  const app = renderer.createApp({ ...component, render: () => h('div') })
+  const app = renderer.createApp({ ...component, render: () => h('div') }, props)
   app.provide(ssrContextKey, { modules: new Set() })
   app.mount({})
   mounted.push(app)
@@ -47,9 +47,7 @@ beforeEach(() => {
     maa_stage_ratio_rules: ref([])
   }
   state.config = {
-    refresh_weekly_plan_metadata: vi.fn(async () => {
-      state.refs.maa_weekly_plan_activity_end_times.value = { 活动: 1792699199 }
-    })
+    refresh_weekly_plan_metadata: vi.fn()
   }
   axios.get.mockReset().mockResolvedValue({ data: { stages: [], items: [] } })
 })
@@ -59,21 +57,34 @@ afterEach(() => {
 
 describe('活动数据随资源版本刷新', () => {
   it('资源切换后更新默认结束时间，保留自定切换时间', async () => {
-    const selector = mountSetup(WeeklyPlanSelector)
-    expect(selector.localFallbackTime).toBe(200000)
+    mountSetup(WeeklyPlanSelector, { part: 'plan' })
+    const selector = mountSetup(WeeklyPlanSelector, { part: 'fallback' })
+    state.config.refresh_weekly_plan_metadata
+      .mockImplementationOnce(async () => {
+        state.refs.maa_weekly_plan_activity_end_times.value = { 活动: 1792699199 }
+      })
+      .mockImplementationOnce(async () => {
+        state.refs.maa_weekly_plan_activity_end_times.value = { 活动: 1792785599 }
+      })
+
+    expect(selector.fallbackTime).toBe(200000)
     state.resource.info.current_version = 'new'
-    await vi.waitFor(() => expect(selector.localFallbackTime).toBe(1792699199000))
+    await vi.waitFor(() => expect(selector.fallbackTime).toBe(1792699199000))
+    expect(state.config.refresh_weekly_plan_metadata).toHaveBeenCalledTimes(1)
     state.refs.maa_weekly_plan_activity_switch_times.value = { 活动: 150 }
     state.resource.info.current_version = 'newer'
     await vi.waitFor(() =>
       expect(state.config.refresh_weekly_plan_metadata).toHaveBeenCalledTimes(2)
     )
-    expect(selector.localFallbackTime).toBe(150000)
+    expect(selector.fallbackTime).toBe(150000)
+    expect(state.refs.maa_weekly_plan_activity_switch_times.value).toEqual({ 活动: 150 })
+    state.refs.maa_weekly_plan_activity_switch_times.value = {}
+    expect(selector.fallbackTime).toBe(1792785599000)
     expect(state.refs.maa_weekly_plan.value[0].stage).toEqual(['YW-8'])
   })
 
   it('lets the current weekly plan opt into shop completion switching independently of redemption', () => {
-    const selector = mountSetup(WeeklyPlanSelector)
+    const selector = mountSetup(WeeklyPlanSelector, { part: 'fallback' })
     expect(selector.shopSwitchEnabled).toBe(false)
     selector.shopSwitchEnabled = true
     expect(state.refs.maa_event_shop.value.switch_source).toBe('活动')
