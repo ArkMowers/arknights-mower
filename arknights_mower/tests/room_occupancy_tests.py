@@ -62,6 +62,18 @@ def atlas():
 @pytest.fixture
 def frame(atlas):
     def get(tag):
+        if tag in ("remove-bed-3-top", "remove-bed-5-top"):
+            upper = get("remove-bed-1-top")
+            lower = get(tag.replace("top", "bottom"))
+            upper[553:744, 1460:1805] = lower[323:514, 1460:1805]
+            upper[1003:1060, 1595:] = lower[1003:1060, 1595:]
+            return upper
+        if tag == "handover-bottom":
+            upper = get("handover-top")
+            lower = get("remove-bed-4-bottom")
+            lower[323:702, 1460:1805] = upper[553:932, 1460:1805]
+            lower[1003:1060, 1595:] = upper[1003:1060, 1595:]
+            return lower
         tile = list(CASES).index(tag)
         x, y = tile % 4 * 345, tile // 4 * 888
         gray = np.zeros((1080, 1920), np.uint8)
@@ -187,7 +199,9 @@ def room_reader(frame):
         def install(gray):
             recog._gray = gray
             recog._img = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
-            recog.capture_started_at += timedelta(seconds=1)
+            recog.capture_started_at = (recog.capture_started_at or STAMP) + timedelta(
+                seconds=1
+            )
 
         install(frame(tag))
         s.get_color = lambda point: recog.img[point[1], point[0]]
@@ -332,31 +346,81 @@ def test_unplanned_work_room_rechecks_cards_beyond_a_short_footer(room_reader, f
 
 
 @pytest.mark.parametrize(
-    ("tag", "swipes"),
+    "tag",
     [
-        ("compact-three-top", 0),
-        ("compact-three-bottom", 1),
-        ("remove-bed-4-top", 1),
-        ("remove-bed-4-bottom", 1),
-        ("remove-bed-1-top", 1),
-        ("remove-bed-1-bottom", 0),
-        ("remove-bed-3-bottom", 0),
-        ("remove-bed-5-bottom", 0),
-        ("clear-hi-off-pair_top", 0),
-        ("clear-hi-off-pair_bottom", 1),
+        "compact-three-top",
+        "compact-three-bottom",
+        "remove-bed-4-top",
+        "remove-bed-4-bottom",
+        "remove-bed-1-top",
+        "remove-bed-1-bottom",
+        "remove-bed-3-bottom",
+        "remove-bed-5-bottom",
+        "clear-hi-off-pair_top",
+        "clear-hi-off-pair_bottom",
     ],
 )
-def test_only_skip_scroll_after_all_visible_names_are_identified(
-    room_reader, tag, swipes
-):
+def test_five_slot_roster_checks_both_ends_with_one_swipe(room_reader, tag):
     s, _ = room_reader(tag)
     result = s.get_agent_from_room(DORM, strict_observation=True)
     expected = CASES[tag][1]
     assert tuple(r["agent"] for r in result) == expected
-    assert s.swipe.call_count == swipes
-    assert name_reads(s) == sum(bool(n) for n in expected)
-    assert full_icon_searches(s) == 5 * swipes
-    assert s.detect_room.call_count == 1 + swipes
+    assert all(row.get("observed", True) for row in result)
+    s.swipe.assert_called_once()
+    assert full_icon_searches(s) <= 5
+    assert s.detect_room.call_count == 2
+
+
+def test_lower_first_roster_rejects_a_changed_overlapping_card(room_reader, frame):
+    s, install = room_reader("remove-bed-1-bottom")
+    upper = frame("remove-bed-1-top")
+    upper[578:633, 1460:1785] = frame("clear-hi-off-pair_top")[578:633, 1460:1785]
+    s.swipe.side_effect = lambda *args, **kwargs: install(upper)
+
+    with pytest.raises(RecognizeError, match="原名单"):
+        s.get_agent_from_room(DORM, strict_observation=True)
+
+    s.op_data.update_detail.assert_not_called()
+    s._reconcile_room_observation.assert_not_called()
+    s.swipe.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("first", "footer"),
+    [
+        ("handover-top", "clear-hi-off-pair_top"),
+        ("handover-bottom", "compact-three-bottom"),
+    ],
+)
+def test_plausible_short_footer_cannot_hide_occupied_beds(
+    room_reader, frame, first, footer
+):
+    s, install = room_reader("handover-top")
+    gray = frame(first)
+    gray[1003:1060, 1595:] = frame(footer)[1003:1060, 1595:]
+    install(gray)
+
+    rows = s.get_agent_from_room(DORM, strict_observation=True)
+
+    assert tuple(row["agent"] for row in rows) == FULL
+    assert all(row.get("observed", True) for row in rows)
+    s.swipe.assert_called_once()
+
+
+def test_short_footer_cannot_confirm_an_unreadable_hidden_bed(room_reader, frame):
+    s, install = room_reader("handover-top")
+    upper = frame("handover-top")
+    upper[1003:1060, 1595:] = frame("clear-hi-off-pair_top")[1003:1060, 1595:]
+    install(upper)
+    lower = frame("handover-bottom")
+    lower[766:821, 1460:1785] = 49
+    s.swipe.side_effect = lambda *args, **kwargs: install(lower)
+
+    rows = s.get_agent_from_room(DORM)
+
+    assert tuple(row["agent"] for row in rows[:4]) == FULL[:4]
+    assert rows[4]["observed"] is False
+    s.swipe.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -427,11 +491,12 @@ def test_slot_by_slot_fallback_rejects_a_second_slot_for_the_same_resident(
     s._reconcile_room_observation.assert_not_called()
 
 
+@pytest.mark.parametrize("planned", [1, 3])
 @pytest.mark.parametrize("footer", ["hidden", "plausible_single_slot"])
-def test_visible_extra_work_slots_survive_a_short_plan_and_a_bad_footer(
-    room_reader, frame, footer
+def test_visible_extra_work_slots_survive_a_bad_footer(
+    room_reader, frame, footer, planned
 ):
-    s, install = room_reader("b102-empty1", planned=1)
+    s, install = room_reader("b102-empty1", planned=planned)
     gray = frame("b102-empty1")
     gray[1003:1060, 1595:] = (
         0 if footer == "hidden" else frame("m203-initial")[1003:1060, 1595:]
@@ -441,6 +506,118 @@ def test_visible_extra_work_slots_survive_a_short_plan_and_a_bad_footer(
     assert tuple(r["agent"] for r in rows) == CASES["b102-empty1"][1]
     assert full_icon_searches(s) == 3
     s.swipe.assert_not_called()
+
+
+@pytest.mark.parametrize("tag", ["b102-empty1", "b102-empty2"])
+@pytest.mark.parametrize("strict", [False, True])
+def test_short_footer_keeps_a_slot_with_an_obscured_card_edge(
+    room_reader, frame, tag, strict
+):
+    s, install = room_reader(tag, planned=3)
+    _, expected = CASES[tag]
+    s.op_data.operators = {name: s.op_data.operators[name] for name in expected if name}
+    s.op_data.room_observations = {}
+    s._observe_rescue_staffing_log = Mock()
+    s._reconcile_room_observation = (
+        BaseSchedulerSolver._reconcile_room_observation.__get__(s)
+    )
+    gray = frame(tag)
+    gray[1003:1060, 1595:] = frame("m302-empty1")[1003:1060, 1595:]
+    gray[552:554, 1795:1805] = 120
+    install(gray)
+
+    observed = s.get_agent_from_room(B102, strict_observation=strict)
+
+    assert tuple(row["agent"] for row in observed) == expected
+    assert all(row.get("observed", True) for row in observed)
+    if expected[2]:
+        resident = s.op_data.operators[expected[2]]
+        assert (resident.current_room, resident.current_index) == (B102, 2)
+
+
+def test_read_name_keeps_work_slot_even_when_edge_looks_like_background(
+    room_reader, frame
+):
+    s, install = room_reader("b102-empty1", planned=2)
+    gray = frame("b102-empty1")
+    gray[1003:1060, 1595:] = frame("m302-empty1")[1003:1060, 1595:]
+    gray[552:633, 1800] = 240
+    install(gray)
+
+    rows = s.get_agent_from_room(B102, strict_observation=True)
+
+    assert tuple(row["agent"] for row in rows) == CASES["b102-empty1"][1]
+    assert name_reads(s) == 2
+    s.swipe.assert_not_called()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_short_footer_does_not_confirm_departure_from_an_obscured_slot(
+    room_reader, frame, strict
+):
+    tag = "b102-empty1"
+    s, install = room_reader(tag, planned=3)
+    _, names = CASES[tag]
+    s.op_data.operators = {name: s.op_data.operators[name] for name in names if name}
+    s.op_data.room_observations = {B102: 4}
+    s._reconcile_room_observation = (
+        BaseSchedulerSolver._reconcile_room_observation.__get__(s)
+    )
+    gray = frame(tag)
+    gray[1003:1060, 1595:] = frame("m302-empty1")[1003:1060, 1595:]
+    gray[552:554, 1795:1805] = 120
+    gray[578:633, 1460:1785] = 120
+    install(gray)
+
+    if strict:
+        with pytest.raises(RecognizeError, match="第 3 槽位未核实"):
+            s.get_agent_from_room(B102, strict_observation=True)
+    else:
+        rows = s.get_agent_from_room(B102)
+        assert tuple(row["agent"] for row in rows[:2]) == names[:2]
+        assert rows[2]["observed"] is False
+    resident = s.op_data.operators[names[2]]
+    assert (resident.current_room, resident.current_index) == (B102, 2)
+    assert s.op_data.room_observations == {B102: 4}
+
+
+def test_clear_short_room_replaces_a_previously_observed_longer_roster(room_reader):
+    tag = "m302-empty1"
+    s, _ = room_reader(tag, planned=3)
+    room, names = CASES[tag]
+    former_resident = s.op_data.operators[WORK[2]]
+    former_resident.current_index = 2
+    s.op_data.operators = {
+        names[1]: s.op_data.operators[names[1]],
+        WORK[2]: former_resident,
+    }
+    s.op_data.room_observations = {room: 4}
+    s._observe_rescue_staffing_log = Mock()
+    s._reconcile_room_observation = (
+        BaseSchedulerSolver._reconcile_room_observation.__get__(s)
+    )
+
+    rows = s.get_agent_from_room(room, strict_observation=True)
+
+    assert tuple(row["agent"] for row in rows) == names
+    assert (former_resident.current_room, former_resident.current_index) == ("", -1)
+    assert s.op_data.room_observations == {room: 5}
+    s.sleep.assert_not_called()
+
+
+def test_short_room_ignores_bright_pixels_outside_its_cards(room_reader, frame):
+    tag = "m302-empty1"
+    s, install = room_reader(tag, planned=3)
+    gray = frame(tag)
+    gray[598:610, 1470:1475] = 255
+    install(gray)
+
+    room, expected = CASES[tag]
+    observed = s.get_agent_from_room(room, strict_observation=True)
+
+    assert tuple(row["agent"] for row in observed) == expected
+    assert full_icon_searches(s) == 0
+    s.sleep.assert_not_called()
 
 
 def test_work_room_does_not_scroll_for_slots_beyond_its_capacity(room_reader):
@@ -461,8 +638,9 @@ def test_card_alignment_is_required_before_using_the_count(room_reader):
 
 
 @pytest.mark.parametrize("masked", [False, True])
+@pytest.mark.parametrize("obscured", [None, "edge", "edge-and-name"])
 def test_extra_card_on_timer_retry_invalidates_a_short_room_observation(
-    room_reader, frame, masked
+    room_reader, frame, masked, obscured
 ):
     s, install = room_reader("m203-initial")
     original = frame("m203-initial")
@@ -479,6 +657,12 @@ def test_extra_card_on_timer_retry_invalidates_a_short_room_observation(
         gray = frame("b102-initial")
         gray[135:326, 1460:1805] = original[135:326, 1460:1805]
         gray[1003:1060, 1595:] = original[1003:1060, 1595:]
+        if obscured:
+            gray[343:345, 1795:1805] = 120
+            gray[552:554, 1795:1805] = 120
+        if obscured == "edge-and-name":
+            gray[369:424, 1460:1785] = 120
+            gray[578:633, 1460:1785] = 120
         install(gray)
         return STAMP + timedelta(hours=1)
 
@@ -489,21 +673,62 @@ def test_extra_card_on_timer_retry_invalidates_a_short_room_observation(
     s._reconcile_room_observation.assert_not_called()
 
 
-@pytest.mark.parametrize(("tag", "planned"), [("b102-empty1", 1), ("m302-empty1", 3)])
+@pytest.mark.parametrize(
+    ("strict", "force_mood"), [(False, False), (True, False), (True, True)]
+)
+@pytest.mark.parametrize(
+    ("tag", "planned"),
+    [
+        ("b102-empty1", 1),
+        ("m203-initial", 3),
+        ("m203-empty1", 3),
+        ("m302-initial", 3),
+        ("m302-empty1", 3),
+        ("m302-empty2", 3),
+    ],
+)
 def test_mismatched_plan_reads_actual_slots_without_inventing_vacancies(
-    room_reader, tag, planned
+    room_reader, tag, planned, strict, force_mood
 ):
     s, _ = room_reader(tag, planned=planned)
+    s.read_operator_time.side_effect = None
+    s.read_operator_time.return_value = STAMP + timedelta(hours=8)
     room, names = CASES[tag]
-    result = s.get_agent_from_room(room)
-    assert tuple(row["agent"] for row in result[: len(names)]) == names
-    assert full_icon_searches(s) >= max(planned, len(names))
-    if planned > len(names):
-        assert result[-1]["observed"] is False
+    result = s.get_agent_from_room(
+        room, force_mood=force_mood, strict_observation=strict
+    )
+    assert tuple(row["agent"] for row in result) == names
+    assert all(row.get("observed", True) for row in result)
+    assert full_icon_searches(s) == 0
+    assert name_reads(s) == sum(bool(name) for name in names)
+    s.sleep.assert_not_called()
+    s.swipe.assert_not_called()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("tag", ["m203-empty1", "m302-empty2"])
+@pytest.mark.parametrize("footer", ["hidden", "oversized"])
+def test_physical_cards_set_work_room_capacity_when_footer_is_wrong(
+    room_reader, frame, tag, strict, footer
+):
+    s, install = room_reader(tag, planned=3)
+    gray = frame(tag)
+    gray[1003:1060, 1595:] = (
+        0 if footer == "hidden" else frame("b102-empty3")[1003:1060, 1595:]
+    )
+    install(gray)
+    room, names = CASES[tag]
+    rows = s.get_agent_from_room(room, strict_observation=strict)
+    assert tuple(row["agent"] for row in rows) == names
+    assert all(row.get("observed", True) for row in rows)
+    assert full_icon_searches(s) == len(names)
+    s.swipe.assert_not_called()
+    s.sleep.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    "changed", ["same", "other_slot", "covered", "same_buffer", "same_time"]
+    "changed",
+    ["same", "other_slot", "covered", "stale_footer", "same_buffer", "same_time"],
 )
 def test_timer_retry_rechecks_whole_counted_roster_before_write(
     room_reader, frame, changed
@@ -517,10 +742,16 @@ def test_timer_retry_rechecks_whole_counted_roster_before_write(
 
     def retry(room, index, cord):
         assert (room, index, cord) == (B102, 0, ((1650, 270), (1780, 305)))
-        tag = "b102-empty2" if changed in ("same", "covered") else "b102-empty1"
+        tag = (
+            "b102-empty2"
+            if changed in ("same", "covered", "stale_footer")
+            else "b102-empty1"
+        )
         new = frame(tag)
         if changed == "covered":
             new[1003:1060, 1595:] = 0
+        if changed == "stale_footer":
+            new[1003:1060, 1595:] = frame("m302-empty1")[1003:1060, 1595:]
         if changed in ("same_buffer", "same_time"):
             s.recog.gray[:] = new
             new = s.recog.gray
@@ -531,7 +762,7 @@ def test_timer_retry_rechecks_whole_counted_roster_before_write(
         return expected_deadline
 
     s.read_operator_time.side_effect = retry
-    if changed == "same":
+    if changed in ("same", "covered", "stale_footer"):
         rows = s.get_agent_from_room(B102, [0])
         assert rows[0]["time"] == expected_deadline
         assert tuple(r["agent"] for r in rows) == CASES["b102-empty2"][1]
@@ -756,13 +987,16 @@ def test_edge_card_name_mood_and_raw_countdown_follow_same_offset(
         gray = s.recog.gray.copy()
         gray[323:514, 1460:1785] = frame("clear-hi-off-pair_bottom")[323:514, 1460:1785]
         install(gray)
+        upper = frame("remove-bed-1-top")
+        upper[578:633, 1460:1785] = frame("clear-hi-off-pair_top")[578:633, 1460:1785]
+        s.swipe.side_effect = lambda *args, **kwargs: install(upper)
     captured_at = s.recog.capture_started_at
     rows = s.get_agent_from_room(DORM, [i], read_dorm_evidence=True)
     assert rows[i]["agent"] == name
     assert rows[i]["measured_mood"] == pytest.approx(width * 24 / 310)
     assert rows[i]["recovery_seconds"] == seconds
     assert rows[i]["time"] == captured_at + timedelta(seconds=seconds)
-    s.swipe.assert_not_called()
+    s.swipe.assert_called_once()
     s.read_operator_time.assert_not_called()
 
 
@@ -841,6 +1075,12 @@ def last_dorm_bed(room_reader):
         elif state == "faded":
             clock[:] = (clock * 0.75).astype(np.uint8)
         install(gray)
+        open_other_end = s.swipe.side_effect
+        s.swipe.side_effect = lambda start, movement, **kwargs: (
+            install(gray)
+            if movement[1] < 0
+            else open_other_end(start, movement, **kwargs)
+        )
         return s
 
     return make
@@ -889,8 +1129,8 @@ def test_dorm_evidence_from_one_visible_resident(
         assert last["mood"] < 24
     assert engine.call_count == int(state in ("last_second", "ocr_failed", "timeout"))
     s.read_operator_time.assert_not_called()
-    s.recog.update.assert_not_called()
-    s.swipe.assert_not_called()
+    s.recog.update.assert_called_once()
+    s.swipe.assert_called_once()
 
 
 @pytest.mark.parametrize("request_deadline", [False, True])
@@ -910,6 +1150,7 @@ def test_visible_zero_clock_does_not_set_full_mood(
     s.recog.img[877:912, 1650:1780] = clock[:, :, None]
     engine = Mock(side_effect=AssertionError("清晰字模应直接读出零秒"))
     monkeypatch.setattr(rapidocr, "engine", engine)
+    captured_at = s.recog.capture_started_at
 
     row = s.get_agent_from_room(
         DORM, [4] if request_deadline else [], record_dorm_evidence=True
@@ -919,10 +1160,10 @@ def test_visible_zero_clock_does_not_set_full_mood(
     assert "measured_mood" not in row and not row.get("mood_sampled")
     assert s.op_data.update_detail.call_args.args[-1] is False
     if request_deadline:
-        assert row["time"] == s.recog.capture_started_at
+        assert row["time"] == captured_at
     engine.assert_not_called()
-    s.recog.update.assert_not_called()
-    s.swipe.assert_not_called()
+    s.recog.update.assert_called_once()
+    s.swipe.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -1015,8 +1256,9 @@ def test_retained_bed_uses_only_the_observed_frame(room_reader, layout):
     ]
     assert len(third_clock_reads) == (0 if layout == "unknown_end" else 1)
     s.read_operator_time.assert_not_called()
-    s.recog.update.assert_not_called()
-    s.swipe.assert_not_called()
+    assert (
+        s.recog.update.call_count == s.swipe.call_count == int(layout != "unknown_end")
+    )
     s.sleep.assert_not_called()
 
 
@@ -1040,8 +1282,8 @@ def test_strict_roster_does_not_require_a_fresh_mood(last_dorm_bed, state, calcu
     )
     s._reconcile_room_observation.assert_called_once()
     s.read_operator_time.assert_not_called()
-    s.recog.update.assert_not_called()
-    s.swipe.assert_not_called()
+    s.recog.update.assert_called_once()
+    s.swipe.assert_called_once()
 
 
 @pytest.mark.parametrize("state", ["covered", "last_second", "finished"])
@@ -1080,8 +1322,8 @@ def test_required_dorm_timer_timeout_does_not_set_recovery_deadline(
     s.op_data.update_detail.assert_not_called()
     s.op_data.refresh_dorm_time.assert_not_called()
     s._reconcile_room_observation.assert_not_called()
-    assert s.recog.update.call_count == 5
-    s.swipe.assert_not_called()
+    assert s.recog.update.call_count == 7
+    assert s.swipe.call_count == 2
 
 
 @pytest.mark.parametrize("readable", [False, True])

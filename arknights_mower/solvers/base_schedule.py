@@ -20326,6 +20326,16 @@ class BaseSchedulerSolver(
             TaskTypes.SHIFT_OFF,
         )
 
+    @staticmethod
+    def _room_slot_has_name_pixels(gray, top):
+        return gray[top + 25 : top + 80, 1460:1532].max() > 200
+
+    @staticmethod
+    def _room_slot_has_vacancy_icon(gray, top, icon):
+        height, width = icon.shape
+        patch = gray[top + 36 : top + 40 + height, 1539 : 1543 + width]
+        return cv2.matchTemplate(patch, icon, cv2.TM_CCOEFF_NORMED).max() >= 0.9
+
     def _count_visible_room_names(self, gray, count, capacity, visible, sampled=None):
         if (
             type(count) is not int
@@ -20337,21 +20347,22 @@ class BaseSchedulerSolver(
             return None
         # 姓名从左侧开始，空位图标居中。先数有字的卡片，收不齐时直接读两端。
         occupied = {
-            i for i, top in visible if gray[top + 25 : top + 80, 1460:1532].max() > 200
+            i
+            for i, top in visible
+            if BaseSchedulerSolver._room_slot_has_name_pixels(gray, top)
         }
         if len(occupied) != count:
             return None
-        names = [""] * capacity
+        names = [None] * capacity
         if len(occupied) < len(visible):
             # 端点已对齐，只在图标原位的两个像素误差内核对完整图案。
             icon = loadres("infra_no_operator", gray=True)
-            h, w = icon.shape
             for i, top in visible:
                 if i in occupied:
                     continue
-                patch = gray[top + 36 : top + 40 + h, 1539 : 1543 + w]
-                if cv2.matchTemplate(patch, icon, cv2.TM_CCOEFF_NORMED).max() < 0.9:
+                if not BaseSchedulerSolver._room_slot_has_vacancy_icon(gray, top, icon):
                     return None
+                names[i] = ""
         for i, top in visible:
             if i not in occupied:
                 continue
@@ -20546,42 +20557,42 @@ class BaseSchedulerSolver(
         elif room.startswith("dorm") or room == "central":
             maximum = 5
         length = min(length, maximum)
-        if room.startswith("room_") and not self.op_data.plan.get(room):
-            # 初始化也会扫描未排班的工作间，清晰的人数栏给出实有岗位数。
-            actual = read_room_occupancy(counted_gray)
-            count = None
-            if actual is not None and actual[1] <= maximum:
-                count, length = actual
-        else:
-            count = (
-                room_occupancy(counted_gray, length)
-                if training_observation is None
-                else None
-            )
+        sampled_names = {}
 
-        def visible_work_slots(gray):
-            if (
-                room.startswith("room_")
-                and isinstance(gray, np.ndarray)
-                and gray.shape == (1080, 1920)
-            ):
-                for i in reversed(range(length, maximum)):
-                    top = 135 + 209 * i
-                    if gray[top - 1, 1800] >= 140 and gray[top, 1800] <= 70:
+        def work_slot_limit(gray, sampled=None):
+            if not isinstance(gray, np.ndarray) or gray.shape != (1080, 1920):
+                return length
+            icon = None
+            for i in range(maximum - 1, 0, -1):
+                top = 135 + 209 * i
+                # 只有亮色背景连续经过卡片上缘和姓名区，才可省去逐槽核对。
+                if gray[top - 1 : top + 80, 1800].min() < 140:
+                    return i + 1
+                # 卡片边缘可能失真。读到姓名或空位图标仍须保留该岗。
+                if BaseSchedulerSolver._room_slot_has_name_pixels(gray, top):
+                    name = self.read_screen(
+                        gray[top + 25 : top + 80, 1460:1785], type="name"
+                    )
+                    if name in agent_list:
+                        if sampled is not None:
+                            sampled[i] = name
                         return i + 1
-            return length
+                if icon is None:
+                    icon = loadres("infra_no_operator", gray=True)
+                if BaseSchedulerSolver._room_slot_has_vacancy_icon(gray, top, icon):
+                    return i + 1
+            return 1
 
-        if (
-            length < maximum
-            and (on_screen := visible_work_slots(counted_gray)) > length
-        ):
-            # 排班和人数栏都可能少一岗。后面仍有对齐的实卡时，逐槽读到该卡。
-            length, count = on_screen, None
-        if count is None and length < maximum:
-            # 短排班不能把实有的后续岗位当作离岗。容量有出入时仍逐槽核对。
-            actual = read_room_occupancy(counted_gray)
-            if actual is not None and length < actual[1] <= maximum:
-                length = actual[1]
+        count = None
+        if room.startswith("room_"):
+            length = work_slot_limit(counted_gray, sampled_names)
+            count = room_occupancy(counted_gray, length)
+        elif training_observation is None:
+            count = room_occupancy(counted_gray, length)
+            if count is None and length < maximum:
+                actual = read_room_occupancy(counted_gray)
+                if actual is not None and length < actual[1] <= maximum:
+                    length = actual[1]
         first_end = None
         if length == 5:
             first_end = self.scroll_room_operators(bottom=None, room=room)
@@ -20594,7 +20605,6 @@ class BaseSchedulerSolver(
             else [(i, 135 + i * 209) for i in range(min(length, 4))]
         )
         counted_names = None
-        sampled_names = {}
         if training_observation is None and (
             length <= 3 or isinstance(first_end, bool)
         ):
@@ -20633,6 +20643,8 @@ class BaseSchedulerSolver(
         lower_frame = None
         lower_gray = lower_captured_at = None
         lower_empty = {}
+        lower_counted_names = counted_names if first_end is True else None
+        lower_start = 2 if lower_counted_names is not None else 3
         at_bottom = False
 
         def save_lower_frame(offset=0):
@@ -20641,19 +20653,37 @@ class BaseSchedulerSolver(
             lower_frame = self.recog.img[offset:]
             lower_gray = self.recog.gray[offset:]
             lower_captured_at = getattr(self.recog, "capture_started_at", None)
-            lower_empty = {
-                i: bool(
-                    self.find(
-                        "infra_no_operator",
-                        scope=tuple((x, y + offset) for x, y in slot_p[i]),
+            if lower_counted_names is None:
+                lower_empty = {
+                    i: bool(
+                        self.find(
+                            "infra_no_operator",
+                            scope=tuple((x, y + offset) for x, y in slot_p[i]),
+                        )
                     )
-                )
-                for i in (3, 4)
-            }
+                    for i in range(lower_start, 5)
+                }
 
-        if first_end is True and counted_names is None:
+        if first_end is True:
             save_lower_frame()
             self.scroll_room_operators(bottom=False, room=room)
+            if lower_counted_names is not None:
+                expected = [None, None, *lower_counted_names[2:4], None]
+                upper_overlap = ((2, 553), (3, 762))
+                if (
+                    BaseSchedulerSolver._count_visible_room_names(
+                        self,
+                        self.recog.gray,
+                        sum(bool(name) for name in expected),
+                        length,
+                        upper_overlap,
+                    )
+                    != expected
+                ):
+                    raise RecognizeError(
+                        f"换帧后未能核实房间 {room} 的原名单，重新读房"
+                    )
+            counted_names = None
 
         short_fallback = (
             counted_names is None
@@ -20685,19 +20715,22 @@ class BaseSchedulerSolver(
                 or (not verified_panel and self.detect_room() != room)
             ):
                 raise RecognizeError(f"换帧后未确认房间 {room} 的进驻面板，重新读房")
-            if length < maximum and visible_work_slots(gray) > length:
-                raise RecognizeError(f"换帧后房间 {room} 出现额外岗位，重新读房")
+            if room.startswith("room_") and work_slot_limit(gray) != length:
+                raise RecognizeError(f"换帧后未确认房间 {room} 的岗位数量，重新读房")
             if counted_names is not None:
-                expected = [""] * length
+                expected = [None] * length
                 for j, _ in visible:
                     expected[j] = counted_names[j]
-                matches = room_occupancy(gray, length) == count and (
+                if current_slot is not None:
+                    j, name = current_slot
+                    expected[j] = name
+                matches = (
                     BaseSchedulerSolver._count_visible_room_names(
                         self,
                         gray,
                         sum(bool(name) for name in expected),
                         length,
-                        visible,
+                        [(j, top) for j, top in visible if expected[j] is not None],
                     )
                     == expected
                 )
@@ -20722,8 +20755,9 @@ class BaseSchedulerSolver(
             counted_gray, counted_rgb, counted_at = gray, rgb, stamp
 
         def open_lower_slots(anchor=None):
-            nonlocal at_bottom, lower_frame
+            nonlocal at_bottom, lower_frame, lower_counted_names
             lower_frame = None
+            lower_counted_names = None
             if anchor:
 
                 def read_near_bottom(offset):
@@ -20748,6 +20782,15 @@ class BaseSchedulerSolver(
                 )
             at_bottom = True
 
+        def open_counted_lower_end():
+            nonlocal first_end, visible, at_bottom
+            first_end = self.scroll_room_operators(bottom=True)
+            if same_capture(counted_gray, counted_rgb, counted_at):
+                raise RecognizeError(f"房间 {room} 的下端画面未刷新")
+            visible = lower_visible
+            check_roster_frame()
+            at_bottom = True
+
         def frame_seconds(i, frame):
             try:
                 return BaseMixin._time_seconds(
@@ -20770,7 +20813,7 @@ class BaseSchedulerSolver(
                         self._check_room_roster_frame(room, after_roster, sampled=True)
                     check_roster_frame((i, name))
                 return deadline
-            saved = i >= 3 and lower_frame is not None
+            saved = i >= lower_start and lower_frame is not None
             captured_at = (
                 lower_captured_at
                 if saved
@@ -20810,7 +20853,7 @@ class BaseSchedulerSolver(
             # 重试会重新截图；只接受仍属于原房间、原端点、同一干员的倒计时。
             self._require_room_list()
             if (
-                not self._room_list_at_end(i >= 3)
+                not self._room_list_at_end(i >= lower_start)
                 or self.detect_room() != room
                 or self.find("infra_no_operator", scope=slot_p[i])
                 or self.read_screen(cropimg(self.recog.gray, name_p[i]), type="name")
@@ -20829,7 +20872,9 @@ class BaseSchedulerSolver(
             i = len(result)
             if length == 5 and config.stop_mower.is_set():
                 raise MowerExit
-            if (
+            if i == 4 and counted_names is not None and not at_bottom:
+                open_counted_lower_end()
+            elif (
                 counted_names is None
                 and i >= 3
                 and not at_bottom
@@ -20844,7 +20889,14 @@ class BaseSchedulerSolver(
             if training_observation is not None:
                 _name = training_observation[i]["agent"]
                 slot_observed = True
-            elif counted_names is not None:
+            elif lower_counted_names is not None and i >= lower_start:
+                _name = lower_counted_names[i]
+                if _name and any(row["agent"] == _name for row in result):
+                    raise RecognizeError(f"房间 {room} 的驻员姓名重复，重新核对岗位")
+                gray = lower_gray
+                saved = True
+                slot_observed = True
+            elif counted_names is not None and counted_names[i] is not None:
                 if after_roster:
                     self._check_room_roster_frame(room, after_roster)
                 check_roster_frame()
@@ -20856,9 +20908,9 @@ class BaseSchedulerSolver(
                 for read_try in range(3):
                     if after_roster:
                         self._check_room_roster_frame(room, after_roster)
-                    if short_fallback:
+                    if short_fallback or counted_names is not None:
                         check_roster_frame()
-                    saved = i >= 3 and lower_frame is not None
+                    saved = i >= lower_start and lower_frame is not None
                     empty = (
                         lower_empty[i]
                         if saved
@@ -20889,14 +20941,18 @@ class BaseSchedulerSolver(
                         else:
                             self.sleep(0.25)
                             if isinstance(first_end, bool):
-                                self.scroll_room_operators(bottom=i >= 3, room=room)
+                                self.scroll_room_operators(
+                                    bottom=i >= lower_start, room=room
+                                )
                 if after_roster:
                     self._check_room_roster_frame(room, after_roster, sampled=True)
-                if short_fallback:
+                if short_fallback or counted_names is not None:
                     check_roster_frame((i, _name) if slot_observed else None)
                     gray = counted_gray
                 if _name and any(row["agent"] == _name for row in result):
                     raise RecognizeError(f"房间 {room} 的驻员姓名重复，重新核对岗位")
+                if slot_observed and counted_names is not None:
+                    counted_names[i] = _name
             if room == "recycle" and i == 1 and not slot_observed:
                 self.op_data.recycle_capacity = 1
                 if len(self.op_data.plan.get(room, ())) > 1:
@@ -21105,11 +21161,7 @@ class BaseSchedulerSolver(
                         if reread_fourth:
                             raise RecognizeError(f"房间 {room} 第 4 岗的倒计时未核实")
                         # 上端第四张卡的计时可能被遮挡。换端核实名单后重读整张卡。
-                        first_end = self.scroll_room_operators(bottom=True)
-                        if same_capture(counted_gray, counted_rgb, counted_at):
-                            raise RecognizeError(f"房间 {room} 的下端画面未刷新")
-                        visible = lower_visible
-                        check_roster_frame()
+                        open_counted_lower_end()
                         dy = offsets[i]
                         offsets[i] = 0
                         slot_y[i] = tuple(y - dy for y in slot_y[i])

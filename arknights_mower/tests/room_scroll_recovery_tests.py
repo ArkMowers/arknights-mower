@@ -901,7 +901,7 @@ def test_unknown_fourth_work_deadline_preserves_the_previous_observation(
 
 
 @pytest.mark.parametrize("mood_width", [0, 225])
-def test_unrequested_fourth_work_deadline_keeps_the_visible_end(
+def test_unrequested_fourth_work_deadline_does_not_read_the_fourth_clock(
     central_fourth, mood_width
 ):
     s, install, upper, _ = central_fourth
@@ -916,7 +916,7 @@ def test_unrequested_fourth_work_deadline_keeps_the_visible_end(
         c.kwargs.get("cord") != ((1650, 898), (1780, 933))
         for c in s.read_screen.call_args_list
     )
-    s.swipe.assert_not_called()
+    s.swipe.assert_called_once()
 
 
 def test_readable_upper_fourth_work_clock_finishes_on_the_same_frame(central_fourth):
@@ -926,7 +926,7 @@ def test_readable_upper_fourth_work_clock_finishes_on_the_same_frame(central_fou
     captured_at = s.recog.capture_started_at
     rows = s._read_room_mood("central", strict_observation=True)
     assert rows[3]["time"] == captured_at + timedelta(hours=27, minutes=3)
-    s.swipe.assert_not_called()
+    s.swipe.assert_called_once()
 
 
 def test_unrequested_zero_mood_does_not_reopen_a_saved_lower_end(five_slot_room):
@@ -959,7 +959,7 @@ def test_confirmed_distracted_fourth_uses_the_status_capture(central_fourth, tim
             s.get_agent_from_room("central", [3], strict_observation=True)
         assert s.op_data.operators["维什戴尔"].exhaust_time is None
         s._reconcile_room_observation.assert_not_called()
-    s.swipe.assert_not_called()
+    assert s.swipe.call_count == int(timestamp)
 
 
 @pytest.mark.parametrize(
@@ -996,7 +996,7 @@ def test_full_fourth_work_slot_only_records_a_required_countdown(
 
     assert fourth["agent"] == op.name
     assert fourth["mood"] == op.mood == 24
-    assert s.swipe.call_count == (0 if readable_upper_clock else 1)
+    s.swipe.assert_called_once()
     if use_up:
         captured_at = s.recog.capture_started_at
         assert fourth["time"] == captured_at + timedelta(hours=27, minutes=3)
