@@ -1,10 +1,22 @@
+import { readFileSync } from 'node:fs'
+import { parse } from '@vue/compiler-sfc'
 import { renderToString } from '@vue/server-renderer'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createSSRApp, ref } from 'vue'
+import {
+  compile,
+  createRenderer,
+  createSSRApp,
+  h,
+  KeepAlive,
+  nextTick,
+  ref,
+  ssrContextKey
+} from 'vue'
 import { createPinia } from 'pinia'
 import axios from 'axios'
 import { useConfigStore } from '@/stores/config'
 import { useMowerStore } from '@/stores/mower'
+import LongTaskWeek from './LongTaskWeek.vue'
 import LongTasks from './LongTasks.vue'
 import LongTaskParameters from './LongTaskParameters.vue'
 
@@ -15,8 +27,7 @@ const state = vi.hoisted(() => ({
   days: {},
   buttons: {},
   selects: {},
-  week: null,
-  beginWeekDrag: null
+  week: null
 }))
 
 vi.mock('naive-ui', async (original) => {
@@ -76,21 +87,14 @@ vi.mock('naive-ui', async (original) => {
 vi.mock('./HelpText.vue', () => ({ default: { render: () => null } }))
 vi.mock('./LongTaskWeek.vue', async (original) => {
   const { default: week } = await original()
+  const chart = clientComponent(week, './LongTaskWeek.vue')
   const { h } = await import('vue')
-  const subject = {
-    ...week,
-    setup(props, context) {
-      const bindings = week.setup(props, context)
-      state.beginWeekDrag = bindings.begin
-      return bindings
-    }
-  }
   return {
     default: {
       inheritAttrs: false,
       setup(_, { attrs }) {
         state.week = attrs
-        return () => h(subject, attrs)
+        return () => h(chart, attrs)
       }
     }
   }
@@ -111,7 +115,7 @@ vi.mock('./WeekdayToggle.vue', async (original) => {
 
 let store
 let mower
-let pinia
+let mounted
 
 beforeEach(() => {
   state.updateEnabled = null
@@ -121,19 +125,19 @@ beforeEach(() => {
   state.buttons = {}
   state.selects = {}
   state.week = null
-  state.beginWeekDrag = null
 })
 
 afterEach(() => {
+  mounted?.unmount()
+  mounted = undefined
   store?.$dispose()
   mower?.$dispose()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
-async function renderLongTasks(value, overrides = {}, component = LongTasks, props = {}, status) {
-  const app = createSSRApp(component, props)
-  pinia = createPinia()
-  app.use(pinia)
+function initLongTasks(app, value, overrides) {
+  app.use(createPinia())
   app.provide('loaded', ref(false))
   app.provide('mobile', ref(false))
   store = app.runWithContext(() => useConfigStore())
@@ -144,6 +148,11 @@ async function renderLongTasks(value, overrides = {}, component = LongTasks, pro
     maa_path: 'D:/MAA',
     ...overrides
   })
+}
+
+async function renderLongTasks(value, overrides = {}, component = LongTasks, props = {}, status) {
+  const app = createSSRApp(component, props)
+  initLongTasks(app, value, overrides)
   if (status) {
     vi.spyOn(axios, 'get').mockResolvedValue({ data: { status: 'stopped', ...status } })
     mower = app.runWithContext(() => useMowerStore())
@@ -375,89 +384,179 @@ it('saves a window dragged in the week chart only when the drag ends', async () 
   expect(store.maa_long_task_weekly_windows[0]).toMatchObject({ start: '10:00', end: '18:00' })
 })
 
-it('extends the window when dragging right from inside its stop handle', async () => {
-  await renderLongTasks(true, {
-    maa_long_task_type: 'rogue',
-    maa_long_task_weekly_windows: [{ start: '0:00', end: '8:00', weekdays: [0, 2] }]
-  })
-  const [block] = state.week.days[0].blocks
-  const dragEvents = new EventTarget()
-  vi.stubGlobal('window', dragEvents)
-  const track = { getBoundingClientRect: () => ({ left: 0, width: 300 }) }
-  const pointerId = 1
-  const emitPointer = (type, clientX) =>
-    dragEvents.dispatchEvent(Object.assign(new Event(type), { pointerId, clientX }))
-
-  try {
-    state.beginWeekDrag(
-      {
-        button: 0,
-        clientX: 92.5,
-        pointerId,
-        currentTarget: { closest: () => track },
-        preventDefault() {}
-      },
-      block,
-      'end'
-    )
-    emitPointer('pointermove', 96.5)
-    expect(store.maa_long_task_weekly_windows[0].end).toBe('8:00')
-    emitPointer('pointerup', 96.5)
-    expect(store.maa_long_task_weekly_windows[0]).toEqual({
-      start: '0:00',
-      end: '8:15',
-      weekdays: [0, 2]
-    })
-  } finally {
-    vi.unstubAllGlobals()
+// Vitest loads SSR render functions. Compile the same templates for pointer and lifecycle tests.
+function clientComponent(component, file) {
+  const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
+  return {
+    ...component,
+    setup: (props, context) => ({ ...component.setup(props, context) }),
+    render: compile(descriptor.template.content, { hoistStatic: false })
   }
+}
+
+const node = (text = '') => ({ text, children: [] })
+const remove = (child) => {
+  child.parent?.children.splice(child.parent.children.indexOf(child), 1)
+  child.parent = null
+}
+const setText = (child, text) => (child.text = text)
+const renderer = createRenderer({
+  createElement: () => node(),
+  createText: node,
+  createComment: node,
+  setText,
+  setElementText: setText,
+  patchProp: (child, key, _, value) => (child[key] = value),
+  parentNode: (child) => child.parent,
+  nextSibling: (child) => child.parent?.children[child.parent.children.indexOf(child) + 1],
+  insert(child, parent, anchor) {
+    remove(child)
+    child.parent = parent
+    const index = anchor ? parent.children.indexOf(anchor) : parent.children.length
+    parent.children.splice(index, 0, child)
+  },
+  remove
 })
 
-it.each(['pointerdown', 'pointercancel'])(
-  'lets the active pointer finish a weekly drag after another pointer sends %s',
-  async (unrelatedEvent) => {
-    await renderLongTasks(true, {
-      maa_long_task_type: 'rogue',
-      maa_long_task_weekly_windows: [{ start: '8:00', end: '12:00', weekdays: [0] }]
-    })
-    const [block] = state.week.days[0].blocks
-    const dragEvents = new EventTarget()
-    const track = { getBoundingClientRect: () => ({ width: 480 }) }
-    const begin = (pointerId, clientX, mode) =>
-      state.beginWeekDrag(
-        {
-          button: 0,
-          clientX,
-          pointerId,
-          currentTarget: { closest: () => track },
-          preventDefault() {}
-        },
-        block,
-        mode
-      )
-    const send = (type, pointerId, clientX) =>
-      dragEvents.dispatchEvent(Object.assign(new Event(type), { pointerId, clientX }))
+const descendants = (root) => [root, ...root.children.flatMap(descendants)]
+const clientEditor = clientComponent(LongTasks, './LongTasks.vue')
 
-    vi.stubGlobal('window', dragEvents)
-    try {
-      begin(1, 240, 'end')
-      send('pointermove', 1, 260)
-      if (unrelatedEvent === 'pointerdown') {
-        begin(2, 160, 'start')
-        send('pointerup', 2, 160)
-      } else {
-        send('pointercancel', 2, 0)
-      }
-      expect(store.maa_long_task_weekly_windows[0].end).toBe('12:00')
-      send('pointerup', 1, 260)
-      expect(store.maa_long_task_weekly_windows[0]).toEqual({
-        start: '8:00',
-        end: '13:00',
-        weekdays: [0]
+function mountWeek({
+  cached = false,
+  width = 480,
+  windows = [{ start: '8:00', end: '12:00', weekdays: [0] }]
+} = {}) {
+  const visible = ref(true)
+  const page = () => (visible.value ? h(clientEditor) : null)
+  const root = node()
+  const events = new EventTarget()
+  const addListener = vi.spyOn(events, 'addEventListener')
+  const removeListener = vi.spyOn(events, 'removeEventListener')
+  vi.stubGlobal('window', events)
+  vi.spyOn(axios, 'get').mockResolvedValue({ data: { status: 'stopped' } })
+  const app = renderer.createApp({
+    render: () => (cached ? h(KeepAlive, null, { default: page }) : page())
+  })
+  app.component('LongTaskWeek', LongTaskWeek)
+  const naiveControls = ['NButton', 'NCheckbox', 'NIcon', 'NSelect', 'NTimePicker']
+  const editorControls = [
+    'HelpText',
+    'LongTaskParameters',
+    'SettingsNote',
+    'TaskField',
+    'TaskFields',
+    'WeekdayToggle'
+  ]
+  const stub = { render: () => null }
+  for (const name of [...naiveControls, ...editorControls]) app.component(name, stub)
+  app.provide(ssrContextKey, { modules: new Set() })
+  initLongTasks(app, true, { maa_long_task_type: 'rogue', maa_long_task_weekly_windows: windows })
+  mower = app.runWithContext(() => useMowerStore())
+  app.mount(root)
+  mounted = app
+  const writes = vi.fn()
+  store.$subscribe(() => writes(), { flush: 'sync' })
+
+  const findClass = (name) =>
+    descendants(root).find((node) => node.class?.split(' ').includes(name))
+  function send(event) {
+    events.dispatchEvent(event)
+    return nextTick()
+  }
+  return {
+    writes,
+    visible,
+    begin(pointerId, clientX, edge = 'end') {
+      findClass(`long-task-week-handle--${edge}`).onPointerdown({
+        button: 0,
+        clientX,
+        pointerId,
+        currentTarget: { closest: () => ({ getBoundingClientRect: () => ({ width }) }) },
+        preventDefault() {},
+        stopPropagation() {}
       })
-    } finally {
-      vi.unstubAllGlobals()
+    },
+    pointer: (type, pointerId, clientX) =>
+      send(Object.assign(new Event(type), { pointerId, clientX })),
+    send,
+    expectUnsavedTime(time) {
+      expect(writes).not.toHaveBeenCalled()
+      expect(findClass('long-task-week-block-time')?.text).toBe(time)
+    },
+    expectListenersRemoved() {
+      expect(addListener).toHaveBeenCalled()
+      expect(removeListener.mock.calls).toEqual(expect.arrayContaining(addListener.mock.calls))
     }
+  }
+}
+
+async function previewDrag(week) {
+  week.begin(1, 240)
+  await week.pointer('pointermove', 1, 260)
+  week.expectUnsavedTime('8:00–13:00')
+}
+
+it('extends the window when dragging right from inside its stop handle', async () => {
+  const week = mountWeek({
+    width: 300,
+    windows: [{ start: '0:00', end: '8:00', weekdays: [0, 2] }]
+  })
+  week.begin(1, 92.5)
+  await week.pointer('pointermove', 1, 96.5)
+  expect(store.maa_long_task_weekly_windows[0].end).toBe('8:00')
+  await week.pointer('pointerup', 1, 96.5)
+  expect(store.maa_long_task_weekly_windows[0]).toEqual({
+    start: '0:00',
+    end: '8:15',
+    weekdays: [0, 2]
+  })
+})
+
+it.each(['pointerup', 'pointercancel'])(
+  'keeps the active weekly drag when another pointer moves and sends %s',
+  async (ending) => {
+    const week = mountWeek()
+    await previewDrag(week)
+    if (ending === 'pointerup') week.begin(2, 160, 'start')
+    for (const type of ['pointermove', ending]) {
+      await week.pointer(type, 2, 180)
+      week.expectUnsavedTime('8:00–13:00')
+    }
+
+    await week.pointer('pointermove', 1, 280)
+    week.expectUnsavedTime('8:00–14:00')
+    await week.pointer('pointerup', 1, 280)
+    expect(week.writes).toHaveBeenCalledTimes(1)
+    await week.pointer('pointerup', 1, 280)
+    expect(week.writes).toHaveBeenCalledTimes(1)
+    expect(store.maa_long_task_weekly_windows).toEqual([
+      { start: '8:00', end: '14:00', weekdays: [0] }
+    ])
+    week.expectListenersRemoved()
+  }
+)
+
+it.each(['pointercancel', 'Escape', 'deactivation', 'unmount'])(
+  'discards the weekly drag after %s',
+  async (ending) => {
+    const week = mountWeek({ cached: ending === 'deactivation' })
+    await previewDrag(week)
+    if (ending === 'pointercancel') await week.pointer('pointercancel', 1)
+    else if (ending === 'Escape')
+      await week.send(Object.assign(new Event('keydown'), { key: 'Escape' }))
+    else week.visible.value = false
+    await nextTick()
+    await week.pointer('pointerup', 1, 260)
+    week.visible.value = true
+    await nextTick()
+    week.expectUnsavedTime('8:00–12:00')
+    week.expectListenersRemoved()
+
+    week.begin(2, 240)
+    await week.pointer('pointermove', 2, 250)
+    await week.pointer('pointerup', 2, 250)
+    expect(store.maa_long_task_weekly_windows[0].end).toBe('12:30')
+    expect(week.writes).toHaveBeenCalledTimes(1)
   }
 )
 
