@@ -49,7 +49,8 @@ def test_workshop_material_options_require_token_before_reading_recipes(
     import server
     from arknights_mower import data
 
-    formulas = Mock(wraps=data.workshop_formula)
+    recipes = data.workshop_formula
+    formulas = Mock(wraps=recipes)
     skill_data = Mock(wraps=rec.get_skill_data)
     monkeypatch.setattr(data, "workshop_formula", formulas)
     monkeypatch.setattr(rec, "get_skill_data", skill_data)
@@ -71,9 +72,18 @@ def test_workshop_material_options_require_token_before_reading_recipes(
     skill_data.assert_called_once_with()
     if method == "GET":
         options = {option["name"]: option for option in response.json}
-        assert options["聚合剂"] == {"name": "聚合剂", "rarity": 5}
-        assert options["糖聚块"] == {"name": "糖聚块", "rarity": 4}
-        assert options["碳素组"] == {"name": "碳素组", "rarity": None}
+        assert options["聚合剂"]["rarity"] == 5
+        assert options["糖聚块"]["rarity"] == 4
+        assert options["碳素组"]["rarity"] is None
+        # 每个选项带上配方，前端据此画出原料到产物的合成关系。
+        for name in ("聚合剂", "碳素组"):
+            assert options[name]["item"] == name
+            assert options[name]["costs"] == recipes[name]["costs"]
+            assert options[name]["gold"] == recipes[name]["goldCost"]
+            assert options[name]["count"] == recipes[name]["output_count"]
+        # 家具零件的每种配方以原料区分名称，产物都是家具零件。
+        assert options["家具零件_碳素组"]["item"] == "家具零件"
+        assert options["家具零件_碳素组"]["costs"] == {"碳素组": 1}
         assert list(options) == client.get("/item").json == list(formulas.keys())
 
 

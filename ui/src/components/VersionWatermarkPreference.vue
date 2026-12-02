@@ -2,6 +2,7 @@
 import { computed, onDeactivated, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useGuiStore } from '@/stores/gui'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 
 const gui = useGuiStore()
 const { watermarkVisible, watermarkDisabled, watermarkSaving, watermarkError } = storeToRefs(gui)
@@ -51,27 +52,25 @@ onDeactivated(cancelConfirmation)
 </script>
 
 <template>
-  <n-form-item
+  <SettingsRow
+    class="version-watermark-preference"
     label="版本水印"
-    class="settings-appearance-row version-watermark-preference"
     data-settings-keywords="版本水印 显示 隐藏 关闭 反馈 版本号"
   >
-    <div class="watermark-preference-content">
-      <div class="watermark-preference-control">
-        <n-switch
-          :value="watermarkVisible"
-          :disabled="watermarkDisabled || showConfirmation"
-          :loading="watermarkSaving"
-          aria-label="显示版本水印"
-          aria-describedby="watermark-description"
-          @update:value="changeVisibility"
-        />
-        <span>{{ watermarkVisible ? '显示' : '隐藏' }}</span>
-      </div>
-      <span id="watermark-description" class="watermark-preference-description">
-        {{ reminderText }}
-      </span>
-      <n-alert v-if="watermarkError" type="error" :show-icon="false" role="alert">
+    <template #description>
+      <span id="watermark-description">{{ reminderText }}</span>
+    </template>
+    <span class="watermark-state">{{ watermarkVisible ? '显示' : '隐藏' }}</span>
+    <n-switch
+      :value="watermarkVisible"
+      :disabled="watermarkDisabled || showConfirmation"
+      :loading="watermarkSaving"
+      aria-label="显示版本水印"
+      aria-describedby="watermark-description"
+      @update:value="changeVisibility"
+    />
+    <template v-if="watermarkError" #extra>
+      <n-alert type="error" :show-icon="false" role="alert">
         {{ watermarkError }}
         <n-button
           size="small"
@@ -81,8 +80,8 @@ onDeactivated(cancelConfirmation)
           >重试</n-button
         >
       </n-alert>
-    </div>
-  </n-form-item>
+    </template>
+  </SettingsRow>
   <n-modal
     :show="showConfirmation"
     preset="card"
@@ -123,21 +122,9 @@ onDeactivated(cancelConfirmation)
 </template>
 
 <style scoped>
-.watermark-preference-content {
-  display: grid;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
-.watermark-preference-control {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.watermark-preference-description {
+.watermark-state {
   color: var(--mower-text-muted);
-  font-size: 12px;
-  line-height: 20px;
+  font-size: 13px;
 }
 .watermark-reminder {
   min-height: 48px;

@@ -578,7 +578,7 @@ const find_playtime_options = [
             clearable
             :value="rogue.blackflow_start_animals?.[index - 1] ?? null"
             :options="blackflow_animals"
-            placeholder="不要求动物"
+            placeholder="选择动物"
             @update:value="set_animal(index - 1, $event)"
           />
           <n-text depth="3">最多两只，可重复，羽蛇最多一只；留空时准备局只需进入第三层。</n-text>

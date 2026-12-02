@@ -189,6 +189,7 @@ import MoodCardGrid from '@/components/MoodCardGrid.vue'
 import MoodRateLegend from '@/components/MoodRateLegend.vue'
 import MoodObservationEditor from '@/components/MoodObservationEditor.vue'
 import { useMoodBoardStore } from '@/stores/mood_board'
+import { useDocumentTheme } from '@/composables/documentTheme'
 import { useRecordStore } from '@/stores/record'
 import { moodStroke } from '@/utils/mood_colors'
 import { mergeOperatorCatalog } from '@/utils/mood_observation'
@@ -371,7 +372,11 @@ function getMoodInterval(points, index) {
   return chartIntervalCache.get(points)[index] || null
 }
 
-const chartOptions = {
+const theme = useDocumentTheme()
+
+// 悬停卡片：浅色主题下是黑底，与界面的提示一致；深色主题下是比页面亮一级的深灰并带浅色细边，
+// 不与深色的图表背景混在一起。
+const chartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
   animation: false,
@@ -385,7 +390,9 @@ const chartOptions = {
     datalabels: { display: false },
     legend: { display: false },
     tooltip: {
-      backgroundColor: 'rgba(15,15,20,.92)',
+      backgroundColor: theme.value === 'dark' ? 'rgba(48,48,54,.96)' : 'rgba(15,15,20,.92)',
+      borderColor: 'rgba(255,255,255,.12)',
+      borderWidth: theme.value === 'dark' ? 1 : 0,
       titleColor: '#fff',
       bodyColor: '#fff',
       callbacks: {
@@ -401,7 +408,7 @@ const chartOptions = {
       }
     }
   }
-}
+}))
 </script>
 
 <style scoped>

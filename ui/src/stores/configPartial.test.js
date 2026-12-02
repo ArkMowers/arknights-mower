@@ -83,6 +83,23 @@ function selectedLabels(html) {
   )
 }
 
+// 分段按钮中按下的选项，按页面顺序。
+// 设置行中下拉选择当前显示的选项。
+function selectedChoices(html) {
+  return Array.from(
+    html.matchAll(/class="n-base-selection-input__content"[^>]*>([\s\S]*?)<\/div>/g),
+    ([, content]) => content.replace(/<!--[\s\S]*?-->|<[^>]*>/g, '').trim()
+  )
+}
+
+// 设置行左侧的说明文字。
+function rowDescriptions(html) {
+  return Array.from(
+    html.matchAll(/<div[^>]*class="settings-row-description"[^>]*>([\s\S]*?)<\/div>/g),
+    ([, content]) => content.replace(/<!--[\s\S]*?-->|<[^>]*>/g, '').trim()
+  )
+}
+
 describe('partial configuration saves', () => {
   it('uses the default Deer fodder limit when missing and respects a saved limit', async () => {
     const saved = { item_names: ['碳素组'], children_lower_limit: 50, self_upper_limit: 9999 }
@@ -190,7 +207,8 @@ describe('partial configuration saves', () => {
     'keeps the latest %s response when a background request finishes later',
     async (load, list) => {
       await setup({ maa_mall_buy: '招聘许可' })
-      const recipe = { rarity: 5 }
+      // 加工站材料带上稀有度和配方：原料与数量、龙门币、产出数量。
+      const recipe = { rarity: 5, costs: { 固源岩: 5 }, gold: 200, count: 1 }
       const response = (name) => ({ data: [load === 'load_item' ? { name, ...recipe } : name] })
       let finishInitial
       axios.get
@@ -226,34 +244,45 @@ describe('partial configuration saves', () => {
   })
 
   it.each([
-    ['INFO', 'INFO - 接收正常通知、警告和错误'],
-    ['WARNING', 'WARNING - 仅接收警告和错误'],
-    ['ERROR', 'ERROR - 仅接收错误']
+    ['INFO', '全部', '基建报告、公招汇总和 MAA 作战掉落汇总，以及所有警告和错误。'],
+    ['WARNING', '警告和错误', '公招出现稀有标签、月卡即将到期、贸易站漏单等警告，以及所有错误。'],
+    ['ERROR', '仅错误', '只在 Mower 启动失败、专精训练安排失败、MAA 调用出错等错误时发送。']
   ])(
-    'shows the notification threshold for %s without changing its saved value',
-    async (level, label) => {
+    'shows the notification level %s and what it sends without changing its saved value',
+    async (level, choice, description) => {
       const context = await setup({
         custom_smtp_server: { enable: false },
         notification_level: level
       })
       const html = await renderSettings(Email, context)
-      expect(selectedLabels(html)).toEqual(['QQ邮箱', label])
-      expect(html).toContain('aria-label="查看通知等级说明"')
-      expect(html).toContain('settings-select-wrap')
-      expect(html).not.toContain('email-level-description')
+      // 通知等级和邮箱类型都是下拉选择，显示的是保存的选项；所选等级的说明写在这一行。
+      expect(selectedChoices(html)).toEqual([choice, 'QQ 邮箱'])
+      expect(rowDescriptions(html)).toContain(description)
       expect(store.notification_level).toBe(level)
       expect(axios.patch).not.toHaveBeenCalled()
     }
   )
 
-  it('provides a tappable notification help trigger on mobile', async () => {
+  it('reminds below the sender that email notifications are still off', async () => {
+    const context = await setup({ custom_smtp_server: { enable: false }, mail_enable: false })
+    const off = await renderSettings(Email, context)
+    expect(off).toContain('邮件提醒尚未开启，Mower 不会发送提醒邮件。')
+    expect(off.indexOf('邮件提醒尚未开启')).toBeGreaterThan(off.indexOf('发送测试邮件'))
+    expect(off).toContain('开启邮件提醒')
+    store.mail_enable = true
+    const on = await renderSettings(Email, context)
+    expect(on).not.toContain('邮件提醒尚未开启')
+  })
+
+  it('explains the notification level in the row on mobile without a hover hint', async () => {
     const context = await setup({
       custom_smtp_server: { enable: false },
       notification_level: 'WARNING'
     })
     const html = await renderSettings(Email, { ...context, mobile: true })
-    expect(html).toMatch(
-      /<button(?=[^>]*aria-label="查看通知等级说明")(?=[^>]*aria-expanded="false")/
+    // 触屏无法悬停，等级说明直接写在设置行里，不放进需要点开的提示。
+    expect(rowDescriptions(html)).toContain(
+      '公招出现稀有标签、月卡即将到期、贸易站漏单等警告，以及所有错误。'
     )
   })
 
@@ -270,7 +299,9 @@ describe('partial configuration saves', () => {
       const context = await setup({ ai_type: 'deepseek', ai_deepseek_model: model })
       const html = await renderSettings(ChatBotSetting, context)
       expect(selectedLabels(html)).toEqual(['DeepSeek', label])
-      expect(html).toContain('settings-select-wrap')
+      // 显示所存模型的选择框换行显示完整 ID，不在末尾截断。
+      const modelSelect = html.split('<div class="n-select').find((part) => part.includes(label))
+      expect(modelSelect).toMatch(/^[^"]*\bsettings-select-wrap\b/)
       expect(html).not.toContain('deepseek-model-description')
       expect(store.ai_deepseek_model).toBe(model)
       expect(axios.patch).not.toHaveBeenCalled()
@@ -390,8 +421,16 @@ describe('partial configuration saves', () => {
       expect(store.ai_deepseek_context_tokens).toBe(1000000)
       expect(axios.patch).not.toHaveBeenCalled()
       const html = await renderSettings(ChatBotSetting, context)
-      expect(html).toContain('上下文长度（token）')
-      expect(html).toContain(service === 'deepseek' ? '1M（1,000,000）' : '256K（256,000）')
+      // 输入框显示所选服务自己的上下文长度，说明写出这项服务的默认值。
+      const capacity = service === 'deepseek' ? 1000000 : 256000
+      expect(html).toMatch(
+        new RegExp(`<input(?=[^>]*aria-label="上下文长度（token）")(?=[^>]*value="${capacity}")`)
+      )
+      expect(rowDescriptions(html)).toContainEqual(
+        expect.stringContaining(
+          service === 'deepseek' ? 'DeepSeek 默认 1,000,000 token' : '自定义服务默认 256,000 token'
+        )
+      )
       const key = service === 'deepseek' ? 'ai_deepseek_context_tokens' : 'ai_context_tokens'
       store[key] = 64000
       await nextTick()

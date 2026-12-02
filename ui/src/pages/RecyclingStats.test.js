@@ -72,7 +72,7 @@ async function render(
   })
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ['/', '/settings'].map((path) => ({ path, component: { render: () => null } }))
+    routes: ['/', '/settings/data'].map((path) => ({ path, component: { render: () => null } }))
   })
   await router.push('/?token=session-token')
   app.use(router)
@@ -135,7 +135,7 @@ describe('回收站理论收益换算', () => {
     expect(html).toContain('数据来源')
     expect(html).toContain('不使用手填效率')
     expect(html).not.toContain('设定效率理论日产')
-    expect(html).toContain('href="/settings?token=session-token#task-accounts"')
+    expect(html).toContain('href="/settings/data?token=session-token#income"')
   })
   it('缺少计算器结果时保留材料比较说明', async () => {
     const html = await render(undefined)

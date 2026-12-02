@@ -1,4 +1,5 @@
 <script setup>
+import { configurationLocation } from '@/configuration/catalog'
 import { publicAsset } from '@/utils/publicAsset'
 import { computed, inject, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -17,6 +18,7 @@ import DownloadOutline from '@vicons/ionicons5/es/DownloadOutline'
 import TimeOutline from '@vicons/ionicons5/es/TimeOutline'
 import PersonOutline from '@vicons/ionicons5/es/PersonOutline'
 import LeafOutline from '@vicons/ionicons5/es/LeafOutline'
+const incomeSettingsLink = configurationLocation('income')
 
 use([CanvasRenderer, PieChart, CustomChart, TooltipComponent])
 const axios = inject('axios')
@@ -117,6 +119,15 @@ const chart = computed(() => {
       renderMode: 'html',
       confine: true,
       enterable: true,
+      // 深色主题下悬停卡片比页面和卡片亮一级，带浅色细边，与界面其他浮层一致。
+      ...(theme.value === 'dark'
+        ? {
+            backgroundColor: 'rgba(48, 48, 54, 0.96)',
+            borderColor: 'rgba(255, 255, 255, 0.12)',
+            borderWidth: 1,
+            textStyle: { color: 'rgba(255, 255, 255, 0.92)' }
+          }
+        : {}),
       formatter: ({ name, value, percent, data: slice }) => {
         const share = percent ?? Math.round((value / total) * 10000) / 100
         const materials = slice.materials
@@ -357,7 +368,7 @@ onUnmounted(() => {
         ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 14em"
       /></span>
       <span v-else>{{ comparison?.valuation?.source || '材料价值未读取' }}</span>
-      <SessionLink to="/settings#task-accounts">管理材料价值与基报算法</SessionLink>
+      <SessionLink :to="incomeSettingsLink">管理材料价值与基报算法</SessionLink>
     </section>
     <n-alert
       v-if="comparison?.unknown_collections || comparison?.unknown_materials.length"

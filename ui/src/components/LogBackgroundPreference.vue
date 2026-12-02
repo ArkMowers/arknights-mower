@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useLogBackgroundStore } from '@/stores/logBackground'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 
 const background = useLogBackgroundStore()
 const picker = ref(null)
@@ -15,48 +16,42 @@ onMounted(() => void background.load())
 </script>
 
 <template>
-  <n-form-item
-    class="settings-row-wide log-background-preference"
+  <SettingsRow
+    class="log-background-preference"
+    label="运行日志背景图"
+    description="支持 PNG、JPEG 和 WebP，最大 8 MiB、2400 万像素。"
     data-settings-keywords="运行日志 背景图 自定义 图片 恢复默认"
   >
-    <template #label>
-      <span class="settings-row-copy">
-        <span>运行日志背景图</span>
-        <span class="settings-row-description"
-          >选择后立即生效。支持 PNG、JPEG、WebP，最大 8 MiB、2400 万像素。</span
-        >
-      </span>
-    </template>
-    <div class="log-background-controls">
-      <div
-        class="log-background-preview"
-        :style="{ backgroundImage: `url('${background.url}')` }"
-        role="img"
-        :aria-label="background.customUrl ? '自定义运行日志背景图预览' : '默认运行日志背景图预览'"
-      ></div>
-      <input
-        ref="picker"
-        class="log-background-input"
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        aria-label="选择运行日志背景图"
-        :disabled="background.busy || !background.loaded"
-        @change="select"
-      />
-      <div class="log-background-actions">
-        <n-button :disabled="background.busy || !background.loaded" @click="picker?.click()"
-          >选择图片</n-button
-        >
-        <n-button
-          :disabled="background.busy || !background.loaded || !background.customUrl"
-          @click="background.reset"
-          >恢复默认</n-button
-        >
-        <span role="status" class="log-background-status">{{
-          background.busy ? '正在处理…' : background.customUrl ? '使用自定义图片' : '使用默认图片'
-        }}</span>
-      </div>
-      <n-alert v-if="background.error" type="error" :show-icon="false" role="alert">
+    <div
+      class="log-background-preview"
+      :style="{ backgroundImage: `url('${background.url}')` }"
+      role="img"
+      :aria-label="background.customUrl ? '自定义运行日志背景图预览' : '默认运行日志背景图预览'"
+    ></div>
+    <input
+      ref="picker"
+      class="log-background-input"
+      type="file"
+      accept="image/png,image/jpeg,image/webp"
+      aria-label="选择运行日志背景图"
+      :disabled="background.busy || !background.loaded"
+      @change="select"
+    />
+    <div class="log-background-actions">
+      <n-button :disabled="background.busy || !background.loaded" @click="picker?.click()"
+        >选择图片</n-button
+      >
+      <n-button
+        :disabled="background.busy || !background.loaded || !background.customUrl"
+        @click="background.reset"
+        >恢复默认</n-button
+      >
+      <span role="status" class="log-background-status">{{
+        background.busy ? '正在处理…' : background.customUrl ? '使用自定义图片' : '使用默认图片'
+      }}</span>
+    </div>
+    <template v-if="background.error" #extra>
+      <n-alert type="error" :show-icon="false" role="alert">
         {{ background.error }}
         <n-button
           v-if="!background.loaded"
@@ -66,34 +61,29 @@ onMounted(() => void background.load())
           >重试</n-button
         >
       </n-alert>
-    </div>
-  </n-form-item>
+    </template>
+  </SettingsRow>
 </template>
 
 <style scoped>
-.log-background-controls {
-  display: grid;
-  gap: 12px;
-  width: 100%;
-  min-width: 0;
-}
 .log-background-preview {
-  width: 100%;
-  max-width: 340px;
+  flex: none;
+  width: 112px;
   aspect-ratio: 16 / 9;
   border: 1px solid var(--mower-border);
-  border-radius: calc(8px * var(--mower-corner-scale));
+  border-radius: calc(6px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
   background-size: cover;
   background-position: 65% 50%;
 }
 .log-background-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px 8px;
 }
 .log-background-status {
+  grid-column: 1 / -1;
   color: var(--mower-text-muted);
   font-size: 12px;
 }

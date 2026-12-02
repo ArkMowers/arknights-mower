@@ -206,6 +206,14 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it('leaves wheel scrolling on the depot page to the browser', async () => {
+  mount()
+  await settle()
+
+  const page = node('div', (item) => item.props.class === 'depot-page')
+  expect(page?.props).toHaveProperty('data-native-wheel', '')
+})
+
 describe('depot page preference persistence', () => {
   it.each([
     [

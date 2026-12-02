@@ -1,6 +1,8 @@
 <script setup>
 import { inject, ref, computed } from 'vue'
 import { copyMowerTestText } from '../utils/copyMowerTestText'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 const axios = inject('axios')
 
 import { useConfigStore } from '@/stores/config'
@@ -8,6 +10,10 @@ const store = useConfigStore()
 
 import { storeToRefs } from 'pinia'
 const { skland_info } = storeToRefs(store)
+
+// 设置 → 账号与服务中的森空岛账号；森空岛签到和仓库物品混合读取在任务里直接显示同一组。
+// 只有设置页传入定位点（anchor），任务页中的两份不写 id，一页中不会出现两个相同的 id。
+defineProps({ anchor: { type: String, default: '' } })
 
 function add_account() {
   return {
@@ -66,73 +72,69 @@ const enable_test = computed(() => {
 </script>
 
 <template>
-  <n-card>
-    <template #header>
-      <div class="card-title">森空岛账号</div>
-      <help-text>
-        <div>连接失败时，请尝试：</div>
-        <ol style="margin: 0">
-          <li>同步系统时间后再试；</li>
-          <li>检查账号密码是否正确；</li>
-          <li>关闭代理软件或设置分流规则；</li>
-          <li>登录森空岛App，查看是否需要人机验证。</li>
-        </ol>
-      </help-text>
-    </template>
-    <n-dynamic-input v-model:value="skland_info" :on-create="add_account" show-sort-button>
-      <template #default="{ value }">
-        <div style="display: flex; align-items: center; width: 100%">
-          <n-input
-            style="margin-right: 10px"
-            v-model:value="value.account"
-            type="text"
-            placeholder="账号"
-          />
-          <n-input
-            v-model:value="value.password"
-            type="password"
-            show-password-on="click"
-            placeholder="密码"
-          />
-        </div>
-      </template>
-    </n-dynamic-input>
-    <div class="misc-container">
-      <n-button :disabled="!enable_test || testing" :loading="testing" @click="test_maa"
-        >测试设置</n-button
-      >
-      <n-button :disabled="!maa_msg || testing || copying" @click="copy_result">复制结果</n-button>
-      <span aria-live="polite">{{ copy_status }}</span>
-      <n-card
-        content-scrollable
-        class="skland-test-result"
-        segmented
-        :content-style="{
-          whiteSpace: 'pre-wrap',
-          overflow: 'auto',
-          overflowWrap: 'anywhere',
-          userSelect: 'text'
-        }"
-      >
-        <div>{{ maa_msg }}</div>
-      </n-card>
+  <SettingsGroup
+    :anchor="anchor || undefined"
+    title="森空岛账号"
+    description="森空岛签到、仓库物品混合读取和公开招募的干员缓存会用到这些账号。"
+  >
+    <div class="settings-block skland-accounts">
+      <n-dynamic-input v-model:value="skland_info" :on-create="add_account" show-sort-button>
+        <template #create-button-default>添加森空岛账号</template>
+        <template #default="{ value }">
+          <div class="skland-account">
+            <n-input
+              v-model:value="value.account"
+              placeholder="手机号"
+              :input-props="{ 'aria-label': '森空岛账号', autocomplete: 'off' }"
+            />
+            <n-input
+              v-model:value="value.password"
+              type="password"
+              show-password-on="click"
+              placeholder="密码"
+              :input-props="{ 'aria-label': '森空岛密码', autocomplete: 'new-password' }"
+            />
+          </div>
+        </template>
+      </n-dynamic-input>
     </div>
-  </n-card>
+    <SettingsRow label="测试账号" description="逐个登录森空岛，确认账号和密码可用。">
+      <n-button :disabled="!enable_test || testing" :loading="testing" @click="test_maa">
+        测试账号
+      </n-button>
+      <n-button :disabled="!maa_msg || testing || copying" @click="copy_result">复制结果</n-button>
+      <span class="settings-status" aria-live="polite">{{ copy_status }}</span>
+      <template v-if="maa_msg" #extra>
+        <p class="settings-output skland-test-result">{{ maa_msg }}</p>
+      </template>
+    </SettingsRow>
+    <template #footer>
+      连接失败时，可以依次尝试：同步系统时间，检查账号密码，关闭代理软件或设置分流规则，登录森空岛
+      App 查看是否需要人机验证。
+    </template>
+  </SettingsGroup>
 </template>
 
-<style>
-.skland-test-result {
-  max-height: 230px;
-  min-width: 0;
-  max-width: 100%;
-  flex: 1 1 320px;
+<style scoped>
+.skland-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
 }
 
-.misc-container {
-  margin-top: 12px;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
+.skland-accounts :deep(.n-dynamic-input-item + .n-dynamic-input-item) {
+  margin-top: 8px;
+}
+
+.skland-test-result {
+  max-height: 230px;
+  overflow: auto;
+}
+
+@container settings-group (max-width: 480px) {
+  .skland-account {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

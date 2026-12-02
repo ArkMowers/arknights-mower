@@ -389,13 +389,14 @@ onBeforeUnmount(close)
   .task-action-subjects__count {
   color: var(--mower-text, #333639);
 }
+/* 深色下名单用不透明的浅一级深灰，头像底色与名单一致。 */
 :global(
   html:is([data-mower-theme='dark'], [data-window-shell-theme='dark'])
     .n-popover.mower-log-glass-surface.task-action-roster-surface
 ) {
-  --mower-surface: rgb(24 24 28);
+  --mower-surface: rgb(48 48 54);
   --mower-text: #fff;
-  --mower-text-muted: rgb(255 255 255 / 52%);
+  --mower-text-muted: rgb(255 255 255 / 58%);
   background: var(--mower-surface);
   backdrop-filter: none;
 }

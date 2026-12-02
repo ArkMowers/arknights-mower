@@ -6,6 +6,19 @@ import { createPinia } from 'pinia'
 import axios from 'axios'
 import { useGuiStore } from '@/stores/gui'
 import VersionWatermarkPreference from './VersionWatermarkPreference.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
+
+// 设置行在测试中按客户端方式渲染，模板与页面中的设置行一致。
+const ClientSettingsRow = {
+  ...SettingsRow,
+  ssrRender: undefined,
+  render: compile(
+    parse(readFileSync(new URL('../configuration/kit/SettingsRow.vue', import.meta.url), 'utf8'))
+      .descriptor.template.content,
+    { hoistStatic: false }
+  ),
+  setup: (props, context) => ({ ...SettingsRow.setup(props, context) })
+}
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), put: vi.fn() } }))
 
@@ -64,6 +77,7 @@ const { descriptor } = parse(
 const ClientPreference = {
   ...VersionWatermarkPreference,
   components: {
+    SettingsRow: ClientSettingsRow,
     NFormItem: wrapper,
     NAlert: wrapper,
     NButton: 'button',

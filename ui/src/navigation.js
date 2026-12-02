@@ -1,5 +1,6 @@
 // Single navigation definition [INV-UI-04]: the desktop sidebar, the mobile tab bar and the
-// mobile page drawer all render from these sections. Every page route appears exactly once.
+// mobile page drawer all render from these sections and the fixed footer entries. Every page
+// route appears exactly once.
 import BarChartOutline from '@vicons/ionicons5/es/BarChartOutline'
 import BookOutline from '@vicons/ionicons5/es/BookOutline'
 import CalendarNumberOutline from '@vicons/ionicons5/es/CalendarNumberOutline'
@@ -17,14 +18,15 @@ import TerminalOutline from '@vicons/ionicons5/es/TerminalOutline'
 import TimeOutline from '@vicons/ionicons5/es/TimeOutline'
 import TrendingUpOutline from '@vicons/ionicons5/es/TrendingUpOutline'
 import Recycle from '@vicons/tabler/es/Recycle'
-import PlugConnected20Regular from '@vicons/fluent/es/PlugConnected20Regular'
-import { settingsEditors, settingsShortcutPrefix } from './task-workflow/model'
+import CheckboxOutline from '@vicons/ionicons5/es/CheckboxOutline'
+import { configurationShortcuts, settingsShortcutPrefix } from './configuration/catalog'
+import { configurationIcons } from './configuration/icons'
 import MowerAIIcon from './components/MowerAIIcon.vue'
-import SanityIcon from './components/SanityIcon.vue'
 
 // Entries carry either `to` (a registered route path) or `href` (an external https URL).
 // `tab` sets an entry or section's mobile tab order under its `shortLabel`.
 // Entries with the same `tabGroup` highlight that tab; sections with `items` open a page picker.
+// `activeOnSubpages` keeps an entry highlighted on its page's sub-addresses, such as /tasks/long.
 export const navigationSections = [
   {
     key: 'daily',
@@ -39,11 +41,12 @@ export const navigationSections = [
         tab: 4
       },
       {
-        key: 'task-settings',
-        label: '全部设置',
-        shortLabel: '设置',
-        icon: SettingsOutline,
-        to: '/settings',
+        key: 'tasks',
+        label: '任务配置',
+        shortLabel: '任务',
+        icon: CheckboxOutline,
+        to: '/tasks',
+        activeOnSubpages: true,
         tab: 1
       },
       {
@@ -134,34 +137,44 @@ export const navigationSections = [
   }
 ]
 
-export const navigationItems = navigationSections.flatMap((section) => section.items)
-
-export const sidebarNavigationItems = [
-  ...navigationItems.filter((item) => item.sidebar !== false),
-  { key: 'chat', label: 'Mower AI 助手', icon: MowerAIIcon, action: 'chat', footer: true }
+// 侧栏底部固定的入口，不随导航滚动，不能分组、置顶或移除。设置管理 Mower 自身，
+// 与上方的业务页面分开，放在最下方。
+export const footerNavigationItems = [
+  { key: 'chat', label: 'Mower AI 助手', icon: MowerAIIcon, action: 'chat', footer: true },
+  {
+    key: 'task-settings',
+    label: '设置',
+    shortLabel: '设置',
+    icon: SettingsOutline,
+    to: '/settings',
+    activeOnSubpages: true,
+    footer: true
+  }
 ]
 
-const settingsShortcutIcons = {
-  device: PlugConnected20Regular,
-  'stage-plan': SanityIcon
-}
+const sectionItems = navigationSections.flatMap((section) => section.items)
+
+export const navigationItems = [...sectionItems, ...footerNavigationItems.filter((item) => item.to)]
+
+export const sidebarNavigationItems = [
+  ...sectionItems.filter((item) => item.sidebar !== false),
+  ...footerNavigationItems
+]
 
 export const defaultSidebarShortcuts = [
   { key: `${settingsShortcutPrefix}stage-plan`, group: 'daily' }
 ]
 
-export function settingsShortcuts(config) {
-  return settingsEditors(config).map(({ id, title, searchKeywords }) => {
-    const key = `${settingsShortcutPrefix}${id}`
-    return {
-      key,
-      label: title,
-      icon: settingsShortcutIcons[id] || SettingsOutline,
-      to: { path: '/settings', hash: `#${key}` },
-      settingsShortcut: true,
-      searchKeywords
-    }
-  })
+// 设置快捷入口：任务配置中的任务和设置中的分类都可以放到侧栏，直接打开对应页面。
+export function settingsShortcuts() {
+  return configurationShortcuts().map(({ id, key, title, to, searchKeywords }) => ({
+    key,
+    label: title,
+    icon: configurationIcons[id] || SettingsOutline,
+    to,
+    settingsShortcut: true,
+    searchKeywords
+  }))
 }
 
 export const mobileTabs = [...navigationItems, ...navigationSections]

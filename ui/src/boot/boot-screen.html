@@ -24,7 +24,7 @@
     background: #faf9f7;
   }
   html[data-mower-theme='dark'] {
-    background: #18181c;
+    background: #0a0a0d;
   }
   /* 骨架屏：按界面的布局画出侧栏和手机底栏的占位；内容区只留底色，与侧栏稍作区分，
      页面自己的内容或骨架在启动画面淡出后出现在原处。配置读到、页面画好后淡出，露出位置
@@ -63,7 +63,7 @@
     -webkit-user-select: none;
   }
   html[data-mower-theme='dark'] #mower-boot {
-    --boot-frame: rgb(24 24 28);
+    --boot-frame: rgb(10 10 13);
     --boot-content: rgb(16 16 20);
     --boot-border: rgb(255 255 255 / 0.09);
     --boot-bone: rgb(255 255 255 / 0.07);
@@ -82,7 +82,7 @@
     top: 36px;
   }
   html[data-mower-boot-shell][data-mower-theme='dark'] #mower-boot {
-    --boot-frame: #18181c;
+    --boot-frame: #0a0a0d;
     --boot-content: #101014;
   }
   @supports (corner-shape: squircle) {
@@ -218,10 +218,9 @@
       -7px 0 18px -14px rgb(63 55 47 / 0.13),
       0 -6px 16px -14px rgb(63 55 47 / 0.07);
   }
+  /* 深色下侧栏和标题栏比内容区更暗，内容区的上边和左边是一条浅色细线，与界面一致。 */
   html[data-mower-boot-shell][data-mower-theme='dark'] .mower-boot__content {
-    box-shadow:
-      -7px 0 18px -14px rgb(0 0 0 / 0.34),
-      0 -6px 16px -14px rgb(0 0 0 / 0.2);
+    box-shadow: inset 1px 1px 0 rgb(255 255 255 / 0.08);
   }
   .mower-boot__tabs,
   .mower-boot__header {

@@ -1,5 +1,5 @@
 <template>
-  <div ref="depotPageRef" class="depot-page">
+  <div ref="depotPageRef" class="depot-page" data-native-wheel>
     <n-alert v-if="preferences.error" type="warning" class="preferences-alert">
       {{ preferences.error }}
       <template #action>
@@ -1173,6 +1173,7 @@
 </template>
 
 <script setup>
+import { smoothScrollIntoView } from '@/utils/smoothScroll'
 defineOptions({ name: 'DepotPage' })
 
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
@@ -1969,7 +1970,7 @@ function scrollToTier(tierKey) {
   const target = sectionElements.get(tierKey)
   if (target) {
     updateStickyOffsets()
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    smoothScrollIntoView(target, { block: 'start' })
   }
 }
 
@@ -2041,8 +2042,8 @@ const detailChartOption = computed(() => {
     },
     tooltip: {
       trigger: 'axis',
-      backgroundColor: isDark ? 'rgba(36, 36, 40, 0.95)' : 'rgba(255, 255, 255, 0.95)',
-      borderColor: isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.1)',
+      backgroundColor: isDark ? 'rgba(48, 48, 54, 0.96)' : 'rgba(255, 255, 255, 0.95)',
+      borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.1)',
       textStyle: { color: isDark ? '#fff' : '#333', fontSize: 12 },
       formatter(params) {
         const p = params[0]

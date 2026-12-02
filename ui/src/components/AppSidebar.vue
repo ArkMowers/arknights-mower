@@ -8,6 +8,7 @@
     }"
     :style="palette"
     aria-label="主导航"
+    data-tip-placement="right"
   >
     <div v-if="persistenceError" class="app-sidebar__persistence" role="alert">
       <span v-if="!collapsed">{{ initialized ? '布局尚未保存' : '布局加载失败' }}</span>
@@ -147,7 +148,7 @@
                           :is="item.to ? SessionLink : item.action ? 'button' : 'a'"
                           v-bind="linkAttrs(item)"
                           class="app-sidebar__link"
-                          :title="item.label"
+                          :title="collapsed ? undefined : item.label"
                           :aria-describedby="collapsed ? undefined : `${listId}-drag-help`"
                           @pointerdown="prepareActivation"
                           @keydown="prepareActivation"
@@ -222,7 +223,7 @@
           v-bind="linkAttrs(item)"
           class="app-sidebar__link"
           :data-sidebar-item="item.key"
-          :title="item.label"
+          :title="collapsed ? undefined : item.label"
           @pointerdown="prepareActivation"
           @keydown="prepareActivation"
           @click.capture="guardDragClick"
@@ -261,6 +262,7 @@ import ReloadOutline from '@vicons/ionicons5/es/ReloadOutline'
 import { useThemeVars } from 'naive-ui'
 import draggable from 'vuedraggable'
 import { computed, ref, useId, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import SessionLink from './SessionLink.vue'
 import SidebarCustomize from './SidebarCustomize.vue'
 import SidebarScroll from './SidebarScroll.vue'
@@ -376,12 +378,32 @@ const palette = computed(() => ({
   '--mower-drag-accent': themeVars.value.primaryColor
 }))
 
+const route = useRoute()
+const router = useRouter()
+
+// 地址正好是侧栏中显示的某个快捷入口（例如刷理智的 /tasks/stage-plan）时只高亮这个入口，
+// 它所在的任务配置或设置不再同时高亮。快捷入口所在的分组收起时，仍高亮任务配置或设置。
+const shortcutActive = computed(() =>
+  [pinnedSection.value, ...sidebarSections.value]
+    .filter(sectionOpen)
+    .flatMap((section) => section.items)
+    .some((item) => item.settingsShortcut && isCurrentLocation(item.to))
+)
+
+function isCurrentLocation(to) {
+  const target = router.resolve(to)
+  return target.path === route.path && target.hash === route.hash
+}
+
 // Internal entries retain the session; external entries open a new tab without opener access.
 function linkAttrs(item) {
   if (item.to)
     return {
       to: item.to,
-      exactActiveClass: 'is-active',
+      // 同名的 exactActiveClass 会覆盖 activeClass，子地址高亮的入口只设 activeClass。
+      ...(item.activeOnSubpages
+        ? { activeClass: shortcutActive.value ? 'is-within' : 'is-active' }
+        : { exactActiveClass: 'is-active' }),
       ...(item.settingsShortcut ? { matchHash: true } : {}),
       draggable: false
     }

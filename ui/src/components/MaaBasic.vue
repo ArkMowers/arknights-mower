@@ -2,11 +2,10 @@
 import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 const axios = inject('axios')
 
-defineProps({
-  showTitle: { type: Boolean, default: true }
-})
-
 import { useConfigStore } from '@/stores/config'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsNote from '@/configuration/kit/SettingsNote.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 const store = useConfigStore()
 
 import { storeToRefs } from 'pinia'
@@ -111,170 +110,107 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <n-card class="maa-basic" content-class="maa-basic-content">
-    <template v-if="showTitle" #header
-      >MAA 核心<help-text>{{
-        managerOwned ? '游戏主题恢复' : '连接、触控和游戏主题恢复'
-      }}</help-text></template
-    >
-    <n-form
-      class="maa-basic-form"
-      label-placement="left"
-      :show-feedback="false"
-      label-width="128"
-      label-align="left"
-    >
-      <n-alert v-if="!managerOwned && runtime_platform === 'android'" :show-icon="false"
-        >设备连接与 MAA 路径由 Android 应用管理。</n-alert
-      >
-      <div v-if="!managerOwned && runtime_platform === 'android'" style="margin-bottom: 16px">
-        <SessionLink to="/mowersettings#software-update"
-          >导入官方 Android MAA 核心 / 兼容 Python 接口包</SessionLink
-        >
-      </div>
-      <template v-else-if="!managerOwned">
-        <n-form-item label="MAA目录">
-          <template #label>
-            MAA目录
-            <help-text
-              >@app/MAA 表示全局 Mower 数据目录下的 MAA，所有实例共用，更新 Mower
-              时保留。也可以选择自定义目录。</help-text
-            >
+  <div class="maa-basic settings-stack">
+    <SettingsGroup v-if="!managerOwned" anchor="maa-connection" title="MAA 位置与连接">
+      <template v-if="runtime_platform === 'android'">
+        <SettingsNote type="managed">
+          设备连接与 MAA 路径由 Android 应用管理。
+          <template #action>
+            <SessionLink to="/settings/updates#software-update" class="settings-link">
+              导入官方 Android MAA 核心 / 兼容 Python 接口包
+            </SessionLink>
           </template>
-          <div class="maa-field-with-action">
-            <n-input v-model:value="maa_path" :input-props="{ 'aria-label': 'MAA目录' }" />
-            <n-button @click="select_maa_dir">浏览</n-button>
-          </div>
-        </n-form-item>
-        <n-form-item label="连接配置">
-          <div class="maa-field-with-action">
-            <n-select :options="maa_conn_presets" v-model:value="maa_conn_preset" />
-            <n-button @click="get_maa_conn_presets">刷新</n-button>
-          </div>
-        </n-form-item>
-        <n-form-item label="触控模式">
-          <n-select v-model:value="maa_touch_option" :options="maa_touch_options" />
-        </n-form-item>
+        </SettingsNote>
       </template>
-      <n-form-item label="恢复主题">
+      <template v-else>
+        <SettingsRow
+          label="MAA 目录"
+          description="@app/MAA 表示 Mower 全局数据目录中的 MAA，所有实例共用，更新 Mower 时保留；也可以选择自己安装的 MAA。"
+        >
+          <n-input-group>
+            <n-input
+              v-model:value="maa_path"
+              placeholder="@app/MAA"
+              :input-props="{ 'aria-label': 'MAA 目录', spellcheck: false }"
+            />
+            <n-button @click="select_maa_dir">浏览</n-button>
+          </n-input-group>
+        </SettingsRow>
+        <SettingsRow
+          label="连接配置"
+          description="MAA 连接模拟器时使用的预设，通常选择与模拟器同名的一项。"
+        >
+          <n-select
+            v-model:value="maa_conn_preset"
+            :options="maa_conn_presets"
+            :consistent-menu-width="false"
+            aria-label="连接配置"
+          />
+          <n-button aria-label="刷新连接配置" @click="get_maa_conn_presets">刷新</n-button>
+        </SettingsRow>
+        <SettingsRow
+          label="触控模式"
+          description="MAA 点击屏幕的方式。maatouch 最常用；点击没有反应时再换其他方式。"
+        >
+          <n-select
+            v-model:value="maa_touch_option"
+            :options="maa_touch_options"
+            :consistent-menu-width="false"
+            aria-label="触控模式"
+            class="maa-touch"
+          />
+        </SettingsRow>
+        <SettingsRow label="检查连接" description="用当前设置启动一次 MAA，确认它能连上模拟器。">
+          <n-button :loading="maa_testing" :disabled="maa_testing" @click="test_maa">
+            测试连接
+          </n-button>
+          <template v-if="maa_msg" #extra>
+            <p class="settings-output" role="status">{{ maa_msg }}</p>
+          </template>
+        </SettingsRow>
+      </template>
+    </SettingsGroup>
+
+    <SettingsGroup anchor="maa-theme" title="日常结束后">
+      <SettingsRow>
         <template #label>
-          恢复主题
-          <help-text label="恢复主题说明" :max-width="480">
-            恢复主题需要 MAA v6.17.3 或更高版本。在本轮 MAA
-            日常任务结束后、休息前，恢复到指定主题；大型任务结束后不切换主题。
-            下拉列表包含国服游戏主题，请选择账号已解锁的主题；清空选择后不恢复。
-            手动停止、异常退出或调度时间不足时跳过。
+          日常任务结束后恢复主题
+          <help-text label="恢复主题说明" :max-width="420">
+            大型任务结束后不切换主题；手动停止、异常退出或调度时间不足时跳过。
           </help-text>
         </template>
-        <n-checkbox v-model:checked="maa_restore_theme_enable">日常任务结束后恢复主题</n-checkbox>
-      </n-form-item>
-      <n-form-item v-if="maa_restore_theme_enable" label="目标主题">
+        <template #description>
+          本轮 MAA 日常任务结束后、休息前，把游戏主界面切换回指定的主题。需要 MAA v6.17.3
+          或更高版本。
+        </template>
+        <n-switch v-model:value="maa_restore_theme_enable" aria-label="日常任务结束后恢复主题" />
+      </SettingsRow>
+      <SettingsRow
+        v-if="maa_restore_theme_enable"
+        label="目标主题"
+        description="列表包含国服游戏主题，请选择账号已解锁的主题；清空后不恢复。"
+      >
         <n-select
           :value="maa_restore_theme || null"
           :options="maa_theme_options"
           filterable
           clearable
+          :consistent-menu-width="false"
           placeholder="请选择要恢复的主题"
+          aria-label="目标主题"
           @update:value="maa_restore_theme = $event ?? ''"
         />
-      </n-form-item>
-    </n-form>
-    <n-divider v-if="!managerOwned" />
-    <div v-if="!managerOwned" class="maa-connection-test">
-      <n-button :loading="maa_testing" :disabled="maa_testing" @click="test_maa">
-        测试连接
-      </n-button>
-      <p v-if="maa_msg" class="maa-connection-result" role="status">{{ maa_msg }}</p>
-    </div>
-  </n-card>
+      </SettingsRow>
+    </SettingsGroup>
+  </div>
 </template>
 
 <style scoped>
 .maa-basic {
   min-width: 0;
-  container: maa-basic / inline-size;
 }
 
-.maa-basic :deep(> .maa-basic-content) {
-  min-width: 0;
-  max-width: 760px;
-}
-
-.maa-basic .maa-basic-form :deep(> .n-form-item) {
-  margin: 0;
-  padding: 12px 0;
-  grid-template-columns: 128px minmax(0, 480px);
-  grid-template-areas: 'label blank' 'label feedback';
-  grid-template-rows: auto auto;
-  gap: 0 16px;
-  align-items: center;
-}
-
-.maa-basic .maa-basic-form :deep(> .n-form-item:first-child) {
-  padding-top: 0;
-}
-
-.maa-basic .maa-basic-form :deep(> .n-form-item:last-child) {
-  padding-bottom: 0;
-}
-
-.maa-basic .maa-basic-form :deep(> .n-form-item > .n-form-item-label) {
-  min-width: 0;
-  min-height: 0;
-  width: auto;
-  padding: 0;
-  justify-content: flex-start;
-}
-
-.maa-basic .maa-basic-form :deep(> .n-form-item > .n-form-item-blank) {
-  width: 100%;
-  max-width: none;
-  min-width: 0;
-  justify-content: flex-start;
-}
-
-.maa-basic .maa-basic-form :deep(.n-form-item-blank > .n-select) {
-  max-width: none;
-}
-
-.maa-field-with-action {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
-
-.maa-field-with-action :deep(> .n-input),
-.maa-field-with-action :deep(> .n-select) {
-  flex: 1;
-  min-width: 0;
-}
-
-.maa-field-with-action :deep(> .n-button) {
-  flex: none;
-}
-
-.maa-connection-test {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-
-.maa-connection-result {
-  flex-basis: 100%;
-  margin: 0;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-@container maa-basic (max-width: 480px) {
-  .maa-basic .maa-basic-form :deep(> .n-form-item) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'label' 'blank' 'feedback';
-    gap: 8px 0;
-  }
+.maa-touch {
+  width: 12rem;
 }
 </style>

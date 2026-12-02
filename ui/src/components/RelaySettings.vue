@@ -3,6 +3,9 @@ import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 
 import { useConfigStore } from '@/stores/config'
 import { instanceToken } from '@/utils/instanceToken'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsNote from '@/configuration/kit/SettingsNote.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 
 const config = useConfigStore()
 const axios = inject('axios')
@@ -124,47 +127,54 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <n-space id="mower-relay-settings" vertical :size="16">
-    <n-form-item label="启用中转" label-placement="left" label-width="120" :show-feedback="false">
+  <SettingsGroup
+    anchor="relay"
+    title="远程访问（中转）"
+    description="没有公网地址时，可以通过中转服务从外网打开 Mower。中转凭据由中转服务的管理员发放。"
+  >
+    <SettingsRow label="启用中转">
+      <template v-if="ready && !canEnable" #description>
+        请先设置访问 Token，保存并重启实例后即可启用中转。
+      </template>
       <n-switch
         :value="enabled"
         :disabled="!ready || busy || (!enabled && !canEnable)"
+        aria-label="启用中转"
         @update:value="toggle"
       />
-    </n-form-item>
-    <n-text v-if="ready && !canEnable" depth="3"
-      >请先设置访问 Token，保存并重启实例后即可启用中转。</n-text
-    >
-    <n-alert v-if="error" type="error">{{ error }}</n-alert>
+    </SettingsRow>
+    <SettingsNote v-if="error" type="error">{{ error }}</SettingsNote>
     <template v-if="enabled">
-      <n-text depth="3">
-        填写管理员发放的中转凭据，并设置登录用户名和密码。连接成功后，打开远程访问链接即可登录。
-      </n-text>
-      <n-form :disabled="!ready || busy" label-width="120" label-placement="left">
-        <n-form-item label="中转凭据">
-          <n-input
-            v-model:value="credential"
-            type="password"
-            show-password-on="click"
-            :placeholder="credentialSaved ? '留空继续使用已保存凭据' : '管理员发放的独立凭据'"
-            :maxlength="256"
-            :input-props="{ autocomplete: 'off' }"
-          />
-        </n-form-item>
-        <n-form-item label="登录用户名">
-          <n-input v-model:value="username" :maxlength="64" />
-        </n-form-item>
-        <n-form-item label="登录密码">
-          <n-input
-            v-model:value="password"
-            type="password"
-            show-password-on="click"
-            :placeholder="passwordSaved ? '留空继续使用已保存密码' : '设置登录密码'"
-            :input-props="{ autocomplete: 'new-password' }"
-          />
-        </n-form-item>
-      </n-form>
-      <n-space align="center">
+      <SettingsRow label="中转凭据" description="管理员发放给你的独立凭据。">
+        <n-input
+          v-model:value="credential"
+          type="password"
+          show-password-on="click"
+          :disabled="!ready || busy"
+          :placeholder="credentialSaved ? '留空继续使用已保存的凭据' : '填写中转凭据'"
+          :maxlength="256"
+          :input-props="{ 'aria-label': '中转凭据', autocomplete: 'off' }"
+        />
+      </SettingsRow>
+      <SettingsRow label="登录用户名" description="打开远程访问链接后用于登录。">
+        <n-input
+          v-model:value="username"
+          :disabled="!ready || busy"
+          :maxlength="64"
+          :input-props="{ 'aria-label': '登录用户名', autocomplete: 'off' }"
+        />
+      </SettingsRow>
+      <SettingsRow label="登录密码">
+        <n-input
+          v-model:value="password"
+          type="password"
+          show-password-on="click"
+          :disabled="!ready || busy"
+          :placeholder="passwordSaved ? '留空继续使用已保存的密码' : '设置登录密码'"
+          :input-props="{ 'aria-label': '登录密码', autocomplete: 'new-password' }"
+        />
+      </SettingsRow>
+      <SettingsRow label="连接状态" :description="status">
         <n-button
           type="primary"
           :loading="busy"
@@ -172,14 +182,19 @@ onUnmounted(() => {
           @click="save"
           >保存并应用</n-button
         >
-        <n-text>{{ status }}</n-text>
-      </n-space>
-      <n-a v-if="url" :href="url" target="_blank" rel="noopener noreferrer"
-        >打开远程访问（含实例 Token）</n-a
+      </SettingsRow>
+      <SettingsRow
+        v-if="url"
+        label="远程访问链接"
+        description="链接中包含实例 Token，请勿分享给他人。"
       >
-      <n-text depth="3"
-        >中转连接随 Mower 启动，退出 Mower 后关闭。请在本机导入大文件、安装更新或管理进程。</n-text
-      >
+        <a class="settings-link" :href="url" target="_blank" rel="noopener noreferrer">
+          打开远程访问
+        </a>
+      </SettingsRow>
     </template>
-  </n-space>
+    <template v-if="enabled" #footer>
+      中转连接随 Mower 启动，退出 Mower 后关闭。导入大文件、安装更新和管理进程请在本机操作。
+    </template>
+  </SettingsGroup>
 </template>

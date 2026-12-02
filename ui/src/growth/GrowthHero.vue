@@ -7,6 +7,8 @@ import ListOutline from '@vicons/ionicons5/es/ListOutline'
 import RefreshOutline from '@vicons/ionicons5/es/RefreshOutline'
 import CloudDownloadOutline from '@vicons/ionicons5/es/CloudDownloadOutline'
 import HelpText from '@/components/HelpText.vue'
+import SessionLink from '@/components/SessionLink.vue'
+import { configurationLocation } from '@/configuration/catalog'
 import GrowthAvatar from './GrowthAvatar.vue'
 import { planStatusLabel } from './growthFormatters'
 
@@ -17,7 +19,6 @@ const props = defineProps({
   nextUp: { type: Object, default: null },
   operators: { type: Array, default: () => [] },
   autoCrafting: { type: Boolean, default: false },
-  autoMastery: { type: Boolean, default: false },
   maaGrowth: { type: Boolean, default: false },
   loading: Boolean,
   syncing: Boolean,
@@ -31,13 +32,13 @@ const props = defineProps({
 })
 const emit = defineEmits([
   'update:autoCrafting',
-  'update:autoMastery',
   'update:maaGrowth',
   'add-target',
   'open-plan',
   'refresh',
   'sync'
 ])
+const masteryLocation = configurationLocation('training')
 
 const roster = computed(() => props.operators.filter((op) => op?.name).slice(0, 24))
 
@@ -159,17 +160,8 @@ const syncLabel = computed(() => {
             </HelpText>
           </div>
           <div class="growth-hero__toggle">
-            <n-switch
-              class="gp-switch"
-              size="small"
-              :value="autoMastery"
-              :disabled="!autoCrafting"
-              :loading="loading"
-              aria-label="自动专精"
-              @update:value="emit('update:autoMastery', $event)"
-            />
-            <span>自动专精</span>
-            <HelpText label="自动专精范围">
+            <SessionLink :to="masteryLocation">技能专精</SessionLink>
+            <HelpText label="技能专精说明">
               须先开启自动合成。推荐先清空排班表中的训练室，或编写专精副表，再开启此功能。开启后，会自动执行已排队的专精。精英化和基础技能升级由旁边的
               MAA 干员培养开关控制，模组仍需手动完成。
             </HelpText>
@@ -537,6 +529,12 @@ const syncLabel = computed(() => {
   gap: 8px;
   color: var(--gp-paper-on-ink);
   font-weight: 600;
+}
+
+.growth-hero__toggle a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .growth-hero__meta-sep {

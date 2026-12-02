@@ -58,7 +58,8 @@ import { usePlanStore } from '@/stores/plan'
 import { queueTaskRoom, queueTaskRows } from '@/utils/taskPresentation'
 import { publicAsset } from '@/utils/publicAsset'
 import { useResolvedTheme } from '@/composables/theme'
-import { getDailyStatusItems, hasDailyStatusTasks } from '@/task-workflow/model'
+import { getDailyStatusItems, hasDailyStatusTasks } from '@/configuration/dailyStatus'
+import { resolveLegacyHash } from '@/configuration/catalog'
 import { parseRunningLogLayout } from '@/utils/logLayoutConfig'
 const mower_store = useMowerStore()
 const config_store = useConfigStore()
@@ -1232,8 +1233,10 @@ function revealTaskQueue() {
 watch(
   () => route?.hash,
   (hash) => {
-    if (/^#task-(devices|runtime|base|daily|long|accounts|maa)$/.test(hash || ''))
-      router?.replace({ name: 'settings', query: route?.query, hash })
+    // 旧版设置链接（#task-devices 等）落在首页时，转到任务配置或设置中的对应位置。
+    const legacy =
+      hash !== '#task-queue' && /^#(task|settings)-/.test(hash || '') && resolveLegacyHash(hash)
+    if (legacy) router?.replace({ path: legacy.path, query: route?.query, hash: legacy.hash })
     else if (hash === '#task-queue') revealTaskQueue()
   },
   { immediate: true }
@@ -2061,7 +2064,10 @@ async function db_delete(keys) {
           :theme-overrides="{
             padding: '4px',
             borderRadius: '999px',
-            color: theme === 'dark' ? 'rgba(38, 40, 46, 0.96)' : 'rgba(255, 255, 255, 0.96)'
+            color: theme === 'dark' ? 'rgba(52, 52, 58, 0.96)' : 'rgba(255, 255, 255, 0.96)',
+            ...(theme === 'dark'
+              ? { boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.12), 0 8px 24px rgba(0, 0, 0, 0.45)' }
+              : {})
           }"
           style="backdrop-filter: blur(20px) saturate(1.1)"
         >

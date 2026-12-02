@@ -1448,10 +1448,8 @@ h2 {
   object-fit: contain;
   border-radius: calc(4px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
-  outline: 1px solid rgba(0, 0, 0, 0.1);
-}
-:global(html[data-mower-theme='dark']) .shot-image :deep(img) {
-  outline-color: rgba(255, 255, 255, 0.1);
+  /* 细边颜色跟随文字颜色，深色主题下自动变成浅色细边。 */
+  outline: 1px solid color-mix(in srgb, var(--mower-text, #333639) 10%, transparent);
 }
 .image-navigation {
   gap: 8px;

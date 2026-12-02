@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { useRetainedDialogContent } from '@/composables/retainedDialogContent'
 
 const props = defineProps({ controller: { type: Object, required: true } })
 const {
@@ -21,6 +22,8 @@ const {
   refresh
 } = props.controller
 const input = ref(null)
+// 关闭时 dialog 立即清空，弹窗淡出期间仍按关闭前的操作显示标题、说明和按钮。
+const shownDialog = useRetainedDialogContent(dialog)
 const title = computed(
   () =>
     ({
@@ -29,7 +32,7 @@ const title = computed(
       rename: '重命名档案',
       import: '导入档案',
       activate: '切换档案'
-    })[dialog.value?.action] || '档案'
+    })[shownDialog.value?.action] || '档案'
 )
 const confirmLabel = computed(
   () =>
@@ -39,7 +42,7 @@ const confirmLabel = computed(
       rename: '保存名称',
       import: '导入并切换',
       activate: '切换档案'
-    })[dialog.value?.action]
+    })[shownDialog.value?.action]
 )
 const isReload = computed(() => stale.value || pendingReload.value)
 function checked(section) {
@@ -82,7 +85,11 @@ function partial(section) {
   >
     <n-space vertical :size="18">
       <n-alert v-if="error" type="error" :show-icon="false">{{ error }}</n-alert>
-      <n-form-item v-if="dialog?.action !== 'activate'" label="档案名称" :show-feedback="false">
+      <n-form-item
+        v-if="shownDialog?.action !== 'activate'"
+        label="档案名称"
+        :show-feedback="false"
+      >
         <n-input
           v-model:value="name"
           :disabled="busy"
@@ -91,7 +98,7 @@ function partial(section) {
           autofocus
         />
       </n-form-item>
-      <template v-if="dialog?.action === 'import'">
+      <template v-if="shownDialog?.action === 'import'">
         <n-space align="center">
           <n-button :disabled="busy" @click="input.click()">选择 ZIP 备份</n-button>
           <n-text>{{ file?.name || '尚未选择文件' }}</n-text>
@@ -105,14 +112,14 @@ function partial(section) {
           @change="selectFile"
         />
       </template>
-      <template v-if="dialog?.action !== 'rename'">
+      <template v-if="shownDialog?.action !== 'rename'">
         <p class="profiles-copy">
-          <template v-if="dialog?.action === 'activate'"
+          <template v-if="shownDialog?.action === 'activate'"
             >切换到「{{
-              dialog.targetName
+              shownDialog.targetName
             }}」。勾选的项目保留当前档案的内容，并写入目标档案；未勾选的项目使用目标档案。</template
           >
-          <template v-else-if="dialog?.action === 'import'"
+          <template v-else-if="shownDialog?.action === 'import'"
             >导入 ZIP 备份会创建一份新档案。勾选的项目使用当前档案的内容，其余内容来自
             ZIP。</template
           >

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { useSidebarPreferences } from '@/composables/sidebarPreferences'
 import { matchesSettingsSearch } from '@/utils/settingsSearch'
+import { TASKS_PATH } from '@/configuration/catalog'
 
 const props = defineProps({ groupKey: { type: String, default: null } })
 const emit = defineEmits(['close'])
@@ -40,10 +41,19 @@ const availableEntries = computed(() => {
     matchesSettingsSearch(search.value, item.label, item.searchKeywords)
   )
 })
+// 快捷入口按所在页面分开：任务配置中的任务和设置中的分类各成一组。
+const isTaskShortcut = (item) => String(item.to ?? '').startsWith(`${TASKS_PATH}/`)
 const entryGroups = computed(() =>
   [
     { title: '页面', items: availableEntries.value.filter((item) => !item.settingsShortcut) },
-    { title: '设置快捷入口', items: availableEntries.value.filter((item) => item.settingsShortcut) }
+    {
+      title: '任务配置',
+      items: availableEntries.value.filter((item) => item.settingsShortcut && isTaskShortcut(item))
+    },
+    {
+      title: '设置',
+      items: availableEntries.value.filter((item) => item.settingsShortcut && !isTaskShortcut(item))
+    }
   ].filter(({ items }) => items.length)
 )
 

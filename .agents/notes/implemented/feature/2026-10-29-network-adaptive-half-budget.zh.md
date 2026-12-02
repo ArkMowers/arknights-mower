@@ -32,7 +32,7 @@ date: 2026-10-29
 
 修订后的提前开始条件取决于临时确认缓冲占原前置时间的比例：达到或超过一半时，本次前置时间增加整段临时缓冲。这用用户选定的确认与前置时间关系替代原固定操作余量。重复绑定仍从原任务时间计算，不在已经提前过的时间上继续相减。补偿上限及每段连续等待的有限预算限制了延长范围；90秒和一半均不代表已经得到统计上的最优值。
 
-原始记录仍仅在本实例运行期间保存，最多保留15分钟、1024条。较新的短记录不延长较早大记录的有效期。已保存的基础时间及既有领域概念不变，无需修改项目术语表。[设置界面](../../../../ui/src/components/TaskSettingsPanels.vue)沿用日志中的名称，向直接启动和管理器启动的实例说明来源、严格门槛、最大值选择以及每单保护的范围。
+原始记录仍仅在本实例运行期间保存，最多保留15分钟、1024条。较新的短记录不延长较早大记录的有效期。已保存的基础时间及既有领域概念不变，无需修改项目术语表。[任务配置 → 跑单](../../../../ui/src/configuration/tasks/RunOrderTask.vue)和[设置 → 高级参数](../../../../ui/src/configuration/sections/AdvancedSection.vue)中的开关沿用日志中的名称，向直接启动和管理器启动的实例说明来源、严格门槛、最大值选择以及每单保护的范围。
 
 任务绑定以内置字典保存选中的观测值，当前版本使用时才重建运行对象。这样读取已保存任务不需要导入新增的网络补偿类型，同时保留任务的原班恢复责任及本单补偿。共享观测历史和回调仍只在当前进程保存。代码回退不会自动还原已经提前的任务时间；回退前需要由当前版本撤销未开始的绑定并保存队列，有原班恢复责任时先完成恢复。
 
@@ -68,4 +68,4 @@ date: 2026-10-29
 
 早期实现还在`ui/`执行`node node_modules/vitest/vitest.mjs run src/components/TaskSettingsPanels.navigation.test.js src/stores/configNetworkAdaptive.test.js src/task-workflow/model.test.js`，105项测试通过。Ruff、定向ESLint、Prettier和`git diff --check`也已通过。结构验证单独执行`venv/Scripts/python.exe scripts/verify_governance.py --base HEAD`，检查双语决策结构、相对文档链接和受限术语；它不验证运行行为或网络门槛是否最优。更新后的检查需要分别验证严格边界、最大记录选择、多任务绑定和原班恢复范围，不能沿用这些历史数字。
 
-相关离线检查入口包括[原始记录与资格判断](../../../../arknights_mower/tests/network_adaptation_tests.py)、[场景等待](../../../../arknights_mower/tests/waiting_network_adaptation_tests.py)、[跑单时间](../../../../arknights_mower/tests/run_order_network_adaptation_tests.py)、[配置持久化](../../../../arknights_mower/tests/network_adaptive_config_tests.py)、[前端保存](../../../../ui/src/stores/configNetworkAdaptive.test.js)和[实际开关绑定](../../../../ui/src/components/TaskSettingsPanels.navigation.test.js)。文件存在不代表检查通过；这些离线检查也不构成真实设备收益或最优比例的证明。
+相关离线检查入口包括[原始记录与资格判断](../../../../arknights_mower/tests/network_adaptation_tests.py)、[场景等待](../../../../arknights_mower/tests/waiting_network_adaptation_tests.py)、[跑单时间](../../../../arknights_mower/tests/run_order_network_adaptation_tests.py)、[配置持久化](../../../../arknights_mower/tests/network_adaptive_config_tests.py)、[前端保存](../../../../ui/src/stores/configNetworkAdaptive.test.js)和[实际开关绑定](../../../../ui/src/configuration/networkAdaptive.test.js)。文件存在不代表检查通过；这些离线检查也不构成真实设备收益或最优比例的证明。

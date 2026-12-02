@@ -10,7 +10,7 @@ date: 2026-11-01
 
 ## Problem
 
-The original run-log proposal needed to show which tasks enabled in 全部设置 had been processed for the game day. The frontend knew the selected tasks through [`model.js`](../../../../ui/src/task-workflow/model.js), but completion belonged to scheduler attributes and the ordinary runtime snapshot. The browser's calendar date could differ from the scheduler's game day, which changes at 04:00 China time. [`/status`](../../../../server.py) already controlled Start and Stop, so failures or extra snapshot reads for a checklist needed an independent boundary.
+The original run-log proposal needed to show which tasks enabled in 全部设置 had been processed for the game day. The frontend knew the selected tasks through its daily task selector, now [`dailyStatus.js`](../../../../ui/src/configuration/dailyStatus.js), but completion belonged to scheduler attributes and the ordinary runtime snapshot. The browser's calendar date could differ from the scheduler's game day, which changes at 04:00 China time. [`/status`](../../../../server.py) already controlled Start and Stop, so failures or extra snapshot reads for a checklist needed an independent boundary.
 
 Daily records cannot describe every enabled activity. Recruitment, depot scanning, trust rotation, clue exchange, shopping, training, workshop work, stage plans and long tasks use intervals, conditions or queue progress. A check may return without completing its business operation. Treating these facts as daily completion would change their meaning.
 

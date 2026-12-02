@@ -136,13 +136,18 @@ async function restart_queue() {
             <n-text v-if="info(item.id)?.details" style="white-space: pre-wrap">{{
               info(item.id).details
             }}</n-text>
-            <n-text v-if="info(item.id)?.operators?.length" depth="3"
-              >干员：{{
-                info(item.id)
-                  .operators.map((operator) => `${operator.name}（${operator.skill} 技能）`)
-                  .join('、')
-              }}</n-text
-            >
+            <ul v-if="info(item.id)?.operators?.length" class="sss-operators" aria-label="作业干员">
+              <li v-for="operator in info(item.id).operators" :key="operator.name">
+                <img
+                  :src="publicAsset(`avatar/${operator.name}.webp`)"
+                  alt=""
+                  loading="lazy"
+                  @error="$event.target.style.visibility = 'hidden'"
+                />
+                <span>{{ operator.name }}</span>
+                <span class="sss-operator-skill">{{ operator.skill }} 技能</span>
+              </li>
+            </ul>
             <n-flex align="center">
               <span>关卡</span>
               <help-text><n-image :src="publicAsset('/help/sss-type.png')" /></help-text>
@@ -195,3 +200,37 @@ async function restart_queue() {
     </n-form-item>
   </n-form>
 </template>
+
+<style scoped>
+/* 作业需要的干员：头像、名字和技能，一行排不下时换行。 */
+.sss-operators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sss-operators li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px 2px;
+  border-radius: 999px;
+  background: var(--mower-control-surface);
+  font-size: 12.5px;
+  line-height: 22px;
+}
+
+.sss-operators img {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.sss-operator-skill {
+  color: var(--mower-text-muted);
+}
+</style>

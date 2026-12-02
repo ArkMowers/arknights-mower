@@ -1,626 +1,566 @@
 <script setup>
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch
+} from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import CheckboxIcon from '@vicons/ionicons5/es/CheckboxOutline'
+import SwapVerticalOutline from '@vicons/ionicons5/es/SwapVerticalOutline'
+import ConfigurationSearch from '@/configuration/ConfigurationSearch.vue'
+import SettingsCategory from '@/configuration/SettingsCategory.vue'
+import SettingsNavigation from '@/configuration/SettingsNavigation.vue'
+import NavigationOrderDialog from '@/configuration/NavigationOrderDialog.vue'
+import NavigationResizer from '@/configuration/NavigationResizer.vue'
+import SettingsSearchResults from '@/configuration/SettingsSearchResults.vue'
+import MaaSection from '@/configuration/sections/MaaSection.vue'
+import {
+  SETTINGS_PATH,
+  TASKS_PATH,
+  findSection,
+  searchConfiguration,
+  settingsGroups,
+  settingsSections,
+  updateAvailability
+} from '@/configuration/catalog'
+import { useConfigurationContext } from '@/configuration/context'
+import { orderNavigation } from '@/configuration/navigationOrder'
+import { useTaskPageScroll } from '@/configuration/taskPageScroll'
 import { useConfigStore } from '@/stores/config'
-import { useMowerStore } from '@/stores/mower'
 import { useGuiStore } from '@/stores/gui'
-import { storeToRefs } from 'pinia'
-import { computed, inject, onMounted, onUnmounted, provide, ref, watch } from 'vue'
-import ChatBotSetting from '@/components/ChatBotSetting.vue'
-import SoftwareUpdate from '@/components/SoftwareUpdate.vue'
-import DeferredSettingsPanel from '@/components/DeferredSettingsPanel.vue'
-import NetworkSettings from '@/components/NetworkSettings.vue'
-import { isRelayPage } from '@/utils/instanceToken'
-import RelaySettings from '@/components/RelaySettings.vue'
-import WebAccessSettings from '@/components/WebAccessSettings.vue'
-import ConfigBackup from '@/components/ConfigBackup.vue'
-import ConfigProfilesSettings from '@/components/ConfigProfilesSettings.vue'
-import { settingsSectionKey } from '@/composables/settingsNavigation'
-import { themeSelectionKey } from '@/composables/themeSelection'
-import { interfaceZoomLimits } from '@/composables/interfaceZoom'
-import SettingsSection from '@/components/SettingsSection.vue'
-import SoftwareVersionPreference from '@/components/SoftwareVersionPreference.vue'
-import VersionWatermarkPreference from '@/components/VersionWatermarkPreference.vue'
-import RunningLogLayoutPreference from '@/components/RunningLogLayoutPreference.vue'
-import LogBackgroundPreference from '@/components/LogBackgroundPreference.vue'
-import HalloweenPreference from '@/components/HalloweenPreference.vue'
-import SettingsSegmented from '@/components/SettingsSegmented.vue'
-import InterfaceIcon from '@vicons/fluent/es/PaintBrush24Regular'
-import NotifyIcon from '@vicons/fluent/es/Alert24Regular'
-import UpdateIcon from '@vicons/fluent/es/CloudSync24Regular'
-import DataIcon from '@vicons/fluent/es/Database24Regular'
-import SunIcon from '@vicons/fluent/es/WeatherSunny24Regular'
-import MoonIcon from '@vicons/fluent/es/WeatherMoon24Regular'
-import SystemIcon from '@vicons/fluent/es/Desktop24Regular'
+import { sessionLocation } from '@/utils/sessionNavigation'
+import {
+  elementTop,
+  highlightReveal,
+  setSearchFocus,
+  takeSearchFocus,
+  watchSettingsAnchor
+} from '@/configuration/searchFocus'
+import '@/styles/settings.css'
 
-defineOptions({ name: 'MowerSettings' })
-const loadMaaUpdates = () => import('@/components/MaaUpdates.vue')
-provide(settingsSectionKey, null)
+// 设置：Mower 怎样连接与运行，以及它自身的界面、通知、账号与维护。任务在任务配置中。
+// 所有分类按右侧导航的顺序上下相连，打开就能看到设置项，可以一直滚动下去；导航的每一行写出
+// 这个分类的现状，需要处理的分类标为橙色。地址 /settings/<分类> 跟随当前看到的分类，
+// /settings 打开这次会话中上次查看的分类，第一次是连接与启动；#分组 定位到分类中的那一组。
+// 内容区较窄时不显示右侧导航，页面顶部改用分类选择。分类的顺序可以自定义，保存在 gui.yml。
+defineOptions({ name: 'SettingsPage' })
 
-const sections = [
-  {
-    id: 'mower-interface',
-    title: '界面与窗口',
-    icon: InterfaceIcon
-  },
-  {
-    id: 'mower-notifications',
-    title: '通知与助手',
-    icon: NotifyIcon
-  },
-  {
-    id: 'mower-profiles',
-    title: '档案与运行',
-    icon: DataIcon
-  },
-  {
-    id: 'mower-updates',
-    title: '网络与更新',
-    icon: UpdateIcon
-  },
-  {
-    id: 'mower-data',
-    title: '数据与维护',
-    icon: DataIcon
-  }
-]
-const section = Object.fromEntries(sections.map((item) => [item.id, item]))
-
-const config_store = useConfigStore()
+const route = useRoute()
+const router = useRouter()
+const config = useConfigStore()
 const gui = useGuiStore()
-const { taskQueueDisplay, taskQueueDisplaySaving, taskQueueDisplayError, displayDisabled } =
-  storeToRefs(gui)
-const taskQueueOptions = [
-  { value: 'portraits', label: '头像' },
-  { value: 'names', label: '干员名' }
-]
-const inheritsFromManager = (key) =>
-  config_store.manager_owned_device && config_store.manager_inherited_settings?.includes(key)
-const showExtraSettings = computed(
-  () => !config_store.manager_owned_device || config_store.extra_settings_visible === true
+const context = useConfigurationContext()
+
+const orderedGroups = computed(() =>
+  orderNavigation(settingsGroups, settingsSections, gui.settingsNavigationOrder)
 )
-const { updates_enabled, running } = storeToRefs(useMowerStore())
-const mobile = inject('mobile')
-const { theme, webview, runtime_platform, screenshot, screenshot_archive_limit_mb } =
-  storeToRefs(config_store)
-const setTheme = inject(themeSelectionKey, (value) => (theme.value = value))
-const themeOptions = [
-  { value: 'light', label: '亮色', icon: SunIcon },
-  { value: 'dark', label: '暗色', icon: MoonIcon },
-  { value: 'system', label: '跟随系统', icon: SystemIcon }
-]
-
-const archive_limit_gib = computed({
-  get: () => screenshot_archive_limit_mb.value / 1024,
-  set: (value) => {
-    if (Number.isFinite(value))
-      screenshot_archive_limit_mb.value = Math.max(0, Math.round(value * 1024))
-  }
-})
-
-const hide_macos_menu_bar = computed({
-  get: () => !webview.value.tray,
-  set: (hidden) => (webview.value.tray = !hidden)
-})
-
-const scale_marks = {}
-const display_marks = [0.5, 1.0, 1.5, 2.0, 3.0]
-for (let i = interfaceZoomLimits.min; i <= interfaceZoomLimits.max; i += interfaceZoomLimits.step) {
-  scale_marks[i] = display_marks.includes(i) ? `${i * 100}%` : ''
-}
-
-const new_scale = ref(webview.value.scale)
-watch(
-  () => webview.value.scale,
-  (scale, previous) => {
-    if (new_scale.value === previous) new_scale.value = scale
-  }
-)
-
-const desktopPreferencesReady = ref(false)
-const desktopTrayEnabled = ref(true)
-const desktopCloseMode = ref('ask')
-const desktopLaunchMode = ref('last')
-const desktopPreferenceBusy = ref(false)
-const desktopPreferenceError = ref('')
-const closeOptions = computed(() => [
-  { label: '每次询问', value: 'ask' },
-  ...(desktopTrayEnabled.value ? [{ label: '收起到托盘', value: 'tray' }] : []),
-  { label: '彻底退出', value: 'exit' }
+const defaultGroups = orderNavigation(settingsGroups, settingsSections)
+const sections = computed(() => orderedGroups.value.flatMap((group) => group.items))
+const orderEditing = ref(false)
+const orderParts = computed(() => [
+  { kind: 'settings', label: '设置', groups: orderedGroups.value, defaultGroups }
 ])
-const launchOptions = [
-  { label: '恢复上次状态', value: 'last' },
-  { label: '普通窗口', value: 'normal' },
-  { label: '最大化窗口', value: 'maximized' }
-]
+// 右侧导航的宽度与任务配置共用，拖动它的左边缘调整，保存在 gui.yml。
+const navigationWidth = computed(() =>
+  gui.configurationNavigationWidth
+    ? { '--configuration-nav-width': `${gui.configurationNavigationWidth}px` }
+    : undefined
+)
+const entry = computed(() => findSection(route.params.entry)?.id ?? '')
+// 这次会话中上次查看的分类，第一次是排在最前面的分类。
+const lastSection = ref(sections.value[0].id)
+// 当前看到的分类：导航的高亮和地址都跟随它。
+const current = ref(entry.value || lastSection.value)
+// 分类中的设置在它接近可见区域时才加载，之后保持挂载，未保存的设备草稿等不会丢失。
+const mounted = ref([current.value])
 
-async function loadDesktopPreferences() {
-  const api = window.pywebview?.api
-  if (!api?.get_close_preference || !api?.get_window_launch_mode) return
-  try {
-    const [close, launch] = await Promise.all([
-      api.get_close_preference(),
-      api.get_window_launch_mode()
-    ])
-    desktopTrayEnabled.value = close.tray_enabled !== false
-    desktopCloseMode.value = close.remember ? close.choice : 'ask'
-    desktopLaunchMode.value = launch
-    desktopPreferencesReady.value = true
-    desktopPreferenceError.value = ''
-  } catch (error) {
-    desktopPreferenceError.value = error.message || '窗口设置读取失败'
-  }
+// 开启了 MAA 自动检查更新时，打开设置就加载 MAA 分类，检查不必等到滚到那里。
+const autoMaaUpdates = computed(
+  () =>
+    updateAvailability(context.value, 'MAA').editable &&
+    Boolean(
+      config.maa_auto_check_update ||
+      config.maa_resource_auto_check_update ||
+      config.maa_auto_update ||
+      config.maa_resource_auto_update
+    )
+)
+const loaded = (id) => mounted.value.includes(id) || (id === 'maa' && autoMaaUpdates.value)
+
+const query = ref('')
+const searching = computed(() => Boolean(query.value.trim()))
+const results = computed(() => searchConfiguration(query.value, context.value))
+
+const sectionOptions = computed(() =>
+  orderedGroups.value.map((group) => ({
+    type: 'group',
+    key: group.id,
+    label: group.title,
+    children: group.items.map((section) => ({ label: section.title, value: section.id }))
+  }))
+)
+
+const isSettingsRoute = () =>
+  route.path === SETTINGS_PATH || route.path.startsWith(`${SETTINGS_PATH}/`)
+
+// ---------- 连续页面：每个分类的位置、当前分类和定位 ----------
+const scroller = ref(null)
+const pages = new Map()
+const pageRef = (id) => (element) => {
+  const node = element?.$el ?? element
+  if (node) pages.set(id, node)
+  else pages.delete(id)
+}
+const pageTop = (id) => pages.get(id)?.offsetTop ?? 0
+// 分类标题固定在顶部时占的高度：判断当前分类和定位分组时都从标题下方算起。
+const headerHeight = () =>
+  pages.get(current.value)?.querySelector?.('.settings-category-header')?.offsetHeight ?? 0
+
+// 平滑地滚到分类开头：每一帧重新读取目标，途中有分类加载、内容变高时仍然停在开头。
+const pageScroll = useTaskPageScroll({ scroller })
+
+function mount(id) {
+  if (id && !mounted.value.includes(id)) mounted.value.push(id)
 }
 
-async function changeCloseMode(value) {
-  const api = window.pywebview?.api
-  if (!api?.set_close_preference || desktopPreferenceBusy.value) return
-  desktopPreferenceBusy.value = true
-  try {
-    const choice = value === 'ask' ? (desktopTrayEnabled.value ? 'tray' : 'exit') : value
-    const ok = await api.set_close_preference(choice, value !== 'ask')
-    if (ok !== true) throw new Error('无法保存关闭设置')
-    desktopCloseMode.value = value
-    desktopPreferenceError.value = ''
-  } catch (error) {
-    desktopPreferenceError.value = error.message || '关闭设置保存失败'
-  } finally {
-    desktopPreferenceBusy.value = false
-  }
+// 正在滚向的分类：滚动途中导航保持高亮这一项，地址也不随途经的分类变化。
+let revealing = null
+
+function revealPosition(target, smooth) {
+  revealing = target
+  clearTimeout(addressTimer)
+  nextTick(() => {
+    if (revealing !== target) return
+    pageScroll.scrollTo(target, {
+      smooth,
+      done(interrupted) {
+        if (revealing !== target) return
+        revealing = null
+        if (interrupted) onScroll()
+      }
+    })
+  })
 }
 
-async function changeLaunchMode(value) {
-  const api = window.pywebview?.api
-  if (!api?.set_window_launch_mode || desktopPreferenceBusy.value) return
-  desktopPreferenceBusy.value = true
-  try {
-    const ok = await api.set_window_launch_mode(value)
-    if (ok !== true) throw new Error('无法保存启动设置')
-    desktopLaunchMode.value = value
-    desktopPreferenceError.value = ''
-  } catch (error) {
-    desktopPreferenceError.value = error.message || '启动设置保存失败'
-  } finally {
-    desktopPreferenceBusy.value = false
-  }
+function reveal(id, { smooth = true } = {}) {
+  const section = findSection(id)
+  if (!section) return
+  cancelGroupReveal()
+  mount(section.id)
+  current.value = section.id
+  lastSection.value = section.id
+  revealPosition(() => pageTop(section.id), smooth)
 }
 
-onMounted(() => {
-  window.addEventListener('pywebviewready', loadDesktopPreferences)
-  void loadDesktopPreferences()
-  void gui.load()
+let cancelGroupReveal = () => {}
+
+function revealGroup(id, hash) {
+  reveal(id, { smooth: false })
+  const focus = takeSearchFocus(`${route.path}${hash}`)
+  let cancelled = false
+  let stopWatching
+  let clearHighlight
+  let revealTimer
+  cancelGroupReveal = () => {
+    cancelled = true
+    stopWatching?.()
+    clearTimeout(revealTimer)
+    clearHighlight?.()
+  }
+  nextTick(() => {
+    const root = pages.get(id)
+    if (cancelled || !root) return
+    stopWatching = watchSettingsAnchor(root, hash, (target) => {
+      const element = scroller.value
+      if (!element || searching.value) return
+      const { scrollTarget, clear } = highlightReveal(target, focus)
+      revealPosition(() => elementTop(element, scrollTarget) - headerHeight() - 16, true)
+      clearHighlight = clear
+      revealTimer = setTimeout(clear, 2400)
+    })
+  })
+}
+
+function open(id) {
+  const section = findSection(id)
+  if (!section) return
+  query.value = ''
+  reveal(section.id)
+  if (section.id !== entry.value || route.hash)
+    router.push(sessionLocation(router.resolve(section.to), route))
+}
+
+// 选择搜索结果：地址改变时由下面的地址监听清空搜索并定位；结果就是当前地址时直接定位。
+// 结果是某一项设置时记下它的名称，定位后标出这一行。
+function selectResult(result) {
+  setSearchFocus(result)
+  const target = router.resolve(result.to)
+  if (target.path !== route.path || target.hash !== route.hash) return
+  query.value = ''
+  const id = findSection(target.params.entry)?.id
+  if (!id) return
+  if (target.hash) revealGroup(id, target.hash)
+  else reveal(id)
+}
+
+let spyFrame = 0
+let addressTimer = 0
+
+watch(searching, (active) => {
+  if (active) clearTimeout(addressTimer)
 })
-onUnmounted(() => window.removeEventListener('pywebviewready', loadDesktopPreferences))
+
+function onScroll() {
+  if (!spyFrame && globalThis.requestAnimationFrame) spyFrame = requestAnimationFrame(updateCurrent)
+}
+
+// 分类标题下方所在的分类就是当前分类；停下片刻后地址换成这个分类，不增加历史记录。
+function updateCurrent() {
+  spyFrame = 0
+  const element = scroller.value
+  if (!element || !isSettingsRoute() || revealing || searching.value) return
+  const probe = element.scrollTop + headerHeight() + 8
+  let id = sections.value[0].id
+  for (const section of sections.value) {
+    if (pageTop(section.id) <= probe) id = section.id
+    else break
+  }
+  if (id === current.value) return
+  current.value = id
+  lastSection.value = id
+  clearTimeout(addressTimer)
+  addressTimer = setTimeout(() => {
+    if (isSettingsRoute() && entry.value !== current.value) {
+      router.replace(sessionLocation(router.resolve(findSection(current.value).to), route))
+    }
+  }, 220)
+}
+
+// /settings 没有指明分类时换成上次查看的分类的地址。
+function settle() {
+  if (!isSettingsRoute()) return
+  if (!entry.value) {
+    router.replace(sessionLocation(router.resolve(findSection(lastSection.value).to), route))
+    return
+  }
+  lastSection.value = entry.value
+}
+
+// 地址改变：侧栏快捷入口、导航、搜索结果或连接菜单。滚动更新地址时保留当前位置。
+watch(
+  () => [route.params, route.hash],
+  () => {
+    if (!isSettingsRoute()) return
+    const wasSearching = searching.value
+    query.value = ''
+    settle()
+    if (!entry.value) return
+    if (route.hash) revealGroup(entry.value, route.hash)
+    else if (wasSearching || entry.value !== current.value) reveal(entry.value)
+  }
+)
+settle()
+
+let observer
+onMounted(() => {
+  if (typeof IntersectionObserver !== 'undefined' && scroller.value) {
+    observer = new IntersectionObserver(
+      (records) => {
+        for (const record of records) {
+          if (record.isIntersecting) mount(record.target.dataset.settingsSection)
+        }
+      },
+      { root: scroller.value, rootMargin: '100% 0px 100% 0px' }
+    )
+    for (const element of pages.values()) observer.observe(element)
+  }
+  if (route.hash && entry.value) revealGroup(entry.value, route.hash)
+  else reveal(current.value, { smooth: false })
+})
+
+// 离开设置时页面被缓存，滚动区域暂时移出文档，回来时滚动位置会归零。离开前记下当前分类和在
+// 这个分类中滚到的位置：回来时地址仍是这个分类就回到原处，地址换成了别的分类就显示那个分类。
+let leftAt = null
+let returning = false
+
+onBeforeRouteLeave(() => {
+  const element = scroller.value
+  if (!element || searching.value) {
+    leftAt = null
+    return
+  }
+  const offset = revealing ? 0 : element.scrollTop - pageTop(current.value)
+  leftAt = { id: current.value, offset }
+})
+onDeactivated(() => {
+  returning = true
+  cancelGroupReveal()
+  revealing = null
+  pageScroll.interrupt()
+  clearTimeout(addressTimer)
+})
+onActivated(() => {
+  if (!returning) return
+  returning = false
+  query.value = ''
+  settle()
+  const id = entry.value || lastSection.value
+  if (route.hash && entry.value) revealGroup(id, route.hash)
+  else if (id === current.value && leftAt?.id === id)
+    revealPosition(() => pageTop(id) + leftAt.offset, false)
+  else reveal(id, { smooth: false })
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  cancelGroupReveal()
+  revealing = null
+  pageScroll.dispose()
+  clearTimeout(addressTimer)
+  if (spyFrame) cancelAnimationFrame(spyFrame)
+})
 </script>
 
 <template>
-  <div class="mower-settings-panels settings-page">
-    <SettingsSection v-bind="section['mower-interface']" data-task-editor="mower-interface">
-      <n-card id="appearance-settings" title="常规">
-        <n-form
-          class="settings-row-form"
-          :label-placement="mobile ? 'top' : 'left'"
-          :show-feedback="false"
-          label-width="120"
-          label-align="left"
-        >
-          <n-form-item class="appearance-scale-row">
-            <template #label>
-              <span class="settings-row-copy">
-                <span>界面缩放</span>
-                <span class="settings-row-description">调整文字与控件大小，点击应用后生效。</span>
-              </span>
-            </template>
-            <div class="desktop-scale-settings">
-              <div class="desktop-scale-controls">
-                <n-slider
-                  v-model:value="new_scale"
-                  :step="interfaceZoomLimits.step"
-                  :min="interfaceZoomLimits.min"
-                  :max="interfaceZoomLimits.max"
-                  :marks="scale_marks"
-                  :format-tooltip="(x) => `${x * 100}%`"
-                  aria-label="界面缩放"
-                />
-              </div>
-              <div class="desktop-scale-toolbar" role="group" aria-label="应用界面缩放">
-                <output
-                  class="desktop-scale-value"
-                  :aria-label="new_scale === webview.scale ? '当前界面缩放' : '待应用的界面缩放'"
-                  aria-live="polite"
-                  >{{ new_scale === webview.scale ? '当前' : '待应用' }}
-                  {{ Math.round(new_scale * 100) }}%</output
-                >
-                <n-button
-                  class="scale-apply"
-                  :disabled="new_scale == webview.scale"
-                  @click="webview.scale = new_scale"
-                >
-                  应用
-                </n-button>
-              </div>
-            </div>
-          </n-form-item>
-          <n-form-item
-            label="显示主题"
-            class="settings-appearance-row"
-            v-if="runtime_platform !== 'android'"
-          >
-            <SettingsSegmented
-              :value="theme"
-              @update:value="setTheme"
-              emit-reselect
-              :options="themeOptions"
-              class="settings-theme-choices"
-              label="显示主题"
-            />
-          </n-form-item>
-          <HalloweenPreference />
-          <SoftwareVersionPreference />
-          <VersionWatermarkPreference />
-          <n-form-item label="任务列表显示" class="settings-row-wide settings-appearance-row">
-            <div class="task-queue-display-controls">
-              <SettingsSegmented
-                :value="taskQueueDisplay"
-                :options="taskQueueOptions"
-                :disabled="displayDisabled"
-                :busy="taskQueueDisplaySaving"
-                label="任务列表显示"
-                @update:value="gui.setTaskQueueDisplay"
-              />
-              <n-alert v-if="taskQueueDisplayError" type="error" :show-icon="false" role="alert">
-                {{ taskQueueDisplayError }}
-                <n-button
-                  text
-                  :disabled="gui.loading || (gui.loaded && displayDisabled)"
-                  @click="gui.retryTaskQueueDisplay"
-                  >重试</n-button
-                >
-              </n-alert>
-            </div>
-          </n-form-item>
-          <RunningLogLayoutPreference />
-          <LogBackgroundPreference />
-        </n-form>
-      </n-card>
-      <n-card v-if="runtime_platform !== 'android'" id="window-settings" title="窗口">
-        <n-form
-          class="settings-row-form"
-          :label-placement="mobile ? 'top' : 'left'"
-          :show-feedback="false"
-          label-width="140"
-          label-align="left"
-        >
-          <n-form-item>
-            <template #label>
-              <span class="settings-row-copy">
-                <span>{{ runtime_platform === 'darwin' ? '隐藏菜单栏图标' : '使用托盘图标' }}</span>
-                <span id="tray-description" class="settings-row-description">
-                  <template v-if="runtime_platform === 'darwin'">
-                    重启生效。独立启动时不创建托盘进程，关闭窗口后仍在后台运行。多开管理器统一提供托盘，静默重启后也保留托盘入口。
-                  </template>
-                  <template v-else>重启生效。多开管理器启动的实例统一使用管理器托盘。</template>
-                </span>
-              </span>
-            </template>
-            <n-switch
-              v-if="runtime_platform === 'darwin'"
-              v-model:value="hide_macos_menu_bar"
-              aria-label="隐藏菜单栏图标"
-              aria-describedby="tray-description"
-            />
-            <n-switch
-              v-else
-              v-model:value="webview.tray"
-              aria-label="使用托盘图标"
-              aria-describedby="tray-description"
-            />
-          </n-form-item>
-          <n-form-item v-if="desktopPreferencesReady">
-            <template #label>
-              <span class="settings-row-copy"
-                ><span>关闭窗口</span
-                ><span class="settings-row-description">点击窗口关闭按钮时执行的操作。</span></span
-              >
-            </template>
-            <n-select
-              :consistent-menu-width="false"
-              :value="desktopCloseMode"
-              :options="closeOptions"
-              :disabled="desktopPreferenceBusy"
-              :input-props="{ 'aria-label': '关闭窗口' }"
-              @update:value="changeCloseMode"
-            />
-          </n-form-item>
-          <n-form-item v-if="desktopPreferencesReady">
-            <template #label>
-              <span class="settings-row-copy">
-                <span>启动时窗口状态</span>
-                <span id="window-launch-description" class="settings-row-description">
-                  下次打开 Mower 桌面窗口时生效。“恢复上次状态”会沿用上次的普通窗口或最大化状态。
-                </span>
-              </span>
-            </template>
-            <n-select
-              :consistent-menu-width="false"
-              :value="desktopLaunchMode"
-              :options="launchOptions"
-              :disabled="desktopPreferenceBusy"
-              :input-props="{
-                'aria-label': '启动时窗口状态',
-                'aria-describedby': 'window-launch-description'
-              }"
-              @update:value="changeLaunchMode"
-            />
-          </n-form-item>
-          <n-alert v-if="desktopPreferenceError" type="error" :show-icon="false">{{
-            desktopPreferenceError
-          }}</n-alert>
-        </n-form>
-      </n-card>
-    </SettingsSection>
-    <SettingsSection v-bind="section['mower-notifications']" data-task-editor="mower-notifications">
-      <email />
-      <ChatBotSetting />
-    </SettingsSection>
-    <SettingsSection v-bind="section['mower-profiles']" data-task-editor="mower-profiles">
-      <ConfigProfilesSettings />
-      <ProcessControl
-        v-if="runtime_platform !== 'android' && !isRelayPage()"
-        :running="running"
-        :resume-only="!showExtraSettings"
+  <div class="settings-config settings-page">
+    <div class="settings-config-narrow">
+      <n-select
+        class="settings-config-picker"
+        :value="current"
+        :options="sectionOptions"
+        :consistent-menu-width="false"
+        aria-label="选择设置分类"
+        @update:value="open"
       />
-    </SettingsSection>
-    <SettingsSection
-      v-if="showExtraSettings"
-      v-bind="section['mower-updates']"
-      data-task-editor="mower-updates"
-    >
-      <template v-if="updates_enabled === true && !isRelayPage()">
-        <SoftwareUpdate />
-        <ResourceUpdate />
-        <DeferredSettingsPanel
-          id="maa-update"
-          title="MAA 更新"
-          :load="loadMaaUpdates"
-          :eager="
-            Boolean(
-              config_store.maa_auto_check_update ||
-              config_store.maa_resource_auto_check_update ||
-              config_store.maa_auto_update ||
-              config_store.maa_resource_auto_update
-            )
-          "
-          data-settings-keywords="MAA 更新 正式版 公测版 GitHub"
-        />
-      </template>
-      <div class="settings-card-wide"><NetworkSettings /></div>
-      <n-card
-        v-if="config_store.web_access_editable"
-        id="web-access-settings"
-        class="settings-card-wide"
-        title="访问端口与 Token"
+      <ConfigurationSearch
+        v-model="query"
+        class="settings-config-search"
+        placeholder="搜索设置或任务"
+        @keydown.esc="query = ''"
+      />
+      <SessionLink
+        :to="TASKS_PATH"
+        class="settings-config-tasks"
+        aria-label="任务配置"
+        title="任务配置"
       >
-        <WebAccessSettings />
-        <template v-if="!isRelayPage()">
-          <n-divider title-placement="left">远程访问（中转）</n-divider>
-          <RelaySettings />
-        </template>
-      </n-card>
-    </SettingsSection>
-    <SettingsSection
-      v-if="showExtraSettings"
-      v-bind="section['mower-data']"
-      data-task-editor="mower-data"
+        <n-icon :component="CheckboxIcon" aria-hidden="true" />
+      </SessionLink>
+    </div>
+    <div
+      ref="scroller"
+      class="settings-config-main"
+      @scroll.passive="onScroll"
+      @pointerdown="pageScroll.interrupt"
+      @keydown="pageScroll.interrupt"
     >
-      <DepotHistorySettings />
-      <n-card id="archive-settings" title="截图与报错归档">
-        <n-form
-          class="settings-row-form"
-          :label-placement="mobile ? 'top' : 'left'"
-          :show-feedback="false"
-          label-width="140"
-          label-align="left"
+      <div class="settings-config-inner">
+        <SettingsSearchResults
+          v-if="searching"
+          :query="query"
+          :results="results"
+          @select="selectResult"
+        />
+        <!-- 搜索时保留已加载的分类，其中未保存的设备草稿等不会丢失。 -->
+        <div v-show="!searching" class="settings-stream">
+          <SettingsCategory
+            v-for="section in sections"
+            :key="section.id"
+            :ref="pageRef(section.id)"
+            :section="section"
+            :context="context"
+            :deferred="!loaded(section.id)"
+          >
+            <MaaSection v-if="section.id === 'maa'" :eager-updates="autoMaaUpdates" />
+          </SettingsCategory>
+        </div>
+      </div>
+    </div>
+
+    <aside class="settings-config-aside" :style="navigationWidth">
+      <NavigationResizer />
+      <div class="settings-config-aside-head">
+        <ConfigurationSearch
+          v-model="query"
+          class="settings-config-aside-search"
+          placeholder="搜索设置或任务"
+          @keydown.esc="query = ''"
+        />
+        <button
+          type="button"
+          class="settings-config-tasks settings-config-order"
+          aria-label="调整设置分类顺序"
+          title="调整设置分类顺序"
+          @click="orderEditing = true"
         >
-          <n-form-item v-if="runtime_platform !== 'android'">
-            <template #label>
-              <span class="settings-row-copy">
-                <span>截图保存时间</span>
-                <span id="screenshot-retention-description" class="settings-row-description">
-                  普通截图保留多久。设为 0 时只为报错归档保留画面。
-                  <template v-if="inheritsFromManager('screenshot')">
-                    当前使用通用设置，请在多开管理器中修改或选择使用本实例值。
-                  </template>
-                </span>
-              </span>
-            </template>
-            <mower-input-number
-              v-model:value="screenshot"
-              :disabled="inheritsFromManager('screenshot')"
-              :min="0"
-              :input-props="{
-                'aria-label': '截图保存时间',
-                'aria-describedby': 'screenshot-retention-description'
-              }"
-            >
-              <template #suffix>小时</template>
-            </mower-input-number>
-          </n-form-item>
-          <n-form-item>
-            <template #label>
-              <span class="settings-row-copy">
-                <span>报错归档空间上限</span>
-                <span id="screenshot-archive-limit-description" class="settings-row-description">
-                  达到上限后清理较早的报错归档，0 表示不限制总容量。 单条归档仍限 512
-                  MiB，达到上限后省略后续图片或日志。
-                  <template v-if="inheritsFromManager('screenshot_archive_limit_mb')">
-                    当前使用通用设置，请在多开管理器中修改或选择使用本实例值。
-                  </template>
-                </span>
-              </span>
-            </template>
-            <mower-input-number
-              v-model:value="archive_limit_gib"
-              :disabled="inheritsFromManager('screenshot_archive_limit_mb')"
-              :min="0"
-              :precision="2"
-              :input-props="{
-                'aria-label': '报错归档空间上限',
-                'aria-describedby': 'screenshot-archive-limit-description'
-              }"
-            >
-              <template #suffix>GiB</template>
-            </mower-input-number>
-          </n-form-item>
-        </n-form>
-        <p
-          v-if="runtime_platform !== 'android' && screenshot === 0"
-          class="archive-status"
-          role="status"
+          <n-icon :component="SwapVerticalOutline" aria-hidden="true" />
+        </button>
+        <SessionLink
+          :to="TASKS_PATH"
+          class="settings-config-tasks"
+          aria-label="任务配置"
+          title="任务配置"
         >
-          日常截图不写盘。发生需归档的异常时，保存此前 5 分钟内缓存的全部画面及后续 5
-          分钟截图；内存缓存最多 16 张、32 MiB。
-        </p>
-        <p
-          v-else-if="runtime_platform !== 'android' && screenshot > 0 && screenshot < 5 / 60"
-          class="archive-status"
-          role="status"
-        >
-          截图会正常写盘，实际保存时间按 5 分钟处理。
-        </p>
-        <n-collapse class="archive-details">
-          <n-collapse-item title="截图保存说明" name="retention" data-settings-label="截图保存说明">
-            <p v-if="runtime_platform !== 'android'">
-              普通截图默认保留 1 小时，可填小数；大于 0 且不足 5 分钟时按 5 分钟保留。
-            </p>
-            <p>报错归档默认上限 5 GiB。普通截图仍按保存时间清理，不受此容量上限影响。</p>
-          </n-collapse-item>
-        </n-collapse>
-      </n-card>
-      <ConfigBackup />
-    </SettingsSection>
+          <n-icon :component="CheckboxIcon" aria-hidden="true" />
+        </SessionLink>
+      </div>
+      <SettingsNavigation :context="context" :active="current" @select="reveal" />
+    </aside>
+    <NavigationOrderDialog
+      v-model:show="orderEditing"
+      title="调整设置分类顺序"
+      :parts="orderParts"
+    />
   </div>
 </template>
 
-<style scoped lang="scss">
-.task-queue-display-controls {
+<style scoped>
+/* 页面正好占满内容区，整页不滚动：左侧连续的设置单独滚动，右侧分类导航贴着窗口右边、占满高度。
+   与任务配置的布局相同。 */
+.settings-config {
+  --settings-page-inline: 32px;
   display: grid;
-  gap: 8px;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto;
+  flex: 1 1 0;
+  align-self: stretch;
   width: 100%;
+  min-height: 0;
+}
+
+/* 始终为滚动条留出位置：内容变高或变矮时滚动条出现、消失，页面宽度不跟着跳动。 */
+.settings-config-main {
+  grid-area: 2 / 1;
   min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  container: settings-pages / size;
 }
 
-.mower-settings-panels {
-  display: grid;
-  gap: 28px;
-  min-width: 0;
-  max-width: none;
-  margin: 0;
-  padding: 0;
-}
-
-.mower-settings-panels :deep(.settings-section) {
-  margin: 0;
-}
-
-#appearance-settings {
-  container: appearance-settings / inline-size;
-}
-
-.desktop-scale-settings {
-  width: 100%;
-  min-width: 0;
-}
-
-#appearance-settings :deep(.appearance-scale-row > .n-form-item-blank) {
-  width: 340px;
-  max-width: 100%;
-}
-
-.desktop-scale-controls {
+.settings-config-inner {
+  position: relative;
   box-sizing: border-box;
-  width: 100%;
-  padding: 4px 16px 0;
-
-  .n-slider {
-    width: 100%;
-  }
+  max-width: calc(900px + 2 * var(--settings-page-inline));
+  margin: 0 auto;
+  padding: 0 var(--settings-page-inline);
+  container: settings-content / inline-size;
 }
 
-.desktop-scale-toolbar {
+/* 分类之间以细线分隔；最后一个分类至少占满一屏，导航点到它时也能滚到它的开头。 */
+.settings-stream > .settings-category {
+  padding-bottom: 48px;
+}
+
+.settings-stream > .settings-category + .settings-category {
+  border-top: 1px solid var(--settings-border);
+}
+
+.settings-stream > .settings-category:last-child {
+  box-sizing: border-box;
+  min-height: 100cqh;
+}
+
+.settings-config-aside {
+  position: relative;
+  grid-area: 1 / 2 / 3;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--configuration-nav-width, 264px), 45cqw);
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--settings-border);
+}
+
+/* 导航顶部：搜索和任务配置入口。 */
+.settings-config-aside-head {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  flex-wrap: nowrap;
-  gap: 12px;
-  margin-top: 8px;
+  gap: 4px;
+  padding: 14px 12px 4px 16px;
 }
 
-.desktop-scale-value {
+.settings-config-aside-search {
+  flex: 1 1 auto;
   min-width: 0;
-  color: var(--mower-text-muted);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
-.scale-apply {
+.settings-config-aside-head :deep(.configuration-search),
+.settings-config-narrow :deep(.configuration-search) {
+  margin-bottom: 0;
+}
+
+.settings-config-tasks {
+  display: inline-grid;
   flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--mower-text);
+  font-size: 16px;
+  text-decoration: none;
 }
 
-#appearance-settings
-  :deep(:is(.settings-appearance-row, .software-version-preference) > .n-form-item-blank) {
-  width: 340px;
-  max-width: 100%;
+.settings-config-tasks:hover,
+.settings-config-tasks:focus-visible {
+  background: var(--mower-control-hover);
 }
 
-#appearance-settings :deep(.version-preview-row) {
-  grid-template-areas: 'blank' 'feedback';
-  row-gap: 0;
-  padding-top: 0;
-  border-top: 0;
-}
-
-.archive-status,
-.archive-details {
-  margin-top: 16px;
-  color: var(--mower-text-muted);
-  font-size: 12px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-
-#archive-settings :deep(.n-form > .n-form-item:has(> .n-form-item-label)) {
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: 'label blank' 'feedback feedback';
-  column-gap: 20px;
-}
-
-#archive-settings :deep(.n-form > .n-form-item > .n-form-item-blank) {
-  width: auto;
-  max-width: 128px;
-}
-
-.archive-details :deep(.n-collapse-item) {
+.settings-config-order {
   padding: 0;
+  border: 0;
   background: transparent;
+  cursor: pointer;
 }
 
-.archive-details p {
-  margin: 0 0 8px;
+/* 较窄时才出现的顶部工具条。 */
+.settings-config-narrow {
+  grid-area: 1 / 1;
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px var(--settings-page-inline);
 }
 
-@container appearance-settings (max-width: 400px) {
-  .desktop-scale-controls :deep(.n-slider-mark) {
-    font-size: 12px;
+.settings-config-picker {
+  flex: 0 1 180px;
+}
+
+.settings-config-search {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+/* 常见的笔记本窗口中收窄右侧导航；更窄时放不下，改用顶部的分类选择。 */
+@container main-content (max-width: 1000px) {
+  .settings-config {
+    --settings-page-inline: 20px;
+  }
+
+  .settings-config-aside {
+    --settings-nav-font-size: 13px;
+    width: min(var(--configuration-nav-width, 236px), 45cqw);
   }
 }
 
-@container appearance-settings (max-width: 280px) {
-  .desktop-scale-controls {
-    padding-inline: 14px;
+@container main-content (max-width: 760px) {
+  .settings-config-aside {
+    display: none;
   }
 
-  .desktop-scale-controls :deep(.n-slider-mark) {
-    font-size: 11px;
+  .settings-config-narrow {
+    display: flex;
+  }
+}
+
+@container main-content (max-width: 720px) {
+  .settings-config {
+    --settings-page-inline: 14px;
   }
 }
 </style>

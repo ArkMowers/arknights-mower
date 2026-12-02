@@ -1,5 +1,7 @@
 <script setup>
+import { settingsAnchorLocation } from '@/configuration/catalog'
 import SessionLink from '@/components/SessionLink.vue'
+const sklandAccountsLink = settingsAnchorLocation('accounts', 'skland-accounts')
 
 defineProps({
   busy: { type: Boolean, default: false },
@@ -14,7 +16,7 @@ const emit = defineEmits(['retry'])
   <div class="skland-retry">
     <p v-if="account" class="skland-retry__hint">
       重试前请检查
-      <SessionLink to="/settings#task-accounts">森空岛账号</SessionLink>。
+      <SessionLink :to="sklandAccountsLink">森空岛账号</SessionLink>。
     </p>
     <div class="skland-retry__row">
       <n-button size="small" :loading="busy" @click="emit('retry')">重新签到</n-button>

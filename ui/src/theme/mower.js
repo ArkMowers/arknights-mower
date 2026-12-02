@@ -63,7 +63,7 @@ function createMowerTheme(palette) {
       siderColor: palette.sider,
       footerColor: palette.surface,
       headerBorderColor: 'transparent',
-      siderBorderColor: 'transparent',
+      siderBorderColor: palette.siderBorder,
       footerBorderColor: 'transparent'
     },
     Button: {
@@ -163,9 +163,9 @@ function createMowerTheme(palette) {
       buttonBorderRadiusSmall: '7px',
       buttonBorderRadiusMedium: '9px',
       buttonBorderRadiusLarge: '11px',
-      railColor: palette.controlPressed,
+      railColor: palette.switchRail,
       railColorActive: palette.accent,
-      buttonColor: palette.surfaceRaised,
+      buttonColor: palette.switchButton,
       buttonBoxShadow: 'none',
       boxShadowFocus: palette.focusShadow,
       textColor: palette.accentText
@@ -222,17 +222,22 @@ function createMowerTheme(palette) {
       color: palette.popover,
       dividerColor: palette.divider
     },
+    // 提示与应用自己的悬停提示（HoverTips）同一外观：黑底、圆角、紧凑内边距，不画箭头（见 mower.css）。
     Tooltip: {
-      borderRadius: corner(6),
-      boxShadow: palette.shadowSmall,
+      borderRadius: corner(8),
+      boxShadow: palette.tooltipShadow,
       color: palette.tooltip,
       textColor: palette.tooltipText,
+      padding: '6px 10px',
       peers: {
         Popover: {
-          borderRadius: corner(6),
-          boxShadow: palette.shadowSmall,
+          borderRadius: corner(8),
+          boxShadow: palette.tooltipShadow,
           color: palette.tooltip,
-          textColor: palette.tooltipText
+          textColor: palette.tooltipText,
+          fontSize: '13px',
+          padding: '6px 10px',
+          spaceArrow: '6px'
         }
       }
     },
@@ -367,10 +372,12 @@ export const mowerLightThemeOverrides = createMowerTheme({
   surface: '#fff',
   surfaceRaised: '#fff',
   popover: '#fff',
-  tooltip: 'rgba(0, 0, 0, 0.85)',
-  tooltipText: '#ffffff',
+  tooltip: '#18181b',
+  tooltipText: '#fafafa',
+  tooltipShadow: '0 2px 6px rgba(0, 0, 0, 0.14), 0 8px 20px rgba(0, 0, 0, 0.12)',
   input: 'rgba(255, 255, 255, 1)',
   sider: 'rgb(250, 250, 252)',
+  siderBorder: 'transparent',
   cardBlock: '#ffffff',
   control: 'rgb(250, 250, 252)',
   controlHover: 'rgb(243, 243, 245)',
@@ -402,6 +409,8 @@ export const mowerLightThemeOverrides = createMowerTheme({
   alertErrorIcon: '#d03050',
   focusShadow: '0 0 0 2px rgba(24, 160, 88, 0.2)',
   switchShadow: '0 1px 3px rgba(0, 0, 0, 0.12)',
+  switchRail: 'rgb(237, 237, 239)',
+  switchButton: '#fff',
   shadowSmall:
     '0 1px 2px -2px rgba(0, 0, 0, .08), 0 3px 6px 0 rgba(0, 0, 0, .06), 0 5px 12px 4px rgba(0, 0, 0, .04)',
   shadowMedium:
@@ -437,10 +446,14 @@ export const mowerDarkThemeOverrides = createMowerTheme({
   surface: 'rgb(24, 24, 28)',
   surfaceRaised: 'rgb(44, 44, 50)',
   popover: 'rgb(72, 72, 78)',
-  tooltip: 'rgb(72, 72, 78)',
-  tooltipText: 'rgba(255, 255, 255, 0.9)',
+  // 深色界面上的提示用比页面和卡片更浅的深灰，加一圈浅色细边和较深的投影，不与背景混在一起。
+  tooltip: 'rgb(62, 62, 68)',
+  tooltipText: 'rgba(255, 255, 255, 0.92)',
+  tooltipShadow: '0 0 0 1px rgba(255, 255, 255, 0.1), 0 8px 20px rgba(0, 0, 0, 0.45)',
   input: 'rgba(255, 255, 255, 0.1)',
-  sider: 'rgb(24, 24, 28)',
+  // 侧栏比内容区更暗，右边一条浅色细线，与内容区分开（桌面窗口的标题栏和侧栏同色）。
+  sider: 'rgb(10, 10, 13)',
+  siderBorder: 'rgba(255, 255, 255, 0.08)',
   cardBlock: 'rgb(24, 24, 28)',
   control: 'rgba(255, 255, 255, 0.06)',
   controlHover: 'rgba(255, 255, 255, 0.09)',
@@ -472,6 +485,10 @@ export const mowerDarkThemeOverrides = createMowerTheme({
   alertErrorIcon: 'rgb(208, 58, 82)',
   focusShadow: '0 0 0 2px rgba(99, 226, 183, 0.2)',
   switchShadow: '0 1px 3px rgba(0, 0, 0, 0.24)',
+  // 关闭状态的开关在深色表面上也要看得出来，轨道用较亮的灰；开启时绿色轨道配深色圆钮，
+  // 关闭时的浅色圆钮见 theme/mower.css。
+  switchRail: 'rgba(255, 255, 255, 0.22)',
+  switchButton: 'rgb(44, 44, 50)',
   shadowSmall:
     '0 1px 2px -2px rgba(0, 0, 0, .24), 0 3px 6px 0 rgba(0, 0, 0, .18), 0 5px 12px 4px rgba(0, 0, 0, .12)',
   shadowMedium:
@@ -506,7 +523,10 @@ function createMowerCssVariables(theme, defaults) {
     '--mower-error-text': theme.Tag.textColorError,
     '--mower-info': theme.common.infoColor,
     '--mower-info-block': theme.Tag.colorInfo,
-    '--mower-info-text': theme.Tag.textColorInfo
+    '--mower-info-text': theme.Tag.textColorInfo,
+    '--mower-tooltip': theme.Tooltip.color,
+    '--mower-tooltip-text': theme.Tooltip.textColor,
+    '--mower-tooltip-shadow': theme.Tooltip.boxShadow
   }
 }
 

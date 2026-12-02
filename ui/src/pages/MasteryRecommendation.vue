@@ -8,7 +8,6 @@
         :next-up="nextUpItem"
         :operators="store.recommendations"
         :auto-crafting="configStore.enable_crafting"
-        :auto-mastery="configStore.enable_mastery"
         :maa-growth="configStore.maa_growth_enable"
         :loading="store.loading"
         :syncing="cultivateSyncing"
@@ -18,7 +17,6 @@
         :compact="activeView !== 'overview'"
         :placeholder="growthPlaceholder"
         @update:auto-crafting="configStore.enable_crafting = $event"
-        @update:auto-mastery="configStore.enable_mastery = $event"
         @update:maa-growth="configStore.maa_growth_enable = $event"
         @add-target="openOperatorPicker"
         @open-plan="openCraftingOrder"
@@ -655,6 +653,7 @@
 </template>
 
 <script setup>
+import { smoothScrollTo } from '@/utils/smoothScroll'
 import {
   loadWorkshopOperators,
   loadWorkshopReference,
@@ -2089,8 +2088,8 @@ function replaceQuery(patch) {
 function scrollToTop() {
   if (typeof document === 'undefined') return
   const host = document.querySelector('.layout-content-container > .n-layout-scroll-container')
-  if (host && typeof host.scrollTo === 'function') {
-    host.scrollTo({ top: 0, behavior: 'smooth' })
+  if (host) {
+    smoothScrollTo(host, 0)
   } else if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }

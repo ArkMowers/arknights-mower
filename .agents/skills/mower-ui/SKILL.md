@@ -17,9 +17,9 @@ Inputs: the requested UI change or review scope, the affected pages and componen
    | Surface | Reference |
    | :--- | :--- |
    | Form rows, labels, menus, placeholders, item icons and avatars | [Layout and controls](references/layout-and-controls.md) |
-   | Floating surfaces and the watermark | [Surfaces and motion](references/surfaces-and-motion.md) |
+   | Tips, floating surfaces, wheel scrolling and the watermark | [Surfaces and motion](references/surfaces-and-motion.md) |
    | Sidebar, title-bar menus, navigation entries and active highlights | [Navigation shell](references/navigation-shell.md) |
-   | Task configuration, settings directory and the running log page | [Configuration pages](references/configuration-pages.md) |
+   | 任务配置, 设置, task editors and the running log page | [Configuration pages](references/configuration-pages.md) |
 
 2. Read the subsystem section that the reference names before changing behavior. A reference records UI conventions and component ownership; the subsystem description owns user-visible behavior, and [ui/AGENTS.md](../../../ui/AGENTS.md) owns persisted state, device selection and build pitfalls.
 3. Reuse the component, utility or style that the reference names before adding another. A convention that applies beyond one page goes into the matching reference in the same change; a page-specific detail stays in its component or subsystem section.

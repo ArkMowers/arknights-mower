@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import axios from 'axios'
-import { reactive } from 'vue'
 import { createSidebarPreferences, SIDEBAR_STORAGE_KEY } from './sidebarPreferences'
 import { settingsShortcuts, sidebarNavigationItems } from '@/navigation'
 import { createPreviewAdapter, createPreviewData } from '../../preview/mock'
 const editableNavigationItems = sidebarNavigationItems.filter((item) => !item.footer)
-const editableCatalog = [...editableNavigationItems, ...settingsShortcuts({})]
+const editableCatalog = [...editableNavigationItems, ...settingsShortcuts()]
 const sanityShortcut = 'settings-stage-plan'
 const defaultPlacementKeys = [...sidebarNavigationItems.map((item) => item.key), sanityShortcut]
+// 侧栏底部固定的入口：AI 助手在上，设置在最下方。
+const footerKeys = ['chat', 'task-settings']
 
 function memoryStorage(initial = null) {
   const values = new Map(initial === null ? [] : [[SIDEBAR_STORAGE_KEY, initial]])
@@ -53,7 +54,7 @@ describe('sidebar preferences', () => {
     }
   )
 
-  it('shows the default entries once and keeps the assistant in the footer', () => {
+  it('shows the default entries once and keeps the assistant and settings in the footer', () => {
     const preferences = createSidebarPreferences({ storage: memoryStorage() })
     const displayed = [
       ...preferences.pinnedItems.value,
@@ -62,22 +63,26 @@ describe('sidebar preferences', () => {
     ]
     expect(keys(displayed).toSorted()).toEqual(defaultPlacementKeys.toSorted())
     expect(new Set(keys(displayed)).size).toBe(displayed.length)
-    expect(keys(preferences.footerItems.value)).toEqual(['chat'])
+    expect(keys(preferences.footerItems.value)).toEqual(footerKeys)
+    expect(preferences.footerItems.value.at(-1)).toMatchObject({
+      key: 'task-settings',
+      label: '设置',
+      to: '/settings'
+    })
     expect(keys(preferences.catalog.value)).toEqual(keys(editableCatalog))
+    expect(keys(preferences.catalog.value)).not.toContain('task-settings')
     expect(preferences.pinnedItems.value).toHaveLength(0)
     expect(keys(preferences.visibleSections.value)).toEqual(['daily', 'reports', 'reference'])
     expect(section(preferences, 'daily').title).toBe('常用')
     expect(section(preferences, 'reference').items.map((item) => item.key)).toContain('arkntools')
     expect(section(preferences, 'reference').items.map((item) => item.key)).toContain('prts')
     expect(section(preferences, 'daily').items[0]).toMatchObject({ key: 'log', id: 'log' })
-    expect(section(preferences, 'daily').items[1]).toMatchObject({
-      key: 'task-settings',
-      id: 'task-settings'
-    })
+    expect(section(preferences, 'daily').items[1]).toMatchObject({ key: 'tasks', id: 'tasks' })
+    expect(section(preferences, 'daily').items[2]).toMatchObject({ key: 'plan', id: 'plan' })
     expect(section(preferences, 'daily').items.at(-1)).toMatchObject({
       key: sanityShortcut,
       label: '刷理智',
-      to: { path: '/settings', hash: '#settings-stage-plan' }
+      to: '/tasks/stage-plan'
     })
     expect(preferences.state.value.version).toBe(3)
   })
@@ -125,26 +130,41 @@ describe('sidebar preferences', () => {
     expect(restored.pinnedItems.value).toMatchObject([{ id: 'custom-sanity', key: sanityShortcut }])
   })
 
-  it('restores saved settings shortcuts while hiding managed-only exclusions', () => {
+  it('restores saved settings shortcuts at their own addresses', () => {
     const storage = memoryStorage()
-    const settingsConfig = reactive({ manager_owned_device: false })
-    const preferences = createSidebarPreferences({ storage, settingsConfig })
+    const preferences = createSidebarPreferences({ storage })
     expect(preferences.addEntry('settings-stage-plan', 'pinned')).toBe(true)
     expect(preferences.addEntry('settings-device', 'daily')).toBe(true)
 
-    settingsConfig.manager_owned_device = true
-    const restored = createSidebarPreferences({ storage, settingsConfig })
+    const restored = createSidebarPreferences({ storage })
     expect(keys(restored.pinnedItems.value)).toEqual(['settings-stage-plan'])
-    expect(keys(section(restored, 'daily').items)).not.toContain('settings-device')
-    expect(keys(restored.catalog.value)).not.toContain('settings-device')
-    expect(restored.addEntry('settings-device', 'ungrouped')).toBe(false)
-    expect(restored.pinnedItems.value[0].to).toEqual({
-      path: '/settings',
-      hash: '#settings-stage-plan'
-    })
-
-    settingsConfig.manager_owned_device = false
+    expect(restored.pinnedItems.value[0].to).toBe('/tasks/stage-plan')
     expect(keys(section(restored, 'daily').items)).toContain('settings-device')
+    // 已合并的分类不再单独提供快捷入口。
+    expect(keys(restored.catalog.value)).not.toContain('settings-window')
+    expect(restored.addEntry('settings-window', 'ungrouped')).toBe(false)
+  })
+
+  it('keeps saved shortcuts of merged settings categories in place under their new category', () => {
+    const saved = {
+      version: 3,
+      knownKeys: keys(editableNavigationItems),
+      groups: [{ key: 'daily', title: '常用', collapsed: false }],
+      placements: [
+        { id: 'old-window', key: 'settings-window', group: 'daily', pinned: true },
+        { id: 'old-profiles', key: 'settings-mower-profiles', group: 'daily' },
+        { id: 'old-idle', key: 'settings-idle', group: 'daily' },
+        { id: 'old-data', key: 'settings-mower-data', group: 'daily' }
+      ]
+    }
+    const restored = createSidebarPreferences({ storage: memoryStorage(JSON.stringify(saved)) })
+    expect(restored.pinnedItems.value).toMatchObject([
+      { id: 'old-window', key: 'settings-mower-interface', to: '/settings/interface' }
+    ])
+    const daily = keys(section(restored, 'daily').items)
+    expect(daily).toContain('settings-intervals')
+    // 合并后与已有入口重复时只保留一份。
+    expect(daily.filter((key) => key === 'settings-mower-data')).toHaveLength(1)
   })
 
   it.each(['local', 'server'])(
@@ -178,13 +198,58 @@ describe('sidebar preferences', () => {
           visible: true,
           pinned: false
         },
-        { id: 'chat', key: 'chat', group: 'footer', visible: true, pinned: false }
+        { id: 'chat', key: 'chat', group: 'footer', visible: true, pinned: false },
+        {
+          id: 'task-settings',
+          key: 'task-settings',
+          group: 'footer',
+          visible: true,
+          pinned: false
+        }
       ])
       for (const key of ['rescue-plan', 'mower-settings']) {
         expect(preferences.catalog.value.some((item) => item.key === key)).toBe(false)
         expect(preferences.state.value.knownKeys).not.toContain(key)
         expect(preferences.addEntry(key, 'custom')).toBe(false)
       }
+    }
+  )
+
+  it.each(['local', 'server'])(
+    'moves settings saved in a group or the pinned area of a %s layout to the footer',
+    async (source) => {
+      const saved = {
+        version: 3,
+        knownKeys: [...keys(editableNavigationItems), 'task-settings', sanityShortcut],
+        groups: [{ key: 'daily', title: '常用', collapsed: false }],
+        placements: [
+          { id: 'log', key: 'log', group: 'daily', visible: true, pinned: false },
+          {
+            id: 'task-settings',
+            key: 'task-settings',
+            group: 'daily',
+            visible: true,
+            pinned: false
+          },
+          { id: 'my-settings', key: 'task-settings', group: 'daily', visible: false, pinned: true },
+          { id: 'plan', key: 'plan', group: 'daily', visible: true, pinned: false }
+        ]
+      }
+      const preferences = createSidebarPreferences(
+        source === 'local'
+          ? { storage: memoryStorage(JSON.stringify(saved)) }
+          : { storage: memoryStorage(), transport: remoteTransport(saved) }
+      )
+      await preferences.initialize()
+      expect(keys(section(preferences, 'daily').items)).toEqual(['log', 'plan'])
+      expect(preferences.pinnedItems.value).toEqual([])
+      expect(keys(preferences.footerItems.value)).toEqual(footerKeys)
+      expect(
+        preferences.state.value.placements.filter((item) => item.key === 'task-settings')
+      ).toEqual([
+        { id: 'task-settings', key: 'task-settings', group: 'footer', visible: true, pinned: false }
+      ])
+      expect(preferences.addEntry('task-settings', 'daily')).toBe(false)
     }
   )
 
@@ -209,7 +274,7 @@ describe('sidebar preferences', () => {
     preferences.moveItem('record-depot', 'daily', 'plan')
     expect(keys(section(preferences, 'daily').items).slice(0, 4)).toEqual([
       'log',
-      'task-settings',
+      'tasks',
       'record-depot',
       'plan'
     ])
@@ -227,7 +292,7 @@ describe('sidebar preferences', () => {
       'record-depot',
       'doc'
     ])
-    expect(keys(preferences.footerItems.value)).toEqual(['chat'])
+    expect(keys(preferences.footerItems.value)).toEqual(footerKeys)
     expect(placement(preferences, 'record-depot')).toMatchObject({
       group: 'reference',
       pinned: false
@@ -315,11 +380,7 @@ describe('sidebar preferences', () => {
       )
     })
     expect(section(preferences, 'daily')).toMatchObject({ title: '常用页面', collapsed: true })
-    expect(keys(section(preferences, 'daily').items)).toEqual([
-      'task-settings',
-      'mastery',
-      sanityShortcut
-    ])
+    expect(keys(section(preferences, 'daily').items)).toEqual(['tasks', 'mastery', sanityShortcut])
     expect(keys(preferences.pinnedItems.value)).toEqual(['plan'])
     expect(placement(preferences, 'log').visible).toBe(false)
     expect(preferences.state.value.placements).toHaveLength(defaultPlacementKeys.length)
@@ -339,13 +400,14 @@ describe('sidebar preferences', () => {
           { key: 'log', group: 'footer', visible: false, pinned: true },
           { key: 'record-depot', group: 'footer', pinned: true },
           { key: 'chat', group: 'tools', visible: false, pinned: true },
-          { key: 'chat', group: 'daily' }
+          { key: 'chat', group: 'daily' },
+          { key: 'task-settings', group: 'tools', visible: false, pinned: true }
         ]
       })
     )
     const preferences = createSidebarPreferences({ storage })
-    expect(keys(preferences.footerItems.value)).toEqual(['chat'])
-    for (const key of ['chat']) {
+    expect(keys(preferences.footerItems.value)).toEqual(footerKeys)
+    for (const key of footerKeys) {
       expect(placement(preferences, key)).toEqual({
         id: key,
         key,
@@ -396,18 +458,18 @@ describe('sidebar preferences', () => {
     expect(keys(section(preferences, 'daily').items)).toEqual(['mastery', sanityShortcut])
     expect(section(preferences, 'daily').items[0].id).toBe('mastery')
     expect(preferences.state.value.knownKeys).toContain('mastery')
-    expect(keys(preferences.footerItems.value)).toEqual(['chat'])
+    expect(keys(preferences.footerItems.value)).toEqual(footerKeys)
   })
 
-  it('inserts task settings after the saved log without reordering or resetting other choices', () => {
+  it('inserts task configuration after the saved log without reordering or resetting other choices', () => {
     const previous = createSidebarPreferences({ storage: memoryStorage() })
-    previous.removeEntry('task-settings')
+    previous.removeEntry('tasks')
     previous.moveItem('mastery', 'daily', 'log')
     previous.setVisible('plan', false)
     previous.setPinned('record-depot', true)
     previous.renameGroup('daily', '我的页面')
     const saved = snapshot(previous)
-    saved.knownKeys = saved.knownKeys.filter((key) => key !== 'task-settings')
+    saved.knownKeys = saved.knownKeys.filter((key) => key !== 'tasks')
     const preferences = createSidebarPreferences({
       storage: memoryStorage(JSON.stringify(saved))
     })
@@ -415,40 +477,45 @@ describe('sidebar preferences', () => {
     expect(keys(section(preferences, 'daily').items)).toEqual([
       'mastery',
       'log',
-      'task-settings',
+      'tasks',
       sanityShortcut
     ])
-    expect(
-      preferences.state.value.placements.filter((item) => item.key !== 'task-settings')
-    ).toEqual(saved.placements)
-    expect(placement(preferences, 'task-settings')).toMatchObject({
+    expect(preferences.state.value.placements.filter((item) => item.key !== 'tasks')).toEqual(
+      saved.placements
+    )
+    expect(placement(preferences, 'tasks')).toMatchObject({
       group: 'daily',
       visible: true,
       pinned: false
     })
-    expect(preferences.state.value.knownKeys).toContain('task-settings')
+    expect(preferences.state.value.knownKeys).toContain('tasks')
+    // 已经移除过任务配置入口的布局保持移除。
+    const removed = createSidebarPreferences({
+      storage: memoryStorage(JSON.stringify(snapshot(previous)))
+    })
+    expect(keys(section(removed, 'daily').items)).not.toContain('tasks')
   })
 
-  it('keeps task settings removed after migration and a confirmed edit', () => {
+  it('keeps task configuration removed after migration and a confirmed edit', () => {
     const saved = snapshot(createSidebarPreferences({ storage: memoryStorage() }))
-    saved.placements = saved.placements.filter((item) => item.key !== 'task-settings')
-    saved.knownKeys = saved.knownKeys.filter((key) => key !== 'task-settings')
+    saved.placements = saved.placements.filter((item) => item.key !== 'tasks')
+    saved.knownKeys = saved.knownKeys.filter((key) => key !== 'tasks')
     const storage = memoryStorage(JSON.stringify(saved))
     const preferences = createSidebarPreferences({ storage })
-    expect(placement(preferences, 'task-settings')).toBeDefined()
-    preferences.removeEntry('task-settings')
+    expect(placement(preferences, 'tasks')).toBeDefined()
+    preferences.removeEntry('tasks')
     const restored = createSidebarPreferences({ storage })
-    expect(placement(restored, 'task-settings')).toBeUndefined()
-    expect(restored.state.value.knownKeys).toContain('task-settings')
+    expect(placement(restored, 'tasks')).toBeUndefined()
+    expect(restored.state.value.knownKeys).toContain('tasks')
   })
 
   it.each(['local', 'server'])(
-    'adds task settings below the log in a replacement daily group from %s storage',
+    'adds task configuration below the log in a replacement daily group from %s storage',
     async (source) => {
       const saved = {
         version: 3,
         knownKeys: [...keys(editableNavigationItems), sanityShortcut].filter(
-          (key) => key !== 'task-settings'
+          (key) => key !== 'tasks'
         ),
         groups: [{ key: 'custom-daily', title: '常用', collapsed: false }],
         placements: [
@@ -463,26 +530,22 @@ describe('sidebar preferences', () => {
           : { storage: memoryStorage(), transport: remoteTransport(saved) }
       )
       await preferences.initialize()
-      expect(keys(section(preferences, 'custom-daily').items)).toEqual([
-        'log',
-        'task-settings',
-        'plan'
-      ])
+      expect(keys(section(preferences, 'custom-daily').items)).toEqual(['log', 'tasks', 'plan'])
       expect(preferences.standaloneItems.value).toHaveLength(0)
       expect(preferences.state.value.groups).toEqual(saved.groups)
       expect(
         preferences.state.value.placements.filter(
-          (item) => !['task-settings', 'chat', 'mower-settings'].includes(item.key)
+          (item) => !['tasks', ...footerKeys].includes(item.key)
         )
       ).toEqual(saved.placements)
     }
   )
 
   it.each(['pinned', 'ungrouped'])(
-    'preserves an existing task settings copy in %s after its default group is removed',
+    'preserves an existing task configuration copy in %s after its default group is removed',
     (area) => {
       const previous = createSidebarPreferences({ storage: memoryStorage() })
-      previous.moveItem('task-settings', area)
+      previous.moveItem('tasks', area)
       previous.removeGroup('daily')
       const saved = snapshot(previous)
       const preferences = createSidebarPreferences({
@@ -493,34 +556,34 @@ describe('sidebar preferences', () => {
   )
 
   it.each(['pinned', 'ungrouped'])(
-    'adds task settings to its default group when the log was moved to %s',
+    'adds task configuration to its default group when the log was moved to %s',
     (logArea) => {
       const previous = createSidebarPreferences({ storage: memoryStorage() })
-      previous.removeEntry('task-settings')
+      previous.removeEntry('tasks')
       previous.moveItem('log', logArea)
       const saved = snapshot(previous)
-      saved.knownKeys = saved.knownKeys.filter((key) => key !== 'task-settings')
+      saved.knownKeys = saved.knownKeys.filter((key) => key !== 'tasks')
       const preferences = createSidebarPreferences({
         storage: memoryStorage(JSON.stringify(saved))
       })
       expect(placement(preferences, 'log')).toEqual(placement(previous, 'log'))
-      expect(placement(preferences, 'task-settings')).toMatchObject({
+      expect(placement(preferences, 'tasks')).toMatchObject({
         group: 'daily',
         pinned: false
       })
     }
   )
 
-  it('adds task settings outside groups after the log when its default group was dissolved', () => {
+  it('adds task configuration outside groups after the log when its default group was dissolved', () => {
     const previous = createSidebarPreferences({ storage: memoryStorage() })
-    previous.removeEntry('task-settings')
+    previous.removeEntry('tasks')
     previous.removeGroup('daily')
     const saved = snapshot(previous)
-    saved.knownKeys = saved.knownKeys.filter((key) => key !== 'task-settings')
+    saved.knownKeys = saved.knownKeys.filter((key) => key !== 'tasks')
     const preferences = createSidebarPreferences({ storage: memoryStorage(JSON.stringify(saved)) })
     expect(preferences.state.value.groups).toEqual(saved.groups)
-    expect(keys(preferences.standaloneItems.value).slice(0, 2)).toEqual(['log', 'task-settings'])
-    expect(placement(preferences, 'task-settings').group).toBe('ungrouped')
+    expect(keys(preferences.standaloneItems.value).slice(0, 2)).toEqual(['log', 'tasks'])
+    expect(placement(preferences, 'tasks').group).toBe('ungrouped')
   })
 
   it('loads distinct copies while discarding duplicate ids, duplicate areas and invalid copies', () => {
@@ -552,14 +615,14 @@ describe('sidebar preferences', () => {
     ])
     expect(section(preferences, 'tools').items.map((item) => item.id)).toEqual(['log-copy'])
     expect(preferences.pinnedItems.value.map((item) => item.id)).toEqual(['log-pinned'])
-    expect(preferences.state.value.placements).toHaveLength(5)
-    expect(keys(preferences.footerItems.value)).toEqual(['chat'])
+    expect(preferences.state.value.placements).toHaveLength(6)
+    expect(keys(preferences.footerItems.value)).toEqual(footerKeys)
   })
 
   it('falls back to the default layout for unreadable JSON or incompatible saved versions', () => {
     for (const saved of ['{broken', 'null', '[]', JSON.stringify({ version: 999, groups: [] })]) {
       const preferences = createSidebarPreferences({ storage: memoryStorage(saved) })
-      expect(keys(preferences.footerItems.value)).toEqual(['chat'])
+      expect(keys(preferences.footerItems.value)).toEqual(footerKeys)
       expect(preferences.state.value.placements).toHaveLength(defaultPlacementKeys.length)
       expect(keys(preferences.visibleSections.value)).toEqual(['daily', 'reports', 'reference'])
     }
@@ -722,7 +785,7 @@ describe('sidebar preferences', () => {
     expect(placement(reset, 'log').visible).toBe(true)
     expect(reset.pinnedItems.value).toHaveLength(0)
     expect(section(reset, 'reports').collapsed).toBe(false)
-    expect(keys(reset.footerItems.value)).toEqual(['chat'])
+    expect(keys(reset.footerItems.value)).toEqual(footerKeys)
   })
 
   it('ignores invalid movement targets without changing the saved layout', () => {
@@ -757,7 +820,7 @@ describe('sidebar preferences', () => {
     const storage = memoryStorage()
     const preferences = createSidebarPreferences({ storage })
     const initial = JSON.stringify(preferences.state.value)
-    for (const key of ['chat']) {
+    for (const key of footerKeys) {
       expect(preferences.setVisible(key, false)).toBe(false)
       expect(preferences.setPinned(key, true)).toBe(false)
       expect(preferences.moveItem(key, 'daily')).toBe(false)
@@ -775,7 +838,7 @@ describe('sidebar preferences', () => {
     expect(preferences.removeEntry('unknown-copy')).toBe(false)
     expect(JSON.stringify(preferences.state.value)).toBe(initial)
     expect(storage.setItem).not.toHaveBeenCalled()
-    expect(keys(preferences.footerItems.value)).toEqual(['chat'])
+    expect(keys(preferences.footerItems.value)).toEqual(footerKeys)
   })
 
   it('bounds edited and imported layouts to twenty groups and the fixed entry catalog', () => {
@@ -820,7 +883,7 @@ describe('sidebar preferences', () => {
     const restored = createSidebarPreferences({ storage })
     expect(restored.state.value).toEqual(preferences.state.value)
     expect(restored.visibleSections.value).toEqual([])
-    expect(keys(restored.footerItems.value)).toEqual(['chat'])
+    expect(keys(restored.footerItems.value)).toEqual(footerKeys)
   })
 
   it('adds and moves independent copies while preserving copies in other groups and pinned pages', () => {
@@ -999,7 +1062,7 @@ describe('server sidebar preferences', () => {
     expect(preferences.state.value.groups).toEqual([])
     expect(preferences.pinnedItems.value.map((item) => item.id)).toEqual(['saved-log'])
     expect(keys(preferences.standaloneItems.value)).toEqual([sanityShortcut])
-    expect(preferences.state.value.placements).toHaveLength(3)
+    expect(keys(preferences.state.value.placements)).toEqual(['log', sanityShortcut, ...footerKeys])
     expect(transport.put).toHaveBeenCalledWith(
       expect.any(String),
       { sidebar: snapshot(preferences) },
