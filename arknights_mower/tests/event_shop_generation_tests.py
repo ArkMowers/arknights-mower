@@ -222,3 +222,25 @@ def test_later_chapter_titles_survive_before_stage_rows_are_available():
     shop = generate(stages=stages)[0]
     assert shop["chapters"]["ex"] == "长冬初青"
     assert shop["chapters"]["s"] == "世纪之春"
+
+
+def test_preloaded_chapter_uses_zone_window_before_stage_rows_arrive():
+    windows = {
+        "act55side_zone2": {"startTs": START + 600, "endTs": END},
+        "act55side_zone3": {"startTs": START + 1200, "endTs": END},
+    }
+    (shop,) = generation.compile_activity_shops(
+        ACTIVITY,
+        zones=ZONES,
+        zone_windows=windows,
+        stages={"TL-1": STAGES["TL-1"]},
+        now=START,
+    )
+    resource = runtime.ShopNavigation.model_validate(shop).model_dump(
+        exclude_unset=True
+    )
+    assert resource["chapter_windows"] == {
+        "ex": {"startTs": START + 600, "endTs": END},
+        "s": {"startTs": START + 1200, "endTs": END},
+    }
+    assert runtime.shop_identity(resource) == ("act55side", START)

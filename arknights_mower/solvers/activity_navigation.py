@@ -32,10 +32,22 @@ def activity_shop(activity):
     )
 
 
+class ActivityStageUnavailable(ValueError):
+    """目标属于已知活动，但当前无法进入指定章节。"""
+
+
 def resolve_activity_stage(target):
     stages = list(stage_data_full)
     exact = next((s for s in stages if target in (s.get("id"), s.get("name"))), None)
+    now = time()
     if exact is not None:
+        window = exact.get("endTs")
+        if (
+            exact.get("stageType") == "ACTIVITY"
+            and isinstance(window, dict)
+            and now < window.get("startTs", 0)
+        ):
+            raise ActivityStageUnavailable(f"活动关卡 {target} 尚未开放")
         return exact
     match = re.fullmatch(r"([A-Z0-9]+)-(EX|S)-\d+", target)
     if match is None:
@@ -47,21 +59,31 @@ def resolve_activity_stage(target):
         and (s.get("id") or "").startswith(match[1] + "-")
     }
     candidates = [
-        shop for shop in activity_shops(time()) if shop["activity"] in activities
+        shop for shop in activity_shops(now) if shop["activity"] in activities
     ]
     if len(candidates) != 1:
         return None
     shop = candidates[0]
-    title = shop.get("chapters", {}).get(chapter_kind(target))
+    kind = chapter_kind(target)
+    title = shop.get("chapters", {}).get(kind)
     if not title:
         return None
+    window = shop.get("chapter_windows", {}).get(kind)
+    if not window:
+        raise ActivityStageUnavailable(
+            f"活动章节「{title}」缺少开放时间，无法确认关卡 {target} 已开放"
+        )
+    if not window["startTs"] <= now < window["endTs"]:
+        raise ActivityStageUnavailable(
+            f"关卡 {target} 不在活动章节「{title}」的开放时间内"
+        )
     return {
         "id": target,
         "name": target,
         "stageType": "ACTIVITY",
         "zoneNameSecond": shop["activity"],
         "subTitle": title,
-        "endTs": {"startTs": shop["start_ts"], "endTs": shop["end_ts"]},
+        "endTs": window,
     }
 
 

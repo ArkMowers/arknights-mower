@@ -1268,11 +1268,13 @@ if __name__ == "__main__":
 
     数据处理器.读取活动关卡()
 
+    zone_table = 数据处理器.加载json(
+        "./ArknightsGameResource/gamedata/excel/zone_table.json"
+    )
     write_event_shop_data(
         数据处理器.活动表,
-        zones=数据处理器.加载json(
-            "./ArknightsGameResource/gamedata/excel/zone_table.json"
-        )["zones"],
+        zones=zone_table["zones"],
+        zone_windows=zone_table["zoneValidInfo"],
         stages=数据处理器.关卡表["stages"],
         items=数据处理器.物品表["items"],
         now=数据处理器.当前时间戳,

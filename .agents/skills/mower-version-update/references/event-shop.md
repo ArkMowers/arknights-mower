@@ -31,13 +31,16 @@ from arknights_mower.utils.event_shop_data import write_event_shop_data
 
 source = Path("/tmp/game")
 activity = json.loads((source / "activity_table.json").read_text("utf-8"))
-zones = json.loads((source / "zone_table.json").read_text("utf-8"))["zones"]
+zone_table = json.loads((source / "zone_table.json").read_text("utf-8"))
 stages = json.loads((source / "stage_table.json").read_text("utf-8"))["stages"]
 items = json.loads((source / "item_table.json").read_text("utf-8"))["items"]
-write_event_shop_data(activity, zones=zones, stages=stages, items=items)
+write_event_shop_data(
+    activity, zones=zone_table["zones"], zone_windows=zone_table["zoneValidInfo"],
+    stages=stages, items=items,
+)
 ```
 
-核对产物中的 `activity_id`、`activity`、`start_ts`、`end_ts`、`reward_end_ts`、`entry_names`、`chapters` 和 `token_ids`，以及实际用于模板查找的 `token_icon_ids`。同步活动关卡的导航名称。`chapters` 使用 `normal`、`ex`、`s`。
+核对产物中的 `activity_id`、`activity`、`start_ts`、`end_ts`、`reward_end_ts`、`entry_names`、`chapters`、`chapter_windows` 和 `token_ids`，以及实际用于模板查找的 `token_icon_ids`。同步活动关卡的导航名称。`chapters` 使用 `normal`、`ex`、`s`。
 
 章节优先按实际关卡编号和区域关联分类。标准三区式 SS 的后续 EX、S 关卡可能尚未进入关卡表，但 `zone2`、`zone3` 的名称已经存在于区域表；生成器保留这两区的标题。逐期核对公告、区域表和实际菜单的对应关系。不同布局、同类多个区域或无法确认的分类不能靠名称猜测；完善解析后再以关卡编号前缀确认目标地图。
 

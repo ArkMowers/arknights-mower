@@ -87,6 +87,17 @@ class ShopTaskProgress:
             self.scan_exhausted = True
 
 
+class ChapterWindow(BaseModel):
+    startTs: StrictInt = Field(gt=0)
+    endTs: StrictInt = Field(gt=0)
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        if self.startTs >= self.endTs:
+            raise ValueError("活动章节结束时间必须晚于开始时间")
+        return self
+
+
 class ShopNavigation(BaseModel):
     activity: str = Field(min_length=1, max_length=256)
     activity_id: str = Field(pattern=r"^act\d+(?:side|sre)$")
@@ -97,6 +108,9 @@ class ShopNavigation(BaseModel):
         Literal["normal", "ex", "s"],
         Annotated[str, Field(min_length=1, max_length=256)],
     ] = Field(default_factory=dict)
+    chapter_windows: dict[Literal["normal", "ex", "s"], ChapterWindow] = Field(
+        default_factory=dict
+    )
     start_ts: StrictInt = Field(ge=1)
     end_ts: StrictInt = Field(ge=1)
     reward_end_ts: StrictInt | None = None
