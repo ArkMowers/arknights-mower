@@ -1947,7 +1947,7 @@ class EmergencyRecoveryMixin:
         ):
             return
         previous = state.get("dorm_replan_plan")
-        if previous and self._emergency_dorm_plan_is_current(previous, saved=True):
+        if previous and self._emergency_dorm_plan_is_current(previous):
             state.pop("dorm_replan_plan", None)
             state["dorm_replan_pending"] = False
             return
@@ -2032,12 +2032,14 @@ class EmergencyRecoveryMixin:
         task.emergency_dorm = True
         self.tasks.append(task)
 
-    def _emergency_dorm_plan_is_current(self, plan, *, saved=False):
-        placeholders = ("Current", "Free") if saved else ("Current",)
+    def _emergency_dorm_plan_is_current(self, plan):
+        # 菲亚梅塔前的 Free 只用于补齐位置，可沿用实测住客。
         return all(
             (actual := self.op_data.get_current_room(room, True)) is not None
             and all(
-                name in placeholders or index < len(actual) and actual[index] == name
+                name in ("Current", "Free")
+                or index < len(actual)
+                and actual[index] == name
                 for index, name in enumerate(row)
             )
             for room, row in plan.items()

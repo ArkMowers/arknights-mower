@@ -989,6 +989,10 @@ class RoomArrangementDeferred(RuntimeError):
         self.training_selection_wait = None
 
 
+class RescueReleasePaddingUnavailable(RoomArrangementDeferred):
+    """救急清退缺少菲亚梅塔前的补位干员。"""
+
+
 class MoodArrangementChanged(RuntimeError):
     """首次提交前的普通换班条件变化，取消暂选后重新规划。"""
 
@@ -1481,6 +1485,18 @@ class BaseSchedulerSolver(
                 if (op := data.operators.get(name)) is not None
                 and (getattr(op, "rest_in_full", False) or getattr(op, "group", ""))
             }
+        if arrangement_room is not None and getattr(
+            task, "emergency_recovery_release", False
+        ):
+            excluded, _ = dorm_task_reservations(data, self.tasks, names)
+            waiting, _ = self._waiting_shift_reservations(current_task=task)
+            candidates = dorm_candidates(data, excluded | waiting)
+            snapshot["rescue_padding_candidates"] = (
+                sorted(candidates.recovering),
+                sorted(candidates.full),
+                sorted(candidates.unknown),
+                sorted(candidates.filling),
+            )
         if getattr(task, "mastery_observation_pending", False):
             from arknights_mower.solvers.mastery import PROF_MAP
             from arknights_mower.utils.mastery_db import (
@@ -17990,6 +18006,22 @@ class BaseSchedulerSolver(
             if self.task is not None
             else set()
         )
+        departing = set()
+        if getattr(self.task, "emergency_recovery_release", False):
+            recovery_targets = (self.emergency_state or {}).get("targets", {})
+            for name in getattr(self.task, "emergency_staffing_members", ()):
+                op = self.op_data.operators.get(name)
+                target = recovery_targets.get(name)
+                if (
+                    op is not None
+                    and op.current_room == room
+                    and target is not None
+                    and not self.op_data.is_free_room_excluded(name)
+                    and scheduling_mood_reaches(self.op_data, name, target)
+                ):
+                    # 救急清退名单已核对恢复目标，补位不能把本人选回原床。
+                    departing.add(name)
+        moving.update(departing)
         # 名单可能在任务入队后才修改；已写明新入住者的旧补床任务也须保床。
         # 本次已明确上班或换床的原入住者可移动，不能仅因上限清退为空闲。
         for index in range(len(agents)):
@@ -18188,6 +18220,14 @@ class BaseSchedulerSolver(
                     # 未知心情统一交给游戏页面，不能直接按默认24指定姓名。
                     agents[index] = "Free" if candidates.unknown else ""
         self._check_group_shift_targets(agents, room, reason="补位后恢复原任务目标")
+        if (
+            departing
+            and "菲亚梅塔" in agents
+            and "" in agents[: agents.index("菲亚梅塔")]
+        ):
+            raise RescueReleasePaddingUnavailable(
+                room, "救急清退等待菲亚梅塔前的床位补位"
+            )
         # 游戏确认后会把空位挤到末尾，后续读房和恢复计时使用同一位置。
         if "Current" not in agents:
             agents[:] = [name for name in agents if name] + [""] * agents.count("")
@@ -24419,10 +24459,13 @@ class BaseSchedulerSolver(
         )
 
         central_before = central_training_occupants(self)
+        blocked = set()
         if plan is self.task.plan and getattr(self.task, "arrangement_failures", None):
-            blocked = self._blocked_arrangement_rooms(self.task)
-            rooms = [room for room in rooms if room not in blocked]
+            held = self._blocked_arrangement_rooms(self.task)
+            rooms = [room for room in rooms if room not in held]
         for room in rooms:
+            if room in blocked:
+                continue
             if not new_plan and self._defer_arrangement_for_priority_task(room, plan):
                 self._finish_idle_dorm_shift()
                 refresh_after_central_change(self, central_before)
@@ -24435,10 +24478,27 @@ class BaseSchedulerSolver(
                 )
             ):
                 return False
+            release_row = (
+                plan[room].copy()
+                if getattr(self.task, "emergency_recovery_release", False)
+                else None
+            )
             try:
                 new_plan = self.agent_arrange_room(
                     new_plan, room, plan, get_time=get_time, **observation_args
                 )
+            except RescueReleasePaddingUnavailable as error:
+                plan[room] = release_row
+                self._retain_failed_task(
+                    self.task,
+                    str(error),
+                    [room],
+                    dependency=True,
+                    arrangement_room=room,
+                )
+                blocked = self._blocked_arrangement_rooms(self.task)
+                self.back_to_infrastructure()
+                continue
             except BaseException as e:
                 if getattr(self.task, "run_order_restore_pending", False):
                     self._retain_run_order_restoration(

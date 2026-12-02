@@ -1,13 +1,14 @@
 """救急失败停止房间遍历，实测失效的已离宿主班可重新入宿。"""
 
 import pickle
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-from arknights_mower.solvers import base_schedule
+from arknights_mower.data import agent_list
+from arknights_mower.solvers import base_schedule, emergency
 from arknights_mower.solvers.base_mixin import AgentSelectionNotReady
 from arknights_mower.tests.emergency_group_return_tests import (
     group_return as group_return,
@@ -26,7 +27,13 @@ from arknights_mower.utils.emergency_recovery import (
     emergency_dorm_plan,
     recovery_target,
 )
-from arknights_mower.utils.scheduler_task import SchedulerTask
+from arknights_mower.utils.operators import Operator
+from arknights_mower.utils.scheduler_task import (
+    SchedulerTask,
+    TaskScope,
+    TaskTypes,
+    task_view,
+)
 
 
 def test_multiroom_staffing_failure_must_stop_outer_arrangement(staffing, monkeypatch):
@@ -373,6 +380,109 @@ def release_room_readback(solver, monkeypatch):
         return observed
 
     solver.get_agent_from_room = MagicMock(side_effect=read)
+
+
+def test_rescue_release_replaces_recovered_resident_before_fiammetta(
+    group_return, monkeypatch
+):
+    solver, state = group_return.solver, group_return.state
+    room = "dormitory_1"
+    name = PRIMARY[0]
+    state["targets"] = {name: state["targets"][name]}
+    data = solver.op_data
+    data.operators["菲亚梅塔"] = Operator("菲亚梅塔", room, index=3, time_stamp=NOW)
+    data.plan[room][3].agent = "菲亚梅塔"
+    data.operators["傀影"] = Operator("傀影", "", mood=24, time_stamp=NOW)
+    solver.op_data = data.project_arrangements(
+        [{room: ["塑心", "冰酿", name, "菲亚梅塔", ""]}]
+    )
+    state["dorm_layout"][room] = [slot.agent for slot in data.plan[room]]
+    release_room_readback(solver, monkeypatch)
+    solver.prepare_dorm_selection = (
+        base_schedule.BaseSchedulerSolver.prepare_dorm_selection.__get__(solver)
+    )
+
+    assert solver._emergency_release_ready()
+    occupants = solver.op_data.get_current_room(room, True)
+    assert occupants[2] and name not in occupants
+    assert occupants[3] == "菲亚梅塔"
+    assert name in state["ready_members"]
+    assert "release_plan" not in state
+    solver.choose_agent.reset_mock()
+    assert not solver._emergency_release_ready()
+    solver.choose_agent.assert_not_called()
+
+
+@pytest.mark.parametrize("fiammetta_index", [3, 4])
+@pytest.mark.parametrize("card_mood_only", [False, True])
+def test_rescue_release_waits_for_padding_without_blocking_other_rooms(
+    group_return, monkeypatch, fiammetta_index, card_mood_only
+):
+    solver, state = group_return.solver, group_return.state
+    monkeypatch.setattr(base_schedule, "datetime", emergency.datetime)
+    room, other_room = "dormitory_1", "dormitory_2"
+    name, other = PRIMARY[0], PRIMARY[2]
+    state["targets"] = {name: state["targets"][name], other: 8}
+    data = solver.op_data
+    data.operators["菲亚梅塔"] = Operator(
+        "菲亚梅塔", room, index=fiammetta_index, time_stamp=NOW
+    )
+    data.plan[room][fiammetta_index].agent = "菲亚梅塔"
+    survivor = PRIMARY[1]
+    data.operators[survivor].mood = 8
+    actual = ["塑心", "冰酿", name, survivor, ""]
+    actual[fiammetta_index] = "菲亚梅塔"
+    solver.op_data = data = data.project_arrangements([{room: actual}])
+    candidate = Operator(
+        "傀影",
+        "",
+        current_room="factory",
+        current_index=0,
+        mood=24,
+        time_stamp=None if card_mood_only else NOW,
+    )
+    data.operators[candidate.name] = candidate
+    if card_mood_only:
+        data.dorm_mood_estimates[candidate.name] = (24, datetime.now())
+    data.config.free_blacklist = [
+        name
+        for name in agent_list
+        if name not in data.operators or not data.operators[name].current_room
+    ]
+    data.stop_idle_dorm_search(NOW)
+    state["dorm_layout"][room] = [slot.agent for slot in data.plan[room]]
+    release_room_readback(solver, monkeypatch)
+    solver.prepare_dorm_selection = (
+        base_schedule.BaseSchedulerSolver.prepare_dorm_selection.__get__(solver)
+    )
+    order = SchedulerTask(time=NOW + timedelta(hours=1), task_type=TaskTypes.RUN_ORDER)
+    solver.tasks = [order]
+
+    assert solver._emergency_release_ready()
+    assert data.get_current_room(room, True) == actual
+    assert all(call.args[1] != room for call in solver.choose_agent.call_args_list)
+    assert other not in data.get_current_room(other_room, True)
+    assert name not in state["ready_members"]
+    task = next(task for task in solver.tasks if task is not order)
+    assert task.time == NOW
+    assert set(task.plan) == {room}
+    for _ in range(2):
+        solver._emergency_replan_releases()
+        solver._resume_failed_tasks()
+        assert task_view(solver.tasks, TaskScope.DISPATCH, data) == [order]
+        assert task in solver.tasks and task.time == NOW
+
+    candidate._current_room, candidate.current_index = "", -1
+    solver._resume_failed_tasks()
+    assert task in task_view(solver.tasks, TaskScope.DISPATCH, data)
+    assert task.time == NOW
+    solver.task = task
+    assert solver.agent_arrange(task.plan, get_time=True) is not False
+    assert not task.plan
+    expected = [member for member in actual if member != name]
+    expected.insert(fiammetta_index - 1, candidate.name)
+    assert data.get_current_room(room, True) == expected
+    assert order in solver.tasks and order.time == NOW + timedelta(hours=1)
 
 
 @pytest.mark.parametrize("combined_fill", [False, True])
