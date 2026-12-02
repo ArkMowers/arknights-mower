@@ -9,7 +9,7 @@ from arknights_mower.utils.maa_event_shop import shop_identity
 SHOP_ENTRANCE_POINTS = {
     ("act55side", 1793487600): (1461, 255),
     ("act46sre", 1795291200): (229, 826),
-    ("act56side", 1796166000): (968, 817),
+    ("act56side", 1796166000): (972, 956),
 }
 
 
