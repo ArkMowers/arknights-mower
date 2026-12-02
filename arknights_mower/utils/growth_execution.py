@@ -5,7 +5,9 @@ import json
 from collections import Counter
 
 from arknights_mower.utils.growth import (
+    BATTLE_RECORD_EXP,
     LEVEL_GOALS,
+    basic_skill_materials,
     growth_data,
     growth_resources,
     inventory_counts,
@@ -14,7 +16,6 @@ from arknights_mower.utils.growth import (
     promotion_materials,
 )
 
-EXP_IDS = ("2001", "2002", "2003", "2004")
 ROLES = {
     "PIONEER": "Pioneer",
     "WARRIOR": "Warrior",
@@ -120,7 +121,7 @@ def recover_attempts():
             finish_attempt(row)
 
 
-def finish_attempt(action, *, success=False, already=False, payment_known=True):
+def finish_attempt(action, *, success=False, already=False):
     """Commit progression and payment together; duplicate receipts pay nothing."""
     from arknights_mower.solvers import record
 
@@ -132,28 +133,18 @@ def finish_attempt(action, *, success=False, already=False, payment_known=True):
         previous = json.loads(found[0]) if found else {}
         if previous.get("status") == "completed":
             return False
-        stock = dict(conn.execute("SELECT item_name, count FROM inventory"))
-        unknown = set(action["uncertain"])
-        if success and not already and payment_known:
-            costs = action["costs"]
-            unknown.update(
-                name for name, count in costs.items() if stock.get(name, -1) < count
-            )
+        if success and not already:
             record._apply_inventory_delta(
-                conn,
-                {name: -count for name, count in costs.items() if name not in unknown},
+                conn, {name: -count for name, count in action["costs"].items()}
             )
-        else:
-            # An interruption or AlreadySatisfied does not prove what this run paid.
-            unknown.update(action["affected"])
-        conn.executemany(
-            "DELETE FROM inventory WHERE item_name=?", [(name,) for name in unknown]
-        )
-        conn.executemany(
-            "DELETE FROM workshop_inventory_pending WHERE item_name=?",
-            [(name,) for name in unknown],
-        )
-        record._mark_workshop_inventory(conn, unknown)
+        elif not success:
+            # Interrupted work may already have consumed part of its budget.
+            affected = [(name,) for name in action["affected"]]
+            conn.executemany("DELETE FROM inventory WHERE item_name=?", affected)
+            conn.executemany(
+                "DELETE FROM workshop_inventory_pending WHERE item_name=?", affected
+            )
+            record._mark_workshop_inventory(conn, action["affected"])
         row = {
             **action,
             "status": "completed" if success else "failed",
@@ -235,14 +226,70 @@ def publish_progress():
         remove_completed_goals(result["data"], get_skill_data())
 
 
+def _battle_records(experience, stock):
+    """Minimize overflow, then prefer higher denominations among equal totals."""
+    if not experience:
+        return {}
+    if sum(stock[iid] * value for iid, value in BATTLE_RECORD_EXP.items()) < experience:
+        return None
+
+    # Bit n represents an attainable total of 200*n EXP. No optimal payment
+    # exceeds the goal by a whole largest record.
+    unit = min(BATTLE_RECORD_EXP.values())
+    target = (experience + unit - 1) // unit
+    limit = target + max(BATTLE_RECORD_EXP.values()) // unit - 1
+    mask = (1 << (limit + 1)) - 1
+    reachable = 1
+    lower = {}
+    for iid, value in BATTLE_RECORD_EXP.items():
+        lower[iid] = reachable
+        units = value // unit
+        remaining = min(stock[iid], limit // units)
+        batch = 1
+        while remaining:
+            take = min(batch, remaining)
+            reachable |= (reachable << (units * take)) & mask
+            remaining -= take
+            batch *= 2
+
+    total = next(n for n in range(target, limit + 1) if (reachable >> n) & 1)
+    payment = {}
+    for iid, value in reversed(BATTLE_RECORD_EXP.items()):
+        units = value // unit
+        for count in range(min(stock[iid], total // units), 0, -1):
+            remainder = total - count * units
+            if (lower[iid] >> remainder) & 1:
+                payment[iid] = count
+                total = remainder
+                break
+    return payment
+
+
+def _promotion_payment(char, definition, data, target_phase, available):
+    payment = Counter()
+    start = char
+    for phase in range(char["evolvePhase"] + 1, target_phase + 1):
+        for material in promotion_materials(start, definition, data, (phase, 1)):
+            iid, count = material["id"], material["count"]
+            if iid == "growth_exp":
+                records = _battle_records(count, available - payment)
+                if records is None:
+                    return None
+                payment.update(records)
+            else:
+                payment[iid] += count
+        start = {"evolvePhase": phase, "level": 1}
+    return payment
+
+
 def candidates(snapshot, skills, plans, goals, order, stock, *, cumulative=False):
     """Only finished materials admit execution; mastery and modules stay in Mower."""
     from arknights_mower.utils.growth_order import crafting_projects
 
     data = growth_data(skills)
     resources = growth_resources(skills)
-    counts = inventory_counts(
-        snapshot["data"], resources, local=True, local_counts=stock
+    counts = Counter(
+        inventory_counts(snapshot["data"], resources, local=True, local_counts=stock)
     )
     chars = {char["id"]: char for char in snapshot["data"]["characters"]}
     seen = set()
@@ -281,36 +328,39 @@ def candidates(snapshot, skills, plans, goals, order, stock, *, cumulative=False
                 (m for m in definition.get("modules", []) if m["id"] == goal), None
             )
             target_phase = module["elite"] if module else 0
-        field, target, uncertain = None, None, []
-        if phase < target_phase:
-            field, target = "evolvePhase", target_phase
-            materials = promotion_materials(char, definition, data, (target, 1))
-            needs_exp = any(
-                m["id"] == "growth_exp" and m["count"] > 0 for m in materials
-            )
-            if needs_exp:
-                uncertain = [resources["items"][iid]["name"] for iid in EXP_IDS] + [
-                    "龙门币"
-                ]
-        elif skill7 and rank < 7 and phase >= 1:
-            field, target = "mainSkillLevel", rank + 1
-            levels = definition.get("basic_skills", [])
-            if not 1 <= rank <= 6 or len(levels) < rank:
-                continue
-            materials = levels[rank - 1]
-        else:
-            # Earlier supplied projects retain their materials even when they need
-            # no promotion/basic-skill action (notably an active mastery stage).
-            project_cost = Counter()
-            for _, before, own in material_entries(
+        try:
+            ((_, goal_materials),) = material_entries(
                 snapshot["data"],
                 resources,
                 [project["plan"]] if project["kind"] == "skill" else [],
                 [project["goal"]] if project["kind"] == "goal" else [],
-                separate_prerequisites=True,
-            ):
-                for material in before + own:
-                    project_cost[material["id"]] += material["count"]
+                crafting_only=True,
+            )
+        except ValueError:
+            # An incomplete operator or resource record cannot establish the budget.
+            continue
+        project_cost = Counter()
+        for material in goal_materials:
+            project_cost[material["id"]] += material["count"]
+        if not project_cost:
+            continue
+        if phase < target_phase:
+            field, target = "evolvePhase", target_phase
+            required = _promotion_payment(
+                char, definition, data, target, counts - reserved
+            )
+            if required is None:
+                continue
+            project_cost.pop("growth_exp", None)
+            for iid in BATTLE_RECORD_EXP:
+                if required[iid]:
+                    project_cost[iid] += required[iid]
+        elif skill7 and rank < 7 and phase >= 1:
+            field, target = "mainSkillLevel", 7
+            required = Counter()
+            for material in basic_skill_materials(char, definition):
+                required[material["id"]] += material["count"]
+        else:
             if all(
                 counts.get(iid, -1) - reserved[iid] >= n
                 for iid, n in project_cost.items()
@@ -320,10 +370,6 @@ def candidates(snapshot, skills, plans, goals, order, stock, *, cumulative=False
         identity = (cid, field, target)
         if identity in seen:
             continue
-        seen.add(identity)
-        required = Counter()
-        for material in materials:
-            required[material["id"]] += material["count"]
         dual = {
             iid: n - max(0, counts.get(iid, 0) - reserved[iid])
             for iid, n in required.items()
@@ -333,7 +379,7 @@ def candidates(snapshot, skills, plans, goals, order, stock, *, cumulative=False
         }
         if any(iid not in counts for iid in dual):
             continue
-        admission = required.copy()
+        admission = project_cost
         for iid, missing in dual.items():
             admission[iid] -= missing
             admission[iid[:-1] + "2"] += missing * 2
@@ -351,12 +397,8 @@ def candidates(snapshot, skills, plans, goals, order, stock, *, cumulative=False
             if count
         ):
             continue
-        costs = {
-            resources["items"][iid]["name"]: n
-            for iid, n in required.items()
-            if iid != "growth_exp"
-        }
-        affected = sorted(set(costs) | set(uncertain))
+        costs = {resources["items"][iid]["name"]: n for iid, n in required.items()}
+        affected = list(costs)
         for iid in dual:
             affected.extend(
                 [
@@ -371,9 +413,7 @@ def candidates(snapshot, skills, plans, goals, order, stock, *, cumulative=False
             "role": ROLES[definition["profession"]],
             "field": field,
             "target": target,
-            "from_phase": phase,
             "costs": costs,
-            "uncertain": uncertain,
             "affected": affected,
             "dual": dual,
         }
@@ -381,6 +421,7 @@ def candidates(snapshot, skills, plans, goals, order, stock, *, cumulative=False
             action["catalyst_purchase"] = catalyst_purchase
             action["affected"].append("采购凭证")
         if not blocked(action):
+            seen.add(identity)
             if cumulative:
                 reserved.update(admission)
                 admitted_chars.add(cid)

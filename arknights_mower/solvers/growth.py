@@ -221,11 +221,6 @@ def record_growth_callback(solver, message, payload, generation):
     if not isinstance(detail, dict):
         return
     action = run["action"]
-    if message == 20001 and action["field"] == "evolvePhase":
-        node = str(detail.get("task", "")).rsplit("@", 1)[-1]
-        if node in ("CurrentElite0", "CurrentElite1", "CurrentElite2"):
-            run.setdefault("initial_elite", int(node[-1]))
-        return
     if message != 20003 or payload.get("what") != "OperProgressDetail":
         return
     field = "elite" if action["field"] == "evolvePhase" else "skill_level"
@@ -241,8 +236,6 @@ def record_growth_callback(solver, message, payload, generation):
             action,
             success=True,
             already=detail.get("result_detail") == "AlreadySatisfied",
-            payment_known=action["field"] != "evolvePhase"
-            or run.get("initial_elite") == action.get("from_phase"),
         )
         publish_progress()
         run["success"] = True

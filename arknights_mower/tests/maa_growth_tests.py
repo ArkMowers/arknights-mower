@@ -240,8 +240,7 @@ def test_skill_seven_is_not_sent_before_elite_one(case):
     case.snapshot["data"]["characters"][0].update(evolvePhase=0, level=1)
     action = actions(case)[0]
     assert (action["field"], action["target"]) == ("evolvePhase", 1)
-    assert action["costs"] == {"先锋芯片": 2, "龙门币": 110}
-    assert "高级作战记录" in action["uncertain"]
+    assert action["costs"] == {"先锋芯片": 2, "龙门币": 110, "基础作战记录": 1}
 
 
 @pytest.mark.parametrize("missing", ["先锋芯片", "龙门币", "基础作战记录"])
@@ -249,19 +248,118 @@ def test_promotion_needs_finished_chips_gold_and_exp(case, missing):
     case.snapshot["data"]["characters"][0].update(evolvePhase=0, level=1)
     if missing == "基础作战记录":
         record.invalidate_workshop_inventory(
-            [case.skills["items"][iid]["name"] for iid in execution.EXP_IDS]
+            [case.skills["items"][iid]["name"] for iid in growth.BATTLE_RECORD_EXP]
         )
     else:
         record.save_inventory_counts({missing: 0})
     assert actions(case) == []
 
 
-def test_skill_upgrade_uses_one_paid_stage_and_no_mastery(case):
+def test_skill_upgrade_requires_all_remaining_levels(case):
+    case.snapshot["data"]["characters"][0]["mainSkillLevel"] = 4
     action = actions(case)[0]
     assert (action["field"], action["target"]) == ("mainSkillLevel", 7)
-    assert action["costs"] == {"技巧概要·卷1": 2, "源岩": 1}
-    record.save_inventory_counts({"技巧概要·卷1": 0})
+    assert action["costs"] == {"技巧概要·卷1": 6, "源岩": 3}
+    record.save_inventory_counts({"技巧概要·卷1": 5})
     assert actions(case) == []
+
+
+def test_skill_goal_requires_books_before_prerequisite_promotion(case):
+    case.snapshot["data"]["characters"][0].update(
+        evolvePhase=0, level=2, mainSkillLevel=4
+    )
+    record.save_inventory_counts({"技巧概要·卷1": 5})
+    assert actions(case) == []
+    record.save_inventory_counts({"技巧概要·卷1": 6})
+    (action,) = actions(case)
+    assert (action["field"], action["target"]) == ("evolvePhase", 1)
+    assert action["costs"] == {"先锋芯片": 2, "龙门币": 100}
+
+
+def test_unfunded_mastery_does_not_start_promotion_or_hide_a_separate_goal(case):
+    definition = case.skills["characters"]["char_test"]
+    definition["skills"] = [{"levels": [{"materials": [{"id": "30011", "count": 3}]}]}]
+    plan = {
+        "id": 1,
+        "char_id": "char_test",
+        "skill_index": 0,
+        "target_level": 1,
+        "status": "idle",
+    }
+    record.save_inventory_counts({"源岩": 3})
+    # The remaining basic skill needs one rock on top of the three for mastery.
+    assert (
+        list(
+            execution.candidates(
+                case.snapshot,
+                case.skills,
+                [plan],
+                [],
+                (),
+                record.get_inventory_counts(),
+            )
+        )
+        == []
+    )
+    (action,) = actions(case, [{**case.goal, "module_id": "elite2"}], [plan])
+    assert action["target"] == 2
+    assert "源岩" not in action["costs"]
+
+
+def test_elite_two_level_sixty_checks_only_through_promotion(case):
+    char = case.snapshot["data"]["characters"][0]
+    char.update(evolvePhase=0, level=2)
+    goal = {**case.goal, "module_id": "elite2_module"}
+    record.save_inventory_counts({"先锋双芯片": 4, "龙门币": 309})
+    assert actions(case, [goal]) == []
+    record.save_inventory_counts({"龙门币": 310})
+    (action,) = actions(case, [goal])
+    assert (action["field"], action["target"]) == ("evolvePhase", 2)
+    assert action["costs"] == {
+        "先锋芯片": 2,
+        "先锋双芯片": 4,
+        "龙门币": 310,
+        "基础作战记录": 1,
+    }
+    char.update(evolvePhase=2, level=1)
+    assert actions(case, [goal]) == []
+
+
+@pytest.mark.parametrize(
+    "needed,inventory,payment",
+    [
+        (2000, (10, 5, 2, 1), {"高级作战记录": 1}),
+        (1200, (0, 3, 1, 1), {"初级作战记录": 3}),
+        (1201, (0, 4, 1, 1), {"中级作战记录": 1, "初级作战记录": 1}),
+        (2001, (0, 0, 0, 1), None),
+    ],
+)
+def test_promotion_selects_available_records_with_least_overflow(
+    case, needed, inventory, payment
+):
+    case.snapshot["data"]["characters"][0].update(evolvePhase=0, level=1, exp=99)
+    case.skills["growth"]["experience"][0] = [needed + 99]
+    names = [case.skills["items"][iid]["name"] for iid in growth.BATTLE_RECORD_EXP]
+    record.save_inventory_counts(dict(zip(names, inventory)))
+    admitted = actions(case, [{**case.goal, "module_id": "elite1"}])
+    if payment is None:
+        assert admitted == []
+    else:
+        (action,) = admitted
+        assert {
+            name: action["costs"][name] for name in names if name in action["costs"]
+        } == payment
+
+
+def test_experience_overflow_does_not_pay_for_the_next_elite_stage(case):
+    case.snapshot["data"]["characters"][0].update(evolvePhase=0, level=1)
+    goal = {**case.goal, "module_id": "elite2"}
+    record.save_inventory_counts(
+        {"基础作战记录": 0, "初级作战记录": 0, "中级作战记录": 0, "高级作战记录": 1}
+    )
+    assert actions(case, [goal]) == []
+    record.save_inventory_counts({"高级作战记录": 2})
+    assert actions(case, [goal])[0]["costs"]["高级作战记录"] == 2
 
 
 def test_dualchip_admission_can_buy_only_missing_catalysts(case):
@@ -360,8 +458,9 @@ def test_old_cloud_keeps_progress_and_counts_even_force_refresh(case):
 def test_already_satisfied_does_not_guess_payment(case):
     action = actions(case)[0]
     execution.save_attempt(action)
+    before = record.get_inventory_counts()
     execution.finish_attempt(action, success=True, already=True)
-    assert "技巧概要·卷1" not in record.get_inventory_counts()
+    assert record.get_inventory_counts() == before
     merged, _ = execution.reconcile_snapshot(case.snapshot)
     assert merged["data"]["characters"][0]["mainSkillLevel"] == 7
 
@@ -743,6 +842,8 @@ def test_growth_yields_to_due_tasks_and_off_switch(case, chip_solver, switch):
 
 
 def test_real_scheduler_callback_and_run_cleanup_confirm_supplied_skill(case):
+    case.snapshot["data"]["characters"][0]["mainSkillLevel"] = 5
+    (case.tmp / "cultivate.json").write_text(json.dumps(case.snapshot))
     from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 
     solver = object.__new__(BaseSchedulerSolver)
@@ -807,7 +908,15 @@ def test_real_scheduler_callback_and_run_cleanup_confirm_supplied_skill(case):
     assert solver.maa_growth_run is None
     assert not record.battle_inventory_active.is_set()
     solver.recog.reset_after_external_control.assert_called_once()
-    assert record.get_inventory_counts()["技巧概要·卷1"] == 9998
+    stock = record.get_inventory_counts()
+    assert stock["技巧概要·卷1"] == 9996
+    assert stock["源岩"] == 9998
+    assert (
+        json.loads((case.tmp / "cultivate.json").read_text())["data"]["characters"][0][
+            "mainSkillLevel"
+        ]
+        == 7
+    )
 
 
 def test_task_chain_completion_alone_never_confirms_progress(case):
@@ -1177,11 +1286,9 @@ def test_restart_restores_chip_product_once_and_off_switch_keeps_compensation(
     chip_solver.initialize_maa.assert_not_called()
 
 
-@pytest.mark.parametrize("observed", [0, 1, None])
-def test_promotion_payment_requires_matching_game_observed_starting_phase(
-    case, observed
-):
-    case.snapshot["data"]["characters"][0].update(evolvePhase=0, level=2)
+def test_completed_promotion_charges_budget_once_without_intermediate_events(case):
+    case.snapshot["data"]["characters"][0].update(evolvePhase=0, level=1)
+    record.save_inventory_counts({"先锋双芯片": 4})
     action = actions(case, [{**case.goal, "module_id": "elite2"}])[0]
     execution.save_attempt(action)
     generation = object()
@@ -1194,17 +1301,6 @@ def test_promotion_payment_requires_matching_game_observed_starting_phase(
             "finished": False,
         },
     )
-    if observed is not None:
-        runner.record_growth_callback(
-            solver,
-            20001,
-            {
-                "taskchain": "OperProgress",
-                "taskid": 42,
-                "details": {"task": f"OperProgress@CurrentElite{observed}"},
-            },
-            generation,
-        )
     runner.record_growth_callback(
         solver,
         20003,
@@ -1223,10 +1319,13 @@ def test_promotion_payment_requires_matching_game_observed_starting_phase(
         generation,
     )
     stock = record.get_inventory_counts()
-    if observed == 0:
-        assert stock["先锋芯片"] == 9998
-    else:
-        assert "先锋芯片" not in stock
+    assert stock["先锋芯片"] == 9998
+    assert stock["先锋双芯片"] == 0
+    assert stock["龙门币"] == 9680
+    assert stock["基础作战记录"] == 9998
+    assert stock["高级作战记录"] == 10000
+    assert not execution.finish_attempt(action, success=True)
+    assert record.get_inventory_counts() == stock
     assert (
         json.loads((case.tmp / "cultivate.json").read_text())["data"]["characters"][0][
             "evolvePhase"
