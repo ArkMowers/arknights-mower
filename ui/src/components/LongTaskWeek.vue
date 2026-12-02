@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onDeactivated, ref } from 'vue'
 import { formatClock } from '@/configuration/taskState'
 
 // 空闲长任务的本周安排：每天一行，横轴是 0–24 时；同一任务相连的时段合成一块，
@@ -60,7 +60,7 @@ const dragging = ref('')
 let drag = null
 
 function begin(event, block, mode) {
-  if (event.button !== 0) return
+  if (drag || event.button !== 0) return
   const track = event.currentTarget.closest('.long-task-week-track')
   if (!track) return
   const owner = mode === 'start' ? block.startEdge : mode === 'end' ? block.endEdge : null
@@ -83,7 +83,7 @@ function begin(event, block, mode) {
   // 色块重新绘制时按住的元素可能被替换，移动和松开都在窗口上监听。
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', finish)
-  window.addEventListener('pointercancel', cancel)
+  window.addEventListener('pointercancel', cancelPointer)
   window.addEventListener('keydown', escape)
   event.preventDefault()
 }
@@ -106,7 +106,7 @@ function move(event) {
 function stop() {
   window.removeEventListener('pointermove', move)
   window.removeEventListener('pointerup', finish)
-  window.removeEventListener('pointercancel', cancel)
+  window.removeEventListener('pointercancel', cancelPointer)
   window.removeEventListener('keydown', escape)
   dragging.value = ''
   const ended = drag
@@ -126,14 +126,21 @@ function cancel() {
   if (ended?.moved) emit('dragend', false)
 }
 
+function cancelPointer(event) {
+  if (drag && event.pointerId === drag.pointer) cancel()
+}
+
 function escape(event) {
   if (event.key === 'Escape') cancel()
 }
 
-onBeforeUnmount(() => {
+function cleanup() {
   clearTimeout(focusTimer)
   if (drag) cancel()
-})
+}
+
+onDeactivated(cleanup)
+onBeforeUnmount(cleanup)
 </script>
 
 <template>

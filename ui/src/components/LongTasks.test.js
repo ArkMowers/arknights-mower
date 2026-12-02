@@ -413,6 +413,54 @@ it('extends the window when dragging right from inside its stop handle', async (
   }
 })
 
+it.each(['pointerdown', 'pointercancel'])(
+  'lets the active pointer finish a weekly drag after another pointer sends %s',
+  async (unrelatedEvent) => {
+    await renderLongTasks(true, {
+      maa_long_task_type: 'rogue',
+      maa_long_task_weekly_windows: [{ start: '8:00', end: '12:00', weekdays: [0] }]
+    })
+    const [block] = state.week.days[0].blocks
+    const dragEvents = new EventTarget()
+    const track = { getBoundingClientRect: () => ({ width: 480 }) }
+    const begin = (pointerId, clientX, mode) =>
+      state.beginWeekDrag(
+        {
+          button: 0,
+          clientX,
+          pointerId,
+          currentTarget: { closest: () => track },
+          preventDefault() {}
+        },
+        block,
+        mode
+      )
+    const send = (type, pointerId, clientX) =>
+      dragEvents.dispatchEvent(Object.assign(new Event(type), { pointerId, clientX }))
+
+    vi.stubGlobal('window', dragEvents)
+    try {
+      begin(1, 240, 'end')
+      send('pointermove', 1, 260)
+      if (unrelatedEvent === 'pointerdown') {
+        begin(2, 160, 'start')
+        send('pointerup', 2, 160)
+      } else {
+        send('pointercancel', 2, 0)
+      }
+      expect(store.maa_long_task_weekly_windows[0].end).toBe('12:00')
+      send('pointerup', 1, 260)
+      expect(store.maa_long_task_weekly_windows[0]).toEqual({
+        start: '8:00',
+        end: '13:00',
+        weekdays: [0]
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+)
+
 it('keeps a short window at the beginning of its selected day when resizing against midnight', async () => {
   const windows = [{ start: '0:00', end: '0:10', weekdays: [0] }]
   await renderLongTasks(true, {
