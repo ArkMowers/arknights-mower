@@ -35,8 +35,11 @@ zone_table = json.loads((source / "zone_table.json").read_text("utf-8"))
 stages = json.loads((source / "stage_table.json").read_text("utf-8"))["stages"]
 items = json.loads((source / "item_table.json").read_text("utf-8"))["items"]
 write_event_shop_data(
-    activity, zones=zone_table["zones"], zone_windows=zone_table["zoneValidInfo"],
-    stages=stages, items=items,
+    activity,
+    zones=zone_table["zones"],
+    zone_windows=zone_table["zoneValidInfo"],
+    stages=stages,
+    items=items,
 )
 ```
 
