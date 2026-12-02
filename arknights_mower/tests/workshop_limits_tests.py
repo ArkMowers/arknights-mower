@@ -486,6 +486,37 @@ def test_ranked_scan_returns_to_best_observed_page_and_reads_new_position(game):
     assert solver.swipe_noinertia.call_count == 4
 
 
+@pytest.mark.parametrize("grayed_out", [False, True])
+def test_ranked_scan_skips_lost_target_and_uses_best_visible_fallback(game, grayed_out):
+    solver, _, _ = game
+    box = ((0, 0), (10, 10))
+    moved = ((30, 40), (50, 60))
+    candidates = ["缺失首选", "原候补", "次候补", "末位候补"]
+    returned = [("末位候补", box, True), ("次候补", moved, True)]
+    if grayed_out:
+        returned.append(("原候补", box, False))
+    solver.item_list = MagicMock(
+        side_effect=[
+            [(name, box, True) for name in candidates[1:]],
+            [("其他配方", box, True)],
+            [("其他配方", box, True)],
+            returned,
+        ]
+    )
+    solver.tap = MagicMock()
+    reject = MagicMock()
+    selected = solver._find_workshop_recipe(
+        "精英材料", candidates, ranked=True, reject=reject, can_scan=lambda: True
+    )
+    assert selected == ("次候补", moved)
+    assert solver.item_list.call_count == 4
+    assert solver.swipe_noinertia.call_count == 2
+    if grayed_out:
+        reject.assert_called_once_with("原候补")
+    else:
+        reject.assert_not_called()
+
+
 @pytest.mark.parametrize("source,low_stock", [("manual", 3), ("mastery", 0)])
 def test_equal_stock_keeps_configuration_order_and_mastery_keeps_screen_order(
     game, inventory, source, low_stock

@@ -7066,8 +7066,9 @@ class BaseSchedulerSolver(
             scroll()
         if can_scan():
             visible = visible_recipes(self.item_list())
-            if target in visible:
-                return target, visible[target]
+            for name in active:
+                if name in visible:
+                    return name, visible[name]
         return None
 
     def generate_product(self, agent: str, *, task=None, snapshot=None):
