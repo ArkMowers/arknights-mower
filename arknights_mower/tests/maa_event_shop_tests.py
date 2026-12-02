@@ -473,6 +473,7 @@ def test_authorized_shop_route_reads_selected_resources(
     [
         ("act46sre", 1795291200, (229, 826), (336, 827)),
         ("act55side", 1793487600, (1461, 255), None),
+        ("act56side", 1796166000, (968, 817), None),
     ],
 )
 @pytest.mark.parametrize("title,ready", [("关闭时间", True), ("活动首页", False)])

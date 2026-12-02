@@ -979,6 +979,10 @@
     "utils/assets.ts": {
       "sha256": "9c65dd4ccd7cb28754c0dd477256b1907809f6652315486630d388497fa6bcee",
       "reason": "Resolve public assets under the configured hosting path and preserve relative build URLs from 1065ae046."
+    },
+    "engine/tradeConditionalRules.ts": {
+      "sha256": "0620f364ec26732bc38a4c18beee586ce2b73f7ef0734e8d5eb90199119eea6f",
+      "reason": "Scale Morpheus’s promoted trading skill with the level of the dormitory providing Dream through Bedtime Story."
     }
   },
   "upstreamRepository": "https://github.com/Panda-Panta/R.I.I.C-Calculator",

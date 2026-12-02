@@ -23,14 +23,21 @@ def activity(monkeypatch):
     ]
     shop = {
         "activity": "测试活动",
+        "start_ts": 100,
+        "end_ts": 200,
+        "chapter_windows": {
+            "ex": {"startTs": 140, "endTs": 190},
+            "s": {"startTs": 150, "endTs": 200},
+        },
         "entry_names": ["普通章节", "额外章节", "特别章节"],
         "chapters": {"normal": "普通章节", "ex": "额外章节", "s": "特别章节"},
         "x": 1000,
         "y": 200,
         "confirm_text": "测试商店",
     }
+    monkeypatch.setattr(nav, "time", lambda: 160)
     monkeypatch.setattr(nav, "stage_data_full", stages)
-    monkeypatch.setattr(nav, "activity_shop", lambda _: shop)
+    monkeypatch.setattr(nav, "activity_shops", lambda _: [shop])
     return stages, shop
 
 
@@ -45,12 +52,65 @@ def test_stage_resolution_uses_the_activity_chapter_mapping(activity, target, ti
     assert "drop" not in meta
 
 
-def test_unrelated_and_ambiguous_activity_prefixes_are_not_guessed(activity):
+@pytest.mark.parametrize("now,opened", [(139, False), (140, True), (190, False)])
+def test_ex_chapter_window_is_checked_before_terminal_navigation(
+    activity, monkeypatch, now, opened
+):
+    from arknights_mower.solvers.navigation import NavigationSolver, SceneGraphSolver
+
+    monkeypatch.setattr(nav, "time", lambda: now)
+    solver = object.__new__(NavigationSolver)
+    terminal = MagicMock()
+    monkeypatch.setattr(solver, "scene_graph_navigation", terminal)
+    monkeypatch.setattr(nav.rapidocr, "engine", None)
+    monkeypatch.setattr(SceneGraphSolver, "run", lambda self: None)
+    result = solver.run("AB-EX-1")
+    if opened:
+        assert solver.stage_meta["endTs"] == {"startTs": 140, "endTs": 190}
+        terminal.assert_called_once_with(Scene.TERMINAL_MAIN)
+    else:
+        assert result is False
+        terminal.assert_not_called()
+
+
+def test_known_activity_stage_waits_for_its_own_start(activity, monkeypatch):
     stages, _ = activity
+    stage = stages[0]
+    stage["endTs"] = {"startTs": 170, "endTs": 190}
+    with pytest.raises(nav.ActivityStageUnavailable):
+        nav.resolve_activity_stage(stage["id"])
+    monkeypatch.setattr(nav, "time", lambda: 170)
+    assert nav.resolve_activity_stage(stage["id"]) == stage
+
+
+def test_legacy_shop_without_chapter_windows_keeps_known_stages(activity):
+    stages, shop = activity
+    shop.pop("chapter_windows")
+    assert nav.resolve_activity_stage("AB-1") == stages[0]
+    with pytest.raises(nav.ActivityStageUnavailable):
+        nav.resolve_activity_stage("AB-EX-1")
+
+
+def test_unrelated_and_ambiguous_activity_prefixes_are_not_guessed(
+    activity, monkeypatch
+):
+    stages, shop = activity
     stages.append({"id": None, "stageType": "ACTIVITY"})
     assert nav.resolve_activity_stage("CD-EX-1") is None
     stages.append({**stages[0], "zoneNameSecond": "另一个活动"})
+    monkeypatch.setattr(
+        nav, "activity_shops", lambda _: [shop, {**shop, "activity": "另一个活动"}]
+    )
     assert nav.resolve_activity_stage("AB-EX-1") is None
+
+
+def test_unlisted_chapter_uses_only_the_open_activity_with_the_prefix(activity):
+    stages, _ = activity
+    stages.insert(0, {**stages[0], "zoneNameSecond": "往期活动"})
+
+    meta = nav.resolve_activity_stage("AB-EX-1")
+    assert (meta["zoneNameSecond"], meta["subTitle"]) == ("测试活动", "额外章节")
+    assert meta["endTs"] == {"startTs": 140, "endTs": 190}
 
 
 @pytest.mark.parametrize(

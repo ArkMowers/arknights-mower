@@ -1,3 +1,4 @@
+import { hasOperatorSkill } from '../domain/operatorContext'
 import { matchesRiicIdentity } from '../domain/riicIdentity'
 import type { AppConfig } from '../domain/types'
 import type { OperatorRecord, OperatorSkill } from '../domain/operators'
@@ -42,6 +43,12 @@ export function evaluateTradeConditionalSkill(
       return bonus(25 + Math.min(10, context.eliteFacilities) * 2)
     case 'trade_ord_spd&limit&bd[000]':
       return bonus(5 + context.woodCatnip * 3)
+    case 'trade_ord_spd&limit&bd[002]': {
+      const dreamDorm = config.facilityOperatorIds.dormitories.findIndex(occupants =>
+        occupants.some(id => hasOperatorSkill(config, id, 'dorm_rec_bd_n1_n2[000]')),
+      )
+      return bonus(25 + (config.facilities.dormitories[dreamDorm] ?? 0) * 3)
+    }
     case 'trade_ord_spd_ext[020]':
       return bonus(25 + (presentOperators.some(operator => operator.name === '伺夜') ? 5 : 0))
     case 'trade_ord_spd_ext[021]':

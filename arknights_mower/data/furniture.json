@@ -14748,6 +14748,114 @@
       "quantity": 1,
       "canBeDestroy": true
     },
+    "furni_mfsRoom_ceilingDecorPainting_01": {
+      "name": "无言的双月",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_rotatingFloorLamp_01": {
+      "name": "跳舞的卡尔顿",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_stageBackdrop_01": {
+      "name": "“尖叫登场”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_whiteDogDoll_01": {
+      "name": "安眠伴随兽趴趴枕",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_musicBox_01": {
+      "name": "哄睡的卡尔顿",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_streetLamp_01": {
+      "name": "“与过去作别”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_smallStage_01": {
+      "name": "“卡尔顿大战茶壶”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_dogHouse_01": {
+      "name": "斗篷小沙发",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_ceilinglamp_01": {
+      "name": "“垂眸的星星”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_mirror_01": {
+      "name": "“找到我了吗”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_carpet_01": {
+      "name": "“安眠脚印”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_bed_01": {
+      "name": "“前进的小床”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_smallTable_01": {
+      "name": "“馋嘴一刻”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_rockingChair_01": {
+      "name": "月儿弯弯椅",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_ceilinglamp_02": {
+      "name": "“落单的星星”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_directionSign_01": {
+      "name": "“听谁的？”",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_wallpaper_01": {
+      "name": "流动梦境",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
+    "furni_mfsRoom_floor_01": {
+      "name": "现实投影",
+      "themeId": "furni_set_mfsRoom",
+      "quantity": 1,
+      "canBeDestroy": false
+    },
     "furni_oct1st_deckChair_01": {
       "name": "一体式休闲座舱",
       "themeId": "",
@@ -16334,6 +16442,12 @@
     },
     "furni_terracommericials_FeaturedCannedMeat_01": {
       "name": "饰牌《罐头》",
+      "themeId": "",
+      "quantity": 0,
+      "canBeDestroy": false
+    },
+    "furni_terracommericials_hoverPuppet_01": {
+      "name": "饰牌《提线》",
       "themeId": "",
       "quantity": 0,
       "canBeDestroy": false
@@ -20663,6 +20777,29 @@
         "furni_talulahCabin_fireplace_01": 1,
         "furni_talulahCabin_wallpaper_01": 1,
         "furni_talulahCabin_floor_01": 1
+      }
+    },
+    "furni_set_mfsRoom": {
+      "name": "梦途休憩小屋",
+      "counts": {
+        "furni_mfsRoom_ceilingDecorPainting_01": 1,
+        "furni_mfsRoom_rotatingFloorLamp_01": 1,
+        "furni_mfsRoom_stageBackdrop_01": 1,
+        "furni_mfsRoom_whiteDogDoll_01": 1,
+        "furni_mfsRoom_musicBox_01": 1,
+        "furni_mfsRoom_streetLamp_01": 1,
+        "furni_mfsRoom_smallStage_01": 1,
+        "furni_mfsRoom_dogHouse_01": 1,
+        "furni_mfsRoom_ceilinglamp_01": 1,
+        "furni_mfsRoom_mirror_01": 1,
+        "furni_mfsRoom_carpet_01": 1,
+        "furni_mfsRoom_bed_01": 1,
+        "furni_mfsRoom_smallTable_01": 1,
+        "furni_mfsRoom_rockingChair_01": 1,
+        "furni_mfsRoom_ceilinglamp_02": 1,
+        "furni_mfsRoom_directionSign_01": 1,
+        "furni_mfsRoom_wallpaper_01": 1,
+        "furni_mfsRoom_floor_01": 1
       }
     },
     "furniM_set_basicRoom": {

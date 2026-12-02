@@ -10,6 +10,7 @@ from arknights_mower import __rootdir__
 from arknights_mower.data import stage_data_full
 from arknights_mower.solvers.activity_navigation import (
     ActivityNavigation,
+    ActivityStageUnavailable,
     resolve_activity_stage,
 )
 from arknights_mower.solvers.base_mixin import BaseMixin
@@ -69,7 +70,11 @@ class NavigationSolver(SceneGraphSolver, BaseMixin):
         logger.debug("Start: 关卡导航")
         self.success = False
         self.name = name
-        self.stage_meta = resolve_activity_stage(name)
+        try:
+            self.stage_meta = resolve_activity_stage(name)
+        except ActivityStageUnavailable as exc:
+            logger.info("%s", exc)
+            return False
         self.stageType = (
             "UNKNOWN" if not self.stage_meta else self.stage_meta.get("stageType")
         )

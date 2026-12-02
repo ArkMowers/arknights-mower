@@ -50,7 +50,9 @@ def button_rect(chain):
     return left, top, right, bottom
 
 
-def compile_activity_shops(activity_table, *, zones, stages, items=None, now=None):
+def compile_activity_shops(
+    activity_table, *, zones, stages, zone_windows=None, items=None, now=None
+):
     """生成已开放和下一期已预载的 SS 导航信息。"""
     basic = activity_table.get("basicInfo")
     if (
@@ -118,10 +120,9 @@ def compile_activity_shops(activity_table, *, zones, stages, items=None, now=Non
                 continue
             raise ValueError(f"SS 活动章节名称为空：{activity_id}")
         for stage in related:
-            title = titles[stage["zoneId"]]
             code = stage.get("code") or ""
             kind = "ex" if "-EX-" in code else "s" if "-S-" in code else "normal"
-            chapters.setdefault(kind, set()).add(title)
+            chapters.setdefault(kind, set()).add(stage["zoneId"])
             tokens.update(
                 item["id"]
                 for item in (stage.get("stageDropInfo") or {}).get(
@@ -136,7 +137,7 @@ def compile_activity_shops(activity_table, *, zones, stages, items=None, now=Non
             suffix = re.fullmatch(re.escape(activity_id) + r"_zone([123])", zone_id)
             if suffix:
                 kind = {"1": "normal", "2": "ex", "3": "s"}[suffix[1]]
-                chapters.setdefault(kind, set()).add(titles[zone_id])
+                chapters.setdefault(kind, set()).add(zone_id)
         if not tokens:
             if upcoming:
                 continue
@@ -147,6 +148,16 @@ def compile_activity_shops(activity_table, *, zones, stages, items=None, now=Non
             for icon in icon_ids - tokens
             if re.fullmatch(r"[A-Za-z0-9_]+", icon or "")
         )
+        chapter_titles = {}
+        chapter_windows = {}
+        for kind, ids in chapters.items():
+            names = {titles[zone] for zone in ids}
+            if len(names) == 1:
+                chapter_titles[kind] = names.pop()
+            if len(ids) == 1 and zone_windows:
+                window = zone_windows.get(next(iter(ids)))
+                if window and 0 < window["startTs"] < window["endTs"]:
+                    chapter_windows[kind] = window
         result.append(
             {
                 "activity": name.replace("·复刻", "").strip(),
@@ -155,11 +166,8 @@ def compile_activity_shops(activity_table, *, zones, stages, items=None, now=Non
                 "end_ts": end,
                 "reward_end_ts": reward_end,
                 "entry_names": sorted(set(titles.values())),
-                "chapters": {
-                    key: next(iter(chapters[key]))
-                    for key in ("normal", "ex", "s")
-                    if key in chapters and len(chapters[key]) == 1
-                },
+                "chapters": chapter_titles,
+                **({"chapter_windows": chapter_windows} if chapter_windows else {}),
                 "token_ids": sorted(tokens),
                 **({"token_icon_ids": aliases} if aliases else {}),
             }
@@ -173,11 +181,17 @@ def write_event_shop_data(
     *,
     zones,
     stages,
+    zone_windows=None,
     items=None,
     now=None,
 ):
     shops = compile_activity_shops(
-        activity_table, zones=zones, stages=stages, items=items, now=now
+        activity_table,
+        zones=zones,
+        stages=stages,
+        zone_windows=zone_windows,
+        items=items,
+        now=now,
     )
     Path(output).write_text(
         json.dumps(shops, ensure_ascii=False, indent=2) + "\n", "utf-8"
