@@ -1,7 +1,7 @@
 """救急失败停止房间遍历，实测失效的已离宿主班可重新入宿。"""
 
 import pickle
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -413,8 +413,10 @@ def test_rescue_release_replaces_recovered_resident_before_fiammetta(
     solver.choose_agent.assert_not_called()
 
 
+@pytest.mark.parametrize("fiammetta_index", [3, 4])
+@pytest.mark.parametrize("card_mood_only", [False, True])
 def test_rescue_release_waits_for_padding_without_blocking_other_rooms(
-    group_return, monkeypatch
+    group_return, monkeypatch, fiammetta_index, card_mood_only
 ):
     solver, state = group_return.solver, group_return.state
     monkeypatch.setattr(base_schedule, "datetime", emergency.datetime)
@@ -422,14 +424,26 @@ def test_rescue_release_waits_for_padding_without_blocking_other_rooms(
     name, other = PRIMARY[0], PRIMARY[2]
     state["targets"] = {name: state["targets"][name], other: 8}
     data = solver.op_data
-    data.operators["菲亚梅塔"] = Operator("菲亚梅塔", room, index=3, time_stamp=NOW)
-    data.plan[room][3].agent = "菲亚梅塔"
-    actual = ["塑心", "冰酿", name, "菲亚梅塔", ""]
+    data.operators["菲亚梅塔"] = Operator(
+        "菲亚梅塔", room, index=fiammetta_index, time_stamp=NOW
+    )
+    data.plan[room][fiammetta_index].agent = "菲亚梅塔"
+    survivor = PRIMARY[1]
+    data.operators[survivor].mood = 8
+    actual = ["塑心", "冰酿", name, survivor, ""]
+    actual[fiammetta_index] = "菲亚梅塔"
     solver.op_data = data = data.project_arrangements([{room: actual}])
     candidate = Operator(
-        "傀影", "", current_room="factory", current_index=0, mood=24, time_stamp=NOW
+        "傀影",
+        "",
+        current_room="factory",
+        current_index=0,
+        mood=24,
+        time_stamp=None if card_mood_only else NOW,
     )
     data.operators[candidate.name] = candidate
+    if card_mood_only:
+        data.dorm_mood_estimates[candidate.name] = (24, datetime.now())
     data.config.free_blacklist = [
         name
         for name in agent_list
@@ -446,6 +460,7 @@ def test_rescue_release_waits_for_padding_without_blocking_other_rooms(
 
     assert solver._emergency_release_ready()
     assert data.get_current_room(room, True) == actual
+    assert all(call.args[1] != room for call in solver.choose_agent.call_args_list)
     assert other not in data.get_current_room(other_room, True)
     assert name not in state["ready_members"]
     task = next(task for task in solver.tasks if task is not order)
@@ -460,10 +475,13 @@ def test_rescue_release_waits_for_padding_without_blocking_other_rooms(
     candidate._current_room, candidate.current_index = "", -1
     solver._resume_failed_tasks()
     assert task in task_view(solver.tasks, TaskScope.DISPATCH, data)
+    assert task.time == NOW
     solver.task = task
     assert solver.agent_arrange(task.plan, get_time=True) is not False
     assert not task.plan
-    assert data.get_current_room(room, True)[2:4] == ["傀影", "菲亚梅塔"]
+    expected = [member for member in actual if member != name]
+    expected.insert(fiammetta_index - 1, candidate.name)
+    assert data.get_current_room(room, True) == expected
     assert order in solver.tasks and order.time == NOW + timedelta(hours=1)
 
 

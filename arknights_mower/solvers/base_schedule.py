@@ -1495,6 +1495,7 @@ class BaseSchedulerSolver(
                 sorted(candidates.recovering),
                 sorted(candidates.full),
                 sorted(candidates.unknown),
+                sorted(candidates.filling),
             )
         if getattr(task, "mastery_observation_pending", False):
             from arknights_mower.solvers.mastery import PROF_MAP
@@ -18035,11 +18036,6 @@ class BaseSchedulerSolver(
             if name != "Free":
                 continue
             current = self.op_data.get_current_operator(room, index)
-            needs_padding = (
-                current is not None
-                and current.name in departing
-                and "菲亚梅塔" in agents[index + 1 :]
-            )
             if (
                 current is not None
                 and resting_tier(self.op_data, current.name) == RestingTier.EXCLUDED
@@ -18184,11 +18180,15 @@ class BaseSchedulerSolver(
                 else:
                     # 未知心情统一交给游戏页面，不能直接按默认24指定姓名。
                     agents[index] = "Free" if candidates.unknown else ""
-            if needs_padding and not agents[index]:
-                raise RescueReleasePaddingUnavailable(
-                    room, "救急清退等待菲亚梅塔前的床位补位"
-                )
         self._check_group_shift_targets(agents, room, reason="补位后恢复原任务目标")
+        if (
+            departing
+            and "菲亚梅塔" in agents
+            and "" in agents[: agents.index("菲亚梅塔")]
+        ):
+            raise RescueReleasePaddingUnavailable(
+                room, "救急清退等待菲亚梅塔前的床位补位"
+            )
         # 游戏确认后会把空位挤到末尾，后续读房和恢复计时使用同一位置。
         if "Current" not in agents:
             agents[:] = [name for name in agents if name] + [""] * agents.count("")
