@@ -576,6 +576,68 @@ def test_backup_dorm_migration_keeps_explicit_dynamic_destination(solver):
     assert displaced.position != (destination, 4)
 
 
+@pytest.mark.parametrize("explicit_resident", ["至简", "森蚺"])
+def test_backup_bed_shortage_resolves_group_return_before_dorm_migration(
+    solver, explicit_resident
+):
+    source, destination = "dormitory_1", "dormitory_2"
+    default = solver.global_plan["default_plan"].plan
+    default[source][3:5] = [Room("黑键", "", []), Room("蜜莓", "", [])]
+    default[destination][2] = Room("聆音", "", [])
+    if explicit_resident == "森蚺":
+        default[destination][3] = Room("杜林", "", [])
+    next_source = deepcopy(default[source])
+    next_source[2] = Room("真言", "", [])
+    explicit = {destination: ["Current"] * 4 + [explicit_resident]}
+    solver.global_plan["backup_plans"] = [
+        Plan(
+            {source: next_source},
+            PlanConfig("", "", ""),
+            trigger=LogicExpression("True", "==", "True"),
+            task=explicit,
+        )
+    ]
+    assert solver.initialize_operators() is None
+    for op in solver.op_data.operators.values():
+        op._current_room, op.current_index = op.room, op.index
+        op.mood, op.time_stamp = 22, datetime.now()
+    solver.op_data.add(Operator("至简", ""))
+    current = {
+        "central": ["夕", "Current"],
+        "room_1_1": ["结城理"],
+        source: ["Current"] * 2 + ["森蚺"],
+        destination: ["Current"] * 4 + ["清流"],
+    }
+    solver.op_data = data = solver.op_data.project_arrangements([current])
+    data.operators["森蚺"].mood = 5
+    data.operators["清流"].mood = 15
+    assert data.group_is_resting("甲")
+
+    generated = []
+    changed_staffing = solver.backup_plan_solver(generated_tasks=generated)
+
+    if explicit_resident == "森蚺":
+        assert not changed_staffing, [task.plan for task in generated]
+        assert solver.op_data.plan_condition == [False]
+        assert not generated
+        assert solver.op_data.get_current_operator(source, 2).name == "森蚺"
+        assert solver.op_data.get_current_operator(destination, 4).name == "清流"
+        return
+
+    assert changed_staffing
+    assert solver.op_data.plan_condition == [True]
+    (staffing,) = [task.plan for task in generated if task.plan]
+    assigned = [
+        name for names in staffing.values() for name in names if name in data.operators
+    ]
+    assert len(assigned) == len(set(assigned))
+    projected = solver.op_data.project_arrangements([staffing])
+    assert projected.get_current_operator("central", 0).name == "森蚺"
+    assert projected.get_current_operator("room_1_1", 0).name == "清流"
+    assert projected.get_current_operator(destination, 4).name == "至简"
+    assert projected.get_current_operator(destination, 3) is None
+
+
 @pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("full", [False, True])
 def test_exit_does_not_recall_another_resting_group(solver, explicit, full):
