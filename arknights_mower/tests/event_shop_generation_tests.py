@@ -181,6 +181,34 @@ def test_legacy_client_geometry_helper_remains_readable(layouts):
         )
 
 
+def test_starlight_market_layout_on_standard_frame():
+    # act56side 的完整画布内，group_btn 居中，btn_shop 锚定在其右边中点。
+    def node(anchor_x, width, height, x, y):
+        return {
+            "m_AnchorMin": {"x": anchor_x, "y": 0.5},
+            "m_AnchorMax": {"x": anchor_x, "y": 0.5},
+            "m_SizeDelta": {"x": width, "y": height},
+            "m_AnchoredPosition": {"x": x, "y": y},
+            "m_Pivot": {"x": 0.5, "y": 0.5},
+            "m_LocalScale": {"x": 1, "y": 1},
+            "m_LocalRotation": {"x": 0, "y": 0, "z": 0, "w": 1},
+        }
+
+    group = node(0.5, 1280, 720, 0, 0)
+    button = node(1, 136, 136, -632, -277)
+    assert generation.button_rect(
+        [group, button], reference_size=(1280, 720)
+    ) == pytest.approx((870, 853.5, 1074, 1057.5))
+
+
+@pytest.mark.parametrize("reference_size", [(0, 0), (1280, 800)])
+def test_button_rect_rejects_unknown_viewport_mapping(layouts, reference_size):
+    with pytest.raises(ValueError, match="视口"):
+        generation.button_rect(
+            layouts["act55side"]["chains"][0], reference_size=reference_size
+        )
+
+
 def test_real_studio_dump_regenerates_the_button_layout(tmp_path):
     root = Path(__file__).resolve().parents[2]
     script = root / ".agents/skills/mower-version-update/scripts/extract_shop_layout.py"

@@ -1,4 +1,4 @@
-"""Audit legacy shop-button geometry; current SS navigation uses token icons."""
+"""Calculate fixed activity shop entrance coordinates from client UI layouts."""
 
 import argparse
 import hashlib
@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from arknights_mower.utils.event_shop_data import (  # noqa: E402
+    FRAME,
     LAYOUTS,
     button_rect,
 )
@@ -123,6 +124,14 @@ def main():
     for argument in ("activity-id", "container", "confirm-text"):
         parser.add_argument("--" + argument, required=True)
     parser.add_argument("--button-name", default="btn_shop")
+    parser.add_argument(
+        "--reference-size",
+        nargs=2,
+        type=int,
+        default=FRAME,
+        metavar=("WIDTH", "HEIGHT"),
+        help="Dimensions of the full design canvas (default: 1920 1080)",
+    )
     parser.add_argument("--output", type=Path, default=LAYOUTS)
     args = parser.parse_args()
     source = json.loads(args.source_json.read_text("utf-8"))
@@ -143,18 +152,29 @@ def main():
         "shop_id": activity["basicInfo"][args.activity_id]["templateShopId"],
         "confirm_text": args.confirm_text,
         "source": source,
+        "reference_size": list(args.reference_size),
         "chains": extract_chains(
             args.dump, args.asset_list, args.container, args.button_name
         ),
     }
-    # Preserve this layout-audit tool without feeding coordinates to SS navigation.
-    rectangles = [button_rect(chain) for chain in layouts[args.activity_id]["chains"]]
+    rectangles = [
+        button_rect(chain, reference_size=args.reference_size)
+        for chain in layouts[args.activity_id]["chains"]
+    ]
+    centers = [
+        (round((left + right) / 2), round((top + bottom) / 2))
+        for left, top, right, bottom in rectangles
+    ]
     args.output.write_text(
         json.dumps(layouts, ensure_ascii=False, indent=2) + "\n", "utf-8"
     )
     print(
         json.dumps(
-            {"activity_id": args.activity_id, "button_rectangles": rectangles},
+            {
+                "activity_id": args.activity_id,
+                "button_rectangles": rectangles,
+                "button_centers": centers,
+            },
             ensure_ascii=False,
             indent=2,
         )

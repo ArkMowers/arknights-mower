@@ -10,11 +10,15 @@ FRAME = (1920, 1080)
 LAYOUTS = Path(__file__).resolve().parents[1] / "data/event_shop_layouts.json"
 
 
-def button_rect(chain):
-    """Resolve root-to-button RectTransforms into top-left screen coordinates."""
+def button_rect(chain, *, reference_size=FRAME):
+    """Project a full-screen design canvas onto the standard 1920×1080 frame."""
     if not chain or len(chain) > 64:
         raise ValueError("活动商店按钮层级为空或过深")
-    size, pivot, position, scale = list(FRAME), [0, 0], [0, 0], [1, 1]
+    width, height = reference_size
+    if width <= 0 or height <= 0 or width * FRAME[1] != height * FRAME[0]:
+        raise ValueError("设计画布须与 1920×1080 画面等比铺满，其他布局需核对实际视口")
+    size, pivot, position = list(reference_size), [0, 0], [0, 0]
+    scale = [FRAME[0] / width, FRAME[1] / height]
     for node in chain:
         rotation = node["m_LocalRotation"]
         if any(

@@ -18,7 +18,24 @@ SS ID 识别沿用生成器中的 `act数字side` 和复刻 `act数字sre`。同
 
 生成前对照[活动商店资源约定](../../../../docs/subsystems/resource-update.md#activity-shop-resources)核对当期和下一期 SS。遇到预载更新时，检查同一资源包能否在活动开始前识别当期 SS，并在复刻开放后识别复刻 SS。商店奖励领取截止沿用 `rewardEndTime`。
 
-在标准 1920×1080 活动首页核对商店按钮的点击位置。按活动 ID 与作战开始时间在 [`SHOP_ENTRANCE_POINTS`](../../../../arknights_mower/solvers/event_shop.py) 登记坐标，复刻和再次开放时分别核对对应期次的画面。
+## 从客户端布局计算商店入口
+
+1. 在同期客户端的活动首页 prefab 中，从商店入口的按钮绑定找到可点击节点（通常名为 `btn_shop`），记录所属容器。确认完整设计画布的宽高及其在屏幕中的显示区域。局部按钮组的尺寸只能作为线索，还需核对父级布局、画布缩放或实际画面。
+2. 用[布局提取脚本](../scripts/extract_shop_layout.py)读取 AssetStudio 导出的资源列表和转储文件。传入 `--reference-size W H` 指定等比铺满屏幕的设计画布，节点名称不同时传入 `--button-name`。其余输入及参数见脚本的 `--help`，来源元数据的字段可参照[已保存的布局](../../../../arknights_mower/data/event_shop_layouts.json)中的 `source`。
+3. 脚本沿父子层级解析锚点、轴心、尺寸、位移和缩放，输出 1920×1080 标准画面中的按钮矩形和中心 `button_centers`。以设计画面左上角为原点时，中心 `(x, y)` 的换算为 `(round(x * 1920 / W), round(y * 1080 / H))`。「星光集市」在 1280×720 设计画面中的中心约为 `(648, 637)`，换算为 `(972, 956)`。
+4. 按活动 ID 和作战开始时间在 [`SHOP_ENTRANCE_POINTS`](../../../../arknights_mower/solvers/event_shop.py) 登记计算结果，并同步商店导航定向用例。若同一活动有多个布局，核对固定点在各布局的可点击范围内。画面含留白、裁切或运行时位移时，需取得实际内容区域的缩放和偏移，再投影到标准画面。复刻或布局变更时重新核对对应期次。
+
+以下命令适用于设计画布为 1280×720 的活动。变量指向该期的输入文件、活动 ID 和 prefab 容器。用本次工作目录保存提取结果，输出中的按钮中心即为待登记的标准画面坐标。
+
+```bash
+python .agents/skills/mower-version-update/scripts/extract_shop_layout.py \
+  --dump "$dump_dir" --asset-list "$asset_list" --container "$prefab" \
+  --source-json "$source_json" --downloaded-asset "$bundle_zip" \
+  --activity-table "$activity_table" --activity-id "$activity_id" \
+  --confirm-text "$shop_title" --reference-size 1280 720 --output "$layout_output"
+```
+
+截图用于独立核对落点。记录验证时区分布局计算、截图对照和实际点击进入商店；计算结果与测试中的期望值一致，只能证明导航采用了登记的坐标。
 
 ## 生成导航数据
 
