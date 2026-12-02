@@ -4,6 +4,8 @@ verify_doc_links.py
 
 Scans repository documentation Markdown files to verify that all relative links
 resolve to valid target files, directories and Markdown anchors.
+Archived decision records are frozen: their outbound links are not checked,
+while links from other documents into them still must resolve.
 """
 
 import argparse
@@ -13,7 +15,7 @@ import re
 import subprocess
 import sys
 import unicodedata
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 IGNORED_DIRS = {
@@ -282,6 +284,18 @@ def _markdown_files(root_path: Path) -> list[Path]:
     return md_files
 
 
+FROZEN_ARCHIVE = PurePosixPath(".agents/notes/archived")
+
+
+def is_frozen_archive(path: Path, root_path: Path) -> bool:
+    """Archived decision records keep their sealed text, including old links."""
+    try:
+        relative = PurePosixPath(path.relative_to(root_path).as_posix())
+    except ValueError:
+        return False
+    return relative.is_relative_to(FROZEN_ARCHIVE) and relative.name != "AGENTS.md"
+
+
 def verify_doc_links(root_dir: str | Path = ".") -> list[str]:
     root_path = Path(root_dir).resolve()
     errors: list[str] = []
@@ -292,6 +306,8 @@ def verify_doc_links(root_dir: str | Path = ".") -> list[str]:
         return [f"Cannot collect Markdown documents: {exc}"]
 
     for md_file in md_files:
+        if is_frozen_archive(md_file, root_path):
+            continue
         try:
             content = md_file.read_text(encoding="utf-8")
         except Exception as e:

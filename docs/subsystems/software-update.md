@@ -42,7 +42,7 @@ The native manager also offers online software-update checks, version/restart co
 
 `GlobalUpdateDrop` excludes local upload targets, editable controls, draggable elements and elements marked `data-no-update-drop`, including their descendants. The Scheduling Plan facility layout carries one marker covering every card, background and gap, including fixed facilities and cards locked during import. The marker does not cover the surrounding page or the editing section below the layout. Entering or hovering over an excluded target clears the update drag hint, including when a local handler consumes the event. Other page regions accept update packages through the existing confirmation flow.
 
-[Facility layout drop boundary](../../.agents/notes/implemented/simplification/2026-10-06-facility-layout-drop-boundary.md) records the decision and focused verification.
+[Facility layout drop boundary](../../.agents/notes/archived/simplification/2026-10-06-facility-layout-drop-boundary.md) records the decision and focused verification.
 
 ## 3. Subsystem Invariants
 
@@ -98,7 +98,7 @@ The registration scan excludes records whose PID has been reused. It preserves t
 
 `RuntimeRegistration` publishes a snapshot of its in-memory record under a per-instance lock. Registration writes flush and sync the temporary file before atomic replacement; POSIX also syncs the containing directory. Failed heartbeat publication emits an error through the application logger and retries on the next heartbeat. Configured file and interface handlers receive the error even without console output. Atomic publication preserves a complete previous record when preparation or replacement fails. Closing marks the registration closed, waits up to six seconds for in-flight publication and removes the registration while further publication is excluded. A close timeout preserves the registration for another cleanup attempt. A closed registration never starts another publication.
 
-[Restart readiness scan budget](../../.agents/notes/implemented/testing/2026-10-06-restart-readiness-scan-budget.md) records the focused test correction.
+[Restart readiness scan budget](../../.agents/notes/archived/testing/2026-10-06-restart-readiness-scan-budget.md) records the focused test correction.
 
 ## 5. Failure Boundary
 
@@ -136,13 +136,13 @@ The instance page places MAA core and resource update controls together in ç½‘ç»
 
 The update worker follows the [MAA runtime activation boundary](maa-runtime.md#3-explicit-update-completion) after installation.
 
-[Windows MAA resource updates](../../.agents/notes/implemented/bug-fix/2026-10-08-windows-maa-resource-update.md) records the platform correction and focused verification.
+[Windows MAA resource updates](../../.agents/notes/archived/bug-fix/2026-10-08-windows-maa-resource-update.md) records the platform correction and focused verification.
 
 ## 7. Resource Template Fonts
 
 `auto_get_res_new.py` prepares room-name glyphs before the three operator models load fonts. `build_default_model` prepares mastery name and skill glyphs before rendering. Complete originals and licenses reside in MowerFonts under `fonts/`. Resource builds pass that checkout through `MOWERFONTS_DIR`; local generation without the variable uses `ArknightsGameResource/fonts`. Source fonts remain outside runtime and resource packages. A complete subset needs no source file. Missing source files or glyphs stop generation before font or charset mutation. Full game fonts and fontTools are generation dependencies; runtime continues loading compressed models.
 
-[Automatic resource font expansion](../../.agents/notes/implemented/bug-fix/2026-10-09-resource-font-expansion.md) records the decision and focused verification.
+[Automatic resource font expansion](../../.agents/notes/archived/bug-fix/2026-10-09-resource-font-expansion.md) records the decision and focused verification.
 
 ## 9. Shared Resource Revisions
 

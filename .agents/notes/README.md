@@ -8,6 +8,8 @@ Create a record only when code, tests and existing documentation do not adequate
 
 Ordinary repairs, additional tests and implementation steps keep reproduction and verification evidence in the change or PR report. Update the existing owner when same-decision work changes its rationale, relevant references or recorded evidence. Keep its original date, category and format; change lifecycle only when the decision's actual state changes. An independent new choice needs independently useful rationale. Read-only findings can remain in a review report.
 
+Every new record triggers a scoped supersession check. While drafting, search active records covering the same decision, mechanism or rejected alternative and classify each match: in the same change, archive or delete a fully superseded implemented record under [pruning](#pruning-the-active-corpus), keep a partial supersession active and cross-linked, and reject an obsolete proposal. Do not defer a known match to a later audit.
+
 When a new decision replaces an old one, state their relationship and repair direct links in the same change. Partial supersession retains both records and explains which responsibilities each still owns. Full consolidation preserves every unique rationale, real alternative, consequence, required verification and named coverage gap in the surviving owner; preserve valid legacy metadata where applicable. Do not rewrite an old choice into its opposite or rely on Git history as the only copy of its reasons.
 
 An uncommitted redundant record can be removed after its valid content and links are incorporated into its owner. Inspect Git history before removing a published record: preserve independently useful reasons, and archive meaningful history when its decision no longer guides current work. Limit cleanup to the records selected for the task.
@@ -18,10 +20,22 @@ Records live at `{lifecycle}/{category}/YYYY-MM-DD-slug`:
 
 - `proposed`: A decision under consideration, not fully implemented or verified. Partial work and results may be recorded, with remaining acceptance and uncertainty explicit.
 - `implemented`: The selected behavior exists, focused behavior verification and relevant structural checks pass, and review confirms the recorded decision and scope. Commit, push and merge states are separate from this assessment.
-- `archived`: A completed implementation no longer provides useful guidance for current work, but its reasons have historical value. A replacement is linked when one exists; active contracts refer to their current owner.
+- `archived`: A completed implementation no longer provides useful guidance for current work, but its reasons have historical value. A replacement is linked when one exists; active contracts refer to their current owner. Archived records are frozen: the archival change moves the complete record, updates its status and may add the replacing link; afterwards the record is not edited, reformatted, translated or link-repaired. Governance link and Avoid-term checks skip archived records and reject an in-place edit. Active text may still link to an archived record to cite history.
 - `rejected`: A proposal was considered and declined. Keep it while its reason prevents a plausible, meaningful mistake; explain what evidence or changed conditions would justify considering it again.
 
 Archive completed implementations rather than live proposals. An obsolete proposal is rejected with an honest reason. Classify future guidance from the alternatives, ownership, persistent-data semantics, failure guarantees and conditions for reconsideration; age, length and a desired record count do not determine lifecycle.
+
+<a id="pruning-the-active-corpus"></a>
+### Pruning the Active Corpus
+
+Active records are the inventory that every repair searches before editing, so each one should still guide a future change. Classify each record in scope by its future decision value:
+
+- **Delete** an implemented record that only describes a small UI adjustment, a log-level or wording change, or a mechanical relocation or rename with unchanged behavior, when its subsystem contract, code and tests carry the current fact. Delete both languages and any legacy sidecar together and repair or remove inbound links. A local defect fix, a new capability or a substantive behavior decision does not qualify because its record is short.
+- **Keep** a record active while its rationale, real alternatives, negative guarantee, persisted or wire semantics, ownership boundary, security rule or reintroduction condition is likely to guide a change. A mechanical change can still record a lasting naming, compatibility or ownership rule.
+- **Archive** a completed implementation whose rationale is unlikely to guide future work but still has historical value.
+- **Reject** an obsolete proposal instead of archiving it. Keep a rejected record only while the rejected idea remains a tempting, meaningful mistake; otherwise delete it.
+
+The [lifecycle skill](../skills/mower-archive-agent-notes/SKILL.md#calibrated-examples) holds calibrated examples. Limit pruning to the records selected for the task and report borderline outcomes; Git history keeps deleted text, but a reason that still guides work must survive in an active owner.
 
 ## Categories
 
@@ -175,7 +189,7 @@ Keep active implemented facts aligned when files, names or defaults move. A diff
 
 Run `python scripts/verify_governance.py` from the repository root for changed records. Report structural checks, observed behavior and semantic review separately: structure does not prove ownership, consistent meaning, implementation or approval.
 
-For changed active records, legacy identifiers and test paths remain strict. New decisions also require local `.py`, `.js`, `.ts` and `.vue` links to existing repository files via relative paths; absolute local file targets are rejected. Unchanged historical and archived/rejected reference failures receive compatibility warnings. Outside Git, active reference checks are strict because no historical baseline can be established. `--all-active` requests a full active-reference audit.
+For changed active records, legacy identifiers and test paths remain strict. New decisions also require local `.py`, `.js`, `.ts` and `.vue` links to existing repository files via relative paths; absolute local file targets are rejected. Unchanged historical and archived/rejected reference failures receive compatibility warnings, and the Markdown link check skips links out of archived records. The governance check also lists a record whose English or Chinese file changed without the other, so that the change confirms the counterpart. Outside Git, active reference checks are strict because no historical baseline can be established. `--all-active` requests a full active-reference audit.
 
 For a branch or commit review, pass `--base <actual-comparison-commit>` to include committed note changes alongside staged, unstaged and untracked changes. GitHub checks use the PR base or prior push SHA. A manual run without a comparison base audits all active references; missing event data or an unavailable supplied base fails the check. A link's existence proves neither that a test ran nor that the evidence establishes the decision.
 

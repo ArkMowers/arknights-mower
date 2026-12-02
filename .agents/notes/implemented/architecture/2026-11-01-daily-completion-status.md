@@ -44,7 +44,7 @@ The 2026-11-07–08 review passed focused backend interface and activity suites,
 
 The current [`Log.test.js`](../../../../ui/src/pages/Log.test.js) suite passed, covering daily-task selection, partial reward selection, empty and unavailable records, live-only display, cancellation and late-response rejection.
 
-No new live-device or real-browser observation was performed in this review. The unchanged upstream `maa_daily_refresh_tests.py` suite could not run on Windows because its fixture requires `time.tzset`; it is not counted as passed. The older browser evidence does not verify the current layout.
+The 2026-11-07–08 review performed no live-device or real-browser observation. The unchanged upstream `maa_daily_refresh_tests.py` suite could not run on Windows because its fixture requires `time.tzset`; it is not counted as passed. The older browser evidence does not verify the current layout.
 
 ## Consequences
 

@@ -16,13 +16,13 @@ date: 2026-09-30
 
 ## 决策
 
-当前导航规则由[前端指令](../../../../ui/AGENTS.md#2-navigation-shell)维护，定义位于 [navigation.js](../../../../ui/src/navigation.js)。
+当前导航规则由 mower-ui 技能的[导航参考](../../../skills/mower-ui/references/navigation-shell.md)维护，定义位于 [navigation.js](../../../../ui/src/navigation.js)。
 
 [INV-UI-04] Single Navigation Definition：桌面侧栏、移动端底栏与移动端页面抽屉均由 `ui/src/navigation.js` 渲染。该定义恰好列出每个正式页面路由一次；仅开发环境可用的任务编排原型不列入正式导航。内部条目解析到已注册路由；外部条目使用规范的 https 地址，在新标签页打开且不授予 opener 访问权。
 
 ## 最初布局
 
-本节记录最初布局。当前品牌区域、折叠控件、已保存的页面位置与移动端入口遵循 [Arknights Mower Web 访问子系统说明中的侧栏布局规则](../../../../docs/subsystems/web-access.md#sidebar-layout-and-editing)及[前端导航规则](../../../../ui/AGENTS.md#2-navigation-shell)；统一导航定义的选择继续保留。
+本节记录最初布局。当前品牌区域、折叠控件、已保存的页面位置与移动端入口遵循 [Arknights Mower Web 访问子系统说明中的侧栏布局规则](../../../../docs/subsystems/web-access.md#sidebar-layout-and-editing)及[前端导航规则](../../../skills/mower-ui/references/navigation-shell.md)；统一导航定义的选择继续保留。
 
 侧栏为纵向结构：可滚动的分组列表位于固定底部区之上。底部区放置 Mower AI 助手入口与折叠控件，列表滚动条不会与任何控件重叠。折叠控件是带 `aria-expanded` 与 `aria-controls` 的按钮，在无边框窗口与普通浏览器中行为一致。
 

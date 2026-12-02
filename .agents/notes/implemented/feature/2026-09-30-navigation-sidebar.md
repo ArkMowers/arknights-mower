@@ -16,13 +16,13 @@ Separate desktop and mobile navigation definitions drift in labels and page cove
 
 ## Decision
 
-Current navigation rules are owned by the [UI subtree instructions](../../../../ui/AGENTS.md#2-navigation-shell); the definition is [navigation.js](../../../../ui/src/navigation.js).
+Current navigation rules are owned by the [navigation shell reference](../../../skills/mower-ui/references/navigation-shell.md) of the mower-ui skill; the definition is [navigation.js](../../../../ui/src/navigation.js).
 
 [INV-UI-04] Single Navigation Definition: the desktop sidebar, the mobile tab bar and the mobile page drawer render from `ui/src/navigation.js`. That definition lists every production page route exactly once; the development-only taskflow prototype is excluded from production navigation. Internal entries resolve to registered routes; external entries use canonical https URLs and open in a new tab without opener access.
 
 ## Original layout
 
-This section records the initial layout. The current branding, collapse controls, saved placements and mobile tabs follow [Sidebar Layout and Editing](../../../../docs/subsystems/web-access.md#sidebar-layout-and-editing) and the [UI navigation rules](../../../../ui/AGENTS.md#2-navigation-shell); the single navigation definition remains the selected design.
+This section records the initial layout. The current branding, collapse controls, saved placements and mobile tabs follow [Sidebar Layout and Editing](../../../../docs/subsystems/web-access.md#sidebar-layout-and-editing) and the [UI navigation rules](../../../skills/mower-ui/references/navigation-shell.md); the single navigation definition remains the selected design.
 
 The sidebar is a column: a scrolling section list above a pinned footer. The footer holds the Mower AI assistant entry and the collapse control, so the list scrollbar never overlaps a control. The collapse control is a button with `aria-expanded` and `aria-controls`, and it works identically with and without the window shell.
 

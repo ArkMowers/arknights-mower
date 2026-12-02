@@ -4,7 +4,7 @@
 
 | 任务 | 入口 | 验证与边界 |
 | :--- | :--- | :--- |
-| 文档与决策结构、引用和禁用词检查 | [verify_governance.py](verify_governance.py)；内部调用 [Note 检查](verify_agent_note_format.py)、[链接检查](verify_doc_links.py)、[术语检查](verify_glossary_alignment.py) | [治理回归](../arknights_mower/tests/verify_governance_tests.py)；检查范围见[代理验证流程](../.agents/AGENTS.md#4-verification-and-reporting) |
+| 文档与决策结构、引用、禁用词及 Agent 指令检查 | [verify_governance.py](verify_governance.py)；内部调用 [Note 检查](verify_agent_note_format.py)、[链接检查](verify_doc_links.py)、[术语检查](verify_glossary_alignment.py)、[Agent 指令检查](verify_agent_instructions.py) | [治理回归](../arknights_mower/tests/verify_governance_tests.py)；检查范围见[代理验证流程](../.agents/AGENTS.md#4-verification-and-reporting) |
 | Android 运行环境与热更新包 | [build_android_runtime.py](build_android_runtime.py)、[package_android.py](package_android.py)、[check_android_package.py](check_android_package.py) | [运行包回归](tests/android_release_tests.py) |
 | Android 发布链接衔接 | [sync_android_release.py](sync_android_release.py) | [发布流程回归](tests/release_workflow_tests.py)；链接独立 Android 宿主的发行页面 |
 | macOS ADB 与应用包检查 | [prepare_macos_adb.py](prepare_macos_adb.py)、[check_macos_app.py](check_macos_app.py) | 按实际产物和平台验证打包结果 |
@@ -16,14 +16,18 @@
 python scripts/verify_governance.py --base <comparison-commit>
 ```
 
-分支审查使用真实比较提交；输出只说明机械检查的结果。构建、生成和发布脚本会产生或更新产物，查看脚本及其工作流调用者后再用于对应任务。
+分支审查使用真实比较提交；输出只说明机械检查的结果。修改过程中可加 `--quick`：禁用词扫描只覆盖相对比较提交有改动的文件，术语表、保留来源或扫描脚本有改动时自动扫描全部文件；其他检查始终覆盖整个仓库，CI 始终完整运行。只有 `python3` 的环境用 `python3` 执行同一命令。
+
+[Agent 指令检查](verify_agent_instructions.py)核对 `.claude/skills/` 中生成的 Claude Code 技能入口是否与 `.agents/skills/` 一致（新增、改名或修改描述后执行 `python scripts/verify_agent_instructions.py --write` 重新生成），按 [instruction_budgets.json](instruction_budgets.json) 检查 `AGENTS.md` 与 `SKILL.md` 的篇幅，拒绝原地修改已归档的决策记录，并列出只改了英文或中文一侧的决策记录与术语表。
+
+构建、生成和发布脚本会产生或更新产物，查看脚本及其工作流调用者后再用于对应任务。
 
 <a id="formal-text-checks"></a>
 ## 正式文本检查
 
 术语来源为 [Arknights Mower 项目术语表](../CONTEXT.zh.md)及其[英文版](../CONTEXT.md)，它们定义业务概念、项目文档名称和开发、文档用语。共享写作方法见 [mower-prose-standard](../.agents/skills/mower-prose-standard/SKILL.md)。
 
-`verify_governance.py` 检查 notes、docs、后端与前端注释，以及 skills、模板和根指令。既有业务避免用语始终检查；开发与文档用语从比较提交与 HEAD 的共同祖先到当前工作区检查新增行，包含暂存、未暂存和未跟踪文件。共同祖先早于对应规范的历史兼容起点时，从该起点检查新增行；尚未合入的上游变化不计为当前分支的新增文字。未指定比较提交时使用 HEAD；非 Git 目录检查全部文本。既有开发表述单独报告，不能据此声称全文没有避免用语。
+`verify_governance.py` 检查 notes、docs、后端与前端注释，以及 skills、模板和根指令；已冻结的归档决策记录不扫描。既有业务避免用语始终检查；开发与文档用语从比较提交与 HEAD 的共同祖先到当前工作区检查新增行，包含暂存、未暂存和未跟踪文件。共同祖先早于对应规范的历史兼容起点时，从该起点检查新增行；尚未合入的上游变化不计为当前分支的新增文字。未指定比较提交时使用 HEAD；非 Git 目录检查全部文本。既有开发表述单独报告，不能据此声称全文没有避免用语。
 
 <a id="policy-comparison-history"></a>
 ### 规范生效前的历史兼容

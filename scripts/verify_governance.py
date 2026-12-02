@@ -7,6 +7,12 @@ Unified execution gate for Arknights Mower repository governance checks:
 2. Relative Markdown documentation links validity (verify_doc_links.py)
 3. Avoid terms in scanned text (verify_glossary_alignment.py)
    Supplied PR metadata also checks publication format (verify_pr_metadata.py).
+4. Agent instruction files (verify_agent_instructions.py): Claude Code skill
+   entries, instruction size budgets, archived-record edits and single-language
+   record changes.
+
+``--quick`` limits the Avoid-term scan to files changed from the comparison commit;
+the other checks keep their full scope. CI runs every check in full.
 
 These checks do not establish behavior, semantic consistency or glossary approval.
 """
@@ -19,11 +25,13 @@ import sys
 from pathlib import Path
 
 try:
+    from verify_agent_instructions import verify_agent_instructions
     from verify_agent_note_format import verify_agent_notes
     from verify_doc_links import verify_doc_links
     from verify_glossary_alignment import verify_glossary_alignment, verify_pr_text
     from verify_pr_metadata import verify_pr_format
 except ImportError:
+    from scripts.verify_agent_instructions import verify_agent_instructions
     from scripts.verify_agent_note_format import verify_agent_notes
     from scripts.verify_doc_links import verify_doc_links
     from scripts.verify_glossary_alignment import (
@@ -39,6 +47,7 @@ def run_all_checks(
     comparison_base: str | None = None,
     all_active: bool = False,
     pr_text: object | None = None,
+    quick: bool = False,
 ) -> int:
     repository = Path(repo_root).resolve()
     print("=" * 60)
@@ -48,7 +57,7 @@ def run_all_checks(
     total_errors = 0
 
     # 1. Agent Notes Triplet & Format Check
-    print("\n[Gate 1/3] Verifying bilingual decisions and legacy triplet integrity...")
+    print("\n[Gate 1/4] Verifying bilingual decisions and legacy triplet integrity...")
     note_warnings = []
     note_errors = verify_agent_notes(
         repository / ".agents/notes",
@@ -72,7 +81,7 @@ def run_all_checks(
         print("  PASSED: Note structures and required active references are valid.")
 
     # 2. Markdown Relative Links Check
-    print("\n[Gate 2/3] Verifying Markdown relative links...")
+    print("\n[Gate 2/4] Verifying Markdown relative links...")
     link_errors = verify_doc_links(repository)
     if link_errors:
         print(f"  FAILED: {len(link_errors)} dead link(s)")
@@ -85,12 +94,15 @@ def run_all_checks(
         )
 
     # 3. Avoid-Term Check
-    print("\n[Gate 3/3] Verifying glossary Avoid terms in scanned text...")
+    print("\n[Gate 3/4] Verifying glossary Avoid terms in scanned text...")
+    if quick:
+        print("  Quick mode: only files changed since the comparison commit.")
     prose_warnings: list[str] = []
     glossary_errors = verify_glossary_alignment(
         repository / "CONTEXT.md",
         comparison_base=comparison_base,
         warnings=prose_warnings,
+        changed_only=quick,
     )
     if prose_warnings:
         print(
@@ -116,8 +128,33 @@ def run_all_checks(
                 "  PASSED: Supplied PR title and body passed publication format checks."
             )
 
+    # 4. Agent Instruction Files
+    print("\n[Gate 4/4] Verifying agent skill entries, budgets and record changes...")
+    instruction_warnings: list[str] = []
+    instruction_errors = verify_agent_instructions(
+        repository,
+        comparison_base=comparison_base,
+        warnings=instruction_warnings,
+    )
+    if instruction_warnings:
+        print(f"  SINGLE-LANGUAGE CHANGES: {len(instruction_warnings)} file(s)")
+        for warning in instruction_warnings:
+            print(f"    - {warning}")
+        print("  Confirm that each counterpart needs no change.")
+    if instruction_errors:
+        print(f"  FAILED: {len(instruction_errors)} error(s)")
+        for err in instruction_errors:
+            print(f"    - {err}")
+        total_errors += len(instruction_errors)
+    else:
+        print("  PASSED: Skill entries, instruction budgets and archived records hold.")
+
     print("\n" + "=" * 60)
     print("Scope: note structures/references, relative Markdown links and Avoid terms.")
+    print(
+        "Agent instructions: Claude Code skill entries, size budgets, archived-record "
+        "edits and single-language changes."
+    )
     if pr_text is not None:
         print("PR scope: supplied title/body publication format and terminology.")
     print(
@@ -142,7 +179,7 @@ def run_all_checks(
         print(f"FAILED: Found {total_errors} structural error(s).")
         return 1
 
-    print("STRUCTURAL CHECKS PASSED: All three automated checks completed.")
+    print("STRUCTURAL CHECKS PASSED: All four automated checks completed.")
     print("=" * 60)
     return 0
 
@@ -197,7 +234,14 @@ def main() -> int:
     scope.add_argument(
         "--ci", action="store_true", help="Use GitHub event comparison scope"
     )
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="Scan Avoid terms only in files changed since the comparison commit",
+    )
     args = parser.parse_args()
+    if args.quick and args.ci:
+        parser.error("--quick is for local iteration; CI runs every check in full")
     base, all_active = args.base, args.all_active
     pr_text = None
     if args.ci:
@@ -224,7 +268,11 @@ def main() -> int:
             print(f"FAILED: Cannot read PR text: {error}")
             return 1
     return run_all_checks(
-        args.repo_root, comparison_base=base, all_active=all_active, pr_text=pr_text
+        args.repo_root,
+        comparison_base=base,
+        all_active=all_active,
+        pr_text=pr_text,
+        quick=args.quick,
     )
 
 

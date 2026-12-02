@@ -5,7 +5,10 @@ verify_glossary_alignment.py
 Parses CONTEXT.md dynamically to extract prohibited terms ('Avoid' lists), then scans
 agent notes, documentation, and source code comments/docstrings for violations.
 The glossary supplies Avoid terms; its definitions, document placement, and edit
-approval are outside this check's scope.
+approval are outside this check's scope. Archived decision records are frozen and
+are not scanned. The changed-only mode scans files changed from the comparison
+commit, and scans everything when the glossary, preserved sources or this scanner
+changed.
 """
 
 import argparse
@@ -43,6 +46,12 @@ IGNORED_DIRS = {
 SELF_EXCLUDED_FILES = {
     "CONTEXT.md",
     "CONTEXT.zh.md",
+}
+# Changes to the term lists, preserved spans or scan rules can affect unchanged
+# files, so the changed-only mode scans everything when one of these changes.
+FULL_SCAN_TRIGGERS = SELF_EXCLUDED_FILES | {
+    "scripts/prose_sources.json",
+    "scripts/verify_glossary_alignment.py",
 }
 
 DEFAULT_SCAN_ROOTS = (
@@ -325,8 +334,14 @@ def verify_glossary_alignment(
     *,
     comparison_base: str | None = None,
     warnings: list[str] | None = None,
+    changed_only: bool = False,
 ) -> list[str]:
-    """Return Avoid-term scan errors; concept definitions require separate review."""
+    """Return Avoid-term scan errors; concept definitions require separate review.
+
+    With ``changed_only``, unchanged files are skipped unless the comparison scope
+    is unavailable or a file in ``FULL_SCAN_TRIGGERS`` changed, because a new
+    Avoid term or preserved span applies to existing text as well.
+    """
     context_path = Path(context_file).resolve()
     if not context_path.exists():
         return [f"CONTEXT.md not found at {context_path}"]
@@ -344,6 +359,10 @@ def verify_glossary_alignment(
     preserved, errors = load_preserved_sources(repository)
     changed, scope_errors = added_line_scope(repository, comparison_base)
     errors.extend(scope_errors)
+    restricted = None
+    if changed_only and changed is not None:
+        if not FULL_SCAN_TRIGGERS.intersection(changed):
+            restricted = set(changed)
     development = development_terms(context_path)
     inherited = []
     seen = set()
@@ -365,6 +384,10 @@ def verify_glossary_alignment(
                 relative = path.relative_to(repository).as_posix()
             except ValueError:
                 relative = str(path)
+            if is_frozen_archive(relative):
+                continue
+            if restricted is not None and relative not in restricted:
+                continue
             try:
                 content = path.read_text(encoding="utf-8")
             except (OSError, UnicodeError) as error:
@@ -394,6 +417,12 @@ def verify_glossary_alignment(
     if warnings is not None:
         warnings.extend(inherited)
     return errors
+
+
+def is_frozen_archive(relative: str) -> bool:
+    """Archived decision records keep their sealed wording; the guide stays checked."""
+    parts = relative.split("/")
+    return parts[:3] == [".agents", "notes", "archived"] and parts[-1] != "AGENTS.md"
 
 
 def walk_files(root: Path) -> list[Path]:
@@ -473,6 +502,8 @@ def added_line_scope(
                 "diff",
                 "--no-ext-diff",
                 "--unified=0",
+                # Line-ending conversion in a checkout does not add prose.
+                "--ignore-cr-at-eol",
                 revision,
                 "--",
             ],

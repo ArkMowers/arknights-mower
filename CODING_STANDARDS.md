@@ -78,7 +78,18 @@ Apply these principles during test design and review without requiring a per-tes
 
 ## 6. Application Logging
 
-Python modules that emit application logs use `logger` from `arknights_mower.utils.log` under the [shared logger rule](.agents/skills/mower-code-review/SKILL.md#shared-logger), which also lists its exceptions.
+<a id="shared-logger"></a>
+**Shared logger**: Python modules that emit application logs use the shared logger from `arknights_mower.utils.log`:
+
+```python
+from arknights_mower.utils.log import logger
+```
+
+Application log calls use this object, including diagnostics otherwise written with `print()` or framework loggers such as `current_app.logger`. Do not create a module logger with `logging.getLogger(__name__)` or use root logging calls such as `logging.info()`. Runtime file logging, frontend delivery and child-process forwarding attach to the shared logger; an independent module logger does not reach those handlers.
+
+When an eager import creates a circular dependency, import the shared logger inside the calling function after logging initialization, or use an existing logger injection point supplied with the shared logger. Do not bypass the rule by creating another logger. Handler configuration remains owned by `utils/log.py`.
+
+Two exceptions remain. The offline analysis paths `agent/missed_order.py` and `agent/tools/analyze_missed_order.py` keep their `_get_logger()` fallback: they prefer the shared logger and fall back to a module logger if importing it fails, so diagnostics cannot prevent an analysis result; new application modules do not copy this fallback. Machine-readable stdout, build-tool output and the detached standard-library updater's `update.log` stream keep the output their consumers require, usable without importing the application runtime or changing protocol payloads.
 
 Assign a level to each log call by what the line records and who reads it. The rule follows the MAA Integration Subsystem convention in the [Arknights Mower System Architecture](docs/architecture.md): task-chain transitions and whitelisted milestones reach the runtime log; recurring telemetry stays at DEBUG.
 
