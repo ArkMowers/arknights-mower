@@ -12,6 +12,7 @@ from arknights_mower.utils.path import get_path
 
 _lock = RLock()
 METRICS = ("max_level", "module_level", "elite2", "modules", "masteries")
+BATTLE_RECORD_EXP = {"2001": 200, "2002": 400, "2003": 1000, "2004": 2000}
 LEVEL_GOALS = frozenset(
     {"elite1", "level_max", "elite2", "elite2_module", "elite2_max"}
 )
@@ -53,13 +54,7 @@ def inventory_counts(box, skills, *, local=False, local_counts=None):
             if info["name"] in counts
         }
     stock["growth_exp"] = sum(
-        stock.get(iid, 0) * amount
-        for iid, amount in (
-            ("2001", 200),
-            ("2002", 400),
-            ("2003", 1000),
-            ("2004", 2000),
-        )
+        stock.get(iid, 0) * amount for iid, amount in BATTLE_RECORD_EXP.items()
     )
     return stock
 
@@ -132,6 +127,12 @@ def promotion_materials(char, definition, data, target=(2, 1)):
         end = target_level if current == target_phase else phases[current]["max_level"]
         experience += sum(data["experience"][current][start - 1 : end - 1])
         gold += sum(data["level_gold"][current][start - 1 : end - 1])
+        if current == phase and start < end:
+            earned = char.get("exp", 0)
+            step_exp = data["experience"][current][start - 1]
+            if type(earned) is int and 0 < earned < step_exp:
+                experience -= earned
+                gold -= data["level_gold"][current][start - 1] * earned // step_exp
         if current < target_phase:
             materials.extend(phases[current + 1]["materials"])
             gold += data["promotion_gold"][definition["rarity"] - 1][current]
