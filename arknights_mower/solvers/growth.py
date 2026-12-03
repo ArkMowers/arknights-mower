@@ -517,11 +517,13 @@ def run_growth(solver):
                 else datetime.now() + timedelta(minutes=5)
             )
             uid = str(snapshot.get("_mower_player", {}).get("uid", ""))
-            token = balance_request(uid)
+            request = balance_request(uid)
             stock = record.get_inventory_counts()
-            if token:
+            if request:
+                token, local_observations = request
                 observation = (
                     token,
+                    local_observations,
                     snapshot.get("_mower_inventory_observed_at"),
                     id(getattr(getattr(solver, "device", None), "client", None)),
                 )

@@ -95,7 +95,7 @@ def test_purchase_receipt_charges_once_and_failure_needs_new_observation(stock):
     assert catalyst.finish_purchase(token)
     assert record.get_inventory_counts() == {"芯片助剂": 4, "采购凭证": 90}
     assert catalyst.begin_purchase("test") is None
-    assert catalyst.balance_request("test") == token
+    assert catalyst.balance_request("test")[0] == token
     assert catalyst.balance_request("other") is None
     assert catalyst.record_shop_balances("test", token, {"芯片助剂": 5, "采购凭证": 0})
     assert not catalyst.finish_purchase(token, success=True)
@@ -436,7 +436,7 @@ def test_readback_reopens_dialog_without_payment_and_recovers_legacy_rows(
         value.update(status="failed", evidence=catalyst._evidence(conn))
         catalyst._write(conn, value)
         conn.commit()
-    assert catalyst.balance_request("test") == token
+    assert catalyst.balance_request("test")[0] == token
     balances = {"芯片助剂": 3, "采购凭证": 571}
     monkeypatch.setattr(catalyst, "read_shop_balances", lambda frame: balances)
     assert runner._read_catalyst_shop(
@@ -525,3 +525,34 @@ def test_unreadable_dialog_releases_dispatch_until_new_observation(solver, monke
     runner.run_growth(solver)
     assert core.append_task.call_count == 2
     assert record.get_inventory_counts() == {"芯片助剂": 3, "采购凭证": 180}
+
+    record.save_inventory_counts(
+        {"芯片助剂": 4}, scanned_counts={"芯片助剂": 4}, scanned_at=9999999999
+    )
+    runner.run_growth(solver)
+    runner.run_growth(solver)
+    assert core.append_task.call_count == 3
+    assert available[-2:] == [{}, {}]
+    assert catalyst.begin_purchase("test") is None
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_shop_readback_survives_lower_stale_vouchers_until_both_counts_match(
+    stock, force
+):
+    token = catalyst.begin_purchase("test")
+    catalyst.finish_purchase(token)
+    balances = {"芯片助剂": 3, "采购凭证": 941}
+    assert catalyst.record_shop_balances("test", token, balances)
+    assert catalyst.preserve_cloud(snapshot(vouchers=941, owned=2)) == set(balances)
+    stale = {**balances, "采购凭证": 841}
+    record.save_inventory_counts(
+        stale,
+        scanned_counts={},
+        cloud_counts=stale,
+        cloud_at=9999999999,
+        force_cloud=force,
+        preserve_cloud=catalyst.preserve_cloud(snapshot(vouchers="841", owned="3")),
+    )
+    assert record.get_inventory_counts() == balances
+    assert catalyst.preserve_cloud(snapshot(vouchers=941, owned=3)) == set()

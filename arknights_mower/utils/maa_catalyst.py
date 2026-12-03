@@ -216,6 +216,12 @@ def begin_purchase(uid, count=1):
                 previous and previous["uid"] == uid and previous.get("pending")
             ),
             "expected": previous.get("expected", {}) if previous else {},
+            "shop_observed": bool(
+                previous
+                and previous["uid"] == uid
+                and previous.get("pending")
+                and previous.get("shop_observed")
+            ),
         }
         _write(conn, value)
         conn.commit()
@@ -278,7 +284,16 @@ def balance_request(uid):
 
     with record._conn() as conn:
         value = _read(conn)
-        return value["token"] if _needs_balance(value, uid) else None
+        if not _needs_balance(value, uid):
+            return None
+        observations = tuple(
+            conn.execute(
+                "SELECT item_name, observed_at FROM workshop_inventory_updates "
+                "WHERE item_name IN (?, ?) ORDER BY item_name",
+                (CATALYST, VOUCHER),
+            )
+        )
+        return value["token"], observations
 
 
 def record_shop_balances(uid, token, balances):
@@ -299,7 +314,9 @@ def record_shop_balances(uid, token, balances):
             [(name,) for name in balances],
         )
         record._mark_workshop_inventory(conn, balances)
-        value.update(status="reconciled", expected=balances, pending=True)
+        value.update(
+            status="reconciled", expected=balances, pending=True, shop_observed=True
+        )
         if balances == value.get("before"):
             value.update(status="failed", evidence=_evidence(conn))
         _write(conn, value)
@@ -404,15 +421,22 @@ def preserve_cloud(snapshot):
         }
         current = dict(conn.execute("SELECT item_name, count FROM inventory"))
         expected = value["expected"]
-        if (
-            "4006" in counts
-            and expected[VOUCHER] is not None
-            and counts["4006"] <= expected[VOUCHER]
-            and (
-                current.get(CATALYST) is None
-                or counts.get("32001") == current[CATALYST]
+        if value.get("shop_observed"):
+            caught_up = all(
+                key in counts and counts[key] == current.get(name)
+                for key, name in (("4006", VOUCHER), ("32001", CATALYST))
             )
-        ):
+        else:
+            caught_up = (
+                "4006" in counts
+                and expected[VOUCHER] is not None
+                and counts["4006"] <= expected[VOUCHER]
+                and (
+                    current.get(CATALYST) is None
+                    or counts.get("32001") == current[CATALYST]
+                )
+            )
+        if caught_up:
             value["pending"] = False
             _write(conn, value)
             conn.commit()
