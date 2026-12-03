@@ -192,6 +192,45 @@ class TestAutoScheduleReadsDb(unittest.TestCase):
             result = rec.auto_schedule_mastery_tasks()
         self.assertEqual(result, {"scheduled": [], "skipped": []})
 
+    def test_only_check_departure_for_unfinished_planned_skills(self):
+        planned = _recommendations("莫菲丝", 0, [])["operators"][0]
+        planned["recommendations"].extend(
+            _recommendations("莫菲丝", 1, [])["operators"][0]["recommendations"]
+        )
+        operators = [
+            _recommendations("酒神", 0, [])["operators"][0],
+            _recommendations("风丸", 0, [], current_level=1)["operators"][0],
+            planned,
+        ]
+        plans = [
+            _plan(id=1, char_id="莫菲丝", skill_index=0),
+            _plan(id=2, char_id="莫菲丝", skill_index=1),
+            _plan(id=3, char_id="风丸", skill_index=0, target_level=1),
+        ]
+        with (
+            patch("arknights_mower.utils.mastery_db.get_all_plans", return_value=plans),
+            patch(
+                "arknights_mower.utils.mastery_db.normalize_mastery_queue",
+                return_value=plans,
+            ),
+            patch.object(
+                rec,
+                "get_mastery_recommendations",
+                return_value={"has_data": True, "operators": operators},
+            ),
+            patch(
+                "arknights_mower.utils.mastery_support_data.trainee_schedule_conflict",
+                return_value=None,
+            ) as check_departure,
+        ):
+            result = rec.auto_schedule_mastery_tasks(inventory={})
+        check_departure.assert_called_once_with("莫菲丝")
+        self.assertEqual(
+            [(entry["name"], entry["skill_index"]) for entry in result["scheduled"]],
+            [("莫菲丝", 0), ("莫菲丝", 1)],
+        )
+        self.assertEqual(result["skipped"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
