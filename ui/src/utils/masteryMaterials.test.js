@@ -47,9 +47,10 @@ describe('材料数量紧凑显示', () => {
     expect(formatMaterialAmount(value)).toBe(expected)
   })
 
-  it('falls back to zero for values that are not numbers', () => {
+  it('distinguishes unknown inventory from an observed zero', () => {
     expect(formatMaterialAmount(undefined)).toBe('0')
-    expect(formatMaterialAmount(null)).toBe('0')
+    expect(formatMaterialAmount(null)).toBe('未知')
+    expect(formatMaterialAmount(0)).toBe('0')
     expect(formatMaterialAmount('573387')).toBe('57.3万')
   })
 })

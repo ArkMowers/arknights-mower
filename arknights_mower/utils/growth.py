@@ -86,7 +86,9 @@ def calculate_growth_materials(budget, materials):
     vouchers = rows.get("4006")
     if catalyst and catalyst["owned"] < catalyst["required"]:
         catalyst["craftable"] = bool(
-            vouchers and vouchers["owned"] >= vouchers["required"]
+            "32001" in budget.inventory
+            and vouchers
+            and vouchers["owned"] >= vouchers["required"]
         )
     for prefix in range(321, 329):
         dual = rows.get(f"{prefix}3")
@@ -109,6 +111,9 @@ def calculate_growth_materials(budget, materials):
     summary["manual_chips"] = any(
         row["id"].startswith("32") for row in summary["materials"]
     )
+    for row in summary["materials"] + summary["missing"]:
+        if row["id"] in ("32001", "4006"):
+            row["owned"] = budget.inventory.get(row["id"])
     return summary
 
 

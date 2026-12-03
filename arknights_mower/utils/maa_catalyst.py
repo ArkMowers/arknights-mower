@@ -74,7 +74,13 @@ def custom_tasks(count=None):
             "next": [RECEIPT],
         },
         RECEIPT: {
-            "baseTask": "CreditShop-Bought",
+            "algorithm": "OcrDetect",
+            "text": ["获得物资"],
+            "fullMatch": True,
+            "roi": [560, 135, 160, 45],
+            "action": "ClickRect",
+            "specificRect": [645, 665, 1, 1],
+            "postDelay": 1500,
             "next": [],
         },
     }
@@ -97,7 +103,7 @@ def custom_tasks(count=None):
         result[prefix + f"Increase{step}"] = {
             "algorithm": "JustReturn",
             "action": "ClickRect",
-            "specificRect": [955, 400, 77, 66],
+            "specificRect": [988, 425, 12, 12],
             "postDelay": 200,
             "maxTimes": 1,
             "exceededNext": [],
@@ -241,7 +247,7 @@ def _fail(conn, value):
     _write(conn, value)
 
 
-def finish_purchase(token, *, success=False, accepted=True):
+def finish_purchase(token, *, success=False, payment_possible=True):
     from arknights_mower.solvers import record
 
     with record._conn() as conn:
@@ -260,7 +266,7 @@ def finish_purchase(token, *, success=False, accepted=True):
                 pending=True,
             )
             _write(conn, value)
-        elif accepted:
+        elif payment_possible:
             _fail(conn, value)
         else:
             value.update(status="failed", evidence=_evidence(conn))
@@ -280,12 +286,15 @@ def preserve_cloud(snapshot):
         if not value or value["uid"] != uid or not value.get("pending"):
             return set()
         counts = {
-            item["id"]: item.get("count") for item in snapshot["data"].get("items", [])
+            item["id"]: int(item["count"])
+            for item in snapshot["data"].get("items", [])
+            if item["id"] in ("4006", "32001")
+            and str(item.get("count", "")).isdecimal()
         }
         current = dict(conn.execute("SELECT item_name, count FROM inventory"))
         expected = value["expected"]
         if (
-            type(counts.get("4006")) is int
+            "4006" in counts
             and expected[VOUCHER] is not None
             and counts["4006"] <= expected[VOUCHER]
             and (
@@ -310,12 +319,22 @@ def record_callback(solver, message, payload, generation):
         or payload.get("taskchain") != "Custom"
         or type(payload.get("taskid")) is not int
         or payload["taskid"] != run["task_id"]
-        or message != 20002
         or payload.get("subtask") != "ProcessTask"
     ):
         return
+    entry = entry_for_count(run["count"])
+    prefix = entry.removesuffix("Begin")
+    same_entry = payload.get("first") == [entry]
     details = payload.get("details")
-    if isinstance(details, dict) and details.get("task") == receipt_for_count(
-        run["count"]
+    node = details.get("task") if isinstance(details, dict) else None
+    if message in (20001, 20002) and node in ("Purchase", prefix + "Purchase"):
+        run.update(payment_started=True, failed_before_purchase=False)
+    elif message == 20000 and same_entry and not run.get("payment_started"):
+        previous = payload.get("pre_task")
+        run["failed_before_purchase"] = previous in (
+            prefix + step for step in ("Begin", "RedTickets", "Find", "Swipe")
+        ) or previous in (f"{prefix}Increase{step}" for step in range(1, run["count"]))
+    elif message == 20002 and (
+        node == receipt_for_count(run["count"]) or (node == "Obtained" and same_entry)
     ):
         run["confirmed"] = finish_purchase(run["token"], success=True)

@@ -137,7 +137,7 @@ export function flattenItems(categories) {
       used.set(name, true)
       rows.push({
         name,
-        number: Number(data?.number ?? 0),
+        number: data?.number === null ? null : Number(data?.number ?? 0),
         sort: Number(data?.sort ?? Number.MAX_SAFE_INTEGER),
         icon: data?.icon || name,
         category: categoryName,
@@ -671,7 +671,7 @@ export function filterItems(
   return (items || []).filter((item) => {
     if (!showDerived && item.derived) return false
     if (stockFilter === 'owned' && !(item.number > 0)) return false
-    if (stockFilter === 'empty' && item.number > 0) return false
+    if (stockFilter === 'empty' && (item.number === null || item.number > 0)) return false
     if (favoriteOnly && !favSet.has(item.name)) return false
 
     if (deltaFilter === 'increased') {
@@ -730,7 +730,7 @@ function matchesCategoryOrTier(item, text) {
  */
 export function matchesNumericQuery(num, queryText) {
   const t = String(queryText || '').trim()
-  if (!t) return false
+  if (!t || num === null) return false
   const val = Number(num ?? 0)
   if (!Number.isFinite(val)) return false
 
@@ -1104,7 +1104,7 @@ export function buildFavoriteHighlights(allItems, favoriteNames = [], deltaMap =
       const delta = deltaMap.get(name) ?? 0
       return {
         ...item,
-        compact: formatCompact(item.number),
+        compact: formatStock(item.number, formatCompact),
         delta
       }
     })
@@ -1139,6 +1139,10 @@ const TIMESTAMP_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
   minute: '2-digit'
 })
+
+export function formatStock(value, formatter = formatNumber) {
+  return value === null ? '未知' : formatter(value)
+}
 
 export function formatNumber(value) {
   const number = Number(value)

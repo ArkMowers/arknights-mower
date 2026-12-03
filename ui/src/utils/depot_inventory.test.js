@@ -27,6 +27,7 @@ import {
   formatDelta,
   formatLocalDateTime,
   formatNumber,
+  formatStock,
   formatRelative,
   formatTimestamp,
   groupItemsByTier,
@@ -72,6 +73,14 @@ function categoriesOf(entries) {
   }
   return result
 }
+
+it('区分芯片相关库存中的未知与实测零值', () => {
+  const rows = flattenItems(categoriesOf({ J芯片相关: { 采购凭证: null, 芯片助剂: 0 } }))
+  expect(rows.map((row) => formatStock(row.number))).toEqual(['未知', '0'])
+  expect(filterItems(rows, { stockFilter: 'empty' }).map((row) => row.name)).toEqual(['芯片助剂'])
+  expect(filterItems(rows, { query: '=0' }).map((row) => row.name)).toEqual(['芯片助剂'])
+  expect(buildFavoriteHighlights(rows, ['采购凭证'])[0].compact).toBe('未知')
+})
 
 describe('parseDepotResponse', () => {
   it('reads the current wrapped shape', () => {

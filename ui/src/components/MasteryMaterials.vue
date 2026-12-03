@@ -17,7 +17,7 @@
           :title="
             material.name +
             '：库存 ' +
-            material.owned.toLocaleString('zh-CN') +
+            (material.owned?.toLocaleString('zh-CN') ?? '未知') +
             ' / 需要 ' +
             material.required.toLocaleString('zh-CN')
           "
@@ -72,7 +72,7 @@
               :title="
                 material.name +
                 '：库存 ' +
-                material.owned.toLocaleString('zh-CN') +
+                (material.owned?.toLocaleString('zh-CN') ?? '未知') +
                 ' / 需要 ' +
                 material.required.toLocaleString('zh-CN')
               "
@@ -95,9 +95,13 @@
           v-for="material in blueMissing.concat(otherMissing)"
           :key="material.id"
           class="mm__tag mm__tag--signal"
-          :title="material.name + ' ×' + material.count.toLocaleString('zh-CN')"
+          :title="
+            material.name +
+            (material.owned === null ? ' 库存未知' : ' ×' + material.count.toLocaleString('zh-CN'))
+          "
         >
-          {{ material.name }} ×{{ formatAmount(material.count) }}
+          {{ material.name }}
+          {{ material.owned === null ? '库存未知' : '×' + formatAmount(material.count) }}
         </span>
       </div>
     </template>

@@ -33,7 +33,15 @@ def test_custom_purchase_stops_at_one_item_without_manufacturing():
     assert tasks["MowerGrowthCatalyst@Quantity"]["text"] == ["1"]
     assert tasks["MowerGrowthCatalyst@Quantity"]["fullMatch"] is True
     assert tasks["MowerGrowthCatalyst@Purchase"]["next"] == [catalyst.RECEIPT]
-    assert tasks[catalyst.RECEIPT]["next"] == []
+    receipt = tasks[catalyst.RECEIPT]
+    assert receipt["algorithm"] == "OcrDetect"
+    assert receipt["text"] == ["获得物资"]
+    assert receipt["fullMatch"] is True
+    x, y, width, height = receipt["roi"]
+    # The archived reward screen places the title at (593, 144), size 96 × 26.
+    assert x <= 593 and x + width >= 689
+    assert y <= 144 and y + height >= 170
+    assert receipt["next"] == []
     assert tasks["MowerGrowthCatalyst@Swipe"]["maxTimes"] == 5
     for task in tasks.values():
         assert set(task.get("next", []) + task.get("exceededNext", [])) <= tasks.keys()
@@ -50,6 +58,11 @@ def test_batch_task_sets_and_verifies_exact_quantity(count):
     assert tasks[prefix + "Quantity"]["text"] == [str(count)]
     increases = [task for name, task in tasks.items() if "@Increase" in name]
     assert len(increases) == count - 1
+    for task in increases:
+        x, y, width, height = task["specificRect"]
+        # Bounds of the plus button on the 1280 × 720 purchase dialog.
+        assert 962 <= x < x + width <= 1026
+        assert 406 <= y < y + height <= 457
     assert tasks[prefix + "Find"]["next"] == [prefix + "Increase1"]
     assert tasks[prefix + f"Increase{count - 1}"]["next"] == [prefix + "Quantity"]
     assert tasks[prefix + "Purchase"]["next"] == [catalyst.receipt_for_count(count)]
@@ -114,7 +127,8 @@ def snapshot(vouchers=180, owned=3, uid="test"):
     }
 
 
-def test_old_cloud_and_force_refresh_keep_both_sides_of_payment(stock):
+@pytest.mark.parametrize("quantity_type", [str, int])
+def test_old_cloud_and_force_refresh_keep_both_sides_of_payment(stock, quantity_type):
     token = catalyst.begin_purchase("test")
     catalyst.finish_purchase(token, success=True)
     _, protected = reconcile_snapshot(snapshot())
@@ -129,13 +143,18 @@ def test_old_cloud_and_force_refresh_keep_both_sides_of_payment(stock):
     )
     assert record.get_inventory_counts() == {"芯片助剂": 4, "采购凭证": 90}
     assert reconcile_snapshot(snapshot(uid="other"))[1] == set()
-    assert reconcile_snapshot(snapshot(vouchers=90, owned=4))[1] == set()
+    assert (
+        reconcile_snapshot(
+            snapshot(vouchers=quantity_type(90), owned=quantity_type(4))
+        )[1]
+        == set()
+    )
 
 
 def test_next_unaccepted_purchase_retains_previous_cloud_protection(stock):
     catalyst.finish_purchase(catalyst.begin_purchase("test"), success=True)
     token = catalyst.begin_purchase("test")
-    catalyst.finish_purchase(token, accepted=False)
+    catalyst.finish_purchase(token, payment_possible=False)
     assert reconcile_snapshot(snapshot())[1] == {"芯片助剂", "采购凭证"}
     assert record.get_inventory_counts() == {"芯片助剂": 4, "采购凭证": 90}
 
@@ -208,6 +227,8 @@ def emit(
     chain="Custom",
     node=catalyst.RECEIPT,
     generation=None,
+    first=None,
+    previous="",
 ):
     solver.on_maa_callback(
         message,
@@ -217,6 +238,8 @@ def emit(
                 "taskchain": chain,
                 "subtask": "ProcessTask",
                 "details": {"task": node},
+                "first": first,
+                "pre_task": previous,
             }
         ).encode(),
         None,
@@ -256,9 +279,12 @@ def test_real_batch_callback_accounts_for_all_items_once(solver):
 
     def running():
         emit(solver, node=catalyst.RECEIPT)
+        emit(solver, node="Obtained", first=["MowerGrowthCatalyst@Begin"])
+        emit(solver, node="Obtained")
+        emit(solver, node="Purchase", first=["MowerGrowthCatalyst5@Begin"])
         assert record.get_inventory_counts() == {"芯片助剂": 0, "采购凭证": 450}
-        emit(solver, node=catalyst.receipt_for_count(5))
-        emit(solver, node=catalyst.receipt_for_count(5))
+        emit(solver, node="Obtained", first=["MowerGrowthCatalyst5@Begin"])
+        emit(solver, node="Obtained", first=["MowerGrowthCatalyst5@Begin"])
         return False
 
     core.running.side_effect = running
@@ -283,6 +309,44 @@ def test_custom_completion_without_obtained_receipt_cannot_credit_inventory(solv
     assert not runner.purchase_catalyst(
         solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
     )
+    assert core.append_task.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "previous,started,known",
+    [
+        ("Increase1", False, True),
+        ("Quantity", False, False),
+        ("Increase1", True, False),
+    ],
+)
+def test_process_error_preserves_stock_only_before_payment(
+    solver, previous, started, known
+):
+    solver, core = solver
+    record.save_inventory_counts({"芯片助剂": 0, "采购凭证": 841})
+    entry = ["MowerGrowthCatalyst3@Begin"]
+
+    def running():
+        if started:
+            emit(solver, 20001, node="Purchase", first=entry)
+        emit(
+            solver,
+            20000,
+            node=None,
+            first=entry,
+            previous="MowerGrowthCatalyst3@" + previous,
+        )
+        return False
+
+    core.running.side_effect = running
+    action = {"uid": "test", "catalyst_purchase": 3}
+    deadline = datetime.now() + timedelta(minutes=5)
+    assert not runner.purchase_catalyst(solver, action, deadline)
+    assert record.get_inventory_counts() == (
+        {"芯片助剂": 0, "采购凭证": 841} if known else {}
+    )
+    assert not runner.purchase_catalyst(solver, action, deadline)
     assert core.append_task.call_count == 1
 
 

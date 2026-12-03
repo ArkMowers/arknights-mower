@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { effectScope, reactive } from 'vue'
+import { createSSRApp, effectScope, reactive } from 'vue'
+import { renderToString } from 'vue/server-renderer'
 import GrowthMaterialsView from './GrowthMaterialsView.vue'
 
 vi.mock('vue', async (original) => ({
@@ -16,6 +17,22 @@ function setup(summary) {
 }
 
 describe('材料页成品与合成状态', () => {
+  it('在重点资源和材料明细中显示未知库存并保留实测零值', async () => {
+    const materials = [
+      { id: '32001', name: '芯片助剂', owned: 0, required: 3 },
+      { id: '4006', name: '采购凭证', owned: null, required: 270 }
+    ]
+    const html = await renderToString(
+      createSSRApp(GrowthMaterialsView, {
+        totalGoals: 1,
+        summary: { materials, missing: [{ ...materials[1], count: 270 }], crafting: [] }
+      })
+    )
+    expect(html.match(/采购凭证：库存 未知/g)).toHaveLength(2)
+    expect(html.match(/芯片助剂：库存 0/g)).toHaveLength(2)
+    expect(html).toContain('采购凭证 库存未知')
+  })
+
   it('底料足够但成品未备齐时显示可合成，不能从空原料缺口推断现货充足', () => {
     const { component, stop } = setup({
       available: false,

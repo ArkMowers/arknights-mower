@@ -389,6 +389,11 @@ def purchase_catalyst(solver, action, deadline):
                 90 * count,
                 extra={"log_group": "growth-planning"},
             )
+        elif run.get("failed_before_purchase"):
+            logger.warning(
+                "芯片助剂兑换在付款前失败，保留原库存",
+                extra={"log_group": "growth-planning"},
+            )
         else:
             logger.warning(
                 "芯片助剂兑换未确认，保留养成目标并等待新库存观测",
@@ -400,7 +405,10 @@ def purchase_catalyst(solver, action, deadline):
             if not attempted:
                 cancel_purchase(token)
             elif not run["confirmed"]:
-                finish_purchase(token, accepted=accepted)
+                finish_purchase(
+                    token,
+                    payment_possible=accepted and not run.get("failed_before_purchase"),
+                )
         finally:
             solver.maa_catalyst_run = None
             try:

@@ -572,6 +572,9 @@ def 读取仓库(记录快照时刻=None):
             for item in items
         }
 
+    for item in ("采购凭证", "芯片助剂"):
+        classified_data["J芯片相关"][item]["number"] = 新物品.get(item)
+
     for key, value in 新物品.items():
         found_category = False
         for category, items in sort.items():
