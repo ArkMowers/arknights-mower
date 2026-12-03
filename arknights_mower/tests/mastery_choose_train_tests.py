@@ -177,7 +177,7 @@ def make_solver(scenes, scan_results):
 
 
 class TestChooseTrainCurrentReplacement(unittest.TestCase):
-    """#53 根因1：choose_train 的 Current 位置用替换后的实际干员名选人。
+    """根因1：choose_train 的 Current 位置用替换后的实际干员名选人。
 
     修复前：INFRA_ARRANGE_ORDER 分支用 agents[idx]（可能是 'Current'）选人，
     'Current' 被当干员名 → 不点职业筛选 → 扫不到 → 触底 raise("重试一次") → failed。
@@ -317,7 +317,7 @@ class TestChooseTrainCurrentReplacement(unittest.TestCase):
 
 
 class TestChooseTrainOpensCheckInDetail(unittest.TestCase):
-    """#92 换协助位坐标：训练室主页面（TRAIN_MAIN/INFRA_DETAILS-no-room_detail）
+    """换协助位坐标：训练室主页面（TRAIN_MAIN/INFRA_DETAILS-no-room_detail）
     开进驻信息浮窗必须用 arrange_check_in 位置，不能用旧死坐标 (0.25w, 0.95h)。
 
     旧代码 tap((0.25w, 0.95h))=(480,1026) 在训练室落在左下角技能/进度面板 → 点出
@@ -327,7 +327,7 @@ class TestChooseTrainOpensCheckInDetail(unittest.TestCase):
 
     def _make_solver(self, scenes, scan_results):
         """fake solver：脚本化场景 + 分次返回槽位扫描。find 侧状态化——room_detail
-        在 arrange_check_in 被点过一次前视为浮窗未开（这正是 #92 的触发前提）。
+        在 arrange_check_in 被点过一次前视为浮窗未开（这正是本用例的触发前提）。
         """
         solver = MagicMock()
         solver.scene.side_effect = list(scenes)
@@ -350,7 +350,7 @@ class TestChooseTrainOpensCheckInDetail(unittest.TestCase):
         solver.find.side_effect = fake_find
         solver.tap.side_effect = fake_tap
         # solver 是 MagicMock，self._open_check_in_detail 会自动 mock 成空方法——
-        # 绑定真实方法（#92 新增的 `_open_check_in_detail` 走 find/tap/sleep）。
+        # 绑定真实方法（新增的 `_open_check_in_detail` 走 find/tap/sleep）。
         solver._open_check_in_detail = types.MethodType(
             BaseSchedulerSolver._open_check_in_detail, solver
         )
@@ -393,7 +393,7 @@ class TestChooseTrainOpensCheckInDetail(unittest.TestCase):
         solver.choose_agent.assert_called_once_with(["夜莺"], "train", True)
 
     def test_infra_details_no_room_detail_taps_arrange_check_in(self):
-        """INFRA_DETAILS 但浮窗未开分支（#92 实机路径：general get_scene 标 205、
+        """INFRA_DETAILS 但浮窗未开分支（实机路径：general get_scene 标 205、
         room_detail 找不到）：同样点 arrange_check_in 而非死坐标。"""
         solver = self._make_solver(
             scenes=[

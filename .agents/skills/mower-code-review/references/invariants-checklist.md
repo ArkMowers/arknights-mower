@@ -8,9 +8,8 @@ Use the entries relevant to changed call paths. Follow each owning contract for 
 
 ## 1. Universal Hygiene & Resource Contracts (All Subsystems)
 
-- [ ] **Shared Logger**: Do application log calls follow the [shared logger rule](../../../../CODING_STANDARDS.md#shared-logger), including import-cycle handling and the documented offline-analysis and output-channel exceptions?
+- [ ] **Log Levels**: Does each new log call use the level for what the line records and who reads it, and pass room and operator lists in `extra`? See [Application Logging](../../../../CODING_STANDARDS.md#6-application-logging); Ruff enforces the shared logger itself.
 
-- [ ] **Zero Issue Numbers**: Does changed text follow the [root execution constraints](../../../../AGENTS.md#4-global-execution-constraints)?
 - [ ] **Monotonic Deadline Budgets**: Do process, socket and polling callers honor their deadlines through failure paths? See the [resource lifecycle contract](../../../../CODING_STANDARDS.md#3-concurrency--resource-lifecycle).
 - [ ] **Guaranteed Compensation**: Does each acquired resource reach cleanup on completion, failure and shutdown? See the [resource lifecycle contract](../../../../CODING_STANDARDS.md#3-concurrency--resource-lifecycle).
 - [ ] **Bounded Memory**: Do actual collection producers enforce capacity and eviction? See the [cleanliness contract](../../../../CODING_STANDARDS.md#4-code-cleanliness--smells).

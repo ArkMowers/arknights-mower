@@ -17,8 +17,6 @@ A local repair that reveals an independent contract decision moves that decision
 
 ### Before Implementation
 
-New Python modules that emit application logs apply the [shared logger rule](../CODING_STANDARDS.md#shared-logger).
-
 Before changing production behavior, check relevant prior work within the affected scope:
 
 1. Locate the affected entry points, callers and governing behavior contract.
@@ -77,7 +75,7 @@ For documentation or governance changes, run:
 python scripts/verify_governance.py --quick --base <comparison-commit>
 ```
 
-`--quick` scans Avoid terms only in files changed since the comparison commit and widens to every file when the glossary, preserved sources or the scanner change; the other checks always cover the repository. Omit `--quick` for a full local run; CI always runs in full. After adding, renaming or redescribing a skill, regenerate its Claude Code entry with `python scripts/verify_agent_instructions.py --write`.
+`--quick` scans Avoid terms and issue numbers only in files changed since the comparison commit and widens to every file when the glossary, preserved sources or the scanner change; the other checks always cover the repository. Omit `--quick` for a full local run; CI always runs in full. After adding, renaming or redescribing a skill, regenerate its Claude Code entry with `python scripts/verify_agent_instructions.py --write`.
 
 When governance scripts change, also run their focused suite:
 

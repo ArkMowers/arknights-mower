@@ -74,7 +74,7 @@ class UpdateCancelled(Exception):
 
 
 class WindowsCommandJob:
-    """Contain an update command and its descendants until they fully exit."""
+    """Contain a command and its descendants until they fully exit."""
 
     def __init__(self):
         import ctypes
@@ -160,20 +160,20 @@ class WindowsCommandJob:
             raise error
 
     def start(self, process):
-        # Popen starts suspended, so npm/cmd cannot spawn before containment.
+        # A suspended process cannot spawn before it belongs to the Job.
         if not self.kernel.AssignProcessToJobObject(self.handle, process._handle):
             raise self.ctypes.WinError(self.ctypes.get_last_error())
         status = self.resume(process._handle)
         if status:
-            raise OSError(status, "无法恢复更新命令")
+            raise OSError(status, "无法恢复自有命令进程")
 
-    def close(self):
+    def close(self, *, timeout=15):
         if self.handle is None:
             return
         try:
             if not self.kernel.TerminateJobObject(self.handle, 1):
                 raise self.ctypes.WinError(self.ctypes.get_last_error())
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + timeout
             while True:
                 accounting = self.Accounting()
                 if not self.kernel.QueryInformationJobObject(
@@ -187,7 +187,7 @@ class WindowsCommandJob:
                 if not accounting.ActiveProcesses:
                     return
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("更新命令的子进程未在15秒内退出")
+                    raise TimeoutError(f"自有命令的子进程未在 {timeout} 秒内退出")
                 time.sleep(0.05)
         finally:
             self.kernel.CloseHandle(self.handle)

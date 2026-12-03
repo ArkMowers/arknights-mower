@@ -256,6 +256,18 @@ class TestEnsureDeviceId(unittest.TestCase):
         with patch.object(skland, "get_d_id", return_value="B123"):
             self.assertEqual(skland._ensure_device_id(), "B123")
 
+    def test_device_profile_request_has_a_deadline(self):
+        # 设备信息服务无响应时，单次请求在期限内结束，交给上面的重试和降级处理
+        from arknights_mower.utils import SecuritySm
+
+        response = Mock()
+        response.json.return_value = {"code": 1100, "detail": {"deviceId": "123"}}
+        with patch.object(SecuritySm.requests, "post", return_value=response) as post:
+            self.assertEqual(SecuritySm.get_d_id(), "B123")
+        self.assertEqual(
+            post.call_args.kwargs["timeout"], SecuritySm.DEVICE_INFO_TIMEOUT
+        )
+
     def test_get_cred_invalidates_did_on_device_invalid(self):
         # 换 cred 遇「设备信息无效」→ 清掉内存与落盘 dId，避免连续复用同一个失效 dId
         self._did_file.write_text(json.dumps({"dId": "Bbad"}), "utf-8")

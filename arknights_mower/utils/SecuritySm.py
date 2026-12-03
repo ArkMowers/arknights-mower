@@ -19,6 +19,8 @@ from cryptography.hazmat.primitives.ciphers.modes import CBC, ECB
 
 # 查询dId请求头
 devices_info_url = "https://fp-it.portal101.cn/deviceprofile/v4"
+# 与使用该设备指纹的森空岛认证请求相同，单次请求最多等待 30 秒。
+DEVICE_INFO_TIMEOUT = 30
 
 # 数美配置
 SM_CONFIG = {
@@ -309,6 +311,7 @@ def get_d_id():
             "organization": SM_CONFIG["organization"],
             "os": "web",  # 固定值
         },
+        timeout=DEVICE_INFO_TIMEOUT,
     )
 
     resp = response.json()

@@ -57,7 +57,7 @@ def _write_inventory_files(tmp_dir, item_id, owned):
 
 
 class TestAutoScheduleReadsDb(unittest.TestCase):
-    """#83：auto_schedule_mastery_tasks 的计划集来自 DB，不读孤儿文件。"""
+    """auto_schedule_mastery_tasks 的计划集来自 DB，不读孤儿文件。"""
 
     def setUp(self):
         # 隔离 cultivate.json / skill_data.json：指向不存在的路径（读到走空分支）
@@ -77,7 +77,7 @@ class TestAutoScheduleReadsDb(unittest.TestCase):
         self.addCleanup(inventory.stop)
 
     def test_db_plan_scheduled_when_materials_sufficient(self):
-        # #111：带真实材料链跑正分支——库存 owned == count（ID 解析命中）→ scheduled。
+        # 带真实材料链跑正分支——库存 owned == count（ID 解析命中）→ scheduled。
         # 原空链时循环不执行、all_materials_sufficient 恒 True，库存 ID 解析/计数
         # 回归（owned 恒 0）逃逸测试。
         cultivate_path, skill_path = _write_inventory_files(
@@ -103,7 +103,7 @@ class TestAutoScheduleReadsDb(unittest.TestCase):
         self.assertEqual(result["skipped"], [])
 
     def test_db_plan_skipped_when_inventory_short(self):
-        # #111 对照：同材料链库存 owned < count → skipped（确保正分支不是恒 True）
+        # 对照：同材料链库存 owned < count → skipped（确保正分支不是恒 True）
         cultivate_path, skill_path = _write_inventory_files(
             self.tmp.name, "item_T3", 70
         )

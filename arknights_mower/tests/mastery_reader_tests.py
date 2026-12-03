@@ -54,7 +54,7 @@ def make_room(state="empty", support_slot="", train_slot="", **panel_kwargs):
     )
 
 
-# #95 resolve_panel_skill 用合成 skill_data（模拟 skill_data.json 结构，确定性）
+# resolve_panel_skill 用合成 skill_data（模拟 skill_data.json 结构，确定性）
 SYNTH_SKILL_DATA = {
     "characters": {
         "char_test": {
@@ -129,7 +129,7 @@ def _patch_synth_skill_data():
 
 
 class TestResolvePanelSkill(unittest.TestCase):
-    """#95：面板技能文本对照干员已知技能表解析（互含，命中唯一才采纳）。"""
+    """面板技能文本对照干员已知技能表解析（互含，命中唯一才采纳）。"""
 
     def setUp(self):
         self._patcher = _patch_synth_skill_data()
@@ -172,7 +172,7 @@ class TestResolvePanelSkill(unittest.TestCase):
 
 
 class TestResolvePanelSkillRealData(unittest.TestCase):
-    """真实 skill_data.json 冒烟：#95 事故干员（char_4183_mortis，技能 [多首野兽, 破坏与滋养]）。"""
+    """真实 skill_data.json 冒烟：事故干员（char_4183_mortis，技能 [多首野兽, 破坏与滋养]）。"""
 
     def test_wakaba_musubi_tail_noise(self):
         self.assertEqual(resolve_panel_skill("若叶睦", "破坏与滋养A"), 1)
@@ -401,7 +401,7 @@ class TestReadSlotMasteryTier(unittest.TestCase):
 
 
 class TestClassifyRoom(unittest.TestCase):
-    """#73 状态矩阵（§4.3）：三态倒计时 × 干员/技能存在性 × 图标亮点。"""
+    """状态矩阵（§4.3）：三态倒计时 × 干员/技能存在性 × 图标亮点。"""
 
     def test_train_finish_is_waiting_collect(self):
         self.assertEqual(
@@ -492,14 +492,14 @@ class TestMatchPlan(unittest.TestCase):
         self.assertIsNone(reader._match_plan([done], room))
 
     def test_match_includes_failed(self):
-        # #98：failed 也纳入匹配（reconcile 计划集含 failed，按截图恢复 training）
+        # failed 也纳入匹配（reconcile 计划集含 failed，按截图恢复 training）
         room = make_room("training")
         failed = make_plan(status="failed")
         self.assertEqual(reader._match_plan([failed], room), failed)
 
 
 class TestResolvePanelSkillIntegration(unittest.TestCase):
-    """#95 集成：_plan_matches_room / _match_plan 优先用技能表解析，回退包含匹配。"""
+    """集成：_plan_matches_room / _match_plan 优先用技能表解析，回退包含匹配。"""
 
     def setUp(self):
         self._patcher = _patch_synth_skill_data()
@@ -553,7 +553,7 @@ class TestResolvePanelSkillIntegration(unittest.TestCase):
         self.assertEqual(reader._match_plan([plan], room), plan)
 
     def test_placeholder_plan_matches_when_panel_resolves_same_index(self):
-        # #139：计划 skill_name 是占位「技能N」，面板技能解析出序号 == 计划 skill_index
+        # 计划 skill_name 是占位「技能N」，面板技能解析出序号 == 计划 skill_index
         plan = make_plan(
             char_id="char_test",
             char_name="测试干员",
@@ -564,7 +564,7 @@ class TestResolvePanelSkillIntegration(unittest.TestCase):
         self.assertTrue(reader._plan_matches_room(plan, room))
 
     def test_placeholder_plan_rejects_different_resolved_skill(self):
-        # #139：占位计划也不放过「面板解析出的是另一技能」
+        # 占位计划也不放过「面板解析出的是另一技能」
         plan = make_plan(
             char_id="char_test",
             char_name="测试干员",
@@ -575,7 +575,7 @@ class TestResolvePanelSkillIntegration(unittest.TestCase):
         self.assertFalse(reader._plan_matches_room(plan, room))
 
     def test_placeholder_plan_matches_nameless_operator_panel(self):
-        # #139：干员技能表无真名（resolve → None）+ 计划占位 → 不算不符（干员已全等匹配）
+        # 干员技能表无真名（resolve → None）+ 计划占位 → 不算不符（干员已全等匹配）
         plan = make_plan(
             char_id="char_nameless",
             char_name="无命名干员",
@@ -587,7 +587,7 @@ class TestResolvePanelSkillIntegration(unittest.TestCase):
         self.assertEqual(reader._match_plan([plan], room), plan)
 
     def test_nameless_operator_operator_mismatch_still_rejected(self):
-        # #139：干员名不匹配仍拒绝（陌生人防护不削弱）
+        # 干员名不匹配仍拒绝（陌生人防护不削弱）
         plan = make_plan(
             char_id="char_nameless",
             char_name="无命名干员",
@@ -598,7 +598,7 @@ class TestResolvePanelSkillIntegration(unittest.TestCase):
         self.assertFalse(reader._plan_matches_room(plan, room))
 
     def test_recovery_gate_stays_strict_for_nameless(self):
-        # #139：#98 恢复门不受占位豁免影响——resolve 不出序号 → 不恢复
+        # 恢复门不受占位豁免影响——resolve 不出序号 → 不恢复
         plan = make_plan(
             char_id="char_nameless",
             char_name="无命名干员",
@@ -641,7 +641,7 @@ class TestCanAdoptExpiry(unittest.TestCase):
 
 
 class TestCanRecoverPlan(unittest.TestCase):
-    """#98 恢复门：比 B8 采纳门更严——技能必须被解析器无歧义命中且等于计划 skill_index。
+    """恢复门：比 B8 采纳门更严——技能必须被解析器无歧义命中且等于计划 skill_index。
 
     恢复的后果重（failed→training 写库 + 清 failed_reason + 排收取/换人），不允许
     `_plan_matches_room` 的子串回退（OCR 退化片段如「技能」⊂ 所有技能名会把同干员
@@ -679,7 +679,7 @@ class TestCanRecoverPlan(unittest.TestCase):
         self.assertTrue(reader._can_recover_plan(plan, room))
 
     def test_ambiguous_fragment_rejects(self):
-        # 技能 OCR 退化片段「技能」⊂ 所有技能名 → 解析器含混 → 不恢复（#98 收紧核心）
+        # 技能 OCR 退化片段「技能」⊂ 所有技能名 → 解析器含混 → 不恢复
         room = make_room("training", operator_name="测试干员", skill_name="技能")
         self.assertFalse(reader._can_recover_plan(self._plan(), room))
 
@@ -737,7 +737,7 @@ class TestReadRoomState(unittest.TestCase):
             return Scene.TRAIN_MAIN
 
         solver.train_scene.side_effect = _scene
-        # #73 三态倒计时：read_time 返回秒（None=读失败 / 0=00:00:00 / >0=有值）
+        # 三态倒计时：read_time 返回秒（None=读失败 / 0=00:00:00 / >0=有值）
         solver.read_time.return_value = countdown_seconds
         solver.read_screen.return_value = panel_text
         # Room-state scenarios inject the independent name-template result.
@@ -987,7 +987,7 @@ class TestReadRoomState(unittest.TestCase):
         self.assertFalse(room.read_failed)
 
     def test_want_mood_collects_slots_and_mood_once(self):
-        # #94：待收取开浮窗读槽位时顺带收集心情——get_agent_from_room 只开一次
+        # 待收取开浮窗读槽位时顺带收集心情——get_agent_from_room 只开一次
         solver = self._solver(0)
         scan = [
             {"agent": "支援干员", "mood": 20.1234},
@@ -1033,7 +1033,7 @@ class TestReadRoomState(unittest.TestCase):
         self.assertIsInstance(room, reader.RoomState)
 
     def test_other_scene_does_not_read_panel(self):
-        # #140：非 217/220 房内场景（技能选择页 219/未知）→ 不读左下角面板——
+        # 非 217/220 房内场景（技能选择页 219/未知）→ 不读左下角面板——
         # 219 面板区域是协助位天赋文本，读了是垃圾身份/假倒计时；空面板 = 不可读 = 保守
         solver = self._solver(7200, scenes=[Scene.TRAIN_SKILL_SELECT])
         room = reader.read_room_state(solver)
@@ -1093,7 +1093,7 @@ class TestReconcileShort(unittest.TestCase):
         cp.assert_called_once()
         solver.back.assert_not_called()
 
-    # --- #75 方案 C：gate-defer skip ---
+    # --- 方案 C：gate-defer skip ---
 
     def test_defer_skips_collect_when_queue_has_plan_task(self):
         # gate（defer_collect=True）待收取格队列已有该计划收取任务 → 跳过本次收集，
@@ -1170,7 +1170,7 @@ class TestReconcileShort(unittest.TestCase):
         solver.back.assert_not_called()
 
     def test_collect_marks_room_collected(self):
-        """#210：收集后 room.collected 置位，gate 据此免重读。"""
+        """收集后 room.collected 置位，gate 据此免重读。"""
         solver = MagicMock()
         room = make_room("waiting_collect")
         with (
@@ -1182,7 +1182,7 @@ class TestReconcileShort(unittest.TestCase):
         self.assertTrue(room.collected)
 
     def test_reconcile_short_returns_true_when_collected(self):
-        """#210：收集路径 reconcile_short 返回 True（room.collected）。"""
+        """收集路径 reconcile_short 返回 True（room.collected）。"""
         solver = MagicMock()
         room = make_room("waiting_collect")
         plan = make_plan(status="training")
@@ -1202,7 +1202,7 @@ class TestReconcileShort(unittest.TestCase):
         self.assertTrue(result)
 
     def test_reconcile_short_returns_false_when_skipped(self):
-        """#210：defer_collect 跳过收集 → 返回 False，gate 不重算。"""
+        """defer_collect 跳过收集 → 返回 False，gate 不重算。"""
         solver = MagicMock()
         room = make_room("waiting_collect")
         plan = make_plan(status="training")
@@ -1226,10 +1226,10 @@ class TestReconcileShort(unittest.TestCase):
 
 
 class TestReconcileRecoverSwap(unittest.TestCase):
-    """#77：重启恢复 training×一致 时补排丢失的 SWAP_SUPPORT。
+    """重启恢复 training×一致 时补排丢失的 SWAP_SUPPORT。
 
     reconcile 只补排任务（短动作，铁律 4：不碰房间、不退出）；实际读协助位/纠错/换人
-    由 SWAP dispatch 的 #79 `run_swap_support` 完成——补排直接复用
+    由 SWAP dispatch 的 `run_swap_support` 完成——补排直接复用
     `_schedule_swap_if_needed`（换人公式/路线判定口径与正常排程一致，不重复实现）。
     """
 
@@ -1264,7 +1264,7 @@ class TestReconcileRecoverSwap(unittest.TestCase):
 
     def test_recover_calls_swap_scheduler(self):
         # 门控全过（跟随排班关、非 frozen、队列无 SWAP、倒计时可读）→ 复用
-        # _schedule_swap_if_needed 补排；step_level = 主面板图标（当前步目标级，#76）
+        # _schedule_swap_if_needed 补排；step_level = 主面板图标（当前步目标级）
         solver = self._solver()
         plan = self._training_plan()
         room = self._room(tier=2)
@@ -1323,7 +1323,7 @@ class TestReconcileRecoverSwap(unittest.TestCase):
             reader._maybe_recover_swap(solver, plan, room)
         sched.assert_called_once_with(solver, plan, room.panel.countdown, None)
 
-    # --- #80 陌生人协助位纠错 ---
+    # --- 陌生人协助位纠错 ---
 
     def _correction_route(self, swap_target="逻各斯"):
         return {
@@ -1383,7 +1383,7 @@ class TestReconcileRecoverSwap(unittest.TestCase):
         route.assert_called_once()
 
     def test_recover_protected_stranger_low_countdown_no_correction(self):
-        # #107 保护门：逻各斯在协助位（非路线干员/减半对象）+ 剩余 < 5h+缓冲 →
+        # 保护门：逻各斯在协助位（非路线干员/减半对象）+ 剩余 < 5h+缓冲 →
         # 不排纠错/换人任务，返回 False 让调用方排收取（expires_at 已由 _update_expiry 刷新）
         solver = self._slots("逻各斯")
         plan = self._training_plan()
@@ -1402,7 +1402,7 @@ class TestReconcileRecoverSwap(unittest.TestCase):
         self.assertEqual(len(swaps), 0, "逻各斯在协助位且剩余不足，不排纠错/换人任务")
 
     def test_recover_protected_stranger_high_countdown_corrects(self):
-        # #107 保护门：逻各斯在协助位 + 剩余 ≥ 5h+缓冲 → 照常纠成路线人（再走减半）
+        # 保护门：逻各斯在协助位 + 剩余 ≥ 5h+缓冲 → 照常纠成路线人（再走减半）
         solver = self._slots("逻各斯")
         plan = self._training_plan()
         room = self._room()  # now+6h = 360 ≥ 310
@@ -1422,7 +1422,7 @@ class TestReconcileRecoverSwap(unittest.TestCase):
         self.assertIn("纠错为 夜半", swaps[0].meta_data)
 
     def test_recover_non_protected_stranger_low_countdown_corrects(self):
-        # #107 保护门不误伤：普通陌生人 + 剩余不足 → 照旧纠（保护只认逻各斯/艾丽妮）
+        # 保护门不误伤：普通陌生人 + 剩余不足 → 照旧纠（保护只认逻各斯/艾丽妮）
         solver = self._slots("缄默德克萨斯")
         plan = self._training_plan()
         room = self._room(countdown=datetime.now() + timedelta(hours=4))  # 240 < 310
@@ -1476,7 +1476,7 @@ class TestReconcileRecoverSwap(unittest.TestCase):
         sched.assert_not_called()
 
     def test_recover_empty_assist_slot_upserts_swap_task_now(self):
-        # #101：协助位空着 → 确保一条 plan_key=id SWAP 任务现在执行（dispatch 时按
+        # 协助位空着 → 确保一条 plan_key=id SWAP 任务现在执行（dispatch 时按
         # calc_swap_threshold(0,...) 一步定夺放 operator/swap_target），不再排独立
         # fill-{id} 补位任务
         solver = self._solver()
@@ -1509,7 +1509,7 @@ class TestReconcileRecoverSwap(unittest.TestCase):
         self.assertIn("补位为 夜半", swaps[0].meta_data)
 
     def test_recover_empty_assist_slot_retimes_queued_swap(self):
-        # #101：队列已有该计划的半程换人任务 → 空位时把它改到「现在」执行（不排独立
+        # 队列已有该计划的半程换人任务 → 空位时把它改到「现在」执行（不排独立
         # fill-{id} 补位任务、不并存）——dispatch 自决放 operator/swap_target
         solver = self._solver()
         solver.train_scene.side_effect = [
@@ -1544,7 +1544,7 @@ class TestReconcileRecoverSwap(unittest.TestCase):
         )
 
     def test_recover_unreliable_slot_read_no_fill(self):
-        # #100 review 修复（major：读失败当空位）：get_agent_from_room 异常（OCR 坏名
+        # 读失败不能当空位：get_agent_from_room 异常（OCR 坏名
         # KeyError）→ reliable=False → 不算空位，不排补位（稳为先：读不到就不动作）
         solver = self._solver()
         solver.get_agent_from_room.side_effect = KeyError("坏名")
@@ -1710,7 +1710,7 @@ class TestReconcileRecoverSwap(unittest.TestCase):
 
 
 class TestReconcileCollectDefer(unittest.TestCase):
-    """#75 方案 C：gate-defer skip 的 _reconcile 层行为。"""
+    """方案 C：gate-defer skip 的 _reconcile 层行为。"""
 
     def _collect_task(self, plan_id):
         task = reader.SchedulerTask(
@@ -1818,10 +1818,10 @@ class TestReconcileCollectDefer(unittest.TestCase):
 
 
 class TestReconcileMatrix(unittest.TestCase):
-    """#61 恢复矩阵核心分支：空房/训练中/待收取 × 各 DB 状态。"""
+    """恢复矩阵核心分支：空房/训练中/待收取 × 各 DB 状态。"""
 
     def test_empty_room_hands_back_to_schedule(self):
-        # #74 第2段：空闲×未保护 → 不自动开始（交还排班），不再取下一个 idle 计划
+        # 空闲×未保护 → 不自动开始（交还排班），不再取下一个 idle 计划
         solver = MagicMock()
         room = make_room("empty")
         with patch(
@@ -1834,7 +1834,7 @@ class TestReconcileMatrix(unittest.TestCase):
         self.assertTrue(arrange_support)
 
     def test_empty_room_scan_driven_starts_specified_plan(self):
-        # #74 第3段：扫描驱动任务（scan_plan 非 None 且仍 idle）→ 空闲×未保护返回该计划
+        # 扫描驱动任务（scan_plan 非 None 且仍 idle）→ 空闲×未保护返回该计划
         solver = MagicMock()
         room = make_room("empty")
         scan_plan = make_plan(status="idle")
@@ -2024,7 +2024,7 @@ class TestReconcileMatrix(unittest.TestCase):
         self.assertEqual(solver.tasks, [], "干员名不可读不排重检")
 
     def test_training_idle_hit_recovers(self):
-        # #98：idle×🔴 命中 + 恢复门通过（面板干员可读 + 技能被解析器无歧义命中计划技能
+        # idle×🔴 命中 + 恢复门通过（面板干员可读 + 技能被解析器无歧义命中计划技能
         # + 倒计时 active）→ 恢复 training（截图为准），进入正常 active×训练中管理。
         solver = MagicMock()
         room = make_room("training")
@@ -2039,7 +2039,7 @@ class TestReconcileMatrix(unittest.TestCase):
         rf.assert_called_once_with(solver, idle_plan, room)
 
     def test_training_idle_hit_ambiguous_skill_rechecks(self):
-        # #98 收紧门：idle×🔴 命中但技能含混（解析器无歧义命中失败）→ 不恢复（避免把
+        # 收紧门：idle×🔴 命中但技能含混（解析器无歧义命中失败）→ 不恢复（避免把
         # 同干员另一技能的计划误接管），技能可读时保留原重检（练完由 dispatch/gate 收）。
         solver = MagicMock()
         solver.tasks = []
@@ -2057,7 +2057,7 @@ class TestReconcileMatrix(unittest.TestCase):
         self.assertTrue(arrange_support)
 
     def test_training_idle_hit_skill_unreadable_no_recover(self):
-        # #98/B8：idle×🔴 命中但技能不可读 → 不恢复、不重检（排班下次自然进房重读）
+        # B8：idle×🔴 命中但技能不可读 → 不恢复、不重检（排班下次自然进房重读）
         solver = MagicMock()
         solver.tasks = []
         room = make_room("training", skill_name="")
@@ -2073,7 +2073,7 @@ class TestReconcileMatrix(unittest.TestCase):
         self.assertTrue(arrange_support)
         self.assertEqual(solver.tasks, [], "技能不可读不排重检")
 
-    # --- #98 failed/idle 截图为准恢复 training ---
+    # --- failed/idle 截图为准恢复 training ---
 
     def test_training_failed_hit_recovers(self):
         # failed×🔴 命中 + 恢复门通过 → 恢复 training（截图为准），撤销 false-failure
@@ -2090,7 +2090,7 @@ class TestReconcileMatrix(unittest.TestCase):
         rf.assert_called_once_with(solver, failed_plan, room)
 
     def test_training_failed_hit_skill_unreadable_no_recover(self):
-        # #98/B8：failed×🔴 命中但技能不可读 → 不恢复、不重检（静默等待）
+        # B8：failed×🔴 命中但技能不可读 → 不恢复、不重检（静默等待）
         solver = MagicMock()
         solver.tasks = []
         room = make_room("training", skill_name="")
@@ -2121,7 +2121,7 @@ class TestReconcileMatrix(unittest.TestCase):
         self.assertEqual(solver.tasks, [], "恢复管理不排占用重检")
 
     def test_waiting_collect_failed_not_collected(self):
-        # #98：failed 计划待收取不接管（避免无材料强开下一级）→ 静默收取，不按计划记账；
+        # failed 计划待收取不接管（避免无材料强开下一级）→ 静默收取，不按计划记账；
         # 干员在 failed 计划里，「不在专精计划中」的帮收通知误导 → 抑制④。
         solver = MagicMock()
         room = make_room("waiting_collect")
@@ -2135,7 +2135,7 @@ class TestReconcileMatrix(unittest.TestCase):
         cs.assert_called_once_with(solver, room, suppress_help=True)
 
     def test_recover_to_training_writes_status_expiry_clears_reason(self):
-        # #98 恢复：同一 update_plan_status 写 training + expires_at + swap_frozen=0 + 清
+        # 恢复：同一 update_plan_status 写 training + expires_at + swap_frozen=0 + 清
         # failed_reason；本地 plan dict 同步更新（供 _refresh_training_plan 继续使用）
         solver = MagicMock()
         room = make_room("training")
@@ -2191,7 +2191,7 @@ class TestReconcileMatrix(unittest.TestCase):
         nb.assert_called_once_with(solver, room)
 
     def test_training_unmatched_schedules_one_future_recheck(self):
-        # #66/B1：计划外占用（无 active、无匹配计划）→ 通知① + 排一条未来重检
+        # B1：计划外占用（无 active、无匹配计划）→ 通知① + 排一条未来重检
         # （倒计时结束 + 2min）。队列不空则重启恢复 keepalive 不再每轮补 now-task，
         # 死循环（每 ~4s 进出训练室）从根上消失。
         solver = MagicMock()
@@ -2208,7 +2208,7 @@ class TestReconcileMatrix(unittest.TestCase):
         self.assertEqual(task.time, countdown + reader.ARRANGING_RETRY_BUFFER)
 
     def test_training_unmatched_recheck_converges_over_cycles(self):
-        # #66/B1 收敛：多轮 dispatch 循环不新增重检任务——占用未变（倒计时结束时间
+        # B1 收敛：多轮 dispatch 循环不新增重检任务——占用未变（倒计时结束时间
         # 不变）时每次改期同一条未来重检，队列恒 ≤1 条 SKILL_UPGRADE。
         solver = MagicMock()
         countdown = datetime.now() + timedelta(hours=2)
@@ -2256,7 +2256,7 @@ class TestReconcileMatrix(unittest.TestCase):
         cs.assert_called_once()
 
     def test_collect_continue_returns_arrange_support(self):
-        # 继续本级（#74 第3段「都去掉」后一律当场开）→ 返回计划 + arrange_support=True
+        # 继续本级（「都去掉」后一律当场开）→ 返回计划 + arrange_support=True
         # （2026-08-17 用户拍板：收取→开下一级边界也照常安排路线 operator）
         solver = MagicMock()
         room = make_room("waiting_collect")
@@ -2268,7 +2268,7 @@ class TestReconcileMatrix(unittest.TestCase):
 
 
 class TestReconcile73(unittest.TestCase):
-    """#73 状态矩阵对账：待收取 7 格动作（§5.3）/ 保护检查（§4.4）/ 恢复流程。"""
+    """状态矩阵对账：待收取 7 格动作（§5.3）/ 保护检查（§4.4）/ 恢复流程。"""
 
     # --- §5.3 待收取 7 格：图标 × 协助位 × 计划 ---
 
@@ -2286,7 +2286,7 @@ class TestReconcile73(unittest.TestCase):
         self.assertIsNone(start)
 
     def test_waiting_collect_m3_matched_no_cascade(self):
-        # 专三 + 都在计划 → 正常收取对账（收取完成不级联，#74 第2段；plan=None 无开始，
+        # 专三 + 都在计划 → 正常收取对账（收取完成不级联；plan=None 无开始，
         # arrange_support 恒 True 但未消费）
         solver = MagicMock()
         room = make_room("waiting_collect", mastery_tier=3)
@@ -2310,7 +2310,7 @@ class TestReconcile73(unittest.TestCase):
         cp.assert_not_called()
 
     def test_waiting_collect_tier_zero_pixel_fail_no_help_collect(self):
-        # #116：图标像素读取失败（tier 读成 0）+ 干员名可读 → 不得误发④帮收
+        # 图标像素读取失败（tier 读成 0）+ 干员名可读 → 不得误发④帮收
         # （读失败不算专三、不算非专三 → 静默），专三完成不再被错发「帮收」
         solver = MagicMock()
         room = make_room("waiting_collect", mastery_tier=0, operator_name="路人")
@@ -2324,7 +2324,7 @@ class TestReconcile73(unittest.TestCase):
 
     def test_waiting_collect_below_m3_matched_recovers_and_promotes(self):
         # 非专三 + 都在计划 → 恢复流程：收取 + 优先级排前 + 继续本级当场开
-        # （#74 第3段「都去掉」后一律当场开，不分扫描链/重启；路线 operator 照常安排）
+        # （「都去掉」后一律当场开，不分扫描链/重启；路线 operator 照常安排）
         solver = MagicMock()
         room = make_room("waiting_collect", mastery_tier=2)
         plan = make_plan(target_level=3)
@@ -2417,7 +2417,7 @@ class TestReconcile73(unittest.TestCase):
         self.assertEqual(solver.tasks, [])
 
     def test_empty_not_protected_no_start(self):
-        # #74 第2段：空闲未受保护 → 交还排班，不返回开始计划
+        # 空闲未受保护 → 交还排班，不返回开始计划
         solver = MagicMock()
         room = make_room("empty")
         with patch(
@@ -2604,7 +2604,7 @@ class TestReconcileAndAct(unittest.TestCase):
         solver.back.assert_not_called()
 
     def test_passes_scan_plan_to_reconcile(self):
-        # #74 第3段：扫描驱动 dispatch 把指定计划透传给 _reconcile（空闲格只开始它）
+        # 扫描驱动 dispatch 把指定计划透传给 _reconcile（空闲格只开始它）
         solver = self._solver()
         scan_plan = make_plan()
         room = make_room("empty")
@@ -2683,10 +2683,10 @@ class TestCollectFlow(unittest.TestCase):
         self.assertIn((solver.recog.w * 0.05, solver.recog.h * 0.95), taps)
         # 不再有点屏幕中央跳动画（改由找 skill_collect_confirm 代替）
         self.assertNotIn((solver.recog.w * 0.5, solver.recog.h * 0.5), taps)
-        # #106：点勾确认已挪到调用方（_collect_plan/_collect_silent），collect_flow 不再点
+        # 点勾确认已挪到调用方（_collect_plan/_collect_silent），collect_flow 不再点
 
     def test_collect_plan_reconciles_before_confirm(self):
-        # #106/C-34：先对账后点勾确认——崩溃窗口里 DB 先收敛，不会把已收的 target 计划
+        # C-34：先对账后点勾确认——崩溃窗口里 DB 先收敛，不会把已收的 target 计划
         # 误当 training 重开。顺序断言：collect → reconcile → confirm。
         solver = self._solver()
         order = []
@@ -2716,7 +2716,7 @@ class TestCollectFlow(unittest.TestCase):
         self.assertIsNone(result, "对账 mock 返回 None，结果原样透传")
 
     def test_collect_silent_confirms_after_flow(self):
-        # #106 收尾：plan=None 纯收取也在 collect_flow 后补点勾确认（C-34 顺序）
+        # 收尾：plan=None 纯收取也在 collect_flow 后补点勾确认（C-34 顺序）
         solver = self._solver()
         room = make_room("waiting_collect")
         order = []
@@ -2799,7 +2799,7 @@ class TestReconcileAfterCollect(unittest.TestCase):
         self.assertIs(result, plan)
 
     def test_above_target_collect_not_completed(self):
-        # #67/B6：专二收取关掉专一计划 → 不得完成（档位高于目标时本次收取不属于该计划）
+        # B6：专二收取关掉专一计划 → 不得完成（档位高于目标时本次收取不属于该计划）
         panel = make_panel(mastery_tier=2)
         plan = make_plan(target_level=1)
         with (
@@ -2819,7 +2819,7 @@ class TestReconcileAfterCollect(unittest.TestCase):
 
 
 class TestGetTrainSceneFloatingWindow(unittest.TestCase):
-    """#78 浮窗识别盲区：get_train_scene 识别 room_detail → 205，且不误用 arrange_check_in。
+    """浮窗识别盲区：get_train_scene 识别 room_detail → 205，且不误用 arrange_check_in。
 
     浮窗开着时 room_detail（浮窗头）须在 train_main/training_support 之前判 205，
     否则浮窗被误标 217/219、读槽位后的关浮窗（点 arrange_check_in_on）永不触发。
@@ -2855,9 +2855,9 @@ class TestGetTrainSceneFloatingWindow(unittest.TestCase):
 
 
 class TestReadSlotsCheckedCloseFloatingWindow(unittest.TestCase):
-    """#78：读完进驻详情浮窗必须确定关掉（点关闭按钮，不是 back，也不会二次 back）。
+    """读完进驻详情浮窗必须确定关掉（点关闭按钮，不是 back，也不会二次 back）。
 
-    #100 起读槽位只有一个入口 `_read_slots_checked`（`_read_slots` 包装层已删），
+    读槽位只有一个入口 `_read_slots_checked`（`_read_slots` 包装层已删），
     原 `TestReadSlotsCloseFloatingWindow` 的行为断言原样搬过来。
     """
 
@@ -2955,7 +2955,7 @@ class TestReadSlotsCheckedCloseFloatingWindow(unittest.TestCase):
 
 
 class TestReadSlotsSceneGate(unittest.TestCase):
-    """#140：读槽位前确认训练室主页面（217）、读后确认浮窗是进驻详情（205）。
+    """读槽位前确认训练室主页面（217）、读后确认浮窗是进驻详情（205）。
 
     场景不符 → 不消费槽位数据（稳为先：读不到不动）。
     """
@@ -3106,7 +3106,7 @@ class TestReadSlotsSceneGate(unittest.TestCase):
 
 
 class TestFillSlotsReliability(unittest.TestCase):
-    """#100：RoomState.slots_reliable 如实反映 _read_slots_checked 的可靠位。
+    """RoomState.slots_reliable 如实反映 _read_slots_checked 的可靠位。
 
     开训换人（_start_new_training）与排班 gate 都靠它区分「真空位」与「读浮窗失败」：
     False 时空串只能当「不知道」，不得当空位做补位/换人 mutation。
@@ -3161,7 +3161,7 @@ class TestFillSlotsReliability(unittest.TestCase):
 
 
 class TestUpdateExpirySkipWrite(unittest.TestCase):
-    """#82：_update_expiry 只写 expires_at（拆出排收取），倒计时未变时跳过 DB 写。"""
+    """_update_expiry 只写 expires_at（拆出排收取），倒计时未变时跳过 DB 写。"""
 
     def _plan(self, expires_at):
         return make_plan(status="training", expires_at=expires_at)
@@ -3201,7 +3201,7 @@ class TestUpdateExpirySkipWrite(unittest.TestCase):
 
 
 class TestRefreshTrainingHalfOverlap(unittest.TestCase):
-    """#82：半重叠消除——先换人判定，排了换人就不排收取；没排换人才排收取（§5.2）。"""
+    """半重叠消除——先换人判定，排了换人就不排收取；没排换人才排收取（§5.2）。"""
 
     def setUp(self):
         self.patch_follows = patch.object(

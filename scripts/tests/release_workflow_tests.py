@@ -588,10 +588,11 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
         smoke_launch = find_step(self.jobs["build-linux"], "Smoke launch")["run"]
 
         self.assertRegex(
-            smoke_check, r'x64\)\s+file smoke/mower/mower \| grep -q "x86-64"'
+            smoke_check, r'x64\)\s+file smoke/mower/mower \| grep "x86-64" >/dev/null'
         )
         self.assertRegex(
-            smoke_check, r'arm64\)\s+file smoke/mower/mower \| grep -q "aarch64"'
+            smoke_check,
+            r'arm64\)\s+file smoke/mower/mower \| grep "aarch64" >/dev/null',
         )
         self.assertIn("smoke/mower/_internal/platform-tools/adb version", smoke_check)
         self.assertIn("check_ldd smoke/mower/_internal/platform-tools/adb", smoke_check)

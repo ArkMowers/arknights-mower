@@ -22,7 +22,7 @@ MuMu IPC screenshot backend and touch backend must be selected together; neither
 
 ### Shared ADB Guard
 
-Socket-level protocol negotiation must verify shared ADB server state before running CLI operations; implicit `kill-server` invocations are strictly prohibited.
+Socket-level protocol negotiation must verify shared ADB server state before running CLI operations; implicit `kill-server` invocations are strictly prohibited. `run_adb` in [`adb_client/server.py`](arknights_mower/utils/device/adb_client/server.py) rejects server lifecycle commands such as `kill-server`, as [`adb_server_tests.py`](arknights_mower/tests/adb_server_tests.py) verifies.
 
 ### Concept Impact Review
 
@@ -54,16 +54,15 @@ AI primary staffing follows [Owned Read-Only Staffing](docs/subsystems/ai-assist
 
 ## 3. Concurrency & Resource Lifecycle
 
-- **Monotonic Deadline Budgets**: All external process invocations, socket I/O, and manager commands must operate within a bounded deadline (e.g., `COMMAND_TIMEOUT`, `DISCOVERY_TIMEOUT`, `RecoveryPolicy.timeout`).
+- **Monotonic Deadline Budgets**: All external process invocations, socket I/O, and manager commands must operate within a bounded deadline (e.g., `COMMAND_TIMEOUT`, `DISCOVERY_TIMEOUT`, `RecoveryPolicy.timeout`). [`external_process_deadline_tests.py`](arknights_mower/tests/external_process_deadline_tests.py) rejects runtime process waits without a timeout unless the call states a `deadline-exempt: <reason>` comment, and Ruff rule S113 rejects HTTP requests without one.
 - **Guaranteed Compensation**: Resources acquired during execution (temporary screen overrides, child processes, socket ports, lock files) must register compensation actions to ensure cleanup on normal completion, errors, or application shutdown. The [Independent Shared OCR](docs/subsystems/recognition.md#independent-shared-ocr) coordinator and its model worker are an explicit exception: the coordinator compensates its own worker. A requesting instance only reaps the launched process's exit status and must not close the shared service as its own child process. Only the registered software-update shutdown path stops it.
 - **Controlled Verdicts**: Subsystem failures must be classified into structured domain results (`ReadinessResult`, `PreflightError`, `SessionFailure`) with actionable remedy codes rather than raising unhandled process exits.
 
 ## 4. Code Cleanliness & Smells
 
 - **Single Source of Truth**: Every domain concept must have a single authoritative definition and storage location.
-- **No Issue References**: Agent-authored commit messages, code comments and technical documentation must not contain issue tracker numbers (`#xxx`). GitHub-generated default PR merge messages follow [PR merge defaults](.agents/skills/mower-commit/SKILL.md#pr-merge).
 - **Bounded Collections**: In-memory logs, frame queues, and discovery results must have explicit capacity limits and eviction policies.
-- **Explicit Imports**: Avoid wildcard imports (`from module import *`). Use explicit symbol imports.
+- **Explicit Imports**: Use explicit symbol imports; Ruff rule F403 rejects wildcard imports (`from module import *`).
 - **Evidence for Scheduling Waits**: A runtime mismatch alone does not justify a new timer, repeated polling or stopping automation. Apply the [runtime task failure contract](docs/subsystems/base-scheduler.md#211-runtime-task-failure), retain unfinished work and verify progress with unchanged-state and dependency-release cases.
 
 ## 5. Verification Discipline
@@ -79,17 +78,7 @@ Apply these principles during test design and review without requiring a per-tes
 ## 6. Application Logging
 
 <a id="shared-logger"></a>
-**Shared logger**: Python modules that emit application logs use the shared logger from `arknights_mower.utils.log`:
-
-```python
-from arknights_mower.utils.log import logger
-```
-
-Application log calls use this object, including diagnostics otherwise written with `print()` or framework loggers such as `current_app.logger`. Do not create a module logger with `logging.getLogger(__name__)` or use root logging calls such as `logging.info()`. Runtime file logging, frontend delivery and child-process forwarding attach to the shared logger; an independent module logger does not reach those handlers.
-
-When an eager import creates a circular dependency, import the shared logger inside the calling function after logging initialization, or use an existing logger injection point supplied with the shared logger. Do not bypass the rule by creating another logger. Handler configuration remains owned by `utils/log.py`.
-
-Two exceptions remain. The offline analysis paths `agent/missed_order.py` and `agent/tools/analyze_missed_order.py` keep their `_get_logger()` fallback: they prefer the shared logger and fall back to a module logger if importing it fails, so diagnostics cannot prevent an analysis result; new application modules do not copy this fallback. Machine-readable stdout, build-tool output and the detached standard-library updater's `update.log` stream keep the output their consumers require, usable without importing the application runtime or changing protocol payloads.
+**Shared logger**: Application log calls use `logger` from `arknights_mower.utils.log`. Runtime file logging, frontend delivery and child-process forwarding attach to it; an independent module logger does not reach those handlers. Ruff enforces the rule: TID251 rejects `logging.getLogger`, root logging calls such as `logging.info()` and `current_app.logger`, and T201 rejects `print()`. The per-file ignores in [ruff.toml](ruff.toml) list each exception with its reason, including the offline-analysis fallback in `agent/missed_order.py`, machine-readable stdout and the detached updater's `update.log` stream. When an eager import creates a circular dependency, import the shared logger inside the calling function or use an existing logger injection point; a new application module does not get a per-file ignore.
 
 Assign a level to each log call by what the line records and who reads it. The rule follows the MAA Integration Subsystem convention in the [Arknights Mower System Architecture](docs/architecture.md): task-chain transitions and whitelisted milestones reach the runtime log; recurring telemetry stays at DEBUG.
 

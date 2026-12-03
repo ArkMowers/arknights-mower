@@ -2,6 +2,7 @@
 
 import json
 import sys
+from concurrent.futures import Future
 from threading import Event, Lock, RLock, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -366,25 +367,16 @@ def test_profile_admission_collects_maa_check_without_browser_polling(
         "device_control",
         SimpleNamespace(active=False, configuration_lock=RLock()),
     )
-    process = Mock(returncode=0 if completion == "success" else 1)
-    process.poll.return_value = (
-        None if completion in {"timeout", "running"} else process.returncode
-    )
-    process.communicate.return_value = (
-        json.dumps({"status": completion, "message": "completed check"}),
-        "",
-    )
-    started_at = server.time.monotonic() - (
-        server.MAA_CHECK_TIMEOUT + 1 if completion == "timeout" else 1
-    )
+    result = Future()
+    if completion != "running":
+        result.set_result({"status": completion, "message": "completed check"})
     monkeypatch.setattr(
         server,
         "maa_check_job",
         {
-            "process": process,
+            "result": result,
             "status": "running",
             "message": "checking",
-            "started_at": started_at,
         },
     )
     initial = profiles.list_profiles()
@@ -410,18 +402,7 @@ def test_profile_admission_collects_maa_check_without_browser_polling(
         assert (profiles.current_generation() == initial["generation"]) is running
 
     assert server.maa_check_job["status"] == completion
-    if running:
-        assert server.maa_check_job["process"] is process
-        process.communicate.assert_not_called()
-    else:
-        assert server.maa_check_job["process"] is None
-        process.communicate.assert_called_once_with(
-            **({"timeout": 1} if completion == "timeout" else {})
-        )
-    if completion == "timeout":
-        process.kill.assert_called_once_with()
-    else:
-        process.kill.assert_not_called()
+    assert server.maa_check_job["result"] is (result if running else None)
 
 
 def test_real_server_switches_selected_groups_and_rejects_old_page_saves(
@@ -856,7 +837,7 @@ def test_custom_screenshot_releases_configuration_lock_before_external_work(
         assert release.wait(5)
         return b"captured image"
 
-    monkeypatch.setattr(api.server.subprocess, "check_output", capture)
+    monkeypatch.setattr(api.server, "_run_custom_screenshot_command", capture)
     screenshot = _request_worker(
         api, "/test-custom-screenshot", outcome, "screenshot", method="GET"
     )
@@ -917,7 +898,7 @@ def test_parallel_custom_screenshots_remain_busy_until_the_last_request_finishes
         assert release[index].wait(5)
         return b"captured image"
 
-    monkeypatch.setattr(api.server.subprocess, "check_output", capture)
+    monkeypatch.setattr(api.server, "_run_custom_screenshot_command", capture)
     first = _request_worker(
         api, "/test-custom-screenshot", outcome, "first", method="GET"
     )
@@ -960,7 +941,9 @@ def test_custom_screenshot_failure_releases_profile_admission(
 ):
     api = screenshot_requests
     monkeypatch.setattr(
-        api.server.subprocess, "check_output", Mock(return_value=b"captured image")
+        api.server,
+        "_run_custom_screenshot_command",
+        Mock(return_value=b"captured image"),
     )
 
     def fail(*args, **kwargs):
@@ -968,7 +951,7 @@ def test_custom_screenshot_failure_releases_profile_admission(
         raise OSError("capture failed")
 
     if failure == "command":
-        monkeypatch.setattr(api.server.subprocess, "check_output", fail)
+        monkeypatch.setattr(api.server, "_run_custom_screenshot_command", fail)
     else:
         monkeypatch.setattr(sys.modules["cv2"], "imencode", fail)
     response = api.client.get("/test-custom-screenshot", headers=api.headers)

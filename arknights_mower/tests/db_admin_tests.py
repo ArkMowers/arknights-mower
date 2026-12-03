@@ -1,7 +1,7 @@
 """数据库管理接口（db_admin）测试。
 
 - `/db-admin/stats`：返回每类可删数据的行数 + 专精计划 active 数。
-- `/db-admin/delete`：按白名单类删行（DELETE FROM），**绝不 DROP TABLE**（#82 建表守卫
+- `/db-admin/delete`：按白名单类删行（DELETE FROM），**绝不 DROP TABLE**（建表守卫
   进程内只跑一次，被 DROP 的表不会重建，下次读写即 no-such-table）；未知键整体拒绝。
 """
 
@@ -23,7 +23,7 @@ ALL_TABLES = list(CATEGORY_TABLES.values())
 
 def _seed_db(path):
     """建一个带全部白名单表 + 若干行的临时库。"""
-    # 重置建表守卫标记（#82 进程内只跑一次）——每个临时库都是新库，要重建表
+    # 重置建表守卫标记（进程内只跑一次）——每个临时库都是新库，要重建表
     record._tables_created = False
     mastery_db._tables_created.discard(path)
     conn = sqlite3.connect(path)
@@ -204,7 +204,7 @@ class TestDbAdminDelete(unittest.TestCase):
         self.assertEqual(counts["agent_action"], 1)
 
     def test_delete_does_not_drop_table(self):
-        # 删完全部类后表结构必须仍在（可继续插入）——防 #82 守卫误判 no-such-table
+        # 删完全部类后表结构必须仍在（可继续插入）——防守卫误判 no-such-table
         with _patch_conn(self.db_path):
             resp = self.client.post("/db-admin/delete", json={"categories": ALL_TABLES})
         self.assertEqual(resp.status_code, 200)
@@ -260,7 +260,7 @@ class TestDbAdminDelete(unittest.TestCase):
             conn.close()
 
     def test_delete_mastery_plan_purges_queued_tasks(self):
-        # #118：批量删计划后清 #97 队列残留任务（plan_key=旧id 的 SKILL_UPGRADE/SWAP
+        # 批量删计划后清队列残留任务（plan_key=旧id 的 SKILL_UPGRADE/SWAP
         # 照常派发到已删计划），与 DELETE /mastery-plan 的清理对齐
         import sys
         import types
@@ -294,7 +294,7 @@ class TestDbAdminDelete(unittest.TestCase):
         )
 
     def test_delete_other_tables_keeps_queued_tasks(self):
-        # #118：删非 mastery_plan 类别不触发队列清理（只清计划类）
+        # 删非 mastery_plan 类别不触发队列清理（只清计划类）
         import sys
         import types
         from datetime import datetime

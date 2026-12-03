@@ -1,8 +1,7 @@
 import json
-from functools import wraps
 from threading import Lock, RLock, Thread
 
-from flask import Blueprint, abort, current_app, request
+from flask import Blueprint, request
 from flask.views import MethodView
 
 from arknights_mower.utils import config
@@ -33,6 +32,7 @@ from arknights_mower.utils.mastery_support_types import (
     decode_json,
     decode_supports,
 )
+from arknights_mower.utils.web_auth import require_token
 from arknights_mower.utils.workshop_automation import refresh_workshop_after_plan_change
 
 
@@ -50,21 +50,10 @@ _start_lock = RLock()
 _dispatch_lock = Lock()
 
 
-def _require_token(f):
-    @wraps(f)
-    def wrapper(*args, **kwargs):
-        token = getattr(current_app, "token", None)
-        if token and request.headers.get("token", "") != token:
-            abort(403)
-        return f(*args, **kwargs)
-
-    return wrapper
-
-
 def _purge_plan_tasks(plan_id):
-    """#97：删除计划后清理队列残留任务（SKILL_UPGRADE/SWAP 按 plan_key 派发到已删计划）。
+    """删除计划后清理队列残留任务（SKILL_UPGRADE/SWAP 按 plan_key 派发到已删计划）。
 
-    #101：补位不再用独立 fill-{id} 键（空位与半程换人共用 plan_key=计划ID），只需清
+    补位不再用独立 fill-{id} 键（空位与半程换人共用 plan_key=计划ID），只需清
     plan_key=计划ID。in-place 改列表（不重绑引用，避免与主循环
     `self.tasks[0]`/`del self.tasks[0]` 竞争）；**跳过当前派发任务**——主循环 dispatch
     完按 `del self.tasks[0]` 删除它，若把它移走，del 会误删下一个排队任务（review 修复）。
@@ -87,10 +76,10 @@ def _purge_plan_tasks(plan_id):
     tasks[:] = [
         t for t in tasks if t is current or getattr(t, "plan_key", None) not in keys
     ]
-    # #147：删计划同步清持久化队列——saved_state 快照里旧队列没清，重启 load_state
+    # 删计划同步清持久化队列——saved_state 快照里旧队列没清，重启 load_state
     # 会把已删计划的任务复活（plan_key 派发到已删计划 + blocked 通知重发）。这里把
     # 清完的当前状态重新落库覆盖旧快照；持久化失败不阻塞删除（活队列已清）。
-    # #147 边界：被删计划的任务此刻正被派发（t is current 保留在 live 队列，主循环
+    # 边界：被删计划的任务此刻正被派发（t is current 保留在 live 队列，主循环
     # 执行完才 del tasks[0]）时，快照仍含它 → 重启复活。live 队列不能动（del tasks[0]
     # 靠 current 占位），只在持久化快照里剔除。
     try:
@@ -320,11 +309,11 @@ def _reuse_existing_plan(name, char_id, skill_index, existing, path=None):
 
 
 class MasteryPlanView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def get(self):
-        # #69 展示：failed 计划也返回给前端（带 failed_reason），否则计划"凭空消失"。
-        # 执行循环（reconcile）经 get_reconcile_plans 也会读 failed（#98 按截图恢复）。
+        # 展示：failed 计划也返回给前端（带 failed_reason），否则计划"凭空消失"。
+        # 执行循环（reconcile）经 get_reconcile_plans 也会读 failed（按截图恢复）。
         plans = get_all_plans() + get_failed_plans()
         history = get_all_history()
         char_table = get_skill_data().get("characters", {})
@@ -494,7 +483,7 @@ class MasteryPlanView(MethodView):
                         {"key": name, "status": "error", "reason": "operator not found"}
                     )
                     continue
-                # #112：bool 是 int 子类（True in (0,1,2) 为真），显式拒绝，否则
+                # bool 是 int 子类（True in (0,1,2) 为真），显式拒绝，否则
                 # JSON true 会被静默当成二技能建错计划
                 if (
                     isinstance(skill_index, bool)
@@ -543,13 +532,13 @@ class MasteryPlanView(MethodView):
         plan_id = data.get("id")
         if not plan_id:
             return {"error": "id is required"}, 400
-        # #113：非数字 id（如 "abc"）直接 int() → ValueError → 500；bool 是 int 子类
-        # （True==1）也不得静默接受。对齐 #97 retry 畸形 id 400 的校验。
+        # 非数字 id（如 "abc"）直接 int() → ValueError → 500；bool 是 int 子类
+        # （True==1）也不得静默接受。对齐 retry 畸形 id 400 的校验。
         if isinstance(plan_id, bool) or not isinstance(plan_id, int):
             return {"error": f"invalid id: {plan_id}"}, 400
         deleted = delete_plan(plan_id)
         if deleted:
-            # #97：删计划清残留队列任务（该 plan_key 的 SKILL_UPGRADE/SWAP/fill），
+            # 删计划清残留队列任务（该 plan_key 的 SKILL_UPGRADE/SWAP/fill），
             # 否则残留任务仍会按 plan_key 派发到已删计划。
             _purge_plan_tasks(plan_id)
             from arknights_mower.utils.workshop_automation import restore_if_no_plans
@@ -680,7 +669,7 @@ def _start_mastery_task(cid, index, target):
 
 
 class MasteryStartView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def post(self):
         """Verify a selected target and insert its DB-backed start task."""
@@ -704,7 +693,7 @@ class MasteryStartView(MethodView):
 
 
 class MasteryPlanSupportsView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def get(self):
         from arknights_mower.utils.mastery_support import (
@@ -752,7 +741,7 @@ class MasteryPlanSupportsView(MethodView):
 
 
 class MasteryPlanOrderView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def patch(self):
         data = request.json or []
@@ -760,8 +749,8 @@ class MasteryPlanOrderView(MethodView):
             plan_id = item.get("id")
             priority = item.get("priority")
             if plan_id is not None and priority is not None:
-                # #113：int() 对非数字（"abc"）抛 ValueError → 500，id/priority 同型；
-                # bool 是 int 子类也不得静默接受。对齐 #97 retry 畸形 id 400 的校验。
+                # int() 对非数字（"abc"）抛 ValueError → 500，id/priority 同型；
+                # bool 是 int 子类也不得静默接受。对齐 retry 畸形 id 400 的校验。
                 if isinstance(plan_id, bool) or not isinstance(plan_id, int):
                     return {"error": f"invalid id: {plan_id}"}, 400
                 if isinstance(priority, bool) or not isinstance(priority, int):
@@ -772,7 +761,7 @@ class MasteryPlanOrderView(MethodView):
 
 
 class MasteryRouteView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def get(self):
         from arknights_mower.solvers.mastery import DEFAULT_ROUTES, PROF_MAP
@@ -825,8 +814,8 @@ class MasteryRouteView(MethodView):
         supports = data.get("supports", "[]")
         if not profession:
             return {"error": "profession is required"}, 400
-        # #114：写入端校验 supports 是合法 JSON 且形态是数组/包装对象/旧字典之一，
-        # 不合法拒绝保存（读取端 json.loads 无守卫，#91 review 决策——坏数据不得进库，
+        # 写入端校验 supports 是合法 JSON 且形态是数组/包装对象/旧字典之一，
+        # 不合法拒绝保存（读取端 json.loads 无守卫，决策——坏数据不得进库，
         # 否则该职业全无路线 operator/减半）。
         from arknights_mower.solvers.mastery import validate_route_supports
 
@@ -849,7 +838,7 @@ class MasteryRouteView(MethodView):
 
 
 class WorkshopOperatorRecommendationsView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def get(self):
         from arknights_mower.utils.workshop_recommendation import (
@@ -879,7 +868,7 @@ class WorkshopOperatorRecommendationsView(MethodView):
 
 
 class WorkshopOperatorReferenceView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def get(self):
         from arknights_mower.utils.workshop_recommendation import (
@@ -894,7 +883,7 @@ class WorkshopOperatorReferenceView(MethodView):
 
 
 class MasteryRouteSettingsView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def post(self):
         data = request.json or {}
@@ -918,7 +907,7 @@ class MasteryRouteSettingsView(MethodView):
 
 
 class MasteryHistoryView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def get(self):
         history = get_all_history()
@@ -926,7 +915,7 @@ class MasteryHistoryView(MethodView):
 
 
 class MasteryTargetView(MethodView):
-    decorators = [_require_token]
+    decorators = [require_token]
 
     def patch(self):
         from arknights_mower.utils.mastery_db import change_plan_target

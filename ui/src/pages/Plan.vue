@@ -518,7 +518,7 @@ const replace_source_options = computed(() =>
   collect_plan_operators(replace_plan_state()).map((name) => ({ value: name, label: name }))
 )
 
-// 目标干员已在排班 → 提示（不硬禁：重复替换是合理需求，见 #168 修订）
+// 目标干员已在排班 → 提示（不硬禁：重复替换是合理需求）
 const target_already_in_plan = computed(() => {
   const target = replace_target.value
   if (!target) return false

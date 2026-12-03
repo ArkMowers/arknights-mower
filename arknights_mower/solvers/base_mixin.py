@@ -251,7 +251,7 @@ def fixed_selection_profile(function):
     return wrapped
 
 
-# #85：排序列→x 坐标单一来源（detect_arrange_order / switch_arrange_order 共用；
+# 排序列→x 坐标单一来源（detect_arrange_order / switch_arrange_order 共用；
 # 2026-08-16 实机校准取读坐标，工作房 5 列、宿舍/中枢 4 列无「效率」）
 _ARRANGE_ORDER_X = {
     "工作状态": 935,
@@ -648,7 +648,7 @@ class BaseMixin:
     profession_labels = PROFESSION_LABELS
 
     def _arrange_order_x(self, current_room):
-        """排序列→x 坐标单一来源（#85：detect/switch 共用，取实机校准的读坐标）。"""
+        """排序列→x 坐标单一来源（detect/switch 共用，取实机校准的读坐标）。"""
         if current_room == "train_trainee":
             return _ARRANGE_ORDER_X_TRAINEE
         if current_room.startswith("dormitory") or current_room == "central":

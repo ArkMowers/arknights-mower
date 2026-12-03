@@ -698,7 +698,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_handle_error_appends_immediate_empty_task_after_clearing(self):
-        # #144：错误分支「检测到超过15分钟的任务」清空非专精任务后，补一条立即
+        # 错误分支「检测到超过15分钟的任务」清空非专精任务后，补一条立即
         # 空任务，让下一次 run() 走正常 planned 分支重读心情/换班/跑单，而不是
         # rest_until_next_task 睡到远期专精重检开始（队列只剩远期专精时睡死）。
         import arknights_mower.utils.scheduler_task as st
@@ -750,7 +750,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_handle_error_keeps_skill_upgrade_gate_when_nothing_overdue(self):
-        # #144 负向对照：没有超时任务时（不触发清队），即使存在远期专精任务，
+        # 负向对照：没有超时任务时（不触发清队），即使存在远期专精任务，
         # 第一个分支的 SKILL_UPGRADE 门也不应被放宽——不补空任务、任务列表不变。
         import arknights_mower.utils.scheduler_task as st
 
@@ -789,7 +789,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_idle_sleep_wakes_on_wake_event(self):
-        # #141：web 一键专精派发后设 wake_scheduler → 休息被唤醒（不再睡满剩余时长），
+        # web 一键专精派发后设 wake_scheduler → 休息被唤醒（不再睡满剩余时长），
         # 事件被消费（clear）；结束时照常刷新场景缓存
         from arknights_mower.utils import config as cfg
 
@@ -855,7 +855,7 @@ class TestBaseScheduler(unittest.TestCase):
         solver.op_data = MagicMock()
         solver.op_data.party_time = predicted_end
 
-        # 刷新前的临时清空仍保留旧预测，维持 PR #765 的防抖语义。
+        # 刷新前的临时清空仍保留旧预测，维持原有的防抖语义。
         solver.party_time = None
         self.assertEqual(solver.op_data.party_time, predicted_end)
 
@@ -1452,7 +1452,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_agent_get_mood_train_branch_unified_reader(self):
-        # #94：训练室分支统一走 read_room_state(want_mood=True) 一次读全（含心情）
+        # 训练室分支统一走 read_room_state(want_mood=True) 一次读全（含心情）
         # + reconcile_short，不再 get_agent_from_room 与 read_room_state 各开一次浮窗。
         solver = BaseSchedulerSolver()
         solver.global_plan = MagicMock()
@@ -1547,7 +1547,7 @@ class TestBaseScheduler(unittest.TestCase):
         """构造训练室缓存与静态计划错位的 solver（绕过 init_and_validate 的宿舍校验）。
 
         仅含训练室计划；训练室干员 current_room 留空 → get_current_room("train") 与
-        计划错位 → fix_plan["train"] 会被生成。#207 守卫测试用。
+        计划错位 → fix_plan["train"] 会被生成。守卫测试用。
         """
         from arknights_mower.utils.operators import Operators
         from arknights_mower.utils.plan import Plan, PlanConfig, Room
@@ -1585,7 +1585,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_agent_get_mood_generates_train_correction_when_unmanaged(self):
-        # #207 点 1 删除：训练室缓存与计划错位（无专精活跃/无保护）→ 纠错任务含训练室。
+        # 训练室缓存与计划错位（无专精活跃/无保护）→ 纠错任务含训练室。
         solver = self._train_mismatch_solver(["褐果", "桃金娘"])
         with (
             patch.object(base_schedule.config.conf, "enable_mastery", False),
@@ -1603,7 +1603,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_agent_get_mood_train_correction_not_suppressed_when_mastery_off(self):
-        # #207 守卫·铁律 10/§7.3：enable_mastery OFF 保护全停、排班照常排训练室——
+        # 守卫·铁律 10/§7.3：enable_mastery OFF 保护全停、排班照常排训练室——
         # 即使协助位是逻各斯，训练室纠错也不被弹掉、不发邮件。
         solver = self._train_mismatch_solver(
             ["褐果", "桃金娘"],
@@ -1686,7 +1686,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_agent_get_mood_ignores_stale_protected_when_mastery_off(self):
-        # #207 守卫·铁律 10/§7.3：开关关闭后，上一轮读到的「受保护」缓存不得再弹
+        # 守卫·铁律 10/§7.3：开关关闭后，上一轮读到的「受保护」缓存不得再弹
         # 训练室纠错（缓存本身没有门控，靠 _suppress_train_correction 按开关拦）。
         solver = self._train_mismatch_solver(["褐果", "桃金娘"])
         stale = MagicMock()
@@ -1855,7 +1855,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_agent_get_mood_suppresses_train_correction_when_mastery_active(self):
-        # #207 守卫·专精活跃：DB 有 active 计划 → 训练室纠错被弹出，不生成纠错任务。
+        # 守卫·专精活跃：DB 有 active 计划 → 训练室纠错被弹出，不生成纠错任务。
         # 即便协助位同时是逻各斯（受保护），mastery 分支先行 → 不发提醒邮件。
         solver = self._train_mismatch_solver(
             ["褐果", "桃金娘"],
@@ -1886,7 +1886,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_agent_get_mood_suppresses_train_correction_when_protected_and_emails(self):
-        # #207 守卫·受保护：协助位是逻各斯（缓存）→ 训练室纠错弹出 + 节流提醒邮件。
+        # 守卫·受保护：协助位是逻各斯（缓存）→ 训练室纠错弹出 + 节流提醒邮件。
         solver = self._train_mismatch_solver(
             ["褐果", "桃金娘"],
             extra={
@@ -1973,7 +1973,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_train_mastery_active_signals(self):
-        # #207 守卫·专精活跃信号：enable_mastery 门 + DB active + 队列 SKILL_UPGRADE/SWAP_SUPPORT。
+        # 守卫·专精活跃信号：enable_mastery 门 + DB active + 队列 SKILL_UPGRADE/SWAP_SUPPORT。
         import arknights_mower.utils.scheduler_task as st
 
         solver = BaseSchedulerSolver()
@@ -2019,7 +2019,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_not_valid_train_operator_misplaced(self):
-        # #207 点 4 删除：训练室高优干员错位 → not_valid() 不再恒 False。
+        # 训练室高优干员错位 → not_valid() 不再恒 False。
         op = Operator(
             "艾雅法拉",
             "train",
@@ -2037,7 +2037,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_handle_error_keeps_swap_support_when_clearing(self):
-        # #207：清队保留列表加 SWAP_SUPPORT——待执行的协助位换位任务不被清空。
+        # 清队保留列表加 SWAP_SUPPORT——待执行的协助位换位任务不被清空。
         import arknights_mower.utils.scheduler_task as st
 
         solver = BaseSchedulerSolver()
@@ -2085,7 +2085,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_no_keepalive_enqueue_for_idle_plan(self):
-        # #74 第3段：keepalive 完全删除——DB 有 idle 计划也不再每轮补 now-task
+        # keepalive 完全删除——DB 有 idle 计划也不再每轮补 now-task
         # SKILL_UPGRADE（开始训练只由扫描派发；重启恢复靠 gate 顺路重读 + 扫描派发兜底）。
         solver = self._empty_infra_solver()
         with (
@@ -2124,7 +2124,7 @@ class TestBaseScheduler(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_occupied_recheck_converges_one_future_task(self):
-        # #66/B1 验收（keepalive 已删，#74 第3段）：占用训练 × 无 active × 不匹配 →
+        # B1 验收（keepalive 已删）：占用训练 × 无 active × 不匹配 →
         # 读取器排未来重检（倒计时结束 + 缓冲），队列收敛为恰好一条未来 SKILL_UPGRADE，
         # 不再每 ~4s 进出训练室（keepalive 已删，队列空也不会每轮补 now-task）。
         from arknights_mower.solvers.mastery_reader import (
@@ -2143,7 +2143,7 @@ class TestBaseScheduler(unittest.TestCase):
         countdown_end = datetime.now() + timedelta(hours=2)
 
         def reader_occupied_blocked(s):
-            # 模拟 #66 读取器占用路径：排一条未来重检（倒计时结束 + 缓冲）
+            # 模拟读取器占用路径：排一条未来重检（倒计时结束 + 缓冲）
             _upsert_skill_upgrade_task(s, countdown_end + ARRANGING_RETRY_BUFFER)
 
         with (
@@ -2183,7 +2183,7 @@ class TestBaseScheduler(unittest.TestCase):
     def _empty_infra_solver(self):
         """构造进入 infra_main 的 `elif not self.todo_task` 分支所需的空状态。
 
-        __init__ 已由调用方 patch 掉；keepalive 已删（#74 第3段），该分支现在只做
+        __init__ 已由调用方 patch 掉；keepalive 已删，该分支现在只做
         无人机/补货检查和 todo_task 置位。
         """
         solver = BaseSchedulerSolver()
@@ -2204,7 +2204,7 @@ class TestBaseScheduler(unittest.TestCase):
 
 
 class TestTrainGateReadThenJudge(unittest.TestCase):
-    """#74 phase 1：gate L0 先读再判（修 base_schedule.py:3257 DB 预判跳过死锁）。
+    """gate L0 先读再判（修 base_schedule.py:3257 DB 预判跳过死锁）。
 
     排班进训练室不再用「DB active 就跳过」的预判（DB 是意图缓存可能过期，跳过就
     永不读屏幕、永不修正 DB → 重启后训练室僵住）；一律先进房读屏幕 → enable_mastery
@@ -2440,7 +2440,7 @@ class TestTrainGateReadThenJudge(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_gate_waiting_collect_not_collected_skips(self):
-        """#210：reconcile 没收集（队列已有任务 skip）→ 状态/保护没变，跳过重读并冻结。"""
+        """reconcile 没收集（队列已有任务 skip）→ 状态/保护没变，跳过重读并冻结。"""
         plan = {"train": ["干员A", "干员B"]}
         solver = self._make_solver(plan)
         wc = mastery_reader.RoomState("waiting_collect", mastery_reader.RoomPanel())
@@ -2467,7 +2467,7 @@ class TestTrainGateReadThenJudge(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_gate_reconcile_error_no_crash_stays_locked(self):
-        """#210 review：reconcile_short 抛异常时 collected 兜底为 False，不 UnboundLocalError，
+        """reconcile_short 抛异常时 collected 兜底为 False，不 UnboundLocalError，
         状态保持待收取 → 锁定跳过。"""
         plan = {"train": ["干员A", "干员B"]}
         solver = self._make_solver(plan)
@@ -2542,7 +2542,7 @@ class TestTrainGateReadThenJudge(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_gate_read_failure_skips_when_not_following(self):
-        """#211：读失败且不跟随排班 → 跳过训练室，不盲目安排。"""
+        """读失败且不跟随排班 → 跳过训练室，不盲目安排。"""
         plan = {"train": ["干员A", "干员B"]}
         solver = self._make_solver(plan)
         with (
@@ -2752,7 +2752,7 @@ class TestScanDispatchMastery(unittest.TestCase):
 
 
 class TestGroupToFixPlan(unittest.TestCase):
-    """#229：组逻辑把已在岗成员塞进 fix_plan 是 no-op；叠加训练室纠错被抑制时
+    """组逻辑把已在岗成员塞进 fix_plan 是 no-op；叠加训练室纠错被抑制时
     fix_plan 永不收敛 → 排班死循环。已在岗成员应跳过，只写真正缺位的。"""
 
     @staticmethod
@@ -2896,7 +2896,7 @@ class TestDormShiftOffMerge(unittest.TestCase):
 
 
 class TestDroneAccelerate(unittest.TestCase):
-    """#907：无人机加速面板首次点击未生效时不应误消费跑单任务。
+    """无人机加速面板首次点击未生效时不应误消费跑单任务。
 
     复现点：BaseSchedulerSolver.drone() 点击 bill_accelerate 后未确认加速面板
     打开就继续操作 all_in，首次点击未生效时会在详情页误触，甚至把未执行的跑单
@@ -3075,7 +3075,7 @@ class TestDroneAccelerate(unittest.TestCase):
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_drone_factory_route_confirms_panel_before_accelerate(self):
-        """制造站加速前同样确认加速面板打开（#907 建议一并检查制造站）。"""
+        """制造站加速前同样确认加速面板打开。"""
         solver = BaseSchedulerSolver()
         solver.recog = MagicMock()
         solver.recog.w = 1920

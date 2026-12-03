@@ -6,7 +6,6 @@ import ctypes
 import json
 import os
 import re
-import subprocess
 import time
 from typing import Any, Callable, Optional
 
@@ -14,6 +13,8 @@ import numpy as np
 
 from arknights_mower.utils import config
 from arknights_mower.utils.device.capture_time import CaptureRequest
+from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.device.manager_io import run_command
 from arknights_mower.utils.device.mumu12ipc.paths import (
     renderer_candidates,
     resolve_mumu_paths,
@@ -230,19 +231,24 @@ class MuMu12IPC:
         ]
         self._dll.nemu_input_event_key_up.restype = ctypes.c_int
 
+    def _run_manager_query(self, command):
+        profile = getattr(config.conf, "device", None)
+        return run_command(
+            command,
+            timeout=io_timeout(getattr(profile, "manager_query_timeout", 10)),
+            capture_output=True,
+            text=True,
+            check=True,
+            **hidden_console_options(),
+        )
+
     def _manager_json(self, subcmd: str) -> dict:
         """
         Call MuMuManager.exe to get JSON for 'setting' or 'info' and decode.
         """
         cmd = [self._manager, subcmd, "-v", str(self._index), "-a"]
         try:
-            out = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                check=True,
-                **hidden_console_options(),
-            ).stdout.strip()
+            out = self._run_manager_query(cmd).stdout.strip()
             return json.loads(out)
         except Exception as e:
             raise Exception(f"MuMuManager `{subcmd}` failed: {e}")
@@ -259,13 +265,7 @@ class MuMu12IPC:
                 "core_version",
             ]
             try:
-                result = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                    **hidden_console_options(),
-                )
+                result = self._run_manager_query(cmd)
                 output = result.stdout.strip()
                 return output
                 # logger.debug("MuMu setting info loaded and cached.")
@@ -290,13 +290,7 @@ class MuMu12IPC:
         """获取模拟器运行状态（实时查询）"""
         cmd = [self._manager, "api", "-v", str(self._index), "player_state"]
         try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                check=True,
-                **hidden_console_options(),
-            )
+            result = self._run_manager_query(cmd)
             player_index = None
             found_condition = False
             stdout = result.stdout

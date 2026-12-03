@@ -1,6 +1,7 @@
 """验证码场景须有可用面板，启动背景的零散白点不能用于匹配。"""
 
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
+from arknights_mower.utils import config
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.recognize import Recognizer, captcha_panel_scope
@@ -163,8 +165,9 @@ def captcha_login_solver():
 
 @pytest.mark.parametrize("disappears_after", ["swipe", "refresh"])
 def test_login_returns_to_other_scenes_after_captcha_panel_disappears(
-    disappears_after,
+    disappears_after, monkeypatch
 ):
+    monkeypatch.setattr(config, "stop_mower", Event())
     solver = captcha_login_solver()
     background = captcha_solver(
         cv2.cvtColor(cv2.imread(str(FIXTURE)), cv2.COLOR_BGR2RGB)
@@ -177,33 +180,31 @@ def test_login_returns_to_other_scenes_after_captcha_panel_disappears(
     with (
         patch("arknights_mower.solvers.captcha_solver.CaptchaClickSolver"),
         patch("arknights_mower.utils.solver.send_message") as notify,
-        patch(
-            "arknights_mower.utils.solver.sys.exit",
-            side_effect=AssertionError("验证码消失后不能退出实例"),
-        ) as exit_process,
     ):
         solver.login()
 
     solver.device.swipe_ext.assert_called_once()
     assert solver.tap.call_count == (disappears_after == "refresh")
     solver.device.exit.assert_not_called()
-    exit_process.assert_not_called()
+    assert not config.stop_mower.is_set()
     notify.assert_not_called()
 
 
-def test_login_retains_failure_limit_for_a_present_captcha_panel():
+def test_login_retains_failure_limit_for_a_present_captcha_panel(monkeypatch):
+    # 达到上限后设置停止标志并以 MowerExit 结束，工作线程按正常停止处理
+    monkeypatch.setattr(config, "stop_mower", Event())
     solver = captcha_login_solver()
     with (
         patch("arknights_mower.solvers.captcha_solver.CaptchaClickSolver"),
         patch("arknights_mower.utils.solver.send_message") as notify,
-        patch("arknights_mower.utils.solver.sys.exit", side_effect=SystemExit),
-        pytest.raises(SystemExit),
+        pytest.raises(MowerExit),
     ):
         solver.login()
 
     assert solver.device.swipe_ext.call_count == 3
     assert solver.tap.call_count == 2
     solver.device.exit.assert_called_once()
+    assert config.stop_mower.is_set()
     notify.assert_called_once()
     assert notify.call_args.kwargs["archive_screenshots"] is True
 

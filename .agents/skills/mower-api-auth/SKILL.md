@@ -33,6 +33,7 @@ Add focused offline tests beside the owning route tests.
 1. For a protected interface, verify that a missing and an invalid token are rejected before parsing, persistent writes, process or device actions, filesystem access, network calls or other material work. Verify the current instance token reaches the intended success or validation path.
 2. For a contracted tokenless exception, verify its complete boundary. Local log-read exceptions cover the relevant loopback, Host and browser-origin conditions and reject remote or cross-origin requests; configured-token sessions still require the credential.
 3. For route groups or multiple methods on one path, exercise every method and representation whose boundary can differ. Frontend page navigation and JSON API dispatch remain distinct where the Web Access contract says so.
+4. Run [`web_auth_tests.py`](../../../arknights_mower/tests/web_auth_tests.py). Its route enumeration fails for a registered route without a shared token decorator, a guarded blueprint or a `ROUTE_BOUNDARY_EXCEPTIONS` entry. Add an entry only for a contracted exception or a first-frame WebSocket check, with the boundary that applies.
 
 Review the final diff for every added or changed route registration and authorization decorator. Report the decision, contract source and focused tests for each interface; an omitted decision is an unresolved review finding.
 

@@ -1303,6 +1303,98 @@ class VerifyGovernanceTests(unittest.TestCase):
             )
             self.assertEqual(len(errors_all), 4)  # 2 python + 2 vue
 
+    def test_issue_references_in_comments_docstrings_and_markdown(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "CONTEXT.md").write_text(
+                "### Test Concept\n- **Definition**: D\n- **_Avoid_**: `ForbiddenTerm`\n",
+                encoding="utf-8",
+            )
+            (root / "sample.py").write_text(
+                'label = "see #12 in a string"\n'
+                "# 排序列坐标单一来源（#85）\n"
+                "def func():\n"
+                '    """#59：队列重启后以数据库为准。"""\n'
+                "    return '#000000'  # 颜色 #1a1a1a 与 #000000\n",
+                encoding="utf-8",
+            )
+            (root / "Component.vue").write_text(
+                "<script>\n// 重复替换是合理需求，见 #168\nconst link = '#42'\n</script>\n",
+                encoding="utf-8",
+            )
+            (root / "doc.md").write_text(
+                "See [constraints](#4-global-execution-constraints) and PR #1195.\n"
+                "The short CSS color is `#123`.\n"
+                "Use `background: #123456;` for this example.\n"
+                "Use CSS color `#123`, then see issue #123456.\n"
+                "See PR #1234567 for further details.\n"
+                'See [value](<#123> "Value title") and [details](#123456).\n'
+                "[value]: #123456\n"
+                "See [#123456](https://github.com/owner/project/issues/123456).\n",
+                encoding="utf-8",
+            )
+            record = root / f"{NOTES}/implemented/feature/2026-09-28-record.md"
+            record.parent.mkdir(parents=True)
+            record.write_text("Record gate owns #1234 here.\n", encoding="utf-8")
+
+            errors = verify_glossary_alignment(
+                context_file=root / "CONTEXT.md", scan_roots=[root]
+            )
+
+            self.assertIn("Issue reference in doc.md:4: '#123456'", errors)
+            self.assertEqual(
+                sorted(error.split(": '")[0] for error in errors),
+                [
+                    "Issue reference in Component.vue:2",
+                    "Issue reference in doc.md:1",
+                    "Issue reference in doc.md:4",
+                    "Issue reference in doc.md:5",
+                    "Issue reference in doc.md:8",
+                    "Issue reference in sample.py:2",
+                    "Issue reference in sample.py:4",
+                ],
+            )
+
+    def test_default_issue_scan_covers_entrypoints_workflows_and_note_guides(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "CONTEXT.md").write_text(
+                "### Test Concept\n- **Definition**: D\n- **_Avoid_**: `ForbiddenTerm`\n",
+                encoding="utf-8",
+            )
+            (root / "server.py").write_text(
+                "# ForbiddenTerm in issue #1234\n", encoding="utf-8"
+            )
+            (root / "CHANGELOG.md").write_text(
+                "Released in PR #1234.\n", encoding="utf-8"
+            )
+            workflow = root / ".github/workflows/example.yml"
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text(
+                "name: 'Example #123'\n"
+                "on: push # See issue #12345.\n"
+                "# See PR #123456.\n",
+                encoding="utf-8",
+            )
+            guide = root / f"{NOTES}/README.zh.md"
+            guide.parent.mkdir(parents=True)
+            guide.write_text("See PR #5678.\n", encoding="utf-8")
+            archive = root / f"{NOTES}/archived/feature/2026-09-28-example.md"
+            archive.parent.mkdir(parents=True)
+            archive.write_text("Historical issue #3456.\n", encoding="utf-8")
+
+            errors = verify_glossary_alignment(root / "CONTEXT.md")
+
+            self.assertEqual(
+                sorted(error.split(": '")[0] for error in errors),
+                [
+                    "Issue reference in .agents/notes/README.zh.md:1",
+                    "Issue reference in .github/workflows/example.yml:2",
+                    "Issue reference in .github/workflows/example.yml:3",
+                    "Issue reference in server.py:1",
+                ],
+            )
+
     def test_archive_note_transition_lifecycle_and_frontmatter_safety(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             notes_root = Path(tmpdir) / ".agents" / "notes"
@@ -1397,7 +1489,8 @@ class VerifyGovernanceTests(unittest.TestCase):
         report = output.getvalue()
         self.assertIn("STRUCTURAL CHECKS PASSED", report)
         self.assertIn(
-            "note structures/references, relative Markdown links and Avoid terms",
+            "note structures/references, relative Markdown links, "
+            "Avoid terms and issue references",
             report,
         )
         self.assertIn("Claude Code skill entries, size budgets", report)

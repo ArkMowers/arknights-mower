@@ -37,7 +37,7 @@ from arknights_mower.utils.scene import Scene
 ARRANGING_DEADLINE = timedelta(minutes=5)
 # ARRANGING_RETRY_BUFFER（2 分钟重排缓冲）从 mastery_reader 导入：读取器与 dispatch
 # 两处都排「now/练完时刻 + 缓冲」，同步改一个常量，不再各写一份。
-# #81（2026-08-15 用户拍板）：SWAP 换人失败最多重试次数（无 +5min 间隔，立刻原地重试；
+# SWAP 换人失败最多重试次数（无 +5min 间隔，立刻原地重试；
 # 每次重试都重读倒计时判还值不值得换，倒计时只会减少，终会到「不足 5 小时」放弃）
 SWAP_RETRY_LIMIT = 5
 
@@ -219,7 +219,7 @@ PROF_MAP = {
 def _route_entry_from_array(entry: dict) -> dict:
     """前端数组条目 → 路线入口。
 
-    #91：前端存自定义路线 supports 为 JSON 数组
+    前端存自定义路线 supports 为 JSON 数组
     [{name, skill_level, efficiency, swap, swap_name, match}, ...]，与后端消费的
     {operator, efficiency, job_match, swap_target} 字段名不同。swap=false（或
     swap_name 空）→ swap_target=None；match 兼容 bool 与 'yes'/'no' 字符串。
@@ -245,10 +245,10 @@ def _match_array_entry(entries: list, level: int) -> dict | None:
 def _route_entry_from_supports(parsed, level: int) -> dict | None:
     """从 supports JSON 取当前步级（level_N）的路线入口。
 
-    #91 主因：旧代码把 supports 当 {"level_N": {}} 字典读，数组（前端实际产出）上
+    主因：旧代码把 supports 当 {"level_N": {}} 字典读，数组（前端实际产出）上
     "level_1" in parsed 恒 False → 自定义路线永远回退 DEFAULT_ROUTES。现按三种形态
     解析：数组（前端产出）、包装对象 {"supports": [...], ...}（agent set_route 文档
-    形态）、旧字典 {"level_N": {...}}。数组按 skill_level 匹配当前步级（#76 语义：
+    形态）、旧字典 {"level_N": {...}}。数组按 skill_level 匹配当前步级（语义：
     step_level = 当前步目标级，不加 1）。
     """
     if isinstance(parsed, list):
@@ -265,9 +265,9 @@ def _route_entry_from_supports(parsed, level: int) -> dict | None:
 
 
 def validate_route_supports(supports_json: str) -> str | None:
-    """写入端校验路线 supports JSON（#114）：合法 JSON 且形态是数组/包装对象/旧字典之一。
+    """写入端校验路线 supports JSON：合法 JSON 且形态是数组/包装对象/旧字典之一。
 
-    读取端 json.loads 故意无 try/except（#91 review 决策——防坏数据静默回退
+    读取端 json.loads 故意无 try/except（决策——防坏数据静默回退
     DEFAULT_ROUTES、掩盖「自定义路线从未生效」的症状），校验只能放写入端：
     不合法拒绝保存并报错，坏数据不得进库（否则该职业全无路线 operator/减半）。
     旧字典形态的 level_N 值须为对象——非 dict 值（如字符串）能过 json.loads 却在
@@ -294,7 +294,7 @@ def get_route_config(profession_cn: str, level: int) -> dict | None:
         swap_buffer_minutes,
     )
 
-    # #91 修订：central_bonus（0/5）+ 缓冲统一从全局设置行读（默认 0 / 10），自定义与
+    # central_bonus（0/5）+ 缓冲统一从全局设置行读（默认 0 / 10），自定义与
     # DEFAULT_ROUTES 回退共用同一值——旧代码 hardcode 5、conf 值被忽略。
     settings = get_route_settings()
     configured = configured_swap_buffer(settings)
@@ -339,7 +339,7 @@ def get_char_name(char_id: str) -> str:
 def _plan_char_label(plan) -> str:
     """邮件/日志里的干员标识：优先库里的 char_name，回退 get_char_name(char_id)。
 
-    #53 根因3：旧文案用 skill_name（技能名，如「战地秘闻」）冒充干员名，
+    根因3：旧文案用 skill_name（技能名，如「战地秘闻」）冒充干员名，
     邮件读不出练谁。计划经 add_mastery_plan 工具新增时 char_name 为 NULL，
     需要 get_char_name 兜底。
     """
@@ -347,7 +347,7 @@ def _plan_char_label(plan) -> str:
 
 
 def _fmt_completion_time(dt: datetime) -> str:
-    """#90：邮件完成时间展示——当天 HH:MM，跨天带日期（防跨午夜歧义）。"""
+    """邮件完成时间展示——当天 HH:MM，跨天带日期（防跨午夜歧义）。"""
     if dt.date() == datetime.now().date():
         return dt.strftime("%H:%M")
     return dt.strftime("%m-%d %H:%M")
@@ -402,7 +402,7 @@ def calc_swap_threshold(
 
 
 def _log_transition(plan, to_status, trigger, **fields):
-    """#17 埋点①：状态机转换的结构化日志（统一 [mastery] 前缀）。
+    """埋点①：状态机转换的结构化日志（统一 [mastery] 前缀）。
 
     仅记录不改变行为；真实状态更新仍走 update_plan_status。
     """
@@ -416,12 +416,12 @@ def _log_transition(plan, to_status, trigger, **fields):
 
 
 def run_mastery_task(solver):
-    """SKILL_UPGRADE dispatch：共享读取器进房读全部 + #61 矩阵更新状态。
+    """SKILL_UPGRADE dispatch：共享读取器进房读全部 + 矩阵更新状态。
 
     读取器返回需要开始训练的计划时，由本入口执行开始（长动作）。
     不再依赖 DB 状态预判（铁律：先读房，截图为准）。
 
-    # #74 第3段：任务带 plan_key 时解析其指定计划为 scan_plan——任何带 plan_key 的
+    # 任务带 plan_key 时解析其指定计划为 scan_plan——任何带 plan_key 的
     SKILL_UPGRADE 任务（扫描开始/收取/重检）在空闲×未保护格都会让该计划开始训练
     （2026-08-14 用户拍板「都去掉」：不再区分扫描标记；开始/继续一律当场）。房间状态
     决定分支：空闲→开始、待收取→收集+继续本级当场开、训练中→更新状态。
@@ -472,7 +472,7 @@ def run_mastery_task(solver):
         # 扫描派发时算出的本次安排步级（current_level+1，森空岛数据）——安排失败邮件
         # 需要「这次要练的专几」，不依赖现场图标（图标可能是占用者的）。
         step_level = getattr(task, "step_level", None) if task is not None else None
-        # #93：reconcile 已进房读完全部状态（room），开始流程直接复用，不再重复进房。
+        # reconcile 已进房读完全部状态（room），开始流程直接复用，不再重复进房。
         # 中途抛异常时状态还停在 arranging（铁律 9 要求置 failed）——统一在出口补写，
         # 处理完照旧上抛，排班主循环的通用兜底不受影响。
         try:
@@ -494,7 +494,7 @@ def run_mastery_task(solver):
 def _swap_into_wrong_slot(solver, plan):
     """无倒计时 + 训练位坐错人：复用 choose_train 换人。
 
-    #16 决议「协助位不动」：只换训练位，传 ["Current", 训练位目标]
+    「协助位不动」：只换训练位，传 ["Current", 训练位目标]
     （idx0=Current 保持协助位原样，idx1=训练位换入计划干员）；
     开始训练前不改协助位（设计规范 §8）。
     以 choose_train 异常为唯一失败信号；失败由调用方统一走失败出口。
@@ -532,9 +532,9 @@ def _exit_failed(solver, plan, reason, step_level=None):
 
 
 def _exit_arranging_timeout(solver, plan, stats, stuck_scene, step_level=None):
-    """#15 决议的统一超时出口：标记 failed + 可读失败原因 + 一次通知 + 结构化轨迹诊断。
+    """统一超时出口：标记 failed + 可读失败原因 + 一次通知 + 结构化轨迹诊断。
 
-    用户已定案（#19 实现时与 #15「置 idle」矛盾）：置 failed，避免 infra 主循环
+    用户已定案（实现时与「置 idle」矛盾）：置 failed，避免 infra 主循环
     （base_schedule.py:705 对 idle 计划立即重派）导致每 10 分钟重复超时刷屏；
     等仓库扫描 retry_failed_plans() 重置。
     """
@@ -543,7 +543,7 @@ def _exit_arranging_timeout(solver, plan, stats, stuck_scene, step_level=None):
 
     scene_name = _scene_name(stuck_scene) if stuck_scene is not None else "无"
     reason = "开始训练超时，未能确认训练是否开始"
-    # #17 埋点⑤：超时兜底记录（#15 定纯墙钟、无加载豁免，字段恒 false 保留）
+    # 埋点⑤：超时兜底记录（定纯墙钟、无加载豁免，字段恒 false 保留）
     logger.warning(
         f"[mastery] ARRANGING超时 id={plan['id']} 豁免加载=False 卡在={scene_name} "
         f"原因={reason}"
@@ -684,7 +684,7 @@ def _warn_training_room_group(plan):
 
 
 class _SceneTracker:
-    """ARRANGING 超时诊断的廉价轨迹计数器（#15 决议）。"""
+    """ARRANGING 超时诊断的廉价轨迹计数器。"""
 
     def __init__(self):
         self.counts: dict[str, int] = {}
@@ -778,11 +778,11 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
     step_level：扫描派发算出的本次安排步级（current_level+1）；None=非扫描路径
     （collect 续练/重检），失败邮件回落现场图标/占用者判断。
 
-    #16 决议：进房先读倒计时定分支，不盲点技能按钮。
-    #15 决议：全程纯墙钟 5 分钟 deadline，各分支短处理、超时走统一退出路径。
+    进房先读倒计时定分支，不盲点技能按钮。
+    全程纯墙钟 5 分钟 deadline，各分支短处理、超时走统一退出路径。
     每次开始按路线安排协助位；减半继承由实读身份和出勤记录确认。
     减半换人由路线 swap_target 与后续训练决定。
-    #93：room 是 dispatch 的 reconcile_and_act 已读的房间状态（截图权威，含槽位）——
+    room 是 dispatch 的 reconcile_and_act 已读的房间状态（截图权威，含槽位）——
     开始流程直接复用，不再重复 enter_room、不再开进驻详情浮窗重读槽位（消除重复进房
     与重复浮窗开关）。room=None（冷启动/直接调用）保持旧行为：进房 + 现读槽位。
     """
@@ -897,13 +897,13 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
     skill_index = plan["skill_index"] + 1  # 0-indexed to 1-indexed for display
     deadline = datetime.now() + ARRANGING_DEADLINE
     unknown_cnt = 0
-    # #15 诊断粒度：各场景次数 / 最后场景 / 是否到过确认页 / 重进房次数 / 最大连续同场景
+    # 诊断粒度：各场景次数 / 最后场景 / 是否到过确认页 / 重进房次数 / 最大连续同场景
     tracker = _SceneTracker()
     checked_slot = False
     checked_target = False
     support_prepared = False
     support_level_to_prepare = None
-    # #72：数星星前的身份/归属确认。只在 TRAIN_MAIN 训练位校验通过并主动点开技能
+    # 数星星前的身份/归属确认。只在 TRAIN_MAIN 训练位校验通过并主动点开技能
     # 选择页时置位；未置位就出现 219（重启停在技能选择页 / 手动进入）→ 219 分支保守退出。
     identity_confirmed = False
     unconfirmed_select_cnt = 0
@@ -940,7 +940,7 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
                 and countdown is not None
                 and countdown > datetime.now()
             ):
-                # 训练室使用中（#16 决议）：保持 idle，重排到倒计时+缓冲，退出。
+                # 训练室使用中：保持 idle，重排到倒计时+缓冲，退出。
                 # 重检任务标签只写真正读到的房间里是谁——刚读过倒计时，同一张图上
                 # 顺带读一次面板文字（成本只是再 OCR 一块区域），不再拿计划干员充数。
                 _exit_occupied(
@@ -952,7 +952,7 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
                 )
                 return
             if countdown_state == "zero":
-                # #211：00:00:00 待收取 → 训练位锁定，不能换人；保持 idle 重排退出。
+                # 00:00:00 待收取 → 训练位锁定，不能换人；保持 idle 重排退出。
                 # 旧的 _read_train_countdown 把 zero 和没倒计时都折叠成 None，分不清
                 # 待收取/空闲，会被误判空闲而换入锁定的训练位（原靠 train_slot_locked 兜底）。
                 _exit_occupied(
@@ -990,7 +990,7 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
                 checked_target = False
             if not checked_slot:
                 checked_slot = True
-                # #93：复用 reconcile 读房已读的槽位（省重复浮窗开关）。#100：空串有两个
+                # 复用 reconcile 读房已读的槽位（省重复浮窗开关）。空串有两个
                 # 来源——真空位与读浮窗失败；只有 reliable（_read_slots_checked 过了场景
                 # 闸门）为真时，空串才是「确实没人」；读到名字＝确实有人。
                 room_train_slot = getattr(room, "train_slot", None)
@@ -1000,7 +1000,7 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
                 if room is not None and (room_train_slot or room_slots_reliable):
                     trainer_slot, slot_reliable = room_train_slot, room_slots_reliable
                 else:
-                    # 兜底重读走同一道闸门（#140 场景确认 + #100 读失败闸门），浮窗由
+                    # 兜底重读走同一道闸门（场景确认 + 读失败闸门），浮窗由
                     # reader 自己点关闭按钮关掉——不再有「裸读 get_agent_from_room」：
                     # 那既不看场景（非 205 的垃圾读也当依据），读后还会无条件多按一次 back。
                     _, trainer_slot, _, slot_reliable = _read_slots_checked(solver)
@@ -1032,17 +1032,17 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
                         return
                     continue
             # 训练位已确认（空/已是计划干员）→ 身份确认成立，点开技能选择页。
-            # #72：数星星前唯一合法的身份/归属确认点——经训练位校验后主动进入技能
+            # 数星星前唯一合法的身份/归属确认点——经训练位校验后主动进入技能
             # 选择页；未置位就出现 219 在 219 分支直接保守退出。
             identity_confirmed = True
             solver.tap((solver.recog.w * 0.05, solver.recog.h * 0.95), interval=0.5)
         elif scene == Scene.TRAIN_SKILL_SELECT:
             if not identity_confirmed:
-                # #72：真技能选择页只有 SKILL_SLOT_PIPS 星星可读，没有倒计时、读不到
+                # 真技能选择页只有 SKILL_SLOT_PIPS 星星可读，没有倒计时、读不到
                 # `[干员名]技能名`——不能在 219 上读主面板区域（COUNTDOWN/PANEL）当占用
                 # 探针（219 上没有主面板，读了也读不到）。未经过 TRAIN_MAIN 训练位
                 # 校验就出现 219 → 数星星前无法确认干员身份，星星可能误读非零值
-                # （误开训练/误判完成，#70 只挡 None）→ 先尝试退回主界面重新核验，多次失败再保守退出。
+                # （误开训练/误判完成，档位读失败的保守处理只挡 None）→ 先尝试退回主界面重新核验，多次失败再保守退出。
                 char_name = _plan_char_label(plan)
                 logger.warning(
                     f"处于技能选择页，但未在主界面核验训练位是否为【{char_name}】"
@@ -1065,7 +1065,7 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
                     if available is not True:
                         _defer_amiya_form(solver, plan, room, available)
                         return
-                # #63 已到target检测：读目标技能槽亮灯，≥target → 判 completed（防 false-fail）
+                # 已到target检测：读目标技能槽亮灯，≥target → 判 completed（防 false-fail）
                 checked_target = True
                 tier = _read_slot_mastery_tier(solver, plan["skill_index"])
                 if tier is not None and tier >= plan["target_level"]:
@@ -1075,11 +1075,11 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
                     _log_transition(plan, "completed", "已到target检测", 档位=tier)
                     update_plan_status(plan["id"], "completed")
                     _notify_at_target(solver, plan, tier)  # §10.2 ⑥
-                    # #74 第2段：完成不再级联开始下一个 idle 计划（等扫描派发）
+                    # 完成不再级联开始下一个 idle 计划（等扫描派发）
                     solver.back()
                     return
                 if tier is None:
-                    # #70/B5：档位读失败（无法判是否已到 target）→ 保守处理：保持
+                    # B5：档位读失败（无法判是否已到 target）→ 保守处理：保持
                     # idle 重排退出，绝不盲点技能行（可能重训已完成的档位）。
                     logger.info(
                         f"{_plan_char_label(plan)} 技能{skill_index} 专精档位读取失败，"
@@ -1102,7 +1102,7 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
                 _exit_failed(solver, plan, "尚未完成协助方案校验，停止开训")
                 return
             tracker.mark_upgrade()
-            # #53 实机：确认按钮在 (1574,896)-(1870,968)，旧坐标 (0.87w,0.9h)=(1670,972)
+            # 实机：确认按钮在 (1574,896)-(1870,968)，旧坐标 (0.87w,0.9h)=(1670,972)
             # 会点到按钮下方、把弹窗关掉退回技能选择页死循环。用 skill_confirm 模板
             # 定位按钮中心再点；找不到时退回旧坐标兜底。
             confirm = solver.find("skill_confirm")
@@ -1245,13 +1245,13 @@ def _confirm_training_started(
 ):
     """确认训练已开始（读到有效倒计时）→ 转入 TRAINING，然后安排协助位。
 
-    并入 #15 的全局 10 分钟 deadline（由调用方传入），不单独分段计时。
+    并入全局 10 分钟 deadline（由调用方传入），不单独分段计时。
     step_level：扫描派发算出的本次安排步级，供归属校验失败邮件报「本次要练的专几」。
     返回 "started" / "failed" / "timeout"：
     - started: 已转入 TRAINING，已安排后续任务或保留待确认的协助安排
-    - failed: 材料不足 或 #69/B2 面板干员/技能与计划不符，已标记 failed + 通知 + 退出训练室
+    - failed: 材料不足 或 B2 面板干员/技能与计划不符，已标记 failed + 通知 + 退出训练室
     - timeout: deadline 内未确认训练开始（含面板不可读无法校验归属），由调用方走统一超时出口
-    #103：路线 operator 每次开始照常安排（2026-08-17 用户拍板，原 #63 减半守卫的
+    路线 operator 每次开始照常安排（2026-08-17 用户拍板，原减半守卫的
     arrange_support=False 已删——「收取后级联」也安排路线 operator，见 _start_new_training）。
     """
     from arknights_mower.solvers.mastery_support_state import enqueue_support_swap
@@ -1262,7 +1262,7 @@ def _confirm_training_started(
     backed_from_skill_select = False
     while datetime.now() < deadline:
         scene = solver.train_scene()
-        # #89：219 是技能选择页，读不出倒计时。确认升级后游戏自动退回 219，必须先
+        # 219 是技能选择页，读不出倒计时。确认升级后游戏自动退回 219，必须先
         # back 一次回训练室主页面（217）再读倒计时（§5.2 第 3 步「再退出一次」）。
         # 旧注释「运行页被误判成 219」写反语义：219 左下角是协助位天赋文本，会被 OCR
         # 当倒计时反复读（卡 ~15 秒），甚至偶然读出类时间文本 → 假确认开始。
@@ -1279,7 +1279,7 @@ def _confirm_training_started(
         if scene == Scene.TRAIN_MAIN:
             execute_time = _read_train_countdown(solver)
             if execute_time and execute_time > datetime.now() + timedelta(minutes=30):
-                # #69/B2 归属校验：写入 training 前，面板干员/技能必须与计划一致。
+                # B2 归属校验：写入 training 前，面板干员/技能必须与计划一致。
                 # - 面板可读且不符 → 本次开始失败（绝不把陌生人的倒计时写进计划）；
                 # - 面板可读且匹配 → 确认训练开始；
                 # - 面板不可读（OCR 失败）→ 不写 training，继续等到 deadline（超时走
@@ -1351,10 +1351,10 @@ def _confirm_training_started(
                 plan.update(status="training", expires_at=expires_at, swap_frozen=0)
                 # 训练已确认开始，后续协助安排失败保留独立换人任务，不重开训练。
                 # 取消和设备恢复异常保存续行责任后透传；普通失败原因写入开训邮件。
-                # #76：主面板专精图标在训练中 = 当前步目标级（亮 N 颗=专N）。确认开始
+                # 主面板专精图标在训练中 = 当前步目标级（亮 N 颗=专N）。确认开始
                 # 后先读图标作当前步级，传给协助位/换人安排（专三计划专一/专二步用
                 # level_1/2 路线减半换人）；同值复用作收取任务目标档位（原 tier）。
-                # #89：走到这里已 back 回 217 主页面，图标可读。
+                # 走到这里已 back 回 217 主页面，图标可读。
                 support_pending = False
                 if arrange_support:
                     try:
@@ -1412,7 +1412,7 @@ def _confirm_training_started(
                             "协助者出勤记录没能保存，下一级开始时可能算不准减半时长"
                         )
                 # §5.2：排了换人任务则不排收取；等 SWAP_SUPPORT 完成后重读倒计时再排收取。
-                # #90：返回 SWAP 任务触发时刻（None=不换人），邮件完成时间据此分两情况。
+                # 返回 SWAP 任务触发时刻（None=不换人），邮件完成时间据此分两情况。
                 # 中途换人的目的是给下一级攒这 5 小时减半，不是加速这一级——排不上丢的是
                 # 下一级的减半，这一级的训练照旧在跑，所以只报告、不标失败。
                 try:
@@ -1443,8 +1443,8 @@ def _confirm_training_started(
                         f"没能安排中途换人（{swap_error}），已保留换人任务，"
                         "后续实读后继续安排"
                     )
-                # #90：DB 里的 expires_at 也要用换协助位后的最终倒计时（安排前的倒计时
-                # 基于旧效率、不是最终完成时间）；同值跳过 DB 写（#82 同款）。
+                # DB 里的 expires_at 也要用换协助位后的最终倒计时（安排前的倒计时
+                # 基于旧效率、不是最终完成时间）；同值跳过 DB 写。
                 if fresh_execute_time != execute_time:
                     expires_text = fresh_execute_time.strftime("%Y-%m-%d %H:%M:%S")
                     # update_plan_status 自己吞异常，返回值是唯一的失败信号。这里不再
@@ -1457,7 +1457,7 @@ def _confirm_training_started(
                             f"[mastery] 完成时间写库失败 id={plan['id']} "
                             f"expires_at={expires_text}（下次状态核对会用屏幕读数纠正）"
                         )
-                # #90：邮件移到协助位安排 + 换人判定之后发（此时效率/倒计时已确定）；
+                # 邮件移到协助位安排 + 换人判定之后发（此时效率/倒计时已确定）；
                 # 真名 = plan["skill_name"]；档位 = 目标级（step_level，不加1），读不到
                 # 显示「专精等级未知」（不回退 target_level）；完成时间两情况——无减半 =
                 # 重读倒计时、有减半 = 换人任务时刻 + (300 + 缓冲) 分钟，附换入干员名。
@@ -1519,7 +1519,7 @@ def _confirm_training_started(
 def _arrange_support(solver, plan, step_level=None) -> Optional[str]:
     """训练确认开始后，安排协助位干员（复用 choose_train）
 
-    #76：路线按当前步目标级加载（step_level，确认时读主面板图标）；
+    路线按当前步目标级加载（step_level，确认时读主面板图标）；
     step_level 读不到回退 target_level（保守用整体目标路线）。
 
     返回值：None = 这一级不用安排（跟随排班 / 路线没 operator）或已安排成功；
@@ -1567,7 +1567,7 @@ def _arrange_support(solver, plan, step_level=None) -> Optional[str]:
 
 
 def _re_read_train_countdown(solver) -> Optional[datetime]:
-    """#90 §5.2 第7步「以当前读取为准」：协助位安排后重读倒计时。
+    """§5.2 第7步「以当前读取为准」：协助位安排后重读倒计时。
 
     choose_train 换协助位后停在进驻详情浮窗（INFRA_DETAILS），先关浮窗回主页面再读
     （back() 内部 sleep→recog.update 已重置场景缓存，与 _swap_still_worthwhile/
@@ -1588,7 +1588,7 @@ def _schedule_swap_if_needed(
 
     §5.2：返回 SWAP 任务触发时刻（None=不排换人）——排了换人则不排收取（等
     SWAP_SUPPORT 完成后重读倒计时再排收取）。立即换人（remaining ≤ threshold）也排
-    任务（修旧 silent-drop）。#90 邮件「有减半」的完成时间 = 返回时刻 + (300+缓冲) 分。
+    任务（修旧 silent-drop）。邮件「有减半」的完成时间 = 返回时刻 + (300+缓冲) 分。
     当前技能的后续阶段或同干员已达专一的下一技能需要减半时安排换人。
     步级未知或下一技能尚未专一时，最终阶段不安排减半换人。
     """
@@ -1643,7 +1643,7 @@ def _schedule_swap_if_needed(
 
     from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
-    # #230：档位显示当前步（当前级 → 步目标级，与收取标签同式），不写死计划最终
+    # 档位显示当前步（当前级 → 步目标级，与收取标签同式），不写死计划最终
     # 目标 target_level；step_level 读不到时只留换入对象、不显示档位（不回退
     # target_level，避免任务列表误导为计划目标级）。
     if isinstance(step_level, int) and step_level >= 1:
@@ -1814,9 +1814,9 @@ def run_swap_support(solver):
     operator = route.get("operator") if route else None
     swap_target = route.get("swap_target") if route else None
 
-    # #79 协助位确认：开进驻浮窗读实际协助位（_read_slots_checked 读后自动关浮窗回
-    # 主页面）。协助位 ∉ {operator, swap_target}（陌生人/空位）→ 坐错人纠错成 operator
-    # （#80）、空位一步定夺（#101）。只在倒计时 active（训练确认）时动协助位——
+    # 协助位确认：开进驻浮窗读实际协助位（_read_slots_checked 读后自动关浮窗回
+    # 主页面）。协助位 ∉ {operator, swap_target}（陌生人/空位）→ 坐错人纠错成 operator、
+    # 空位一步定夺。只在倒计时 active（训练确认）时动协助位——
     # 00:00:00 收取边界不动（铁律 6）；读失败（reliable=False，OCR 坏名等）不动作
     # （稳为先：读不到就不动，防基于不可靠读撤销已减半）。
     if has_planned_supports(plan):
@@ -1837,7 +1837,7 @@ def run_swap_support(solver):
     if not reliable:
         raise TrainingObservationError("训练室驻员未确认，保留换人任务等待新实测")
     if operator and reliable and support_slot not in (operator, swap_target):
-        # #107 保护门（2026-08-17）：逻各斯/艾丽妮在协助位（非路线干员/减半对象）且
+        # 保护门（2026-08-17）：逻各斯/艾丽妮在协助位（非路线干员/减半对象）且
         # 剩余不足 5h+缓冲 → 不纠不换——她们本身是最优加成，路线干员+减半收益在这里
         # 赶不上；只排收取退出（expires_at 已由 B8 采纳门刷新）。剩余足够才照常纠错
         # 走减半流程。必须整段 return：否则落到 did_swap 会用路线效率(75)判值得、
@@ -1868,7 +1868,7 @@ def run_swap_support(solver):
                 if remaining is not None and swap_target:
                     # should_swap 含 301 值得门（real_time_after_swap≥301）——低剩余窗口
                     # swap_target 速率 ≤ 路线 operator，直接换入比补 operator 更慢且错置
-                    # swap_frozen=1（#101 review 修复；仅 remaining<=threshold 会踩该窗）
+                    # swap_frozen=1（仅 remaining<=threshold 会踩该窗）
                     should_swap, _ = calc_swap_threshold(
                         0,
                         route.get("job_match", False),
@@ -1906,7 +1906,7 @@ def run_swap_support(solver):
                     logger.debug(
                         f"[mastery] 协助位补位 id={plan['id']} 结果=失败 err={e}"
                     )
-                    # #100 语义：空位补位失败 → 不阻塞减半，直接尝试换入 swap_target
+                    # 语义：空位补位失败 → 不阻塞减半，直接尝试换入 swap_target
                     _notify_swap_correction_failed(
                         solver, plan, "", operator, fallback_swap=True
                     )
@@ -1941,7 +1941,7 @@ def run_swap_support(solver):
                 solver.back()
                 return
         elif countdown_active:
-            # 陌生人（协助位非空且不是 operator/swap_target）→ 纠错成 operator（#79/#80）
+            # 陌生人（协助位非空且不是 operator/swap_target）→ 纠错成 operator
             logger.info(f"协助位坐着 {support_slot}，纠错为 {operator}")
             logger.debug(
                 f"[mastery] 协助位纠错 id={plan['id']} 期望={operator} 动作=纠错"
@@ -2006,10 +2006,10 @@ def run_swap_support(solver):
                 solver.back()
                 return
 
-    # #80：换人前用当前倒计时判「值不值得换」（_swap_worthwhileness = calc_swap_threshold
+    # 换人前用当前倒计时判「值不值得换」（_swap_worthwhileness = calc_swap_threshold
     # 的 301 守卫，换后真实剩余 <5h 不值得）——纠错任务由 reconcile 排（排程时不做值得
-    # 判定，专三/时间不足的步也纠），派发到这里仍要守住「纠错不触发不该发生的减半换人」
-    # （#80 acceptance 2）；正常减半任务排程时已判值得，这里复查只更保守，无回归。
+    # 判定，专三/时间不足的步也纠），派发到这里仍要守住「纠错不触发不该发生的减半换人」；
+    # 正常减半任务排程时已判值得，这里复查只更保守，无回归。
     worth_swap = True
     if panel is not None and panel.countdown is not None and route:
         remaining = (panel.countdown - datetime.now()).total_seconds() / 60
@@ -2018,7 +2018,7 @@ def run_swap_support(solver):
         scene == Scene.TRAIN_MAIN
         and countdown_active
         and swap_target
-        and reliable  # #107/#117：读协助位失败（reliable=False）不盲目换——槽位未知，
+        and reliable  # 读协助位失败（reliable=False）不盲目换——槽位未知，
         # 可能坐着受保护干员/已减半对象，「稳为先：读不到就不动」
         and support_slot != swap_target  # 已减半（协助位已是 swap_target）不再换
         and worth_swap
@@ -2030,7 +2030,7 @@ def run_swap_support(solver):
         )
         did_swap = _try_swap(solver, plan, swap_target, step_level)
         if not did_swap:
-            # #81：立刻原地重试（无 +5min 间隔），至多 SWAP_RETRY_LIMIT 次；放弃 → ⑧
+            # 立刻原地重试（无 +5min 间隔），至多 SWAP_RETRY_LIMIT 次；放弃 → ⑧
             # 通知，不置 swap_frozen（接受下次进房重排，暂时性失败可被救回）
             did_swap = _retry_swap_in_place(
                 solver, plan, route, swap_target, step_level
@@ -2081,9 +2081,9 @@ def _try_swap(solver, plan, swap_target, step_level=None) -> bool:
 def _notify_swap_correction_failed(
     solver, plan, support_slot, operator, fallback_swap=False
 ):
-    """#79 协助位纠错失败通知：换入 operator 失败 + 协助位坐错人/空。
+    """协助位纠错失败通知：换入 operator 失败 + 协助位坐错人/空。
 
-    #100：support_slot 空（协助位空着补位失败）时显示「空」；空位补位失败会落到
+    support_slot 空（协助位空着补位失败）时显示「空」；空位补位失败会落到
     did_swap 直接尝试换入 swap_target（**不跳过减半**）→ fallback_swap=True 时文案
     如实改为「将尝试直接换入减半对象」（否则「跳过减半」与实际行为矛盾）。
     去重按 plan id（同计划只通知一次）；异常时 fail open 照发（宁可多发不漏发）。
@@ -2140,7 +2140,7 @@ def _swap_worthwhileness(remaining_minutes, route) -> bool:
     """最后检查两边都计入中枢，预计剩余 ≥ 301 分钟才值得换人。
 
     与 calc_swap_threshold 的 real_time_after_swap 守卫一致；供 run_swap_support
-    纠错/换人前用当前倒计时判定（#80：纠错不触发不该发生的减半换人）。
+    纠错/换人前用当前倒计时判定（纠错不触发不该发生的减半换人）。
     """
     swap_total, current_total = _swap_speed_totals(
         route.get("job_match", False),
@@ -2206,7 +2206,7 @@ def _schedule_collect_after_swap(solver, plan, tier=None):
 def _get_plan_route(plan, step_level=None) -> dict | None:
     """获取计划对应的路线配置。
 
-    #76：路线按「当前步目标级」加载（step_level），而非整体目标 plan["target_level"]——
+    路线按「当前步目标级」加载（step_level），而非整体目标 plan["target_level"]——
     一个专三计划 专一→专二→专三 三步分别用 level_1/2/3 路线。step_level 缺省/读失败
     （None/0）时回退 plan["target_level"]（=旧行为，保守）。
     """

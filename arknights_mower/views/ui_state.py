@@ -1,20 +1,16 @@
-from flask import Blueprint, current_app, request
+from flask import Blueprint, request
 
 from arknights_mower.utils import ui_state
+from arknights_mower.utils.web_auth import require_token
 from arknights_mower.views.software_update import result
 
 ui_state_bp = Blueprint("ui_state", __name__, url_prefix="/ui-state")
 
 
 @ui_state_bp.before_request
+@require_token
 def authorize():
-    if (
-        hasattr(current_app, "token")
-        and request.headers.get("token", "") != current_app.token
-    ):
-        from flask import abort
-
-        abort(403)
+    return None
 
 
 @ui_state_bp.get("/log-layout")

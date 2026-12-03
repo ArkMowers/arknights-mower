@@ -99,9 +99,10 @@ def test_dispatch_scope_and_instance_token(relay):
             public_origin("example"),
         )
 
-    # This existing GET can be read locally without its own token decorator.
+    # Relay dispatch checks the instance token before public static routes too.
     for supplied in ("", "incorrect"):
         assert request("/getwatermark", supplied)["status"] == 403
+        assert request("/basement_skill/skill.json", supplied)["status"] == 403
     assert request("/getwatermark", relay.app.token)["status"] == 200
     response = request("/item?kind=workshop-materials", relay.app.token)
     assert response["status"] == 200

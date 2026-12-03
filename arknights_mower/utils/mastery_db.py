@@ -88,7 +88,7 @@ def _conn(path: Optional[str] = None):
     if path is None:
         get_path("@app/tmp").mkdir(exist_ok=True)
         path = str(get_path("@app/tmp/data.db"))
-    # 数据库文件被删/为空（新库）→ 重置该库建表标记，本次连接重建表（#86 同款守卫，
+    # 数据库文件被删/为空（新库）→ 重置该库建表标记，本次连接重建表（守卫，
     # 防运行中丢库后 no-such-table；空文件=全新库尚未建表）
     if not os.path.exists(path) or os.path.getsize(path) == 0:
         _tables_created.discard(path)
@@ -101,7 +101,7 @@ def _conn(path: Optional[str] = None):
 
 
 def _ensure_tables(conn: sqlite3.Connection, path: str):
-    """建表/迁移检查，每个库路径进程内只跑一次（#82）。"""
+    """建表/迁移检查，每个库路径进程内只跑一次。"""
     if path in _tables_created:
         return
     cur = conn.execute(
@@ -135,7 +135,7 @@ def _ensure_tables(conn: sqlite3.Connection, path: str):
 
 
 def lazy_fill_plan_names(plan: dict, conn: sqlite3.Connection = None) -> dict:
-    """存量计划懒填充（#63）：char_name 为 NULL 补干员名；skill_name 为占位
+    """存量计划懒填充：char_name 为 NULL 补干员名；skill_name 为占位
     `技能{N}` 时并入真名、写成规范格式 `{序数}技能·真名`。
 
     不改变行为；只在缺字段时写库，返回补全后的计划 dict。
@@ -192,7 +192,7 @@ def insert_plan(
     path: Optional[str] = None,
     support_plan: Optional[dict] = None,
 ) -> int:
-    # #63：技能名存规范格式 `{序数}技能·真名`；占位/缺名时用真名懒填充再格式化。
+    # 技能名存规范格式 `{序数}技能·真名`；占位/缺名时用真名懒填充再格式化。
     if not skill_name or _is_placeholder_skill_name(skill_name):
         skill_name = _resolve_skill_name(char_id, skill_index)
     skill_name = format_skill_label(skill_index, skill_name)
@@ -220,7 +220,7 @@ def insert_plan(
         return -1
 
 
-DEFAULT_TARGET_LEVEL = 3  # 与推荐层一致（R-03：推荐恒专三），#65/B7 统一计划创建目标
+DEFAULT_TARGET_LEVEL = 3  # 与推荐层一致（R-03：推荐恒专三），B7 统一计划创建目标
 
 
 def get_plan_by_skill(
@@ -271,12 +271,12 @@ def add_plan_checked(
     support_mode: str = "auto",
     planning: bool = False,
 ) -> tuple[int, Optional[str]]:
-    """统一计划创建入口（#65/B7）：校验 target_level 范围 + 干员当前等级 + 技能是否已有计划。
+    """统一计划创建入口（B7）：校验 target_level 范围 + 干员当前等级 + 技能是否已有计划。
 
     target_level 缺省 = 专三（与推荐一致，消除「推荐专三、创建专一」分歧）。
     返回 (plan_id, error)：成功 (id>0, None)；拒绝/失败 (<=0, 错误文案)。
     干员当前等级取自 cultivate.json，读不到（文件缺失/干员不在）则跳过该校验——
-    执行层已到target检测按截图兜底，#70 档位读失败保守化不回退。
+    执行层已到target检测按截图兜底，档位读失败保守化不回退。
 
     (干员, 技能) 已有未结束的计划时拒绝：统一入口拦一次，HTTP API 和 agent 工具两条路
     一起覆盖，不会再累积重复行（重复行会让派发按行各发一条一模一样的「开始训练」，
@@ -552,8 +552,8 @@ def get_failed_plans(path: Optional[str] = None) -> list[dict]:
     """failed 状态的计划（含 failed_reason）。
 
     消费方：① 前端展示失败原因（避免计划"凭空消失"）；② `get_reconcile_plans`
-    （#98：reconcile 计划集 = 非终态 + failed，按截图恢复 training——§4 SM-09 的
-    「执行循环不含 failed」已随 #98 修改，reconcile 现在能看到 failed）。
+    （reconcile 计划集 = 非终态 + failed，按截图恢复 training——§4 SM-09 的
+    「执行循环不含 failed」已修改，reconcile 现在能看到 failed）。
     """
     try:
         with _conn(path) as conn:
@@ -567,7 +567,7 @@ def get_failed_plans(path: Optional[str] = None) -> list[dict]:
 
 
 def get_reconcile_plans(path: Optional[str] = None) -> list[dict]:
-    """#98：reconcile 用计划集 = 非终态 + failed（completed 仍排除）。
+    """reconcile 用计划集 = 非终态 + failed（completed 仍排除）。
 
     此前 get_all_plans 排除 failed → `_match_plan` 永不命中 failed，DB failed 但实际
     在训练时计划状态永不改正（2026-08-16 若叶睦事故）。reconcile 需要看到 failed 以便
@@ -754,7 +754,7 @@ def delete_plan(plan_id: int, path: Optional[str] = None) -> bool:
         with _conn(path) as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("DELETE FROM mastery_plan WHERE id=?", (plan_id,))
-            # #97：删计划顺带清通知去重（②③⑥⑦⑧ 用 str(plan_id) 作 dedup_key）——
+            # 删计划顺带清通知去重（②③⑥⑦⑧ 用 str(plan_id) 作 dedup_key）——
             # 避免孤儿 dedup 残留；重加同计划（新 id）本就会重新通知，这里是卫生清理。
             conn.execute(
                 "DELETE FROM mastery_notify WHERE dedup_key=?", (str(plan_id),)
@@ -787,7 +787,7 @@ def get_all_history(path: Optional[str] = None) -> list[dict]:
 def is_operator_busy(name_or_id: str, path: Optional[str] = None) -> bool:
     """干员是否被专精占用（arranging/training/waiting_collect）。
 
-    #59：状态集补 waiting_collect（练完没收时干员仍锁在训练室）；
+    状态集补 waiting_collect（练完没收时干员仍锁在训练室）；
     名/ID 归一化——按 char_id 或 char_name 匹配，NULL char_name 的存量
     计划回退查表（char_name 填充前按名会漏判 → 训练中干员被当空闲挪走）。
     """
@@ -828,7 +828,7 @@ def retry_failed_plans(path: Optional[str] = None) -> int:
         return 0
 
 
-# --- 通知去重（#61：仅三类各一次） ---
+# --- 通知去重（仅三类各一次） ---
 
 
 def should_notify(notify_type: str, dedup_key: str, path: Optional[str] = None) -> bool:
@@ -879,7 +879,7 @@ def save_route(
         logger.error(f"save_route failed: {e}")
 
 
-# 全局路线设置的保留职业行（#91 修订）：中枢加成 + 换人缓冲时间，存 supports JSON。
+# 全局路线设置的保留职业行：中枢加成 + 换人缓冲时间，存 supports JSON。
 # 归在「路线配置」里——DB 管理删「专精路线配置」会一起清掉（回默认）；get_all_routes 排除。
 _SETTINGS_PROFESSION = "__mastery_settings__"
 _SETTINGS_DEFAULTS = {

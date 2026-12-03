@@ -55,6 +55,8 @@ def main():
         wait_for(folder / "descendant.ready")
         os.write(1, b"command stdout\n")
         os.write(2, b"command stderr\n")
+        if mode == "writer_command":
+            (folder / "command.wrote").touch()
         if outcome == "timeout":
             time.sleep(15)
         elif outcome == "failure":

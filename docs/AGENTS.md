@@ -18,4 +18,3 @@ Select document content from the affected [Mower boundary](../.agents/skills/mow
 
 - All documents strictly employ authoritative domain terms defined in [CONTEXT.md](../CONTEXT.md).
 - Avoid-list terms are banned across all documents.
-- External issue tracker numbers (`#xxx`) are strictly prohibited in documentation text and file names.

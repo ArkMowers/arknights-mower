@@ -25,4 +25,3 @@ Local contract for GitHub Actions under `.github/`. [mower-pre-push-checks](../.
 ## 3. Controlled Language
 
 - Workflow, job and step names keep their existing language; comments state current behavior.
-- Never introduce issue tracker numbers (`#xxx`).
