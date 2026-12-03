@@ -601,19 +601,19 @@ jobs:
           test -x smoke/mower/_internal/platform-tools/adb
           smoke/mower/_internal/platform-tools/adb version
           # 必备资源存在（PyInstaller 目录布局随版本变化，用 find 兜底）
-          find smoke/mower -name CHANGELOG.md | grep -q .
-          find smoke/mower -name logo.png | grep -q .
+          find smoke/mower -name CHANGELOG.md | grep . >/dev/null
+          find smoke/mower -name logo.png | grep . >/dev/null
           # 架构校验：file 输出必须与目标架构一致，不符即硬失败
           file smoke/mower/mower
           file smoke/mower/_internal/platform-tools/adb
           case "${arch}" in
             x64)
-              file smoke/mower/mower | grep -q "x86-64"
-              file smoke/mower/_internal/platform-tools/adb | grep -q "x86-64"
+              file smoke/mower/mower | grep "x86-64" >/dev/null
+              file smoke/mower/_internal/platform-tools/adb | grep "x86-64" >/dev/null
               ;;
             arm64)
-              file smoke/mower/mower | grep -q "aarch64"
-              file smoke/mower/_internal/platform-tools/adb | grep -q "aarch64"
+              file smoke/mower/mower | grep "aarch64" >/dev/null
+              file smoke/mower/_internal/platform-tools/adb | grep "aarch64" >/dev/null
               ;;
           esac
           # 动态库校验：把包内私有共享库目录加入搜索路径后检查解析结果
@@ -649,7 +649,8 @@ jobs:
           check_ldd smoke/mower/mower
           check_ldd smoke/mower/_internal/platform-tools/adb
           while IFS= read -r so; do
-            if file "${so}" | grep -q ELF; then
+            kind="$(file "${so}")"
+            if grep -q ELF <<< "${kind}"; then
               check_ldd "${so}"
             fi
           done < <(find smoke/mower -type f \( -name '*.so' -o -name '*.so.*' \) | sort)

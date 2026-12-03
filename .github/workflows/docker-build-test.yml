@@ -106,7 +106,7 @@ jobs:
             if [ "${health}" = "healthy" ]; then
               docker exec "${container_id}" \
                 curl --fail --silent --header 'token: runtime-smoke' http://127.0.0.1:58000/status \
-                | grep --quiet '"status"'
+                | grep '"status"' >/dev/null
               exit 0
             fi
 

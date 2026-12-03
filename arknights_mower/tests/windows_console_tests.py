@@ -32,8 +32,8 @@ class WindowsConsoleTests(unittest.TestCase):
                 return_value={"creationflags": 0x08000000},
             ),
             patch.object(
-                mumu_ipc.subprocess,
-                "run",
+                mumu_ipc,
+                "run_command",
                 side_effect=[Mock(stdout=x) for x in responses],
             ) as run,
         ):

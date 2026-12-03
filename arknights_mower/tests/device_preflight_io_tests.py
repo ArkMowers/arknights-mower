@@ -696,7 +696,7 @@ class DiscoveryIOTests(unittest.TestCase):
                         side_effect=run,
                     ),
                     patch(
-                        "arknights_mower.utils.device.mumu12ipc.core.subprocess.run",
+                        "arknights_mower.utils.device.mumu12ipc.core.run_command",
                         side_effect=run,
                     ),
                     patch(
