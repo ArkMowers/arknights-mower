@@ -10,7 +10,7 @@ CATALYST = "芯片助剂"
 VOUCHER = "采购凭证"
 PRICE = 90
 ENTRY = "MowerGrowthCatalyst@Begin"
-RECEIPT = "MowerGrowthCatalyst@Obtained"
+RECEIPT = "CreditShop-Bought"
 TASK_QUANTITY = ContextVar("maa_catalyst_quantity", default=1)
 MAX_PURCHASE = 99
 BALANCE_ENTRY = "MowerCatalystBalance@Begin"
@@ -75,16 +75,6 @@ def custom_tasks(count=None):
             "exceededNext": [],
             "next": [RECEIPT],
         },
-        RECEIPT: {
-            "algorithm": "OcrDetect",
-            "text": ["获得物资"],
-            "fullMatch": True,
-            "roi": [560, 135, 160, 45],
-            "action": "ClickRect",
-            "specificRect": [645, 665, 1, 1],
-            "postDelay": 1500,
-            "next": [],
-        },
     }
 
     result = {}
@@ -132,10 +122,6 @@ def entry_for_count(count):
     if type(count) is not int or not 1 <= count <= MAX_PURCHASE:
         raise ValueError("芯片助剂单次兑换数量必须为一至99个")
     return ENTRY if count == 1 else f"MowerGrowthCatalyst{count}@Begin"
-
-
-def receipt_for_count(count):
-    return entry_for_count(count).removesuffix("Begin") + "Obtained"
 
 
 @contextmanager
@@ -469,7 +455,5 @@ def record_callback(solver, message, payload, generation):
         run["failed_before_purchase"] = previous in (
             prefix + step for step in ("Begin", "RedTickets", "Find", "Swipe")
         ) or previous in (f"{prefix}Increase{step}" for step in range(1, run["count"]))
-    elif message in (20001, 20002) and (
-        node == receipt_for_count(run["count"]) or (node == "Obtained" and same_entry)
-    ):
+    elif message in (20001, 20002) and node == RECEIPT and same_entry:
         run["confirmed"] = finish_purchase(run["token"], success=True)

@@ -34,18 +34,13 @@ def test_custom_purchase_stops_at_one_item_without_manufacturing():
     assert tasks["MowerGrowthCatalyst@Quantity"]["text"] == ["1"]
     assert tasks["MowerGrowthCatalyst@Quantity"]["fullMatch"] is True
     assert tasks["MowerGrowthCatalyst@Purchase"]["next"] == [catalyst.RECEIPT]
-    receipt = tasks[catalyst.RECEIPT]
-    assert receipt["algorithm"] == "OcrDetect"
-    assert receipt["text"] == ["获得物资"]
-    assert receipt["fullMatch"] is True
-    x, y, width, height = receipt["roi"]
-    # The archived reward screen places the title at (593, 144), size 96 × 26.
-    assert x <= 593 and x + width >= 689
-    assert y <= 144 and y + height >= 170
-    assert receipt["next"] == []
+    assert catalyst.RECEIPT == "CreditShop-Bought"
+    assert catalyst.RECEIPT not in tasks
     assert tasks["MowerGrowthCatalyst@Swipe"]["maxTimes"] == 5
     for task in tasks.values():
-        assert set(task.get("next", []) + task.get("exceededNext", [])) <= tasks.keys()
+        assert set(
+            task.get("next", []) + task.get("exceededNext", [])
+        ) <= tasks.keys() | {catalyst.RECEIPT}
     serialized = json.dumps(tasks)
     assert "ChooseMax" not in serialized
     assert "OperProgress" not in serialized
@@ -66,9 +61,11 @@ def test_batch_task_sets_and_verifies_exact_quantity(count):
         assert 406 <= y < y + height <= 457
     assert tasks[prefix + "Find"]["next"] == [prefix + "Increase1"]
     assert tasks[prefix + f"Increase{count - 1}"]["next"] == [prefix + "Quantity"]
-    assert tasks[prefix + "Purchase"]["next"] == [catalyst.receipt_for_count(count)]
+    assert tasks[prefix + "Purchase"]["next"] == [catalyst.RECEIPT]
     for task in tasks.values():
-        assert set(task.get("next", []) + task.get("exceededNext", [])) <= tasks.keys()
+        assert set(
+            task.get("next", []) + task.get("exceededNext", [])
+        ) <= tasks.keys() | {catalyst.RECEIPT}
 
 
 def test_quantity_scope_loads_only_current_tasks_and_restores_after_error(tmp_path):
@@ -255,14 +252,14 @@ def test_real_callback_and_run_only_submit_custom_and_record_confirmed_purchase(
     solver, core = solver
 
     def running():
-        emit(solver, generation=object())
-        emit(solver, taskid=8)
-        emit(solver, chain="OperProgress")
+        emit(solver, generation=object(), first=[catalyst.ENTRY])
+        emit(solver, taskid=8, first=[catalyst.ENTRY])
+        emit(solver, chain="OperProgress", first=[catalyst.ENTRY])
         emit(solver, node="MowerGrowthCatalyst@Purchase")
         assert record.get_inventory_counts() == {"芯片助剂": 3, "采购凭证": 180}
-        emit(solver, message=20001)
+        emit(solver, message=20001, first=[catalyst.ENTRY])
         assert record.get_inventory_counts() == {"芯片助剂": 4, "采购凭证": 90}
-        emit(solver)
+        emit(solver, first=[catalyst.ENTRY])
         return False
 
     core.running.side_effect = running
@@ -283,13 +280,12 @@ def test_real_batch_callback_accounts_for_all_items_once(solver):
     record.save_inventory_counts({"芯片助剂": 0, "采购凭证": 450})
 
     def running():
+        emit(solver, node=catalyst.RECEIPT, first=["MowerGrowthCatalyst@Begin"])
         emit(solver, node=catalyst.RECEIPT)
-        emit(solver, node="Obtained", first=["MowerGrowthCatalyst@Begin"])
-        emit(solver, node="Obtained")
         emit(solver, node="Purchase", first=["MowerGrowthCatalyst5@Begin"])
         assert record.get_inventory_counts() == {"芯片助剂": 0, "采购凭证": 450}
-        emit(solver, node="Obtained", first=["MowerGrowthCatalyst5@Begin"])
-        emit(solver, node="Obtained", first=["MowerGrowthCatalyst5@Begin"])
+        emit(solver, node=catalyst.RECEIPT, first=["MowerGrowthCatalyst5@Begin"])
+        emit(solver, node=catalyst.RECEIPT, first=["MowerGrowthCatalyst5@Begin"])
         return False
 
     core.running.side_effect = running
@@ -401,7 +397,7 @@ def test_due_task_after_navigation_does_not_block_a_later_purchase(solver):
     core.append_task.assert_not_called()
     solver.find_next_task.return_value = None
     solver.scene_graph_navigation.side_effect = None
-    core.running.side_effect = lambda: (emit(solver), False)[1]
+    core.running.side_effect = lambda: (emit(solver, first=[catalyst.ENTRY]), False)[1]
     assert runner.purchase_catalyst(
         solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
     )
