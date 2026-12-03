@@ -4,7 +4,7 @@ import os
 from datetime import datetime
 from threading import Lock
 
-from arknights_mower.data import key_mapping, workshop_formula
+from arknights_mower.data import key_mapping
 from arknights_mower.solvers.record import save_inventory_counts
 from arknights_mower.utils.config import atomic_write
 from arknights_mower.utils.csv_utils import (
@@ -102,8 +102,8 @@ def restore_cached_inventory():
         for name, count in counts.items():
             if name not in key_mapping:
                 continue
-            exchange_balance = merged and name in EXCHANGE_ITEMS
-            if not (exchange_balance and count is None) and (
+            merged_marker = merged and (count is None or name in EXCHANGE_ITEMS)
+            if not (merged_marker and count is None) and (
                 type(count) is not int or count < 0
             ):
                 continue
@@ -111,7 +111,7 @@ def restore_cached_inventory():
             if (
                 name not in latest
                 or timestamp > latest[name][0]
-                or (exchange_balance and timestamp == latest[name][0])
+                or (merged_marker and timestamp == latest[name][0])
             ):
                 latest[name] = (timestamp, count)
 
@@ -308,13 +308,16 @@ def _合并历史路径():
 def 记录合并快照(at, 物品):
     """把当前合并库存（森空岛 + 数据库 + 本次扫描）记一条带时间戳的快照。
 
-    芯片助剂和采购凭证写入实际数量或 null。其他物品沿用完整快照的压缩格式，
-    省略零值，由读取端根据完整标记还原。
+    缺少读数的物品写入 null。芯片助剂和采购凭证保留显式零值，
+    其他已确认的零值由读取端根据完整标记还原。
     """
     path = _合并历史路径()
     counts = _exchange_balances(物品)
     for name, count in 物品.items():
         if not isinstance(name, str):
+            continue
+        if count is None:
+            counts[name] = None
             continue
         try:
             number = int(count)
@@ -433,19 +436,14 @@ def 读取仓库(记录快照时刻=None):
         logger.warning("仓库扫描: 没有可用的历史快照，仅使用本次扫描结果")
         最后一行时刻 = int(datetime.now().timestamp())
         最后一行物品 = {}
-    db_dict = {}
-    for k in workshop_formula.keys():
-        db_dict[k] = 0
-    db_dict.update(
-        {
-            name: count
-            for name, count in 最后一行物品.items()
-            if name in key_mapping
-            and is_skland_only_item(name)
-            and type(count) is int
-            and count >= 0
-        }
-    )
+    db_dict = {
+        name: count
+        for name, count in 最后一行物品.items()
+        if name in key_mapping
+        and is_skland_only_item(name)
+        and type(count) is int
+        and count >= 0
+    }
     db_dict.update(新物品1)
     time = 最后一行时刻
     # 旧库存行没有观测时间，从保留的扫描记录补回来源；部分扫描不清空未出现的物品。
@@ -473,8 +471,10 @@ def 读取仓库(记录快照时刻=None):
     db_dict.update(scanned_counts)
     from arknights_mower.utils.maa_catalyst import preserve_cloud
 
+    display_fallbacks = {}
     db_dict = save_inventory_counts(
         db_dict,
+        display_fallbacks=display_fallbacks,
         scanned_counts=scanned_counts,
         scanned_at=float(最后一行时刻),
         scanned_observed_at=scanned_observed_at,
@@ -593,14 +593,13 @@ def 读取仓库(记录快照时刻=None):
     classified_data["K未分类"] = {}
     for category, items in sort.items():
         classified_data[category] = {
-            item: {"number": 0, "sort": key_mapping[item][4], "icon": item}
+            item: {"number": None, "sort": key_mapping[item][4], "icon": item}
             for item in items
         }
 
-    for item, count in _exchange_balances(新物品).items():
-        classified_data["J芯片相关"][item]["number"] = count
-
-    for key, value in 新物品.items():
+    for key, value in (display_fallbacks | 新物品).items():
+        if key not in key_mapping:
+            continue
         found_category = False
         for category, items in sort.items():
             if key in items:
@@ -621,13 +620,19 @@ def 读取仓库(记录快照时刻=None):
 
     # 派生条目的 icon 用资源包里真实存在的图：经验卡合计用 EXP.webp，
     # 而不是「高级作战记录」（那是 B经验卡 分类下真实物料的图）。
+    experience = [
+        (classified_data["B经验卡"][item]["number"], per_record)
+        for item, per_record in (
+            ("基础作战记录", 200),
+            ("初级作战记录", 400),
+            ("中级作战记录", 1000),
+            ("高级作战记录", 2000),
+        )
+    ]
     classified_data["B经验卡"]["全部经验（计算）"] = {
-        "number": (
-            classified_data["B经验卡"]["基础作战记录"]["number"] * 200
-            + classified_data["B经验卡"]["初级作战记录"]["number"] * 400
-            + classified_data["B经验卡"]["中级作战记录"]["number"] * 1000
-            + classified_data["B经验卡"]["高级作战记录"]["number"] * 2000
-        ),
+        "number": sum(count * value for count, value in experience)
+        if all(count is not None for count, _ in experience)
+        else None,
         "sort": 9999999,
         "icon": "EXP",
     }
@@ -649,7 +654,12 @@ def 读取仓库(记录快照时刻=None):
 
     # 合并库存包含信物，不包含页面派生条目。
     if 记录快照时刻 is not None:
-        记录合并快照(记录快照时刻, 新物品)
+        unobserved = {
+            name for items in sort.values() for name in items if name not in 新物品
+        }
+        记录合并快照(
+            记录快照时刻, 新物品 | dict.fromkeys(unobserved | display_fallbacks.keys())
+        )
 
     return [
         classified_data,
@@ -703,7 +713,7 @@ def 读取仓库历史(limit=60):
     - depotresult.csv：每次扫仓库写一行，记录**识别到了什么**。识别模型只覆盖
       基础物品/消耗品，材料类（固源岩…）从来不在里面。
     - depotmerged.csv：每次扫描同时写一行**当前完整库存**（森空岛 + 数据库 + 扫描），
-      材料就靠它进历史。两项兑换余额缺失时保留空值，其他物品沿用完整快照的零值压缩。
+      材料就靠它进历史。缺少读数的物品保留空值，已确认的零值沿用快照压缩规则。
 
     两条线用同一个时间戳，这里按时间戳并成一条快照：不并的话两端物品集合对不上，
     材料与基础物品之间的差额永远算不出来。
@@ -737,7 +747,7 @@ def 读取仓库历史(limit=60):
         for name, count in 记录["items"].items():
             if not isinstance(name, str):
                 continue
-            if count is None and 记录["完整"] and name in EXCHANGE_ITEMS:
+            if count is None and 记录["完整"]:
                 items[name] = None
                 continue
             try:

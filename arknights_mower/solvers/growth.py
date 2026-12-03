@@ -69,11 +69,7 @@ def restore_chip_product(solver):
             delta.update(state["delta"])
         record._apply_inventory_delta(conn, delta)
         if state["delta"] and not state.get("produced"):
-            names = state["delta"]
-            conn.executemany(
-                "DELETE FROM inventory WHERE item_name=?", [(name,) for name in names]
-            )
-            record._mark_workshop_inventory(conn, names)
+            record._invalidate_inventory(conn, state["delta"], keep_last_confirmed=True)
         conn.execute("DELETE FROM growth_chip_restore")
         conn.commit()
     record.workshop_inventory_changed.set()

@@ -256,3 +256,52 @@ def test_unconfirmed_catalyst_exchange_retains_balances_in_both_inventory_views(
     check({"32001": 3, "4006": 571}, 9999999998)
     cloud(9999999999, 571, 3)
     check({"32001": 3, "4006": 571}, 9999999999)
+
+
+def test_interrupted_work_keeps_display_values_until_observed(stock):
+    from arknights_mower.utils.growth import calculate_growth_materials
+    from arknights_mower.utils.mastery_materials import MaterialBudget
+
+    names = ["先锋双芯片", "先锋芯片组", "芯片助剂"]
+    skills = {"items": {key_mapping[name][0]: {"name": name} for name in names}}
+    scans(stock, [])
+    record.save_inventory_counts({"先锋双芯片": 3, "先锋芯片组": 0})
+    with patch.object(record, "datetime") as clock:
+        clock.now.return_value.timestamp.return_value = 200
+        for _ in range(2):
+            record.invalidate_workshop_inventory(names, keep_last_confirmed=True)
+    for timestamp in (201, 202):
+        categories, exported, _ = depot.读取仓库(记录快照时刻=timestamp)
+        page = view_counts(categories)
+        assert [page[name] for name in names] == [3, 0, None]
+        budget = MaterialBudget.growth_preview({}, skills)
+        summary = calculate_growth_materials(
+            budget, [{"id": key_mapping[name][0], "count": 1} for name in names]
+        )
+        owned = {row["name"]: row["owned"] for row in summary["materials"]}
+        assert [owned[name] for name in names] == [3, 0, None]
+        assert not record.get_inventory_counts(names)
+        assert all(key_mapping[name][0] not in json.loads(exported) for name in names)
+        history = depot.读取仓库历史()[-1]["items"]
+        assert all(name in history and history[name] is None for name in names)
+        assert not record.restore_cached_inventory_counts([(100, {names[0]: 99})])
+    record.save_inventory_counts(
+        {names[0]: 0}, scanned_counts={names[0]: 0}, scanned_at=301
+    )
+    assert record.get_inventory_counts(names) == {names[0]: 0}
+    assert record.get_inventory_counts(names, for_display=True) == {
+        names[0]: 0,
+        names[1]: 0,
+        names[2]: None,
+    }
+
+
+def test_opening_empty_depot_cannot_establish_zero_stock(stock):
+    scans(stock, [])
+    page, exported, _ = depot.读取仓库(记录快照时刻=100)
+    history = depot.读取仓库历史()[-1]["items"]
+    for name in ("糖组", "招聘许可", "龙门币", "芯片助剂"):
+        assert view_counts(page)[name] is None
+        assert history[name] is None
+        assert name not in record.get_inventory_counts()
+        assert key_mapping[name][0] not in json.loads(exported)

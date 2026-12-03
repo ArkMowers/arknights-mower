@@ -689,7 +689,7 @@ def refresh_workshop_inventory(scheduler):
     names = workshop_inventory_names()
     if not names:
         return
-    invalidate_workshop_inventory(names)
+    invalidate_workshop_inventory(names, keep_last_confirmed=True)
     scheduler.仓库扫描()
 
 

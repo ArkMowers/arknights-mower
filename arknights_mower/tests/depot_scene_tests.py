@@ -745,6 +745,8 @@ def test_only_skland_items_need_no_extra_quantity_scan(scan):
 def test_complete_categories_clear_consumed_items_in_database_current_and_history(
     scan, monkeypatch, income_db
 ):
+    from unittest.mock import patch
+
     from arknights_mower.data import key_mapping
     from arknights_mower.solvers import record
 
@@ -763,6 +765,12 @@ def test_complete_categories_clear_consumed_items_in_database_current_and_histor
         scanned_counts={"技术调查补给": 7, "可露希尔珍藏券I": 1},
         scanned_at=100,
     )
+
+    with patch.object(record, "datetime") as clock:
+        clock.now.return_value.timestamp.return_value = 150
+        record.invalidate_workshop_inventory(["技术调查补给"], keep_last_confirmed=True)
+    assert "技术调查补给" not in record.get_inventory_counts()
+    assert record.get_inventory_counts(for_display=True)["技术调查补给"] == 7
 
     assert scan.solver.run() is True
 

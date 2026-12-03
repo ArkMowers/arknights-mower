@@ -127,7 +127,7 @@ def test_plan_summary_uses_remaining_target_levels_and_excludes_paid_training(
     from arknights_mower.solvers import record
     from arknights_mower.utils import mastery_db, mastery_recommendation, path
 
-    monkeypatch.setattr(record, "get_inventory_counts", lambda: {})
+    monkeypatch.setattr(record, "get_inventory_counts", lambda **_: {})
     data = resources()
     data["characters"] = {
         "char_test": {

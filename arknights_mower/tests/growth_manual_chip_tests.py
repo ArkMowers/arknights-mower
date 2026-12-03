@@ -34,7 +34,7 @@ def rows(summary):
     ],
 )
 def test_dual_chip_requires_own_profession_groups_and_whole_catalysts(stock, craftable):
-    calculator = budget(stock)
+    calculator = budget({"3213": 0, **stock})
     before = copy.deepcopy(calculator.inventory)
     summary = calculate_growth_materials(calculator, [{"id": "3213", "count": 4}])
     assert summary["craftable"] is craftable
@@ -53,6 +53,8 @@ def test_unknown_catalyst_balance_cannot_authorize_exchange_with_sufficient_vouc
     summary = calculate_growth_materials(
         budget({"3212": 8, "4006": 360}), [{"id": "3213", "count": 4}]
     )
+    assert rows(summary)["3213"]["owned"] is None
+    assert "4006" not in rows(summary)
     assert rows(summary)["32001"]["owned"] is None
     assert not rows(summary)["32001"]["craftable"]
     assert not summary["craftable"]

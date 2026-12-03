@@ -529,10 +529,13 @@ def test_cloud_sync_cannot_restore_running_state_over_success_receipt(
 
 def test_interrupted_run_never_replays_unchanged_inventory_after_restart(case):
     action = actions(case)[0]
+    names = ["技巧概要·卷1"]
+    before = record.get_inventory_counts(names)
     execution.save_attempt(action)
     execution.recover_attempts()
     assert execution.blocked(action)
     assert "技巧概要·卷1" not in record.get_inventory_counts()
+    assert record.get_inventory_counts(names, for_display=True) == before
     execution.recover_attempts()
     assert execution.blocked(action)
     # A real new observation, even with the same count, releases the failed action.
@@ -631,12 +634,15 @@ def test_chip_line_selects_actual_fastest_station_restores_and_never_changes_sta
 
 def test_chip_failure_restores_and_does_not_invent_output(case, chip_solver):
     action = actions(case, [{**case.goal, "module_id": "elite2"}])[0]
+    names = ["先锋双芯片", "芯片助剂"]
+    before = record.get_inventory_counts(names)
     chip_solver._select_manufacture_recipe.side_effect = RecognizeError("cancelled")
     with pytest.raises(RecognizeError):
         runner.manufacture_chips(
             chip_solver, action, datetime.now() + timedelta(minutes=5)
         )
     assert "先锋双芯片" not in record.get_inventory_counts()
+    assert record.get_inventory_counts(names, for_display=True) == before
     assert runner._chip_state() is None
 
 
@@ -952,11 +958,14 @@ def test_local_progress_is_not_applied_to_another_account(case):
 def test_partial_promotion_failure_does_not_invent_elite_or_keep_spendable_stock(case):
     case.snapshot["data"]["characters"][0].update(evolvePhase=0, level=1)
     action = actions(case, [{**case.goal, "module_id": "elite2"}])[0]
+    names = ["龙门币", "先锋芯片"]
+    before = record.get_inventory_counts(names)
     execution.save_attempt(action)
     execution.finish_attempt(action)
     merged, protected = execution.reconcile_snapshot(case.snapshot)
     assert merged["data"]["characters"][0]["evolvePhase"] == 0
     assert "龙门币" not in record.get_inventory_counts()
+    assert record.get_inventory_counts(names, for_display=True) == before
     assert "先锋芯片" not in record.get_inventory_counts()
     assert protected == set()  # Fresh inventory can release an unconfirmed failure.
 

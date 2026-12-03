@@ -224,8 +224,11 @@ def test_confirmed_output_does_not_dispatch_during_existing_training(crafting):
 
 
 def test_unconfirmed_batch_never_dispatches_or_retains_predicted_output(crafting):
+    names = ["技巧概要·卷3", "技巧概要·卷2"]
+    before = record.get_inventory_counts(names)
     assert crafting.run(confirmed=False) is False
     assert "技巧概要·卷3" not in record.get_inventory_counts()
+    assert record.get_inventory_counts(names, for_display=True) == before
     assert upgrades(crafting) == []
     crafting.notify.assert_called_once()
 

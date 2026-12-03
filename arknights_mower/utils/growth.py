@@ -70,8 +70,8 @@ def expand_chip_costs(materials, inventory):
         if missing:
             demand[group] += 2 * missing
             demand["32001"] += missing
-    if demand["32001"]:
-        demand["4006"] += 90 * max(0, demand["32001"] - inventory.get("32001", 0))
+    if demand["32001"] and "32001" in inventory:
+        demand["4006"] += 90 * max(0, demand["32001"] - inventory["32001"])
     return [{"id": iid, "count": count} for iid, count in demand.items() if count > 0]
 
 
@@ -111,9 +111,8 @@ def calculate_growth_materials(budget, materials):
     summary["manual_chips"] = any(
         row["id"].startswith("32") for row in summary["materials"]
     )
-    for row in summary["materials"] + summary["missing"]:
-        if row["id"] in ("32001", "4006"):
-            row["owned"] = budget.inventory.get(row["id"])
+    for row in summary["materials"] + summary["crafting"] + summary["missing"]:
+        row["owned"] = budget.inventory.get(row["id"])
     return summary
 
 
