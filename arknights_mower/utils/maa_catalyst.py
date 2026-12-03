@@ -265,6 +265,10 @@ def _needs_balance(value, uid):
     )
 
 
+def unconfirmed_balance_items(conn, uid):
+    return (CATALYST, VOUCHER) if _needs_balance(_read(conn), uid) else ()
+
+
 def balance_request(uid):
     from arknights_mower.solvers import record
 
@@ -290,11 +294,7 @@ def record_shop_balances(uid, token, balances):
         value = _read(conn)
         if not _needs_balance(value, uid) or value["token"] != token:
             return False
-        conn.executemany(
-            "INSERT INTO inventory(item_name, count) VALUES (?, ?) "
-            "ON CONFLICT(item_name) DO UPDATE SET count=excluded.count",
-            balances.items(),
-        )
+        record._write_inventory_counts(conn, balances)
         conn.executemany(
             "DELETE FROM workshop_inventory_pending WHERE item_name=?",
             [(name,) for name in balances],

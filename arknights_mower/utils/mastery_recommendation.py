@@ -168,12 +168,13 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
     result = {"operators": [], "has_data": False, "error": None}
     try:
         with open(get_path("@app/tmp/cultivate.json"), encoding="utf-8") as stream:
-            box = json.load(stream)["data"]
+            snapshot = json.load(stream)
+            box = snapshot["data"]
         if not box.get("characters"):
             raise ValueError("未找到干员数据")
         skills = growth_resources(get_skill_data())
         growth = growth_data(skills)
-        budget = MaterialBudget.growth_preview(box, skills)
+        budget = MaterialBudget.growth_preview(snapshot, skills)
         if char_id is None:
             result["goals"] = load_goals()
             catalog = price_catalog()

@@ -235,6 +235,7 @@ export function buildTrainingCost(forecast, resource = 'joint') {
  * 用来补缺，不能盖过后端结果。
  */
 export function computeDrawCount(items = {}, drawTierKey = '玉+卷') {
+  if (items?.[drawTierKey] === null) return NaN
   const derived = Number(items?.[drawTierKey])
   if (Number.isFinite(derived)) return derived
   return fallbackDrawCount(items, drawTierKey)
@@ -246,11 +247,12 @@ function fallbackDrawCount(items = {}, drawTierKey = '玉+卷') {
   // 既不画点也不算差额，而不是画出一个"抽数 0"的假点。
   if (!DRAW_SOURCE_KEYS.some((key) => Number.isFinite(Number(items?.[key])))) return NaN
 
-  const jade = Number(items['合成玉'] ?? 0)
-  const tickets = Number(items['寻访凭证'] ?? 0) + Number(items['十连寻访凭证'] ?? 0) * 10
-  const opOriginium = Number(items['至纯源石'] ?? 0)
-  const shards = Number(items['源石碎片'] ?? 0)
-  const rock = Number(items['固源岩'] ?? 0)
+  const count = (name) => (items[name] === null ? NaN : Number(items[name] ?? 0))
+  const jade = count('合成玉')
+  const tickets = count('寻访凭证') + count('十连寻访凭证') * 10
+  const opOriginium = count('至纯源石')
+  const shards = count('源石碎片')
+  const rock = count('固源岩')
   const base = jade + opOriginium * 180
   const rockShards = Math.floor(rock / 2)
 
@@ -622,7 +624,8 @@ export function buildItemHistory(snapshots, itemName) {
       Object.keys(EXP_SOURCE_WEIGHTS).some(hasItem)
     ) {
       value = Object.entries(EXP_SOURCE_WEIGHTS).reduce(
-        (total, [name, weight]) => total + Number(items[name] ?? 0) * weight,
+        (total, [name, weight]) =>
+          items[name] === null ? NaN : total + Number(items[name] ?? 0) * weight,
         0
       )
     }

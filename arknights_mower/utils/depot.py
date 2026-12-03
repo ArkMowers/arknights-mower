@@ -194,13 +194,20 @@ def 折算库存抽数(items):
     读取仓库与读取仓库历史原本各拼一遍入参，"十连寻访凭证 ×10 并入"这种口径漏改
     一处，页面上的抽数卡片和历史趋势线就会各说各话，所以只留这一份拼法。
     """
-    return 折算抽数(
+    counts = 折算抽数(
         _物品数量(items, "合成玉"),
         _物品数量(items, "寻访凭证") + _物品数量(items, "十连寻访凭证") * 10,
         _物品数量(items, "至纯源石"),
         _物品数量(items, "源石碎片"),
         _物品数量(items, "固源岩"),
     )
+
+    # Missing keys in older snapshots encode zero. Explicit null affects only
+    # the tiers whose formula includes that item.
+    for tier, source_count in zip(抽数档位, (3, 4, 5, 6)):
+        if any(items.get(name, 0) is None for name in 抽数来源[:source_count]):
+            counts[tier] = None
+    return counts
 
 
 # 派生档位的键名，供剔除旧值时引用；顺序与 折算抽数 的插入顺序一致（Python 3.7+

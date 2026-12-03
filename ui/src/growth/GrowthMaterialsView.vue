@@ -212,12 +212,12 @@ const missingList = computed(() =>
                 :title="
                   row.name +
                   '：库存 ' +
-                  (row.owned?.toLocaleString('zh-CN') ?? '—') +
+                  ((row.display_owned ?? row.owned)?.toLocaleString('zh-CN') ?? '—') +
                   ' / 需要 ' +
                   row.required.toLocaleString('zh-CN')
                 "
               >
-                {{ formatAmount(row.owned) }}
+                {{ formatAmount(row.display_owned ?? row.owned) }}
                 <em>/ {{ formatAmount(row.required) }}</em>
               </span>
               <span class="gp-meter growth-materials__tile-meter" aria-hidden="true">

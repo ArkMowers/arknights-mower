@@ -33,6 +33,25 @@ describe('材料页成品与合成状态', () => {
     expect(html).toContain('采购凭证 —')
   })
 
+  it('显示上次持有量时仍按可用库存判断备料', async () => {
+    const material = { id: '32001', name: '芯片助剂', owned: null, display_owned: 3, required: 1 }
+    const html = await renderToString(
+      createSSRApp(GrowthMaterialsView, {
+        totalGoals: 1,
+        summary: {
+          available: false,
+          craftable: false,
+          materials: [material],
+          missing: [{ ...material, count: 1 }],
+          crafting: []
+        }
+      })
+    )
+    expect(html.match(/芯片助剂：库存 3/g)).toHaveLength(2)
+    expect(html).toContain('资源待备')
+    expect(html).not.toContain('库存可以覆盖当前计划')
+  })
+
   it('底料足够但成品未备齐时显示可合成，不能从空原料缺口推断现货充足', () => {
     const { component, stop } = setup({
       available: false,

@@ -112,7 +112,10 @@ def calculate_growth_materials(budget, materials):
         row["id"].startswith("32") for row in summary["materials"]
     )
     for row in summary["materials"] + summary["crafting"] + summary["missing"]:
-        row["owned"] = budget.inventory.get(row["id"])
+        iid = row["id"]
+        row["owned"] = budget.inventory.get(iid)
+        if row["owned"] is None and iid in budget.display_inventory:
+            row["display_owned"] = budget.display_inventory[iid]
     return summary
 
 

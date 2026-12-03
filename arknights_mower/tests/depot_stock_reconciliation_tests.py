@@ -205,10 +205,7 @@ def test_invalidated_quantity_stays_unknown_until_a_new_explicit_observation(
 
 
 def test_unconfirmed_catalyst_exchange_retains_balances_in_both_inventory_views(stock):
-    from arknights_mower.utils.growth import (
-        calculate_growth_materials,
-        inventory_counts,
-    )
+    from arknights_mower.utils.growth import calculate_growth_materials
     from arknights_mower.utils.maa_catalyst import (
         begin_purchase,
         finish_purchase,
@@ -237,9 +234,22 @@ def test_unconfirmed_catalyst_exchange_retains_balances_in_both_inventory_views(
     def check(expected, at):
         page, exported, _ = depot.读取仓库(记录快照时刻=at)
         history = depot.读取仓库历史()[-1]["items"]
-        budget = MaterialBudget(skills, inventory_counts({}, skills, local=True), {})
-        summary = calculate_growth_materials(budget, [{"id": "32001", "count": 4}])
-        owned = {row["id"]: row["owned"] for row in summary["materials"]}
+        budget = MaterialBudget.growth_preview(
+            {"_mower_player": {"uid": "test"}}, skills
+        )
+        summary = calculate_growth_materials(
+            budget, [{"id": "32001", "count": 4}, {"id": "4006", "count": 1}]
+        )
+        owned = {
+            row["id"]: row.get("display_owned", row["owned"])
+            for row in summary["materials"]
+        }
+        assert summary["craftable"] is (at != 200)
+        if at == 200:
+            assert all(row["owned"] is None for row in summary["materials"])
+            assert not calculate_growth_materials(budget, [{"id": "4006", "count": 1}])[
+                "available"
+            ]
         for iid, name in (("32001", "芯片助剂"), ("4006", "采购凭证")):
             assert page["J芯片相关"][name]["number"] == expected.get(iid)
             assert history[name] == owned[iid] == expected.get(iid)
@@ -278,8 +288,16 @@ def test_interrupted_work_keeps_display_values_until_observed(stock):
         summary = calculate_growth_materials(
             budget, [{"id": key_mapping[name][0], "count": 1} for name in names]
         )
-        owned = {row["name"]: row["owned"] for row in summary["materials"]}
+        owned = {
+            row["name"]: row.get("display_owned", row["owned"])
+            for row in summary["materials"]
+        }
         assert [owned[name] for name in names] == [3, 0, None]
+        dual_only = calculate_growth_materials(budget, [{"id": "3213", "count": 1}])
+        assert not dual_only["available"] and not dual_only["craftable"]
+        assert dual_only["missing"]
+        assert dual_only["materials"][0]["owned"] is None
+        assert dual_only["materials"][0]["display_owned"] == 3
         assert not record.get_inventory_counts(names)
         assert all(key_mapping[name][0] not in json.loads(exported) for name in names)
         history = depot.读取仓库历史()[-1]["items"]

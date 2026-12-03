@@ -68,8 +68,6 @@ _DB_TABLE_STMTS = (
     ")",
     "CREATE TABLE IF NOT EXISTS inventory (item_name TEXT PRIMARY KEY, count INTEGER)",
     "CREATE TABLE IF NOT EXISTS inventory_last_confirmed (item_name TEXT PRIMARY KEY, count INTEGER)",
-    "CREATE TRIGGER IF NOT EXISTS inventory_observed AFTER INSERT ON inventory "
-    "BEGIN DELETE FROM inventory_last_confirmed WHERE item_name = NEW.item_name; END",
     "CREATE TABLE IF NOT EXISTS mastery_inventory_consumption ("
     "char_id TEXT NOT NULL, skill_index INTEGER NOT NULL, level INTEGER NOT NULL,"
     "PRIMARY KEY (char_id, skill_index, level))",
@@ -113,6 +111,7 @@ def _ensure_tables(conn):
     with _tables_lock:
         if _tables_created:
             return
+        conn.execute("DROP TRIGGER IF EXISTS inventory_observed")
         for stmt in _DB_TABLE_STMTS:
             conn.execute(stmt)
         pending_columns = {
@@ -1628,6 +1627,18 @@ def export_recycling_history(start_date, end_date):
         )
 
 
+def _write_inventory_counts(conn, counts):
+    conn.executemany(
+        "INSERT INTO inventory (item_name, count) VALUES (?, ?) "
+        "ON CONFLICT(item_name) DO UPDATE SET count = excluded.count",
+        counts.items(),
+    )
+    conn.executemany(
+        "DELETE FROM inventory_last_confirmed WHERE item_name = ?",
+        [(name,) for name in counts],
+    )
+
+
 def save_inventory_counts(
     inventorys: dict[str, int],
     *,
@@ -1782,12 +1793,7 @@ def save_inventory_counts(
                     if name in protected
                 ],
             )
-        cursor = conn.cursor()
-        cursor.executemany(
-            "INSERT INTO inventory (item_name, count) VALUES (?, ?) "
-            "ON CONFLICT(item_name) DO UPDATE SET count = excluded.count",
-            list(effective.items()),
-        )
+        _write_inventory_counts(conn, effective)
         if display_fallbacks is not None:
             # A legacy row without a dated source can be shown, but cannot date a new snapshot.
             display_fallbacks.update(
@@ -1857,10 +1863,6 @@ def restore_cached_inventory_counts(snapshots):
                 ):
                     continue
                 conn.execute(
-                    "INSERT INTO inventory (item_name, count) VALUES (?, ?)",
-                    (name, count),
-                )
-                conn.execute(
                     "INSERT INTO workshop_inventory_updates (item_name, observed_at) VALUES (?, ?) "
                     "ON CONFLICT(item_name) DO UPDATE SET observed_at = excluded.observed_at",
                     (name, timestamp),
@@ -1870,6 +1872,7 @@ def restore_cached_inventory_counts(snapshots):
                     (name,),
                 )
                 restored[name] = count
+        _write_inventory_counts(conn, restored)
         conn.commit()
     if restored:
         workshop_inventory_changed.set()
@@ -1885,6 +1888,22 @@ def get_inventory_counts(item_names: list[str] | None = None, *, for_display=Fal
         query = f"SELECT * FROM ({query}) WHERE item_name IN ({placeholders})"
     with _conn() as conn:
         return dict(conn.execute(query, item_names or ()))
+
+
+def get_growth_preview_inventory(uid):
+    """Read spendable quantities and their display fallbacks from one SQLite snapshot."""
+    from arknights_mower.utils.maa_catalyst import unconfirmed_balance_items
+
+    with _conn() as conn:
+        conn.execute("BEGIN")
+        available = dict(conn.execute("SELECT item_name, count FROM inventory"))
+        retained = dict(
+            conn.execute("SELECT item_name, count FROM inventory_last_confirmed")
+        )
+        for name in unconfirmed_balance_items(conn, uid):
+            if name in available:
+                retained[name] = available.pop(name)
+    return available, retained
 
 
 def _apply_inventory_delta(conn, delta):

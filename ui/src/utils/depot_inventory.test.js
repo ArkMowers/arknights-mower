@@ -588,6 +588,26 @@ describe('summarizeItemHistory', () => {
 })
 
 describe('computeDrawCount', () => {
+  it('跳过含空读数的折算点，保留可计算的档位及实测零值', () => {
+    expect(computeDrawCount({ 合成玉: 600, '玉+卷': null })).toBeNaN()
+    expect(computeDrawCount({ 合成玉: 600, 源石碎片: null }, '玉+卷+石')).toBe(1)
+    expect(computeDrawCount({ 合成玉: 600, 源石碎片: null }, '额外+碎片')).toBeNaN()
+    const snapshots = [
+      { at: 100, complete: true, items: { 合成玉: 600, 高级作战记录: 1 } },
+      { at: 200, complete: true, items: { 合成玉: null, 高级作战记录: null } },
+      { at: 300, complete: true, items: { 合成玉: 0, 高级作战记录: 0 } }
+    ]
+    for (const [name, initial] of [
+      ['玉+卷', 1],
+      ['全部经验（计算）', 2000]
+    ]) {
+      expect(buildItemHistory(snapshots, name)).toEqual([
+        { at: 100, value: initial },
+        { at: 300, value: 0 }
+      ])
+    }
+  })
+
   const derived = {
     '玉+卷': 20,
     '玉+卷+石': 23,

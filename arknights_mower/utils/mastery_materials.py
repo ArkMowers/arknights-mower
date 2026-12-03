@@ -14,6 +14,7 @@ class MaterialBudget:
         )
 
         self.ingredient_reserves = workshop_material_reserves(self.items)
+        self.display_inventory = {}
         self.formulas = workshop_formula
         self.inventory = {key: max(0, int(value)) for key, value in inventory.items()}
         ids = {item["name"]: key for key, item in self.items.items()}
@@ -45,31 +46,38 @@ class MaterialBudget:
             self._depth(key, set())
 
     @classmethod
-    def growth_preview(cls, box, skills):
+    def growth_preview(cls, snapshot, skills):
         from arknights_mower.data import workshop_formula
-        from arknights_mower.solvers.record import get_inventory_counts
+        from arknights_mower.solvers.record import get_growth_preview_inventory
         from arknights_mower.utils.growth import BATTLE_RECORD_EXP, inventory_counts
         from arknights_mower.utils.workshop_material_policy import (
             protected_workshop_materials,
         )
 
-        counts = get_inventory_counts(for_display=True)
-        stock = inventory_counts(
-            box,
+        def stock_by_id(counts):
+            stock = inventory_counts(
+                snapshot.get("data", {}),
+                skills,
+                local=True,
+                local_counts={
+                    name: value for name, value in counts.items() if value is not None
+                },
+            )
+            if any(iid not in stock for iid in BATTLE_RECORD_EXP):
+                stock.pop("growth_exp", None)
+            return stock
+
+        uid = str(snapshot.get("_mower_player", {}).get("uid", ""))
+        available, retained = get_growth_preview_inventory(uid)
+        budget = cls(
             skills,
-            local=True,
-            local_counts={
-                name: value for name, value in counts.items() if value is not None
-            },
-        )
-        if any(iid not in stock for iid in BATTLE_RECORD_EXP):
-            stock.pop("growth_exp", None)
-        return cls(
-            skills,
-            stock,
+            stock_by_id(available),
             workshop_formula,
             blocked_materials=protected_workshop_materials(),
         )
+        if retained:
+            budget.display_inventory = stock_by_id(available | retained)
+        return budget
 
     def _depth(self, key, visiting):
         if key in visiting:
@@ -286,7 +294,8 @@ def plan_material_summary(planned_keys, goals=(), targets=None):
     from arknights_mower.utils.path import get_path
 
     with open(get_path("@app/tmp/cultivate.json"), encoding="utf-8") as stream:
-        box = json.load(stream)["data"]
+        snapshot = json.load(stream)
+    box = snapshot["data"]
     skills = growth_resources(get_skill_data())
     saved = {
         f"{p['char_id']}_{p['skill_index']}": p
@@ -305,7 +314,7 @@ def plan_material_summary(planned_keys, goals=(), targets=None):
             plan["target_level"] = targets[key]
         plans.append(plan)
     entries = material_entries(box, skills, plans, goals)
-    summary = MaterialBudget.growth_preview(box, skills).calculate_plan(
+    summary = MaterialBudget.growth_preview(snapshot, skills).calculate_plan(
         entries, growth=True
     )
     missing_operators = set(summary["missing_skills"])
