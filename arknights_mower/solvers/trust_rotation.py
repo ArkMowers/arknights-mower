@@ -146,7 +146,10 @@ def run_trust_rotation(device, recog, next_task_time):
 
 class TrustRotationSolver(SceneGraphSolver, BaseMixin):
     SELECTOR_NAME = ((20, 160), (350, 205))
+    SELECTOR_CONFIRM = ((1350, 970), (1770, 1075))
     ACTIVITY_NAME = ((1440, 650), (1690, 695))
+    ACTIVITY_TITLE = ((620, 15), (1020, 100))
+    ACTIVITY_PANEL = ((1260, 15), (1860, 110))
 
     ASSISTANT_POINTS = ((635, 350), (275, 800), (515, 800), (755, 800), (995, 800))
     ASSISTANT_TRUST = (
@@ -207,8 +210,10 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
 
     def _require(self, text, scope):
         self._wait_for_ready()
-        if text not in self._text(scope):
+        observed = self._text(scope)
+        if text not in observed:
             raise TrustReadingError(f"未确认{text}页面，停止信赖选人")
+        return observed
 
     def _trust(self, scope):
         value = parse_trust(self._text(scope))
@@ -296,7 +301,7 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
         self._require("进驻总览", ((25, 120), (360, 245)))
 
     def _prepare_selection(self):
-        self._require("确认", ((1350, 970), (1770, 1075)))
+        self._require("确认", self.SELECTOR_CONFIRM)
         if skill_priority_active(self.recog.img[20:90, 1100:1170]):
             self.tap((1140, 55))
         if skill_priority_active(self.recog.img[20:90, 1100:1170]):
@@ -456,6 +461,28 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
             self.assistant_names[index] = name
         return "replaced"
 
+    def _open_activity_selection(self, title):
+        room = re.search(r"活动室\s*(B\d{3})", title)
+        profile = self.performance_profile
+        for attempt in range(2):
+            if attempt and (
+                room is None
+                or room[1] not in self._text(self.ACTIVITY_TITLE)
+                or "当前使用者信息" not in self._text(self.ACTIVITY_PANEL)
+            ):
+                break
+            deadline = min(self.deadline, monotonic() + profile.transition_timeout)
+            self.tap((1560, 460))
+            while True:
+                self._wait_for_ready()
+                if "确认" in self._text(self.SELECTOR_CONFIRM):
+                    return
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    break
+                self.sleep(min(profile.poll_interval, remaining))
+        raise TrustReadingError("未确认进入活动室选人页面")
+
     def _activity_rooms(self):
         # Pan the map instead of entering or changing the four functional rooms.
         for _ in range(2):
@@ -473,8 +500,8 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
         for point in sorted(rooms, key=lambda p: (p[1], p[0])):
             self._check_budget()
             self.tap(point)
-            self._require("活动室", ((620, 15), (1020, 100)))
-            panel = ((1260, 15), (1860, 110))
+            title = self._require("活动室", self.ACTIVITY_TITLE)
+            panel = self.ACTIVITY_PANEL
             if "当前使用者信息" not in self._text(panel):
                 self.tap((95, 410))  # At most one user-tab click per room.
             self._require("当前使用者信息", panel)
@@ -482,7 +509,7 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
                 ((1480, 705), (1660, 775)), ((1430, 245), (1705, 775))
             )
             if trust is None or trust >= replacement_limit(self.prefer, self.threshold):
-                self.tap((1560, 460))
+                self._open_activity_selection(title)
                 if self._replace("activity", trust) == "full":
                     self._leave_selection()
                     self.tap((65, 55))

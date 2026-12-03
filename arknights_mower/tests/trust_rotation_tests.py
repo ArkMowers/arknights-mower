@@ -932,6 +932,98 @@ def test_unbuilt_rooms_receive_no_clicks():
     obj.tap.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "transition,expected_clicks",
+    [
+        ("immediate", 1),
+        ("delayed", 1),
+        ("first_click_lost", 2),
+        ("unchanged", 2),
+        ("other_room", 1),
+    ],
+)
+def test_activity_selection_entry_requires_the_confirmed_page(
+    transition, expected_clicks, monkeypatch
+):
+    obj = solver()
+    obj._require = trust.TrustRotationSolver._require.__get__(obj)
+    obj._selection_profile_snapshot = SimpleNamespace(
+        poll_interval=0.5, transition_timeout=3
+    )
+    obj._ocr = Mock(
+        return_value=[([[680, 50], [780, 50], [780, 90], [680, 90]], "活动室", 0.99)]
+    )
+    obj._assignment_trust = Mock(return_value=200)
+    now, page, opens_at, clicks = 0.0, "map", None, 0
+    confirm_scope = ((1350, 970), (1770, 1075))
+
+    def advance(seconds=1):
+        nonlocal now, page
+        now += seconds
+        if opens_at is not None and now >= opens_at and page == "room":
+            page = "selection"
+
+    def tap(point):
+        nonlocal page, opens_at, clicks
+        if point == (1140, 465):
+            assert page == "map"
+            page = "room"
+        elif point == (1560, 460):
+            assert page == "room"
+            clicks += 1
+            if (
+                transition == "immediate"
+                or transition == "first_click_lost"
+                and clicks == 2
+            ):
+                opens_at = now + 1
+            elif transition == "delayed":
+                opens_at = now + 2
+            elif transition == "other_room":
+                page = "other_room"
+        elif point == (65, 55):
+            assert page == "room"
+            page = "map"
+        else:
+            pytest.fail(f"Unexpected tap at {point}")
+        advance()
+
+    def text_at(scope):
+        if page == "map" and scope == ((25, 120), (360, 245)):
+            return "进驻总览"
+        if page in ("room", "other_room"):
+            if scope == ((620, 15), (1020, 100)):
+                return "活动室B306" if page == "room" else "活动室B206"
+            if scope == ((1260, 15), (1860, 110)):
+                return "当前使用者信息"
+        if page == "selection" and scope == confirm_scope:
+            return "确认"
+        return ""
+
+    def replace(kind, current_trust):
+        nonlocal page, opens_at
+        obj._require("确认", confirm_scope)
+        opens_at = None
+        page = "room"
+        return "replaced"
+
+    monkeypatch.setattr(trust, "monotonic", lambda: now)
+    obj.tap.side_effect = tap
+    obj.sleep = advance
+    obj._text = text_at
+    obj._replace = Mock(side_effect=replace)
+
+    if transition in ("unchanged", "other_room"):
+        with pytest.raises(trust.TrustReadingError):
+            obj._activity_rooms()
+        obj._replace.assert_not_called()
+    else:
+        obj._activity_rooms()
+        obj._replace.assert_called_once_with("activity", 200)
+        assert page == "map"
+    assert clicks == expected_clicks
+
+
 def test_eight_built_positions_are_checked_and_no_working_roster_is_mutated():
     obj = solver()
     ordinary = {"白铁": {"current_room": "room_1_1", "mood": 20}}
@@ -960,6 +1052,7 @@ def test_full_activity_candidates_skip_remaining_built_rooms():
     )
     obj._text = Mock(return_value="当前使用者信息")
     obj._assignment_trust = Mock(return_value=200)
+    obj._open_activity_selection = Mock()
     obj._replace = Mock(return_value="full")
     obj._leave_selection = Mock()
     obj._activity_rooms()
