@@ -533,14 +533,16 @@ def auto_schedule_mastery_tasks(*, inventory=None):
     for op in operators:
         if op.get("mastery_error"):
             continue
-        schedule_conflict = trainee_schedule_conflict(op["name"])
+        pending_skills = []
         for rec in op.get("recommendations", []):
-            if (op["char_id"], rec["skill_index"]) not in plan_set:
-                continue
-            plan = plan_set[(op["char_id"], rec["skill_index"])]
-            if rec.get("current_level", 0) >= plan.get("target_level", 3):
-                continue
+            plan = plan_set.get((op["char_id"], rec["skill_index"]))
+            if plan and rec.get("current_level", 0) < plan.get("target_level", 3):
+                pending_skills.append((plan, rec))
+        if not pending_skills:
+            continue
 
+        schedule_conflict = trainee_schedule_conflict(op["name"])
+        for plan, rec in pending_skills:
             from collections import Counter
 
             needed = Counter()
