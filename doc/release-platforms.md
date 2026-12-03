@@ -11,8 +11,7 @@ Linux x64、Linux ARM64 与 macOS ARM64 产物，另生成供现有 Android 宿�
 要求 workflow 已经存在于默认分支。维护者可以在运行时选择包含发布文件的目标
 分支，再输入版本号。
 
-如果默认分支没有 `prepare-release.yml`，请使用下文的[外部 tag 入口](#外部-tag)，
-并在推送前检查目标提交和版本号。
+如果默认分支没有 `prepare-release.yml`，请按[外部 tag](#外部-tag)流程发布。
 
 发布准备任务按照以下顺序处理目标分支：
 
@@ -26,9 +25,12 @@ Linux x64、Linux ARM64 与 macOS ARM64 产物，另生成供现有 Android 宿�
 5. 将 tag 名称和提交 SHA 传给 `release-build.yml`，在同一次 workflow 链路中
    继续构建和发布。
 
-Release PR 合入后，维护者可以从 GitHub Actions 运行发布准备任务。`release-build.yml` 在完整包
-全部上传到主仓 Release 后请求 MowerRelease 镜像完整包并生成 OTA；因此每个版本
-不需要另开 OTA 发布 PR。OTA 仅为 Windows x64 和 Android ARM64 生成，包含 Nightly。Linux 与 macOS ARM64 使用完整包。即时跨仓库触发需要主仓配置仅授权 MowerRelease
+默认分支包含 `prepare-release.yml` 时，维护者可在 Release PR 合入目标分支后，从 GitHub Actions
+选择该分支并运行发布准备任务。
+
+`release-build.yml` 在完整包全部上传到主仓 Release 后，请求 MowerRelease 镜像完整包并生成 OTA。
+每个版本无须另开 OTA 发布 PR。OTA 仅为 Windows x64 和 Android ARM64 生成，包含 Nightly。
+Linux 与 macOS ARM64 使用完整包。即时跨仓库触发需要主仓配置仅授权 MowerRelease
 Contents 写入的 `MOWER_RELEASE_TOKEN`；未配置时，MowerRelease 每五分钟
 自动检查最新 Release 并补发 OTA。主仓随后向 Android 仓库发送 `mower-release`
 事件，提醒其检查新版本并按需打包 APK；这需要主仓配置仅授权
@@ -46,8 +48,8 @@ Contents 写入的 `MOWER_RELEASE_TOKEN`；未配置时，MowerRelease 每五分
 创建并推送 tag 前，确认目标提交已合入目标分支，版本文件和 `CHANGELOG.md`
 已按需更新。
 
-需要自动更新版本文件和 `CHANGELOG.md` 时，运行[发布准备](#发布准备)任务。
-共享构建由发布准备任务或 tag 触发。
+默认分支包含 `prepare-release.yml` 时，可运行[发布准备](#发布准备)任务自动更新
+版本文件和 `CHANGELOG.md`。共享构建由发布准备任务或 tag 触发。
 
 ## 版本与 Release 类型
 
