@@ -22,4 +22,3 @@ Local contract for Python backend implementation under `arknights_mower/`.
 ## 4. Prose & Language Standards
 
 - All code comments, docstrings, and commit messages adhere strictly to domain terms in [CONTEXT.md](../CONTEXT.md).
-- Never introduce issue tracker numbers (`#xxx`).

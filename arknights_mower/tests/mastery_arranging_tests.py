@@ -162,7 +162,7 @@ def test_final_stage_still_arranges_initial_speed_support(target):
 
 
 def reliable_empty_room():
-    """reconcile 读房交给开始流程的「训练位确实空着」可信房态（#100）。
+    """reconcile 读房交给开始流程的「训练位确实空着」可信房态。
 
     slots_reliable=True = `_read_slots_checked` 过了场景闸门、确实读到两个槽位；
     只有这种空位才等价于「换人核验该换人」。读浮窗失败的空串不在此列——
@@ -174,8 +174,8 @@ def reliable_empty_room():
 def _to_seconds(dt):
     """fake execute_time(datetime) → read_time 秒；None → None（倒计时读失败）。
 
-    #73 三态倒计时：_read_train_countdown3 改读 read_time 返回秒（None/0/正数）。
-    #211：0（00:00:00）是待收取、训练位锁定，与 None（空闲）语义不同——空闲房应传
+    三态倒计时：_read_train_countdown3 改读 read_time 返回秒（None/0/正数）。
+    0（00:00:00）是待收取、训练位锁定，与 None（空闲）语义不同——空闲房应传
     None，待收取才传 START（=now，秒 0）。
     """
     if dt is None:
@@ -186,7 +186,7 @@ def _to_seconds(dt):
 def _mastery_canvas(lit):
     """构造 1080p 画布，点亮主面板前 lit 颗专精图标。
 
-    #76：主面板专精图标在训练中 = 当前步目标级（亮 N 颗=专N），模拟当前步级。
+    主面板专精图标在训练中 = 当前步目标级（亮 N 颗=专N），模拟当前步级。
     """
     img = np.zeros((1080, 1920, 3), dtype=np.uint8)
     for i, ((x0, y0), (x1, y1)) in enumerate(mastery_reader.MASTERY_ICON_PIPS):
@@ -219,7 +219,7 @@ class FixedDateTime(datetime):
 
 
 class TestArrangingConvergence(unittest.TestCase):
-    """#18 模拟场景测试：fake solver 驱动真实 _start_new_training，断言有限步内收敛。
+    """模拟场景测试：fake solver 驱动真实 _start_new_training，断言有限步内收敛。
 
     _start_new_training 内 `from mastery_db import update_plan_status` 是函数体内局部
     import，因此要 patch 源模块 mastery_db / email，而非 mastery 模块本身。
@@ -233,7 +233,7 @@ class TestArrangingConvergence(unittest.TestCase):
 
         advance：每轮 now() 额外前跳的时长。freeze 测试传 timedelta(minutes=1)
         让 5 分钟 deadline 几秒内可触发；其余场景传 0（冻结时钟）即可。
-        room：reconcile 已读的房态（#93 复用路径）；None = 冷启动现读（默认）。
+        room：reconcile 已读的房态（复用路径）；None = 冷启动现读（默认）。
         """
 
         class Clock(FixedDateTime):
@@ -247,7 +247,7 @@ class TestArrangingConvergence(unittest.TestCase):
         clock = Clock if advance else FixedDateTime
         with (
             patch.object(mastery, "datetime", clock),
-            # #73 三态倒计时在 reader 层算结束时刻（datetime.now()+秒）→ reader 的
+            # 三态倒计时在 reader 层算结束时刻（datetime.now()+秒）→ reader 的
             # datetime 也要冻结，否则占用重排时间用真实时钟、断言时间漂移
             patch.object(mastery_reader, "datetime", clock),
             patch("arknights_mower.utils.mastery_db.update_plan_status") as upd,
@@ -279,7 +279,7 @@ class TestArrangingConvergence(unittest.TestCase):
             solver.train_scene.side_effect = self._seq(scenes, scene_fallback)
         else:
             solver.train_scene.return_value = scene
-        # #73 三态倒计时：读 read_time 返回秒（None=读失败 / 0=00:00:00 / >0=有值）
+        # 三态倒计时：读 read_time 返回秒（None=读失败 / 0=00:00:00 / >0=有值）
         solver.read_time.return_value = _to_seconds(execute_time)
         solver.get_agent_from_room.return_value = (
             slots if slots else [{"agent": ""}, {"agent": ""}]
@@ -297,7 +297,7 @@ class TestArrangingConvergence(unittest.TestCase):
 
     # --- 死循环回归：TRAIN_SKILL_SELECT 无限停留 ---
     def test_freeze_skill_select_does_not_infinite_loop(self):
-        """#19 修复前 TRAIN_SKILL_SELECT 分支无超时退出会永远循环。
+        """修复前 TRAIN_SKILL_SELECT 分支无超时退出会永远循环。
 
         现在：经训练位确认进入 219 后若一直卡在 219（ctap 不导航），5 分钟
         deadline 后走统一超时出口 → 置 failed + back() 退出。时钟每轮推进，
@@ -312,7 +312,7 @@ class TestArrangingConvergence(unittest.TestCase):
         ]
         solver = self.make_solver(scenes=scenes)
         plan = make_plan()
-        # #100：reconcile 读到「训练位确实空着」→ 先换人再进 219（本用例只关心 219 卡死）
+        # reconcile 读到「训练位确实空着」→ 先换人再进 219（本用例只关心 219 卡死）
         _, upd = self.run_arranging(
             solver, plan, advance=timedelta(minutes=1), room=reliable_empty_room()
         )
@@ -342,7 +342,7 @@ class TestArrangingConvergence(unittest.TestCase):
     def test_wrong_operator_triggers_swap(self):
         # 场景推进：TRAIN_MAIN(读槽位发现坐错人→换人) → 浮窗(choose_train 后还开着→关掉)
         # → TRAIN_MAIN(训练位已确认→点开技能选择页) → TRAIN_SKILL_SELECT(读档位→ctap，
-        # 此后停 219，推进时钟收敛)。#100 起兜底读也过闸门（读前 217、读后确认 205）。
+        # 此后停 219，推进时钟收敛)。兜底读也过闸门（读前 217、读后确认 205）。
         solver = self.make_solver(
             scenes=[
                 Scene.TRAIN_MAIN,  # 迭代1：读倒计时(无) → 兜底重读槽位
@@ -362,7 +362,7 @@ class TestArrangingConvergence(unittest.TestCase):
     def test_empty_slot_triggers_swap(self):
         """无倒计时 + **可靠读到**训练位为空：通过 choose_train 换入计划干员。
 
-        #100：空串只有配上 `room.slots_reliable`（reconcile 那次读取过了场景闸门）
+        空串只有配上 `room.slots_reliable`（reconcile 那次读取过了场景闸门）
         才是「确实没人」；读浮窗失败的空串是另一回事——见下面两条红测试。
         """
         solver = self.make_solver(
@@ -379,7 +379,7 @@ class TestArrangingConvergence(unittest.TestCase):
         solver.choose_train.assert_called()
         self.assertEqual(solver.choose_train.call_args[0][0], ["Current", "测试干员"])
 
-    # --- #100 闸门：读不到训练位 ≠ 训练位是空的（读不到不换人，稳为先） ---
+    # --- 闸门：读不到训练位 ≠ 训练位是空的（读不到不换人，稳为先） ---
     def test_unreadable_slot_raises_skips_swap(self):
         """get_agent_from_room 抛异常（OCR 坏名 KeyError 等）＝读失败，不是空位：
         不得 choose_train，保持 idle 重排退出（旧代码把空串当空位直接换人）。"""
@@ -410,7 +410,7 @@ class TestArrangingConvergence(unittest.TestCase):
 
     # --- 00:00:00 待收取：训练位锁定，不换人 ---
     def test_waiting_collect_zero_exits_without_swap(self):
-        """#211：00:00:00（待收取，有倒计时值为 0）→ 训练位锁定，保持 idle 退出，
+        """00:00:00（待收取，有倒计时值为 0）→ 训练位锁定，保持 idle 退出，
         不触发坐错人换人（旧 _read_train_countdown 把 zero 折叠成 None、误判空闲，
         会换入锁定的训练位，原靠 train_slot_locked 兜底）。"""
         solver = self.make_solver(
@@ -454,9 +454,9 @@ class TestArrangingConvergence(unittest.TestCase):
     def test_slot_check_closes_room_detail_instead_of_back(self):
         """room 为 None（冷启动）时兜底重读槽位：关浮窗必须点关闭按钮，不能 back 退房间。
 
-        #100 起兜底重读走 `_read_slots_checked`（读前确认 217、读后确认浮窗 205，读后
+        兜底重读走 `_read_slots_checked`（读前确认 217、读后确认浮窗 205，读后
         自己点关闭按钮）——不再是调用方无条件 `_close_room_detail`（浮窗没开时那一下
-        会把人点出训练室）。本用例守住「关浮窗走关闭按钮」这条（#78 / 35a86834）。
+        会把人点出训练室）。本用例守住「关浮窗走关闭按钮」这条（35a86834）。
         """
         scenes = [
             Scene.TRAIN_MAIN,  # 迭代1：读倒计时(无) → 兜底重读槽位
@@ -487,7 +487,7 @@ class TestArrangingConvergence(unittest.TestCase):
         def fake_read(*args, **kwargs):
             read_count["n"] += 1
             # 前几次（读占用×N）无倒计时（空闲 → 读失败 None，不占用）；确认流程
-            # 读到有效倒计时（7200）确认开始——219 不再读倒计时（#72）
+            # 读到有效倒计时（7200）确认开始——219 不再读倒计时
             return None if read_count["n"] <= 3 else 7200
 
         scenes = [
@@ -508,7 +508,7 @@ class TestArrangingConvergence(unittest.TestCase):
 
     # --- 技能升级页确认按钮：必须用 skill_confirm 模板定位，不用旧坐标 ---
     def test_upgrade_confirm_taps_skill_confirm_position(self):
-        """#53 实机：升级确认按钮在 (1574,896)-(1870,968)，旧坐标 (0.87w,0.9h)=(1670,972)
+        """实机：升级确认按钮在 (1574,896)-(1870,968)，旧坐标 (0.87w,0.9h)=(1670,972)
         会点到按钮下方、关掉弹窗退回技能选择页死循环。确认必须点 skill_confirm 按钮中心。
         """
         skill_confirm_pos = ((1563, 832), (1880, 1048))  # find 返回的可点区域
@@ -559,7 +559,7 @@ class TestArrangingConvergence(unittest.TestCase):
         )
 
     def test_confirm_after_skill_select_backs_to_main_before_countdown(self):
-        """#89：确认升级后游戏自动退回技能选择页（真 219，读不出倒计时）——必须 back
+        """确认升级后游戏自动退回技能选择页（真 219，读不出倒计时）——必须 back
         一次回训练室主页面（217）再读倒计时（§5.2 第 3 步「再退出一次」），否则 219
         左下角是协助位天赋文本、会被 OCR 当倒计时反复读甚至假确认开始。
         """
@@ -609,11 +609,11 @@ class TestArrangingConvergence(unittest.TestCase):
         self.assertLess(call_names.index("back"), call_names.index("read_time"))
         self.assertEqual(solver.read_time.call_count, 1)
 
-    # --- #72：未经身份确认的 219（重启停在技能选择页/手动进入）→ 不数星星、不点技能行 ---
+    # --- 未经身份确认的 219（重启停在技能选择页/手动进入）→ 不数星星、不点技能行 ---
     def test_misjudged_skill_select_no_identity_exits(self):
         """未经身份确认的 219：倒计时、面板文字都不可读（技能选择页读不到主面板区域）
         → 数星星前无身份确认，星星可能误读非零值（误开训练/误判完成）→ 保持 idle
-        重排退出，绝不 ctap/tap。这是 #72 的核心红测试（旧代码在此会 ctap）。"""
+        重排退出，绝不 ctap/tap。这是核心红测试（旧代码在此会 ctap）。"""
         solver = self.make_solver(
             scene=Scene.TRAIN_SKILL_SELECT,
             execute_time=START,  # 误判页上倒计时不可读（读不到返回 now）
@@ -636,9 +636,9 @@ class TestArrangingConvergence(unittest.TestCase):
     def test_misjudged_skill_select_with_readable_countdown_exits(self):
         """未经身份确认的 219 即使倒计时「可读」也因未确认身份而保守退出。
 
-        旧守卫靠"在 219 上读主面板倒计时/面板当探针"判占用（#69/B4）；#72 起 219
+        旧守卫靠"在 219 上读主面板倒计时/面板当探针"判占用（B4）；219
         不再读主面板区域，身份确认只认 TRAIN_MAIN 训练位校验这一步，与倒计时是否
-        可读无关（#72 验收 2：219 分支不再读主面板区域当探针）。"""
+        可读无关（219 分支不再读主面板区域当探针）。"""
         solver = self.make_solver(
             scene=Scene.TRAIN_SKILL_SELECT,
             execute_time=START + timedelta(hours=2),  # 旧守卫能读到未来倒计时
@@ -656,7 +656,7 @@ class TestArrangingConvergence(unittest.TestCase):
         self.assertFalse(solver.ctap.called, "未确认身份时不应点技能行")
         self.assertFalse(solver.tap.called, "未确认身份时不应点技能选择按钮")
 
-    # --- #70/B5：已到target档位读失败保守化 ---
+    # --- B5：已到target档位读失败保守化 ---
     def test_unreadable_tier_no_blind_start(self):
         """经训练位确认进入真 219（身份已确认；TRAIN_MAIN 上的技能选择 tap 属正常导航），
         档位读失败（None，无法判是否已到 target）→ 保持 idle 重排退出，绝不点技能行。"""
@@ -789,7 +789,7 @@ class TestArrangingConvergence(unittest.TestCase):
         self.assertTrue(solver.back.called)
 
     def test_exit_occupied_recheck_task_labeled(self):
-        """#153 改版：_exit_occupied 的 plan_key=None 重检任务带描述性 meta_data。
+        """_exit_occupied 的 plan_key=None 重检任务带描述性 meta_data。
 
         标签只写**真正读到**的房间内容。没传面板（219 技能选择页读不到人）时只有
         「重读训练室状态」——绝不拿计划自己的干员名/技能名充数。"""
@@ -855,7 +855,7 @@ class TestArrangingConvergence(unittest.TestCase):
         self.assertTrue(solver.ctap.called, "档位=0 明确低于 target 时应继续点技能行")
 
     def test_skill_select_tier_at_target_completes(self):
-        """经训练位确认进入真 219，目标槽档位读到 ≥ target → 判 completed（#63/#67
+        """经训练位确认进入真 219，目标槽档位读到 ≥ target → 判 completed（
         已到target检测），不重复开始训练。"""
         solver = self.make_solver(
             scenes=[
@@ -886,7 +886,7 @@ class TestArrangingConvergence(unittest.TestCase):
         self.assertTrue(solver.back.called, "完成后应退出训练室")
         self.assertFalse(solver.ctap.called, "已完成不应点技能行")
 
-    # --- #69/B3：训练位坐错人 + 换人失败 → failed + 一次 ERROR 通知（全流程） ---
+    # --- B3：训练位坐错人 + 换人失败 → failed + 一次 ERROR 通知（全流程） ---
     def test_arranging_swap_failure_sends_error(self):
         """换人失败（choose_train 抛异常，含 D4 训练位锁定）→ 计划 failed + 一次 ERROR。"""
 
@@ -918,7 +918,7 @@ class TestArrangingConvergence(unittest.TestCase):
             "换人失败应发一次 ERROR 通知",
         )
 
-    # --- #69/B2：确认开始读到的面板与计划不符 → 计划 failed，绝不写 training ---
+    # --- B2：确认开始读到的面板与计划不符 → 计划 failed，绝不写 training ---
     def test_confirm_rejects_wrong_operator_panel(self):
         """确认时读到陌生干员的面板 → 不写 training，标记 failed + 一次 ERROR 通知。"""
         solver = self.make_solver(
@@ -1007,7 +1007,7 @@ class TestArrangingConvergence(unittest.TestCase):
         assert not [c for c in upd.call_args_list if c.args[1] == "training"]
 
     def test_arranging_no_wrong_start_on_mismatch(self):
-        """#69/B2 全流程（#72 真实页面模型）：219 经训练位确认进入、不读面板文字，
+        """B2 全流程（真实页面模型）：219 经训练位确认进入、不读面板文字，
         确认页读到陌生干员面板 → 计划 failed，绝不写 training。"""
         reads = iter([None, None, None, 7200])
 
@@ -1037,7 +1037,7 @@ class TestArrangingConvergence(unittest.TestCase):
 
 
 class TestMasteryMailOperatorName(unittest.TestCase):
-    """#53 根因3：邮件/日志文案用干员名（char_name，回退 get_char_name），不再用技能名/char_id。"""
+    """根因3：邮件/日志文案用干员名（char_name，回退 get_char_name），不再用技能名/char_id。"""
 
     def setUp(self):
         FixedDateTime.now_value = START
@@ -1213,7 +1213,7 @@ class TestPlanFailLabel(unittest.TestCase):
 
 
 class TestStartTrainingMail(unittest.TestCase):
-    """#90：开始训练邮件——协助位安排后重读倒计时再发；真名/目标级档位；两情况完成时间。
+    """开始训练邮件——协助位安排后重读倒计时再发；真名/目标级档位；两情况完成时间。
 
     邮件发送点从确认倒计时时刻移到协助位安排 + 换人判定之后（§5.2 第7步以当前读取
     为准）；档位 = 左下角专精图标读数（step_level，不加1）；真名 = plan["skill_name"]；
@@ -1635,7 +1635,7 @@ class TestTrainingTailGuards(unittest.TestCase):
 
 
 class TestSwapCollectGating(unittest.TestCase):
-    """#73 §5.2：排了换人任务则不排收取；SWAP_SUPPORT 完成后重读倒计时再排收取。"""
+    """§5.2：排了换人任务则不排收取；SWAP_SUPPORT 完成后重读倒计时再排收取。"""
 
     def setUp(self):
         FixedDateTime.now_value = START
@@ -1659,7 +1659,7 @@ class TestSwapCollectGating(unittest.TestCase):
     def _swap_solver(self):
         """run_swap_support 用 solver：场景模拟 217 读面板 → 217 读槽位 → 浮窗 205 → 关回。
 
-        #140：_read_slots_checked 读槽位前确认 217、读后确认浮窗开了（205）——测试 mock
+        _read_slots_checked 读槽位前确认 217、读后确认浮窗开了（205）——测试 mock
         必须模拟 get_agent_from_room 开浮窗后场景变 205，否则读被判不可靠、换人分支不触发。
         读面板前的画面确认（read_main_panel 内部）也占一次场景询问。
         """
@@ -1759,7 +1759,7 @@ class TestSwapCollectGating(unittest.TestCase):
         self.assertEqual(solver.tasks[0].type, TaskTypes.SWAP_SUPPORT)
 
     def test_schedule_swap_step_unknown_falls_back_m3_skips(self):
-        # #76：step_level 缺省（读不到）→ 回退 target_level=3 → level_3 路线无
+        # step_level 缺省（读不到）→ 回退 target_level=3 → level_3 路线无
         # swap_target → 不换人（保守，与旧行为一致）
         solver = self._solver()
         plan = make_plan(target_level=3)
@@ -1852,7 +1852,7 @@ class TestSwapCollectGating(unittest.TestCase):
         solver.read_time.return_value = read_seconds
         solver.task = task
         solver.choose_train.side_effect = Exception("选人流程超时")
-        # 协助位读可靠（reliable=True），did_swap 才触发——读失败不换（#117）
+        # 协助位读可靠（reliable=True），did_swap 才触发——读失败不换
         solver.get_agent_from_room.return_value = self._slots("夜半")
         return solver
 
@@ -1877,7 +1877,7 @@ class TestSwapCollectGating(unittest.TestCase):
         return [{"agent": support}, {"agent": "能天使"}]
 
     def test_swap_support_corrects_stranger_slot(self):
-        # #79：协助位是陌生人（非 operator 非 swap_target）→ 先纠错成 operator 再换人。
+        # 协助位是陌生人（非 operator 非 swap_target）→ 先纠错成 operator 再换人。
         # 倒计时得「值得换」（read_time=15000→250 分钟）才会换 swap_target。
         solver = self._swap_solver()
         solver.read_time.return_value = 15000  # 250 分钟，换后真实 ≈ 330 分钟
@@ -1907,7 +1907,7 @@ class TestSwapCollectGating(unittest.TestCase):
         sc.assert_called_once()
 
     def test_swap_support_protected_stranger_low_countdown_no_correction(self):
-        # #107 保护门：逻各斯在协助位（非路线干员/减半对象）+ 剩余 < 5h+缓冲 →
+        # 保护门：逻各斯在协助位（非路线干员/减半对象）+ 剩余 < 5h+缓冲 →
         # 不纠不换，只排收取退出（不能落到 did_swap 用路线效率误判直接换减半）
         solver = self._solver()
         solver.read_time.return_value = 15000  # 250 分钟 < 310（300+缓冲10）
@@ -1939,7 +1939,7 @@ class TestSwapCollectGating(unittest.TestCase):
         solver.back.assert_called_once()
 
     def test_swap_support_protected_stranger_high_countdown_corrects(self):
-        # #107 保护门：逻各斯在协助位 + 剩余 ≥ 5h+缓冲 → 照常纠成路线人再换减半对象
+        # 保护门：逻各斯在协助位 + 剩余 ≥ 5h+缓冲 → 照常纠成路线人再换减半对象
         solver = self._swap_solver()
         solver.read_time.return_value = 23400  # 390 分钟 ≥ 310
         solver.get_agent_from_room.return_value = self._slots("逻各斯")
@@ -2005,7 +2005,7 @@ class TestSwapCollectGating(unittest.TestCase):
         solver.back.assert_not_called()
 
     def test_swap_support_empty_slot_places_swap_target_directly(self):
-        # #101：空位 + calc_swap_threshold(0,...) 的 should_swap（含 301 值得门）= True
+        # 空位 + calc_swap_threshold(0,...) 的 should_swap（含 301 值得门）= True
         # → 直接放 swap_target，不先放 operator 再立刻换（不白放、不走 did_swap 绕过阈值）
         solver = self._swap_solver()
         solver.read_time.return_value = 23400  # 两边均计中枢时，390 分钟满足换人窗口
@@ -2032,7 +2032,7 @@ class TestSwapCollectGating(unittest.TestCase):
         solver.back.assert_not_called()
 
     def test_swap_support_empty_slot_not_worthwhile_places_operator(self):
-        # #101 review 修复：空位 + remaining<=threshold 但 should_swap=False（301 值得门
+        # 空位 + remaining<=threshold 但 should_swap=False（301 值得门
         # 不满足，swap_target 速率 ≤ operator）→ 不放 swap_target、补 operator + 重排阈值
         solver = self._swap_solver()
         solver.read_time.return_value = 15000  # 250 分钟 ≤ 阈值≈413 但值得门不满足
@@ -2100,7 +2100,7 @@ class TestSwapCollectGating(unittest.TestCase):
         solver.back.assert_not_called()
 
     def test_swap_support_empty_slot_places_operator_no_immediate_swap(self):
-        # #101：空位 + 剩余 > 阈值 → 放 operator（拿前半程加成），**不立刻换**——
+        # 空位 + 剩余 > 阈值 → 放 operator（拿前半程加成），**不立刻换**——
         # 重排阈值时刻换人任务（阈值时机不丢），不再 did_swap 绕过阈值
         solver = self._swap_solver()
         solver.read_time.return_value = 30000  # 500 分钟 > 阈值 ≈413（效率0）
@@ -2159,7 +2159,7 @@ class TestSwapCollectGating(unittest.TestCase):
         sc.assert_not_called()
 
     def test_swap_support_empty_fill_failure_swap_still_happens(self):
-        # #100 review 修复（major：补位失败不阻塞减半）：空位放 operator 失败 → 直接
+        # 补位失败不阻塞减半：空位放 operator 失败 → 直接
         # 尝试换入 swap_target（减半收益不丢）
         solver = self._swap_solver()
         solver.read_time.return_value = 30000  # 500 分钟 > 阈值 → 放 operator
@@ -2200,7 +2200,7 @@ class TestSwapCollectGating(unittest.TestCase):
         sc.assert_called_once()
 
     def test_swap_support_zero_countdown_no_fill(self):
-        # #100 review 修复（minor：00:00:00 收取边界不动协助位，铁律 6）：空位也不补、
+        # 00:00:00 收取边界不动协助位（铁律 6）：空位也不补、
         # 不纠错，只排收取退出
         solver = self._solver()
         solver.read_time.return_value = 0  # 00:00:00
@@ -2224,7 +2224,7 @@ class TestSwapCollectGating(unittest.TestCase):
         sc.assert_called_once()
 
     def test_swap_support_correction_not_worthwhile_no_swap(self):
-        # #80 acceptance 2：时间不足（换后真实 < 301）的步，纠错只纠成 operator，
+        # 时间不足（换后真实 < 301）的步，纠错只纠成 operator，
         # **不触发不该发生的减半换人**（只排收取退出）
         solver = self._swap_solver()
         solver.read_time.return_value = 3600  # 60 分钟，换后真实 ≈ 79 分钟
@@ -2253,7 +2253,7 @@ class TestSwapCollectGating(unittest.TestCase):
         sc.assert_called_once()
 
     def test_swap_support_already_swap_target_no_swap(self):
-        # #79：协助位已是 swap_target（已减半）→ 不再换、不置 swap_frozen
+        # 协助位已是 swap_target（已减半）→ 不再换、不置 swap_frozen
         solver = self._solver()
         solver.get_agent_from_room.return_value = self._slots("逻各斯")
         plan = make_plan(status="training", swap_frozen=0, target_level=2)
@@ -2331,7 +2331,7 @@ class TestSwapCollectGating(unittest.TestCase):
         sc.assert_not_called()
 
     def test_swap_not_worthwhile_skips_attempt(self):
-        # #80 worth 门：派发时换后真实 < 301（不足 5 小时）→ 连尝试都不做，直接跳过换人
+        # worth 门：派发时换后真实 < 301（不足 5 小时）→ 连尝试都不做，直接跳过换人
         # + 排收取退出（不通知⑧——这不是「重试后放弃」，而是调度前就判不值）
         solver = self._fail_solver(read_seconds=3600)  # 60 分钟，换后真实 ≈ 79 分钟
         plan = make_plan(status="training", swap_frozen=0, target_level=2)
@@ -2437,7 +2437,7 @@ class TestSwapCollectGating(unittest.TestCase):
         sc.assert_not_called()
 
     def test_schedule_swap_task_carries_plan_key(self):
-        # #77 补排去重键：SWAP 任务带 plan_key=计划ID（与 SKILL_UPGRADE 同形），
+        # 补排去重键：SWAP 任务带 plan_key=计划ID（与 SKILL_UPGRADE 同形），
         # reconcile 恢复（_maybe_recover_swap）按它去重，不重复补排
         solver = self._solver()
         plan = make_plan(target_level=2)
@@ -2498,7 +2498,7 @@ class TestSwapCollectGating(unittest.TestCase):
 
 
 class TestRouteStepLevel(unittest.TestCase):
-    """#76：路线按当前步目标级加载——专三计划专一/专二步用 level_1/2 路线减半换人。
+    """路线按当前步目标级加载——专三计划专一/专二步用 level_1/2 路线减半换人。
 
     主面板专精图标在训练中 = 当前步目标级（亮 N 颗=专N），与 _schedule_collect 同源。
     """
@@ -2606,7 +2606,7 @@ class TestRouteStepLevel(unittest.TestCase):
         self.assertIsNone(scheduled, "专三步路线无 swap_target → 不换人")
 
     def test_schedule_swap_meta_data_shows_step_level(self):
-        # #230：换人任务档位显示当前步（当前级 → 步目标级，与收取标签同式），
+        # 换人任务档位显示当前步（当前级 → 步目标级，与收取标签同式），
         # 不写死计划最终目标 target_level。step_level=2 → 「专一 → 专二」。
         solver = self._solver()
         plan = make_plan(target_level=3)
@@ -2682,7 +2682,7 @@ class TestRouteStepLevel(unittest.TestCase):
         self.assertEqual(swap_calls, [2], "换人判断应按图标当前步级（专二）")
 
     def test_confirm_backs_out_of_skill_select_before_reading(self):
-        # #89：确认后的 219 是真技能选择页（读不出倒计时）。必须先在 219 上 back 回
+        # 确认后的 219 是真技能选择页（读不出倒计时）。必须先在 219 上 back 回
         # 主页面（217）再读倒计时/图标——绝不能直接在 219 上读倒计时（左下角是协助位
         # 天赋文本，会被 OCR 当倒计时反复读，甚至偶然读出类时间文本 → 假确认开始）。
         solver = self._lit_solver(lit=2)
@@ -2721,7 +2721,7 @@ class TestRouteStepLevel(unittest.TestCase):
         )
 
     def test_confirm_does_not_double_back_on_persistent_219(self):
-        # #89 review：219 back 后若仍被读成 219（动画/识别抖动）→ 只 back 一次、
+        # 219 back 后若仍被读成 219（动画/识别抖动）→ 只 back 一次、
         # 不连发 BACK（否则会把已在主页面 217 的误读成 219 而误退训练室 → 超时假失败）。
         solver = self._lit_solver(lit=2)
         solver.train_scene.side_effect = [
@@ -2969,7 +2969,7 @@ class TestRouteStepLevel(unittest.TestCase):
 
 
 class TestAtTargetNotifyAndMaterialGate(unittest.TestCase):
-    """#73 §10.2 ⑥ 已到target 通知；完成不级联开始下一个计划（#74 第2段）。"""
+    """§10.2 ⑥ 已到target 通知；完成不级联开始下一个计划。"""
 
     def setUp(self):
         FixedDateTime.now_value = START
@@ -3014,7 +3014,7 @@ class TestAtTargetNotifyAndMaterialGate(unittest.TestCase):
         self.assertIn("completed", statuses)
 
     def test_at_target_completes_no_cascade(self):
-        # #74 第2段：已到target 完成 → 只 completed + 退出，不再级联开始下一个 idle 计划
+        # 已到target 完成 → 只 completed + 退出，不再级联开始下一个 idle 计划
         solver = MagicMock()
         scenes = iter(
             [
@@ -3060,7 +3060,7 @@ class TestAtTargetNotifyAndMaterialGate(unittest.TestCase):
 
 
 class TestStartWithReconciledRoom(unittest.TestCase):
-    """#93：dispatch 已由 reconcile_and_act 进房读完全部状态（room），开始流程直接复用——
+    """dispatch 已由 reconcile_and_act 进房读完全部状态（room），开始流程直接复用——
 
     不再重复 enter_room、不再开进驻详情浮窗重读槽位（消除重复进房与重复浮窗开关）。
     room.train_slot 为空串时无法区分「真空」与「读浮窗失败」——重读一次兜底（读失败恢复
@@ -3115,7 +3115,7 @@ class TestStartWithReconciledRoom(unittest.TestCase):
 
     def test_wrong_room_train_slot_swaps_without_reentry(self):
         # 真实流：choose_train 换完训练位后停在进驻详情浮窗（INFRA_DETAILS），循环里
-        # back() 关浮窗回 TRAIN_MAIN 再点技能——测试建模这个中间场景（#93 对抗 review）。
+        # back() 关浮窗回 TRAIN_MAIN 再点技能——测试建模这个中间场景。
         scenes = [
             Scene.TRAIN_MAIN,  # 读倒计时(无) → 复用 room.train_slot=错误干员 → 换人
             Scene.INFRA_DETAILS,  # choose_train 后浮窗开着 → 循环 back() 关闭
@@ -3174,7 +3174,7 @@ class TestStartWithReconciledRoom(unittest.TestCase):
         self.assertTrue(solver.back.called, "应退出训练室")
 
     def test_collect_continue_room_reused_through_dispatch(self):
-        """#93 主场景接线：run_mastery_task → 真实 reconcile_and_act（mock 读房与对账）
+        """主场景接线：run_mastery_task → 真实 reconcile_and_act（mock 读房与对账）
         → 真实 _start_new_training 复用 waiting_collect room 槽位（arrange_support=True）。"""
         from arknights_mower.utils.scheduler_task import SchedulerTask
 
@@ -3217,7 +3217,7 @@ class TestStartWithReconciledRoom(unittest.TestCase):
 
 
 class TestRunMasteryTaskDispatch(unittest.TestCase):
-    """#74 第3段（2026-08-14 用户拍板「都去掉」）：run_mastery_task 对任何带 plan_key 的
+    """run_mastery_task 对任何带 plan_key 的
     SKILL_UPGRADE 任务都解析其指定计划为 scan_plan（空闲格是否开始由 _reconcile 按 idle
     判定）；plan_key=None（占用重检）无指定计划。无标记、无进程内存记号。"""
 
@@ -3283,7 +3283,7 @@ class TestRunMasteryTaskDispatch(unittest.TestCase):
     @patch("arknights_mower.utils.mastery_db.get_plan_by_id")
     def test_collect_task_also_resolves_scan_plan(self, g):
         # 收取任务（meta_data=收取标签，无任何标记）带 plan_key → 同样解析 scan_plan
-        # （arrange_support=True：#104 收取→开下一级也照常安排路线 operator）
+        # （arrange_support=True：收取→开下一级也照常安排路线 operator）
         from arknights_mower.utils.scheduler_task import SchedulerTask
 
         solver = self._solver()
@@ -3529,12 +3529,12 @@ class TestArrangeFailureExit(unittest.TestCase):
 
 
 class TestRouteConfigSupportsFormat(unittest.TestCase):
-    """#91：get_route_config 兼容前端数组格式的自定义路线。
+    """get_route_config 兼容前端数组格式的自定义路线。
 
     旧代码把 supports 当 {"level_N": {}} 字典读，数组上 "level_1" in parsed 恒 False →
     自定义路线永远回退 DEFAULT_ROUTES（本次协助位失败直接根因：自定义特种路线
     缄默德克萨斯 从未生效，实测 get_route_config('特种',1) = DEFAULT 罗宾）。
-    #91 修订：central_bonus（0/5）+ 缓冲统一从全局设置行读（默认 0/10），自定义与回退共用。
+    central_bonus（0/5）+ 缓冲统一从全局设置行读（默认 0/10），自定义与回退共用。
     """
 
     def _route(self, supports, profession="特种"):
@@ -3560,7 +3560,7 @@ class TestRouteConfigSupportsFormat(unittest.TestCase):
             return mastery.get_route_config(profession, level)
 
     def test_custom_array_takes_precedence_over_default(self):
-        # #91 回归锚点：自定义特种路线 level_1 = 缄默德克萨斯，不再回退 DEFAULT 罗宾
+        # 回归锚点：自定义特种路线 level_1 = 缄默德克萨斯，不再回退 DEFAULT 罗宾
         custom = self._route(
             [
                 {

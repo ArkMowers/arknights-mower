@@ -14,7 +14,7 @@ from arknights_mower.utils import config
 
 
 class LegacyDeviceConfig(BaseModel):
-    """Frozen device fields from the pre-#238 Conf, ignoring unknown new keys."""
+    """Frozen device fields from the earlier Conf, ignoring unknown new keys."""
 
     class Simulator(BaseModel):
         name: str = ""

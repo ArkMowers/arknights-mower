@@ -84,7 +84,8 @@ def test_workshop_material_options_require_token_before_reading_recipes(
         # 家具零件的每种配方以原料区分名称，产物都是家具零件。
         assert options["家具零件_碳素组"]["item"] == "家具零件"
         assert options["家具零件_碳素组"]["costs"] == {"碳素组": 1}
-        assert list(options) == client.get("/item").json == list(formulas.keys())
+        names = client.get("/item", headers={"token": server.app.token}).json
+        assert list(options) == names == list(formulas.keys())
 
 
 def test_default_materials_are_retained_and_empty_selection_stays_empty(next_skill):

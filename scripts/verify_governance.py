@@ -5,13 +5,13 @@ verify_governance.py
 Unified execution gate for Arknights Mower repository governance checks:
 1. Note structures and required references (verify_agent_note_format.py)
 2. Relative Markdown documentation links validity (verify_doc_links.py)
-3. Avoid terms in scanned text (verify_glossary_alignment.py)
+3. Avoid terms and issue references in scanned text (verify_glossary_alignment.py)
    Supplied PR metadata also checks publication format (verify_pr_metadata.py).
 4. Agent instruction files (verify_agent_instructions.py): Claude Code skill
    entries, instruction size budgets, archived-record edits and single-language
    record changes.
 
-``--quick`` limits the Avoid-term scan to files changed from the comparison commit;
+``--quick`` limits the scanned-text check to files changed from the comparison commit;
 the other checks keep their full scope. CI runs every check in full.
 
 These checks do not establish behavior, semantic consistency or glossary approval.
@@ -94,7 +94,10 @@ def run_all_checks(
         )
 
     # 3. Avoid-Term Check
-    print("\n[Gate 3/4] Verifying glossary Avoid terms in scanned text...")
+    print(
+        "\n[Gate 3/4] Verifying glossary Avoid terms and issue references "
+        "in scanned text..."
+    )
     if quick:
         print("  Quick mode: only files changed since the comparison commit.")
     prose_warnings: list[str] = []
@@ -121,7 +124,8 @@ def run_all_checks(
         total_errors += len(glossary_errors)
     else:
         print(
-            "  PASSED: Listed terms and preserved-source markers checked in formal text scope."
+            "  PASSED: Listed terms, issue references and preserved-source markers "
+            "checked in formal text scope."
         )
         if pr_text is not None:
             print(
@@ -150,7 +154,10 @@ def run_all_checks(
         print("  PASSED: Skill entries, instruction budgets and archived records hold.")
 
     print("\n" + "=" * 60)
-    print("Scope: note structures/references, relative Markdown links and Avoid terms.")
+    print(
+        "Scope: note structures/references, relative Markdown links, "
+        "Avoid terms and issue references."
+    )
     print(
         "Agent instructions: Claude Code skill entries, size budgets, archived-record "
         "edits and single-language changes."

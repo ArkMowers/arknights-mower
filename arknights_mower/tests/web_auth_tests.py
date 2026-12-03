@@ -5,18 +5,37 @@ from unittest.mock import Mock
 
 import pytest
 from flask import Flask, Request
+from werkzeug.exceptions import Forbidden
 
 from arknights_mower.utils.web_auth import require_token
+
+# Routes checked neither by a shared credential decorator nor by a guarded
+# blueprint, with the boundary their contract defines instead. See Route
+# Credential Coverage in docs/subsystems/web-access.md.
+ROUTE_BOUNDARY_EXCEPTIONS = {
+    "static": "Bundled frontend files are public (Build Asset Caching).",
+    "serve_index": "Bundled frontend files are public (Build Asset Caching).",
+    "serve_basement_skill": "Resource-package building-skill data files are public.",
+    "software_update.progress": "The static software-update progress page is public.",
+    "log": "The handler checks the first frame or the local log-read boundary.",
+    "ws_chat": "The handler checks the first frame before AI chat access.",
+}
 
 
 @pytest.fixture
 def protected_server(monkeypatch):
     import server
+    from arknights_mower.solvers import record
     from arknights_mower.utils import (
         config_profiles,
         crash_recovery,
         manager_instances,
+        mastery_materials,
+        mastery_recommendation,
         resource_version,
+        trading_order,
+        weekly_stage,
+        workshop_automation,
     )
     from arknights_mower.utils.config import gui
     from arknights_mower.views import config_profiles as profile_routes
@@ -32,6 +51,14 @@ def protected_server(monkeypatch):
         (resource_version, "check_resource_update"),
         (crash_recovery, "status"),
         (server, "runtime_deployment"),
+        (server, "load_state"),
+        (record, "get_mood_ratios"),
+        (record, "get_trading_history"),
+        (trading_order, "TradingOrder"),
+        (weekly_stage, "select_latest_activity_stages"),
+        (mastery_materials, "plan_material_summary"),
+        (mastery_recommendation, "get_mastery_recommendations"),
+        (workshop_automation, "update_workshop_config"),
         (gui, "load_sidebar"),
         (gui, "save_sidebar"),
         (gui, "load_software_version_display"),
@@ -77,6 +104,20 @@ def protected_server(monkeypatch):
         ("HEAD", "/resource-version?local=1", "json"),
         ("GET", "/status", "json"),
         ("HEAD", "/status", "json"),
+        ("GET", "/operator", "json"),
+        ("GET", "/shop", "json"),
+        ("GET", "/item", "json"),
+        ("GET", "/item?kind=deer-fodder", "json"),
+        ("GET", "/getwatermark", "json"),
+        ("GET", "/facility-state", "json"),
+        ("GET", "/stage/latest-activity", "json"),
+        ("GET", "/record/getMoodRatios", "json"),
+        ("GET", "/report/trading_history", "json"),
+        ("GET", "/report/restore-trading-history", "json"),
+        ("GET", "/mastery-recommendation-debug", "json"),
+        ("POST", "/mastery-t3-summary", "json"),
+        ("POST", "/mastery-t3-debug", "json"),
+        ("POST", "/workshop-auto-config", "json"),
     ],
 )
 def test_missing_and_invalid_tokens_precede_parsing_and_instance_access(
@@ -138,6 +179,96 @@ def test_current_token_reaches_resource_version_reader(monkeypatch, local_only):
     assert response.status_code == 200
     assert response.json["current"] == "installed"
     read.assert_called_once_with(local_only=local_only)
+
+
+@pytest.mark.parametrize(
+    "path,reader",
+    [
+        ("/record/getMoodRatios", "get_mood_ratios"),
+        ("/report/trading_history", "get_trading_history"),
+    ],
+)
+def test_current_token_reaches_record_readers(monkeypatch, path, reader):
+    import server
+    from arknights_mower.solvers import record
+
+    monkeypatch.setattr(server.app, "token", "current-instance", raising=False)
+    read = Mock(return_value=[])
+    monkeypatch.setattr(record, reader, read)
+    response = server.app.test_client().get(path, headers={"token": "current-instance"})
+    assert response.status_code == 200
+    assert response.json == []
+    read.assert_called_once()
+
+
+def _credential_decorator_codes():
+    import server
+
+    def wrapper_code(decorator):
+        return decorator(lambda: None).__code__
+
+    return {
+        wrapper_code(require_token),
+        wrapper_code(server.require_log_read),
+        wrapper_code(server.require_ai_token),
+    }
+
+
+def _has_credential_decorator(function, codes):
+    seen = set()
+    while function is not None and id(function) not in seen:
+        seen.add(id(function))
+        if getattr(function, "__code__", None) in codes:
+            return True
+        function = getattr(function, "__wrapped__", None)
+    return False
+
+
+def _blueprint_guard_rejects(app, rule, method, codes):
+    names = rule.endpoint.split(".")[:-1]
+    guards = [
+        guard
+        for depth in range(1, len(names) + 1)
+        for guard in app.before_request_funcs.get(".".join(names[:depth]), ())
+    ]
+    for guard in guards:
+        if _has_credential_decorator(guard, codes):
+            return True
+        with app.test_request_context(method=method) as context:
+            context.request.url_rule = rule
+            try:
+                guard()
+            except Forbidden:
+                return True
+    return False
+
+
+def test_every_route_declares_its_credential_boundary(monkeypatch):
+    import server
+
+    app = server.app
+    monkeypatch.setattr(app, "token", "current-instance", raising=False)
+    codes = _credential_decorator_codes()
+    rules = list(app.url_map.iter_rules())
+    unprotected, unnecessary = [], []
+    for rule in rules:
+        methods = sorted(rule.methods - {"HEAD", "OPTIONS"})
+        protected = _has_credential_decorator(
+            app.view_functions[rule.endpoint], codes
+        ) or all(_blueprint_guard_rejects(app, rule, m, codes) for m in methods)
+        if rule.endpoint in ROUTE_BOUNDARY_EXCEPTIONS:
+            if protected:
+                unnecessary.append(rule.endpoint)
+        elif not protected:
+            unprotected.append(f"{','.join(methods)} {rule.rule} ({rule.endpoint})")
+    assert not unprotected, (
+        "Add @require_token, a blueprint guard or a ROUTE_BOUNDARY_EXCEPTIONS "
+        "entry with its contract source for: " + "; ".join(sorted(unprotected))
+    )
+    assert not unnecessary, (
+        f"Remove exceptions that now check credentials: {unnecessary}"
+    )
+    assert set(ROUTE_BOUNDARY_EXCEPTIONS) <= {rule.endpoint for rule in rules}
 
 
 @pytest.mark.parametrize(

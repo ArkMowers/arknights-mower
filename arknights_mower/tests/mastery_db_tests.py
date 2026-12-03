@@ -112,7 +112,7 @@ class TestMasteryDb(unittest.TestCase):
         self.assertEqual(nxt["char_id"], "char_b")
 
     def test_get_failed_plans(self):
-        # #69：failed 计划带失败原因单独可查（前端展示用），active 计划不混入
+        # failed 计划带失败原因单独可查（前端展示用），active 计划不混入
         p1 = insert_plan("char_001", 0, 1, path=self.db_path)
         p2 = insert_plan("char_002", 1, 2, path=self.db_path)
         update_plan_status(p2, "failed", failed_reason="材料不足", path=self.db_path)
@@ -122,7 +122,7 @@ class TestMasteryDb(unittest.TestCase):
         self.assertEqual(failed[0]["failed_reason"], "材料不足")
 
     def test_get_reconcile_plans_merge_and_sort(self):
-        # #98：reconcile 计划集 = 非终态 + failed（completed 仍排除），跨两组合并后
+        # reconcile 计划集 = 非终态 + failed（completed 仍排除），跨两组合并后
         # 按 (priority, id) 排序——重复计划（同干员技能）时优先高优先级一条。
         p_fail_hi = insert_plan("char_fail", 0, 1, priority=10, path=self.db_path)
         p_idle_lo = insert_plan("char_idle", 0, 1, priority=1, path=self.db_path)
@@ -180,7 +180,7 @@ class TestMasteryDb(unittest.TestCase):
         self.assertIsNone(get_plan_by_id(pid, path=self.db_path))
 
     def test_delete_plan_cleans_notify_dedup(self):
-        # #97：删计划顺带清通知去重（②③⑥⑦⑧ 用 str(plan_id) 作 dedup_key），
+        # 删计划顺带清通知去重（②③⑥⑦⑧ 用 str(plan_id) 作 dedup_key），
         # 避免孤儿 dedup 残留
         pid = insert_plan("char_001", 0, 1, path=self.db_path)
         self.assertTrue(should_notify("fake_reset", str(pid), path=self.db_path))
@@ -206,7 +206,7 @@ class TestMasteryDb(unittest.TestCase):
             )
 
     def test_ensure_tables_once_per_path(self):
-        # #82：同一库路径进程内只建表一次（_tables_created 记录已建库路径）
+        # 同一库路径进程内只建表一次（_tables_created 记录已建库路径）
         from arknights_mower.utils import mastery_db
 
         mastery_db._tables_created.discard(self.db_path)
@@ -217,7 +217,7 @@ class TestMasteryDb(unittest.TestCase):
         )
 
     def test_ensure_tables_recreates_when_db_truncated(self):
-        # #82 沿用 #86 守卫：库文件被清空（0 字节=新库）→ 重置标记，下次连接重建表
+        # 沿用守卫：库文件被清空（0 字节=新库）→ 重置标记，下次连接重建表
         # 首次插入触发建表；清空后重建表，第二次插入必须成功
         insert_plan("char_001", 0, 1, path=self.db_path)
         with open(self.db_path, "wb"):
@@ -235,25 +235,25 @@ class TestMasteryDb(unittest.TestCase):
         self.assertFalse(is_operator_busy("char_002", path=self.db_path))
 
     def test_is_operator_busy_waits_collect(self):
-        # #59：waiting_collect（练完没收）也算 busy，不能把训练中干员当空闲挪走
+        # waiting_collect（练完没收）也算 busy，不能把训练中干员当空闲挪走
         pid = insert_plan("char_001", 0, 1, path=self.db_path)
         update_plan_status(pid, "waiting_collect", path=self.db_path)
         self.assertTrue(is_operator_busy("char_001", path=self.db_path))
 
     def test_is_operator_busy_resolves_null_char_name(self):
-        # #59：存量计划 char_name 为 NULL 时按名匹配也能命中（回退查表）
+        # 存量计划 char_name 为 NULL 时按名匹配也能命中（回退查表）
         pid = insert_plan("char_103_angel", 0, 1, char_name=None, path=self.db_path)
         update_plan_status(pid, "training", path=self.db_path)
         self.assertTrue(is_operator_busy("能天使", path=self.db_path))
 
     def test_insert_plan_canonicalizes_skill_name(self):
-        # #63：计划 skill_name 存规范格式 `{序数}技能·真名`（真名并入 skill_data.json）
+        # 计划 skill_name 存规范格式 `{序数}技能·真名`（真名并入 skill_data.json）
         pid = insert_plan("char_103_angel", 1, 3, path=self.db_path)
         plan = get_plan_by_id(pid, path=self.db_path)
         self.assertEqual(plan["skill_name"], "二技能·扫射模式")
 
     def test_lazy_fill_legacy_plan(self):
-        # #63：存量占位 skill_name（技能N）/ NULL char_name 在读取时懒填充
+        # 存量占位 skill_name（技能N）/ NULL char_name 在读取时懒填充
         import sqlite3
 
         get_all_plans(path=self.db_path)  # 触发建表
@@ -274,7 +274,7 @@ class TestMasteryDb(unittest.TestCase):
         self.assertEqual(plan["char_name"], "能天使")
 
     def test_should_notify_once(self):
-        # #61：通知仅三类各一次（同 dedup_key 只发一次）
+        # 通知仅三类各一次（同 dedup_key 只发一次）
         self.assertTrue(
             should_notify("blocked", "2026-08-01 14:00:00", path=self.db_path)
         )
@@ -330,7 +330,7 @@ class TestMasteryDb(unittest.TestCase):
         self.assertEqual(route["half_off"], 0)
 
     def test_route_settings_defaults(self):
-        # #91 修订：无设置行 → 中枢加成默认 0（不是 5）、缓冲默认 10
+        # 无设置行 → 中枢加成默认 0（不是 5）、缓冲默认 10
         self.assertEqual(
             get_route_settings(path=self.db_path),
             {
@@ -418,7 +418,7 @@ class TestMasteryDb(unittest.TestCase):
         self.assertIn("optimal", columns)
         self.assertIn("half_off", columns)
 
-    # --- #65/B7 统一计划创建校验 ---
+    # --- B7 统一计划创建校验 ---
 
     @patch("arknights_mower.utils.mastery_db.insert_plan")
     @patch("arknights_mower.utils.mastery_recommendation.get_current_mastery_level")

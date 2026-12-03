@@ -1247,7 +1247,7 @@ async function refreshPlanFromServer() {
     const ps = {}
     for (const item of data.plans || []) {
       const k = planKey(item.char_id, item.skill_index)
-      // failed 计划也要显示（带失败原因），不能从列表凭空消失（#69）
+      // failed 计划也要显示（带失败原因），不能从列表凭空消失
       if (item.status !== 'completed') {
         p[k] = true
       }
@@ -1408,7 +1408,7 @@ const swap_30 = [
   { value: 'yes', label: '有30%速度加成' },
   { value: 'no', label: '无训练速度加成' }
 ]
-// 全局路线设置（#91 修订）：中枢加成（0/5）+ 换人缓冲时间，存路线配置设置行，不走 conf。
+// 全局路线设置：中枢加成（0/5）+ 换人缓冲时间，存路线配置设置行，不走 conf。
 const masterySettings = reactive({
   central_bonus: 0,
   mastery_swap_buffers: { ...DEFAULT_MASTERY_SWAP_BUFFERS }
@@ -1488,7 +1488,7 @@ for (const profession of profKeys) {
   )
 }
 
-// #115：modal 级中枢加成/缓冲与逐职业路线同源走草稿语义——改了不保存关掉要还原
+// modal 级中枢加成/缓冲与逐职业路线同源走草稿语义——改了不保存关掉要还原
 watch(
   () => [masterySettings.central_bonus, ...Object.values(masterySettings.mastery_swap_buffers)],
   () => {

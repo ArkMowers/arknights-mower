@@ -1,7 +1,7 @@
-"""共享训练室状态读取器（#63 / #73）。
+"""共享训练室状态读取器。
 
 训练室**一次进房读全部状态**，在自然触发点（SKILL_UPGRADE dispatch、排班房间
-循环、仓库扫描）顺路调用，并按 #61/#73 状态矩阵更新对应状态。
+循环、仓库扫描）顺路调用，并按状态矩阵更新对应状态。
 
 铁律：
 - training 状态永远先读房（主页面面板干员名），`expires_at` 只是调度提示；
@@ -9,13 +9,13 @@
 - 一次进房做完全部动作（读+动作不拆两次）；短动作（核实/帮收/重置/更新状态）可排班路径
   内联，长动作（开始训练）返回给调用方（SKILL_UPGRADE dispatch）执行。
 
-#73 重设计（doc/mastery-constraints.md §4.2/§4.3/§4.4/§5.3/§3.3）：
+重设计（doc/mastery-constraints.md §4.2/§4.3/§4.4/§5.3/§3.3）：
 - 三态倒计时（有值 / 00:00:00 / 读失败），不再把读失败和 00:00:00 都压成 now；
 - 状态矩阵（倒计时×干员/技能存在×图标亮点），OCR 失败组合原地重试 5 次；
 - 待收取 7 格动作（图标×协助位×计划）、保护检查（逻各斯/艾丽妮）、恢复流程、
   逐轮结构化判定日志（材料门控当年定案时已撤回，未实现）。
 
-读取能力（坐标已钉，见 #61）：
+读取能力（坐标已钉）：
 - 主页面面板（主读取器）：`[干员名]技能名`、倒计时、专精图标（亮 N 颗 = 在专N/专N完成）；
 - 进驻详情浮窗：协助位/训练位干员（保护检查用）；
 - 技能选择页 lit_zones 按 DB skill_index 直接读对应槽（已到target检测）；
@@ -53,7 +53,7 @@ from arknights_mower.utils.skill_label import (
 )
 from arknights_mower.utils.task_presentation import format_wait_duration
 
-# 主页面面板坐标（#61 已钉，#149 2026-08-19 实测校准：面板整体下移）
+# 主页面面板坐标（已钉，2026-08-19 实测校准：面板整体下移）
 PANEL_REGION = ((235, 930), (755, 972))  # `[干员名]技能名`
 COUNTDOWN_REGION = ((236, 978), (380, 1020))  # 训练位倒计时
 MASTERY_ICON_REGION = ((337, 833), (373, 866))  # 专精图标（亮N颗=在专N/专N完成）
@@ -130,7 +130,7 @@ class RoomState:
     read_failed: bool = False  # 状态矩阵 OCR 失败 5 次仍不一致 → 保守训练中
     collected: bool = False  # reconcile 是否收走了待收取训练（房间物理变空闲）
     slots_read: bool = False  # 是否读过进驻槽位（TRAIN_FINISH 横幅页首次进房时未读）
-    # 槽位读取是否可信（_read_slots_checked 的场景闸门 + #100 读失败闸门）。False 时
+    # 槽位读取是否可信（_read_slots_checked 的场景闸门 + 读失败闸门）。False 时
     # train_slot 的空串分不清「真空位」与「读浮窗失败」——调用方不得据此做补位/换人。
     slots_reliable: bool = False
     support_mood: Optional[float] = None  # 协助位心情（浮窗扫描，仅 reliable 时有效）
@@ -333,7 +333,7 @@ def classify_room_state(scene, countdown_state, identity_present, icon_lit) -> s
 def _idle_marker_visible(solver) -> bool:
     """主页面左下角是否显示「空闲中」标记（训练位没在专精）。
 
-    模板与 scope/阈值见 recognize.find 的 training_idle 分支（#875 入库）。只做模板
+    模板与 scope/阈值见 recognize.find 的 training_idle 分支。只做模板
     匹配，不额外截图——用的是最近一次 recog.update() 的画面，与同一次读出的面板文本、
     专精图标同源。
 
@@ -393,7 +393,7 @@ def _read_slot_mastery_tier(solver, skill_index):
     """读技能选择页目标技能槽的专精档位（亮灯计数），用于已到target检测。
 
     按 SKILL_SLOT_PIPS[skill_index] 的三颗星（专一顶/专二右下/专三左下）逐框
-    判亮计数 → 0-3。读失败（无此技能/无截图/异常）→ 返回 None，#70 起调用方
+    判亮计数 → 0-3。读失败（无此技能/无截图/异常）→ 返回 None，调用方
     保守处理：保持 idle 重排退出，绝不盲点技能行（可能重训已到 target 的档位）。
     """
     boxes = SKILL_SLOT_PIPS.get(skill_index)
@@ -878,7 +878,7 @@ def _fill_slots_and_protection(solver, room, want_mood=False, scan_plan=None):
     # enable_mastery OFF：槽位/保护无人消费（reconcile 被 gate、_compute_protected 恒 False），
     # 不白开进驻浮窗（§7.3 防卡检查只看 locked，面板态即可）。
     if config.conf.mastery_enabled:
-        # #100：直接消费 _read_slots_checked 的 reliable——「真空位」与「读失败」在
+        # 直接消费 _read_slots_checked 的 reliable——「真空位」与「读失败」在
         # RoomState 里分得开，开训换人与排班 gate 都据此判空。
         room.support_slot, room.train_slot, scan, room.slots_reliable = (
             _read_slots_checked(solver)
@@ -890,7 +890,7 @@ def _fill_slots_and_protection(solver, room, want_mood=False, scan_plan=None):
         # 浮窗没确认时 scan 为空（没有有效心情可交付）。
         mood = scan if want_mood else None
         room.slots_read = (
-            True  # #210：gate 据此区分「① 读过槽位」可复用 / TRAIN_FINISH 未读需重读
+            True  # gate 据此区分「① 读过槽位」可复用 / TRAIN_FINISH 未读需重读
         )
     else:
         mood = None
@@ -985,7 +985,7 @@ def read_room_state(solver, enter=True, want_mood=False, scan_plan=None):
             return (room, mood) if want_mood else room
         return room
     # 其他房内场景（技能选择/确认/未知/浮窗残留）→ 保守视为占用，**不读左下角面板**
-    # （#140：非 TRAIN_MAIN/220 时面板区域可能是协助位天赋文本或浮窗遮挡，读了是垃圾
+    # （非 TRAIN_MAIN/220 时面板区域可能是协助位天赋文本或浮窗遮挡，读了是垃圾
     # 身份/假倒计时——219 尤其会反复 OCR 出类时间文本；空面板 = 不可读 = 匹配保守，
     # 不消费假干员/假倒计时，等下次自然进房到主页面再读）。
     room = RoomState("training", RoomPanel())
@@ -1020,7 +1020,7 @@ def _plan_skill_matches(plan, operator_name, panel_skill) -> bool:
     """计划 skill_name 与面板技能文本是否一致（panel_skill 为空 → True，不可读=匹配）。
 
     解析器唯一命中 → 对照计划 skill_index（占位计划也能与面板真名对照）；
-    计划 skill_name 是占位 `技能{N}`（真名未知）且面板解析不出 → 不算不符（#139：
+    计划 skill_name 是占位 `技能{N}`（真名未知）且面板解析不出 → 不算不符（
     占位符不应否决真实面板技能名；干员名已全等匹配，技能无法证伪时稳为先）；
     否则归一化包含匹配（panel ⊂ plan，容忍长名截断与 OCR 尾噪声）。
     """
@@ -1049,7 +1049,7 @@ def _plan_matches_room(plan, room: RoomState) -> bool:
 def _match_plan(plans, room: RoomState):
     """截图 (干员,技能) → 计划命中；未命中返回 None。
 
-    #98：failed 也纳入匹配（此前排除 → DB failed 但实际在训练时永不命中，见
+    failed 也纳入匹配（此前排除 → DB failed 但实际在训练时永不命中，见
     `get_reconcile_plans`）；completed 仍排除（真正终态，不恢复）。命中后按状态决定
     动作：failed/idle → 恢复 training（`_reconcile_training`），failed 待收取不接管
     （`_reconcile_waiting_collect` 守卫）。
@@ -1084,7 +1084,7 @@ def _can_adopt_expiry(plan, room: RoomState) -> bool:
 
 
 def _can_recover_plan(plan, room: RoomState) -> bool:
-    """#98 恢复门：比 B8 采纳门更严——技能必须被解析器无歧义命中且等于计划 skill_index。
+    """恢复门：比 B8 采纳门更严——技能必须被解析器无歧义命中且等于计划 skill_index。
 
     恢复的后果重（failed→training 写库 + 清 failed_reason + 排收取/换人），若技能 OCR
     退化片段走 `_plan_matches_room` 的子串回退（如「技能」⊂ 所有技能名），会把同干员
@@ -1206,7 +1206,7 @@ def _find_plan_task(solver, plan_key):
 def _find_swap_task(solver, plan_key):
     """队列中该计划的一条 SWAP_SUPPORT 任务（排除当前 dispatch），无则 None。
 
-    #77 补排去重用：SWAP 任务带 plan_key=计划ID（与 SKILL_UPGRADE 同形），避免
+    补排去重用：SWAP 任务带 plan_key=计划ID（与 SKILL_UPGRADE 同形），避免
     reconcile 每轮进房重复补排。防御：solver.tasks 可能不可迭代 → 按无任务处理。
     """
     current = getattr(solver, "task", None)
@@ -1227,14 +1227,14 @@ def _find_swap_task(solver, plan_key):
 
 
 def _upsert_skill_upgrade_task(solver, target_time, meta_data="", plan_key=None):
-    """入队/改期一条 SKILL_UPGRADE 任务，队列恒 ≤1 条同形任务（#62 Q3 收敛）。
+    """入队/改期一条 SKILL_UPGRADE 任务，队列恒 ≤1 条同形任务。
 
     - plan_key=None：占用重检（meta_data 为描述性重读标签，形如
-      `艾丽妮（三技能·风刃） 专2 重读训练室状态`；#153 起不再留空，
+      `艾丽妮（三技能·风刃） 专2 重读训练室状态`；不再留空，
       任务列表不再只显示类型名）；
     - plan_key=计划ID：某计划的到点收取任务 或 仓库扫描驱动的「开始训练」任务
       （meta_data 均为描述性标签，无逻辑标记；去重按 plan_key，房间状态决定开始/收集）。
-      keepalive 已删（#74 第3段），不再有「DB 有计划就自动入队 now-task」。
+      keepalive 已删，不再有「DB 有计划就自动入队 now-task」。
     """
     task = _find_plan_task(solver, plan_key)
     if task is None:
@@ -1259,7 +1259,7 @@ def _target_label(level: int) -> str:
 
 
 def _schedule_collect(solver, plan, execute_time, tier=None):
-    """安排某计划到点收取任务；同计划已有一条时原地改时间（#62 Q3 收敛：统一入队原语）。
+    """安排某计划到点收取任务；同计划已有一条时原地改时间（统一入队原语）。
 
     去重按 plan_key=计划ID；meta_data 存描述性标签，如
     `焰狐龙梓兰 二技能·飞翔瞪射 专一 → 专二`（当前 → 目标）。
@@ -1278,7 +1278,7 @@ def _schedule_collect(solver, plan, execute_time, tier=None):
 
 
 def _schedule_scan_start(solver, plan, step_level=None):
-    """#74 第3段：仓库扫描确认材料后，为材料足够的 idle 计划入队「开始训练」任务。
+    """仓库扫描确认材料后，为材料足够的 idle 计划入队「开始训练」任务。
 
     时间=now（扫描完尽快开练）；plan_key=计划ID 定位 + 复用 TASK-01 按 plan_key 去重
     （每计划恒 ≤1 条 SKILL_UPGRADE，重复扫描原地刷新不新增）。开始/收取/重检任务
@@ -1305,7 +1305,7 @@ def _schedule_scan_start(solver, plan, step_level=None):
 def _queue_has_mastery_task(solver):
     """队列是否已有任一 SKILL_UPGRADE 任务（排除当前 dispatch）。
 
-    #75 方案 C：gate 用——待收取格只要队列有专精任务就跳过本次收集、留给队列任务收。
+    方案 C：gate 用——待收取格只要队列有专精任务就跳过本次收集、留给队列任务收。
     不区分任务属于哪个计划（任何 SKILL_UPGRADE dispatch 进房都会收待收取格，
     _reconcile_waiting_collect 的 hit/帮收分支均收集，与任务自身 plan_key 无关），
     plan_key=None 的占用重检同理。队列空 → 照常收集（恢复兜底）。
@@ -1458,9 +1458,9 @@ def _update_expiry(solver, plan, room):
 
 
 def _recover_to_training(solver, plan, room):
-    """#98：failed/idle 计划读到面板匹配 + 倒计时 active → 恢复 training（截图为准）。
+    """failed/idle 计划读到面板匹配 + 倒计时 active → 恢复 training（截图为准）。
 
-    failed 撤销 false-failure（#69 归属校验的误判）；同一 update_plan_status 写
+    failed 撤销 false-failure（归属校验的误判）；同一 update_plan_status 写
     status=training + expires_at + swap_frozen=0（对齐 SM-03），并清 failed_reason。
     本地 plan dict 同步更新，供调用方继续 `_refresh_training_plan`（换人/收取）使用。
     """
@@ -1490,10 +1490,10 @@ def _recover_to_training(solver, plan, room):
 
 
 def _refresh_training_plan(solver, plan, room):
-    """training×一致（采纳门通过）：B8 采纳倒计时 + #82 半重叠消除。
+    """training×一致（采纳门通过）：B8 采纳倒计时 + 半重叠消除。
 
     先写 expires_at（同值跳过 DB 写），再跑换人判定（_maybe_recover_swap：重启补排 /
-    #80 陌生人纠错）；排了换人（或队列已有换人任务）就不排收取，没排换人才排收取——
+    陌生人纠错）；排了换人（或队列已有换人任务）就不排收取，没排换人才排收取——
     消除「收取+换人两任务同队列」的中间态（§5.2，排了换人等 SWAP 完成后重读再排收取）。
     """
     from arknights_mower.utils.mastery_support_types import (
@@ -1607,23 +1607,23 @@ def _restore_unconfirmed_swap(solver, plan):
 
 
 def _maybe_recover_swap(solver, plan, room) -> bool:
-    """#77：重启恢复 training×一致 时补排丢失的 SWAP_SUPPORT；#80：陌生人协助位纠错。
+    """重启恢复 training×一致 时补排丢失的 SWAP_SUPPORT；陌生人协助位纠错。
 
     只补排任务（短动作，不碰房间、不退出）；实际读协助位/纠错/换人由 SWAP dispatch
-    的 #79 `run_swap_support` 完成——补排直接复用 `_schedule_swap_if_needed`，
+    的 `run_swap_support` 完成——补排直接复用 `_schedule_swap_if_needed`，
     换人公式/路线判定口径与正常排程完全一致，不重复实现。
     门控（照搬 run_swap_support / _schedule_swap_if_needed）：
     - 自动专精生效、非跟随排班（协助位归排班系统管）；
     - swap_frozen=1（换人已完成）→ 跳过；
     - 队列已有同计划 SWAP 任务 → 半程换人不重复排（去重，重启恢复的队列可能还留着旧任务）；
     - 倒计时可读且 `calc_swap_threshold` 判剩余够（<5h 不补排）→ 补排 SWAP 任务。
-    #80：判陌生人时**自己读协助位**（作为读房的一部分，铁律 3 一次进房做完全部；
+    判陌生人时**自己读协助位**（作为读房的一部分，铁律 3 一次进房做完全部；
     不依赖排班读心情的数据——数据未留存、时间点不可控）——协助位 ∉ {operator,
     swap_target}（陌生人/坐错）且队列无换人任务 → 排一个纠错任务（派发走
     run_swap_support：先纠成路线 operator，重读倒计时判值不值得再换 swap_target）。
     无后续减半需求或时间不足的步仍纠正协助位为路线人。
     已减半（协助位 == swap_target）→ 不再排换人，只排收取。
-    #101：协助位**可靠地空着**（`_read_slots_checked` 读成功，读失败不算空）同样需纠——
+    协助位**可靠地空着**（`_read_slots_checked` 读成功，读失败不算空）同样需纠——
     确保一条 plan_key=id SWAP 任务现在执行（`_upsert_swap_task_now`，已有则改到 now）；
     dispatch 时按 calc_swap_threshold(0,...) 一步定夺放 operator 还是 swap_target
     （不再排独立 fill-{id} 补位任务）。已减半（协助位 == swap_target）→ 不排换人。
@@ -1643,7 +1643,7 @@ def _maybe_recover_swap(solver, plan, room) -> bool:
     countdown = room.panel.countdown
     if countdown is None:
         return False
-    # 当前步目标级 = 主面板专精图标（亮 N 颗=专N，#76），读不到回退 target_level
+    # 当前步目标级 = 主面板专精图标（亮 N 颗=专N），读不到回退 target_level
     step_level = room.panel.mastery_tier or None
     if has_planned_supports(plan):
         from arknights_mower.solvers.mastery_support_runtime import recover
@@ -1661,7 +1661,7 @@ def _maybe_recover_swap(solver, plan, room) -> bool:
         swap_target = route.get("swap_target")
         support_slot, _, _, reliable = _read_slots_checked(solver)
         if reliable and not support_slot:
-            # #101：协助位**可靠地**空着（读失败不算空）→ 确保一条 plan_key=id SWAP
+            # 协助位**可靠地**空着（读失败不算空）→ 确保一条 plan_key=id SWAP
             # 任务现在执行（已有则改到 now）。空位当前效率已知=0，dispatch 时按
             # calc_swap_threshold(0,...) 一步定夺放 operator 还是 swap_target——不再排
             # 独立 fill-{id} 补位任务（补位与半程换人共用一条任务、顺序执行）。
@@ -1674,7 +1674,7 @@ def _maybe_recover_swap(solver, plan, room) -> bool:
             and _find_swap_task(solver, str(plan["id"])) is None
         ):
             # 陌生人/坐错 → 排纠错任务（纠成 operator；减半与否由 dispatch 时再判）
-            # #107 保护门（2026-08-17）：逻各斯/艾丽妮在协助位（非路线干员/减半对象）
+            # 保护门（2026-08-17）：逻各斯/艾丽妮在协助位（非路线干员/减半对象）
             # 且剩余不足 5h+缓冲 → 不纠不换（她们本身是最优加成；expires_at 已由调用方
             # _update_expiry 刷新），返回 False 让调用方排收取；剩余足够才照常纠错。
             if support_slot in PROTECT_OPERATORS and not route.get("exclude_reducer"):
@@ -1702,7 +1702,7 @@ def _maybe_recover_swap(solver, plan, room) -> bool:
 
 
 def _schedule_correction_swap(solver, plan, operator):
-    """#80：陌生人协助位纠错——排一条立即执行的 SWAP_SUPPORT 纠错任务。
+    """陌生人协助位纠错——排一条立即执行的 SWAP_SUPPORT 纠错任务。
 
     派发走 run_swap_support：先纠成路线 operator → 重读倒计时 → calc_swap_threshold
     判值不值得 → 值得才换 swap_target，不值只排收取。任务带 plan_key 去重键
@@ -1723,11 +1723,11 @@ def _schedule_correction_swap(solver, plan, operator):
 
 
 def _upsert_swap_task_now(solver, plan, operator):
-    """#101：协助位空着 → 确保一条 plan_key=id SWAP 任务现在执行（已有则改到 now）。
+    """协助位空着 → 确保一条 plan_key=id SWAP 任务现在执行（已有则改到 now）。
 
     空位当前效率已知=0，dispatch（run_swap_support）用 calc_swap_threshold(0,...)
     一步定夺放 operator 还是 swap_target——补位与半程换人共用一条 plan_key=id 任务、
-    顺序执行，不再排独立 fill-{id} 补位任务（原独立键 #100 已删）。
+    顺序执行，不再排独立 fill-{id} 补位任务（原独立键已删）。
     """
     from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
@@ -1754,7 +1754,7 @@ def _upsert_swap_task_now(solver, plan, operator):
 
 
 def _panel_skill_label(op, skill) -> str:
-    """#152/#153：面板干员名 + 技能文本 → 展示技能标签。
+    """面板干员名 + 技能文本 → 展示技能标签。
 
     对照 skill_data 解析序号（resolve_panel_skill，数据缓存、热路径复用，成本低）：
     唯一命中 → `{序数}技能·真名`（skill_data 真名，去 OCR 噪声）；解析不出/查无 →
@@ -1804,7 +1804,7 @@ def _occupancy_recheck_label(room) -> str:
     读不到人是**必然的、预期内的**（219 技能选择页左下角是协助位天赋文本，主面板区
     域在那里本来就不存在），不是 OCR 出错，所以不写「未知干员」之类的话。
 
-    #153 原版把计划自己的干员名/技能名造进面板再拼标签，任务列表会写成
+    原版把计划自己的干员名/技能名造进面板再拼标签，任务列表会写成
     `结城理（三技能·开辟明日的剑刃） 占用中`——那是计划要练的人，不是房间里的人。
 
     统一后缀是因为队列里所有重检任务其实是**同一条**：它们都不带计划编号，而
@@ -1928,14 +1928,14 @@ def _promote_plan(solver, plan):
     )
 
 
-# --- 收取流程（#61 定死） ---
+# --- 收取流程（定死） ---
 
 
 def _tap_finish_mark(solver):
     """点主页面左下角完成标记（training_completed）进横幅页，兜底旧坐标。
 
     training_completed 只在训练室主页面、且仅在待收取状态时出现；点了才进横幅页，
-    横幅页才有 skill_collect_confirm。旧坐标 (0.05w,0.95h) 实机疑似打不中（#63
+    横幅页才有 skill_collect_confirm。旧坐标 (0.05w,0.95h) 实机疑似打不中（
     待实现细节），模板命中时优先。
     """
     pos = solver.find("training_completed")
@@ -1985,7 +1985,7 @@ def _wait_collect_button(solver, retries=6):
 def _tap_collect_confirm(solver):
     """收取后点横幅页真确认（skill_collect_confirm）收尾，轮询退场。
 
-    真确认是横幅页按钮 skill_collect_confirm（不是 confirm_train）。#145：先等 1s
+    真确认是横幅页按钮 skill_collect_confirm（不是 confirm_train）。先等 1s
     让收取动画稳定再点，防点早漏帧；找不到就不盲点兜底坐标，直接轮询退场。
     """
     solver.sleep(1)
@@ -2000,7 +2000,7 @@ def _tap_collect_confirm(solver):
 
 
 def collect_flow(solver, plan, panel: RoomPanel):
-    """#61 定死收取流程。plan 可为 None（未命中纯收取）。返回收集页截图。
+    """定死收取流程。plan 可为 None（未命中纯收取）。返回收集页截图。
 
     1. 主页面已读（panel，全部信息源）
     2. _tap_finish_mark：点主页面 training_completed → 进横幅页（动画）
@@ -2008,7 +2008,7 @@ def collect_flow(solver, plan, panel: RoomPanel):
        6 轮；超时识别页面）→ 找到点它跳过动画
     4. sleep(1) → recog.update() → 截图（收集页不读文本）
     5. 档位==专3 → 邮件（截图 + 第1步信息）
-    6. 更新状态、7. 点勾确认：由调用方按 C-34 固定顺序执行（先更新状态、后确认，#106）
+    6. 更新状态、7. 点勾确认：由调用方按 C-34 固定顺序执行（先更新状态、后确认）
     """
     from arknights_mower.utils.email import send_message
     from arknights_mower.utils.mastery_db import should_notify
@@ -2025,7 +2025,7 @@ def collect_flow(solver, plan, panel: RoomPanel):
     tier = panel.mastery_tier
     if tier == 3 and plan is not None:
         if should_notify("m3_collect", str(plan["id"])):
-            # #151：技能名用计划真名（面板 OCR 可能带噪声，如「破坏与滋养A」）
+            # 技能名用计划真名（面板 OCR 可能带噪声，如「破坏与滋养A」）
             from arknights_mower.solvers.mastery import _plan_char_label
 
             body = (
@@ -2104,7 +2104,7 @@ def _reconcile_after_collect(solver, plan, panel: RoomPanel):
 
 def _collect_plan(solver, plan, room: RoomState):
     """收取、结算并确认，返回续训计划或派发下一就绪技能。"""
-    room.collected = True  # #210：收集后房间物理变空闲（面板全空），gate 据此免重读
+    room.collected = True  # 收集后房间物理变空闲（面板全空），gate 据此免重读
     collect_flow(solver, plan, room.panel)
     result = _reconcile_after_collect(solver, plan, room.panel)
     _tap_collect_confirm(solver)
@@ -2117,13 +2117,13 @@ def _collect_plan(solver, plan, room: RoomState):
 def _collect_silent(solver, room: RoomState, suppress_help=False):
     """未命中计划纯收取：非专三 → 通知④帮收（§5.3）；专三/档位读失败 → 静默。
 
-    #116 守卫用 mastery_tier 自身（像素读取）而非 operator_name（文本 OCR）判可读性：
+    守卫用 mastery_tier 自身（像素读取）而非 operator_name（文本 OCR）判可读性：
     待收取语境真实档位必 ≥1，tier 读成 0 = 图标像素读失败 → 不算专三也不算非专三，
     抑制④（否则专三完成会被误发「帮收」）；tier ∈ (1,2) 才发④。
-    suppress_help（#98）：干员其实在 failed 计划里（failed 待收取不接管），发
+    suppress_help：干员其实在 failed 计划里（failed 待收取不接管），发
     「不在专精计划中」的帮收通知会误导 → 抑制。
     """
-    room.collected = True  # #210：同 _collect_plan，收完即空闲
+    room.collected = True  # 同 _collect_plan，收完即空闲
     if not suppress_help and room.panel.mastery_tier in (1, 2):
         _notify_help_collect(solver, room)
     collect_flow(solver, None, room.panel)
@@ -2157,7 +2157,7 @@ def _next_idle_to_start(solver):
     return get_next_idle_plan()
 
 
-# --- 状态矩阵更新（#61 / #73） ---
+# --- 状态矩阵更新 ---
 
 
 def reconcile_and_act(solver, scan_plan=None):
@@ -2169,10 +2169,10 @@ def reconcile_and_act(solver, scan_plan=None):
       下一次开始」边界也照常安排；减半与否由路线 swap_target 决定，不再有减半守卫的
       False）；
     - room：本次进房读取的 RoomState（截图权威）。dispatch 把它传给 _start_new_training，
-      开始流程直接复用已读的槽位/面板，不再重复进房、重复开浮窗（#93）。
+      开始流程直接复用已读的槽位/面板，不再重复进房、重复开浮窗。
     一次进房做完全部动作；无开始计划时保证离开训练室。
 
-    scan_plan：任务 plan_key 指定的开始计划（#74 第3段）——任何带 plan_key 的
+    scan_plan：任务 plan_key 指定的开始计划——任何带 plan_key 的
     SKILL_UPGRADE 任务（扫描开始/收取/重检）都会解析其指定计划；plan_key=None（占用
     重检）无指定计划。空闲×未保护格只在 scan_plan 非 None（且计划仍 idle）时返回该
     计划开始训练，其他情况交还排班。材料判断在扫描时完成（auto_schedule 的 scheduled
@@ -2201,15 +2201,15 @@ def reconcile_and_act(solver, scan_plan=None):
 def _reconcile(
     solver, room: RoomState, active, plans, scan_plan=None, defer_collect=False
 ):
-    """#61/#73 状态矩阵。行=DB 状态，列=截图房间状态。
+    """状态矩阵。行=DB 状态，列=截图房间状态。
 
     返回 (start_plan, arrange_support)：start_plan 为需要开始训练的计划或 None；
     arrange_support 是否安排路线 operator（2026-08-17 用户拍板恒 True——「收取→下一
     次开始」边界也照常安排，不再有减半守卫的 False）。
 
     §4.3 矩阵：待收取/空闲/训练中；OCR 失败 5 次仍不一致 → 保守训练中。
-    scan_plan：任务 plan_key 指定的开始计划（#74 第3段）；None 表示无指定（plan_key=None）。
-    defer_collect（#75 方案 C）：排班 gate（reconcile_short）传 True 时待收取格跳过
+    scan_plan：任务 plan_key 指定的开始计划；None 表示无指定（plan_key=None）。
+    defer_collect（方案 C）：排班 gate（reconcile_short）传 True 时待收取格跳过
     「队列已有专精任务」的计划的收集（见 _reconcile_waiting_collect）；dispatch 恒 False。
     """
     from arknights_mower.utils.mastery_db import (
@@ -2273,7 +2273,7 @@ def _reconcile(
             return None, True
         # §5.2 空闲×未保护：scan_plan（任务 plan_key 指定的计划，仍 idle）→ 返回该
         # 开始计划。任何带 plan_key 的 SKILL_UPGRADE 任务（扫描开始/收取/重检）在空闲格
-        # 都会返回其指定计划开始（#74 第3段，2026-08-14 用户拍板「都去掉」：不再区分
+        # 都会返回其指定计划开始（2026-08-14 用户拍板「都去掉」：不再区分
         # 扫描标记；开始/继续一律当场，重启后不再保守等扫描）。
         if scan_plan is not None and scan_plan["status"] == "idle":
             return scan_plan, True
@@ -2294,7 +2294,7 @@ def _reconcile_training(solver, room, active, plans):
 
     采纳倒计时只在 `_can_adopt_expiry` 通过时发生。面板干员名或技能名不可读时，
     保留训练状态和已有任务；训练中的计划缺少换人任务时恢复一次执行意图，执行前重读。
-    #98：failed/idle 命中训练 + 面板可读且匹配（倒计时 active 由本函数前提保证）→
+    failed/idle 命中训练 + 面板可读且匹配（倒计时 active 由本函数前提保证）→
     恢复 training（截图为准适用于所有状态），此后进入正常 active×训练中管理。
     """
     hit = _match_plan(plans, room)
@@ -2323,7 +2323,7 @@ def _reconcile_training(solver, room, active, plans):
     if hit is not None:
         if hit["status"] in ("failed", "idle"):
             if room.panel.countdown is not None and _can_recover_plan(hit, room):
-                # #98：截图为准——failed/idle 计划对应干员正在训练（面板干员名可读且
+                # 截图为准——failed/idle 计划对应干员正在训练（面板干员名可读且
                 # 技能被解析器无歧义命中计划技能 + 倒计时 active）→ 恢复 training，
                 # 进入正常 active×训练中管理（换人/收取，_refresh_training_plan）。
                 _recover_to_training(solver, hit, room)
@@ -2345,7 +2345,7 @@ def _reconcile_training(solver, room, active, plans):
         return None, True
 
     if room.panel.operator_name:
-        # 计划外训练 → 通知① + #66/B1 未来重检（倒计时结束 + 缓冲），否则 dispatch
+        # 计划外训练 → 通知① + B1 未来重检（倒计时结束 + 缓冲），否则 dispatch
         # 删除当前任务后队列空，计划外训练要等到下次排班进房才被注意到。
         # _upsert_skill_upgrade_task 按 plan_key 去重，多轮不新增。
         _notify_blocked(solver, room)
@@ -2370,7 +2370,7 @@ def _reconcile_waiting_collect(solver, room, active, plans, defer_collect=False)
     返回 (start_plan, arrange_support)。「可排班/不可排班」由 gate 读 room.protected 决定；
     §5.2 空闲保护（训练位有人+有专一/专二）由 read_room_state 预先算好 protected。
 
-    defer_collect（#75 方案 C）：排班 gate（reconcile_short）传 True——命中计划且队列
+    defer_collect（方案 C）：排班 gate（reconcile_short）传 True——命中计划且队列
     已有任一 SKILL_UPGRADE 任务时跳过本次收集，留给队列任务收（任何 dispatch 进房都
     会收待收取格，收完被消费 → 无残留任务）；队列空（如缓存清零重启丢了）→ 照常收集
     （恢复兜底）。专三同样纳入 skip（2026-08-14 用户撤回例外：gate 不抢收，由任务收完
@@ -2390,7 +2390,7 @@ def _reconcile_waiting_collect(solver, room, active, plans, defer_collect=False)
     )
     suppress_help = False
     if hit is not None and hit["status"] == "failed":
-        # #98：failed 计划不在收取阶段接管——训练中已按截图恢复 training；收取阶段
+        # failed 计划不在收取阶段接管——训练中已按截图恢复 training；收取阶段
         # 若仍 failed（恢复错过了训练期），保持静默收取、不按该计划记进度/续训（避免
         # 无材料强开下一级、把他人训练误记为计划进度），由扫描 retry_failed_plans 兜底。
         # 干员确实在 failed 计划里，「不在专精计划中」的帮收通知会误导 → 抑制④。
@@ -2474,16 +2474,16 @@ def _reconcile_waiting_collect(solver, room, active, plans, defer_collect=False)
 
 
 def reconcile_short(solver, room_state: RoomState, defer_collect=False):
-    """排班路径顺路短动作（#61）：核实/帮收/重置/更新状态，不开始训练、不退出房间。
+    """排班路径顺路短动作：核实/帮收/重置/更新状态，不开始训练、不退出房间。
 
-    供 agent_arrange_room 的 gate 在所有房间状态上调用（#74 gate L0 先读再判：
+    供 agent_arrange_room 的 gate 在所有房间状态上调用（gate L0 先读再判：
     空闲格也据截图修正 DB）；开始训练（长动作）留给 SKILL_UPGRADE dispatch。
     退出训练室由调用方（gate）统一负责。
 
-    defer_collect（#75 方案 C）：gate 传 True——待收取格跳过「队列已有专精任务」的
+    defer_collect（方案 C）：gate 传 True——待收取格跳过「队列已有专精任务」的
     收集，留给队列任务收；dispatch 不经由本函数。
 
-    返回 room_state.collected：#210 起 gate 用「是否收集」代替收集后重读 read_room_state。
+    返回 room_state.collected：gate 用「是否收集」代替收集后重读 read_room_state。
     """
     from arknights_mower.utils.mastery_db import get_active_plan, get_reconcile_plans
 

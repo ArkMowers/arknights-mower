@@ -19,7 +19,7 @@ Local contract for the Vue 3 frontend application under `ui/`. For layout, visua
 ## 3. Build and Styling Pitfalls
 
 - **ES Module Icon Imports**: `@vicons` icons come from the package's `es/` files (`@vicons/<pkg>/es/<Icon>`). The per-icon files at the package root and under `lib/` are CommonJS and render blank under the Vite 8 dev server; `no-restricted-imports` in `eslint.config.js` rejects them.
-- **Scoped Global Selectors**: In a scoped style, put the whole selector inside `:global(...)`. This Vue version compiles `:global(.x) .y` to `.x` alone, which styles the root element instead of `.y`.
+- **Scoped Global Selectors**: In a scoped style, put the whole selector inside `:global(...)`. This Vue version compiles `:global(.x) .y` to `.x` alone, which styles the root element instead of `.y`; [`scopedGlobalSelectors.test.js`](src/scopedGlobalSelectors.test.js) rejects such selectors.
 
 ## 4. Testing Discipline
 
@@ -29,4 +29,3 @@ Local contract for the Vue 3 frontend application under `ui/`. For layout, visua
 ## 5. Controlled Language
 
 - UI labels, tooltips, and source comments adhere strictly to authoritative definitions in [CONTEXT.md](../CONTEXT.md).
-- Never introduce issue tracker numbers (`#xxx`).

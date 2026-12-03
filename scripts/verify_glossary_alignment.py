@@ -4,6 +4,8 @@ verify_glossary_alignment.py
 
 Parses CONTEXT.md dynamically to extract prohibited terms ('Avoid' lists), then scans
 agent notes, documentation, and source code comments/docstrings for violations.
+Markdown, comments and docstrings outside decision records are also checked for
+issue tracker numbers such as #123; the record gate checks decision records.
 The glossary supplies Avoid terms; its definitions, document placement, and edit
 approval are outside this check's scope. Archived decision records are frozen and
 are not scanned. The changed-only mode scans files changed from the comparison
@@ -66,6 +68,10 @@ DEFAULT_SCAN_ROOTS = (
     "scripts/README.md",
 )
 PROSE_SUFFIXES = {".md", ".json", ".diff", ".txt", ".yaml", ".yml"}
+# Heading anchors such as (#4-global-execution-constraints) and colors such as
+# #000000 or #1a1a1a are not issue references.
+ISSUE_REFERENCE_PATTERN = re.compile(r"(?<![A-Za-z0-9_&#/])#\d{1,5}(?![A-Za-z0-9_-])")
+ISSUE_REFERENCE_SUFFIXES = {".md", ".py", ".js", ".ts", ".vue"}
 
 AVOID_LINE_PATTERN = re.compile(
     r"-\s*\*\*_(?:Avoid|禁止使用)_\*\*:\s*(.+)", re.IGNORECASE
@@ -336,8 +342,9 @@ def verify_glossary_alignment(
     warnings: list[str] | None = None,
     changed_only: bool = False,
 ) -> list[str]:
-    """Return Avoid-term scan errors; concept definitions require separate review.
+    """Return Avoid-term and issue-reference scan errors.
 
+    Concept definitions require separate review.
     With ``changed_only``, unchanged files are skipped unless the comparison scope
     is unavailable or a file in ``FULL_SCAN_TRIGGERS`` changed, because a new
     Avoid term or preserved span applies to existing text as well.
@@ -398,6 +405,9 @@ def verify_glossary_alignment(
                 if path.suffix.lower() in PROSE_SUFFIXES
                 else extract_comments_and_docstrings(path)
             )
+            issue_scope = path.suffix.lower() in ISSUE_REFERENCE_SUFFIXES and not (
+                relative.startswith(".agents/notes/")
+            )
             for number, line in lines:
                 if number in preserved.get(relative, set()):
                     identifier = preserved[relative][number]
@@ -414,6 +424,11 @@ def verify_glossary_alignment(
                         inherited.append(diagnostic)
                     else:
                         errors.append(diagnostic)
+                reference = issue_scope and ISSUE_REFERENCE_PATTERN.search(line)
+                if reference:
+                    errors.append(
+                        f"Issue reference in {relative}:{number}: '{reference.group(0)}'"
+                    )
     if warnings is not None:
         warnings.extend(inherited)
     return errors
@@ -709,7 +724,10 @@ def verify_pr_text(payload: object, context_file: str | Path) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Scan notes, docs and code comments for glossary Avoid terms."
+        description=(
+            "Scan notes, docs and code comments for glossary Avoid terms "
+            "and issue references."
+        )
     )
     parser.add_argument(
         "--context-file",

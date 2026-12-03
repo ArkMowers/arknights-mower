@@ -819,7 +819,7 @@ def _add_group_to_fix_plan(fix_plan: dict, op_data: Operators, group: str) -> No
 
     已在岗成员写进去只是 no-op：arrange 逐房间对比后「任务与当前房间相同，
     跳过」。当唯一真实修复项（如训练室）被 _suppress_train_correction 抑制时，
-    no-op 项撑起 fix_plan 永不收敛 → 排班死循环（#229）。
+    no-op 项撑起 fix_plan 永不收敛 → 排班死循环。
     """
     for name in op_data.groups[group]:
         agent = op_data.operators[name]
@@ -3678,7 +3678,7 @@ class BaseSchedulerSolver(
                     or getattr(t, "maintenance_preparation_pending", False)
                     or getattr(t, "maintenance_start", None) is not None
                 ]
-                # #144：清队后补立即空任务——队列只剩远期专精重检时，让下一次
+                # 清队后补立即空任务——队列只剩远期专精重检时，让下一次
                 # run() 走正常 planned 分支重读心情/换班/跑单，而不是睡到远期任务开始
                 logger.debug("清队后补立即空任务，下一轮走正常流程重读心情/换班/跑单")
                 self.tasks.append(SchedulerTask())
@@ -5711,7 +5711,7 @@ class BaseSchedulerSolver(
                     room_entered = True
                     if room == "train":
                         if config.conf.mastery_enabled:
-                            # #94 统一读取：一次 read_room_state(want_mood=True) 开一次
+                            # 统一读取：一次 read_room_state(want_mood=True) 开一次
                             # 浮窗读全（协助位+训练位+心情）+ 左下角面板，消除原来
                             # get_agent_from_room（读心情）后再开一次浮窗读槽位的重复
                             # 浮窗开关（铁律 3 一次进房做全部）。
@@ -6649,7 +6649,7 @@ class BaseSchedulerSolver(
             if len(remove_keys) > 0:
                 for item in remove_keys:
                     del fix_plan[item]
-            # #207：训练室受专精管理或受保护时不参与纠错——弹掉 fix_plan 里的 train 项
+            # 训练室受专精管理或受保护时不参与纠错——弹掉 fix_plan 里的 train 项
             # （受保护时发节流提醒邮件）。fix_plan 拿 op_data 缓存比对静态计划，专精
             # 活跃/受保护时缓存与计划必然错位，不弹会每轮生成训练室纠错（反复进出）。
             self._suppress_train_correction(fix_plan)
@@ -6801,7 +6801,7 @@ class BaseSchedulerSolver(
     def _train_mastery_active(self) -> bool:
         """训练室是否受专精管理：自动专精生效，且 DB 有 active 计划或队列有专精任务。
 
-        #59：队列重启后可能没补回来，DB 为准；队列补队覆盖「idle 计划即将排」的竞态窗口。
+        队列重启后可能没补回来，DB 为准；队列补队覆盖「idle 计划即将排」的竞态窗口。
         """
         if not config.conf.mastery_enabled:
             return False
@@ -13663,7 +13663,7 @@ class BaseSchedulerSolver(
         return None, None
 
     def _run_order_time_region(self):
-        """#85：跑单剩余时间的双端坐标（三处调用点曾各自复制，UI 调整只改这里）。"""
+        """跑单剩余时间的双端坐标（三处调用点曾各自复制，UI 调整只改这里）。"""
         return (
             (int(self.recog.w * 650 / 2496), int(self.recog.h * 660 / 1404)),
             (int(self.recog.w * 815 / 2496), int(self.recog.h * 710 / 1404)),
@@ -13678,7 +13678,7 @@ class BaseSchedulerSolver(
         *,
         retry_after=0,
     ):
-        """#85：等待进入订单或制造详情界面。
+        """等待进入订单或制造详情界面。
 
         ``accelerate_template`` 用于贸易站专属流程；未指定时制造站/贸易站任一
         加速按钮都视为成功。``page_template`` 用于没有加速按钮的空订单页面，
@@ -17429,7 +17429,7 @@ class BaseSchedulerSolver(
                 raise RecognizeError("干员确认画面仍未稳定，返回房间重试")
 
     def _open_check_in_detail(self):
-        """#92：训练室主页面点 arrange_check_in（屏幕左侧 ~(101,441)）开进驻信息浮窗。
+        """训练室主页面点 arrange_check_in（屏幕左侧 ~(101,441)）开进驻信息浮窗。
 
         旧代码 tap((0.25w, 0.95h))=(480,1026)——该坐标在训练室落在左下角技能/进度
         面板，弹出技能详情浮窗而非进驻信息浮窗（Scene -1 空转 7s 后出房重进）。
@@ -22797,15 +22797,15 @@ class BaseSchedulerSolver(
                             self.back()
                             return new_plan
                         if room_state is not None and config.conf.mastery_enabled:
-                            # #61 短动作排班路径内联：顺路核实/帮收/重置/更新状态，并据截图
+                            # 短动作排班路径内联：顺路核实/帮收/重置/更新状态，并据截图
                             # 修正 DB（空闲×DB active 冲突 → 重置 idle，以截图为准）。不
                             # 开始训练；退出训练室由本 gate 的跳过/冻结分支统一负责。
-                            # #75 方案 C：defer_collect=True——待收取格若队列已有任一
+                            # 方案 C：defer_collect=True——待收取格若队列已有任一
                             # 专精任务则跳过收集（留给队列任务收，避免残留任务空闲房
                             # 触发开始训练）；队列空时照常收集兜底。
                             collected = False
                             try:
-                                # #210：返回是否收集——收集后房间物理变空闲（面板全空），
+                                # 返回是否收集——收集后房间物理变空闲（面板全空），
                                 # gate 用 ① 的槽位 + 状态设空闲 + 按空闲规则重算保护，
                                 # 不再重读 read_room_state；没收集时状态/保护都没变。
                                 collected = reconcile_short(
@@ -23443,7 +23443,7 @@ class BaseSchedulerSolver(
                             self._report_missed_order(room, remaining_time)
                             raise RunOrderMissed(room)
                     if room == "train":
-                        # #59：idx1 冻结已在 gate L1 按锁定状态处理好（Current），
+                        # idx1 冻结已在 gate L1 按锁定状态处理好（Current），
                         # 不再依赖 find_next_task(SKILL_UPGRADE) 的脆弱信号。
                         selection_attempted = True
                         self.choose_train(

@@ -1,5 +1,4 @@
 import random
-import sys
 import time
 from abc import abstractmethod
 from contextlib import contextmanager
@@ -642,7 +641,8 @@ class BaseSolver:
                                 screenshot_source=getattr(self, "device", None),
                             )
                             self.device.exit()
-                            sys.exit()
+                            config.stop_mower.set()
+                            raise MowerExit("验证码自动滑动失败，已停止运行")
                 elif scene == Scene.LOGIN_INPUT:
                     input_area = self.find("login_username")
                     if input_area is not None:

@@ -19,7 +19,7 @@ from arknights_mower.utils.config.device_profile import DeviceProfile
 def _patched_conf(path, conf=None):
     """临时切到 path 与 conf 下读取/写配置，结束后还原模块级 conf。
 
-    #258 之后 save_conf 只写用户配置过的键，测试须用固定的 path/conf 隔离环境里的
+    save_conf 只写用户配置过的键，测试须用固定的 path/conf 隔离环境里的
     @app/config/conf.yml，避免依赖残留内容。
     """
     original = config_module.conf
@@ -413,7 +413,7 @@ class TestPersistFunctionsWriteThrough(unittest.TestCase):
 
 
 class TestConfigPersistence(unittest.TestCase):
-    """#258：save_conf 只写用户配置过的键 + 旧键→新键迁移钩子。"""
+    """save_conf 只写用户配置过的键 + 旧键→新键迁移钩子。"""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -516,7 +516,7 @@ class TestConfigPersistence(unittest.TestCase):
                 Conf(medicine_use_all_date=value)
 
     def test_mall_and_fight_new_fields_default_without_injection(self):
-        # #265：Mall/Fight 新字段未配置时用运行时默认值，且不被标记为已设置（不落盘）
+        # Mall/Fight 新字段未配置时用运行时默认值，且不被标记为已设置（不落盘）
         with _patched_conf(self.conf_path, Conf()):
             conf = config_module.conf
             self.assertFalse(conf.maa_mall_only_buy_discount)
@@ -557,7 +557,7 @@ class TestConfigPersistence(unittest.TestCase):
         self.assertNotIn("maa_eat_stone", written)
 
     def test_rogue_new_fields_default_without_injection(self):
-        # #264：Roguelike 通用字段未配置时用协议默认值，且不被标记为已设置（不落盘）
+        # Roguelike 通用字段未配置时用协议默认值，且不被标记为已设置（不落盘）
         with _patched_conf(self.conf_path, Conf()):
             rogue = config_module.conf.rogue
             self.assertEqual(rogue.difficulty, -1)
@@ -586,7 +586,7 @@ class TestConfigPersistence(unittest.TestCase):
             self.assertNotIn(field, written)
 
     def test_rogue_new_fields_round_trip_when_configured(self):
-        # #264：Roguelike 通用字段配置后如实读回并落盘（collectible_mode_squad 默认与 squad 同步）
+        # Roguelike 通用字段配置后如实读回并落盘（collectible_mode_squad 默认与 squad 同步）
         with _patched_conf(
             self.conf_path,
             Conf(

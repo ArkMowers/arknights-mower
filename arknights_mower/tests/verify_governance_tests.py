@@ -1303,6 +1303,47 @@ class VerifyGovernanceTests(unittest.TestCase):
             )
             self.assertEqual(len(errors_all), 4)  # 2 python + 2 vue
 
+    def test_issue_references_in_comments_docstrings_and_markdown(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "CONTEXT.md").write_text(
+                "### Test Concept\n- **Definition**: D\n- **_Avoid_**: `ForbiddenTerm`\n",
+                encoding="utf-8",
+            )
+            (root / "sample.py").write_text(
+                'label = "see #12 in a string"\n'
+                "# 排序列坐标单一来源（#85）\n"
+                "def func():\n"
+                '    """#59：队列重启后以数据库为准。"""\n'
+                "    return '#000000'  # 颜色 #1a1a1a 与 #000000\n",
+                encoding="utf-8",
+            )
+            (root / "Component.vue").write_text(
+                "<script>\n// 重复替换是合理需求，见 #168\nconst link = '#42'\n</script>\n",
+                encoding="utf-8",
+            )
+            (root / "doc.md").write_text(
+                "See [constraints](#4-global-execution-constraints) and PR #1195.\n",
+                encoding="utf-8",
+            )
+            record = root / f"{NOTES}/implemented/feature/2026-09-28-record.md"
+            record.parent.mkdir(parents=True)
+            record.write_text("Record gate owns #1234 here.\n", encoding="utf-8")
+
+            errors = verify_glossary_alignment(
+                context_file=root / "CONTEXT.md", scan_roots=[root]
+            )
+
+            self.assertEqual(
+                sorted(error.split(": '")[0] for error in errors),
+                [
+                    "Issue reference in Component.vue:2",
+                    "Issue reference in doc.md:1",
+                    "Issue reference in sample.py:2",
+                    "Issue reference in sample.py:4",
+                ],
+            )
+
     def test_archive_note_transition_lifecycle_and_frontmatter_safety(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             notes_root = Path(tmpdir) / ".agents" / "notes"
@@ -1397,7 +1438,8 @@ class VerifyGovernanceTests(unittest.TestCase):
         report = output.getvalue()
         self.assertIn("STRUCTURAL CHECKS PASSED", report)
         self.assertIn(
-            "note structures/references, relative Markdown links and Avoid terms",
+            "note structures/references, relative Markdown links, "
+            "Avoid terms and issue references",
             report,
         )
         self.assertIn("Claude Code skill entries, size budgets", report)

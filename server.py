@@ -52,8 +52,10 @@ from arknights_mower.utils.lifecycle import shutdown
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.log_stream import LogStream
 from arknights_mower.utils.maa_check import (
+    MAA_CHECK_OUTPUT_TIMEOUT,
     MAA_CHECK_TIMEOUT,
     maa_check_command,
+    maa_check_output_timeout_result,
     maa_check_params,
     maa_check_timeout_result,
     parse_maa_check_output,
@@ -603,8 +605,12 @@ def _collect_maa_check_result():
                 )
             return
 
-        stdout, stderr = process.communicate()
-        result = parse_maa_check_output(stdout, stderr, process.returncode)
+        try:
+            stdout, stderr = process.communicate(timeout=MAA_CHECK_OUTPUT_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            result = maa_check_output_timeout_result()
+        else:
+            result = parse_maa_check_output(stdout, stderr, process.returncode)
 
         maa_check_job.update(
             {
@@ -2043,6 +2049,7 @@ def restore_running_plan():
 
 
 @app.route("/operator")
+@require_token
 def operator_list():
     from arknights_mower.data import agent_list
 
@@ -2050,6 +2057,7 @@ def operator_list():
 
 
 @app.route("/facility-state")
+@require_token
 def facility_state():
     """返回运行中或最近一次运行缓存里的生产设施状态。"""
     states = {}
@@ -2065,6 +2073,7 @@ def facility_state():
 
 
 @app.route("/shop")
+@require_token
 def shop_list():
     from arknights_mower.data import shop_items
 
@@ -2072,6 +2081,7 @@ def shop_list():
 
 
 @app.route("/item")
+@require_token
 def item_list():
     kind = request.args.get("kind")
     if kind == "workshop-materials":
@@ -2086,7 +2096,6 @@ def item_list():
     return list(workshop_formula.keys())
 
 
-@require_token
 def workshop_material_options():
     from arknights_mower.data import workshop_formula
     from arknights_mower.utils.workshop_recipes import workshop_material_rarities
@@ -2144,6 +2153,7 @@ def depot_history():
 
 
 @app.route("/stage/latest-activity")
+@require_token
 def stage_latest_activity():
     """刷理智周计划：最近开启活动（当前资源包 stage_data_full）的选中关。
 
@@ -4380,6 +4390,7 @@ def get_maa_conn_presets():
 
 
 @app.route("/record/getMoodRatios")
+@require_token
 def get_mood_ratios():
     from arknights_mower.solvers import record
 
@@ -4410,6 +4421,7 @@ def get_selected_mood_series():
 
 
 @app.route("/report/restore-trading-history")
+@require_token
 def restoreTradingHistory():
     from arknights_mower.utils.trading_order import TradingOrder
 
@@ -4418,6 +4430,7 @@ def restoreTradingHistory():
 
 
 @app.route("/report/trading_history")
+@require_token
 def getTradingHistory():
     start_date = request.args.get("startDate")
     end_date = request.args.get("endDate")
@@ -4598,6 +4611,7 @@ def clear_data_route():
 
 
 @app.route("/getwatermark")
+@require_token
 def getwatermark():
     from arknights_mower.__init__ import __version__
 
@@ -4842,23 +4856,52 @@ def test_email():
     return "邮件发送成功！"
 
 
+# The custom capture backend gives the same command ten seconds.
+CUSTOM_SCREENSHOT_TEST_TIMEOUT = 10
+
+
+def _run_custom_screenshot_command(command):
+    """Return the saved command's output within the capture deadline.
+
+    Output goes to a temporary file instead of a pipe, so a descendant that
+    inherits it cannot keep the wait open after the deadline stops the shell.
+    """
+    import tempfile
+
+    from arknights_mower.utils.device.manager_io import (
+        MAX_COMMAND_OUTPUT,
+        CommandOutputLimit,
+    )
+    from arknights_mower.utils.path import temporary_root
+
+    with tempfile.TemporaryFile(dir=temporary_root()) as output:
+        subprocess.run(
+            command,
+            shell=True,
+            stdout=output,
+            check=True,
+            timeout=CUSTOM_SCREENSHOT_TEST_TIMEOUT,
+            creationflags=subprocess.CREATE_NO_WINDOW if __system__ == "windows" else 0,
+        )
+        output.seek(0)
+        data = output.read(MAX_COMMAND_OUTPUT + 1)
+    if len(data) > MAX_COMMAND_OUTPUT:
+        raise CommandOutputLimit(f"截图命令输出超过 {MAX_COMMAND_OUTPUT} 字节上限")
+    return data
+
+
 @app.route("/test-custom-screenshot")
 @require_token
 def test_custom_screenshot():
     command = config.conf.custom_screenshot.command
     with configuration_test_request():
         import base64
-        import subprocess
 
         import cv2
         import numpy as np
 
         start = time.time()
-        data = subprocess.check_output(
-            command,
-            shell=True,
-            creationflags=subprocess.CREATE_NO_WINDOW if __system__ == "windows" else 0,
-        )
+        data = _run_custom_screenshot_command(command)
         end = time.time()
         elapsed = int((end - start) * 1000)
 
@@ -4889,6 +4932,7 @@ def test_skland_sign():
 
 
 @app.route("/mastery-recommendation-debug")
+@require_token
 def mastery_recommendation_debug():
     import json
     import os
@@ -5097,6 +5141,7 @@ def get_workshop_status():
 
 
 @app.route("/workshop-auto-config", methods=["POST"])
+@require_token
 def workshop_auto_config():
     import traceback
 
@@ -5144,6 +5189,7 @@ def growth_chip_farming():
 
 
 @app.route("/mastery-t3-summary", methods=["POST"])
+@require_token
 def mastery_t3_summary():
     from arknights_mower.utils.mastery_materials import plan_material_summary
 
@@ -5171,6 +5217,7 @@ def mastery_t3_summary():
 
 
 @app.route("/mastery-t3-debug", methods=["POST"])
+@require_token
 def mastery_t3_debug():
 
     from arknights_mower.utils.mastery_recommendation import (
