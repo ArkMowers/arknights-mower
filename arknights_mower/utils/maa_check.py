@@ -12,9 +12,6 @@ if TYPE_CHECKING:
     from arknights_mower.utils.device.device import Device
 
 MAA_CHECK_TIMEOUT = 30
-# The check process has exited when its output is read; only a descendant that
-# inherited the output pipes can keep the read waiting.
-MAA_CHECK_OUTPUT_TIMEOUT = 2
 
 MAA_CHECK_SCRIPT = r"""
 import json
@@ -199,11 +196,4 @@ def maa_check_timeout_result(timeout: int = MAA_CHECK_TIMEOUT) -> dict[str, str]
     return {
         "status": "timeout",
         "message": f"MAA连通性测试超时（{timeout}秒），已终止测试进程",
-    }
-
-
-def maa_check_output_timeout_result() -> dict[str, str]:
-    return {
-        "status": "error",
-        "message": "MAA测试进程已结束，但其他进程仍占用测试输出，请重试",
     }

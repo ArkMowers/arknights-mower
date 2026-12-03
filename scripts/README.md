@@ -27,7 +27,9 @@ python scripts/verify_governance.py --base <comparison-commit>
 
 术语来源为 [Arknights Mower 项目术语表](../CONTEXT.zh.md)及其[英文版](../CONTEXT.md)，它们定义业务概念、项目文档名称和开发、文档用语。共享写作方法见 [mower-prose-standard](../.agents/skills/mower-prose-standard/SKILL.md)。
 
-`verify_governance.py` 检查 notes、docs、后端与前端注释，以及 skills、模板和根指令；已冻结的归档决策记录不扫描。同一扫描拒绝 Markdown、注释和 docstring 中由 `#` 加数字构成的 issue 编号，决策记录中的编号由 Note 检查负责；`(#4-global-execution-constraints)` 这类标题锚点和 `#000000` 这类颜色值不算编号。既有业务避免用语始终检查；开发与文档用语从比较提交与 HEAD 的共同祖先到当前工作区检查新增行，包含暂存、未暂存和未跟踪文件。共同祖先早于对应规范的历史兼容起点时，从该起点检查新增行；尚未合入的上游变化不计为当前分支的新增文字。未指定比较提交时使用 HEAD；非 Git 目录检查全部文本。既有开发表述单独报告，不能据此声称全文没有避免用语。
+`verify_governance.py` 检查 notes、docs、后端与前端注释，以及 skills、模板和根指令，跳过已冻结的归档决策记录。既有业务避免用语始终检查。开发与文档用语从比较提交与 HEAD 的共同祖先到当前工作区检查新增行，包含暂存、未暂存和未跟踪文件。共同祖先早于对应规范的历史兼容起点时，从该起点检查新增行。尚未合入的上游变化不计为当前分支的新增文字。未指定比较提交时使用 HEAD，非 Git 目录检查全部文本。既有开发表述单独报告，不能据此声称全文没有避免用语。
+
+Issue 编号检查覆盖上述范围的 Markdown、注释和 docstring，也覆盖根目录 Markdown、Python 文件、`scripts/` 和 `.github/` 中相同类型的文本。YAML 文件只检查注释。决策记录中的编号由 Note 检查负责，目录指南也纳入 issue 编号检查。本地 Markdown 链接的锚点、样式声明或明确标为颜色的 CSS 值不计作编号。默认扫描范围排除发布历史文件 `CHANGELOG.md`。
 
 <a id="policy-comparison-history"></a>
 ### 规范生效前的历史兼容

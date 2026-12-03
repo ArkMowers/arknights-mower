@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from functools import wraps
 from io import BytesIO
@@ -40,6 +41,7 @@ from arknights_mower.utils.config.plan_advanced import (
 from arknights_mower.utils.config_backup import MAX_BACKUP_BYTES, backup_lock
 from arknights_mower.utils.csv_utils import EmptyDataError, parse_cell_num, read_dicts
 from arknights_mower.utils.datetime import get_server_time
+from arknights_mower.utils.device.manager_io import run_command
 from arknights_mower.utils.diagnostic_version import MissingMowerVersionError
 from arknights_mower.utils.diagnostics import (
     archive_window,
@@ -52,10 +54,8 @@ from arknights_mower.utils.lifecycle import shutdown
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.log_stream import LogStream
 from arknights_mower.utils.maa_check import (
-    MAA_CHECK_OUTPUT_TIMEOUT,
     MAA_CHECK_TIMEOUT,
     maa_check_command,
-    maa_check_output_timeout_result,
     maa_check_params,
     maa_check_timeout_result,
     parse_maa_check_output,
@@ -64,7 +64,12 @@ from arknights_mower.utils.operators import Operators, build_global_plan
 from arknights_mower.utils.path import get_path, resolve_config_path
 from arknights_mower.utils.resource_pkg import register_resource_reload
 from arknights_mower.utils.resource_update_job import ResourceUpdateJob
-from arknights_mower.utils.update_runtime import active_job, state_dir, write_json
+from arknights_mower.utils.update_runtime import (
+    active_job,
+    hidden_console_options,
+    state_dir,
+    write_json,
+)
 from arknights_mower.utils.web_auth import (
     check_request_origin,
     check_token,
@@ -519,10 +524,9 @@ def _maa_busy_response():
 
 maa_check_job = {
     "id": None,
-    "process": None,
+    "result": None,
     "status": "idle",
     "message": "",
-    "started_at": None,
 }
 maa_check_lock = RLock()
 
@@ -580,46 +584,32 @@ maa_maintenance_lock = RLock()
 resource_update = ResourceUpdateJob()
 
 
+def _run_maa_connectivity_check(command, result):
+    try:
+        output = run_command(
+            command,
+            timeout=MAA_CHECK_TIMEOUT,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            **hidden_console_options(),
+        )
+        verdict = parse_maa_check_output(
+            output.stdout, output.stderr, output.returncode
+        )
+    except subprocess.TimeoutExpired:
+        verdict = maa_check_timeout_result(MAA_CHECK_TIMEOUT)
+    except Exception as exc:
+        logger.exception("MAA 连通性测试失败")
+        verdict = {"status": "error", "message": f"MAA 连通性测试失败：{exc}"}
+    result.set_result(verdict)
+
+
 def _collect_maa_check_result():
     with maa_check_lock:
-        process = maa_check_job.get("process")
-        if process is None:
-            return
-
-        if process.poll() is None:
-            started_at = maa_check_job.get("started_at")
-            if started_at and time.monotonic() - started_at > MAA_CHECK_TIMEOUT:
-                process.kill()
-                try:
-                    process.communicate(timeout=1)
-                except Exception:
-                    pass
-                result = maa_check_timeout_result(MAA_CHECK_TIMEOUT)
-                maa_check_job.update(
-                    {
-                        "process": None,
-                        "status": result["status"],
-                        "message": result["message"],
-                        "started_at": None,
-                    }
-                )
-            return
-
-        try:
-            stdout, stderr = process.communicate(timeout=MAA_CHECK_OUTPUT_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            result = maa_check_output_timeout_result()
-        else:
-            result = parse_maa_check_output(stdout, stderr, process.returncode)
-
-        maa_check_job.update(
-            {
-                "process": None,
-                "status": result["status"],
-                "message": result["message"],
-                "started_at": None,
-            }
-        )
+        result = maa_check_job.get("result")
+        if result is not None and result.done():
+            maa_check_job.update(result=None, **result.result())
 
 
 def _maa_update_snapshot() -> dict:
@@ -3755,16 +3745,12 @@ def get_maa_adb_version():
                     if device_control.active
                     else maa_check_params()
                 )
-            process = subprocess.Popen(
-                maa_check_command(params),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                close_fds=False,
-                creationflags=(
-                    subprocess.CREATE_NO_WINDOW if __system__ == "windows" else 0
-                ),
-            )
+            result = Future()
+            Thread(
+                target=_run_maa_connectivity_check,
+                args=(maa_check_command(params), result),
+                daemon=True,
+            ).start()
         except Exception as e:
             logger.exception(e)
             return {
@@ -3774,10 +3760,9 @@ def get_maa_adb_version():
         maa_check_job.update(
             {
                 "id": time.time_ns(),
-                "process": process,
+                "result": result,
                 "status": "running",
                 "message": "正在测试……",
-                "started_at": time.monotonic(),
             }
         )
         return {"status": "running", "message": "正在测试……"}
@@ -4861,33 +4846,16 @@ CUSTOM_SCREENSHOT_TEST_TIMEOUT = 10
 
 
 def _run_custom_screenshot_command(command):
-    """Return the saved command's output within the capture deadline.
-
-    Output goes to a temporary file instead of a pipe, so a descendant that
-    inherits it cannot keep the wait open after the deadline stops the shell.
-    """
-    import tempfile
-
-    from arknights_mower.utils.device.manager_io import (
-        MAX_COMMAND_OUTPUT,
-        CommandOutputLimit,
-    )
-    from arknights_mower.utils.path import temporary_root
-
-    with tempfile.TemporaryFile(dir=temporary_root()) as output:
-        subprocess.run(
-            command,
-            shell=True,
-            stdout=output,
-            check=True,
-            timeout=CUSTOM_SCREENSHOT_TEST_TIMEOUT,
-            creationflags=subprocess.CREATE_NO_WINDOW if __system__ == "windows" else 0,
-        )
-        output.seek(0)
-        data = output.read(MAX_COMMAND_OUTPUT + 1)
-    if len(data) > MAX_COMMAND_OUTPUT:
-        raise CommandOutputLimit(f"截图命令输出超过 {MAX_COMMAND_OUTPUT} 字节上限")
-    return data
+    """Capture the saved command and stop its owned shell and descendants."""
+    return run_command(
+        command,
+        shell=True,
+        own_process_tree=True,
+        stdout=subprocess.PIPE,
+        check=True,
+        timeout=CUSTOM_SCREENSHOT_TEST_TIMEOUT,
+        **hidden_console_options(),
+    ).stdout
 
 
 @app.route("/test-custom-screenshot")

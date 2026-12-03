@@ -201,6 +201,166 @@ def test_current_token_reaches_record_readers(monkeypatch, path, reader):
     read.assert_called_once()
 
 
+@pytest.fixture
+def authenticated_request(monkeypatch):
+    import server
+
+    token = "current-instance"
+    monkeypatch.setattr(server.app, "token", token, raising=False)
+    client = server.app.test_client()
+
+    def request(method, path, **kwargs):
+        return client.open(path, method=method, headers={"token": token}, **kwargs)
+
+    return request
+
+
+def test_current_token_reads_operator_shop_and_fodder_options(
+    authenticated_request, monkeypatch
+):
+    from arknights_mower import data
+    from arknights_mower.utils import workshop_fodder
+
+    monkeypatch.setitem(vars(data), "agent_list", ["example operator"])
+    monkeypatch.setitem(vars(data), "shop_items", {"example product": {}})
+    read_fodder = Mock(return_value=[{"name": "example material"}])
+    monkeypatch.setattr(workshop_fodder, "deer_fodder_materials", read_fodder)
+
+    for path, expected in (
+        ("/operator", ["example operator"]),
+        ("/shop", ["example product"]),
+        ("/item?kind=deer-fodder", read_fodder.return_value),
+    ):
+        response = authenticated_request("GET", path)
+        assert (response.status_code, response.json) == (200, expected)
+    read_fodder.assert_called_once_with()
+
+
+def test_current_token_reads_saved_facility_state(authenticated_request, monkeypatch):
+    import server
+
+    states = {"room_1_1": {"product": "赤金"}}
+    read_state = Mock(return_value={"facility_states": states})
+    monkeypatch.setattr(server, "mower_thread", None)
+    monkeypatch.setattr(server, "load_state", read_state)
+
+    response = authenticated_request("GET", "/facility-state")
+    assert (response.status_code, response.json) == (200, states)
+    read_state.assert_called_once_with()
+
+
+def test_current_token_reads_latest_activity(
+    authenticated_request, monkeypatch, tmp_path
+):
+    import server
+    from arknights_mower import data
+    from arknights_mower.utils import weekly_stage
+
+    stages = [{"code": "TEST-1"}]
+    key_mapping = {}
+    monkeypatch.setitem(vars(data), "stage_data_full", stages)
+    monkeypatch.setitem(vars(data), "key_mapping", key_mapping)
+    monkeypatch.setattr(
+        server, "get_path", lambda _: tmp_path / "missing-inventory.json"
+    )
+    select_stages = Mock(return_value=stages)
+    build_options = Mock(return_value=[{"value": "TEST-1"}])
+    monkeypatch.setattr(weekly_stage, "select_latest_activity_stages", select_stages)
+    monkeypatch.setattr(weekly_stage, "build_options", build_options)
+
+    response = authenticated_request("GET", "/stage/latest-activity")
+    assert (response.status_code, response.json) == (200, build_options.return_value)
+    select_stages.assert_called_once()
+    assert select_stages.call_args.args[:2] == (stages, key_mapping)
+    build_options.assert_called_once_with(stages, {})
+
+
+def test_current_token_reaches_trading_history_restore(
+    authenticated_request, monkeypatch
+):
+    from arknights_mower.utils import trading_order
+
+    history = Mock()
+    history.restore_history.return_value = "订单记录已恢复"
+    create_trading_order = Mock(return_value=history)
+    monkeypatch.setattr(trading_order, "TradingOrder", create_trading_order)
+
+    response = authenticated_request("GET", "/report/restore-trading-history")
+    assert response.status_code == 200
+    assert response.get_data(as_text=True) == "订单记录已恢复"
+    create_trading_order.assert_called_once_with()
+    history.restore_history.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "method,path,result_field",
+    [
+        ("GET", "/mastery-recommendation-debug", "result_ops_count"),
+        ("POST", "/mastery-t3-debug", "operators_count"),
+    ],
+)
+def test_current_token_reaches_mastery_diagnostics(
+    authenticated_request, monkeypatch, tmp_path, method, path, result_field
+):
+    from arknights_mower.utils import mastery_recommendation
+    from arknights_mower.utils import path as mower_path
+
+    recommendations = Mock(return_value={"has_data": True, "operators": [{}]})
+    monkeypatch.setattr(
+        mastery_recommendation, "get_mastery_recommendations", recommendations
+    )
+    monkeypatch.setattr(
+        mastery_recommendation,
+        "_find_skill_data",
+        lambda: tmp_path / "missing-skills.json",
+    )
+    monkeypatch.setattr(
+        mower_path, "get_path", lambda _: tmp_path / "missing-inventory.json"
+    )
+
+    response = authenticated_request(method, path, json={})
+    assert response.status_code == 200
+    assert response.json[result_field] == 1
+    recommendations.assert_called_once_with()
+
+
+def test_current_token_reaches_mastery_material_summary(
+    authenticated_request, monkeypatch
+):
+    from arknights_mower.utils import mastery_materials
+
+    summarize = Mock(return_value={"missing": {"example item": 2}})
+    monkeypatch.setattr(mastery_materials, "plan_material_summary", summarize)
+
+    response = authenticated_request(
+        "POST", "/mastery-t3-summary", json={"planned_skills": ["example skill"]}
+    )
+    assert response.status_code == 200
+    assert response.json["t3_summary"] == summarize.return_value["missing"]
+    summarize.assert_called_once_with(["example skill"], [], {})
+
+
+def test_current_token_reaches_workshop_config(authenticated_request, monkeypatch):
+    import server
+    from arknights_mower.utils import workshop_automation
+
+    update = Mock(return_value={"changed": True})
+    monkeypatch.setattr(workshop_automation, "update_workshop_config", update)
+    monkeypatch.setattr(server, "current_workshop_status", lambda: {})
+    operators = {
+        "book_operators": ["赫拉格"],
+        "fodder_operators": [],
+        "t5_operators": [],
+    }
+
+    response = authenticated_request("POST", "/workshop-auto-config", json=operators)
+    assert (response.status_code, response.json) == (
+        200,
+        {"changed": True, "crafting_status": {}},
+    )
+    update.assert_called_once_with(explicit=True, **operators)
+
+
 def _credential_decorator_codes():
     import server
 
@@ -243,6 +403,43 @@ def _blueprint_guard_rejects(app, rule, method, codes):
     return False
 
 
+def _unprotected_route_methods(app, rule, codes):
+    if _has_credential_decorator(app.view_functions[rule.endpoint], codes):
+        return []
+    methods = rule.methods
+    if rule.provide_automatic_options:
+        methods = methods - {"OPTIONS"}
+    return [
+        method
+        for method in sorted(methods)
+        if not _blueprint_guard_rejects(app, rule, method, codes)
+    ]
+
+
+@pytest.mark.parametrize(
+    "registered,expected",
+    [
+        (["HEAD"], ["HEAD"]),
+        (["OPTIONS"], ["OPTIONS"]),
+        (["GET"], ["GET", "HEAD"]),
+        (["GET", "OPTIONS"], ["GET", "HEAD", "OPTIONS"]),
+    ],
+)
+def test_route_coverage_checks_explicit_methods(registered, expected):
+    app = Flask(__name__, static_folder=None)
+
+    def view():
+        return "ok"
+
+    app.add_url_rule("/example", view_func=view, methods=registered)
+    rule = next(app.url_map.iter_rules())
+    codes = {require_token(view).__code__}
+
+    assert _unprotected_route_methods(app, rule, codes) == expected
+    app.view_functions[rule.endpoint] = require_token(view)
+    assert _unprotected_route_methods(app, rule, codes) == []
+
+
 def test_every_route_declares_its_credential_boundary(monkeypatch):
     import server
 
@@ -252,15 +449,14 @@ def test_every_route_declares_its_credential_boundary(monkeypatch):
     rules = list(app.url_map.iter_rules())
     unprotected, unnecessary = [], []
     for rule in rules:
-        methods = sorted(rule.methods - {"HEAD", "OPTIONS"})
-        protected = _has_credential_decorator(
-            app.view_functions[rule.endpoint], codes
-        ) or all(_blueprint_guard_rejects(app, rule, m, codes) for m in methods)
+        uncovered_methods = _unprotected_route_methods(app, rule, codes)
         if rule.endpoint in ROUTE_BOUNDARY_EXCEPTIONS:
-            if protected:
+            if not uncovered_methods:
                 unnecessary.append(rule.endpoint)
-        elif not protected:
-            unprotected.append(f"{','.join(methods)} {rule.rule} ({rule.endpoint})")
+        elif uncovered_methods:
+            unprotected.append(
+                f"{','.join(uncovered_methods)} {rule.rule} ({rule.endpoint})"
+            )
     assert not unprotected, (
         "Add @require_token, a blueprint guard or a ROUTE_BOUNDARY_EXCEPTIONS "
         "entry with its contract source for: " + "; ".join(sorted(unprotected))

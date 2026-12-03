@@ -5,7 +5,7 @@ verify_glossary_alignment.py
 Parses CONTEXT.md dynamically to extract prohibited terms ('Avoid' lists), then scans
 agent notes, documentation, and source code comments/docstrings for violations.
 Markdown, comments and docstrings outside decision records are also checked for
-issue tracker numbers such as #123; the record gate checks decision records.
+issue tracker numbers. The record gate checks the records themselves.
 The glossary supplies Avoid terms; its definitions, document placement, and edit
 approval are outside this check's scope. Archived decision records are frozen and
 are not scanned. The changed-only mode scans files changed from the comparison
@@ -27,8 +27,12 @@ from pathlib import Path
 
 try:
     from governance_baseline import policy_comparison_base
+    from verify_agent_note_format import DIRECTORY_GUIDES
+    from verify_doc_links import INLINE_LINK_PATTERN, REF_DEF_PATTERN
 except ImportError:
     from scripts.governance_baseline import policy_comparison_base
+    from scripts.verify_agent_note_format import DIRECTORY_GUIDES
+    from scripts.verify_doc_links import INLINE_LINK_PATTERN, REF_DEF_PATTERN
 
 IGNORED_DIRS = {
     ".git",
@@ -68,10 +72,20 @@ DEFAULT_SCAN_ROOTS = (
     "scripts/README.md",
 )
 PROSE_SUFFIXES = {".md", ".json", ".diff", ".txt", ".yaml", ".yml"}
-# Heading anchors such as (#4-global-execution-constraints) and colors such as
-# #000000 or #1a1a1a are not issue references.
-ISSUE_REFERENCE_PATTERN = re.compile(r"(?<![A-Za-z0-9_&#/])#\d{1,5}(?![A-Za-z0-9_-])")
-ISSUE_REFERENCE_SUFFIXES = {".md", ".py", ".js", ".ts", ".vue"}
+ISSUE_REFERENCE_PATTERN = re.compile(r"(?<![A-Za-z0-9_&#/])#[0-9]+(?![A-Za-z0-9_-])")
+ISSUE_REFERENCE_SUFFIXES = {".md", ".py", ".js", ".ts", ".vue", ".yaml", ".yml"}
+YAML_COMMENT = re.compile(
+    r"""'[^']*(?:''[^']*)*'|"(?:\\.|[^"\\])*"|(?P<comment>(?<!\S)#.*)"""
+)
+CSS_COLOR_PROSE = re.compile(
+    r"(?i)(?:\b(?:colou?r(?: values?)?|hex(?:adecimal)?)\b(?:\s+(?:is|are))?|颜色(?:值)?|色值)"
+    r"""[\s`'":：=]*(?:#[0-9a-f]{3,8}[`'"]*(?:\s*[,，、与和或]\s*|\s+(?:and|or)\s+)[`'"]*)*$"""
+)
+CSS_COLOR_DECLARATION = re.compile(
+    r"(?i)(?:^|[\s;{`])(?:--[\w-]+|color|[a-z-]+-color|background(?:-image)?|"
+    r"border(?:-[a-z-]+)?|fill|stroke|outline|[a-z-]+-shadow)\s*:\s*"
+    r"(?:(?:[-+]?\d*\.?\d+(?:[a-z]+|%)?|solid|dashed|dotted|double|inset|outset)\s+)*$"
+)
 
 AVOID_LINE_PATTERN = re.compile(
     r"-\s*\*\*_(?:Avoid|禁止使用)_\*\*:\s*(.+)", re.IGNORECASE
@@ -334,6 +348,30 @@ def check_text_for_avoid_terms(
     return hits
 
 
+def issue_reference(line: str, *, markdown: bool) -> str | None:
+    """Return the first issue number outside a heading anchor or CSS color."""
+    fragments = set()
+    if markdown:
+        links = list(INLINE_LINK_PATTERN.finditer(line))
+        if definition := REF_DEF_PATTERN.match(line):
+            links.append(definition)
+        for link in links:
+            destination = 2 if link[2] is not None else 3
+            if link[destination].startswith("#"):
+                fragments.add(link.start(destination))
+    for match in ISSUE_REFERENCE_PATTERN.finditer(line):
+        reference = match.group()
+        digits = reference[1:]
+        if match.start() in fragments or not digits.strip("0"):
+            continue
+        if len(digits) in {3, 4, 6, 8}:
+            prefix = line[: match.start()]
+            if CSS_COLOR_PROSE.search(prefix) or CSS_COLOR_DECLARATION.search(prefix):
+                continue
+        return reference
+    return None
+
+
 def verify_glossary_alignment(
     context_file: str | Path = "CONTEXT.md",
     scan_roots: list[str | Path] | None = None,
@@ -363,6 +401,14 @@ def verify_glossary_alignment(
         if scan_roots is not None
         else [repository / p for p in DEFAULT_SCAN_ROOTS]
     )
+    scopes = [(root, True) for root in roots]
+    if scan_roots is None:
+        extra = [repository / ".github", repository / "scripts"]
+        extra.extend(repository.glob("*.py"))
+        extra.extend(
+            path for path in repository.glob("*.md") if path.name != "CHANGELOG.md"
+        )
+        scopes.extend((root, False) for root in extra)
     preserved, errors = load_preserved_sources(repository)
     changed, scope_errors = added_line_scope(repository, comparison_base)
     errors.extend(scope_errors)
@@ -373,19 +419,17 @@ def verify_glossary_alignment(
     development = development_terms(context_path)
     inherited = []
     seen = set()
-    for scan_root in roots:
+    for scan_root, check_terms in scopes:
         root = Path(scan_root).resolve()
         paths = [root] if root.is_file() else walk_files(root)
         for path in paths:
             if path in seen or path.name in SELF_EXCLUDED_FILES:
                 continue
             seen.add(path)
-            if path.suffix.lower() not in PROSE_SUFFIXES | {
-                ".py",
-                ".js",
-                ".ts",
-                ".vue",
-            }:
+            suffix = path.suffix.lower()
+            if suffix not in ISSUE_REFERENCE_SUFFIXES and (
+                not check_terms or suffix not in PROSE_SUFFIXES
+            ):
                 continue
             try:
                 relative = path.relative_to(repository).as_posix()
@@ -401,12 +445,13 @@ def verify_glossary_alignment(
                 errors.append(f"Failed to read {relative}: {error}")
                 continue
             lines = (
-                list(enumerate(content.splitlines(), 1))
-                if path.suffix.lower() in PROSE_SUFFIXES
+                enumerate(content.splitlines(), 1)
+                if suffix in PROSE_SUFFIXES
                 else extract_comments_and_docstrings(path)
             )
-            issue_scope = path.suffix.lower() in ISSUE_REFERENCE_SUFFIXES and not (
-                relative.startswith(".agents/notes/")
+            issue_scope = suffix in ISSUE_REFERENCE_SUFFIXES and (
+                not relative.startswith(".agents/notes/")
+                or path.name in DIRECTORY_GUIDES
             )
             for number, line in lines:
                 if number in preserved.get(relative, set()):
@@ -414,7 +459,10 @@ def verify_glossary_alignment(
                     if identifier is None:
                         continue
                     line = line.replace(f"`{identifier}`", "")
-                for term in check_text_for_avoid_terms(line, avoid_terms):
+                terms = (
+                    check_text_for_avoid_terms(line, avoid_terms) if check_terms else ()
+                )
+                for term in terms:
                     diagnostic = f"Glossary violation in {relative}:{number}: Found prohibited term '{term}'"
                     if (
                         term in development
@@ -424,10 +472,17 @@ def verify_glossary_alignment(
                         inherited.append(diagnostic)
                     else:
                         errors.append(diagnostic)
-                reference = issue_scope and ISSUE_REFERENCE_PATTERN.search(line)
-                if reference:
+                if not issue_scope:
+                    continue
+                if suffix in {".yaml", ".yml"}:
+                    line = "".join(
+                        match.group("comment")
+                        for match in YAML_COMMENT.finditer(line)
+                        if match.group("comment") is not None
+                    )
+                if reference := issue_reference(line, markdown=suffix == ".md"):
                     errors.append(
-                        f"Issue reference in {relative}:{number}: '{reference.group(0)}'"
+                        f"Issue reference in {relative}:{number}: '{reference}'"
                     )
     if warnings is not None:
         warnings.extend(inherited)

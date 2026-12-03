@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from arknights_mower.utils import config
+from arknights_mower.utils.device.io_budget import device_io_budget
 from arknights_mower.utils.device.mumu12ipc.core import MuMu12IPC, MuMuIpcError
 
 
@@ -118,7 +119,7 @@ class MuMuFrameTests(unittest.TestCase):
             with (
                 self.subTest(code=code),
                 patch(
-                    "arknights_mower.utils.device.mumu12ipc.core.subprocess.run",
+                    "arknights_mower.utils.device.mumu12ipc.core.run_command",
                     return_value=SimpleNamespace(
                         stdout="player index: 0\nstate: state=start_finished\n"
                     ),
@@ -134,6 +135,32 @@ class MuMuFrameTests(unittest.TestCase):
                 self.assertEqual(renderer.connect_calls, 1)
                 ipc.disconnect()
                 self.assertEqual(renderer.disconnected, [])
+
+    def test_compatibility_manager_reads_use_the_profile_and_session_deadlines(self):
+        ipc = connected_ipc(NativeRenderer())
+        ipc._setting_info = None
+        conf = SimpleNamespace(device=SimpleNamespace(manager_query_timeout=4))
+        with (
+            patch.object(config, "conf", conf),
+            patch(
+                "arknights_mower.utils.device.mumu12ipc.core.run_command",
+                side_effect=[
+                    SimpleNamespace(stdout='{"index": 0}'),
+                    SimpleNamespace(stdout="4.1.21"),
+                    SimpleNamespace(
+                        stdout="player index: 0\nstate: state=start_finished\n"
+                    ),
+                ],
+            ) as run,
+        ):
+            self.assertEqual(ipc._manager_json("info"), {"index": 0})
+            self.assertEqual(ipc.get_setting_core_version(), "4.1.21")
+            with device_io_budget(lambda: 2):
+                self.assertEqual(ipc.get_emulator_info(), "start_finished")
+
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in run.call_args_list], [4, 4, 2]
+        )
 
     def test_display_binding_error_keeps_native_code_and_owned_connection(self):
         renderer = NativeRenderer(display=-4)

@@ -116,15 +116,17 @@ class TestMaaCheck(unittest.TestCase):
             ),
             patch.object(server.config, "conf", conf),
             patch.object(server.app, "token", "maa-test-token", create=True),
-            patch.dict(server.maa_check_job, {"status": "idle", "process": None}),
-            patch.object(server.subprocess, "Popen") as process,
+            patch.dict(server.maa_check_job, {"status": "idle", "result": None}),
+            patch.object(server, "Thread") as worker,
         ):
             response = server.app.test_client().get(
                 "/check-maa", headers={"token": "maa-test-token"}
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["status"], "running")
-        params = json.loads(process.call_args.args[0][-1])
+        worker.return_value.start.assert_called_once_with()
+        command = worker.call_args.kwargs["args"][0]
+        params = json.loads(command[-1])
         self.assertEqual(params["maa_adb_path"], "sdk-adb")
         self.assertEqual(params["adb"], "USB-123")
 

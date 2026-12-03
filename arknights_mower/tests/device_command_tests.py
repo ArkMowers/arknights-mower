@@ -151,6 +151,16 @@ def test_inherited_writes_during_collection_preserve_existing_output(
 
     monkeypatch.setattr(manager_io, "_read_output", read_with_inherited_write)
     started = time.monotonic()
+    if outcome == "timeout":
+        # Expire the deadline after the fixture has written both messages.
+        def command_clock():
+            if (tmp_path / "command.wrote").exists():
+                return started + 5
+            return time.monotonic()
+
+        monkeypatch.setattr(
+            manager_io, "time", SimpleNamespace(monotonic=command_clock)
+        )
     try:
         try:
             result = manager_io.run_command(
@@ -165,7 +175,7 @@ def test_inherited_writes_during_collection_preserve_existing_output(
                 stdout=subprocess.PIPE,
                 stderr=stderr,
                 check=True,
-                timeout=0.5 if outcome == "timeout" else 3,
+                timeout=3,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
         except subprocess.TimeoutExpired as exc:

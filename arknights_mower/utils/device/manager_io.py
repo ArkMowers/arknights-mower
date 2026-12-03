@@ -3,11 +3,12 @@
 import locale
 import math
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 
 from arknights_mower.utils.path import temporary_root
 
@@ -64,12 +65,14 @@ def run_command(
     errors=None,
     max_output=MAX_COMMAND_OUTPUT,
     before_spawn=None,
+    own_process_tree=False,
     **kwargs,
 ):
     """Wait only for the owned command; capture bounded regular-file output.
 
-    PIPE options select temporary files, never pipe readers. Timeout cleanup
-    targets this process only and has a separate one-second reaping allowance.
+    PIPE options select temporary files, never pipe readers. Cleanup has a
+    separate reaping allowance. The caller may own the command's entire tree
+    when its descendants belong exclusively to that invocation.
     ``stdin=PIPE`` receives EOF at once, matching the ``communicate()`` close
     that has no input to write, so ``input`` stays unsupported and rejected.
     ``universal_newlines`` selects text output exactly like ``text``, and that
@@ -81,7 +84,7 @@ def run_command(
         raise subprocess.TimeoutExpired(argv, timeout)
     if type(max_output) is not int or max_output <= 0:
         raise ValueError("设备命令输出上限必须为正整数")
-    if kwargs.get("shell"):
+    if kwargs.get("shell") and not own_process_tree:
         raise ValueError("设备命令不能使用主机 shell")
     if "input" in kwargs:
         raise ValueError("设备命令不支持 input，请改用 stdin 或临时文件")
@@ -111,6 +114,18 @@ def run_command(
             _capture_stream(stack) if stderr == subprocess.PIPE else (None, None)
         )
         streams = [stream for stream in (output, error) if stream is not None]
+        windows_job = None
+        if own_process_tree:
+            if os.name == "nt":
+                from arknights_mower.utils.software_update_worker import (
+                    WindowsCommandJob,
+                )
+
+                windows_job = WindowsCommandJob()
+                stack.callback(windows_job.close, timeout=COMMAND_CLEANUP_TIMEOUT)
+                kwargs["creationflags"] = kwargs.get("creationflags", 0) | 4
+            else:
+                kwargs["start_new_session"] = True
         if before_spawn is not None:
             before_spawn()
         process = subprocess.Popen(
@@ -121,6 +136,8 @@ def run_command(
         )
         failure = None
         try:
+            if windows_job is not None:
+                windows_job.start(process)
             if process.stdin is not None:
                 # No input is accepted, so the reader sees the same EOF a
                 # subprocess.run() call produced by closing its stdin pipe.
@@ -151,15 +168,22 @@ def run_command(
             failure = exc
             raise
         finally:
-            if process.poll() is None:
+            try:
                 try:
-                    process.kill()
-                    process.wait(timeout=COMMAND_CLEANUP_TIMEOUT)
-                except Exception as exc:
-                    if failure is None:
-                        raise
-                    failure.add_note(f"设备命令进程清理失败：{exc}")
-                    failure.cleanup_failed = True
+                    if windows_job is not None:
+                        windows_job.close(timeout=COMMAND_CLEANUP_TIMEOUT)
+                    elif own_process_tree:
+                        with suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=COMMAND_CLEANUP_TIMEOUT)
+            except Exception as exc:
+                if failure is None:
+                    raise
+                failure.add_note(f"设备命令进程清理失败：{exc}")
+                failure.cleanup_failed = True
             if isinstance(failure, subprocess.TimeoutExpired):
                 try:
                     output_data = _read_output(output_reader, max_output)
