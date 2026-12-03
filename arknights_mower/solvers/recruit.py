@@ -432,14 +432,21 @@ class RecruitSolver(SceneGraphSolver):
             self.tap((950, 150))
             return
 
-        for attempt in range(5):
-            name = self._read_result_name()
+        remaining_half_second_retries = 3
+        for attempt in range(1, 6):
+            name, retry_soon = self._read_result_name()
             if name is not None:
                 break
-            if attempt < 4:
-                self.sleep(1)
-        else:
-            logger.warning("连续5次未能确认公招干员的职业和姓名，结束本次公招")
+            if attempt == 5:
+                break
+            if retry_soon:
+                if remaining_half_second_retries == 0:
+                    break
+                remaining_half_second_retries -= 1
+            self.sleep(0.5 if retry_soon else 1)
+
+        if name is None:
+            logger.warning(f"连续{attempt}次未能确认公招干员的职业和姓名，结束本次公招")
             self._finish_slot_log("failed")
             self.recog.update()
             return True
@@ -451,27 +458,27 @@ class RecruitSolver(SceneGraphSolver):
         )
         self.tap((500, 500))
 
-    def _read_result_name(self) -> str | None:
+    def _read_result_name(self) -> tuple[str | None, bool]:
         icons = [
             (resource, pos) for resource in job_list if (pos := self.find(resource))
         ]
         if len(icons) != 1:
-            return None
+            return None, False
         resource, pos = icons[0]
         profession = resource.rsplit("/", 1)[1]
         img = cropimg(self.recog.gray, ((pos[1][0], 730), (1800, 860)))
         if not img.size:
-            return None
+            return None, False
         img = cv2.threshold(img, 220, 255, cv2.THRESH_BINARY)[1]
         if not cv2.countNonZero(img):
-            return None
+            return None, False
         # 只在已定位的图标框内复核。模糊图标仍可用于定位姓名，但不能排除其他职业。
         icon_score, _ = self.template_match(resource, pos)
 
         # 所有职业共用模板宽度，短姓名的评分仍包含右侧文字。
         width = max((res.shape[1] for res in recruit_res_template.values()), default=0)
         if width > img.shape[1]:
-            return None
+            return None, False
         scores = {}
         for operator_id, res in recruit_res_template.items():
             name = recruit_agent.get(operator_id, {}).get("name")
@@ -489,15 +496,18 @@ class RecruitSolver(SceneGraphSolver):
             score = cv2.minMaxLoc(result)[1]
             scores[name] = max(score, scores.get(name, 0))
         ranked = sorted(scores, key=scores.get, reverse=True)
-        if not ranked or scores[ranked[0]] < 0.65:
-            return None
-        if len(ranked) > 1 and scores[ranked[0]] - scores[ranked[1]] < 0.03:
-            return None
+        if not ranked:
+            return None, False
         name = ranked[0]
+        score = scores[name]
+        if len(ranked) > 1 and score - scores[ranked[1]] < 0.03:
+            return None, False
         winner_profession = agent_profession.get(name)
         if winner_profession in result_professions and winner_profession != profession:
-            return None
-        return name
+            return None, False
+        if score < 0.65:
+            return None, score > 0.5
+        return name, False
 
     def recruit_tags(self, tags):
         tem_res = self.recruit_cal(sorted(tags))

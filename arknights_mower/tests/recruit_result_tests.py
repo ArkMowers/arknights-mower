@@ -21,6 +21,12 @@ def result_frame(name, left=750):
     return frame
 
 
+def low_confidence_result_frame():
+    frame = result_frame("lava_ready_20261002")
+    frame[740:850, 1160:1220] = 255
+    return frame
+
+
 def make_solver(state="animation"):
     device = Mock()
     recog = Recognizer(device)
@@ -348,6 +354,88 @@ def test_run_retries_animation_then_records_ready_frame(monkeypatch, ready_attem
     notify.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("observations", "intervals", "recognized"),
+    [
+        (("low", "ready"), (0.5,), True),
+        (("low", "low", "low", "ready"), (0.5, 0.5, 0.5), True),
+        (("low",) * 4, (0.5, 0.5, 0.5), False),
+        (("low", "animation", "low", "low", "ready"), (0.5, 1, 0.5, 0.5), True),
+        (("animation", "low", "low", "low", "low"), (1, 0.5, 0.5, 0.5), False),
+    ],
+)
+def test_low_confidence_result_rechecks_at_half_second_intervals(
+    monkeypatch, caplog, observations, intervals, recognized
+):
+    frames = {
+        "animation": result_frame("lava_animation_20261002"),
+        "low": low_confidence_result_frame(),
+        "ready": result_frame("lava_ready_20261002"),
+    }
+    solver = make_solver()
+    solver.recog._gray = frames[observations[0]]
+    solver.result_agent = {2: "梅尔"}
+    prepare_run(monkeypatch, solver, [Scene.RECRUIT_AGENT, Scene.RECRUIT_MAIN])
+
+    def check_pending(_):
+        assert solver.result_agent == {2: "梅尔"}
+        solver.tap.assert_not_called()
+
+    wait = Mock(side_effect=check_pending)
+    monkeypatch.setattr(base_solver, "csleep", wait)
+
+    def refresh_frame():
+        position = min(wait.call_count, len(observations) - 1)
+        solver.recog._gray = frames[observations[position]]
+
+    solver.recog.update.side_effect = refresh_frame
+    records_at_tap = []
+    solver.tap.side_effect = lambda *_: records_at_tap.append(dict(solver.result_agent))
+
+    expected = {2: "梅尔", 1: "炎熔"} if recognized else {2: "梅尔"}
+    assert solver.run() == ({}, expected)
+    assert wait.call_args_list == [call(interval) for interval in intervals]
+    if recognized:
+        assert records_at_tap == [expected]
+        solver.tap.assert_called_once_with((500, 500))
+    else:
+        assert f"连续{len(observations)}次未能确认公招干员" in caplog.text
+        assert solver.recruit_index == 1
+        solver.tap.assert_not_called()
+
+
+@pytest.mark.parametrize(("score", "wait_interval"), [(0.5, 1), (0.65, None)])
+def test_low_confidence_result_keeps_strict_score_boundaries(
+    monkeypatch, score, wait_interval
+):
+    solver = make_solver("ready")
+    match_template = cv2.matchTemplate
+    monkeypatch.setattr(
+        recruit,
+        "recruit_res_template",
+        {"char_121_lava": recruit.recruit_res_template["char_121_lava"]},
+    )
+
+    def score_name(image, template, method):
+        if method == cv2.TM_CCORR_NORMED:
+            return np.array([[score]], dtype=np.float64)
+        return match_template(image, template, method)
+
+    monkeypatch.setattr(cv2, "matchTemplate", score_name)
+    solver.sleep = Mock()
+
+    if wait_interval is None:
+        solver.transition()
+        solver.sleep.assert_not_called()
+        assert solver.result_agent == {1: "炎熔"}
+        solver.tap.assert_called_once_with((500, 500))
+    else:
+        assert solver.transition() is True
+        assert solver.sleep.call_args_list == [call(wait_interval)] * 4
+        assert solver.result_agent == {}
+        solver.tap.assert_not_called()
+
+
 def test_run_stops_after_five_result_attempts_without_final_wait(monkeypatch):
     solver = make_solver()
     notify = prepare_run(
@@ -373,8 +461,13 @@ def test_run_stops_after_five_result_attempts_without_final_wait(monkeypatch):
 
 
 @pytest.mark.parametrize("error", [MowerExit(), RuntimeError("截图失败")])
-def test_failure_during_result_wait_propagates_without_dismissal(monkeypatch, error):
+@pytest.mark.parametrize("interval", [1, 0.5])
+def test_failure_during_result_wait_propagates_without_dismissal(
+    monkeypatch, error, interval
+):
     solver = make_solver()
+    if interval == 0.5:
+        solver.recog._gray = low_confidence_result_frame()
     notify = prepare_run(monkeypatch, solver, [Scene.RECRUIT_AGENT])
     wait = Mock(side_effect=error)
     monkeypatch.setattr(base_solver, "csleep", wait)
@@ -383,7 +476,7 @@ def test_failure_during_result_wait_propagates_without_dismissal(monkeypatch, er
         solver.run()
 
     assert caught.value is error
-    wait.assert_called_once_with(1)
+    wait.assert_called_once_with(interval)
     solver.recog.update.assert_not_called()
     assert solver.result_agent == {}
     solver.tap.assert_not_called()
