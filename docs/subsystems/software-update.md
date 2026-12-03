@@ -120,7 +120,7 @@ Source updates retain and rebuild an owned project virtual environment with pip 
 
 Ordinary online checks compare the installed version with the selected channel target for equality only. A different target displays “可更新” with a “下载并安装” action, even when its semantic version is lower or Nightly publication history is absent. Source deployments compare the installed commit with the selected target commit. Neither path classifies update direction or requests a GitHub commit comparison. The `downgrade` response field remains `false` for compatibility.
 
-Automatic updates follow the same target when enabled and do not reinstall an identical version. Channel selection and newer public-release admission remain governed by [cross-channel upgrades](#11-cross-channel-upgrades); this change removes only the installed-to-target direction check. OTA selection still requires an asset from the exact installed version to the chosen target, with the existing full-package fallback.
+Automatic updates follow the same target when enabled and do not reinstall an identical version. [Cross-channel upgrades](#11-cross-channel-upgrades) govern channel selection and newer public-release admission. OTA selection still requires an asset from the exact installed version to the chosen target, with the existing full-package fallback.
 
 Explicit historical Release selection and offline package inspection retain their rollback confirmation. Offline Nightly packages with unknown SHA ordering remain network-free and require confirmation. The authenticated update endpoints retain their token and update-header checks under [Credentialed Web Forwarding](web-access.md#credentialed-web-forwarding).
 

@@ -41,10 +41,10 @@ MAA 核心不自行上传掉落数据。它判定本次掉落是否可上报、�
 
 接口依据：[MAA 回调协议](https://docs.maa.plus/zh-cn/protocol/callback-schema.html)、[MAA 桌面客户端回调处理](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaWpfGui/Main/AsstProxy.cs) 与客户端的[提交 `4a2084f2`](https://github.com/MaaAssistantArknights/MaaAssistantArknights/commit/4a2084f2dad2740d388ad71305a3d5beac7fa498)。
 
-## 规范检查
+## 回调与上报边界
 
-通过：上传立即离开 MAA 回调线程并在守护线程上运行，因此网络等待不会到达回调，待完成的上传也不拖住进程退出。工作线程把每个 HTTP 与网络异常转换为日志行，`_post` 保护整个函数体，因此逃出内层处理的异常也会变成日志行，而不是一次静默的 `threading.excepthook` 报告。重试预算受两重限制——每域名 `REPORT_ATTEMPTS` 次、连接与单次读取各受 `REPORT_TIMEOUT` 约束——且只对 5xx 重试，客户端错误不会放大请求量，这正是 [INV-MAA-03] 所固定的内容。负载与 URL 校验在任何线程启动之前完成，`on_maa_callback` 对交接加保护，因此被拒绝的负载或失败的线程创建都不会从 C 回调边界抛出。日志经项目共享 logger 记录，因此沿用服务终端、`runtime.log` 与 WebSocket 日志页面的运行日志策略。新配置字段沿用相邻字段的 pydantic 默认值与文档字符串约定，UI 行照搬既有一图流控件而不引入新模式。未改动设备配置、排班表或术语定义；`CONTEXT.md` 与 `CONTEXT.zh.md` 保持原样。
+上传立即离开 MAA 回调线程并在守护线程上运行，因此网络等待不会到达回调，待完成的上传也不拖住进程退出。工作线程把每个 HTTP 与网络异常转换为日志行，`_post` 保护整个函数体，因此逃出内层处理的异常也会变成日志行，而不是一次静默的 `threading.excepthook` 报告。重试预算受两重限制——每域名 `REPORT_ATTEMPTS` 次、连接与单次读取各受 `REPORT_TIMEOUT` 约束——且只对 5xx 重试，客户端错误不会放大请求量，这正是 [INV-MAA-03] 所固定的内容。负载与 URL 校验在任何线程启动之前完成，`on_maa_callback` 对交接加保护，因此被拒绝的负载或失败的线程创建都不会从 C 回调边界抛出。日志经项目共享 logger 记录，因此沿用服务终端、`runtime.log` 与 WebSocket 日志页面的运行日志策略。新配置字段沿用相邻字段的 pydantic 默认值与文档字符串约定，UI 行照搬既有一图流控件而不引入新模式。未改动设备配置、排班表或术语定义；`CONTEXT.md` 与 `CONTEXT.zh.md` 保持原样。
 
-## 功能检查
+## 上报分工与验证
 
-通过：本次改动实现 MAA 协议定义的交接分工——核心判定可上报性并拼出请求，客户端负责发送——`on_maa_callback` 把 `30000` 的负载原样交给 `upload_report`。网络策略与照搬的客户端行为逐项一致：每次尝试的连接与单次读取各 15 秒、每域名 3 次、仅 5xx 重试并按 3 秒与 4.5 秒退避、严格 `200`、企鹅备用域名，以及非企鹅失败留在 DEBUG——仅首次升级为 WARNING，以便 WebSocket 日志页面承载它。三项被排除的客户端行为——`txwy` 跳过、PC 连接模式跳过、`x-penguin-set-penguinid` 写回——都记录了原因，移植本身引入的三处差异同样记录在案。不可用或解析不出主机名的负载的拒绝、`headers` 缺失或非映射的容忍、负载 `Content-Type` 在任何拼写下的优先、备用域名按主机名比较、未知子任务仍上传的回落标签，以及终结静默丢弃的可选默认值，都符合既定契约与[子系统规范](../../../../docs/subsystems/maa-integration.md)。离线测试覆盖上述全部边界；向统计站点的实机上传不在测试范围内。
+本次改动实现 MAA 协议定义的交接分工——核心判定可上报性并拼出请求，客户端负责发送——`on_maa_callback` 把 `30000` 的负载原样交给 `upload_report`。网络策略与照搬的客户端行为逐项一致：每次尝试的连接与单次读取各 15 秒、每域名 3 次、仅 5xx 重试并按 3 秒与 4.5 秒退避、严格 `200`、企鹅备用域名，以及非企鹅失败留在 DEBUG——仅首次升级为 WARNING，以便 WebSocket 日志页面承载它。三项被排除的客户端行为——`txwy` 跳过、PC 连接模式跳过、`x-penguin-set-penguinid` 写回——都记录了原因，移植本身引入的三处差异同样记录在案。不可用或解析不出主机名的负载的拒绝、`headers` 缺失或非映射的容忍、负载 `Content-Type` 在任何拼写下的优先、备用域名按主机名比较、未知子任务仍上传的回落标签，以及终结静默丢弃的可选默认值，都符合既定行为规则与[子系统规范](../../../../docs/subsystems/maa-integration.md)。离线测试覆盖上述全部边界；向统计站点的实机上传不在测试范围内。

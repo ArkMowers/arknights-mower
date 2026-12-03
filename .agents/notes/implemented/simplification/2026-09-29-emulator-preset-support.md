@@ -17,10 +17,10 @@ Existing [INV-02] clears endpoints on preset changes, [INV-DEV-05] rejects incom
 
 Targeted tests cover retired configuration loading, absence of MuMu 6 discovery and lifecycle commands, LDPlayer 14 capture, incompatible vendors, and draft selection changes.
 
-## Standards Findings
+## Migration and adapter boundaries
 
-Pass: migration clears the retired endpoint without changing caller data or writing configuration files. Vendor restrictions remain enforced at UI, save and capture boundaries. LD instance binding, bounded worker lifetime and Shared ADB Guard remain unchanged. Governance and scoped Ruff checks pass.
+Migration clears the retired endpoint without changing caller data or writing configuration files. Vendor restrictions remain enforced at UI, save and capture boundaries. LD instance binding, bounded worker lifetime and Shared ADB Guard remain unchanged. Governance and scoped Ruff checks pass.
 
-## Spec Findings
+## Preset verification
 
-Pass: Windows exposes one MuMu entry labeled MuMu 12, removes the MuMu 6 adapters, and enables LD screenshot enhancement for both LDPlayer presets. Targeted verification passes 189 Python tests with 177 subtests and 113 frontend tests.
+Windows exposes one MuMu entry labeled MuMu 12, removes the MuMu 6 adapters, and enables LD screenshot enhancement for both LDPlayer presets. Targeted verification passes 189 Python tests with 177 subtests and 113 frontend tests.

@@ -21,10 +21,10 @@ Shift convergence allocates before applying the departure projection. Release ch
 
 `dorm_single_free_departure_tests.py` covers cross-dormitory priority, recovery gaps, concurrent filling, reservations, release cancellation and partial completion. Focused admission, shift and release suites preserve existing boundaries. Tests perform no device or network I/O.
 
-## Standards Findings
+## Projection and review evidence
 
-Pass: projection isolation, identity checks, bounded event allocation, explicit imports and focused offline verification. Glossary synchronization requires the exact wording approval specified by the root agent directives; the glossary files remain unchanged by this decision.
+Projection isolation, identity checks, bounded event allocation, explicit imports and focused offline verification. Glossary synchronization requires the exact wording approval specified by the root agent directives; the glossary files remain unchanged by this decision.
 
-## Spec Findings
+## Departure trigger and priority
 
-Pass: one effective Free bed is the departure trigger; all eligible dormitory residents compete through the shared priority key. Multi-Free departures, ordinary mood changes and protected or reserved positions retain their boundaries. All 18 new departure tests pass. The [scheduler CI fixture decision](../testing/2026-10-04-scheduler-ci-fixtures.md) verifies the existing rescue and dispatch boundaries alongside the departure regressions. Ruff checks pass.
+One effective Free bed is the departure trigger; all eligible dormitory residents compete through the shared priority key. Multi-Free departures, ordinary mood changes and protected or reserved positions retain their boundaries. All 18 new departure tests pass. The [scheduler CI fixture decision](../testing/2026-10-04-scheduler-ci-fixtures.md) verifies the existing rescue and dispatch boundaries alongside the departure regressions. Ruff checks pass.

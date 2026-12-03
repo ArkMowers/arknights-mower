@@ -21,8 +21,8 @@ Offline tests invoke real simulate initialization with device and maintenance bo
 
 Focused observation, initialization, intelligent rescue, compensation and scheduling suites pass: 623 tests and 26 subtests. Scoped Ruff checks and formatting pass.
 
-## Review
+## Observation persistence and restart behavior
 
-Standards Findings: existing observation persistence has an explicit completion boundary.
+Existing observation persistence has an explicit completion boundary.
 
-Spec Findings: disabling and re-enabling does not retain a stale list that skips measured startup readings.
+Disabling and re-enabling does not retain a stale list that skips measured startup readings.

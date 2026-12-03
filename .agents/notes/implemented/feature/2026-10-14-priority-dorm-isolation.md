@@ -20,7 +20,7 @@ The user confirms that isolation takes precedence over a new arrival's single-ta
 
 Isolation does not remove occupants or bypass admission capacity and takeover eligibility. Among equally isolated arrangements, recovery tiers select the feasible recovery allocation. An idle resident therefore does not automatically inherit the new arrival's single-target bed when a suitable primary can use it. The exchange search accepts only an improvement in cohabitation or, without increasing cohabitation, recovery allocation. It uses projections and the existing execution-time recovery refresh rather than a new correction task.
 
-The implementation and focused offline coverage are present in the working tree. The user approved the exact bilingual glossary changes, which now define the same isolation boundary.
+The user approved the bilingual glossary wording for the isolation boundary.
 
 ## Alternatives considered
 
@@ -32,8 +32,8 @@ The implementation and focused offline coverage are present in the working tree.
 
 The [isolation regressions](../../../../arknights_mower/tests/dorm_isolation_tests.py) exercise takeover ordering, existing ordinary-bed swaps, a new target yielding to an ordinary bed, recovery-tier selection, projection isolation, unchanged actual deadlines and refreshed projected deadlines. Complete-shift coverage keeps 电弧 fixed and selects a primary rather than 安哲拉 for the vacated target. The regressions also verify named, positional, product and explicit backup reservation protection and the absence of a separate isolation correction for already admitted residents.
 
-The current working tree passes 564 focused offline tests across isolation, stable recovery allocation, protected beds, complete shifts, recovery confirmation, state restoration, pending execution and rescue filling. Ruff and all three structural document checks pass. Static review follows every isolation caller and confirms that ordinary filling, complete shifts and rescue pass their named and positional reservations. No live-device outcome is claimed.
+Implementation verification passed 564 focused offline tests across isolation, stable recovery allocation, protected beds, complete shifts, recovery confirmation, state restoration, pending execution and rescue filling. Ruff and all three structural document checks pass. Static review follows every isolation caller and confirms that ordinary filling, complete shifts and rescue pass their named and positional reservations. No live-device outcome is claimed.
 
 ## Consequences
 
-The user accepts slower ordinary recovery for a new arrival when it avoids same-group cohabitation. Existing ordinary residents may move during that admission, so affected rooms require fresh timing and changed targets require normal single-target confirmation. The bounded pair-exchange search may leave unavoidable or locally irreducible cohabitation and never delays admission to search indefinitely. Independent zero-mood countdown behavior observed in the supplied logs is outside this change.
+A new resident may use a slower ordinary bed to avoid sharing a room with the same group. Existing ordinary residents may move during that admission, so affected rooms require fresh timing and changed targets require normal single-target confirmation. The bounded pair-exchange search may leave unavoidable or locally irreducible cohabitation and never delays admission to search indefinitely. A zero-mood countdown anomaly was also observed and is separate from dormitory isolation.

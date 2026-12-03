@@ -11,7 +11,7 @@
 该字体的内嵌版权信息为 Adobe Systems Incorporated (2014)，
 使用 Apache License 2.0；许可文本见 `LICENSE-APACHE-2.0.txt`。
 `auto_get_res_new.py` 的房间干员姓名模型生成函数使用此子集。
-选人和训练位干员姓名模型也使用同一子集，不再靠带 `·` 名字的截图覆盖。
+选人和训练位的干员姓名模型也使用这一子集生成模板，包含姓名中的 `·`。
 `room-charset.txt` 记录子集字符。生成器检查字体实际字符映射；新增姓名缺字时，
 `build_font_subsets.py` 从 MowerFonts 的 `fonts/NotoSansHans-Medium.otf` 自动扩字，
 再加载字体生成模型。完整原字体缺失、指纹不符或没有所需字符时明确失败。

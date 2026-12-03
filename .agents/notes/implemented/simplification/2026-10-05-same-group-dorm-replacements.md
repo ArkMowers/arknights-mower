@@ -21,10 +21,10 @@ Validation, exhausted support and correction share one same-group replacement pr
 
 The submitted recruitment group validates with both an ordinary idle dormitory replacement and a reciprocal working/dormitory-primary replacement. The focused scheduling and governance suites pass 566 tests and four subtests. The existing Pydantic fixture emits one serialization warning. Verification uses mocked room confirmation and readback; no live device test runs.
 
-## Standards Findings
+## Validation and projection boundaries
 
-PASS: Shared replacement validation preserves primary identity, mutable projections isolate fixed recovery records, failed matching preserves occupancy, and mandatory personal limits and reservations remain binding. The approved glossary addition, invariant registrations, bilingual triplet and governance gates pass.
+Shared replacement validation preserves primary identity, mutable projections isolate fixed recovery records, failed matching preserves occupancy, and mandatory personal limits and reservations remain binding. The approved glossary addition, invariant registrations, bilingual triplet and governance gates pass.
 
-## Spec Findings
+## Replacement eligibility and recovery
 
-PASS: Ordinary idle replacements remain eligible; different or empty groups, working-to-working primary replacements and self-replacement fail validation. Fixed recovery positions participate in normal and exhausted rotations, correction, countdown readback, snapshot restoration and whole-group return without becoming Free capacity. Low or unknown ordinary dormitory replacements compete during single-target setup; only actual safe readback records confirmation.
+Ordinary idle replacements remain eligible; different or empty groups, working-to-working primary replacements and self-replacement fail validation. Fixed recovery positions participate in normal and exhausted rotations, correction, countdown readback, snapshot restoration and whole-group return without becoming Free capacity. Low or unknown ordinary dormitory replacements compete during single-target setup; only actual safe readback records confirmation.

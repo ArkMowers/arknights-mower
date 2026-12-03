@@ -2,7 +2,7 @@
 
 > 核查日期：2026-08-18 ｜ 分支：`feat/recognition-numpy` ｜ 用途：#129「移除 scipy/scikit-learn/scikit-image 运行依赖」的落地输入
 > 本文件为只读核查产物，仅收集事实与引用，不做代码修改。
-> 替换实现已就位：`arknights_mower/utils/vision_np.py`（纯 numpy + opencv，提供 `argrelmax/argrelmin/ssim/hog/linear_svc_predict/knn1_predict`）。
+> 核查时的替代实现为 `arknights_mower/utils/vision_np.py`，使用 NumPy 和 OpenCV 提供 `argrelmax`、`argrelmin`、`ssim`、`hog`、`linear_svc_predict` 和 `knn1_predict`。
 
 ---
 
@@ -133,11 +133,11 @@
 
 > 注意：`auto_get_res_new.py` **只能重训 KNN（CONSUME/NORMAL/MATERIAL）**；`models/svm.model`（804B）的再生成路径不在本仓库——`models/README.md:11-13` 仅描述其为「SVM 分类器，负责图像匹配判定」，仓库内无生成该文件的训练代码（svm 训练在仓库外）。这意味着 svm.model 的 sklearn-free 折叠只能对**现有文件**做一次性转换，无法用仓库内脚本重训。
 
-**建议（决策权在他人，#129 需拍板）**：新增 dev-only 依赖声明（如 `requirements-dev.txt` 或 requirements.in 注释段）保留 trio，供 `auto_get_res_new.py` 重训与 `vision_np_tests.py` golden 校验；运行时依赖（requirements.in 主体）移除。
+建议从运行时依赖清单中移除 SciPy、scikit-learn 和 scikit-image，并在开发依赖中保留这三个库，供 `auto_get_res_new.py` 重训和 `vision_np_tests.py` 的等价性校验使用。
 
 ---
 
-## 5. 移除落地 checklist（#129 输入）
+## 5. 依赖迁移清单
 
 ### ⚠️ 阻塞点（必须先处理）
 

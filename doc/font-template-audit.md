@@ -1,10 +1,10 @@
 # 字体生成模板核对（国服 Android 2.7.71）
 
-本次从模拟器安装包的 `sharedassets0`～`sharedassets13` 和
-`assets/font/` 提取字体，从 `building/[pack]room.ab`、
+核对使用从模拟器安装包的 `sharedassets0`～`sharedassets13` 和
+`assets/font/` 提取的字体，以及 `building/[pack]room.ab`、
 `building/ui/common/panel_building_char_select_plugin.ab` 与
-`ui/pages/building_char_ctrl_page.ab` 读取 Unity 预制体的 Text 和
-`DynFontLoader` 字段，并用 2026-09-26 的 1080p 训练室截图核对像素。
+`ui/pages/building_char_ctrl_page.ab` 中 Unity 预制体的 Text 和
+`DynFontLoader` 字段。像素对照使用 2026-09-26 的 1080p 训练室截图。
 这些静态资源给出字体选择、字号和布局参数；运行时的字体注册和渲染仍由
 Unity UI `TextGenerator`/`DynFontLoader` 执行，不能把 Pillow 绘制视为
 游戏渲染器的逐像素复刻。

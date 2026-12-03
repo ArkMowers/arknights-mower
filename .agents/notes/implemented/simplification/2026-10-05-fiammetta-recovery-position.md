@@ -19,10 +19,10 @@ date: 2026-10-05
 
 `dorm_recovery_tests.py` verifies Fiammetta in the first and third positions with zero, equal, higher and unknown mood; recovery succeeds without an available idle padding operator when her position is the only preceding non-manager position. Existing tests retain ordinary competitor checks, fixed target positions and readback requirements.
 
-## Standards Findings
+## State and resource ownership
 
-PASS. The change extends [INV-SCHED-02] in the subsystem contract, coding standards and review checklist. It adds no mutable state or resource lifecycle. Governance and targeted Ruff checks pass. Both glossaries append the separately approved Fiammetta residency rule.
+The change extends [INV-SCHED-02] in the subsystem contract, coding standards and review checklist. It adds no mutable state or resource lifecycle. Governance and targeted Ruff checks pass. Both glossaries append the separately approved Fiammetta residency rule.
 
-## Spec Findings
+## Position and recovery verification
 
-PASS. Fiammetta stays in her original position during setup and roster restoration, and her mood does not block recording the real target. Recovery, Fiammetta-isolation and governance suites pass with 116 tests and four subtests on the current alpha base.
+Fiammetta stays in her original position during setup and roster restoration, and her mood does not block recording the real target. Recovery, Fiammetta-isolation and governance suites pass with 116 tests and four subtests on the current alpha base.

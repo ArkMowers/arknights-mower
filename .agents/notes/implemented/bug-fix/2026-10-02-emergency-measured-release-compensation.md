@@ -21,10 +21,10 @@ The rescue room reader and frozen metadata planner share existing strict-release
 
 Offline tests exercise real countdown conversion and release generation, initially unknown deadlines, measured completion and handoff deadline replacement. Real order arrangement and virtual time exercise acceleration failures, sixteen-minute and multi-day expiry, vacant original slots, unrelated queue rebuilding and occupied-worker restoration. Device and persistence boundaries remain isolated.
 
-## Review
+## Release and compensation boundaries
 
-Standards Findings: shared release generation and existing restoration tasks preserve strict timing and compensation lifecycles.
+Shared release generation and existing restoration tasks preserve strict timing and compensation lifecycles.
 
-Spec Findings: a completed room observation cannot consume another room's allowance before newly discovered releases are scheduled; expired started runs retain original staffing restoration without reinsertion. Default full-mood managers remain able to yield beds and explicit higher priorities remain effective.
+A completed room observation cannot consume another room's allowance before newly discovered releases are scheduled; expired started runs retain original staffing restoration without reinsertion. Default full-mood managers remain able to yield beds and explicit higher priorities remain effective.
 
 Fifteen targeted offline suites pass 659 tests and 10 subtests after note promotion. Scoped Ruff, formatting, whitespace and all governance gates pass. A fresh independent conversation reviews the immutable commit before publication.

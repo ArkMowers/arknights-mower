@@ -29,4 +29,4 @@ The connection message confirms only that the instance and its endpoint are read
 
    The fixture lets a descendant of the command retain stdout/stderr and verifies command timeout, successful exit and non-zero exit separately. The test releases the descendant and reaps the owned process. Command waiting does not depend on descendant EOF, and timeout cleanup stops neither the shared ADB server nor another instance.
 
-6. Verify on site against the complete stage log and the final result. The offline reproduction proves the inherited-handle defect; attributing one MuMu stall to it still requires that stall's DEBUG file log or a repeated run with this change.
+6. Verify on site against the complete stage log and the final result. The offline reproduction proves the inherited-handle defect; attributing one MuMu stall to it still requires that stall's DEBUG file log or a repeat startup with the current command handling and a complete DEBUG stage log.

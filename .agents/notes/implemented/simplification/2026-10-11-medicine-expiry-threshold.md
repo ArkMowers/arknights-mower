@@ -19,10 +19,10 @@ The weekend setting has two execution consumers, in `BaseSchedulerSolver.append_
 
 Focused regressions cover all seven MAA weekdays, zero disabling, old configuration reads and submissions, save/reload, frontend rendering and threshold autosave, and native potion acceptance and rejection. Device operations and network calls remain mocked.
 
-## Standards Findings
+## Execution and compatibility boundaries
 
-PASS. [INV-MAA-09] is registered in coding standards, the subsystem contract and the review checklist. Both glossary entries have explicit user approval. The removal adds no device actions, network requests, runtime state or resource owners. Ruff, ESLint, formatting and governance checks pass.
+[INV-MAA-09] is registered in coding standards, the subsystem contract and the review checklist. Both glossary entries have explicit user approval. The removal adds no device actions, network requests, runtime state or resource owners. Ruff, ESLint, formatting and governance checks pass.
 
-## Spec Findings
+## Expiry threshold verification
 
-PASS. The checkbox, persisted field, spelling migration and both execution gates are removed. Old keys are ignored without changing the configured threshold, and nonpositive values retain disabled behavior. Backend and governance regressions pass with 149 tests; frontend regressions pass with 24 tests on alpha `6e017e4eb678b249fc95be03feecf88012a23ff9`. Structural checks retain two existing archived test-reference warnings. User-reported Sunday non-use is not reproduced against a live MAA instance; this change removes the restriction independently of its weekday calculation.
+The checkbox, persisted field, spelling migration and both execution gates are removed. Old keys are ignored without changing the configured threshold, and nonpositive values retain disabled behavior. Backend and governance regressions pass with 149 tests; frontend regressions pass with 24 tests on alpha `6e017e4eb678b249fc95be03feecf88012a23ff9`. Structural checks retain two existing archived test-reference warnings. User-reported Sunday non-use is not reproduced against a live MAA instance; this change removes the restriction independently of its weekday calculation.

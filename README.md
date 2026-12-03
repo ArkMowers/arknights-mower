@@ -62,7 +62,7 @@ python3.12 -m venv .venv
 ./.venv/bin/python webview_ui.py
 ```
 
-ADB 准备脚本下载并校验官方 Platform Tools。已有对应离线 ZIP 时，可通过脚本的 `--archive` 参数指定。Intel Mac 使用源码部署；后续官方发行不再构建 macOS x64 独立包。
+ADB 准备脚本下载并校验官方 Platform Tools。已有对应离线 ZIP 时，可通过脚本的 `--archive` 参数指定。Intel Mac 使用源码部署。官方发布流程提供 macOS ARM64 独立包。
 
 ### 后续启动与首次配置
 

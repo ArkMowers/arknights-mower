@@ -35,10 +35,10 @@ The [scheduler contract](../../../../docs/subsystems/base-scheduler.md) owns nam
 
 The [identity suite](../../../../arknights_mower/tests/mastery_panel_identity_tests.py) replays production OCR and templates on the actual panel, verifies a training status update with one skill OCR call, rejects name reliance on OCR, and preserves bounded waits for absent, stale or blank evidence. The [template suite](../../../../arknights_mower/tests/mastery_panel_template_tests.py) tests every supported roster name, real panels, low scores and close competitors. Existing [skill OCR tests](../../../../arknights_mower/tests/mastery_panel_ocr_tests.py) retain cross-form skill conflicts and middle-dot spacing. Scheduling-only fixtures supply synthetic panel or name results at the reader boundary; real recognition uses rendered templates and supplied pixels.
 
-## Standards Findings
+## Name recognition boundary
 
-PASS: Name evidence comes from the current Capture Frame and is independent of plans and OCR. The change removes name recovery branches, preserves font and resource contracts, and introduces no device operations or configuration changes.
+Name evidence comes from the current Capture Frame and is independent of plans and OCR. The change removes name recovery branches, preserves font and resource contracts, and introduces no device operations or configuration changes.
 
-## Spec Findings
+## Training name and failure handling
 
-PASS: Training names use direct template recognition; all OCR name fallbacks are removed. Unknown identity consumes the existing deadline without false mismatch or training writes. Skill checks and selective visual-failure archives retain their contracts.
+Training names use direct template recognition; all OCR name fallbacks are removed. Unknown identity consumes the existing deadline without false mismatch or training writes. Skill checks and selective visual-failure archives retain their contracts.

@@ -21,10 +21,10 @@ Focused tests verify the redirected data root, shared instance storage, separate
 
 The update runtime, software update and governance test suites report 134 passed and 3 skipped. Repository governance checks pass.
 
-## Standards Findings
+## Installation boundaries
 
 The change preserves installation identity hashing and finite DMG command timeouts. No glossary or configuration schema change is required.
 
-## Spec Findings
+## Update storage paths
 
 Software update state and temporary inspection files use the data-root tmp tree. The change is confined to software update storage.

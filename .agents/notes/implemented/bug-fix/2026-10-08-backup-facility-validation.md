@@ -33,10 +33,10 @@ Trade-order verification covers one- and two-slot primary and backup rejection, 
 
 The focused backup-validation, product-switching, visible-target, run-order and rescue regression suites pass 568 offline tests. These tests verify behavior without operating a device.
 
-## Standards Findings
+## Validation before mutation
 
-PASS: Validation reuses existing primary facility metadata and structured verdicts. Runtime rejection precedes mutation; bounded declaration checks do not execute trigger expressions. The invariant is registered in the subsystem contract, coding standards and review checklist.
+Validation reuses existing primary facility metadata and structured verdicts. Runtime rejection precedes mutation; bounded declaration checks do not execute trigger expressions. The invariant is registered in the subsystem contract, coding standards and review checklist.
 
-## Spec Findings
+## Unsupported facility and product changes
 
-PASS: Unsupported facility changes and disabled product switching cannot silently alter backup targets. Invalid explicit tasks fail before combination analysis; the execution boundary retains its existing stop behavior.
+Unsupported facility changes and disabled product switching cannot silently alter backup targets. Invalid explicit tasks fail before combination analysis; the execution boundary retains its existing stop behavior.

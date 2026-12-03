@@ -23,10 +23,10 @@ BackupPlanConf.removed_operators stores comma-separated operator names keyed by 
 
 Focused offline tests cover all operator-list fields, source isolation, activation order, deactivation, legacy plans, schema rejection, serialization and frontend editing.
 
-## Standards Findings
+## Merge and schema boundaries
 
-PASS: additions and removals share the existing isolated merge boundary. Unsupported removal keys fail schema validation; source lists remain unchanged. The editor reuses SlickOperatorSelect and the operator-field collection, retains editing locks, labels columns 增 and 减, and leaves selection placeholders blank. Existing 36px selection height and 12px form spacing remain unchanged; backup columns stay side by side at every viewport width. The advanced-settings action bar retains 12px bottom spacing independently of the shared centering rule. Ruff, frontend ESLint and whitespace checks pass. The approved glossary wording is synchronized in both languages.
+Additions and removals share the existing isolated merge boundary. Unsupported removal keys fail schema validation; source lists remain unchanged. The editor reuses SlickOperatorSelect and the operator-field collection, retains editing locks, labels columns 增 and 减, and leaves selection placeholders blank. Existing 36px selection height and 12px form spacing remain unchanged; backup columns stay side by side at every viewport width. The advanced-settings action bar retains 12px bottom spacing independently of the shared centering rule. Ruff, frontend ESLint and whitespace checks pass. The approved glossary wording is synchronized in both languages.
 
-## Spec Findings
+## Removal and persistence verification
 
-PASS: 106 focused backend tests with 4 subtests and 49 focused frontend tests cover removal, full-list clearing, active backup order, deactivation, legacy behavior, source isolation, runtime construction, autosave, transfer, operator replacement and rescue-store isolation. Browser verification of the actual Plan component confirms separate controls, overlap cancellation, unchanged main lists and the relocated 宿舍保留干员 field outside advanced settings. The explanatory alert is absent. The frontend build updates local static assets; existing dependency and chunk-size warnings remain.
+106 focused backend tests with 4 subtests and 49 focused frontend tests cover removal, full-list clearing, active backup order, deactivation, legacy behavior, source isolation, runtime construction, autosave, transfer, operator replacement and rescue-store isolation. Browser verification of the actual Plan component confirms separate controls, overlap cancellation, unchanged main lists and the relocated 宿舍保留干员 field outside advanced settings. The explanatory alert is absent. The frontend build updates local static assets; existing dependency and chunk-size warnings remain.

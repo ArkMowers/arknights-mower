@@ -35,10 +35,10 @@ Offline regressions cover unknown versus verified readings, plan/selection reser
 
 The 79 focused selection, dormitory, shift, crafting, restart, and governance suites pass 2,168 tests and 22 subtests. Diagnostic regressions distinguish unavailable operators from material shortages and preserve ready recipes among blocked recipes. The real log-access regression binds only the request-serving method to its fixture stream, leaving the background log consumer on the original stream. Its client reads fragmented handshake bytes so a coalesced first log frame cannot remain queued in the test client handshake parser. Authentication, exact payload checks, and receive deadlines remain unchanged. The three governance gates and Ruff pass. Complete and maximum partial matching agree with an independent solver across all 65,536 four-by-four candidate graphs.
 
-## Standards Findings
+## State and confirmation boundaries
 
-Pass. The change preserves device and configuration invariants, uses transient dormitory admission state, shares candidate and replacement rules, and synchronizes the glossary with explicit user approval. Ruff and the governance gates pass.
+The change preserves device and configuration invariants, uses transient dormitory admission state, shares candidate and replacement rules, and synchronizes the glossary with explicit user approval. Ruff and the governance gates pass.
 
-## Spec Findings
+## Recovery and task priority
 
-Pass. Primary recovery precedes ordinary dormitory work and automatic crafting. Due vacancy filling rechecks primary demand while preserving partial arrangements and retry compensation. Candidate selection verifies unknown mood, group matching reassigns shared replacements, and ordinary filler projections retain their ability to yield beds. Actual replacement or bed shortages reject the complete group.
+Primary recovery precedes ordinary dormitory work and automatic crafting. Due vacancy filling rechecks primary demand while preserving partial arrangements and retry compensation. Candidate selection verifies unknown mood, group matching reassigns shared replacements, and ordinary filler projections retain their ability to yield beds. Actual replacement or bed shortages reject the complete group.

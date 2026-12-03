@@ -30,10 +30,10 @@ Pre-flight simplification finds no redundant abstraction: the shared border dete
 
 Differential replay across 159 full selection pages preserves all 1,725 unselected and 183 selected card verdicts from the original JPEG archive. The focused selection and governance suites pass 311 tests and four subtests; repository Ruff lint, format and governance checks pass.
 
-## Standards Findings
+## Selection detection boundary
 
-PASS: The shared detector remains the recognition boundary. The change adds no persistent configuration or device operations, and registers the existing invariant's extension in all three governance locations.
+The shared detector remains the recognition boundary. The change adds no persistent configuration or device operations, and registers the existing invariant's extension in all three governance locations.
 
-## Spec Findings
+## Badge and border regression
 
-PASS: Badge and neighboring-border interference no longer causes the reproduced verification timeout. Selected Purestream remains selected; clipped and ambiguous cards retain recovery. Live RGB confirmation remains outside the evidence provided by the JPEG archive.
+Badge and neighboring-border interference no longer causes the reproduced verification timeout. Selected Purestream remains selected; clipped and ambiguous cards retain recovery. Live RGB confirmation remains outside the evidence provided by the JPEG archive.

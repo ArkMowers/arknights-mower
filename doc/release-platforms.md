@@ -11,9 +11,8 @@ Linux x64、Linux ARM64 与 macOS ARM64 产物，另生成供现有 Android 宿�
 要求 workflow 已经存在于默认分支。维护者可以在运行时选择包含发布文件的目标
 分支，再输入版本号。
 
-当前默认分支 `main` 尚未包含此 workflow，因此 GitHub Actions 页面暂时没有可用的
-手动入口。本节描述的是入口进入默认分支后的流程；在此之前请使用下文的外部 tag
-入口，并在推送前自行检查目标提交与版本号。
+如果默认分支没有 `prepare-release.yml`，请使用下文的[外部 tag 入口](#外部-tag)，
+并在推送前检查目标提交和版本号。
 
 发布准备任务按照以下顺序处理目标分支：
 
@@ -27,9 +26,9 @@ Linux x64、Linux ARM64 与 macOS ARM64 产物，另生成供现有 Android 宿�
 5. 将 tag 名称和提交 SHA 传给 `release-build.yml`，在同一次 workflow 链路中
    继续构建和发布。
 
-发布准备入口可用后，Release PR 合入的维护者可运行上述流程。`release-build.yml` 在完整包
+Release PR 合入后，维护者可以从 GitHub Actions 运行发布准备任务。`release-build.yml` 在完整包
 全部上传到主仓 Release 后请求 MowerRelease 镜像完整包并生成 OTA；因此每个版本
-不需要另开 OTA 发布 PR。OTA 仅为 Windows x64 和 Android ARM64 生成，包含 Nightly；Linux 与 macOS ARM64 使用完整包，后续发行不构建 macOS x64。即时跨仓库触发需要主仓配置仅授权 MowerRelease
+不需要另开 OTA 发布 PR。OTA 仅为 Windows x64 和 Android ARM64 生成，包含 Nightly。Linux 与 macOS ARM64 使用完整包。即时跨仓库触发需要主仓配置仅授权 MowerRelease
 Contents 写入的 `MOWER_RELEASE_TOKEN`；未配置时，MowerRelease 每五分钟
 自动检查最新 Release 并补发 OTA。主仓随后向 Android 仓库发送 `mower-release`
 事件，提醒其检查新版本并按需打包 APK；这需要主仓配置仅授权
@@ -44,11 +43,11 @@ Contents 写入的 `MOWER_RELEASE_TOKEN`；未配置时，MowerRelease 每五分
 
 直接向当前仓库推送合法 tag 也会触发 `release-build.yml`。这个入口验证 tag
 格式、tag 指向的提交和 checkout 结果，只读取 tag 对应的代码，不修改任何分支。
-目前这是可用的发布入口。发布前应确认目标提交已合入目标分支，版本文件和
-`CHANGELOG.md` 已按需更新，再创建并推送 tag。
+创建并推送 tag 前，确认目标提交已合入目标分支，版本文件和 `CHANGELOG.md`
+已按需更新。
 
-共享构建本身没有 `workflow_dispatch` 入口。需要自动更新版本文件和
-`CHANGELOG.md` 时，待发布准备入口可用后运行该流程。
+需要自动更新版本文件和 `CHANGELOG.md` 时，运行[发布准备](#发布准备)任务。
+共享构建由发布准备任务或 tag 触发。
 
 ## 版本与 Release 类型
 
@@ -118,7 +117,7 @@ GitHub API 不可用时报告降级并使用 Git 中已有的说明或标题，�
 保留各提交及撤销说明，不继续展示原来的整体摘要。
 
 发布准备将生成的版本块写入 `CHANGELOG.md`；同一版本已经有记录时，后续构建
-直接复用该块，不再读取可修改的 PR 正文。外部 tag 没有现成版本块时生成新块，
+直接读取该版本块作为发布说明。外部 tag 没有现成版本块时生成新块，
 仍只写 workflow 工作区与产物。读取 PR 的元数据准备任务及其可复用 workflow
 调用入口授予 `pull-requests: read` 权限，其他构建任务继续沿用原有权限。
 

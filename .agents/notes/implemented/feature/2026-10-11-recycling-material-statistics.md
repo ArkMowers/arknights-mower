@@ -41,13 +41,13 @@ The automatic-rescue collection-deadline test limits visible prompts to orders a
 
 The final merged alpha baseline passes 178 focused recycling, valuation-import, infrastructure-collection, staffing and room-relocation tests. Thirteen frontend tests cover settings saves, incremental import feedback, failures, retries, routes and chart isolation. The supplied price worksheet imports 101 finite values while reporting nine optional unpriced items. An independent OpenXML reader verifies the final five-sheet export, numeric valuation inputs, frozen headers, filters and percentage formats.
 
-## Standards Findings
+## Collection and recovery boundaries
 
-Pass: the change preserves device recovery propagation, uses existing SQLite ownership and bounded recognition retries, avoids Scheduling Plan mutation, and includes only the explicitly approved glossary wording.
+The change preserves device recovery propagation, uses existing SQLite ownership and bounded recognition retries, avoids Scheduling Plan mutation, and includes only the explicitly approved glossary wording.
 
-## Spec Findings
+## Offline statistics and export verification
 
-Pass for offline evidence and UI: both collection entry paths, time and actual roster snapshots, quantities, quality statistics and equal-material sanity comparison and full-range Excel export have focused coverage. Live recycling occupant-panel recognition remains a stated verification limit.
+Focused offline and UI tests cover both collection entry paths, time and actual roster snapshots, quantities, quality statistics, equal-material sanity comparison and full-range Excel export. Live recycling occupant-panel recognition remains a stated verification limit.
 
 ## Shared Income Settings
 

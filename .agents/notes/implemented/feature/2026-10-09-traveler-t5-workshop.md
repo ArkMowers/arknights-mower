@@ -31,10 +31,10 @@ The focused workshop suites pass 134 tests. On alpha baseline `a2348040`, govern
 
 The [growth-planning contract](../../../../docs/subsystems/growth-planning.md) owns the invariant.
 
-## Standards Findings
+## Material policy
 
-PASS: Shared material policies preserve saved configuration and use existing resource-derived unlocks and fixed-bonus ordering.
+Shared material policies preserve saved configuration and use existing resource-derived unlocks and fixed-bonus ordering.
 
-## Spec Findings
+## Automatic recommendation and allocation
 
-PASS: Homebound supplies only 重相位对映体 in automatic recommendations and allocation; Nian retains priority when her higher-bonus recipe is selected.
+Homebound supplies only 重相位对映体 in automatic recommendations and allocation; Nian retains priority when her higher-bonus recipe is selected.

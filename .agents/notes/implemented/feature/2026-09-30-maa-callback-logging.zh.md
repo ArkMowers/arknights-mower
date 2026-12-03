@@ -31,10 +31,10 @@ date: 2026-09-30
 
 接口依据：[MAA 回调协议](https://docs.maa.plus/zh-cn/protocol/callback-schema.html)与 [MAA 桌面客户端回调处理](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaWpfGui/Main/AsstProxy.cs)。
 
-## 规范检查
+## 回调与日志边界
 
-通过：汇报器经调度器模块的 logger 记录，因此 MAA 日志行保留运行所属模块的日志策略。负载解码在 C 回调边界用空映射替代异常，且每次表查找都先规整键类型，因此没有未经防护的字段形态会到达转换表。移除 `Recruit*` 分支后不再写入未定义的模块全局变量，未使用的 `Message`、`ctypes`、`json` 绑定随之移除，其中包括 `maa_update` 中清空 `Message` 的那段缓存释放。周期性遥测留在 DEBUG 或不产生日志行，心跳输出由可注入间隔限制，而不随轮询频率变化。未改动设备配置、排班表或术语定义；`CONTEXT.md` 与 `CONTEXT.zh.md` 保持原样。
+汇报器经调度器模块的 logger 记录，因此 MAA 日志行保留运行所属模块的日志策略。负载解码在 C 回调边界用空映射替代异常，且每次表查找都先规整键类型，因此没有未经防护的字段形态会到达转换表。移除 `Recruit*` 分支后不再写入未定义的模块全局变量，未使用的 `Message`、`ctypes`、`json` 绑定随之移除，其中包括 `maa_update` 中清空 `Message` 的那段缓存释放。周期性遥测留在 DEBUG 或不产生日志行，心跳输出由可注入间隔限制，而不随轮询频率变化。未改动设备配置、排班表或术语定义；`CONTEXT.md` 与 `CONTEXT.zh.md` 保持原样。
 
-## 功能检查
+## 回调解析验证
 
-通过：`describe` 的每条回调路径都返回日志行或 `None` 且不抛异常，`parse_details` 覆盖缺失、为空与无法解析的负载。转换覆盖本调度器提交的任务链，措辞取自 MAA 客户端，级别按本运行日志的需要设定。过滤符合既定策略：`ScreencapCost` 与 `SubTaskStopped` 不产生日志行，其余遥测与设施流量留在 DEBUG，`ProcessTask` 的开始与完成只对白名单输出。心跳节流、静默文案与任务链清空符合 [INV-MAA-02]，其中包含停止路径。调度器接线覆盖 `initialize_maa` 的两条 MAA 运行路径、两个轮询循环，以及供 `maa_stop` 汇报使用的 `StageDrops` 累积。离线测试覆盖上述全部边界；实机 MAA 运行不在测试范围内。
+`describe` 的每条回调路径都返回日志行或 `None` 且不抛异常，`parse_details` 覆盖缺失、为空与无法解析的负载。转换覆盖本调度器提交的任务链，措辞取自 MAA 客户端，级别按本运行日志的需要设定。过滤符合既定策略：`ScreencapCost` 与 `SubTaskStopped` 不产生日志行，其余遥测与设施流量留在 DEBUG，`ProcessTask` 的开始与完成只对白名单输出。心跳节流、静默文案与任务链清空符合 [INV-MAA-02]，其中包含停止路径。调度器接线覆盖 `initialize_maa` 的两条 MAA 运行路径、两个轮询循环，以及供 `maa_stop` 汇报使用的 `StageDrops` 累积。离线测试覆盖上述全部边界；实机 MAA 运行不在测试范围内。

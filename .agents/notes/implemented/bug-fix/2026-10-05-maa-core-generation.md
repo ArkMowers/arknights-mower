@@ -21,7 +21,7 @@ Core generation records the resolved target file rather than the symlink entry, 
 
 Native-open tracking also retains file identity when initialization fails before version validation. Keeping this identity in the existing load record closes the failed-first-initialization gap without treating a failed probe as a verified version or adding another cache. Retrying an unchanged core remains possible; replacing it triggers recovery before new resources reach the old image. Untracked preloaded libraries cannot establish identity through version equality alone. This repair reuses [INV-MAA-11] and the same record owner.
 
-The scheduler delegates construction to the tested runtime loader and retains resource diagnostics and callback initialization. No configuration flags, recovery workers or scheduling state are added. Existing domain concepts retain their names, meanings and boundaries, so glossary edits are unnecessary. This review repair updates the owning triplet in place and retains its implemented lifecycle.
+The scheduler delegates construction to the tested runtime loader and retains resource diagnostics and callback initialization. No configuration flags, recovery workers or scheduling state are added. Existing domain concepts retain their names, meanings and boundaries, so glossary edits are unnecessary. The existing record owns the native core generation boundary.
 
 Explicit update workers apply the same lifecycle boundary: resource-only updates retain the core, while a completed core installation retains its result when post-install activation requires restart. Treating cleanup as installation failure loses the committed result and its backup reference. Windows cleanup before replacement remains an installation prerequisite. This repair also follows [INV-UPD-04] without introducing another invariant or decision.
 
@@ -35,10 +35,10 @@ A device-free check with the local official macOS MAA v6.17.0 core confirms repe
 
 Worker tests exercise the status endpoints for resource updates and completed core updates across all three desktop platforms. Unsafe cleanup preserves successful installation results and restart guidance; successful cleanup, failed post-install version probing, actual installation failure and Android resource packing retain their respective outcomes. The two unsafe-cleanup cases fail before the worker repair and pass afterward.
 
-## Standards Findings
+## Native process ownership
 
-Pass: cleanup rejects reachable instances and unknown ownership, preserves busy admission, and keeps native version probing outside the parent. Domain concepts and Scheduling Plans retain their contracts. Governance checks provide structural evidence separately from behavior tests.
+Cleanup rejects reachable instances and unknown ownership, preserves busy admission, and keeps native version probing outside the parent. Domain concepts and Scheduling Plans retain their contracts. Governance checks provide structural evidence separately from behavior tests.
 
-## Spec Findings
+## Reload and identity verification
 
-Pass: Windows/Linux attempt at most one idle reload after actual image unloading is confirmed, obtain a new SDK class and option definitions, and compare the replacement with a fresh disk probe and resolved target identity before connection. Unsafe or failed recovery retains explicit process-restart guidance; macOS follows that boundary without closing its native image.
+Windows/Linux attempt at most one idle reload after actual image unloading is confirmed, obtain a new SDK class and option definitions, and compare the replacement with a fresh disk probe and resolved target identity before connection. Unsafe or failed recovery retains explicit process-restart guidance; macOS follows that boundary without closing its native image.

@@ -33,10 +33,10 @@ Hermetic tests invoke real shift projection and manual validation on the decoded
 
 Twenty-backup shift-off and shift-on tests converge, and an activation oscillation raises an error while preserving the task and actual occupancy. The small-roster offline benchmark uses twenty repetitions: median shift projection is about 1.65 ms for one backup, 4.81 ms for six and 11.33 ms for twenty; the twenty-backup cycle is detected in about 13.06 ms. These host timings exclude device interaction and do not bound complex condition chains. Shift projection and complete shift convergence each have a 64-round limit; ordinary cached backup switching detects repeated activation vectors without a separate round limit.
 
-## Standards Findings
+## Validation boundaries
 
-PASS. Actual occupancy, active conditions and operator identity are preserved; ownership retains precedence. Analysis states and deduplicated combinations have finite budgets. Both glossary files and configuration schemas remain unchanged. Governance and formatting gates pass.
+Actual occupancy, active conditions and operator identity are preserved; ownership retains precedence. Analysis states and deduplicated combinations have finite budgets. Both glossary files and configuration schemas remain unchanged. Governance and formatting gates pass.
 
-## Spec Findings
+## Merged-plan validation evidence
 
-PASS. Manual and startup callers share the runtime merged-plan checker. The decoded Scheduling Plan fails with both conflicting backup names and the shift-projection reason. Corrected configuration coverage prunes impossible combinations; twenty mutually exclusive backups pass. Focused regression and adjacent scheduling suites pass, including warning startup and product-condition coverage. Dynamic convergence remains a runtime check.
+Manual and startup callers share the runtime merged-plan checker. The decoded Scheduling Plan fails with both conflicting backup names and the shift-projection reason. Corrected configuration coverage prunes impossible combinations; twenty mutually exclusive backups pass. Focused regression and adjacent scheduling suites pass, including warning startup and product-condition coverage. Dynamic convergence remains a runtime check.

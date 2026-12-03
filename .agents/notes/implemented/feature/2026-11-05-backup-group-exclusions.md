@@ -14,7 +14,7 @@ date: 2026-11-05
 
 ## Decision
 
-Select compatible eligible groups in configured priority order. Explicit exclusions are symmetric. Each selected group has one exclusive-backup slot; a shared backup occupies all selected memberships. Global overlays remain scoped by group membership and merge once in backup order. Preserve legacy group exclusions during import. The initial implementation retained default-group fallback from single-group selection. This prevented default backups from ever participating when custom conditions covered every state, such as working and resting. The default group now participates alongside custom groups; its backups still require their own conditions.
+Select compatible eligible groups in configured priority order. Explicit exclusions are symmetric. Each selected group has one exclusive-backup slot; a shared backup occupies all selected memberships. Global overlays remain scoped by group membership and merge once in backup order. Preserve legacy group exclusions during import. The default group is always included before eligible custom groups. Its backups still require their own conditions. If the default group were only a fallback, custom conditions that cover every state, such as working and resting, would prevent default backups from participating.
 
 ## Alternatives considered
 

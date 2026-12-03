@@ -31,10 +31,10 @@ User-authorized read-only capture on Windows LDPlayer 9.5.30.1 Arknights edition
 
 The same user-authorized check succeeds on Windows LDPlayer 14.0.29.0, instance 0, using the existing `windows.ldplayer14` capture path without production code changes. Six enhanced captures yield 1920×1080 RGB frames: the first call takes 2.97 s, and the five subsequent calls have a 114 ms median. Three ADB captures have a 244 ms median. The saved static game-screen images are pixel-identical. Session cleanup takes 84 ms and leaves no owned worker process. The check only reads frames; it sends no game input and changes no persistent configuration. These timings describe the measured samples.
 
-## Standards Findings
+## Capture worker ownership
 
-Pass: native calls remain in owned workers, identity observations remain transient, manager calls share the capture deadline, and cleanup targets only owned resources. Shared ADB Guard and paired MuMu input remain enforced. The approved Capture Frame glossary update includes LD screenshot enhancement.
+Native calls remain in owned workers, identity observations remain transient, manager calls share the capture deadline, and cleanup targets only owned resources. Shared ADB Guard and paired MuMu input remain enforced. The approved Capture Frame glossary update includes LD screenshot enhancement.
 
-## Spec Findings
+## Preset and capture behavior
 
-Pass: LD screenshot enhancement connects to preflight and runtime; incompatible UI and API selections are rejected. Preset changes clear incompatible drafts, including mixed-product discovery. Backend edits for an unconfirmed preset remain in the draft. Offline tests cover these boundaries; the targeted live checks above verify capture and cleanup on the installed LDPlayer 9 Arknights edition and LDPlayer 14.
+LD screenshot enhancement connects to preflight and runtime; incompatible UI and API selections are rejected. Preset changes clear incompatible drafts, including mixed-product discovery. Backend edits for an unconfirmed preset remain in the draft. Offline tests cover these boundaries; the targeted live checks above verify capture and cleanup on the installed LDPlayer 9 Arknights edition and LDPlayer 14.

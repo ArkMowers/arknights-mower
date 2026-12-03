@@ -26,7 +26,7 @@ The [Device Control contract](../subsystems/device-control.md#3-subsystem-invari
 
 ## Recorded evidence: 2026-10-10
 
-This comparison was collected after rebasing onto upstream `alpha` at `58122131`. That commit is the baseline; both sides use its shared callers and execution helpers, and the after source hashes identify the optimization. The [raw benchmark output](maatouch-benchmark-20261010.json) records Windows, Python 3.12.10 and 40 samples per case. Its local ADB executable metadata records 2,583,552 bytes and protocol 41.
+The 2026-10-10 comparison uses upstream `alpha` commit `58122131` as its baseline. Both sides use the baseline callers and execution helpers. The measured optimized sources are identified by their hashes in the benchmark output. The [raw benchmark output](maatouch-benchmark-20261010.json) records Windows, Python 3.12.10 and 40 samples per case. Its local ADB executable metadata records 2,583,552 bytes and protocol 41.
 
 | Case | Before median | After median | Reduction | Before / after p95 |
 | :--- | ---: | ---: | ---: | ---: |
@@ -35,18 +35,16 @@ This comparison was collected after rebasing onto upstream `alpha` at `58122131`
 | Simulated tap including its existing wait | 72.107 ms | 55.199 ms | 23.4% | 74.385 / 55.940 ms |
 | Simulated 100 ms swipe including its existing waits | 296.010 ms | 260.259 ms | 12.1% | 297.606 / 262.183 ms |
 
-The local-version section executes 41 version processes before the change and one after it: one first guard plus 40 subsequent guards. Its first sample is 64.422 ms before and 78.629 ms after. The first measured guard follows version calibration and executable-content hashing, so it excludes operating-system cold startup. The after samples include executable-content hashing and file-identity checks. The pipe section creates 120 simulated processes and performs 120 guards on each side; process reuse is not part of this change. The two sections measure separate costs and their reductions cannot be added into an end-to-end claim.
+In the local-version comparison, the baseline executes 41 version processes and the optimized source executes one across the first guard and 40 subsequent guards. The first sample is 64.422 ms for the baseline and 78.629 ms for the optimized source. The first measured guard follows version calibration and executable-content hashing, so it excludes operating-system cold startup. The after samples include executable-content hashing and file-identity checks. The pipe comparison creates 120 simulated processes and performs 120 guards on each side. Each operation uses its own process. The two sections measure separate costs and their reductions cannot be added into an end-to-end claim.
 
-The [2026-10-09 output](maatouch-benchmark-20261009.json) retains the earlier comparison against `3c3ce4e0`. It predates the latest rebase and uses earlier shared callers and execution helpers; its source hashes identify that historical measurement.
+The [2026-10-09 output](maatouch-benchmark-20261009.json) records a separate comparison against `3c3ce4e0`. Its shared callers and execution helpers come from that baseline, and its source hashes identify the measured inputs.
 
 ## Scope and limits
 
-The measured local-version reduction comes from reusing the protocol version of an unchanged native executable. Every guard still observes the shared server. The bounded cache, content verification, unsupported-file behavior and failure rules belong to the [Device Control contract](../subsystems/device-control.md#3-subsystem-invariants). The completion-wakeup change removes the wait for the next ten-millisecond poll while preserving periodic Recovery Budget checks.
+The measured local-version reduction comes from reusing the protocol version of an unchanged native executable. Every guard still observes the shared server. The bounded cache, content verification, unsupported-file behavior and failure rules belong to the [Device Control contract](../subsystems/device-control.md#3-subsystem-invariants). MaaTouch command completion wakes the caller directly. The command wait still checks the Recovery Budget periodically.
 
 Each gesture still owns and closes its MaaTouch process. Cross-gesture reuse requires additional evidence for remote completion, contact state, recovery and shutdown ownership.
 
-The existing 50 ms wait per publish and all requested `w` waits remain. Batching or removing those waits changes contact timing without current Android validation. Movement commands within a phase are already batched. The existing indexing of unequal swipe segment durations is outside this performance change.
+Measured gestures include the 50 ms wait per publish and all requested `w` waits. Batching or removing those waits would change contact timing, which this benchmark does not verify on Android. Movement commands within a phase are batched. The benchmark does not evaluate the indexing of unequal swipe segment durations.
 
 There is no live-device after measurement. Actual gains depend on executable size, cache eligibility, filesystem speed, pipe scheduling, Android startup and solver waits. Hash verification catches same-size in-place updates that restore modification time; it does not lock the executable through the subsequent operating-system process launch. Filesystem and process creation retain their operating-system interruptibility limits.
-
-Concept-impact review reuses the existing Device Profile, Instance Binding, Shared ADB Guard and Recovery Budget meanings and boundaries. No glossary change, new invariant or separate decision record is necessary for these local execution optimizations.
