@@ -117,10 +117,10 @@ describe('authenticated diagnostic screenshots', () => {
   })
 
   it('triggers the in-app image preview when opening original image', () => {
-    const click = vi.fn()
-    page.shotImage.value = { click }
+    const showPreview = vi.fn()
+    page.shotImage.value = { showPreview }
     page.openImagePreview()
-    expect(click).toHaveBeenCalledOnce()
+    expect(showPreview).toHaveBeenCalledOnce()
   })
 })
 

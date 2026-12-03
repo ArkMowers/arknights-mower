@@ -1,5 +1,6 @@
 <script setup>
 import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import ScreenshotPreviewImage from '@/components/ScreenshotPreviewImage.vue'
 import { useConfigStore } from '@/stores/config'
 import { sameDeviceProfile } from '@/utils/deviceSettings'
 import { createScreenshotPreview } from '@/utils/screenshotPreview'
@@ -195,7 +196,7 @@ onUnmounted(() => {
     </n-space>
     <n-text v-if="progress" depth="3" role="status" aria-live="polite">{{ progress }}</n-text>
     <div v-if="running" class="performance-test-preview">
-      <n-image
+      <ScreenshotPreviewImage
         v-if="screenshot"
         :src="screenshot"
         alt="本次游戏性能测试画面"
