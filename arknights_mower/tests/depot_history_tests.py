@@ -329,12 +329,10 @@ def test_corrupt_and_partial_rows_are_skipped(history_path):
     assert history[0]["items"] == {"龙门币": 20000}
 
 
-def test_merged_snapshot_writes_only_owned_items_with_the_complete_flag(depot_lines):
-    """完整库存快照只写持有数量，并打上"完整"标记。
-
-    写全 790 个名字每行 18KB，只写持有的大约 2.4KB；读取端看到标记就把没列出来的
-    名字当成 0，所以"没写"不等于"这次没看到"。
-    """
+def test_merged_snapshot_writes_sparse_counts_and_explicit_unknown_balances(
+    depot_lines,
+):
+    """新快照标明兑换余额是否已知，其他物品沿用稀疏存储。"""
     module.记录合并快照(1789895956, {"固源岩": 600, "龙门币": 0, "至纯源石": 3})
 
     text = depot_lines["@app/tmp/depotmerged.csv"].read_text(encoding="utf-8")
@@ -343,7 +341,12 @@ def test_merged_snapshot_writes_only_owned_items_with_the_complete_flag(depot_li
 
     assert rows[0] == HEADER
     assert len(rows) == 2
-    assert json.loads(rows[1][1]) == {"固源岩": 600, "至纯源石": 3}
+    assert json.loads(rows[1][1]) == {
+        "固源岩": 600,
+        "至纯源石": 3,
+        "采购凭证": None,
+        "芯片助剂": None,
+    }
     assert json.loads(rows[1][2]) == {"完整": True}
 
 

@@ -126,6 +126,7 @@ class cultivate:
                 if force_inventory and items is None:
                     if calibrate:
                         from arknights_mower.solvers.record import save_inventory_counts
+                        from arknights_mower.utils.maa_catalyst import preserve_cloud
 
                         save_inventory_counts(
                             {},
@@ -135,6 +136,7 @@ class cultivate:
                             force_cloud=True,
                             invalidate_missing=True,
                             invalidation_scope=invalidation_scope,
+                            preserve_cloud=preserve_cloud(resp),
                         )
                     raise ValueError("森空岛未返回库存，无法完成库存同步")
 

@@ -297,7 +297,7 @@ function formatCount(value) {
             >
               <img :src="materialIcon(resource)" :alt="resource.name" loading="lazy" />
               {{ resource.name }}
-              {{ resource.owned === null ? '库存未知' : '×' + formatCount(resource.count) }}
+              {{ resource.owned === null ? '—' : '×' + formatCount(resource.count) }}
             </span>
           </div>
           <div class="gp-overview__material-actions">
@@ -388,7 +388,8 @@ function formatCount(value) {
                 class="skeleton-bone skeleton-text"
                 style="--skeleton-w: 1.4em"
               />
-              <template v-else>{{ elitePercent }}</template>%</span
+              <template v-else>{{ elitePercent }}</template
+              >%</span
             >
           </div>
           <div class="gp-meter">

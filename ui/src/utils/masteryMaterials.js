@@ -29,7 +29,7 @@ function yiLabel(amount) {
 
 // 库存与需求数量：万/亿紧凑显示，精确值由调用方保留在 title 提示里。
 export function formatMaterialAmount(value) {
-  if (value === null) return '未知'
+  if (value === null) return '—'
   const amount = Number(value)
   if (!Number.isFinite(amount)) return '0'
   const rounded = Math.round(amount)

@@ -212,7 +212,7 @@ const missingList = computed(() =>
                 :title="
                   row.name +
                   '：库存 ' +
-                  (row.owned?.toLocaleString('zh-CN') ?? '未知') +
+                  (row.owned?.toLocaleString('zh-CN') ?? '—') +
                   ' / 需要 ' +
                   row.required.toLocaleString('zh-CN')
                 "
@@ -254,9 +254,7 @@ const missingList = computed(() =>
               class="gp-chip gp-chip--signal"
               :title="
                 resource.name +
-                (resource.owned === null
-                  ? ' 库存未知'
-                  : ' ×' + resource.count.toLocaleString('zh-CN'))
+                (resource.owned === null ? ' —' : ' ×' + resource.count.toLocaleString('zh-CN'))
               "
             >
               <img
@@ -265,7 +263,7 @@ const missingList = computed(() =>
                 class="growth-materials__resource-icon"
               />
               {{ resource.name }}
-              {{ resource.owned === null ? '库存未知' : '×' + formatAmount(resource.count) }}
+              {{ resource.owned === null ? '—' : '×' + formatAmount(resource.count) }}
             </span>
           </div>
         </div>

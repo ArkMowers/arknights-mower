@@ -544,6 +544,15 @@ export function resolveSnapshot(usable, key, fallbackIndex) {
   return null
 }
 
+function snapshotCount(snapshot, name) {
+  const items = snapshot.items || {}
+  if (!Object.hasOwn(items, name)) {
+    if (name === '采购凭证' || name === '芯片助剂') return null
+    return snapshot.complete === true ? 0 : null
+  }
+  return items[name] === null ? null : Number(items[name])
+}
+
 /**
  * 扫描快照序列 → 任意两个快照点之间的物品差额，外加一份"未扫描"名单。
  *
@@ -575,20 +584,12 @@ export function buildDeltaDetail(snapshots, startKey = 'previous', endKey = 'lat
   const unobserved = new Set()
   const startItems = startSnapshot.items || {}
   const endItems = endSnapshot.items || {}
-  const startComplete = startSnapshot.complete === true
-  const endComplete = endSnapshot.complete === true
-
   const names = new Set([...Object.keys(startItems), ...Object.keys(endItems)])
   for (const name of names) {
-    const hasStart = Object.prototype.hasOwnProperty.call(startItems, name)
-    const hasEnd = Object.prototype.hasOwnProperty.call(endItems, name)
-    // null 表示"这一端确定不了它的数量"：部分快照里没出现，不等于 0。
-    const before = hasStart ? Number(startItems[name]) : startComplete ? 0 : null
-    const after = hasEnd ? Number(endItems[name]) : endComplete ? 0 : null
-
+    const before = snapshotCount(startSnapshot, name)
+    const after = snapshotCount(endSnapshot, name)
     if (before === null || after === null) {
-      // 起始有、结束没出现，且结束不是完整库存：单独提示"未扫描"，不硬算成差额。
-      if (before !== null && before !== 0 && !hasEnd && !endComplete) unobserved.add(name)
+      if (before !== null && before !== 0 && after === null) unobserved.add(name)
       continue
     }
     if (!Number.isFinite(before) || !Number.isFinite(after)) continue
@@ -612,18 +613,18 @@ export function buildItemHistory(snapshots, itemName) {
   for (const entry of usableSnapshots(snapshots)) {
     const items = entry.items || {}
     const hasItem = (name) => Object.prototype.hasOwnProperty.call(items, name)
-    let value
-    if (hasItem(itemName)) {
-      value = Number(items[itemName])
-    } else if (drawTier && DRAW_SOURCE_KEYS.some(hasItem)) {
+    let value = snapshotCount(entry, itemName)
+    if (!hasItem(itemName) && drawTier && DRAW_SOURCE_KEYS.some(hasItem)) {
       value = computeDrawCount(items, itemName)
-    } else if (itemName === '全部经验（计算）' && Object.keys(EXP_SOURCE_WEIGHTS).some(hasItem)) {
+    } else if (
+      !hasItem(itemName) &&
+      itemName === '全部经验（计算）' &&
+      Object.keys(EXP_SOURCE_WEIGHTS).some(hasItem)
+    ) {
       value = Object.entries(EXP_SOURCE_WEIGHTS).reduce(
         (total, [name, weight]) => total + Number(items[name] ?? 0) * weight,
         0
       )
-    } else if (entry.complete === true) {
-      value = 0
     }
     if (Number.isFinite(value)) points.push({ at: entry.at, value })
   }
@@ -1141,7 +1142,7 @@ const TIMESTAMP_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
 })
 
 export function formatStock(value, formatter = formatNumber) {
-  return value === null ? '未知' : formatter(value)
+  return value === null ? '—' : formatter(value)
 }
 
 export function formatNumber(value) {

@@ -35,6 +35,13 @@ SKLAND_BASIC_ITEM_IDS = frozenset(
 )
 
 
+EXCHANGE_ITEMS = ("采购凭证", "芯片助剂")
+
+
+def _exchange_balances(items):
+    return {name: items.get(name) for name in EXCHANGE_ITEMS}
+
+
 def is_skland_only_item(name):
     entry = key_mapping.get(name)
     return entry is not None and entry[0] in SKLAND_BASIC_ITEM_IDS
@@ -61,7 +68,9 @@ def cloud_inventory_snapshot(payload):
         return {}, 0
     # Skland supplies material inventory; basic/consumable categories are scanned
     # in-game. Never synthesize zero counts for those unreported categories.
-    counts = dict.fromkeys(cloud_material_names(), 0)
+    counts = dict.fromkeys(
+        (name for name in cloud_material_names() if name not in EXCHANGE_ITEMS), 0
+    )
     for item in items:
         entry = key_mapping.get(item["id"])
         if entry is not None:
@@ -87,14 +96,23 @@ def restore_cached_inventory():
 
     latest = {}
 
-    def remember(timestamp, counts):
+    def remember(timestamp, counts, *, merged=False):
         if not usable_time(timestamp):
             return
         for name, count in counts.items():
-            if name not in key_mapping or type(count) is not int or count < 0:
+            if name not in key_mapping:
+                continue
+            exchange_balance = merged and name in EXCHANGE_ITEMS
+            if not (exchange_balance and count is None) and (
+                type(count) is not int or count < 0
+            ):
                 continue
             name = key_mapping[name][2]
-            if name not in latest or timestamp > latest[name][0]:
+            if (
+                name not in latest
+                or timestamp > latest[name][0]
+                or (exchange_balance and timestamp == latest[name][0])
+            ):
                 latest[name] = (timestamp, count)
 
     path = get_path("@app/tmp/cultivate.json")
@@ -112,10 +130,14 @@ def restore_cached_inventory():
     except (OSError, ValueError, TypeError, KeyError):
         logger.warning("仓库扫描: 森空岛本地缓存不可用，保留现有库存")
     for filename in ("depotresult.csv", "depotmerged.csv"):
-        for timestamp, counts, _ in _读取历史行(get_path(f"@app/tmp/{filename}")):
-            remember(timestamp, counts)
+        for timestamp, counts, complete in _读取历史行(
+            get_path(f"@app/tmp/{filename}")
+        ):
+            remember(timestamp, counts, merged=complete)
     snapshots = [
-        (timestamp, {name: count}) for name, (timestamp, count) in latest.items()
+        (timestamp, {name: count})
+        for name, (timestamp, count) in latest.items()
+        if count is not None
     ]
     restored = restore_cached_inventory_counts(snapshots)
     if snapshots:
@@ -286,13 +308,11 @@ def _合并历史路径():
 def 记录合并快照(at, 物品):
     """把当前合并库存（森空岛 + 数据库 + 本次扫描）记一条带时间戳的快照。
 
-    只写数量大于 0 的条目，并在第三列打上"完整"标记：写全 790 个名字每行要 18KB，
-    只写持有的大约 2.4KB，而读取端看到标记就把"没写出来的名字"当成 0（持有为 0 的
-    物品本来也不该占地方），而不是"这次没看到"。少了这个标记，材料掉到 0 会被当成
-    未扫描，用户看到的是"未扫描"而不是真实的 −N。
+    芯片助剂和采购凭证写入实际数量或 null。其他物品沿用完整快照的压缩格式，
+    省略零值，由读取端根据完整标记还原。
     """
     path = _合并历史路径()
-    counts = {}
+    counts = _exchange_balances(物品)
     for name, count in 物品.items():
         if not isinstance(name, str):
             continue
@@ -379,9 +399,9 @@ def 读取仓库(记录快照时刻=None):
     if not os.path.exists(path):
         创建json()
     with open(path, "r", encoding="utf-8") as f:
-        depotinfo = json.load(f)
-    cloud_counts, cloud_at = cloud_inventory_snapshot(depotinfo)
-    物品数量 = depotinfo["data"]["items"]
+        cloud_snapshot = json.load(f)
+    cloud_counts, cloud_at = cloud_inventory_snapshot(cloud_snapshot)
+    物品数量 = cloud_snapshot["data"]["items"]
     新物品1 = {}
     for item in 物品数量:
         if int(item["count"]) == 0:
@@ -451,6 +471,8 @@ def 读取仓库(记录快照时刻=None):
                 scanned_counts[name] = count
                 scanned_observed_at[name] = at
     db_dict.update(scanned_counts)
+    from arknights_mower.utils.maa_catalyst import preserve_cloud
+
     db_dict = save_inventory_counts(
         db_dict,
         scanned_counts=scanned_counts,
@@ -459,6 +481,9 @@ def 读取仓库(记录快照时刻=None):
         cloud_counts=cloud_counts,
         cloud_at=cloud_at,
         discard_unobserved=bool(scanned_observed_at),
+        preserve_cloud=preserve_cloud(cloud_snapshot)
+        if cloud_snapshot.get("_mower_player")
+        else (),
     )
     新物品 = {name: count for name, count in db_dict.items() if name in key_mapping}
     新物品json = {key_mapping[name][0]: count for name, count in 新物品.items()}
@@ -572,8 +597,8 @@ def 读取仓库(记录快照时刻=None):
             for item in items
         }
 
-    for item in ("采购凭证", "芯片助剂"):
-        classified_data["J芯片相关"][item]["number"] = 新物品.get(item)
+    for item, count in _exchange_balances(新物品).items():
+        classified_data["J芯片相关"][item]["number"] = count
 
     for key, value in 新物品.items():
         found_category = False
@@ -678,8 +703,7 @@ def 读取仓库历史(limit=60):
     - depotresult.csv：每次扫仓库写一行，记录**识别到了什么**。识别模型只覆盖
       基础物品/消耗品，材料类（固源岩…）从来不在里面。
     - depotmerged.csv：每次扫描同时写一行**当前完整库存**（森空岛 + 数据库 + 扫描），
-      材料就靠它进历史。它只写数量大于 0 的条目，所以带 complete 标记告诉前端
-      "没列出来的名字是 0"，而不是"这次没扫描到"。
+      材料就靠它进历史。两项兑换余额缺失时保留空值，其他物品沿用完整快照的零值压缩。
 
     两条线用同一个时间戳，这里按时间戳并成一条快照：不并的话两端物品集合对不上，
     材料与基础物品之间的差额永远算不出来。
@@ -713,6 +737,9 @@ def 读取仓库历史(limit=60):
         for name, count in 记录["items"].items():
             if not isinstance(name, str):
                 continue
+            if count is None and 记录["完整"] and name in EXCHANGE_ITEMS:
+                items[name] = None
+                continue
             try:
                 # 与 读取仓库 一致：取整，反向解析出的浮点值（"1.2万"）向下取整。
                 items[name] = int(count)
@@ -728,6 +755,8 @@ def 读取仓库历史(limit=60):
             items.update(折算库存抽数(items))
         快照 = {"at": at, "items": items}
         if 记录["完整"]:
+            for name in EXCHANGE_ITEMS:
+                items.setdefault(name, None)
             快照["complete"] = True
         snapshots.append(快照)
 

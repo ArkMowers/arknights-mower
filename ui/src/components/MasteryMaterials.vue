@@ -17,7 +17,7 @@
           :title="
             material.name +
             '：库存 ' +
-            (material.owned?.toLocaleString('zh-CN') ?? '未知') +
+            (material.owned?.toLocaleString('zh-CN') ?? '—') +
             ' / 需要 ' +
             material.required.toLocaleString('zh-CN')
           "
@@ -72,7 +72,7 @@
               :title="
                 material.name +
                 '：库存 ' +
-                (material.owned?.toLocaleString('zh-CN') ?? '未知') +
+                (material.owned?.toLocaleString('zh-CN') ?? '—') +
                 ' / 需要 ' +
                 material.required.toLocaleString('zh-CN')
               "
@@ -97,11 +97,11 @@
           class="mm__tag mm__tag--signal"
           :title="
             material.name +
-            (material.owned === null ? ' 库存未知' : ' ×' + material.count.toLocaleString('zh-CN'))
+            (material.owned === null ? ' —' : ' ×' + material.count.toLocaleString('zh-CN'))
           "
         >
           {{ material.name }}
-          {{ material.owned === null ? '库存未知' : '×' + formatAmount(material.count) }}
+          {{ material.owned === null ? '—' : '×' + formatAmount(material.count) }}
         </span>
       </div>
     </template>

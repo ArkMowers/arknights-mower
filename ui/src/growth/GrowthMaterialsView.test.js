@@ -28,9 +28,9 @@ describe('材料页成品与合成状态', () => {
         summary: { materials, missing: [{ ...materials[1], count: 270 }], crafting: [] }
       })
     )
-    expect(html.match(/采购凭证：库存 未知/g)).toHaveLength(2)
+    expect(html.match(/采购凭证：库存 —/g)).toHaveLength(2)
     expect(html.match(/芯片助剂：库存 0/g)).toHaveLength(2)
-    expect(html).toContain('采购凭证 库存未知')
+    expect(html).toContain('采购凭证 —')
   })
 
   it('底料足够但成品未备齐时显示可合成，不能从空原料缺口推断现货充足', () => {

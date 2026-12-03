@@ -204,38 +204,55 @@ def test_invalidated_quantity_stays_unknown_until_a_new_explicit_observation(
     assert json.loads(exported)[key_mapping[name][0]] == 0
 
 
-def test_unconfirmed_catalyst_exchange_is_unknown_in_both_inventory_views(stock):
+def test_unconfirmed_catalyst_exchange_retains_balances_in_both_inventory_views(stock):
     from arknights_mower.utils.growth import (
         calculate_growth_materials,
         inventory_counts,
     )
-    from arknights_mower.utils.maa_catalyst import begin_purchase, finish_purchase
+    from arknights_mower.utils.maa_catalyst import (
+        begin_purchase,
+        finish_purchase,
+        record_shop_balances,
+    )
     from arknights_mower.utils.mastery_materials import MaterialBudget
 
     scans(stock, [])
     skills = {"items": {"32001": {"name": "芯片助剂"}, "4006": {"name": "采购凭证"}}}
 
-    def cloud(at, vouchers):
-        items = [{"id": "32001", "count": "0"}, {"id": "4006", "count": str(vouchers)}]
+    def cloud(at, vouchers, owned=0):
+        items = [
+            {"id": "32001", "count": str(owned)},
+            {"id": "4006", "count": str(vouchers)},
+        ]
         (stock / "cultivate.json").write_text(
-            json.dumps({"_mower_inventory_observed_at": at, "data": {"items": items}})
+            json.dumps(
+                {
+                    "_mower_player": {"uid": "test"},
+                    "_mower_inventory_observed_at": at,
+                    "data": {"items": items},
+                }
+            )
         )
 
-    def check(expected):
-        page, exported, _ = depot.读取仓库()
+    def check(expected, at):
+        page, exported, _ = depot.读取仓库(记录快照时刻=at)
+        history = depot.读取仓库历史()[-1]["items"]
         budget = MaterialBudget(skills, inventory_counts({}, skills, local=True), {})
-        summary = calculate_growth_materials(budget, [{"id": "32001", "count": 3}])
+        summary = calculate_growth_materials(budget, [{"id": "32001", "count": 4}])
         owned = {row["id"]: row["owned"] for row in summary["materials"]}
         for iid, name in (("32001", "芯片助剂"), ("4006", "采购凭证")):
             assert page["J芯片相关"][name]["number"] == expected.get(iid)
-            assert owned[iid] == expected.get(iid)
+            assert history[name] == owned[iid] == expected.get(iid)
             assert (iid in json.loads(exported)) == (iid in expected)
 
     cloud(100, 841)
-    check({"32001": 0, "4006": 841})
+    check({"32001": 0, "4006": 841}, 100)
     token = begin_purchase("test", 3)
     assert token
     finish_purchase(token)
-    check({})
-    cloud(9999999999, 571)
-    check({"32001": 0, "4006": 571})
+    check({"32001": 0, "4006": 841}, 200)
+    assert record_shop_balances("test", token, {"芯片助剂": 3, "采购凭证": 571})
+    cloud(9999999998, 841)
+    check({"32001": 3, "4006": 571}, 9999999998)
+    cloud(9999999999, 571, 3)
+    check({"32001": 3, "4006": 571}, 9999999999)

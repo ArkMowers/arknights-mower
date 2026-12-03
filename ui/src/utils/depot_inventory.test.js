@@ -76,10 +76,30 @@ function categoriesOf(entries) {
 
 it('区分芯片相关库存中的未知与实测零值', () => {
   const rows = flattenItems(categoriesOf({ J芯片相关: { 采购凭证: null, 芯片助剂: 0 } }))
-  expect(rows.map((row) => formatStock(row.number))).toEqual(['未知', '0'])
+  expect(rows.map((row) => formatStock(row.number))).toEqual(['—', '0'])
   expect(filterItems(rows, { stockFilter: 'empty' }).map((row) => row.name)).toEqual(['芯片助剂'])
   expect(filterItems(rows, { query: '=0' }).map((row) => row.name)).toEqual(['芯片助剂'])
-  expect(buildFavoriteHighlights(rows, ['采购凭证'])[0].compact).toBe('未知')
+  expect(buildFavoriteHighlights(rows, ['采购凭证'])[0].compact).toBe('—')
+})
+
+it('库存历史跳过未知余额，保留实测零值，跳过旧完整快照缺项', () => {
+  const known = { at: 100, items: { 采购凭证: 841, 芯片助剂: 0 }, complete: true }
+  const unknown = { at: 200, items: { 采购凭证: null, 芯片助剂: null }, complete: true }
+  const zero = { at: 300, items: { 采购凭证: 0, 芯片助剂: 3 }, complete: true }
+  const legacy = { at: 400, items: {}, complete: true }
+  const detail = buildDeltaDetail([known, unknown])
+  expect(detail.deltas.size).toBe(0)
+  expect(detail.unobserved.has('采购凭证')).toBe(true)
+  expect(buildDeltaDetail([unknown, zero]).deltas.size).toBe(0)
+  expect(buildDeltaDetail([known, zero]).deltas.get('采购凭证')).toBe(-841)
+  expect(buildItemHistory([known, unknown, zero], '采购凭证')).toEqual([
+    { at: 100, value: 841 },
+    { at: 300, value: 0 }
+  ])
+  expect(buildItemHistory([known, unknown, zero, legacy], '芯片助剂')).toEqual([
+    { at: 100, value: 0 },
+    { at: 300, value: 3 }
+  ])
 })
 
 describe('parseDepotResponse', () => {

@@ -1031,7 +1031,10 @@ def test_idle_growth_dispatches_from_saved_goal_then_wakes_native_mastery(
     solver._auto_schedule_mastery_after_scan.assert_called_once()
 
 
-def test_idle_growth_buys_missing_catalyst_then_uses_native_chips(case, monkeypatch):
+@pytest.mark.parametrize("receipt_lost", [False, True])
+def test_idle_growth_buys_missing_catalyst_then_uses_native_chips(
+    case, monkeypatch, receipt_lost
+):
     from arknights_mower.utils import mastery_db
     from arknights_mower.utils.maa_catalyst import begin_purchase, finish_purchase
 
@@ -1048,7 +1051,19 @@ def test_idle_growth_buys_missing_catalyst_then_uses_native_chips(case, monkeypa
     def purchase(solver, action, deadline):
         assert action["catalyst_purchase"] == 1
         steps.append("purchase")
-        return finish_purchase(begin_purchase(action["uid"]), success=True)
+        token = begin_purchase(action["uid"])
+        if receipt_lost:
+            finish_purchase(token)
+            return False
+        return finish_purchase(token, success=True)
+
+    def read_shop(solver, uid, token, deadline):
+        from arknights_mower.utils.maa_catalyst import record_shop_balances
+
+        steps.append("read_shop")
+        return record_shop_balances(uid, token, {"芯片助剂": 4, "采购凭证": 0})
+
+    monkeypatch.setattr(runner, "_read_catalyst_shop", read_shop)
 
     def manufacture(solver, action, deadline):
         assert not action.get("catalyst_purchase")
@@ -1075,7 +1090,12 @@ def test_idle_growth_buys_missing_catalyst_then_uses_native_chips(case, monkeypa
         _auto_schedule_mastery_after_scan=MagicMock(),
     )
     runner.run_growth(solver)
-    assert steps == ["purchase", "native_chips", "promotion"]
+    assert steps == [
+        "purchase",
+        *(["read_shop"] if receipt_lost else []),
+        "native_chips",
+        "promotion",
+    ]
     assert record.get_inventory_counts()["采购凭证"] == 0
     assert record.get_inventory_counts()["芯片助剂"] == 0
     assert record.get_inventory_counts()["先锋芯片组"] == 0
