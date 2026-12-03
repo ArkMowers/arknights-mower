@@ -388,8 +388,7 @@ function formatCount(value) {
                 class="skeleton-bone skeleton-text"
                 style="--skeleton-w: 1.4em"
               />
-              <template v-else>{{ elitePercent }}</template
-              >%</span
+              <template v-else>{{ elitePercent }}</template>%</span
             >
           </div>
           <div class="gp-meter">
