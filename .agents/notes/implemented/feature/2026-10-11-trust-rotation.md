@@ -28,10 +28,10 @@ The selector disables active base-skill priority, verifies the all-professions f
 
 The inspection has an eight-minute monotonic budget and leaves at least one minute before the next scheduled task. Stop requests propagate without recording completion; a subsequent inspection discards recognized pending selections before navigation.
 
-## Review Evidence
+## Daily caller and verification
 
-- Standards findings: none remaining. The daily caller reuses the shared device and recognizer, runtime completion is separate from configuration, and ordinary operator state is never written.
-- Specification findings: none remaining. Separate roster exclusion, cross-kind overlap, threshold fallback, protected incumbents and per-kind saturation match the approved contract.
+- The daily caller reuses the shared device and recognizer. It records runtime completion separately from configuration and does not write ordinary operator state.
+- The daily task enforces same-kind roster exclusion, allows cross-kind overlap, applies threshold fallback, protects incumbents and ends checks for each kind when no eligible replacements remain.
 - Focused Python verification: 142 tests pass across `trust_rotation_tests.py`, `config_tests.py`, `verify_governance_tests.py` and the daily-window case in `base_scheduler_tests.py`.
 - Focused frontend verification: 68 tests pass across `TrustSettings.test.js`, `config.test.js`, `configPartial.test.js` and `MaaBasic.test.js`. Production build, Ruff and format checks pass; the build retains dependency-format and chunk-size warnings.
 - Authorized emulator checks: five distinct assistants remain at 0% trust across repeated inspection. A 200% activity occupant changes to an eligible 0% operator while the other two built-room occupants remain; the replacement also remains an assistant. Active base-skill priority is disabled before selecting. Pending-selection recovery, unbuilt-room skipping and ordinary facility navigation are observed.

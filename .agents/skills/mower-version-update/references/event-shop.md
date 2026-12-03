@@ -68,12 +68,12 @@ write_event_shop_data(
 
 ## 验证共用导航
 
-导航实现位于 [`activity_navigation.py`](../../../../arknights_mower/solvers/activity_navigation.py)。`NavigationSolver` 的活动关卡导航和 `EventShopNavigation` 的商店导航共用活动首页定位；大型任务自动作业继续通过 `NavigationSolver.run(关卡编号)` 调用同一路径。这是 Python 内部调用，不要求新增 HTTP 接口。
+`NavigationSolver` 的活动关卡导航和 `EventShopNavigation` 的商店导航共用 [`activity_navigation.py`](../../../../arknights_mower/solvers/activity_navigation.py) 定位活动首页。大型任务的自动作业在 Python 内部调用 `NavigationSolver.run(关卡编号)`，使用同一导航路径。
 
 - 终端左侧搜索目标活动代币图标，点击检测到的位置。缺图或未匹配时回退名称关键词。复刻时核对代币物品 ID 和 `iconId`，并确认配置的 MAA 安装或增量资源含对应模板。
 - 关卡导航进入活动后确认目标活动页面。普通、EX、S 章节进入后须出现对应关卡编号前缀；未解锁章节或错误地图不能算成功，也不能仅凭画面变化开始作业。
 - 商店导航选中活动后，在 5 秒观察预算内确认活动首页。截图 I/O 和共享 OCR 使用剩余时间。进程内 OCR 的同步推理可能在截止后才返回，超时结果会被丢弃。新画面须同时显示目标活动名或章节名，以及「作战结束时间」，确认后点击该期次的固定坐标。背景动画可以继续播放。未登记坐标或首页确认失败时跳过兑换。商店页面同时确认关闭或兑换截止信息及商品库存、售罄或已拥有标记。只见到活动首页、代币数量或专有标题不能证明已经进入可兑换页面。
-- MAA 的 `SS@Store@Begin` 负责标准当期活动商店的货架和支付流程，不能推定其他特殊商店也支持。Mower 仅在页面确认后提交该固定任务；黑名单与原有方案切换条件保持独立。
+- MAA 的 `SS@Store@Begin` 负责标准当期活动商店的货架和支付流程，不能推定其他特殊商店也支持。Mower 仅在页面确认后提交该固定任务。黑名单与方案切换条件相互独立。
 
 在已有项目 Python 环境中运行针对性离线验证：
 
@@ -83,7 +83,7 @@ python -m pytest arknights_mower/tests/res_version_tests.py arknights_mower/test
 npm --prefix ui test -- src/configuration/tasks/tasks.test.js src/stores/maaProtocolSync.test.js
 ```
 
-商店准入仍要求当前理智周计划包含关卡数据中已收录的当期活动关卡，不额外推断尚未收录的 EX、S 关卡归属。即使章节资源已提供 EX、S 标题，仅有这些未收录关卡的周计划也应跳过商店；关卡导航继续支持使用章节信息进入 EX、S。
+当前理智周计划须包含关卡数据中已收录的当期活动关卡，程序才进入商店导航。周计划只有尚未收录的 EX、S 关卡时，程序跳过商店。关卡导航可使用章节信息进入 EX、S。
 
 覆盖没有 SS、预载后尚未开始、复刻开放切换、已经结束、只有其他类型活动、当前 SS 不在周计划、多个同期开启候选、代币位置与缩放变化、空白文本、错误地图和旧配置兼容。没有当期 SS 时断言不启动导航和 MAA 商店任务。
 

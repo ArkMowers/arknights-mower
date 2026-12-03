@@ -18,7 +18,7 @@ Users with standard Windows accounts and no administrator credentials cannot lau
 
 Both executables in [the Windows packaging specification](../../../../webui_zip.spec) use `asInvoker` through `uac_admin=False`. The existing manager launch inherits its caller's permissions. This replaces the earlier mandatory-elevation decision; the [Arknights Mower Software Update Subsystem Description](../../../../docs/subsystems/software-update.md#14-windows-desktop-launch-permissions) owns the startup and directory-access rules. Domain concepts retain their meanings; no glossary changes are needed.
 
-The original implementation also generated optional elevated launch links in the actual installation directory, avoiding build-machine paths and refreshing them after relocation. Generation had a finite timeout and did not prevent startup on failure. That optional feature has been removed at the user's request: Windows already provides Run as administrator, while runtime generation adds PowerShell startup and compilation. Existing links remain on disk without automatic refresh. The inherited-permission decision above remains active.
+Windows provides Run as administrator for authorized users. Generating elevated launch links at runtime would require starting PowerShell and compiling helper code, even when the user launches with ordinary permissions. The desktop launcher leaves existing links on disk without refreshing them and inherits the launching process’s permissions.
 
 ## Alternatives considered
 

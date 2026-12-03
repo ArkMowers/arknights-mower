@@ -16,7 +16,7 @@ TrueType 轮廓并按字高缩放加入原子集；原有字形未变。
 `·` 比 `SourceHanSansCN-Medium` 窄 16px；当前资源字符集中只有这一字的
 字宽不同。构建模板时用已收录的 `NotoSansHans-Medium-room.otf` 绘制间隔号，
 其余字形沿用与实机像素更接近的 Source Han Sans。`γ` 实机样本的整词匹配分数
-由 0.704 提高到 0.885，不再依赖分段字距补偿。
+为 0.885。同一实机样本使用 Source Han Sans 整词模板时为 0.704。
 
 `build_mastery_panel_model.py` 使用两个子集离线生成 `mastery_panel.model`。
 游戏更新引入子集之外的字符时，默认生成从

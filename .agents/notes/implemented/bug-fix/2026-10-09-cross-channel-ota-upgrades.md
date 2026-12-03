@@ -13,6 +13,8 @@ date: 2026-10-09
 
 Focused tests exercise the real update-check callers, retained preferences, exact-source OTA selection, stable-channel isolation, version equality, optional-index failures and incompatible packages. Existing Nightly direction, rollback confirmation and reconstruction tests retain their guarantees. MowerRelease and Android companion suites cover producer source quotas and Android selection. Verification passes: 110 focused desktop/source/OTA tests with 165 subtests, 27 publisher tests with 13 subtests, and 23 Android tests with 30 subtests. Real Nightly `g85e916f7` to alpha.11 produces a 2,430,022-byte Windows OTA and a 23,479,114-byte Android OTA. Windows reconstruction matches the target files; Android reconstruction matches 3,130 Mower files and 10,396 runtime entries, permissions and hashes, and passes package inspection. Runtime recompression changes the container digest and updates only its corresponding manifest digest; runtime contents remain identical. No live device installation is performed.
 
-Standards Findings: bounded existing requests, canonical path checks, checksums and full-package fallback remain enforced; no glossary concepts change. Spec Findings: newer public releases become eligible without changing preferences, exact-source cross-channel OTA is generated, same-version checks remain idle, and unsupported optional assets preserve the primary result.
+Bounded existing requests, canonical path checks, checksums and full-package fallback remain enforced; no glossary concepts change.
+
+Newer public releases become eligible without changing preferences, exact-source cross-channel OTA is generated, same-version checks remain idle, and unsupported optional assets preserve the primary result.
 
 [Software update contract](../../../../docs/subsystems/software-update.md#11-cross-channel-upgrades) owns the interface rules.

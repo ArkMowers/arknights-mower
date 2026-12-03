@@ -21,10 +21,10 @@ Startup uses the existing room reader, release generator, operation-budget predi
 
 Offline tests use the real infrastructure dispatch boundary, strict-release generation and runtime snapshot. Virtual time covers cached and uncached releases, newly measured completion, partial startup restoration, deferred card scanning and selected-release dispatch. Existing initial mood and intelligent rescue tests preserve ordinary startup behavior. Device and storage boundaries remain isolated.
 
-## Review
+## Startup and personal-limit release
 
-Standards Findings: startup progress uses existing persistence and bounded observation mechanisms, retaining mandatory release and initialization gates.
+Startup progress uses existing persistence and bounded observation mechanisms, retaining mandatory release and initialization gates.
 
-Spec Findings: enabled intelligent rescue without an existing episode cannot delay personal-limit departure during startup. Default full-mood managers remain able to yield beds under shared recovery tiers.
+Enabled intelligent rescue without an existing episode cannot delay personal-limit departure during startup. Default full-mood managers remain able to yield beds under shared recovery tiers.
 
 Ten targeted offline suites pass 616 tests and 26 subtests. Governance tests pass 14 tests and 4 subtests. Scoped Ruff, formatting, whitespace and all governance gates pass. A fresh independent conversation reviews the immutable commit before publication.

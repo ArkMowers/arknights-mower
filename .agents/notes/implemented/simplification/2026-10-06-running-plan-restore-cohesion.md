@@ -21,10 +21,10 @@ date: 2026-10-06
 
 `restore_running_plan_tests.py` covers startup configuration independent of stale plan metadata, restoration of imported settings, preserved unrelated settings, invalid or unavailable snapshots and compensated failures before and after either file write. `configBackup.test.js` covers paired frontend reload before autosave resumes.
 
-## Standards Findings
+## Configuration and snapshot ownership
 
-Pass. [INV-CFG-02] is registered in the subsystem specification, coding standards and review checklist. Restoration uses the existing configuration lock and advanced-settings functions. Unrelated configuration and the immutable source snapshot remain unchanged. Note, link and controlled-language checks pass; existing domain definitions cover this interface correction.
+[INV-CFG-02] is registered in the subsystem specification, coding standards and review checklist. Restoration uses the existing configuration lock and advanced-settings functions. Unrelated configuration and the immutable source snapshot remain unchanged. Note, link and controlled-language checks pass; existing domain definitions cover this interface correction.
 
-## Spec Findings
+## Configuration restoration verification
 
-Pass. A startup threshold of 150 and interval of two hours replace imported values of 20 and three hours on restoration. Both files persist restored settings; either write failure retains the prior models and original file bytes. The actual page handler reloads both stores before resuming autosave and keeps autosave paused after a read failure. The focused backend suites pass 101 tests and four subtests; the frontend suite passes 14 tests.
+A startup threshold of 150 and interval of two hours replace imported values of 20 and three hours on restoration. Both files persist restored settings; either write failure retains the prior models and original file bytes. The actual page handler reloads both stores before resuming autosave and keeps autosave paused after a read failure. The focused backend suites pass 101 tests and four subtests; the frontend suite passes 14 tests.

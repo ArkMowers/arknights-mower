@@ -10,17 +10,17 @@ Windows、macOS、Linux 沿用现有实现。Android 宿主设置 `MOWER_ANDROID
 | MAA 核心、MAA 资源 | MAA 官方仓库 | 四端共用正式／公测渠道版本接口，从相同目标版本选择官方 Android ARM64 组件；资源使用官方 MaaResource |
 | APK、MAA Python 兼容接口 | [arknights-mower-android](https://github.com/ALEXsun0/arknights-mower-android) Release | APK 使用系统安装器；Android 的检查 MAA 更新同时检查接口，仅内容变化时提示；也可手动导入，不要求升级 APK |
 
-Android 暂时禁用 Mirror酱：不显示源选项和 CDK，已有 CDK 不影响官方默认源，后端拒绝 Mirror 的核心、资源和 CDK 查询。其他三端保持原有 Mirror 功能。缺少官方 Android 核心时明确失败，不回退 Linux 包。
+Android 使用官方源。不显示源选项和 CDK，已有 CDK 不影响官方默认源，后端拒绝 Mirror 的核心、资源和 CDK 查询。其他三端保持原有 Mirror 功能。缺少官方 Android 核心时明确失败，不回退 Linux 包。
 
 APK 与 Mower 分别更新。当前 Mower 更新包要求 [Android APK v0.2.23](https://github.com/ALEXsun0/arknights-mower-android/releases/tag/v0.2.23) 或更新版本（versionCode ≥ 43）。从旧 APK 更新时，宿主会拒绝安装 Mower 更新包并提示先更新 APK。该版本提供 MAA 停止确认所需的限时桥接查询和限时退出游戏接口。
 
 ## Mower 更新包协议
 
-`scripts/build_android_runtime.py` 在 Debian bookworm ARM64 镜像内构建 Python 3.12 与当前 `requirements.in` 的依赖（排除桌面 GUI，OpenCV 使用 headless 版本），真实导入关键原生依赖后导出 rootfs。`scripts/package_android.py` 使用已注入版本、构建后的共享 WebUI 和该运行环境生成 ZIP。缺少运行环境时构建失败，不再静默生成只有源码的薄包。
+`scripts/build_android_runtime.py` 在 Debian bookworm ARM64 镜像内构建 Python 3.12 与当前 `requirements.in` 的依赖（排除桌面 GUI，OpenCV 使用 headless 版本），真实导入关键原生依赖后导出 rootfs。`scripts/package_android.py` 使用已注入版本、构建后的共享 WebUI 和该运行环境生成 ZIP。Android ZIP 必须包含运行环境，缺少时打包失败。
 
 根目录包含 `mower-android.json`、`mower/` 应用内容和 `python-runtime.zip.xz`。内层为 XZ 压缩的 ZIP，包含 Python 解释器、标准库、第三方依赖、Linux 共享库、证书及许可证，不含 `mower_android` 宿主、MAA 核心/接口、Mower 本体或用户配置。符号链接保存在 `.symlinks.json`，宿主在解压普通文件后恢复；绝对链接目标按 rootfs 内路径解释。`runtime.unpacked_size` 是内层 ZIP 全部文件解压后的总字节数（含 symlink 清单，不含最终恢复的链接）。
 
-清单字段为 `kind="mower-android"`、`format=2`、`min_apk=43`、`version`、`revision`、`runtime_api=1`、`python="3.12"`、`platform="android"`、`arch="arm64"`，以及 `runtime={"file":"python-runtime.zip.xz","sha256":"…","unpacked_size":…}`。Python 小版本由实际归档的解释器名称取得。`runtime_api` 仅表示原生桥接协议，Python 依赖升级不再要求改变宿主 API。`requirements.txt` 供审查，手机不执行 pip 安装。
+清单字段为 `kind="mower-android"`、`format=2`、`min_apk=43`、`version`、`revision`、`runtime_api=1`、`python="3.12"`、`platform="android"`、`arch="arm64"`，以及 `runtime={"file":"python-runtime.zip.xz","sha256":"…","unpacked_size":…}`。Python 小版本由实际归档的解释器名称取得。`runtime_api` 仅标识原生桥接协议，独立于 Python 依赖版本。`requirements.txt` 供审查，手机不执行 pip 安装。
 
 ARM64 PR CI 与正式发布都真实构建 Python 环境、运行原生依赖导入冒烟测试，并校验内外层 ZIP、解释器 ELF 架构、运行环境 digest、版本及必备文件；本仓库不构建 APK。
 

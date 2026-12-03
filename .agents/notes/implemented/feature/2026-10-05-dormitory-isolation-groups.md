@@ -21,10 +21,10 @@ Bed allocation compares the isolation score only after existing empty-bed and re
 
 `dorm_isolation_tests.py` validates preserved actual occupancy, deterministic projected refinement, unchanged single-target beds, accepted two-member cohabitation with a protected single-Free dormitory, unlimited and overlapping groups, full vacancy capacity and intelligent rescue. The complete shift regression verifies separation before submission and no later isolation movement. `configDormIsolation.test.js` checks nested autosave, group deletion, loading older configurations and advanced-settings export.
 
-## Standards Findings
+## Recovery and bed ownership
 
-Pass. [INV-SCHED-23] is registered in the scheduling specification, coding standards and review checklist. Shared recovery ranking and bed ownership remain authoritative. Projections preserve actual occupancy; selection and correction retain their existing rules. The approved bilingual glossary wording is synchronized, and note, link and controlled-language gates pass.
+[INV-SCHED-23] is registered in the scheduling specification, coding standards and review checklist. Shared recovery ranking and bed ownership remain authoritative. Projections preserve actual occupancy; selection and correction retain their existing rules. The approved bilingual glossary wording is synchronized, and note, link and controlled-language gates pass.
 
-## Spec Findings
+## Group persistence and admission
 
-Pass. Groups have no member-count limit, support overlapping membership and persist through advanced-settings import and export. Separation occurs before admission; occupied single-Free dormitories do not require takeover, unavoidable cohabitation remains valid and no post-admission isolation movement is generated. Unknown Free placeholders retain existing game selection semantics.
+Groups have no member-count limit, support overlapping membership and persist through advanced-settings import and export. Separation occurs before admission; occupied single-Free dormitories do not require takeover, unavoidable cohabitation remains valid and no post-admission isolation movement is generated. Unknown Free placeholders retain existing game selection semantics.

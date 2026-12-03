@@ -21,8 +21,8 @@ Offline regression retains the real bed planner, priority postponement, handoff 
 
 Ten focused initialization, rescue, compensation and scheduling suites pass 638 tests and 26 subtests. Scoped Ruff, formatting and whitespace checks pass.
 
-## Review
+## Handoff and task behavior
 
-Standards Findings: queue filtering uses the existing task type flag and lifecycle phase.
+Queue filtering uses the existing task type flag and lifecycle phase.
 
-Spec Findings: handoff cannot restore a primary to work and then replay obsolete episode filling into the dormitory.
+Handoff cannot restore a primary to work and then replay obsolete episode filling into the dormitory.

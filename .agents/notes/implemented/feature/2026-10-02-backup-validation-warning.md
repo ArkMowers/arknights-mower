@@ -25,10 +25,10 @@ One exception type identifies the two budget exits; callers do not parse transla
 
 Hermetic tests cover both budget warnings, blocking baseline and ownership errors, unexpected exceptions, real scheduler entry after a warning, runtime rejection after incomplete preflight, and product-specific mutual exclusion.
 
-## Standards Findings
+## Analysis and caller-state boundaries
 
-PASS. Existing domain terms and configuration schemas remain unchanged. Tests isolate device and network operations. Analysis budgets, deadline bounds and caller state preservation retain their contracts.
+Existing domain terms and configuration schemas remain unchanged. Tests isolate device and network operations. Analysis budgets, deadline bounds and caller state preservation retain their contracts.
 
-## Spec Findings
+## Configuration verification
 
-PASS. Focused regressions verify the stated caller behavior and boundary cases. Runtime configuration checks retain their existing failure behavior.
+Focused regressions verify the stated caller behavior and boundary cases. Runtime configuration checks retain their existing failure behavior.

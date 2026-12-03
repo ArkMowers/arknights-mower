@@ -21,10 +21,10 @@ Vendor discovery and instance readiness already used `run_manager_command`; pref
 
 Synthetic executable fixtures retain inherited output handles independently of the command. Focused tests check command completion, timeout, output limits and owned-process cleanup without devices or network services.
 
-## Standards Findings
+## Command execution and resource boundaries
 
-PASS: One shared execution mechanism retains existing manager imports, explicit output policy, finite memory and owned cleanup. Governance links and existing domain terms remain valid.
+One shared execution mechanism retains existing manager imports, explicit output policy, finite memory and owned cleanup. Governance links and existing domain terms remain valid.
 
-## Spec Findings
+## Output and startup verification
 
-PASS: Startup callers share the file-based mechanism while retaining their command arguments, output parsing and failure classification. Offline fixtures verify inherited-handle behavior and output compatibility.
+Startup callers share the file-based mechanism while retaining their command arguments, output parsing and failure classification. Offline fixtures verify inherited-handle behavior and output compatibility.

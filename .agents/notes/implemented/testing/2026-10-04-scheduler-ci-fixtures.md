@@ -21,10 +21,10 @@ Rescue bed tests cover both configured replacement priority tiers before and aft
 
 Twelve focused offline modules pass with 692 tests and 32 subtests. One existing Pydantic fixture serialization warning remains. The tests cover personal limits, rescue priority, training restart, workshop dispatch, single-Free departures, admission, recovery, release, shift convergence, automatic rescue and governance. No production scheduling behavior changes in the CI repair.
 
-## Standards Findings
+## Test fixture boundaries
 
-Pass: fixture corrections reuse existing models and invariants without adding production fallback branches, configuration or scheduling abstractions. No glossary changes are required for these test boundaries.
+Fixture corrections reuse existing models and invariants without adding production fallback branches, configuration or scheduling abstractions. No glossary changes are required for these test boundaries.
 
-## Spec Findings
+## Scheduler contract verification
 
-Pass: rescue admission and measured exit match the existing contract, and workshop dispatch exercises the release projection required by the [single-Free departure decision](../bug-fix/2026-10-04-single-free-departure-priority.md).
+Rescue admission and measured exit match the existing contract, and workshop dispatch exercises the release projection required by the [single-Free departure decision](../bug-fix/2026-10-04-single-free-departure-priority.md).

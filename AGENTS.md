@@ -25,7 +25,9 @@ Select the necessary workflow in [Agent Workflow](.agents/AGENTS.md#1-task-selec
 
 When creating or updating a PR title or body, you must use [mower-pr](.agents/skills/mower-pr/SKILL.md). Before pushing or claiming that checks pass, select the outgoing checks with [mower-pre-push-checks](.agents/skills/mower-pre-push-checks/SKILL.md).
 
-Before writing or reviewing formal project text, read [mower-prose-standard](.agents/skills/mower-prose-standard/SKILL.md) and the affected bilingual glossary entries. Reuse them within the task; reload after a source-version or writing-scope change.
+Before writing or reviewing formal text, read [mower-prose-standard](.agents/skills/mower-prose-standard/SKILL.md) and the relevant bilingual glossary entries. Reuse them until the source version or writing scope changes.
+
+Before delivering documentation changes, apply the [mower-trim-cot-leakage test](.agents/skills/mower-trim-cot-leakage/SKILL.md#the-test) to added or rewritten passages in context and fix confirmed findings.
 
 Before adding a decision record, apply [record ownership](.agents/notes/AGENTS.md#1-record-ownership). Complete [concept-impact review](CODING_STANDARDS.md#concept-impact-review); stable domain concepts require no glossary edit.
 

@@ -23,10 +23,10 @@ The mood-limit deadline suite uses the shared `offline_maintenance` fixture, so 
 
 Targeted offline verification passes 372 tests and 4 subtests. Ruff and repository governance gates pass.
 
-## Standards Findings
+## Task ownership and verification scope
 
 No device integration runs or new external resources. Mutable task ownership remains within the scheduler. Glossary text has explicit approval.
 
-## Spec Findings
+## Charging and release order
 
 Initialization charging precedes rescue evaluation. Replanning retains unchanged release operation windows instead of repeatedly announcing identical advances.

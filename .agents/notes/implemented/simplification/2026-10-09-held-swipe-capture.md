@@ -25,10 +25,10 @@ Offline tests cover capture before release, all three input helpers, shared hold
 
 The fast training end-page regression supplies the recognizer and held frames used by the page observation. It verifies that each of three swipes passes its held frame to the next scan and that an unchanged end page stops search without final selection verification.
 
-## Standards Findings
+## Capture and release boundaries
 
-PASS: The implementation retains the selected input backend and Instance Binding, registers [INV-DEV-24] in all three governance locations, reuses existing page observations and introduces no capture thread or glossary wording. Capture failures follow release; uncertain release remains a structured input failure without replay.
+The implementation retains the selected input backend and Instance Binding, registers [INV-DEV-24] in all three governance locations, reuses existing page observations and introduces no capture thread or glossary wording. Capture failures follow release; uncertain release remains a structured input failure without replay.
 
-## Spec Findings
+## Gesture and coordination verification
 
-PASS: Selection page gestures acquire the held frame and every no-inertia gesture uses a 400 ms endpoint hold. Fast selection consumes the held frame once; slower selection retains fresh-frame stability checks. Verification is offline and does not establish live-device reproduction of the supplied incident.
+Selection page gestures acquire the held frame and every no-inertia gesture uses a 400 ms endpoint hold. Fast selection consumes the held frame once; slower selection retains fresh-frame stability checks. Verification is offline and does not establish live-device reproduction of the supplied incident.

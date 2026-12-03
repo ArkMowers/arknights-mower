@@ -93,7 +93,7 @@ Capacity matching reads observed occupants, then overlays explicit arrangements 
 
 Real allocation regressions cover empty and nonempty stale caches, sequential groups reserving vacant or occupied lower-tier beds, same-group capacity eligibility, queued off-shift reservations across planning rounds and the complete ordinary resting round. The stale same-group and idle-cache cases fail before repair. [INV-SCHED-13] and its directly referenced estimate records now defer occupied-bed takeover to [INV-SCHED-43]; ordinary release still requires independent admission, while protected-tier estimated candidates retain legal lower-tier takeovers. Domain concepts and glossary wording remain unchanged.
 
-Review-repair verification passes 2523 focused offline cases across 42 suites, including real allocation, standby validation, backup replay, shared bindings, exhausted shifts, selection and estimate admission. Network and SQLite guards record zero attempts. Ruff lint, formatting, whitespace and structural governance pass; the two existing archived-reference warnings and two existing Pydantic fixture warnings remain. Standards and requirements review confirms observed-occupancy precedence and explicit transactional admissions; live device execution remains unverified.
+Forty-two focused offline suites passed 2523 cases, including real allocation, standby validation, backup replay, shared bindings, exhausted shifts, selection and estimate admission. Network and SQLite guards record zero attempts. Ruff lint, formatting, whitespace and structural governance pass; the two existing archived-reference warnings and two existing Pydantic fixture warnings remain. Observed occupancy takes priority, and admission uses an explicit transaction. Live device execution remains unverified.
 
 ## Pending Shift Capacity During Execution
 
@@ -114,7 +114,7 @@ Sixteen added regressions cover both shared binding return orders, consumed work
 
 This extension reuses [INV-SCHED-43] and [INV-SCHED-25]. Shared bindings, confirmed state, pending targets and Actual Occupancy retain their existing meanings; the change repairs availability and execution checks without changing glossary definitions. The owning triplet remains implemented. Live device execution is unverified.
 
-## Selection Admission Review Repairs
+## Selection Admission and Group Confirmation
 
 The preliminary `agent_arrange` admission pass can replace an excluded target before `prepare_dorm_selection` sees its name. Cancellation now belongs to that first rewrite, preventing a legal exclusion or personal-cap release from becoming a confirmation conflict. Personal-cap release precedes capacity rejection even for an unrelated-group target. Dynamic-position classification accepts the same pending transitions as capacity matching, including mixed named/Free bindings. Remaining explicit work targets override pending state; a returning Free binding restores fixed-cover classification without cancelling the named cover's confirmation. Confirmation cleanup also uses pending transitions. These repairs reuse [INV-SCHED-43], [INV-SCHED-25] and [INV-SCHED-13], retain the implemented owner and leave glossary definitions unchanged.
 

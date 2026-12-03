@@ -34,7 +34,7 @@ Issue 编号检查覆盖上述范围的 Markdown、注释和 docstring，也覆�
 <a id="policy-comparison-history"></a>
 ### 规范生效前的历史兼容
 
-[governance_baselines.json](governance_baselines.json) 保存旧格式规范和开发、文档用语规范上线前的固定提交，分别供 [Note 检查](verify_agent_note_format.py)和[术语检查](verify_glossary_alignment.py)使用。长期分支的比较提交可能早于规范上线；检查器先取比较提交与 HEAD 的共同祖先，再在共同祖先早于相应起点时使用该起点判断新增内容。较新的共同祖先继续作为比较起点。两个固定提交分别保留各自规范上线前的历史，不能随着本次 HEAD 移动。
+[governance_baselines.json](governance_baselines.json) 保存旧格式规范和开发、文档用语规范上线前的固定提交，分别供 [Note 检查](verify_agent_note_format.py)和[术语检查](verify_glossary_alignment.py)使用。长期分支的比较提交可能早于规范上线；检查器先取比较提交与 HEAD 的共同祖先，再在共同祖先早于相应起点时使用该起点判断新增内容。较新的共同祖先继续作为比较起点。两个固定提交分别保留各自规范上线前的历史，不随分支 HEAD 移动。
 
 原始比较提交继续决定[决策记录引用检查](../.agents/notes/README.md#references-and-verification)的变化范围。文档结构、链接、既有业务避免用语及完整 PR 标题正文仍执行原有检查。检查器验证配置中的两个起点，即使未指定比较提交也会拒绝格式无效、提交不可用或起点不属于 HEAD 历史的配置；比较历史无法确定时同样失败。未带起点配置的隔离测试仓库沿用其指定比较提交。
 

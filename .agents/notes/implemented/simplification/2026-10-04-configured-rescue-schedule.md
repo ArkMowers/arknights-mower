@@ -27,13 +27,13 @@ The existing plan schema, facility editor, condition evaluator, mood reader and 
 
 Targeted offline tests exercise backup overlays, roster completeness, overlap warnings, whole-roster dispatch, partial continuation, low-mood screening, continued work, recovery and compensation. Frontend tests check lazy-load autosave readiness and normal/rescue state isolation. No live-device integration tests run.
 
-## Standards Findings
+## Schedule and task boundaries
 
-No outstanding findings. Shared plan parsing and condition evaluation preserve normal schedule state; partial tasks retain reservations and compensation. Governance and targeted static checks pass.
+Shared plan parsing and condition evaluation preserve normal schedule state; partial tasks retain reservations and compensation. Governance and targeted static checks pass.
 
-## Spec Findings
+## Rescue configuration verification
 
-No outstanding findings. Targeted rescue suites pass 484 tests. Governance and route suites pass 17 tests and 4 subtests; six focused frontend suites pass 30 tests. Five changed Vue components compile successfully. Dormitory manager and Fiammetta position tests verify independent configuration, vacant slot identity and measured charging-room handoff. No real-device integration tests run.
+Targeted rescue suites pass 484 tests. Governance and route suites pass 17 tests and 4 subtests; six focused frontend suites pass 30 tests. Five changed Vue components compile successfully. Dormitory manager and Fiammetta position tests verify independent configuration, vacant slot identity and measured charging-room handoff. No real-device integration tests run.
 
 Partial right-side schedules introduced a mismatch between initial recovery targets and final normal-schedule correction. That refinement is withdrawn: the complete ordinary working-facility roster again supplies one entry and handoff boundary, rather than maintaining a separate skipped-room scope. Existing workshop and training rules remain. Rescue-specific structural checks still run through validation and runtime resolution; conditional backups defer only the compatibility comparison that needs observations. Autosave continues to accept unfinished drafts. Saved partial episodes retain their state and report the incompatible facility set before dispatch.
 

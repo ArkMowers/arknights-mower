@@ -27,13 +27,13 @@ Focused offline tests cover admission conflicts, common candidates, concurrent r
 
 The completed repair passes 1,221 tests across 31 focused group, shift, backup, training and failure-retention suites, with eight existing Pydantic serialization warnings. Ruff, formatting and diff-whitespace checks pass. Governance against the PR comparison base passes its three structural gates, retaining two historical archived-reference warnings; these structural results do not replace behavior verification or contract review.
 
-## Standards Findings
+## Projection and persistence boundaries
 
 PASS for code and automated governance. Projection state is isolated; task confirmation precedes live state changes; the runtime snapshot stores confirmed state and pending task targets. No device, network or deployment actions form part of verification. The bilingual glossary contains the wording explicitly approved by the user.
 
-## Spec Findings
+## Group-shift and recovery verification
 
-PASS. Same-cover groups rest concurrently, including admission within one pending plan and shared temporary beds. Different-cover groups remain mutually exclusive. Shared zero-mood primaries use no beds; ordinary shared primaries reserve one bed. Both return orders preserve the cover until the last group returns. Three-way intersections, multiple shared slots, queued returns, partial execution, restart and backup deferral have focused coverage. The perception arrangement retains Wang and Yu during correction; training Current placeholders reach the live reader. The focused scheduler suites verify 783 tests and 41 subtests; governance verifies 14 tests and four subtests.
+Same-cover groups rest concurrently, including admission within one pending plan and shared temporary beds. Different-cover groups remain mutually exclusive. Shared zero-mood primaries use no beds; ordinary shared primaries reserve one bed. Both return orders preserve the cover until the last group returns. Three-way intersections, multiple shared slots, queued returns, partial execution, restart and backup deferral have focused coverage. The perception arrangement retains Wang and Yu during correction; training Current placeholders reach the live reader. The focused scheduler suites verify 783 tests and 41 subtests; governance verifies 14 tests and four subtests.
 
 Training protection uses one scope across planning, occupancy projection, execution and group confirmation. Protected slots require no ordinary replacement or bed, related operators remain excluded from other-room arrangements, and automatic mastery owns collection. Focused offline cases cover missing training replacements with other members still departing, protected source occupants and serialized tasks that discard protected confirmation targets. Assistant following does not bypass protection.
 

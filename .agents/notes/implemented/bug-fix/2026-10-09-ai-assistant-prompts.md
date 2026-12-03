@@ -23,10 +23,10 @@ The system instruction selects tools by user intent, uses one local time snapsho
 
 Offline checks execute published SQL examples against the production schema, exercise advertised mastery filters, submit example datetime arguments through a mocked email sender and verify prompt propagation through the manual tool loop. Model behavior remains probabilistic; prompts do not enforce runtime mutation permissions.
 
-## Standards Findings
+## Dispatch and resource ownership
 
-Pass: the change retains existing dispatch and resource ownership, adds no abstraction, uses no new glossary terms and passes Ruff and repository governance checks.
+The change retains existing dispatch and resource ownership, adds no abstraction, uses no new glossary terms and passes Ruff and repository governance checks.
 
-## Spec Findings
+## Prompt and tool verification
 
-Pass: system and tool instructions agree on formatting, tool prerequisites, datetime arguments and mastery operation scope. The focused prompt, AI feature and governance suites pass with 25 tests and 12 subtests. Email sending is mocked and no online model is invoked. The dedicated missed-order confirmation flow retains its existing behavior.
+System and tool instructions agree on formatting, tool prerequisites, datetime arguments and mastery operation scope. The focused prompt, AI feature and governance suites pass with 25 tests and 12 subtests. Email sending is mocked and no online model is invoked. The dedicated missed-order confirmation flow retains its existing behavior.

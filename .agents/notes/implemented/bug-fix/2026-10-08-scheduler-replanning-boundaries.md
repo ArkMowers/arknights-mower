@@ -23,10 +23,10 @@ Simplification inspection keeps both corrections at existing planning and placeh
 
 Offline tests cover repeated replanning at the reported times, overdue execution, earlier mood predictions, measured mood refreshes, new recovery episodes, changed targets, full recovery, batch splitting and merging, pending arrangements and locked product tasks. Facility tests cover excess named operators and placeholders with populated and cleared caches, preserve invalid tasks and verify successful arrangement after the extra entry is removed. The supplied schedule QR codes confirm that the main room_1_3 roster contains Ulpianus and Specter, while the Deep Sea forced-work backup task adds a third Current. This configuration matches the two-slot room and three-entry task in the local recording and reproduces the placeholder failure. The screenshot has no traceback, so this evidence does not establish that every reported IndexError has this cause.
 
-## Standards Findings
+## State and reservation ownership
 
-PASS: Existing recovery identities, projection boundaries, resource reservations and facility roster reads remain authoritative. The invariants are registered in all three governance locations.
+Existing recovery identities, projection boundaries, resource reservations and facility roster reads remain authoritative. The invariants are registered in all three governance locations.
 
-## Spec Findings
+## Retries and invalid targets
 
-PASS: Clock advancement alone does not restart the return wait. Excess named operators and placeholders stop automation with a visible error; the original task remains intact and does not repeat room entry.
+Clock advancement alone does not restart the return wait. Excess named operators and placeholders stop automation with a visible error; the original task remains intact and does not repeat room entry.

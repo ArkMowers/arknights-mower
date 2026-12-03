@@ -23,10 +23,10 @@ Caller review covers runtime startup, verified worker cleanup and update submiss
 
 Ruff checks and `python scripts/verify_governance.py` pass. Governance reports two unchanged archived-reference compatibility warnings.
 
-## Standards Findings
+## Lock and error ownership
 
-PASS: the existing nonblocking lock and guaranteed release remain in place. Cleanup preserves original filesystem failures and existing application logger injection or detached output. Domain concepts and persistent formats remain unchanged.
+The existing nonblocking lock and guaranteed release remain in place. Cleanup preserves original filesystem failures and existing application logger injection or detached output. Domain concepts and persistent formats remain unchanged.
 
-## Spec Findings
+## Lock contention behavior
 
-PASS: only acquisition contention ends quietly; the skipped process leaves backups and records intact, and a later process cleans them after release. Existing verified-restart, path and identity protections remain enforced.
+Only acquisition contention ends quietly; the skipped process leaves backups and records intact, and a later process cleans them after release. Existing verified-restart, path and identity protections remain enforced.

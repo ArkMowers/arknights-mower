@@ -27,13 +27,13 @@ Complete-shift projection previously changed effective configuration while repea
 
 Focused offline tests cover backup activation and deactivation through both commit boundaries, unaffected and combined deadlines, staffing changes, failed activation, unchanged conditions, departed dormitory residents with named or Free replacements, workaholic members, incomplete groups and run-order recalculation. Tests use no device or network I/O.
 
-## Standards Findings
+## Commit and occupancy boundaries
 
-Pass: shared commit-boundary comparison, bounded queue snapshots, actual occupancy isolation, focused offline verification and glossary synchronization using the user-approved wording. Ruff checks and the governance gate pass.
+Shared commit-boundary comparison, bounded queue snapshots, actual occupancy isolation, focused offline verification and glossary synchronization using the user-approved wording. Ruff checks and the governance gate pass.
 
-## Spec Findings
+## Deadline invalidation evidence
 
-Pass: only changed effective staffing or exhaustion settings invalidate dynamic deadlines. The seven focused scheduler and governance suites pass on the alpha base with 342 tests and 24 subtests. Restoring the three original alpha dispatch methods in the offline test process reproduces ten failures for affected deadlines and departed dormitory residents. Unaffected deadlines, concrete arrangements, failed activation and projected changes retain their boundaries.
+Only changed effective staffing or exhaustion settings invalidate dynamic deadlines. The seven focused scheduler and governance suites pass on the alpha base with 342 tests and 24 subtests. Restoring the three original alpha dispatch methods in the offline test process reproduces ten failures for affected deadlines and departed dormitory residents. Unaffected deadlines, concrete arrangements, failed activation and projected changes retain their boundaries.
 
 ## Refresh rules during physical arrangements
 

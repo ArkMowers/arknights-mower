@@ -13,11 +13,11 @@ The [Web Access contract](../../../../docs/subsystems/web-access.md) owns the in
 
 The pre-flight simplification audit retains the shared credential guard and leaves the origin parser unchanged for its other callers. The log route selects credential-only authorization through its existing route-specific flag. No additional proxy parser or configuration is introduced.
 
-## Standards Findings
+## Credential and connection boundaries
 
 The change preserves the five-second credential deadline, bounded log subscriptions and tokenless loopback restrictions. It changes no domain definitions, configuration schemas, device lifecycles or scheduling mechanics.
 
-## Spec Findings
+## Proxy and log subscription verification
 
 Offline regression tests cover valid credentials with HTTPS termination, changed ports, rewritten Host, IPv6 and absent Origin. They reject missing and invalid credentials and tokenless access with forwarded headers, and preserve AI and diagnostic origin checks. A loopback WebSocket test exercises the production `/log` route with a public HTTPS Origin and internal HTTP Host, verifies initial history and receives a later log record. Frontend tests verify public WebSocket URLs and credential transmission on reconnect. Live frp or router deployment remains unverified.
 
