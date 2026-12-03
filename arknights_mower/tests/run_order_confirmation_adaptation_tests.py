@@ -179,6 +179,9 @@ def confirmation(solver, monkeypatch):
         else Scene.INFRA_DETAILS
     )
     solver.find.side_effect = find
+    solver.detect_room = MagicMock(
+        side_effect=lambda: ROOM if state.page == "details" else ""
+    )
     solver.enter_room.side_effect = lambda room: setattr(state, "page", "details")
     solver.turn_on_room_detail.side_effect = lambda room: setattr(
         state, "page", "details"
@@ -217,6 +220,55 @@ def test_stuck_confirmation_reads_late_target_without_more_clicks(confirmation, 
         assert len(deadlines) == 1
     assert ui.reads[-1][1] == expected
     assert not getattr(ui.task, "run_order_confirmation_pending", None)
+
+
+@pytest.mark.parametrize("wrong_room", [False, True])
+def test_failed_room_return_does_not_extend_confirmation_deadline(
+    confirmation, wrong_room
+):
+    ui = confirmation
+    solver = ui.solver
+    original_scene = solver.scene.side_effect
+    original_back = solver.back.side_effect
+    original_detect_room = solver.detect_room.side_effect
+    original_time = ui.task.time
+    returns = []
+
+    def back(interval=1):
+        if ui.page == "selection":
+            returns.append(ui.clock.seconds)
+            if wrong_room:
+                ui.page = "details"
+            solver.sleep(interval)
+        else:
+            original_back(interval)
+
+    solver.back.side_effect = back
+    solver.scene.side_effect = lambda: (
+        Scene.INFRA_ARRANGE_ORDER if ui.page == "selection" else original_scene()
+    )
+    solver.detect_room.side_effect = lambda: (
+        "room_1_2" if wrong_room and returns else original_detect_room()
+    )
+
+    with pytest.raises(base_schedule.RunOrderConfirmationUnresolved):
+        solver.agent_arrange(ui.task.plan)
+
+    if wrong_room:
+        assert len(returns) == 1
+    else:
+        assert len(returns) == 2
+        assert returns[1] - returns[0] == pytest.approx(2.5)
+    assert ui.clock.seconds == pytest.approx(returns[0] + 3)
+    pending = ui.task.run_order_confirmation_pending
+    assert pending["expires_at"] == NOW + timedelta(seconds=returns[0] + 3)
+    assert pending["submitted"] and pending["exhausted"]
+    assert ui.task.time == original_time
+    assert ui.task.plan == {ROOM: ORIGINAL}
+    assert ui.task.run_order_restore_pending
+    assert len(ui.clicks) == 4
+    assert all(at < ui.first_submission for at, _ in ui.reads)
+    solver.accept_order.assert_not_called()
 
 
 def test_insertion_and_restoration_confirm_their_own_target_rosters(
