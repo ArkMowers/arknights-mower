@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from arknights_mower.solvers import trust_rotation as trust
 from arknights_mower.utils import config
+from arknights_mower.utils import solver as solver_module
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.scene import Scene
@@ -479,6 +480,15 @@ def test_logged_activity_trust_is_read_in_its_upright_orientation(
     obj.tap.assert_not_called()
 
 
+def test_logged_activity_title_excludes_level_glyphs(
+    activity_69_frame, local_trust_ocr, monkeypatch
+):
+    obj = solver()
+    obj.recog.img = activity_69_frame
+    monkeypatch.setattr(trust.rapidocr, "engine", local_trust_ocr)
+    assert obj._text(obj.ACTIVITY_TITLE) == "活动室B106"
+
+
 @pytest.mark.parametrize("prefer_low", [False, True])
 def test_logged_activity_trust_allows_inspecting_all_remaining_rooms(
     activity_69_frame, local_trust_ocr, prefer_low, monkeypatch
@@ -932,6 +942,148 @@ def test_unbuilt_rooms_receive_no_clicks():
     obj.tap.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "transition,expected_clicks,enters_selection",
+    [
+        ("immediate", 1, True),
+        ("delayed", 1, True),
+        ("selector_at_deadline", 1, True),
+        ("first_click_lost", 2, True),
+        ("slow_retry_revalidation", 2, True),
+        ("retry_revalidation_timeout", 1, False),
+        ("connecting_then_selection", 1, True),
+        ("connecting_then_original_room", 2, True),
+        ("unchanged", 2, False),
+        ("other_room", 1, False),
+        ("connecting_timeout", 1, False),
+        ("inspection_timeout", 1, False),
+        ("stale_late_ocr", 1, False),
+    ],
+)
+def test_activity_selection_entry_requires_the_confirmed_page(
+    transition, expected_clicks, enters_selection, monkeypatch
+):
+    obj = solver()
+    del obj.tap, obj._require
+    if transition == "inspection_timeout":
+        obj.deadline = 2.5
+    obj._selection_profile_snapshot = SimpleNamespace(
+        poll_interval=0.5, transition_timeout=3
+    )
+    obj._ocr = Mock(
+        return_value=[([[680, 50], [780, 50], [780, 90], [680, 90]], "活动室", 0.99)]
+    )
+    obj._assignment_trust = Mock(return_value=200)
+    now, page, opens_at, connected_at = 0.0, "map", None, None
+    observed_page = page
+    clicks = []
+    confirm_scope = ((1350, 970), (1770, 1075))
+
+    def connecting():
+        return connected_at is not None and now < connected_at
+
+    def advance(seconds):
+        nonlocal now, page
+        now += seconds
+        if opens_at is not None and now >= opens_at and page == "room":
+            page = "selection"
+
+    def observe():
+        nonlocal observed_page
+        observed_page = page
+
+    def tap(point):
+        nonlocal page, opens_at, connected_at
+        assert not connecting()
+        if point == (1140, 465):
+            assert page == "map"
+            page = "room"
+        elif point == (1560, 460):
+            assert page == "room"
+            clicks.append(now)
+            if transition in ("immediate", "stale_late_ocr") or (
+                len(clicks) == 2
+                and transition in ("first_click_lost", "connecting_then_original_room")
+            ):
+                opens_at = now + 0.5
+            elif transition == "delayed":
+                opens_at = now + 2
+            elif transition == "selector_at_deadline":
+                opens_at = now + 3
+            elif transition == "slow_retry_revalidation" and len(clicks) == 2:
+                opens_at = now + 2.5
+            elif transition == "connecting_then_selection":
+                connected_at = opens_at = now + 2
+            elif transition == "connecting_then_original_room":
+                connected_at = now + 2
+            elif transition in ("connecting_timeout", "inspection_timeout"):
+                connected_at = opens_at = now + 25
+            elif transition == "other_room":
+                page = "other_room"
+        elif point == (65, 55):
+            assert page == "room"
+            page = "map"
+        else:
+            pytest.fail(f"Unexpected tap at {point}")
+
+    def text_at(scope):
+        nonlocal page
+        assert not connecting()
+        if observed_page == "map" and scope == ((25, 120), (360, 245)):
+            return "进驻总览"
+        if observed_page in ("room", "other_room"):
+            if scope == obj.ACTIVITY_TITLE:
+                if transition == "slow_retry_revalidation" and len(clicks) == 1:
+                    advance(0.75)
+                return "活动室B306" if observed_page == "room" else "活动室B206"
+            if scope == ((1260, 15), (1860, 110)):
+                if transition == "slow_retry_revalidation" and len(clicks) == 1:
+                    advance(0.5)
+                if transition == "retry_revalidation_timeout" and len(clicks) == 1:
+                    advance(3.5)
+                return "当前使用者信息"
+        if observed_page == "selection" and scope == confirm_scope:
+            if transition == "stale_late_ocr" and page == "selection":
+                advance(3)
+                page = "other_room"
+            return "确认"
+        return ""
+
+    def replace(kind, current_trust):
+        nonlocal page, opens_at
+        obj._require("确认", confirm_scope)
+        opens_at = None
+        page = "room"
+        observe()
+        return "replaced"
+
+    monkeypatch.setattr(trust, "monotonic", lambda: now)
+    monkeypatch.setattr(solver_module, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(solver_module, "csleep", advance)
+    obj.recog.find = Mock(side_effect=lambda *args: connecting())
+    obj.recog.update = observe
+    obj.device = SimpleNamespace(tap=Mock(side_effect=tap))
+    obj._text = text_at
+    obj._replace = Mock(side_effect=replace)
+
+    if enters_selection:
+        obj._activity_rooms()
+        obj._replace.assert_called_once_with("activity", 200)
+        assert page == "map"
+    else:
+        with pytest.raises(trust.TrustReadingError):
+            obj._activity_rooms()
+        obj._replace.assert_not_called()
+    assert len(clicks) == expected_clicks
+    if expected_clicks == 2:
+        revalidation = 1.25 if transition == "slow_retry_revalidation" else 0
+        assert clicks[1] == clicks[0] + 3 + revalidation
+    if transition == "connecting_timeout":
+        assert now == clicks[0] + 3
+    if transition == "inspection_timeout":
+        assert now == clicks[0] + 1.5
+
+
 def test_eight_built_positions_are_checked_and_no_working_roster_is_mutated():
     obj = solver()
     ordinary = {"白铁": {"current_room": "room_1_1", "mood": 20}}
@@ -960,6 +1112,7 @@ def test_full_activity_candidates_skip_remaining_built_rooms():
     )
     obj._text = Mock(return_value="当前使用者信息")
     obj._assignment_trust = Mock(return_value=200)
+    obj._open_activity_selection = Mock()
     obj._replace = Mock(return_value="full")
     obj._leave_selection = Mock()
     obj._activity_rooms()
