@@ -13,6 +13,7 @@ from arknights_mower.tests.run_order_restoration_tests import (
 )
 from arknights_mower.tests.run_order_restoration_tests import offline as offline
 from arknights_mower.tests.run_order_restoration_tests import solver as solver
+from arknights_mower.utils import solver as solver_utils
 from arknights_mower.utils.performance import PERFORMANCE_PRESETS
 from arknights_mower.utils.recognize import RecognizeError, Scene
 from arknights_mower.utils.scheduler_task import SchedulerTask
@@ -24,6 +25,7 @@ from arknights_mower.utils.scheduler_task import SchedulerTask
         "immediate",
         "delayed",
         "retry",
+        "map_after_retry",
         "stuck",
         "wrong_room",
         "secondary",
@@ -38,11 +40,15 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
     state = {"page": "details", "selected": None, "now": 0.0, "room_at": None}
     solver._selection_profile_snapshot = PERFORMANCE_PRESETS["xhigh"]
     monkeypatch.setattr(base_schedule, "monotonic", lambda: state["now"])
+    monkeypatch.setattr(
+        solver_utils, "time", SimpleNamespace(monotonic=lambda: state["now"])
+    )
     confirmations = []
     observed = []
     returns = []
     secondary_clicks = []
     network_waits = []
+    reentries = []
 
     def sleep(seconds=1):
         state["now"] += seconds
@@ -56,6 +62,7 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
             "connecting": "connecting",
             "confirm_blue": "selection",
             "arrange_confirm": "secondary",
+            "control_central": "map",
             "room_detail": "details",
         }
         page = "details" if state["page"] == "wrong_room" else state["page"]
@@ -112,6 +119,8 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
                 state["page"] = "wrong_room"
             elif room_return in ("delayed", "secondary"):
                 state["room_at"] = state["now"] + 1.5
+            elif room_return == "map_after_retry" and len(returns) == 2:
+                state["page"] = "map"
             elif room_return == "immediate" or (
                 room_return == "retry" and len(returns) == 2
             ):
@@ -130,7 +139,19 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
         observed.append([slot["agent"] for slot in result])
         return result
 
+    enter_room = solver.enter_room.side_effect
+
+    def enter(room, **kwargs):
+        if state["page"] == "map":
+            assert room == ROOM and kwargs == {"max_attempts": 1}
+            reentries.append(solver._observation_deadline)
+            state["page"] = "details"
+            return
+        if enter_room is not None:
+            enter_room(room, **kwargs)
+
     solver.find = MagicMock(side_effect=find)
+    solver.enter_room.side_effect = enter
     solver.choose_agent = MagicMock(side_effect=choose)
     solver.tap = MagicMock(side_effect=tap)
     solver.back.side_effect = back
@@ -161,11 +182,17 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
     solver.agent_arrange(task.plan)
 
     assert confirmations == [target, ORIGINAL]
-    assert len(returns) == (2 if room_return == "retry" else 1)
-    if room_return == "retry":
+    assert len(returns) == (2 if room_return in ("retry", "map_after_retry") else 1)
+    if len(returns) == 2:
         assert returns[1] - returns[0] == pytest.approx(
             solver.performance_profile.transition_timeout
         )
+    if room_return == "map_after_retry":
+        assert reentries == [
+            pytest.approx(returns[1] + solver.performance_profile.transition_timeout)
+        ]
+    else:
+        assert reentries == []
     assert len(secondary_clicks) == int(room_return == "secondary")
     assert network_waits == (
         [{}, {"restart_on_timeout": False}, {}]

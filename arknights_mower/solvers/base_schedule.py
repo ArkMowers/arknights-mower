@@ -17487,6 +17487,7 @@ class BaseSchedulerSolver(
 
     def _wait_for_run_order_room_or_confirmation(self, room, deadline):
         poll_interval = self.performance_profile.poll_interval
+        reentered = False
         while True:
             self._observation_remaining()
             scene = self.scene()
@@ -17502,6 +17503,20 @@ class BaseSchedulerSolver(
             remaining = deadline - monotonic()
             if remaining <= 0:
                 return False
+            if (
+                not reentered
+                and scene == Scene.INFRA_MAIN
+                and self.find("control_central")
+                and not self.find("double_confirm/main")
+            ):
+                reentered = True
+                try:
+                    with self.observation_deadline(deadline):
+                        self.enter_room(room, max_attempts=1)
+                except ObservationTimeout:
+                    self._observation_remaining()
+                    return False
+                continue
             if scene == Scene.CONNECTING:
                 try:
                     with self.observation_deadline(deadline):
