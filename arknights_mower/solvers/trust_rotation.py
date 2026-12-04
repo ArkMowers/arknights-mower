@@ -19,6 +19,7 @@ from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.image import cropimg
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.path import get_path
+from arknights_mower.utils.solver import ObservationTimeout
 
 
 class TrustReadingError(RuntimeError):
@@ -170,14 +171,14 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
         self._check_budget()
         return super().scene()
 
-    def _wait_for_ready(self):
+    def _wait_for_ready(self, interval=1):
         while True:
             self._check_budget()
             connecting = self.find("connecting")
             self._check_budget()
             if not connecting:
                 return
-            self.sleep(min(1, max(0, self.deadline - monotonic())))
+            self.sleep(min(interval, max(0, self.deadline - monotonic())))
 
     def _check_ready(self):
         self._check_budget()
@@ -462,25 +463,34 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
         return "replaced"
 
     def _open_activity_selection(self, title):
-        room = re.search(r"活动室\s*(B\d{3})", title)
+        room_id = re.compile(r"活动室\s*(B\d{3})(?!\d)")
+        room = room_id.search(title)
         profile = self.performance_profile
         for attempt in range(2):
-            if attempt and (
-                room is None
-                or room[1] not in self._text(self.ACTIVITY_TITLE)
-                or "当前使用者信息" not in self._text(self.ACTIVITY_PANEL)
-            ):
-                break
+            self._check_budget()
             deadline = min(self.deadline, monotonic() + profile.transition_timeout)
-            self.tap((1560, 460))
-            while True:
-                self._wait_for_ready()
-                if "确认" in self._text(self.SELECTOR_CONFIRM):
-                    return
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    break
-                self.sleep(min(profile.poll_interval, remaining))
+            try:
+                with self.observation_deadline(deadline):
+                    if attempt:
+                        if room is None or self.find("connecting"):
+                            break
+                        observed = room_id.search(self._text(self.ACTIVITY_TITLE))
+                        if (
+                            observed is None
+                            or observed[1] != room[1]
+                            or "当前使用者信息" not in self._text(self.ACTIVITY_PANEL)
+                        ):
+                            break
+                    self.tap((1560, 460), interval=profile.poll_interval)
+                    while True:
+                        self._wait_for_ready(profile.poll_interval)
+                        confirm = self._text(self.SELECTOR_CONFIRM)
+                        self._observation_remaining()
+                        if "确认" in confirm:
+                            return
+                        self.sleep(profile.poll_interval)
+            except ObservationTimeout:
+                self._check_budget()
         raise TrustReadingError("未确认进入活动室选人页面")
 
     def _activity_rooms(self):
