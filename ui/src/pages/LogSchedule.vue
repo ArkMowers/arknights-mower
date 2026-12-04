@@ -3,6 +3,7 @@ import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { routeLocationKey } from 'vue-router'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
+import ScreenshotPreviewImage from '@/components/ScreenshotPreviewImage.vue'
 import { createSkeletonShape, skeletonCount } from '@/utils/skeletonShape'
 
 // 读取时骨架各行正文的宽度（百分比）依次取用；行数按上次读到的条数（列表可见部分为止），上次没有记录时不画行。
@@ -44,7 +45,7 @@ const imageUrl = ref('')
 const shotImage = ref(null)
 
 function openImagePreview() {
-  shotImage.value?.click?.()
+  shotImage.value?.showPreview()
 }
 const searchText = ref('')
 const levelFilter = ref('all')
@@ -940,7 +941,7 @@ onMounted(() => {
           </div>
           <div v-else-if="imageFailed" class="image-empty">截图文件暂时无法读取</div>
           <div v-else-if="!imageUrl" class="image-empty">正在读取画面…</div>
-          <n-image
+          <ScreenshotPreviewImage
             v-else
             :key="imagePath"
             ref="shotImage"

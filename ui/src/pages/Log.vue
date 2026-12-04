@@ -48,6 +48,7 @@ import StartSchedule from '@/components/StartSchedule.vue'
 import LogOutput from '@/components/LogOutput.vue'
 import LogDailyStatus from '@/components/LogDailyStatus.vue'
 import LogOperator from '@/components/LogOperator.vue'
+import ScreenshotPreviewImage from '@/components/ScreenshotPreviewImage.vue'
 import SessionLink from '@/components/SessionLink.vue'
 import TaskActionSubjects from '@/components/TaskActionSubjects.vue'
 import mastery0 from '@/assets/growth/mastery-0.png?url&no-inline'
@@ -1562,7 +1563,7 @@ async function db_delete(keys) {
                   : ['image', 'handle']"
                 :key="part"
               >
-                <n-image
+                <ScreenshotPreviewImage
                   v-if="part === 'image'"
                   class="log-screenshot"
                   :src="sc_blob"
