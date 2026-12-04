@@ -14179,14 +14179,16 @@ class BaseSchedulerSolver(
         self.__dict__.pop("_order_return_unresolved", None)
         self.__dict__.pop("_order_return_room", None)
 
-    def scene_graph_navigation(self, scene, *, restart_on_unknown=False):
+    def scene_graph_navigation(
+        self, scene, *, restart_on_unknown=False, stop_when=None
+    ):
         # 上层恢复仍须先取消读单后迟到的暂选，才能交回通用场景图。
         if "_order_return_unresolved" in self.__dict__:
             self._return_after_order_countdown()
             if scene == Scene.INFRA_MAIN:
                 return
         return super().scene_graph_navigation(
-            scene, restart_on_unknown=restart_on_unknown
+            scene, restart_on_unknown=restart_on_unknown, stop_when=stop_when
         )
 
     def collect_recycling(self):

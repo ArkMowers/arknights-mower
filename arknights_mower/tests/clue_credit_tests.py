@@ -1227,7 +1227,7 @@ def board_navigation(shopping, monkeypatch):
             "unknown": Scene.UNKNOWN,
         }[panel]
 
-    def navigate(scene):
+    def navigate(scene, **_):
         state.scene = scene
 
     scheduler.scene_graph_navigation = MagicMock(side_effect=navigate)
@@ -1442,7 +1442,8 @@ def test_stuck_record_at_entry_stops_after_real_navigation(board_navigation, ent
     assert ui.events == ["dismiss_record"]
     assert ui.entry_actions == []
     scheduler.enter_room.assert_not_called()
-    scheduler.scene_graph_navigation.assert_called_once_with(Scene.INFRA_MAIN)
+    scheduler.scene_graph_navigation.assert_called_once()
+    assert scheduler.scene_graph_navigation.call_args.args == (Scene.INFRA_MAIN,)
     scheduler.tap.assert_called_once_with((960, 540))
 
 
@@ -2009,6 +2010,84 @@ def test_unconfirmed_access_record_does_not_trigger_clicks(board_navigation, sce
     assert scheduler._collect_clue_message_board(collect_current=False) is False
 
     assert ui.events == ["open"]
+
+
+@pytest.mark.parametrize(
+    ("room_after_shop", "delayed_close", "nav_after_recovery", "room_entries"),
+    [
+        ("meeting", False, True, 0),
+        ("meeting", True, True, 0),
+        ("meeting", True, False, 0),
+        ("trade", False, True, 2),
+    ],
+    ids=["same-room", "board-recovery", "board-recovery-without-nav", "other-room"],
+)
+def test_shopping_reuses_confirmed_reception_room_across_board_visits(
+    board_navigation, room_after_shop, delayed_close, nav_after_recovery, room_entries
+):
+    scheduler, shop, state, ui, _ = board_navigation
+    state.scene = Scene.SHOP_CREDIT
+    state.products = [product()]
+    state.current = 0
+    backed_from = []
+    shop_starts = []
+    room = None
+    board_close_stuck = False
+    original_back = scheduler.back
+    original_enter_room = scheduler.enter_room
+    original_shop_navigation = shop.scene_graph_navigation
+
+    def back():
+        nonlocal room, board_close_stuck
+        backed_from.append(state.scene)
+        if state.scene == Scene.SHOP_CREDIT:
+            if shop_starts and shop_starts[-1] == Scene.INFRA_MAIN:
+                state.scene = Scene.INFRA_MAIN
+            else:
+                state.scene = Scene.INFRA_DETAILS
+                ui.panel = "room"
+                room = room_after_shop
+        elif state.scene == Scene.INFRA_DETAILS:
+            state.scene = Scene.INFRA_MAIN
+        elif (
+            state.scene == Scene.CLUE_MESSAGE_BOARD
+            and delayed_close
+            and ui.events.count("open") == 2
+            and not board_close_stuck
+        ):
+            board_close_stuck = True
+            ui.nav_button_visible = nav_after_recovery
+        else:
+            original_back()
+
+    def enter_room(target, **kwargs):
+        nonlocal room
+        room = target
+        original_enter_room(target, **kwargs)
+
+    def navigate_to_shop(target):
+        shop_starts.append(state.scene)
+        original_shop_navigation(target)
+
+    scheduler.scene_graph_navigation = (
+        base_schedule.BaseSchedulerSolver.scene_graph_navigation.__get__(scheduler)
+    )
+    scheduler.detect_room = lambda: room
+    scheduler.back = back
+    scheduler.enter_room = enter_room
+    shop.scene_graph_navigation = navigate_to_shop
+
+    scheduler._run_clue_shop()
+
+    assert original_enter_room.call_count == room_entries
+    assert backed_from.count(Scene.CLUE_MESSAGE_BOARD) == 2 + delayed_close
+    assert backed_from.count(Scene.INFRA_DETAILS) == room_entries + 1
+    assert shop_starts == [
+        Scene.INFRA_DETAILS,
+        Scene.INFRA_DETAILS if nav_after_recovery else Scene.INFRA_MAIN,
+    ]
+    assert ui.events == ["open", "back", "open", "back"]
+    assert state.scene == Scene.INFRA_MAIN
 
 
 @pytest.mark.parametrize(

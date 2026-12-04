@@ -1,4 +1,5 @@
 import functools
+from collections.abc import Callable
 from heapq import heappop, heappush
 from itertools import count
 
@@ -531,7 +532,13 @@ def network_check_cancel(solver: BaseSolver):
 
 
 class SceneGraphSolver(BaseSolver):
-    def scene_graph_navigation(self, scene: int, *, restart_on_unknown=False):
+    def scene_graph_navigation(
+        self,
+        scene: int,
+        *,
+        restart_on_unknown=False,
+        stop_when: Callable[[int], bool] | None = None,
+    ):
         if scene not in DG:
             logger.error(f"{SceneComment[scene]}不在场景图中")
             return
@@ -592,6 +599,9 @@ class SceneGraphSolver(BaseSolver):
                     )
                     return
                 continue
+
+            if stop_when is not None and stop_when(current):
+                return
 
             try:
                 sp = DG.shortest_path(current, scene)
