@@ -132,27 +132,43 @@ class ClueCreditMixin:
     def _visit_clue_message_board(self, *, collect_current):
         if not config.conf.clue_message_board_enable:
             return False
-        self.scene_graph_navigation(Scene.INFRA_MAIN)
+        self.scene_graph_navigation(
+            Scene.INFRA_MAIN, stop_when=self._clue_reception_room_ready
+        )
         if (
             getattr(self, "_clue_access_record_exhausted", False)
             and not self._clue_access_record_cleared()
         ):
             return False
-        self.enter_room("meeting", log_group="clue")
+        if not self._clue_reception_room_ready(self.scene()):
+            self.enter_room("meeting", log_group="clue")
         completed = self._collect_clue_message_board(collect_current=collect_current)
         if (
             getattr(self, "_clue_access_record_exhausted", False)
             and not self._clue_access_record_cleared()
         ):
             return False
-        # 会客室的导航按钮可识别且没有物资奖励弹窗时，可以直接进店。
-        if (
-            self.scene() != Scene.INFRA_DETAILS
-            or self.find("materiel_ico")
-            or self.find("nav_button") is None
-        ):
-            self.scene_graph_navigation(Scene.INFRA_MAIN)
+        if not self._clue_room_shop_navigation_ready(self.scene()):
+            self.scene_graph_navigation(
+                Scene.INFRA_MAIN, stop_when=self._clue_room_shop_navigation_ready
+            )
         return completed
+
+    def _clue_reception_room_ready(self, scene):
+        return (
+            scene == Scene.INFRA_DETAILS
+            and not self.find("materiel_ico")
+            and not self._clue_access_record_visible()
+            and self.detect_room() == "meeting"
+        )
+
+    def _clue_room_shop_navigation_ready(self, scene):
+        return (
+            scene == Scene.INFRA_DETAILS
+            and not self.find("materiel_ico")
+            and not self._clue_access_record_visible()
+            and self.find("nav_button") is not None
+        )
 
     def _prepare_clue_room(self):
         self.wait_product_complete(log_group="clue")
