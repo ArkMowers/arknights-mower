@@ -2,6 +2,7 @@
 
 import pickle
 from datetime import timedelta
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -68,6 +69,78 @@ def test_restart_only_requeues_outstanding_rooms(staffing):
     assert room not in staffing_task(solver).plan
     assert len(staffing_task(solver).plan) == 3
     assert staffing_task(solver).emergency_takeover
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("entry", ["staffing", "tick"])
+def test_completed_rescue_rechecks_workers_after_interrupted_handoff(
+    staffing, restart, entry
+):
+    solver, state = staffing.solver, staffing.state
+    assert solver._emergency_schedule_staffing()
+    solver.op_data = solver.op_data.project_arrangements([staffing_task(solver).plan])
+    solver.tasks.clear()
+    assert solver._emergency_reconcile_staffing()
+    returned = PRIMARY[:2]
+    changed = {solver.op_data.operators[name].room: [name] for name in returned}
+    solver.op_data = solver.op_data.project_arrangements([changed])
+    for name in returned:
+        solver.op_data.operators[name].mood = 0
+    if restart:
+        solver.emergency_state = pickle.loads(pickle.dumps(state))
+        state = solver.emergency_state
+
+    if entry == "tick":
+        state["next_read"] = NOW
+        solver.plan_metadata = MagicMock()
+        solver._emergency_observe_recovery = MagicMock(return_value=True)
+        solver._emergency_update_targets = MagicMock()
+        solver._emergency_replan_releases = MagicMock()
+        solver._emergency_tick()
+    else:
+        assert solver._emergency_schedule_staffing()
+
+    task = staffing_task(solver)
+    assert task.plan == {room: state["rescue_plan"][room] for room in changed}
+    assert not state["staffing_complete"]
+    assert state["phase"] == "staffing"
+    assert not task.emergency_takeover
+    for _ in range(3):
+        solver._emergency_schedule_staffing()
+        assert solver.tasks == [task]
+    solver.op_data = solver.op_data.project_arrangements([task.plan])
+    solver.tasks.remove(task)
+    assert solver._emergency_reconcile_staffing()
+    assert state["phase"] == "recovering"
+    solver._emergency_sync_reservations()
+    solver._open_emergency_beds()
+    solver._emergency_plan_beds(state)
+    resting = {
+        name
+        for queued in solver.tasks
+        if getattr(queued, "emergency_dorm", False)
+        for names in queued.plan.values()
+        for name in names
+    }
+    assert set(returned) <= resting
+
+
+def test_completed_rescue_rechecks_an_unobserved_workroom(staffing, monkeypatch):
+    solver, state = staffing.solver, staffing.state
+    solver.op_data = solver.op_data.project_arrangements([state["rescue_plan"]])
+    state.update(phase="recovering", staffing_complete=True, takeover_complete=True)
+    room = next(iter(state["rescue_plan"]))
+    observed = solver.op_data.get_current_room
+    monkeypatch.setattr(
+        solver.op_data,
+        "get_current_room",
+        lambda name, *args: None if name == room else observed(name, *args),
+    )
+
+    solver._emergency_schedule_staffing()
+
+    assert staffing_task(solver).plan == {room: state["rescue_plan"][room]}
+    assert not state["staffing_complete"]
 
 
 def test_finished_manual_workers_keep_working_after_mood_drops(staffing):

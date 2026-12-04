@@ -400,6 +400,13 @@ def test_live_source_training_check_keeps_residents_and_dispatches_other_work(
         solver._emergency_schedule_staffing()
         assert not solver.tasks
 
+    if room_status != "empty":
+        solver.train_room_state = mastery_reader.RoomState("empty")
+        solver._emergency_schedule_staffing()
+        resumed = next(task for task in solver.tasks if task.emergency_staffing)
+        assert resumed.plan == {protected_room: original[protected_room]}
+        assert not state["staffing_complete"]
+
 
 @pytest.mark.parametrize("restored", [False, True])
 def test_rescue_takes_over_unsubmitted_exhaust_handoff_and_fills_beds(

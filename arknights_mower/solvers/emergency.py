@@ -1124,9 +1124,8 @@ class EmergencyRecoveryMixin:
             for task in task_view(self.tasks, TaskScope.DISPATCH, data)
         ):
             return True
-        replaced = (
-            state.get("staffing_complete") or state.get("takeover_complete")
-        ) and self._emergency_replace_low_workers()
+        if state.get("staffing_complete") or state.get("takeover_complete"):
+            self._emergency_replace_low_workers()
         retained_staffing = [
             task
             for task in self.tasks
@@ -1142,10 +1141,6 @@ class EmergencyRecoveryMixin:
             for room, names in plan.items()
             if any(name != "Current" for name in names)
         }
-        if state.get("staffing_complete") and not replaced:
-            self._emergency_reconcile_staffing()
-            if state.get("staffing_complete"):
-                return True
         reserved, positions = retained_task_reservations(data, self.tasks)
         pending, outstanding = {}, {}
         for room, names in plan.items():
@@ -1198,6 +1193,7 @@ class EmergencyRecoveryMixin:
             ):
                 temporary[room] = data.get_current_room(room, True)
         state["phase"] = "staffing"
+        state["staffing_complete"] = False
         task = SchedulerTask(task_plan=copy.deepcopy(pending))
         task.emergency_staffing = True
         task.emergency_takeover = not state["takeover_complete"]

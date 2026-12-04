@@ -24392,8 +24392,11 @@ class BaseSchedulerSolver(
             except Exception as e:
                 logger.warning(f"换人前训练室状态读取失败: {e}")
                 room_state = None
-            if config.conf.mastery_enabled:
+            if config.conf.mastery_enabled or getattr(
+                self.task, "emergency_staffing", False
+            ):
                 self.train_room_state = room_state or RoomState(read_failed=True)
+            if config.conf.mastery_enabled:
                 self._suppress_dispatchable_arrangement(self.task, plan)
             if getattr(self.task, "emergency_staffing", False):
                 self._emergency_protect_training(plan, room_state)
