@@ -432,18 +432,25 @@ class RecruitSolver(SceneGraphSolver):
             self.tap((950, 150))
             return
 
-        remaining_half_second_retries = 3
-        for attempt in range(1, 6):
-            name, retry_soon = self._read_result_name()
+        attempt = 1
+        remaining_early_reads = 3
+        name, retry_soon = self._read_result_name()
+        for _ in range(4):
             if name is not None:
                 break
-            if attempt == 5:
-                break
-            if retry_soon:
-                if remaining_half_second_retries == 0:
+            interval = 1
+            if retry_soon and remaining_early_reads:
+                # 半秒补读之间仍保留每秒一次的常规识别。
+                self.sleep(0.5)
+                name, _ = self._read_result_name()
+                attempt += 1
+                if name is not None:
                     break
-                remaining_half_second_retries -= 1
-            self.sleep(0.5 if retry_soon else 1)
+                remaining_early_reads -= 1
+                interval = 0.5
+            self.sleep(interval)
+            name, retry_soon = self._read_result_name()
+            attempt += 1
 
         if name is None:
             logger.warning(f"连续{attempt}次未能确认公招干员的职业和姓名，结束本次公招")

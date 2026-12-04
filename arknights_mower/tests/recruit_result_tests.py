@@ -359,9 +359,10 @@ def test_run_retries_animation_then_records_ready_frame(monkeypatch, ready_attem
     [
         (("low", "ready"), (0.5,), True),
         (("low", "low", "low", "ready"), (0.5, 0.5, 0.5), True),
-        (("low",) * 4, (0.5, 0.5, 0.5), False),
-        (("low", "animation", "low", "low", "ready"), (0.5, 1, 0.5, 0.5), True),
-        (("animation", "low", "low", "low", "low"), (1, 0.5, 0.5, 0.5), False),
+        (("low",) * 7 + ("ready",), (0.5,) * 6 + (1,), True),
+        (("low",) * 8, (0.5,) * 6 + (1,), False),
+        (("low", "animation", "animation", "low", "ready"), (0.5, 0.5, 1, 0.5), True),
+        (("animation",) + ("low",) * 7, (1,) + (0.5,) * 6, False),
     ],
 )
 def test_low_confidence_result_rechecks_at_half_second_intervals(
