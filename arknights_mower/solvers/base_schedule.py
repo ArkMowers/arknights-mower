@@ -5029,6 +5029,7 @@ class BaseSchedulerSolver(
                         if (
                             self.task.plan
                             and getattr(self.task, "exhaust_support", False)
+                            and not self._coordination_commit_started(self.task)
                             and not self._coordination_support_valid(
                                 self.task.plan, self.task.coordination_request_names
                             )
