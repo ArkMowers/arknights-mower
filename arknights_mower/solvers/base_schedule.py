@@ -7483,7 +7483,9 @@ class BaseSchedulerSolver(
                                 uncertain = [output, *costs]
                                 if current_material.get("goldCost"):
                                     uncertain.append("龙门币")
-                                invalidate_workshop_inventory(uncertain)
+                                invalidate_workshop_inventory(
+                                    uncertain, keep_last_confirmed=True
+                                )
                                 send_message(
                                     f"{agent}加工{current_name}后未能确认加工完成，"
                                     "已暂停相关材料的加工，请重新读取仓库。",

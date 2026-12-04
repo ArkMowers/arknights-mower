@@ -69,11 +69,7 @@ def restore_chip_product(solver):
             delta.update(state["delta"])
         record._apply_inventory_delta(conn, delta)
         if state["delta"] and not state.get("produced"):
-            names = state["delta"]
-            conn.executemany(
-                "DELETE FROM inventory WHERE item_name=?", [(name,) for name in names]
-            )
-            record._mark_workshop_inventory(conn, names)
+            record._invalidate_inventory(conn, state["delta"], keep_last_confirmed=True)
         conn.execute("DELETE FROM growth_chip_restore")
         conn.commit()
     record.workshop_inventory_changed.set()
@@ -320,6 +316,67 @@ def _run_maa(solver, action, deadline):
                 solver.recog.reset_after_external_control()
 
 
+def _wait_for_catalyst_task(solver, deadline):
+    budget = time.monotonic() + max(0, (deadline - datetime.now()).total_seconds())
+    while solver.MAA.running():
+        if (
+            config.stop_mower.is_set()
+            or config.stop_maa.is_set()
+            or not config.conf.maa_growth_enabled
+            or solver.find_next_task(datetime.now() + timedelta(seconds=30)) is not None
+            or time.monotonic() >= budget
+        ):
+            solver.MAA.stop()
+            return False
+        solver.sleep(0.5)
+    return True
+
+
+def _read_catalyst_shop(solver, uid, token, deadline):
+    """Reopen the item dialog to observe both balances without submitting payment."""
+    from arknights_mower.utils import maa_catalyst
+    from arknights_mower.utils.scene import Scene
+
+    # Leave any dialog from the interrupted exchange before reading a fresh one.
+    solver.scene_graph_navigation(Scene.INDEX)
+    solver.scene_graph_navigation(Scene.SHOP_OTHERS)
+    if (
+        config.stop_mower.is_set()
+        or config.stop_maa.is_set()
+        or not config.conf.maa_growth_enabled
+        or datetime.now() >= deadline
+        or solver.find_next_task(datetime.now() + timedelta(seconds=30)) is not None
+    ):
+        return None
+    try:
+        solver.initialize_maa()
+        solver.MAA.append_task("Custom", {"task_names": [maa_catalyst.BALANCE_ENTRY]})
+        solver.MAA.start()
+        if not _wait_for_catalyst_task(solver, deadline):
+            return None
+    finally:
+        try:
+            if getattr(solver, "MAA", None) is not None:
+                solver.MAA.stop()
+        finally:
+            solver.release_maa()
+            record.battle_inventory_active.clear()
+            solver.recog.reset_after_external_control()
+    balances = maa_catalyst.read_shop_balances(solver.recog.img)
+    if balances is None:
+        return False
+    reconciled = maa_catalyst.record_shop_balances(uid, token, balances)
+    if reconciled:
+        logger.info(
+            "商店显示芯片助剂 %d 个、采购凭证 %d 张，已更新库存",
+            balances[maa_catalyst.CATALYST],
+            balances[maa_catalyst.VOUCHER],
+            extra={"log_group": "growth-planning"},
+        )
+    solver.back()
+    return reconciled
+
+
 def purchase_catalyst(solver, action, deadline):
     """Run an exact-shortage Custom purchase before native chip manufacturing."""
     from arknights_mower.utils.maa_catalyst import (
@@ -369,24 +426,17 @@ def purchase_catalyst(solver, action, deadline):
         solver.maa_catalyst_run = run
         accepted = True
         solver.MAA.start()
-        budget = time.monotonic() + max(0, (deadline - datetime.now()).total_seconds())
-        while solver.MAA.running():
-            if (
-                config.stop_mower.is_set()
-                or config.stop_maa.is_set()
-                or not config.conf.maa_growth_enabled
-                or solver.find_next_task(datetime.now() + timedelta(seconds=30))
-                is not None
-                or time.monotonic() >= budget
-            ):
-                solver.MAA.stop()
-                break
-            solver.sleep(0.5)
+        _wait_for_catalyst_task(solver, deadline)
         if run["confirmed"]:
             logger.info(
                 "已兑换%d个芯片助剂，扣除%d采购凭证",
                 count,
                 90 * count,
+                extra={"log_group": "growth-planning"},
+            )
+        elif run.get("failed_before_purchase"):
+            logger.warning(
+                "芯片助剂兑换在付款前失败，保留原库存",
                 extra={"log_group": "growth-planning"},
             )
         else:
@@ -400,7 +450,10 @@ def purchase_catalyst(solver, action, deadline):
             if not attempted:
                 cancel_purchase(token)
             elif not run["confirmed"]:
-                finish_purchase(token, accepted=accepted)
+                finish_purchase(
+                    token,
+                    payment_possible=accepted and not run.get("failed_before_purchase"),
+                )
         finally:
             solver.maa_catalyst_run = None
             try:
@@ -426,7 +479,7 @@ def run_growth(solver):
         if not config.conf.maa_growth_enabled:
             return
         from arknights_mower.utils.growth_execution import recover_attempts
-        from arknights_mower.utils.maa_catalyst import recover_purchase
+        from arknights_mower.utils.maa_catalyst import balance_request, recover_purchase
 
         recover_attempts()
         recover_purchase()
@@ -450,21 +503,6 @@ def run_growth(solver):
             snapshot = get_cultivate_snapshot()
             if snapshot is None:
                 return
-            ready = list(
-                candidates(
-                    snapshot,
-                    get_skill_data(),
-                    get_all_plans(),
-                    load_goals(),
-                    config.conf.growth_crafting_order,
-                    record.get_inventory_counts(),
-                    cumulative=True,
-                )
-            )
-            if not ready:
-                break
-            action = ready[0]
-            catalyst_purchase = sum(item.get("catalyst_purchase", 0) for item in ready)
             next_task = solver.find_next_task()
             deadline = (
                 min(
@@ -474,6 +512,42 @@ def run_growth(solver):
                 if next_task
                 else datetime.now() + timedelta(minutes=5)
             )
+            uid = str(snapshot.get("_mower_player", {}).get("uid", ""))
+            request = balance_request(uid)
+            stock = record.get_inventory_counts()
+            if request:
+                token, local_observations = request
+                observation = (
+                    token,
+                    local_observations,
+                    snapshot.get("_mower_inventory_observed_at"),
+                    id(getattr(getattr(solver, "device", None), "client", None)),
+                )
+                if getattr(solver, "_catalyst_balance_attempt", None) != observation:
+                    solver._catalyst_balance_attempt = observation
+                    reconciled = _read_catalyst_shop(solver, uid, token, deadline)
+                    if reconciled is None:
+                        solver._catalyst_balance_attempt = None
+                        return
+                    if reconciled:
+                        continue
+                stock.pop("芯片助剂", None)
+                stock.pop("采购凭证", None)
+            ready = list(
+                candidates(
+                    snapshot,
+                    get_skill_data(),
+                    get_all_plans(),
+                    load_goals(),
+                    config.conf.growth_crafting_order,
+                    stock,
+                    cumulative=True,
+                )
+            )
+            if not ready:
+                break
+            action = ready[0]
+            catalyst_purchase = sum(item.get("catalyst_purchase", 0) for item in ready)
             if catalyst_purchase:
                 from arknights_mower.utils.maa_catalyst import MAX_PURCHASE
 
@@ -481,7 +555,9 @@ def run_growth(solver):
                     **action,
                     "catalyst_purchase": min(catalyst_purchase, MAX_PURCHASE),
                 }
-                if not purchase_catalyst(solver, purchase, deadline):
+                if not purchase_catalyst(
+                    solver, purchase, deadline
+                ) and not balance_request(uid):
                     return
                 continue
             dual = Counter()

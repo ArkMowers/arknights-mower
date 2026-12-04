@@ -67,6 +67,7 @@ _DB_TABLE_STMTS = (
     "price INTEGER"
     ")",
     "CREATE TABLE IF NOT EXISTS inventory (item_name TEXT PRIMARY KEY, count INTEGER)",
+    "CREATE TABLE IF NOT EXISTS inventory_last_confirmed (item_name TEXT PRIMARY KEY, count INTEGER)",
     "CREATE TABLE IF NOT EXISTS mastery_inventory_consumption ("
     "char_id TEXT NOT NULL, skill_index INTEGER NOT NULL, level INTEGER NOT NULL,"
     "PRIMARY KEY (char_id, skill_index, level))",
@@ -110,6 +111,7 @@ def _ensure_tables(conn):
     with _tables_lock:
         if _tables_created:
             return
+        conn.execute("DROP TRIGGER IF EXISTS inventory_observed")
         for stmt in _DB_TABLE_STMTS:
             conn.execute(stmt)
         pending_columns = {
@@ -1625,6 +1627,18 @@ def export_recycling_history(start_date, end_date):
         )
 
 
+def _write_inventory_counts(conn, counts):
+    conn.executemany(
+        "INSERT INTO inventory (item_name, count) VALUES (?, ?) "
+        "ON CONFLICT(item_name) DO UPDATE SET count = excluded.count",
+        counts.items(),
+    )
+    conn.executemany(
+        "DELETE FROM inventory_last_confirmed WHERE item_name = ?",
+        [(name,) for name in counts],
+    )
+
+
 def save_inventory_counts(
     inventorys: dict[str, int],
     *,
@@ -1638,6 +1652,7 @@ def save_inventory_counts(
     invalidation_scope=None,
     discard_unobserved=False,
     preserve_cloud=(),
+    display_fallbacks=None,
 ):
     with _conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -1778,12 +1793,15 @@ def save_inventory_counts(
                     if name in protected
                 ],
             )
-        cursor = conn.cursor()
-        cursor.executemany(
-            "INSERT INTO inventory (item_name, count) VALUES (?, ?) "
-            "ON CONFLICT(item_name) DO UPDATE SET count = excluded.count",
-            list(effective.items()),
-        )
+        _write_inventory_counts(conn, effective)
+        if display_fallbacks is not None:
+            # A legacy row without a dated source can be shown, but cannot date a new snapshot.
+            display_fallbacks.update(
+                (name, current[name]) for name in current.keys() - effective.keys()
+            )
+            display_fallbacks.update(
+                conn.execute("SELECT item_name, count FROM inventory_last_confirmed")
+            )
         conn.commit()
         from arknights_mower.utils.workshop_limits import (
             clear_workshop_recipe_rejections,
@@ -1845,10 +1863,6 @@ def restore_cached_inventory_counts(snapshots):
                 ):
                     continue
                 conn.execute(
-                    "INSERT INTO inventory (item_name, count) VALUES (?, ?)",
-                    (name, count),
-                )
-                conn.execute(
                     "INSERT INTO workshop_inventory_updates (item_name, observed_at) VALUES (?, ?) "
                     "ON CONFLICT(item_name) DO UPDATE SET observed_at = excluded.observed_at",
                     (name, timestamp),
@@ -1858,22 +1872,38 @@ def restore_cached_inventory_counts(snapshots):
                     (name,),
                 )
                 restored[name] = count
+        _write_inventory_counts(conn, restored)
         conn.commit()
     if restored:
         workshop_inventory_changed.set()
     return restored
 
 
-def get_inventory_counts(item_names: list[str] | None = None):
+def get_inventory_counts(item_names: list[str] | None = None, *, for_display=False):
+    query = "SELECT item_name, count FROM inventory"
+    if for_display:
+        query += " UNION ALL SELECT item_name, count FROM inventory_last_confirmed"
+    if item_names:
+        placeholders = ",".join("?" for _ in item_names)
+        query = f"SELECT * FROM ({query}) WHERE item_name IN ({placeholders})"
     with _conn() as conn:
-        cursor = conn.cursor()
-        if not item_names:
-            cursor.execute("SELECT item_name, count FROM inventory")
-        else:
-            placeholders = ",".join(["?"] * len(item_names))
-            query = f"SELECT item_name, count FROM inventory WHERE item_name IN ({placeholders})"
-            cursor.execute(query, item_names)
-        return dict(cursor.fetchall())
+        return dict(conn.execute(query, item_names or ()))
+
+
+def get_growth_preview_inventory(uid):
+    """Read spendable quantities and their display fallbacks from one SQLite snapshot."""
+    from arknights_mower.utils.maa_catalyst import unconfirmed_balance_items
+
+    with _conn() as conn:
+        conn.execute("BEGIN")
+        available = dict(conn.execute("SELECT item_name, count FROM inventory"))
+        retained = dict(
+            conn.execute("SELECT item_name, count FROM inventory_last_confirmed")
+        )
+        for name in unconfirmed_balance_items(conn, uid):
+            if name in available:
+                retained[name] = available.pop(name)
+    return available, retained
 
 
 def _apply_inventory_delta(conn, delta):
@@ -1947,14 +1977,28 @@ def apply_mastery_inventory(char_id, skill_index, level):
     return True
 
 
-def invalidate_workshop_inventory(names):
+def _invalidate_inventory(conn, names, *, keep_last_confirmed):
+    items = [(name,) for name in names]
+    if keep_last_confirmed:
+        conn.executemany(
+            "INSERT OR IGNORE INTO inventory_last_confirmed(item_name, count) "
+            "VALUES (?1, (SELECT count FROM inventory WHERE item_name = ?1))",
+            items,
+        )
+    else:
+        conn.executemany(
+            "DELETE FROM inventory_last_confirmed WHERE item_name=?", items
+        )
+    conn.executemany("DELETE FROM inventory WHERE item_name=?", items)
+    conn.executemany("DELETE FROM workshop_inventory_pending WHERE item_name=?", items)
+    _mark_workshop_inventory(conn, names)
+
+
+def invalidate_workshop_inventory(names, *, keep_last_confirmed=False):
     """An unconfirmed batch requires a depot read before these materials are reused."""
     with _conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        conn.executemany(
-            "DELETE FROM inventory WHERE item_name = ?", [(name,) for name in names]
-        )
-        _mark_workshop_inventory(conn, names)
+        _invalidate_inventory(conn, names, keep_last_confirmed=keep_last_confirmed)
         conn.commit()
         workshop_inventory_changed.set()
 

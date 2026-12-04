@@ -297,7 +297,9 @@ def test_growth_rules_override_downloaded_tasks_and_cached_fallback(runtime):
     runtime.solver.initialize_maa()
     assert runtime.loaded["OperProgress@Dualchip"]["action"] == "DoNothing"
     assert runtime.loaded["OperProgress@Dualchip"]["templThreshold"] == 2.0
-    assert runtime.loaded["MowerGrowthCatalyst@Obtained"]["next"] == []
+    assert runtime.loaded["MowerGrowthCatalyst@Purchase"]["next"] == [
+        "CreditShop-Bought"
+    ]
     assert "YW-8" in runtime.loaded
     runtime.solver.MAA.stop()
     runtime.solver.release_maa()

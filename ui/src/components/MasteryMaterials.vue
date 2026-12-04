@@ -17,7 +17,7 @@
           :title="
             material.name +
             '：库存 ' +
-            material.owned.toLocaleString('zh-CN') +
+            ((material.display_owned ?? material.owned)?.toLocaleString('zh-CN') ?? '—') +
             ' / 需要 ' +
             material.required.toLocaleString('zh-CN')
           "
@@ -26,7 +26,8 @@
           <div class="mm__item-body">
             <span class="mm__name">{{ material.name }}</span>
             <span class="mm__numbers gp-mono">
-              {{ formatAmount(material.owned) }}<em>/{{ formatAmount(material.required) }}</em>
+              {{ formatAmount(material.display_owned ?? material.owned)
+              }}<em>/{{ formatAmount(material.required) }}</em>
             </span>
             <span class="mm__bar" aria-hidden="true">
               <i :style="{ width: percentFor(material) + '%' }" />
@@ -72,7 +73,7 @@
               :title="
                 material.name +
                 '：库存 ' +
-                material.owned.toLocaleString('zh-CN') +
+                ((material.display_owned ?? material.owned)?.toLocaleString('zh-CN') ?? '—') +
                 ' / 需要 ' +
                 material.required.toLocaleString('zh-CN')
               "
@@ -81,7 +82,8 @@
               <div class="mm__item-body">
                 <span class="mm__name">{{ material.name }}</span>
                 <span class="mm__numbers gp-mono">
-                  {{ formatAmount(material.owned) }}<em>/{{ formatAmount(material.required) }}</em>
+                  {{ formatAmount(material.display_owned ?? material.owned)
+                  }}<em>/{{ formatAmount(material.required) }}</em>
                 </span>
               </div>
             </div>
@@ -95,9 +97,13 @@
           v-for="material in blueMissing.concat(otherMissing)"
           :key="material.id"
           class="mm__tag mm__tag--signal"
-          :title="material.name + ' ×' + material.count.toLocaleString('zh-CN')"
+          :title="
+            material.name +
+            (material.owned === null ? ' —' : ' ×' + material.count.toLocaleString('zh-CN'))
+          "
         >
-          {{ material.name }} ×{{ formatAmount(material.count) }}
+          {{ material.name }}
+          {{ material.owned === null ? '—' : '×' + formatAmount(material.count) }}
         </span>
       </div>
     </template>

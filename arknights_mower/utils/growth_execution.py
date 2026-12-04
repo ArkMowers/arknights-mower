@@ -139,12 +139,9 @@ def finish_attempt(action, *, success=False, already=False):
             )
         elif not success:
             # Interrupted work may already have consumed part of its budget.
-            affected = [(name,) for name in action["affected"]]
-            conn.executemany("DELETE FROM inventory WHERE item_name=?", affected)
-            conn.executemany(
-                "DELETE FROM workshop_inventory_pending WHERE item_name=?", affected
+            record._invalidate_inventory(
+                conn, action["affected"], keep_last_confirmed=True
             )
-            record._mark_workshop_inventory(conn, action["affected"])
         row = {
             **action,
             "status": "completed" if success else "failed",

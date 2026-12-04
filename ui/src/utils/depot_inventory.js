@@ -137,7 +137,7 @@ export function flattenItems(categories) {
       used.set(name, true)
       rows.push({
         name,
-        number: Number(data?.number ?? 0),
+        number: data?.number === null ? null : Number(data?.number ?? 0),
         sort: Number(data?.sort ?? Number.MAX_SAFE_INTEGER),
         icon: data?.icon || name,
         category: categoryName,
@@ -235,6 +235,7 @@ export function buildTrainingCost(forecast, resource = 'joint') {
  * 用来补缺，不能盖过后端结果。
  */
 export function computeDrawCount(items = {}, drawTierKey = '玉+卷') {
+  if (items?.[drawTierKey] === null) return NaN
   const derived = Number(items?.[drawTierKey])
   if (Number.isFinite(derived)) return derived
   return fallbackDrawCount(items, drawTierKey)
@@ -246,11 +247,12 @@ function fallbackDrawCount(items = {}, drawTierKey = '玉+卷') {
   // 既不画点也不算差额，而不是画出一个"抽数 0"的假点。
   if (!DRAW_SOURCE_KEYS.some((key) => Number.isFinite(Number(items?.[key])))) return NaN
 
-  const jade = Number(items['合成玉'] ?? 0)
-  const tickets = Number(items['寻访凭证'] ?? 0) + Number(items['十连寻访凭证'] ?? 0) * 10
-  const opOriginium = Number(items['至纯源石'] ?? 0)
-  const shards = Number(items['源石碎片'] ?? 0)
-  const rock = Number(items['固源岩'] ?? 0)
+  const count = (name) => (items[name] === null ? NaN : Number(items[name] ?? 0))
+  const jade = count('合成玉')
+  const tickets = count('寻访凭证') + count('十连寻访凭证') * 10
+  const opOriginium = count('至纯源石')
+  const shards = count('源石碎片')
+  const rock = count('固源岩')
   const base = jade + opOriginium * 180
   const rockShards = Math.floor(rock / 2)
 
@@ -544,6 +546,15 @@ export function resolveSnapshot(usable, key, fallbackIndex) {
   return null
 }
 
+function snapshotCount(snapshot, name) {
+  const items = snapshot.items || {}
+  if (!Object.hasOwn(items, name)) {
+    if (name === '采购凭证' || name === '芯片助剂') return null
+    return snapshot.complete === true ? 0 : null
+  }
+  return items[name] === null ? null : Number(items[name])
+}
+
 /**
  * 扫描快照序列 → 任意两个快照点之间的物品差额，外加一份"未扫描"名单。
  *
@@ -575,20 +586,12 @@ export function buildDeltaDetail(snapshots, startKey = 'previous', endKey = 'lat
   const unobserved = new Set()
   const startItems = startSnapshot.items || {}
   const endItems = endSnapshot.items || {}
-  const startComplete = startSnapshot.complete === true
-  const endComplete = endSnapshot.complete === true
-
   const names = new Set([...Object.keys(startItems), ...Object.keys(endItems)])
   for (const name of names) {
-    const hasStart = Object.prototype.hasOwnProperty.call(startItems, name)
-    const hasEnd = Object.prototype.hasOwnProperty.call(endItems, name)
-    // null 表示"这一端确定不了它的数量"：部分快照里没出现，不等于 0。
-    const before = hasStart ? Number(startItems[name]) : startComplete ? 0 : null
-    const after = hasEnd ? Number(endItems[name]) : endComplete ? 0 : null
-
+    const before = snapshotCount(startSnapshot, name)
+    const after = snapshotCount(endSnapshot, name)
     if (before === null || after === null) {
-      // 起始有、结束没出现，且结束不是完整库存：单独提示"未扫描"，不硬算成差额。
-      if (before !== null && before !== 0 && !hasEnd && !endComplete) unobserved.add(name)
+      if (before !== null && before !== 0 && after === null) unobserved.add(name)
       continue
     }
     if (!Number.isFinite(before) || !Number.isFinite(after)) continue
@@ -612,18 +615,19 @@ export function buildItemHistory(snapshots, itemName) {
   for (const entry of usableSnapshots(snapshots)) {
     const items = entry.items || {}
     const hasItem = (name) => Object.prototype.hasOwnProperty.call(items, name)
-    let value
-    if (hasItem(itemName)) {
-      value = Number(items[itemName])
-    } else if (drawTier && DRAW_SOURCE_KEYS.some(hasItem)) {
+    let value = snapshotCount(entry, itemName)
+    if (!hasItem(itemName) && drawTier && DRAW_SOURCE_KEYS.some(hasItem)) {
       value = computeDrawCount(items, itemName)
-    } else if (itemName === '全部经验（计算）' && Object.keys(EXP_SOURCE_WEIGHTS).some(hasItem)) {
+    } else if (
+      !hasItem(itemName) &&
+      itemName === '全部经验（计算）' &&
+      Object.keys(EXP_SOURCE_WEIGHTS).some(hasItem)
+    ) {
       value = Object.entries(EXP_SOURCE_WEIGHTS).reduce(
-        (total, [name, weight]) => total + Number(items[name] ?? 0) * weight,
+        (total, [name, weight]) =>
+          items[name] === null ? NaN : total + Number(items[name] ?? 0) * weight,
         0
       )
-    } else if (entry.complete === true) {
-      value = 0
     }
     if (Number.isFinite(value)) points.push({ at: entry.at, value })
   }
@@ -671,7 +675,7 @@ export function filterItems(
   return (items || []).filter((item) => {
     if (!showDerived && item.derived) return false
     if (stockFilter === 'owned' && !(item.number > 0)) return false
-    if (stockFilter === 'empty' && item.number > 0) return false
+    if (stockFilter === 'empty' && (item.number === null || item.number > 0)) return false
     if (favoriteOnly && !favSet.has(item.name)) return false
 
     if (deltaFilter === 'increased') {
@@ -730,7 +734,7 @@ function matchesCategoryOrTier(item, text) {
  */
 export function matchesNumericQuery(num, queryText) {
   const t = String(queryText || '').trim()
-  if (!t) return false
+  if (!t || num === null) return false
   const val = Number(num ?? 0)
   if (!Number.isFinite(val)) return false
 
@@ -1104,7 +1108,7 @@ export function buildFavoriteHighlights(allItems, favoriteNames = [], deltaMap =
       const delta = deltaMap.get(name) ?? 0
       return {
         ...item,
-        compact: formatCompact(item.number),
+        compact: formatStock(item.number, formatCompact),
         delta
       }
     })
@@ -1139,6 +1143,10 @@ const TIMESTAMP_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
   minute: '2-digit'
 })
+
+export function formatStock(value, formatter = formatNumber) {
+  return value === null ? '—' : formatter(value)
+}
 
 export function formatNumber(value) {
   const number = Number(value)

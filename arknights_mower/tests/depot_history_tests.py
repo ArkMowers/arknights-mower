@@ -143,9 +143,10 @@ def test_common_resources_include_gold_and_orundum_shards(tmp_path, monkeypatch)
     paths["@app/tmp/cultivate.json"].write_text(
         '{"data": {"items": []}}', encoding="utf-8"
     )
+    scanned = {"合成玉": 600, "寻访凭证": 0, "十连寻访凭证": 0, "至纯源石": 0}
     write_rows(
         paths["@app/tmp/depotresult.csv"],
-        [snapshot(1789895956, {"赤金": 12, "源石碎片": 8, "合成玉": 600})],
+        [snapshot(1789895956, {"赤金": 12, "源石碎片": 8, **scanned})],
     )
 
     categories, _, _ = module.读取仓库()
@@ -155,7 +156,7 @@ def test_common_resources_include_gold_and_orundum_shards(tmp_path, monkeypatch)
     assert "赤金" not in categories["K未分类"]
     assert "源石碎片" not in categories["K未分类"]
     assert categories["A常用"]["额外+碎片"]["number"] == 1.1
-    assert scan_sources == [{"合成玉": 600}]
+    assert scan_sources == [scanned]
 
 
 def test_missing_file_returns_empty(history_path):
@@ -225,6 +226,28 @@ def test_derived_draw_tiers_are_backfilled(history_path):
     assert items["玉+卷+石"] == 20.0
     assert items["额外+碎片"] == 20.0
     assert items["额外+碎片+土"] == 20.0
+
+
+def test_draw_history_skips_only_tiers_with_an_explicitly_unobserved_source(
+    depot_lines,
+):
+    for at, counts in enumerate(
+        (
+            {"合成玉": 600},
+            {"合成玉": None},
+            {"合成玉": 600, "源石碎片": None},
+            {"合成玉": 0},
+        ),
+        start=1,
+    ):
+        module.记录合并快照(at, counts)
+    rows = module.读取仓库历史()
+    assert [[row["items"][tier] for tier in module.抽数档位] for row in rows] == [
+        [1, 1, 1, 1],
+        [None, None, None, None],
+        [1, 1, None, None],
+        [0, 0, 0, 0],
+    ]
 
 
 def test_derived_tiers_use_the_same_conversion_as_read_depot(history_path):
@@ -329,12 +352,10 @@ def test_corrupt_and_partial_rows_are_skipped(history_path):
     assert history[0]["items"] == {"龙门币": 20000}
 
 
-def test_merged_snapshot_writes_only_owned_items_with_the_complete_flag(depot_lines):
-    """完整库存快照只写持有数量，并打上"完整"标记。
-
-    写全 790 个名字每行 18KB，只写持有的大约 2.4KB；读取端看到标记就把没列出来的
-    名字当成 0，所以"没写"不等于"这次没看到"。
-    """
+def test_merged_snapshot_writes_sparse_counts_and_explicit_unknown_balances(
+    depot_lines,
+):
+    """新快照标明兑换余额是否已知，其他物品沿用稀疏存储。"""
     module.记录合并快照(1789895956, {"固源岩": 600, "龙门币": 0, "至纯源石": 3})
 
     text = depot_lines["@app/tmp/depotmerged.csv"].read_text(encoding="utf-8")
@@ -343,7 +364,12 @@ def test_merged_snapshot_writes_only_owned_items_with_the_complete_flag(depot_li
 
     assert rows[0] == HEADER
     assert len(rows) == 2
-    assert json.loads(rows[1][1]) == {"固源岩": 600, "至纯源石": 3}
+    assert json.loads(rows[1][1]) == {
+        "固源岩": 600,
+        "至纯源石": 3,
+        "采购凭证": None,
+        "芯片助剂": None,
+    }
     assert json.loads(rows[1][2]) == {"完整": True}
 
 

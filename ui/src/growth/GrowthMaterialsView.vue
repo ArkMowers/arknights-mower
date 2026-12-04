@@ -212,12 +212,12 @@ const missingList = computed(() =>
                 :title="
                   row.name +
                   '：库存 ' +
-                  row.owned.toLocaleString('zh-CN') +
+                  ((row.display_owned ?? row.owned)?.toLocaleString('zh-CN') ?? '—') +
                   ' / 需要 ' +
                   row.required.toLocaleString('zh-CN')
                 "
               >
-                {{ formatAmount(row.owned) }}
+                {{ formatAmount(row.display_owned ?? row.owned) }}
                 <em>/ {{ formatAmount(row.required) }}</em>
               </span>
               <span class="gp-meter growth-materials__tile-meter" aria-hidden="true">
@@ -252,14 +252,18 @@ const missingList = computed(() =>
               v-for="resource in resourceMissing"
               :key="resource.id"
               class="gp-chip gp-chip--signal"
-              :title="resource.name + ' ×' + resource.count.toLocaleString('zh-CN')"
+              :title="
+                resource.name +
+                (resource.owned === null ? ' —' : ' ×' + resource.count.toLocaleString('zh-CN'))
+              "
             >
               <img
                 :src="materialIcon(resource)"
                 :alt="resource.name"
                 class="growth-materials__resource-icon"
               />
-              {{ resource.name }} ×{{ formatAmount(resource.count) }}
+              {{ resource.name }}
+              {{ resource.owned === null ? '—' : '×' + formatAmount(resource.count) }}
             </span>
           </div>
         </div>

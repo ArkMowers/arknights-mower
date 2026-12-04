@@ -146,7 +146,6 @@ def get_mastery_requirement_error(char_id):
 
 
 def get_mastery_recommendations(*, include_materials=True, char_id=None):
-    from arknights_mower.data import workshop_formula
     from arknights_mower.utils.growth import (
         available_modules,
         basic_skill_materials,
@@ -154,7 +153,6 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
         calculate_growth_materials,
         growth_data,
         growth_resources,
-        inventory_counts,
         level_goal_targets,
         load_goals,
         module_materials,
@@ -165,25 +163,18 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
     from arknights_mower.utils.growth_value import price_catalog
     from arknights_mower.utils.mastery_materials import MaterialBudget
     from arknights_mower.utils.operator_statistics import personal_statistics
-    from arknights_mower.utils.workshop_material_policy import (
-        protected_workshop_materials,
-    )
 
     summarize = calculate_growth_materials if include_materials else lambda *_: None
     result = {"operators": [], "has_data": False, "error": None}
     try:
         with open(get_path("@app/tmp/cultivate.json"), encoding="utf-8") as stream:
-            box = json.load(stream)["data"]
+            snapshot = json.load(stream)
+            box = snapshot["data"]
         if not box.get("characters"):
             raise ValueError("未找到干员数据")
         skills = growth_resources(get_skill_data())
         growth = growth_data(skills)
-        budget = MaterialBudget(
-            skills,
-            inventory_counts(box, skills, local=True),
-            workshop_formula,
-            blocked_materials=protected_workshop_materials(),
-        )
+        budget = MaterialBudget.growth_preview(snapshot, skills)
         if char_id is None:
             result["goals"] = load_goals()
             catalog = price_catalog()

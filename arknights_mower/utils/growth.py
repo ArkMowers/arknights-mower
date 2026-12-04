@@ -70,8 +70,8 @@ def expand_chip_costs(materials, inventory):
         if missing:
             demand[group] += 2 * missing
             demand["32001"] += missing
-    if demand["32001"]:
-        demand["4006"] += 90 * max(0, demand["32001"] - inventory.get("32001", 0))
+    if demand["32001"] and "32001" in inventory:
+        demand["4006"] += 90 * max(0, demand["32001"] - inventory["32001"])
     return [{"id": iid, "count": count} for iid, count in demand.items() if count > 0]
 
 
@@ -86,7 +86,9 @@ def calculate_growth_materials(budget, materials):
     vouchers = rows.get("4006")
     if catalyst and catalyst["owned"] < catalyst["required"]:
         catalyst["craftable"] = bool(
-            vouchers and vouchers["owned"] >= vouchers["required"]
+            "32001" in budget.inventory
+            and vouchers
+            and vouchers["owned"] >= vouchers["required"]
         )
     for prefix in range(321, 329):
         dual = rows.get(f"{prefix}3")
@@ -109,6 +111,11 @@ def calculate_growth_materials(budget, materials):
     summary["manual_chips"] = any(
         row["id"].startswith("32") for row in summary["materials"]
     )
+    for row in summary["materials"] + summary["crafting"] + summary["missing"]:
+        iid = row["id"]
+        row["owned"] = budget.inventory.get(iid)
+        if row["owned"] is None and iid in budget.display_inventory:
+            row["display_owned"] = budget.display_inventory[iid]
     return summary
 
 

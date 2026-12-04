@@ -27,6 +27,7 @@ import {
   formatDelta,
   formatLocalDateTime,
   formatNumber,
+  formatStock,
   formatRelative,
   formatTimestamp,
   groupItemsByTier,
@@ -72,6 +73,34 @@ function categoriesOf(entries) {
   }
   return result
 }
+
+it('区分芯片相关库存中的未知与实测零值', () => {
+  const rows = flattenItems(categoriesOf({ J芯片相关: { 采购凭证: null, 芯片助剂: 0 } }))
+  expect(rows.map((row) => formatStock(row.number))).toEqual(['—', '0'])
+  expect(filterItems(rows, { stockFilter: 'empty' }).map((row) => row.name)).toEqual(['芯片助剂'])
+  expect(filterItems(rows, { query: '=0' }).map((row) => row.name)).toEqual(['芯片助剂'])
+  expect(buildFavoriteHighlights(rows, ['采购凭证'])[0].compact).toBe('—')
+})
+
+it('库存历史跳过未知余额，保留实测零值，跳过旧完整快照缺项', () => {
+  const known = { at: 100, items: { 采购凭证: 841, 芯片助剂: 0 }, complete: true }
+  const unknown = { at: 200, items: { 采购凭证: null, 芯片助剂: null }, complete: true }
+  const zero = { at: 300, items: { 采购凭证: 0, 芯片助剂: 3 }, complete: true }
+  const legacy = { at: 400, items: {}, complete: true }
+  const detail = buildDeltaDetail([known, unknown])
+  expect(detail.deltas.size).toBe(0)
+  expect(detail.unobserved.has('采购凭证')).toBe(true)
+  expect(buildDeltaDetail([unknown, zero]).deltas.size).toBe(0)
+  expect(buildDeltaDetail([known, zero]).deltas.get('采购凭证')).toBe(-841)
+  expect(buildItemHistory([known, unknown, zero], '采购凭证')).toEqual([
+    { at: 100, value: 841 },
+    { at: 300, value: 0 }
+  ])
+  expect(buildItemHistory([known, unknown, zero, legacy], '芯片助剂')).toEqual([
+    { at: 100, value: 0 },
+    { at: 300, value: 3 }
+  ])
+})
 
 describe('parseDepotResponse', () => {
   it('reads the current wrapped shape', () => {
@@ -559,6 +588,26 @@ describe('summarizeItemHistory', () => {
 })
 
 describe('computeDrawCount', () => {
+  it('跳过含空读数的折算点，保留可计算的档位及实测零值', () => {
+    expect(computeDrawCount({ 合成玉: 600, '玉+卷': null })).toBeNaN()
+    expect(computeDrawCount({ 合成玉: 600, 源石碎片: null }, '玉+卷+石')).toBe(1)
+    expect(computeDrawCount({ 合成玉: 600, 源石碎片: null }, '额外+碎片')).toBeNaN()
+    const snapshots = [
+      { at: 100, complete: true, items: { 合成玉: 600, 高级作战记录: 1 } },
+      { at: 200, complete: true, items: { 合成玉: null, 高级作战记录: null } },
+      { at: 300, complete: true, items: { 合成玉: 0, 高级作战记录: 0 } }
+    ]
+    for (const [name, initial] of [
+      ['玉+卷', 1],
+      ['全部经验（计算）', 2000]
+    ]) {
+      expect(buildItemHistory(snapshots, name)).toEqual([
+        { at: 100, value: initial },
+        { at: 300, value: 0 }
+      ])
+    }
+  })
+
   const derived = {
     '玉+卷': 20,
     '玉+卷+石': 23,

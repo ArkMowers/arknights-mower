@@ -202,3 +202,124 @@ def test_invalidated_quantity_stays_unknown_until_a_new_explicit_observation(
     assert view_counts(categories)[name] == 0
     assert record.get_inventory_counts()[name] == 0
     assert json.loads(exported)[key_mapping[name][0]] == 0
+
+
+def test_unconfirmed_catalyst_exchange_retains_balances_in_both_inventory_views(stock):
+    from arknights_mower.utils.growth import calculate_growth_materials
+    from arknights_mower.utils.maa_catalyst import (
+        begin_purchase,
+        finish_purchase,
+        record_shop_balances,
+    )
+    from arknights_mower.utils.mastery_materials import MaterialBudget
+
+    scans(stock, [])
+    skills = {"items": {"32001": {"name": "芯片助剂"}, "4006": {"name": "采购凭证"}}}
+
+    def cloud(at, vouchers, owned=0):
+        items = [
+            {"id": "32001", "count": str(owned)},
+            {"id": "4006", "count": str(vouchers)},
+        ]
+        (stock / "cultivate.json").write_text(
+            json.dumps(
+                {
+                    "_mower_player": {"uid": "test"},
+                    "_mower_inventory_observed_at": at,
+                    "data": {"items": items},
+                }
+            )
+        )
+
+    def check(expected, at):
+        page, exported, _ = depot.读取仓库(记录快照时刻=at)
+        history = depot.读取仓库历史()[-1]["items"]
+        budget = MaterialBudget.growth_preview(
+            {"_mower_player": {"uid": "test"}}, skills
+        )
+        summary = calculate_growth_materials(
+            budget, [{"id": "32001", "count": 4}, {"id": "4006", "count": 1}]
+        )
+        owned = {
+            row["id"]: row.get("display_owned", row["owned"])
+            for row in summary["materials"]
+        }
+        assert summary["craftable"] is (at != 200)
+        if at == 200:
+            assert all(row["owned"] is None for row in summary["materials"])
+            assert not calculate_growth_materials(budget, [{"id": "4006", "count": 1}])[
+                "available"
+            ]
+        for iid, name in (("32001", "芯片助剂"), ("4006", "采购凭证")):
+            assert page["J芯片相关"][name]["number"] == expected.get(iid)
+            assert history[name] == owned[iid] == expected.get(iid)
+            assert (iid in json.loads(exported)) == (iid in expected)
+
+    cloud(100, 841)
+    check({"32001": 0, "4006": 841}, 100)
+    token = begin_purchase("test", 3)
+    assert token
+    finish_purchase(token)
+    check({"32001": 0, "4006": 841}, 200)
+    assert record_shop_balances("test", token, {"芯片助剂": 3, "采购凭证": 571})
+    cloud(9999999998, 841)
+    check({"32001": 3, "4006": 571}, 9999999998)
+    cloud(9999999999, 571, 3)
+    check({"32001": 3, "4006": 571}, 9999999999)
+
+
+def test_interrupted_work_keeps_display_values_until_observed(stock):
+    from arknights_mower.utils.growth import calculate_growth_materials
+    from arknights_mower.utils.mastery_materials import MaterialBudget
+
+    names = ["先锋双芯片", "先锋芯片组", "芯片助剂"]
+    skills = {"items": {key_mapping[name][0]: {"name": name} for name in names}}
+    scans(stock, [])
+    record.save_inventory_counts({"先锋双芯片": 3, "先锋芯片组": 0})
+    with patch.object(record, "datetime") as clock:
+        clock.now.return_value.timestamp.return_value = 200
+        for _ in range(2):
+            record.invalidate_workshop_inventory(names, keep_last_confirmed=True)
+    for timestamp in (201, 202):
+        categories, exported, _ = depot.读取仓库(记录快照时刻=timestamp)
+        page = view_counts(categories)
+        assert [page[name] for name in names] == [3, 0, None]
+        budget = MaterialBudget.growth_preview({}, skills)
+        summary = calculate_growth_materials(
+            budget, [{"id": key_mapping[name][0], "count": 1} for name in names]
+        )
+        owned = {
+            row["name"]: row.get("display_owned", row["owned"])
+            for row in summary["materials"]
+        }
+        assert [owned[name] for name in names] == [3, 0, None]
+        dual_only = calculate_growth_materials(budget, [{"id": "3213", "count": 1}])
+        assert not dual_only["available"] and not dual_only["craftable"]
+        assert dual_only["missing"]
+        assert dual_only["materials"][0]["owned"] is None
+        assert dual_only["materials"][0]["display_owned"] == 3
+        assert not record.get_inventory_counts(names)
+        assert all(key_mapping[name][0] not in json.loads(exported) for name in names)
+        history = depot.读取仓库历史()[-1]["items"]
+        assert all(name in history and history[name] is None for name in names)
+        assert not record.restore_cached_inventory_counts([(100, {names[0]: 99})])
+    record.save_inventory_counts(
+        {names[0]: 0}, scanned_counts={names[0]: 0}, scanned_at=301
+    )
+    assert record.get_inventory_counts(names) == {names[0]: 0}
+    assert record.get_inventory_counts(names, for_display=True) == {
+        names[0]: 0,
+        names[1]: 0,
+        names[2]: None,
+    }
+
+
+def test_opening_empty_depot_cannot_establish_zero_stock(stock):
+    scans(stock, [])
+    page, exported, _ = depot.读取仓库(记录快照时刻=100)
+    history = depot.读取仓库历史()[-1]["items"]
+    for name in ("糖组", "招聘许可", "龙门币", "芯片助剂"):
+        assert view_counts(page)[name] is None
+        assert history[name] is None
+        assert name not in record.get_inventory_counts()
+        assert key_mapping[name][0] not in json.loads(exported)

@@ -57,6 +57,27 @@ def write_snapshot(path, at, counts, complete=False):
         writer.writerow([at, json.dumps(counts), json.dumps({"完整": complete})])
 
 
+def test_newer_merged_balances_override_older_or_same_time_cached_values(cached):
+    cached.payload["data"]["items"].extend(
+        [{"id": "32001", "count": "3"}, {"id": "4006", "count": "841"}]
+    )
+    cached.syncer.record_path.write_text(json.dumps(cached.payload))
+    write_snapshot(
+        cached.path / "depotresult.csv", 200, {"采购凭证": 841, "芯片助剂": 3}
+    )
+    write_snapshot(
+        cached.path / "depotmerged.csv",
+        200,
+        {"采购凭证": None, "芯片助剂": 0},
+        complete=True,
+    )
+
+    depot.restore_cached_inventory()
+    stock = cached.db.get_inventory_counts()
+    assert "采购凭证" not in stock
+    assert stock["芯片助剂"] == 0
+
+
 @pytest.mark.parametrize("failure", ["no_binding", "exception"])
 def test_failed_sync_skips_scan_and_restores_missing_counts_from_existing_files(
     cached, monkeypatch, failure

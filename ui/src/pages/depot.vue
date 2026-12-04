@@ -764,7 +764,7 @@
                 class="inventory-card"
                 :class="{
                   'is-derived': row.derived,
-                  'is-empty': !(row.number > 0)
+                  'is-empty': row.number === 0
                 }"
                 tabindex="0"
                 @click="openDetail(row)"
@@ -805,8 +805,8 @@
                   </div>
 
                   <div class="card-stock-row">
-                    <span class="card-stock-number" :class="{ 'zero-stock': !(row.number > 0) }">
-                      {{ formatNumber(row.number) }}
+                    <span class="card-stock-number" :class="{ 'zero-stock': row.number === 0 }">
+                      {{ formatStock(row.number) }}
                     </span>
                   </div>
                 </div>
@@ -899,7 +899,7 @@
             </div>
             <div class="detail-stock-line">
               <span class="detail-stock-label">当前库存</span>
-              <span class="detail-stock-count">{{ formatNumber(detailItem.number) }}</span>
+              <span class="detail-stock-count">{{ formatStock(detailItem.number) }}</span>
             </div>
           </div>
         </div>
@@ -1133,7 +1133,7 @@
                 v-for="row in group.rows"
                 :key="row.name"
                 class="export-item-card"
-                :class="{ 'is-zero': !(row.number > 0), 'is-derived': row.derived }"
+                :class="{ 'is-zero': row.number === 0, 'is-derived': row.derived }"
               >
                 <div class="export-item-icon-box">
                   <img class="export-item-icon" :src="itemIconUrl(row.icon)" :alt="row.name" />
@@ -1151,8 +1151,8 @@
                     <span v-if="row.derived" class="export-derived-pill">折算</span>
                   </div>
                   <div class="export-item-stock-row">
-                    <span class="export-item-stock" :class="{ 'zero-stock': !(row.number > 0) }">
-                      {{ formatNumber(row.number) }}
+                    <span class="export-item-stock" :class="{ 'zero-stock': row.number === 0 }">
+                      {{ formatStock(row.number) }}
                     </span>
                   </div>
                 </div>
@@ -1223,6 +1223,7 @@ import {
   formatDelta,
   formatLocalDateTime,
   formatNumber,
+  formatStock,
   formatRelative,
   formatTimestamp,
   groupItemsByTier,

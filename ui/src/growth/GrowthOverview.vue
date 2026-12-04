@@ -296,7 +296,8 @@ function formatCount(value) {
               class="gp-overview__resource"
             >
               <img :src="materialIcon(resource)" :alt="resource.name" loading="lazy" />
-              {{ resource.name }} ×{{ formatCount(resource.count) }}
+              {{ resource.name }}
+              {{ resource.owned === null ? '—' : '×' + formatCount(resource.count) }}
             </span>
           </div>
           <div class="gp-overview__material-actions">

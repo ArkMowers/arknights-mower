@@ -190,6 +190,24 @@ def test_create_uses_defaults_and_selected_groups_while_preserving_access(storag
         )
 
 
+@pytest.mark.parametrize("inherit", [True, False])
+def test_retained_inventory_follows_inventory_group(storage, inherit):
+    from arknights_mower.solvers import record
+
+    with closing(sqlite3.connect(storage("@app/tmp/data.db"))) as conn, conn:
+        for statement in record._DB_TABLE_STMTS:
+            conn.execute(statement)
+        conn.execute("INSERT INTO inventory_last_confirmed VALUES ('芯片助剂', 3)")
+    _create("库存副本", ["inventory"] if inherit else [])
+    if inherit:
+        assert _read_table(storage, "inventory_last_confirmed") == [("芯片助剂", 3)]
+    else:
+        with closing(sqlite3.connect(storage("@app/tmp/data.db"))) as conn:
+            assert not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='inventory_last_confirmed'"
+            ).fetchone()
+
+
 def test_outgoing_edits_are_saved_and_each_configuration_round_trips(storage):
     original = profiles.list_profiles()["active_id"]
     new = _create("第二套", ["inventory"])
