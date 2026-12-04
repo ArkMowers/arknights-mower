@@ -949,6 +949,8 @@ def test_unbuilt_rooms_receive_no_clicks():
         ("delayed", 1, True),
         ("selector_at_deadline", 1, True),
         ("first_click_lost", 2, True),
+        ("slow_retry_revalidation", 2, True),
+        ("retry_revalidation_timeout", 1, False),
         ("connecting_then_selection", 1, True),
         ("connecting_then_original_room", 2, True),
         ("unchanged", 2, False),
@@ -1008,6 +1010,8 @@ def test_activity_selection_entry_requires_the_confirmed_page(
                 opens_at = now + 2
             elif transition == "selector_at_deadline":
                 opens_at = now + 3
+            elif transition == "slow_retry_revalidation" and len(clicks) == 2:
+                opens_at = now + 2.5
             elif transition == "connecting_then_selection":
                 connected_at = opens_at = now + 2
             elif transition == "connecting_then_original_room":
@@ -1029,8 +1033,14 @@ def test_activity_selection_entry_requires_the_confirmed_page(
             return "进驻总览"
         if observed_page in ("room", "other_room"):
             if scope == obj.ACTIVITY_TITLE:
+                if transition == "slow_retry_revalidation" and len(clicks) == 1:
+                    advance(0.75)
                 return "活动室B306" if observed_page == "room" else "活动室B206"
             if scope == ((1260, 15), (1860, 110)):
+                if transition == "slow_retry_revalidation" and len(clicks) == 1:
+                    advance(0.5)
+                if transition == "retry_revalidation_timeout" and len(clicks) == 1:
+                    advance(3.5)
                 return "当前使用者信息"
         if observed_page == "selection" and scope == confirm_scope:
             if transition == "stale_late_ocr" and page == "selection":
@@ -1066,7 +1076,8 @@ def test_activity_selection_entry_requires_the_confirmed_page(
         obj._replace.assert_not_called()
     assert len(clicks) == expected_clicks
     if expected_clicks == 2:
-        assert clicks[1] == clicks[0] + 3
+        revalidation = 1.25 if transition == "slow_retry_revalidation" else 0
+        assert clicks[1] == clicks[0] + 3 + revalidation
     if transition == "connecting_timeout":
         assert now == clicks[0] + 3
     if transition == "inspection_timeout":

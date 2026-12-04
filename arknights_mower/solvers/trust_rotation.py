@@ -473,10 +473,12 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
         profile = self.performance_profile
         for attempt in range(2):
             self._check_budget()
-            deadline = min(self.deadline, monotonic() + profile.transition_timeout)
             try:
-                with self.observation_deadline(deadline):
-                    if attempt:
+                if attempt:
+                    recheck_deadline = min(
+                        self.deadline, monotonic() + profile.transition_timeout
+                    )
+                    with self.observation_deadline(recheck_deadline):
                         self.recog.update()
                         if self.find("connecting"):
                             break
@@ -491,12 +493,15 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
                             or "当前使用者信息" not in self._text(self.ACTIVITY_PANEL)
                         ):
                             break
-                    self.tap((1560, 460), interval=profile.poll_interval)
+                        self._observation_remaining()
+                self.tap((1560, 460), interval=0)
+                deadline = min(self.deadline, monotonic() + profile.transition_timeout)
+                with self.observation_deadline(deadline):
                     while True:
+                        self.sleep(profile.poll_interval)
                         self._wait_for_ready(profile.poll_interval)
                         if self._activity_selection_confirmed():
                             return
-                        self.sleep(profile.poll_interval)
             except ObservationTimeout:
                 self._check_budget()
         raise TrustReadingError("未确认进入活动室选人页面")
