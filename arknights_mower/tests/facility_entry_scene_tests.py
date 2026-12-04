@@ -171,6 +171,62 @@ def test_room_entry_network_wait_does_not_restart_game(
     solver.tap.assert_called_once()
 
 
+@pytest.mark.parametrize("response_at", [3.4, None], ids=["late-room", "timeout"])
+def test_run_order_reentry_observes_room_after_entry_wait_expires(
+    entry_modules, monkeypatch, response_at
+):
+    from arknights_mower.utils import config
+    from arknights_mower.utils import solver as solver_utils
+
+    room = "room_1_1"
+    solver = entry_solver(entry_modules, monkeypatch, room)
+    recog = solver.recog
+    map_find = recog.find.side_effect
+    elapsed = 0.0
+    deadline = 6.0
+    monkeypatch.setattr(config.conf, "selection_transition_timeout", 2.5)
+    monkeypatch.setattr(config.conf, "screenshot_interval", 100)
+    monkeypatch.setattr(entry_modules.mixin, "perf_counter", lambda: elapsed)
+    monkeypatch.setattr(entry_modules.scheduler, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(
+        solver_utils, "time", SimpleNamespace(monotonic=lambda: elapsed)
+    )
+    solver.back_to_index = MagicMock()
+    solver.back_to_infrastructure = MagicMock()
+
+    def room_visible():
+        return solver.tap.called and response_at is not None and elapsed >= response_at
+
+    def find(name, *args, **kwargs):
+        if not solver.tap.called:
+            return map_find(name, *args, **kwargs)
+        _ = recog.img
+        if name == "room_detail" and room_visible():
+            return ((100, 100), (200, 200))
+        return None
+
+    def sleep(interval):
+        nonlocal elapsed
+        elapsed += interval
+        recog.update()
+
+    def tap(*args, interval):
+        sleep(interval)
+
+    recog.find.side_effect = find
+    solver.detect_room.side_effect = lambda: room if room_visible() else ""
+    solver.sleep.side_effect = sleep
+    solver.tap.side_effect = tap
+
+    result = solver._wait_for_run_order_room_or_confirmation(room, deadline)
+
+    assert result is (response_at is not None)
+    assert elapsed == pytest.approx(response_at or deadline)
+    solver.tap.assert_called_once()
+    solver.back_to_index.assert_not_called()
+    solver.back_to_infrastructure.assert_not_called()
+
+
 @pytest.mark.parametrize("planned", [False, True], ids=["legacy", "support-plan"])
 def test_support_swap_dispatch_confirms_room_before_consuming_task(
     entry_modules, monkeypatch, offline_maintenance, income_db, planned

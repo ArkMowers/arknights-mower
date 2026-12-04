@@ -34,6 +34,7 @@ from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     AgentSelectionPageChanged,
     BaseMixin,
+    RoomEntryUnconfirmed,
     agent_card_selected,
     fixed_selection_profile,
     selection_shows_power_plant,
@@ -17516,6 +17517,9 @@ class BaseSchedulerSolver(
                 except ObservationTimeout:
                     self._observation_remaining()
                     return False
+                except RoomEntryUnconfirmed:
+                    # 进房画面仍可能迟到，沿用本次返回的剩余观察时间。
+                    pass
                 continue
             if scene == Scene.CONNECTING:
                 try:
