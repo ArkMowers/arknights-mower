@@ -480,6 +480,15 @@ def test_logged_activity_trust_is_read_in_its_upright_orientation(
     obj.tap.assert_not_called()
 
 
+def test_logged_activity_title_excludes_level_glyphs(
+    activity_69_frame, local_trust_ocr, monkeypatch
+):
+    obj = solver()
+    obj.recog.img = activity_69_frame
+    monkeypatch.setattr(trust.rapidocr, "engine", local_trust_ocr)
+    assert obj._text(obj.ACTIVITY_TITLE) == "活动室B106"
+
+
 @pytest.mark.parametrize("prefer_low", [False, True])
 def test_logged_activity_trust_allows_inspecting_all_remaining_rooms(
     activity_69_frame, local_trust_ocr, prefer_low, monkeypatch
@@ -938,6 +947,7 @@ def test_unbuilt_rooms_receive_no_clicks():
     [
         ("immediate", 1, True),
         ("delayed", 1, True),
+        ("selector_at_deadline", 1, True),
         ("first_click_lost", 2, True),
         ("connecting_then_selection", 1, True),
         ("connecting_then_original_room", 2, True),
@@ -945,7 +955,7 @@ def test_unbuilt_rooms_receive_no_clicks():
         ("other_room", 1, False),
         ("connecting_timeout", 1, False),
         ("inspection_timeout", 1, False),
-        ("late_ocr", 1, False),
+        ("stale_late_ocr", 1, False),
     ],
 )
 def test_activity_selection_entry_requires_the_confirmed_page(
@@ -963,6 +973,7 @@ def test_activity_selection_entry_requires_the_confirmed_page(
     )
     obj._assignment_trust = Mock(return_value=200)
     now, page, opens_at, connected_at = 0.0, "map", None, None
+    observed_page = page
     clicks = []
     confirm_scope = ((1350, 970), (1770, 1075))
 
@@ -975,6 +986,10 @@ def test_activity_selection_entry_requires_the_confirmed_page(
         if opens_at is not None and now >= opens_at and page == "room":
             page = "selection"
 
+    def observe():
+        nonlocal observed_page
+        observed_page = page
+
     def tap(point):
         nonlocal page, opens_at, connected_at
         assert not connecting()
@@ -984,13 +999,15 @@ def test_activity_selection_entry_requires_the_confirmed_page(
         elif point == (1560, 460):
             assert page == "room"
             clicks.append(now)
-            if transition in ("immediate", "late_ocr") or (
+            if transition in ("immediate", "stale_late_ocr") or (
                 len(clicks) == 2
                 and transition in ("first_click_lost", "connecting_then_original_room")
             ):
                 opens_at = now + 0.5
             elif transition == "delayed":
                 opens_at = now + 2
+            elif transition == "selector_at_deadline":
+                opens_at = now + 3
             elif transition == "connecting_then_selection":
                 connected_at = opens_at = now + 2
             elif transition == "connecting_then_original_room":
@@ -1006,17 +1023,19 @@ def test_activity_selection_entry_requires_the_confirmed_page(
             pytest.fail(f"Unexpected tap at {point}")
 
     def text_at(scope):
+        nonlocal page
         assert not connecting()
-        if page == "map" and scope == ((25, 120), (360, 245)):
+        if observed_page == "map" and scope == ((25, 120), (360, 245)):
             return "进驻总览"
-        if page in ("room", "other_room"):
-            if scope == ((620, 15), (1020, 100)):
-                return "活动室B306" if page == "room" else "活动室B206"
+        if observed_page in ("room", "other_room"):
+            if scope == obj.ACTIVITY_TITLE:
+                return "活动室B306" if observed_page == "room" else "活动室B206"
             if scope == ((1260, 15), (1860, 110)):
                 return "当前使用者信息"
-        if page == "selection" and scope == confirm_scope:
-            if transition == "late_ocr":
+        if observed_page == "selection" and scope == confirm_scope:
+            if transition == "stale_late_ocr" and page == "selection":
                 advance(3)
+                page = "other_room"
             return "确认"
         return ""
 
@@ -1025,13 +1044,14 @@ def test_activity_selection_entry_requires_the_confirmed_page(
         obj._require("确认", confirm_scope)
         opens_at = None
         page = "room"
+        observe()
         return "replaced"
 
     monkeypatch.setattr(trust, "monotonic", lambda: now)
     monkeypatch.setattr(solver_module, "time", SimpleNamespace(monotonic=lambda: now))
     monkeypatch.setattr(solver_module, "csleep", advance)
     obj.recog.find = Mock(side_effect=lambda *args: connecting())
-    obj.recog.update = Mock()
+    obj.recog.update = observe
     obj.device = SimpleNamespace(tap=Mock(side_effect=tap))
     obj._text = text_at
     obj._replace = Mock(side_effect=replace)

@@ -149,7 +149,7 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
     SELECTOR_NAME = ((20, 160), (350, 205))
     SELECTOR_CONFIRM = ((1350, 970), (1770, 1075))
     ACTIVITY_NAME = ((1440, 650), (1690, 695))
-    ACTIVITY_TITLE = ((620, 15), (1020, 100))
+    ACTIVITY_TITLE = ((620, 15), (840, 100))
     ACTIVITY_PANEL = ((1260, 15), (1860, 110))
 
     ASSISTANT_POINTS = ((635, 350), (275, 800), (515, 800), (755, 800), (995, 800))
@@ -462,6 +462,11 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
             self.assistant_names[index] = name
         return "replaced"
 
+    def _activity_selection_confirmed(self):
+        confirm = self._text(self.SELECTOR_CONFIRM)
+        self._observation_remaining()
+        return "确认" in confirm
+
     def _open_activity_selection(self, title):
         room_id = re.compile(r"活动室\s*(B\d{3})(?!\d)")
         room = room_id.search(title)
@@ -472,7 +477,12 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
             try:
                 with self.observation_deadline(deadline):
                     if attempt:
-                        if room is None or self.find("connecting"):
+                        self.recog.update()
+                        if self.find("connecting"):
+                            break
+                        if self._activity_selection_confirmed():
+                            return
+                        if room is None:
                             break
                         observed = room_id.search(self._text(self.ACTIVITY_TITLE))
                         if (
@@ -484,9 +494,7 @@ class TrustRotationSolver(SceneGraphSolver, BaseMixin):
                     self.tap((1560, 460), interval=profile.poll_interval)
                     while True:
                         self._wait_for_ready(profile.poll_interval)
-                        confirm = self._text(self.SELECTOR_CONFIRM)
-                        self._observation_remaining()
-                        if "确认" in confirm:
+                        if self._activity_selection_confirmed():
                             return
                         self.sleep(profile.poll_interval)
             except ObservationTimeout:
