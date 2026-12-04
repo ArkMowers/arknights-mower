@@ -34,6 +34,7 @@ from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     AgentSelectionPageChanged,
     BaseMixin,
+    RoomEntryUnconfirmed,
     agent_card_selected,
     fixed_selection_profile,
     selection_shows_power_plant,
@@ -17190,8 +17191,12 @@ class BaseSchedulerSolver(
             ) or self.find("room_detail"):
                 return True
             if self.find(template, score=0.9):
-                # 原按钮仍在时回房读结果；按钮已消失则等待迟到的二次确认。
-                self.back(interval=min(0.2, remaining))
+                if template == "confirm_blue" and room.startswith("room_"):
+                    self._return_from_run_order_selection(
+                        room, observation, deadline=deadline
+                    )
+                else:
+                    self.back(interval=min(0.2, remaining))
                 return True
             self.sleep(
                 min(self.performance_profile.screenshot_interval / 1000, remaining)
@@ -17275,6 +17280,12 @@ class BaseSchedulerSolver(
         except RunOrderConfirmationUnresolved:
             # 追加观察已结束，沿用一次正常退页实读；不再获得额外等待。
             if self.find("room_detail"):
+                if (
+                    self.task.type == TaskTypes.RUN_ORDER
+                    and room.startswith("room_")
+                    and (self.detect_room() != room or self.find("double_confirm/main"))
+                ):
+                    raise
                 return
             if self.scene() == Scene.INFRA_ARRANGE:
                 self.back(interval=0.2)
@@ -17373,8 +17384,14 @@ class BaseSchedulerSolver(
                     self.sleep(0.2)
                     continue
                 if submission_observed:
-                    # 提交反馈结束后仍显示选人页，也可能已经进驻；返回房间由调用方实读核验。
-                    self.back(interval=0.2)
+                    if (
+                        self.task.type == TaskTypes.RUN_ORDER
+                        and template == "confirm_blue"
+                        and room.startswith("room_")
+                    ):
+                        self._return_from_run_order_selection(room, observation)
+                    else:
+                        self.back(interval=0.2)
                     break
                 if clicks and not retry_ready:
                     # 可能仍是点击前的旧帧；再观察一次才判断点击未生效。
@@ -17429,6 +17446,92 @@ class BaseSchedulerSolver(
                 if self._observe_run_order_confirmation(room, template, observation):
                     continue
                 raise RecognizeError("干员确认画面仍未稳定，返回房间重试")
+
+    def _return_from_run_order_selection(self, room, observation, *, deadline=None):
+        if self.find("arrange_confirm"):
+            return
+        timeout = self.performance_profile.transition_timeout
+        for attempt in range(2):
+            started = monotonic()
+            transition_deadline = started + timeout
+            if deadline is not None:
+                transition_deadline = min(deadline, transition_deadline)
+                if transition_deadline <= started:
+                    break
+            self.back(interval=min(0.2, transition_deadline - started))
+            if self._wait_for_run_order_room_or_confirmation(room, transition_deadline):
+                return
+            if (
+                attempt
+                or self.scene()
+                not in (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
+                or not self.find("confirm_blue", score=0.9)
+                or self.find("confirm")
+                or self.find("double_confirm/main")
+            ):
+                break
+
+        pending = getattr(self.task, "run_order_confirmation_pending", None)
+        if (
+            deadline is None
+            and pending
+            and pending["room"] == room
+            and pending["submitted"]
+            and not pending["exhausted"]
+        ):
+            deadline = observation.enter_context(
+                self._run_order_confirmation_observation()
+            )
+        if deadline is not None:
+            if self._wait_for_run_order_room_or_confirmation(room, deadline):
+                return
+            raise ObservationTimeout("提交换人后回房超时")
+        raise RecognizeError(f"提交换人后未确认回到{self.translate_room(room)}")
+
+    def _wait_for_run_order_room_or_confirmation(self, room, deadline):
+        poll_interval = self.performance_profile.poll_interval
+        reentered = False
+        while True:
+            self._observation_remaining()
+            scene = self.scene()
+            if scene != Scene.CONNECTING and (
+                self.find("arrange_confirm")
+                or (
+                    scene == Scene.INFRA_DETAILS
+                    and self.detect_room() == room
+                    and not self.find("double_confirm/main")
+                )
+            ):
+                return monotonic() <= deadline
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                return False
+            if (
+                not reentered
+                and scene == Scene.INFRA_MAIN
+                and self.find("control_central")
+                and not self.find("double_confirm/main")
+            ):
+                reentered = True
+                try:
+                    with self.observation_deadline(deadline):
+                        self.enter_room(room, max_attempts=1)
+                except ObservationTimeout:
+                    self._observation_remaining()
+                    return False
+                except RoomEntryUnconfirmed:
+                    # 进房画面仍可能迟到，沿用本次返回的剩余观察时间。
+                    pass
+                continue
+            if scene == Scene.CONNECTING:
+                try:
+                    with self.observation_deadline(deadline):
+                        if self.waiting_solver(restart_on_timeout=False):
+                            continue
+                except ObservationTimeout:
+                    self._observation_remaining()
+                return False
+            self.sleep(min(poll_interval, remaining))
 
     def _open_check_in_detail(self):
         """训练室主页面点 arrange_check_in（屏幕左侧 ~(101,441)）开进驻信息浮窗。

@@ -93,6 +93,10 @@ class AgentSelectionPageChanged(AgentSelectionNotReady):
     """选人已退出到入住信息页，禁止继续筛选复位或选人输入。"""
 
 
+class RoomEntryUnconfirmed(RuntimeError):
+    """房间导航结束时尚未确认目标房间画面。"""
+
+
 def agent_card_selected(img, scope, *, train=False):
     """读取选人卡片四周的青蓝色选中边框。
 
@@ -2059,7 +2063,7 @@ class BaseMixin:
                 )
                 self.back_to_index()
                 self.back_to_infrastructure()
-        raise RuntimeError(f"未成功进入房间 {room}：重新定位后仍未确认房间画面")
+        raise RoomEntryUnconfirmed(f"未成功进入房间 {room}：重新定位后仍未确认房间画面")
 
     def _handle_room_entry_reward(self, room):
         """仅处理本次房间点击产生的领取页，由收取记录的拥有者确认来源。"""

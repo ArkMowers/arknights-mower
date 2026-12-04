@@ -3351,6 +3351,7 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
             low_frame_rate=False,
             transition_timeout=2,
             screenshot_interval=100,
+            poll_interval=0.1,
         )
         solver.enter_room = MagicMock()
         solver.back_to_infrastructure = MagicMock()
@@ -3541,6 +3542,7 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
         solver.sleep = MagicMock()
         solver.waiting_solver = MagicMock(side_effect=finish_submission)
         solver.back.side_effect = lambda *_args, **_kwargs: state.update(page="details")
+        solver.detect_room = MagicMock(return_value=room)
         solver.tap_confirm = BaseSchedulerSolver.tap_confirm.__get__(solver)
         return solver, room, observations, confirmations
 
