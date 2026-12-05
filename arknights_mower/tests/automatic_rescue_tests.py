@@ -3037,6 +3037,51 @@ def test_exhaustion_workers_do_not_trigger_rescue_before_shift_deadline(solver, 
     solver.enter_room.assert_not_called()
 
 
+@pytest.mark.parametrize("calculated", [False, True])
+@pytest.mark.parametrize(
+    "remaining,shift_in,expected",
+    [(55, 45, False), (10, 0, True), (0, None, True)],
+)
+def test_rescue_startup_respects_working_countdown(
+    solver, monkeypatch, calculated, remaining, shift_in, expected
+):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    setup_startup(solver)
+    config.conf.automatic_rescue_enable = True
+    data = solver.op_data
+    worker, resident = (data.operators[name] for name in PRIMARY[:2])
+    worker.exhaust_require = resident.exhaust_require = True
+    worker.mood = 0
+    worker.exhaust_time = NOW + timedelta(minutes=remaining)
+    bed = data.dorm[0]
+    resident._current_room, resident.current_index = bed.position
+    bed.name = resident.name
+    for name in PRIMARY[2:]:
+        data.operators[name].mood = 24
+    for name in COVERS:
+        data.operators[name].mood = 0
+    if calculated:
+        enable(data, NOW, monkeypatch)
+    if shift_in is not None:
+        solver.tasks.append(
+            SchedulerTask(
+                time=NOW + timedelta(minutes=shift_in),
+                task_type=TaskTypes.EXHAUST_OFF,
+                meta_data=worker.name,
+            )
+        )
+    original_tasks = list(solver.tasks)
+
+    solver._emergency_admit()
+
+    assert solver._emergency_active() is expected
+    if not expected:
+        assert solver.tasks == original_tasks
+        assert solver.tasks[0].time == NOW + timedelta(minutes=shift_in)
+    solver.enter_room.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "case,expected",
     [
@@ -3071,6 +3116,31 @@ def test_exhaust_group_uses_personal_floor_and_existing_deadline(
     assert (
         emergency_recovery.exhaust_rest_due(data, peer, solver.tasks, NOW) is expected
     )
+
+
+@pytest.mark.parametrize(
+    "lower_limit,position_changed,peer_mood,expected",
+    [
+        (0, False, 8, False),
+        (4, False, 8, True),
+        (0, True, 8, True),
+        (0, False, 0, True),
+    ],
+)
+def test_exhaust_group_countdown_applies_only_to_the_observed_worker_at_zero_floor(
+    solver, lower_limit, position_changed, peer_mood, expected
+):
+    data = solver.op_data
+    owner, peer = (data.operators[name] for name in PRIMARY[:2])
+    owner.group = peer.group = "用尽组"
+    data.groups[owner.group] = [owner.name, peer.name]
+    owner.exhaust_require = peer.exhaust_require = True
+    owner.lower_limit, owner.mood = lower_limit, 0
+    owner.exhaust_time = NOW + timedelta(minutes=10)
+    owner._projected_work_position_changed = position_changed
+    peer.lower_limit, peer.mood = 0, peer_mood
+
+    assert emergency_recovery.exhaust_rest_due(data, peer, [], NOW) is expected
 
 
 def test_rescue_training_selection_never_reads_card_mood(solver, monkeypatch):

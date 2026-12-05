@@ -172,6 +172,17 @@ def primary_names(data):
     ]
 
 
+def _exhaust_floor_reached(data, member, now):
+    if member.lower_limit == 0 and not getattr(
+        member, "_projected_work_position_changed", False
+    ):
+        deadline = member.working_zero_deadline(now)
+        if deadline is not None:
+            return deadline <= now
+    mood = _known_mood(data, member, now)
+    return mood is not None and mood <= member.lower_limit
+
+
 def exhaust_rest_due(data, op, tasks, now):
     """用尽组仅在已休息、个人下限或既有用尽任务到期时参与当前轮休。"""
     members = data.groups.get(op.group, [op.name])
@@ -180,11 +191,7 @@ def exhaust_rest_due(data, op, tasks, now):
     ]
     if not exhausted or op.is_resting():
         return True
-    if any(
-        (mood := _known_mood(data, member, now)) is not None
-        and mood <= member.lower_limit
-        for member in exhausted
-    ):
+    if any(_exhaust_floor_reached(data, member, now) for member in exhausted):
         return True
     return any(
         task.type == TaskTypes.EXHAUST_OFF
