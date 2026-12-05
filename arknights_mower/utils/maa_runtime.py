@@ -96,19 +96,6 @@ def load_maa_with_navigation(target, callback, download):
     )
 
     target = Path(target).expanduser().absolute()
-    path = navigation_cache_path(target)
-    path = path.parent.resolve() / path.name
-    installed_resources = target / "resource"
-    client_resources = target / "cache/resource"
-    shared_destination = any(
-        path.parent.is_relative_to(directory.resolve())
-        for directory in (
-            installed_resources,
-            installed_resources / "tasks",
-            client_resources,
-            client_resources / "tasks",
-        )
-    )
     if maa_in_use():
         raise MaaUpdateError("MAA 正在使用中，不能更新活动导航")
     close_idle_maa_processes(target)
@@ -117,6 +104,21 @@ def load_maa_with_navigation(target, callback, download):
             admission.enter_context(navigation_lease(target))
             with installation_lease(target, exclusive=True):
                 pass
+            # Exclude participating installers while allowing other readers.
+            admission.enter_context(installation_lease(target))
+            path = navigation_cache_path(target)
+            path = path.parent.resolve() / path.name
+            installed_resources = target / "resource"
+            client_resources = target / "cache/resource"
+            shared_destination = any(
+                path.parent.is_relative_to(directory.resolve())
+                for directory in (
+                    installed_resources,
+                    installed_resources / "tasks",
+                    client_resources,
+                    client_resources / "tasks",
+                )
+            )
             if shared_destination:
                 admission.enter_context(maa_client_guard(target))
         except MaaUpdateError as error:
@@ -126,8 +128,6 @@ def load_maa_with_navigation(target, callback, download):
             logger.info("MAA 活动导航本轮不刷新，继续使用现有资源")
             logger.debug("MAA 活动导航刷新条件不满足：%s", error)
             return load_maa_process(target, callback)
-        # Keep core/resource replacement excluded, but allow concurrent readers.
-        admission.enter_context(installation_lease(target))
         previous = None
         if path.is_file():
             with path.open("rb") as stream:

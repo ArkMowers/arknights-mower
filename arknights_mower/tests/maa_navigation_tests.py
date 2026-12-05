@@ -183,7 +183,8 @@ def test_older_resource_layout_downloads_navigation_to_root_cache(runtime):
     assert "YW-8" in runtime.loaded
 
 
-def test_rejected_refresh_restores_same_file_after_layout_change(runtime, monkeypatch):
+@pytest.mark.parametrize("reject_load", [False, True])
+def test_refresh_uses_layout_after_worker_cleanup(runtime, monkeypatch, reject_load):
     runtime.installed.unlink()
     runtime.installed.parent.rmdir()
     prior_legacy = runtime.legacy.read_bytes()
@@ -198,15 +199,24 @@ def test_rejected_refresh_restores_same_file_after_layout_change(runtime, monkey
         "arknights_mower.utils.maa_process.close_idle_maa_processes",
         switch_to_split_layout,
     )
-    runtime.asst.load.side_effect = None
-    runtime.asst.load.return_value = False
+    if reject_load:
 
-    with pytest.raises(RuntimeError, match="MAA.*资源加载失败"):
+        def reject(**kwargs):
+            assert json.loads(runtime.navigation.read_bytes()) == runtime.payload
+            return False
+
+        runtime.asst.load.side_effect = reject
+        with pytest.raises(RuntimeError, match="MAA.*资源加载失败"):
+            runtime.solver.initialize_maa()
+        assert runtime.navigation.read_bytes() == prior_split
+    else:
         runtime.solver.initialize_maa()
+        runtime.solver.append_maa_task("Fight")
+        assert runtime.solver.stages == ["YW-8"]
+        assert json.loads(runtime.navigation.read_bytes()) == runtime.payload
 
     runtime.get.assert_called_once()
     assert runtime.legacy.read_bytes() == prior_legacy
-    assert runtime.navigation.read_bytes() == prior_split
 
 
 def test_native_read_access_time_does_not_prevent_navigation_restore(runtime):
