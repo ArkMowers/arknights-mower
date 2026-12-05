@@ -183,6 +183,32 @@ def test_older_resource_layout_downloads_navigation_to_root_cache(runtime):
     assert "YW-8" in runtime.loaded
 
 
+def test_rejected_refresh_restores_same_file_after_layout_change(runtime, monkeypatch):
+    runtime.installed.unlink()
+    runtime.installed.parent.rmdir()
+    prior_legacy = runtime.legacy.read_bytes()
+    prior_split = b'{"Split-8": {}}'
+    runtime.navigation.write_bytes(prior_split)
+
+    def switch_to_split_layout(_target):
+        runtime.installed.parent.mkdir()
+        runtime.installed.write_text('{"FightBegin": {}}', encoding="utf-8")
+
+    monkeypatch.setattr(
+        "arknights_mower.utils.maa_process.close_idle_maa_processes",
+        switch_to_split_layout,
+    )
+    runtime.asst.load.side_effect = None
+    runtime.asst.load.return_value = False
+
+    with pytest.raises(RuntimeError, match="MAA.*资源加载失败"):
+        runtime.solver.initialize_maa()
+
+    runtime.get.assert_called_once()
+    assert runtime.legacy.read_bytes() == prior_legacy
+    assert runtime.navigation.read_bytes() == prior_split
+
+
 def test_native_read_access_time_does_not_prevent_navigation_restore(runtime):
     previous = b'{"Previous-8": {"algorithm": "JustReturn"}}\n'
     runtime.navigation.write_bytes(previous)
@@ -230,17 +256,49 @@ def test_other_mower_reader_skips_navigation_download_and_allows_connection(runt
     runtime.asst.return_value.connect.assert_called_once()
 
 
-def test_loaded_client_does_not_block_normal_initialization(runtime, monkeypatch):
+def test_loaded_client_allows_private_navigation_refresh_and_dispatch(
+    runtime, monkeypatch
+):
     from arknights_mower.utils.maa_update import MaaUpdateError
 
-    previous = b'{"Previous": {}}'
-    runtime.navigation.write_bytes(previous)
+    runtime.navigation.write_bytes(b'{"Previous": {}}')
+    client_navigation = runtime.target / "cache/resource/tasks/tasks.json"
+    client_navigation.parent.mkdir(parents=True)
+    client_payload = b'{"Standalone-8": {}}'
+    client_navigation.write_bytes(client_payload)
     guard = MagicMock(side_effect=MaaUpdateError("MAA 核心仍被其他进程使用"))
     monkeypatch.setattr("arknights_mower.utils.maa_process.maa_client_guard", guard)
+
     runtime.solver.initialize_maa()
-    guard.assert_called_once()
+    runtime.solver.append_maa_task("Fight")
+
+    runtime.get.assert_called_once()
+    assert json.loads(runtime.navigation.read_bytes()) == runtime.payload
+    assert runtime.solver.stages == ["YW-8"]
+    assert client_navigation.read_bytes() == client_payload
+
+
+def test_loaded_client_protects_aliased_navigation(runtime, monkeypatch):
+    from arknights_mower.utils.maa_update import MaaUpdateError
+
+    client_tasks = runtime.target / "cache/resource/tasks"
+    client_tasks.parent.mkdir(parents=True)
+    if os.name == "nt":
+        from _winapi import CreateJunction
+
+        CreateJunction(str(runtime.navigation.parent), str(client_tasks))
+    else:
+        client_tasks.symlink_to(runtime.navigation.parent, target_is_directory=True)
+    client_navigation = client_tasks / "tasks.json"
+    client_payload = b'{"Standalone-8": {}}'
+    client_navigation.write_bytes(client_payload)
+    guard = MagicMock(side_effect=MaaUpdateError("Client occupied"))
+    monkeypatch.setattr("arknights_mower.utils.maa_process.maa_client_guard", guard)
+
+    runtime.solver.initialize_maa()
+
+    assert client_navigation.read_bytes() == client_payload
     runtime.get.assert_not_called()
-    assert runtime.navigation.read_bytes() == previous
     runtime.asst.return_value.connect.assert_called_once()
 
 

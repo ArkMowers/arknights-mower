@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 from arknights_mower.utils.maa_backup import (
@@ -97,6 +97,18 @@ def load_maa_with_navigation(target, callback, download):
 
     target = Path(target).expanduser().absolute()
     path = navigation_cache_path(target)
+    path = path.parent.resolve() / path.name
+    installed_resources = target / "resource"
+    client_resources = target / "cache/resource"
+    shared_destination = any(
+        path.parent.is_relative_to(directory.resolve())
+        for directory in (
+            installed_resources,
+            installed_resources / "tasks",
+            client_resources,
+            client_resources / "tasks",
+        )
+    )
     if maa_in_use():
         raise MaaUpdateError("MAA 正在使用中，不能更新活动导航")
     close_idle_maa_processes(target)
@@ -105,7 +117,8 @@ def load_maa_with_navigation(target, callback, download):
             admission.enter_context(navigation_lease(target))
             with installation_lease(target, exclusive=True):
                 pass
-            admission.enter_context(maa_client_guard(target))
+            if shared_destination:
+                admission.enter_context(maa_client_guard(target))
         except MaaUpdateError as error:
             admission.close()
             from arknights_mower.utils.log import logger
@@ -123,9 +136,13 @@ def load_maa_with_navigation(target, callback, download):
                 raise MaaCallError(
                     "load", detail="活动导航缓存超过大小限制，请检查缓存文件"
                 )
-        download(target)
+        download(path)
         written = identity(path)
         try:
+            if not shared_destination:
+                # Keep client exclusion during shared resource loading when available.
+                with suppress(MaaUpdateError):
+                    admission.enter_context(maa_client_guard(target))
             return load_maa_process(target, callback)
         except BaseException:
             try:

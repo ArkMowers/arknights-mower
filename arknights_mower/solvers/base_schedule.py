@@ -25393,14 +25393,10 @@ class BaseSchedulerSolver(
         if line is not None:
             logger.log(line.level, line.text, extra={"log_group": "maa-integration"})
 
-    def update_maa_navigation(self, path):
+    def update_maa_navigation(self, ota_tasks_path):
         """Download navigation atomically, falling back to an intact local cache."""
-        from arknights_mower.utils.maa_runtime import navigation_cache_path
         from arknights_mower.utils.update_runtime import read_json, write_json
 
-        ota_tasks_path = navigation_cache_path(
-            path, android=os.environ.get("MOWER_ANDROID") == "1"
-        )
         try:
             logger.debug(
                 "开始更新MAA活动关卡导航……", extra={"log_group": "software-update"}
@@ -25483,34 +25479,27 @@ class BaseSchedulerSolver(
         if os.environ.get("MOWER_ANDROID") == "1":
             from mower_android.maa import Asst
 
+            from arknights_mower.utils.maa_runtime import navigation_cache_path
+
             self.maa_callback = MaaCallbackLog()
             self.MAA = VerifiedAsst(Asst, config.conf.maa_path, callback)
             self.stages = []
-            navigation = self.update_maa_navigation(
-                pathlib.Path(resolve_config_path(config.conf.maa_path))
-            )
+            path = pathlib.Path(resolve_config_path(config.conf.maa_path))
+            ota_tasks_path = navigation_cache_path(path, android=True)
+            navigation = self.update_maa_navigation(ota_tasks_path)
             if getattr(config.conf, "maa_growth_enabled", False):
                 from arknights_mower.utils.growth_execution import merge_growth_tasks
 
                 navigation = merge_growth_tasks(navigation or {})
-                from arknights_mower.utils.maa_runtime import navigation_cache_path
                 from arknights_mower.utils.update_runtime import write_json
 
-                write_json(
-                    navigation_cache_path(
-                        pathlib.Path(resolve_config_path(config.conf.maa_path)),
-                        android=True,
-                    ),
-                    navigation,
-                )
+                write_json(ota_tasks_path, navigation)
             if navigation is not None:
                 from arknights_mower.utils.maa_resource_update import (
                     load_android_maa_navigation,
                 )
 
-                if not load_android_maa_navigation(
-                    pathlib.Path(resolve_config_path(config.conf.maa_path)), navigation
-                ):
+                if not load_android_maa_navigation(path, navigation):
                     raise MaaCallError("load", detail="Android 活动导航加载失败")
                 logger.info(
                     "MAA Android 活动关卡导航加载成功",
