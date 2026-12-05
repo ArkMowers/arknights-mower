@@ -535,11 +535,16 @@ onBeforeUnmount(() => {
                     :data-task-state="page.status.tone"
                     :aria-label="`启用${page.task.title}`"
                     :aria-checked="page.state.enabled"
+                    :aria-describedby="
+                      page.status.tone === 'attention'
+                        ? `task-page-status-${page.task.id}`
+                        : undefined
+                    "
                     :disabled="page.state.disabled"
                     :title="page.state.blockedReason || undefined"
                     @click="setTaskEnabled(config, page.task.id, !page.state.enabled)"
                   >
-                    {{ page.status.label }}
+                    <span :id="`task-page-status-${page.task.id}`">{{ page.status.label }}</span>
                   </button>
                   <span v-else class="task-page-status" data-task-state="fixed">
                     {{ page.status.label }}

@@ -528,7 +528,17 @@ describe('task configuration page', () => {
     const title = pagePart(html, 'rewards')
     expect(titleSwitches(title)).toEqual(['启用MAA 领取奖励'])
     expect(title).toContain('aria-label="启用MAA 领取奖励" aria-checked="true"')
+    expect(title).not.toContain('aria-describedby="task-page-status-rewards"')
     expect(navRow(html, 'rewards')).toContain('aria-label="启用MAA 领取奖励" data-checked="true"')
+  })
+
+  it('describes the attention state on an enabled task title switch', async () => {
+    const html = await render('/tasks/maa-rewards', { maa_path: '', maa_mail: true })
+    const page = pagePart(html, 'rewards')
+    const toggle = page.match(/<button[^>]*role="switch"[^>]*>/)?.[0]
+    expect(toggle).toContain('aria-label="启用MAA 领取奖励" aria-checked="true"')
+    expect(toggle).toContain('aria-describedby="task-page-status-rewards"')
+    expect(page).toMatch(/<span id="task-page-status-rewards"[^>]*>需要处理<\/span>/)
   })
 
   it('explains why mastery cannot be enabled without automatic crafting', async () => {
