@@ -10,7 +10,7 @@ Local contract for the Vue 3 frontend application under `ui/`. For layout, visua
 - **Target Clearance**: Modifying preset or instance selections in the UI must immediately invalidate and clear `last_serial` to prevent stale endpoint reuse.
 - **IPC Backend Coupling**: Selecting MuMu IPC capture backend automatically couples the touch backend to MuMu IPC; selecting alternative touch methods disables IPC capture.
 - **Bound Instance Start**: Detection starts only a selected supported instance after a stopped verdict; multiple candidates require selection. MuMu Pro may open its manager application before this check. The independent connection test performs no lifecycle actions. AVD, redroid and Genymotion requests carry the current selected instance as immediate confirmation.
-- **Single Task Switch**: Tasks and their only enable switches live on 任务配置, with switch rules in `configuration/taskState.js`. Do not add a second store, persisted field or enable control for a task.
+- **Task Switch State**: Task enable controls share the existing configuration and the rules in `configuration/taskState.js`. See [任务配置](../docs/subsystems/web-access.md#task-configuration-page) for the controls and their locations.
 
 ## 2. Pages and Navigation
 
