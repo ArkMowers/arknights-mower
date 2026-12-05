@@ -10,7 +10,7 @@ import { orderNavigation } from './navigationOrder'
 import { setTaskEnabled, taskIssues, taskState, taskSummary, taskTiming } from './taskState'
 
 // 任务配置右侧的任务导航：按调度器执行任务的节奏分组列出每项任务。每一行是任务名和一行说明，
-// 右侧是这项任务唯一的开关；缺少前提条件时说明换成问题。点击任务名时页面滚到那项任务，
+// 可启停的任务在右侧显示开关，缺少前提条件时说明换成问题。点击任务名时页面滚到那项任务，
 // 高亮跟随页面中当前看到的任务（active），没有传入时按地址决定。
 // embedded 时（任务配置与设置合为一页）导航不自己滚动，与设置的导航上下相接，由外层一起滚动。
 const props = defineProps({

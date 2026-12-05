@@ -19,6 +19,7 @@ const props = defineProps({
   nextUp: { type: Object, default: null },
   operators: { type: Array, default: () => [] },
   autoCrafting: { type: Boolean, default: false },
+  masteryState: { type: Object, required: true },
   maaGrowth: { type: Boolean, default: false },
   loading: Boolean,
   syncing: Boolean,
@@ -32,6 +33,7 @@ const props = defineProps({
 })
 const emit = defineEmits([
   'update:autoCrafting',
+  'update:autoMastery',
   'update:maaGrowth',
   'add-target',
   'open-plan',
@@ -160,6 +162,16 @@ const syncLabel = computed(() => {
             </HelpText>
           </div>
           <div class="growth-hero__toggle">
+            <n-switch
+              class="gp-switch"
+              size="small"
+              :value="masteryState.enabled"
+              :disabled="masteryState.disabled"
+              :loading="loading"
+              aria-label="启用技能专精"
+              :title="masteryState.blockedReason || undefined"
+              @update:value="emit('update:autoMastery', $event)"
+            />
             <SessionLink :to="masteryLocation">技能专精</SessionLink>
             <HelpText label="技能专精说明">
               须先开启自动合成。推荐先清空排班表中的训练室，或编写专精副表，再开启此功能。开启后，会自动执行已排队的专精。精英化和基础技能升级由旁边的

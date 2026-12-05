@@ -8,6 +8,7 @@
         :next-up="nextUpItem"
         :operators="store.recommendations"
         :auto-crafting="configStore.enable_crafting"
+        :mastery-state="taskState(configStore, 'training')"
         :maa-growth="configStore.maa_growth_enable"
         :loading="store.loading"
         :syncing="cultivateSyncing"
@@ -17,6 +18,7 @@
         :compact="activeView !== 'overview'"
         :placeholder="growthPlaceholder"
         @update:auto-crafting="configStore.enable_crafting = $event"
+        @update:auto-mastery="setTaskEnabled(configStore, 'training', $event)"
         @update:maa-growth="configStore.maa_growth_enable = $event"
         @add-target="openOperatorPicker"
         @open-plan="openCraftingOrder"
@@ -690,6 +692,7 @@ import '@/growth/growth.css'
 import HelpText from '@/components/HelpText.vue'
 import { usePlanStore } from '@/stores/plan'
 import { useConfigStore } from '@/stores/config'
+import { setTaskEnabled, taskState } from '@/configuration/taskState'
 import { storeToRefs } from 'pinia'
 import { pinyin_match } from '@/utils/common'
 import {

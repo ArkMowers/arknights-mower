@@ -60,7 +60,7 @@ import '@/styles/settings.css'
 // 导航同时列出两部分，/tasks/<任务> 和 /settings/<分类> 都打开这一页（见 pages/Configuration.vue）。
 // 地址跟随当前看到的任务或分类；/tasks 回到这个浏览器中上次看到的位置，第一次从导航中排在最前的任务开始。
 // 导航和页面的顺序可以自定义，导航宽度可以拖动调整，都保存在 gui.yml。
-// 内容区较窄时不显示右侧导航，页面顶部改用任务选择，每项任务的开关放在它的标题旁。
+// 内容区较窄时不显示右侧导航，页面顶部改用任务选择。
 defineOptions({ name: 'TaskConfigPage' })
 
 const route = useRoute()
@@ -526,24 +526,29 @@ onBeforeUnmount(() => {
                   <h2 :id="`task-page-${page.task.id}`" class="task-page-title">
                     {{ page.task.title }}
                   </h2>
-                  <span
+                  <button
+                    v-if="page.state.switchable"
+                    type="button"
+                    role="switch"
                     class="task-page-status"
                     :class="`task-page-status--${page.status.tone}`"
                     :data-task-state="page.status.tone"
+                    :aria-label="`启用${page.task.title}`"
+                    :aria-checked="page.state.enabled"
+                    :aria-describedby="
+                      page.status.tone === 'attention'
+                        ? `task-page-status-${page.task.id}`
+                        : undefined
+                    "
+                    :disabled="page.state.disabled"
+                    :title="page.state.blockedReason || undefined"
+                    @click="setTaskEnabled(config, page.task.id, !page.state.enabled)"
                   >
+                    <span :id="`task-page-status-${page.task.id}`">{{ page.status.label }}</span>
+                  </button>
+                  <span v-else class="task-page-status" data-task-state="fixed">
                     {{ page.status.label }}
                   </span>
-                  <!-- 右侧导航收起时，开关放在任务标题旁；导航可见时开关只在导航中。 -->
-                  <n-switch
-                    v-if="page.state.switchable"
-                    class="task-page-switch"
-                    size="small"
-                    :value="page.state.enabled"
-                    :disabled="page.state.disabled"
-                    :aria-label="`启用${page.task.title}`"
-                    :title="page.state.blockedReason || undefined"
-                    @update:value="(value) => setTaskEnabled(config, page.task.id, value)"
-                  />
                 </div>
                 <p class="task-page-group">{{ page.group.title }} · {{ page.group.rhythm }}</p>
               </div>
@@ -883,10 +888,22 @@ onBeforeUnmount(() => {
   color: var(--mower-warning-text);
 }
 
-/* 右侧导航可见时开关只在导航中。 */
-.task-page-switch {
-  display: none;
-  flex: none;
+button.task-page-status {
+  border: 0;
+  font-family: inherit;
+}
+
+button.task-page-status:enabled {
+  cursor: pointer;
+}
+
+button.task-page-status:enabled:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+button.task-page-status:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .task-page-group {
@@ -998,10 +1015,6 @@ onBeforeUnmount(() => {
 
   .task-config-narrow {
     display: flex;
-  }
-
-  .task-page-switch {
-    display: inline-flex;
   }
 }
 

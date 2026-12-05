@@ -9,6 +9,7 @@ import { useMowerStore } from '@/stores/mower'
 import { useGuiStore } from '@/stores/gui'
 import { routes } from '@/routes'
 import { configurationTasks } from '@/configuration/catalog'
+import { maaRewardFields } from '@/configuration/taskState'
 // 页面在替换 window 之前导入，组件库按服务端渲染方式初始化。
 import TaskConfigPage from './TaskConfig.vue'
 import SettingsPage from './Settings.vue'
@@ -133,6 +134,8 @@ const taskSwitches = (html) =>
   switchLabels(html).filter((label) =>
     configurationTasks.some((task) => label === `启用${task.title}`)
   )
+const titleSwitches = (html) =>
+  [...html.matchAll(/<button[^>]*role="switch"[^>]*aria-label="([^"]+)"/g)].map((match) => match[1])
 
 // 只记录节点树的渲染器；滚动区域和每一页的位置由测试直接给出。
 function nodeRenderer() {
@@ -366,12 +369,12 @@ describe('task configuration page', () => {
     expect(navRow(html, 'recruit')).toContain('aria-label="启用公开招募" data-checked="true"')
     expect(navRow(html, 'trust')).toContain('aria-label="启用自动切换信赖" data-checked="false"')
     expect(navRow(html, 'runorder')).toContain('随排班')
-    // 每项有开关的任务在导航中各有一个开关；每一页标题旁的同一个开关只在导航收起时显示。
     const navSwitches = taskSwitches(navigationPart(html))
     expect(navSwitches).toHaveLength(configurationTasks.length - 2)
     expect(new Set(navSwitches).size).toBe(navSwitches.length)
-    expect(taskSwitches(contentPart(html))).toEqual(navSwitches)
-    expect(taskSwitches(pagePart(html, 'recruit'))).toEqual(['启用公开招募'])
+    expect(titleSwitches(contentPart(html))).toEqual(navSwitches)
+    expect(taskSwitches(contentPart(html))).toEqual([])
+    expect(titleSwitches(pagePart(html, 'recruit'))).toEqual(['启用公开招募'])
     expect(pagePart(html, 'recruit')).toContain('data-task-state="on"')
     expect(pagePart(html, 'recruit')).toContain('三星招募阈值')
     // 其他任务的编辑器在接近可见区域时才挂载。
@@ -516,7 +519,34 @@ describe('task configuration page', () => {
     const page = pagePart(html, 'trust')
     expect(page).toContain('data-task-state="off"')
     expect(page).toContain('未启用')
-    expect(page).toContain('aria-label="启用自动切换信赖" data-checked="false"')
+    expect(page).toContain('aria-label="启用自动切换信赖" aria-checked="false"')
+  })
+
+  it('shows MAA rewards enabled in the title and navigation when one reward is selected', async () => {
+    const rewards = Object.fromEntries(maaRewardFields.map((key) => [key, key === 'maa_mail']))
+    const html = await render('/tasks/maa-rewards', rewards)
+    const title = pagePart(html, 'rewards')
+    expect(titleSwitches(title)).toEqual(['启用MAA 领取奖励'])
+    expect(title).toContain('aria-label="启用MAA 领取奖励" aria-checked="true"')
+    expect(title).not.toContain('aria-describedby="task-page-status-rewards"')
+    expect(navRow(html, 'rewards')).toContain('aria-label="启用MAA 领取奖励" data-checked="true"')
+  })
+
+  it('describes the attention state on an enabled task title switch', async () => {
+    const html = await render('/tasks/maa-rewards', { maa_path: '', maa_mail: true })
+    const page = pagePart(html, 'rewards')
+    const toggle = page.match(/<button[^>]*role="switch"[^>]*>/)?.[0]
+    expect(toggle).toContain('aria-label="启用MAA 领取奖励" aria-checked="true"')
+    expect(toggle).toContain('aria-describedby="task-page-status-rewards"')
+    expect(page).toMatch(/<span id="task-page-status-rewards"[^>]*>需要处理<\/span>/)
+  })
+
+  it('explains why mastery cannot be enabled without automatic crafting', async () => {
+    const html = await render('/tasks/mastery', { enable_crafting: false, enable_mastery: false })
+    const toggle = pagePart(html, 'training').match(/<button[^>]*role="switch"[^>]*>/)?.[0]
+    expect(toggle).toContain('aria-checked="false"')
+    expect(toggle).toContain('disabled')
+    expect(toggle).toContain('title="需先在养成规划中开启自动合成"')
   })
 
   // 首次加载长任务编辑器较慢，与下面读取长任务开关的测试一样放宽时间限制。
@@ -543,6 +573,8 @@ describe('task configuration page', () => {
     expect(pagePart(html, 'runorder')).toContain('随排班')
     expect(taskSwitches(html)).not.toContain('启用跑单')
     expect(taskSwitches(html)).not.toContain('启用加工站合成')
+    expect(titleSwitches(pagePart(html, 'runorder'))).toEqual([])
+    expect(titleSwitches(pagePart(html, 'workshop'))).toEqual([])
   })
 
   it('opens the task viewed last when the address names no task', async () => {
