@@ -329,8 +329,8 @@ def test_batch_purchase_quantity_reaches_sdk_resource_loader(runtime, offline):
         runtime.solver.initialize_maa()
     assert "MowerGrowthCatalyst5@Begin" in runtime.loaded
     assert "MowerGrowthCatalyst@Begin" not in runtime.loaded
-    assert runtime.loaded["MowerGrowthCatalyst5@Quantity"]["text"] == ["5"]
+    assert runtime.loaded["MowerGrowthCatalyst5@Purchase"]["text"] == ["5"]
     assert runtime.loaded["MowerGrowthCatalyst5@Increase4"]["next"] == [
-        "MowerGrowthCatalyst5@Quantity"
+        "MowerGrowthCatalyst5@Purchase"
     ]
     assert runtime.loaded["OperProgress@Dualchip"]["templThreshold"] == 2.0

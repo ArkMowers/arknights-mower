@@ -1061,6 +1061,7 @@ def test_idle_growth_buys_missing_catalyst_then_uses_native_chips(
 
     def purchase(solver, action, deadline):
         assert action["catalyst_purchase"] == 1
+        assert action["catalyst_target"] == 4
         steps.append("purchase")
         token = begin_purchase(action["uid"])
         if receipt_lost:
@@ -1184,6 +1185,7 @@ def test_all_supplied_operators_share_one_purchase_then_promote_in_order(
     steps = []
 
     def purchase(solver, action, deadline):
+        assert action["catalyst_target"] == 8
         steps.append(("purchase", action["catalyst_purchase"]))
         return finish_purchase(
             begin_purchase(action["uid"], action["catalyst_purchase"]), success=True

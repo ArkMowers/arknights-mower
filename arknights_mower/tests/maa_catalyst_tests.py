@@ -4,6 +4,7 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -30,8 +31,15 @@ def stock(monkeypatch):
 def test_custom_purchase_stops_at_one_item_without_manufacturing():
     tasks = catalyst.custom_tasks()
     assert tasks[catalyst.ENTRY]["text"] == ["凭证交易所"]
-    assert tasks["MowerGrowthCatalyst@Quantity"]["text"] == ["1"]
-    assert tasks["MowerGrowthCatalyst@Quantity"]["fullMatch"] is True
+    assert tasks["MowerGrowthCatalyst@Purchase"]["text"] == ["1"]
+    payment = tasks[catalyst.payment_entry(1)]
+    assert payment["fullMatch"] is True
+    assert payment["action"] == "ClickRect"
+    x, y, width, height = payment["specificRect"]
+    assert 872 <= x < x + width <= 1009 and 556 <= y < y + height <= 604
+    assert "购买物品" not in [
+        word for task in tasks.values() for word in task.get("text", [])
+    ]
     assert tasks["MowerGrowthCatalyst@Purchase"]["next"] == [catalyst.RECEIPT]
     assert catalyst.RECEIPT == "CreditShop-Bought"
     assert catalyst.RECEIPT not in tasks
@@ -51,7 +59,7 @@ def test_custom_purchase_stops_at_one_item_without_manufacturing():
 def test_batch_task_sets_and_verifies_exact_quantity(count):
     tasks = catalyst.custom_tasks(count)
     prefix = catalyst.entry_for_count(count).removesuffix("Begin")
-    assert tasks[prefix + "Quantity"]["text"] == [str(count)]
+    assert tasks[prefix + "Purchase"]["text"] == [str(count)]
     increases = [task for name, task in tasks.items() if "@Increase" in name]
     assert len(increases) == count - 1
     for task in increases:
@@ -59,8 +67,9 @@ def test_batch_task_sets_and_verifies_exact_quantity(count):
         # Bounds of the plus button on the 1280 × 720 purchase dialog.
         assert 962 <= x < x + width <= 1026
         assert 406 <= y < y + height <= 457
-    assert tasks[prefix + "Find"]["next"] == [prefix + "Increase1"]
-    assert tasks[prefix + f"Increase{count - 1}"]["next"] == [prefix + "Quantity"]
+    assert tasks[prefix + "Find"]["next"] == []
+    assert tasks[prefix + "Select"]["next"] == [prefix + "Increase1"]
+    assert tasks[prefix + f"Increase{count - 1}"]["next"] == [prefix + "Purchase"]
     assert tasks[prefix + "Purchase"]["next"] == [catalyst.RECEIPT]
     for task in tasks.values():
         assert set(
@@ -220,10 +229,17 @@ def test_cloud_convergence_cannot_overwrite_next_purchase_receipt(stock, monkeyp
 
 
 @pytest.fixture
-def solver(stock):
+def solver(stock, monkeypatch):
     from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 
     solver = object.__new__(BaseSchedulerSolver)
+    solver.back = MagicMock()
+    solver.maa_catalyst_run = None
+    monkeypatch.setattr(
+        catalyst,
+        "read_shop_balances",
+        lambda _: record.get_inventory_counts(["芯片助剂", "采购凭证"]),
+    )
     solver.MAA = None
     solver.scene_graph_navigation = MagicMock()
     solver.find_next_task = MagicMock(return_value=None)
@@ -273,24 +289,31 @@ def test_real_callback_and_run_only_submit_custom_and_record_confirmed_purchase(
     solver, core = solver
 
     def running():
-        emit(solver, generation=object(), first=[catalyst.ENTRY])
-        emit(solver, taskid=8, first=[catalyst.ENTRY])
-        emit(solver, chain="OperProgress", first=[catalyst.ENTRY])
+        if solver.maa_catalyst_run is None:
+            return False
+        emit(solver, generation=object(), first=["MowerGrowthCatalyst@Purchase"])
+        emit(solver, taskid=8, first=["MowerGrowthCatalyst@Purchase"])
+        emit(solver, chain="OperProgress", first=["MowerGrowthCatalyst@Purchase"])
         emit(solver, node="MowerGrowthCatalyst@Purchase")
         assert record.get_inventory_counts() == {"芯片助剂": 3, "采购凭证": 180}
-        emit(solver, message=20001, first=[catalyst.ENTRY])
+        emit(solver, message=20001, first=["MowerGrowthCatalyst@Purchase"])
         assert record.get_inventory_counts(["芯片助剂", "采购凭证"]) == {
             "芯片助剂": 4,
             "采购凭证": 90,
         }
-        emit(solver, first=[catalyst.ENTRY])
+        emit(solver, first=["MowerGrowthCatalyst@Purchase"])
         return False
 
     core.running.side_effect = running
     assert runner.purchase_catalyst(
-        solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
+        solver,
+        {"uid": "test", "catalyst_purchase": 1, "catalyst_target": 4},
+        datetime.now() + timedelta(minutes=5),
     )
-    core.append_task.assert_called_once_with("Custom", {"task_names": [catalyst.ENTRY]})
+    assert [c.args[1]["task_names"] for c in core.append_task.call_args_list] == [
+        [catalyst.ENTRY],
+        ["MowerGrowthCatalyst@Purchase"],
+    ]
     assert record.get_inventory_counts(["芯片助剂", "采购凭证"]) == {
         "芯片助剂": 4,
         "采购凭证": 90,
@@ -307,23 +330,26 @@ def test_real_batch_callback_accounts_for_all_items_once(solver):
     record.save_inventory_counts({"芯片助剂": 0, "采购凭证": 450})
 
     def running():
+        if solver.maa_catalyst_run is None:
+            return False
         emit(solver, node=catalyst.RECEIPT, first=["MowerGrowthCatalyst@Begin"])
         emit(solver, node=catalyst.RECEIPT)
-        emit(solver, node="Purchase", first=["MowerGrowthCatalyst5@Begin"])
+        emit(solver, node="Purchase", first=["MowerGrowthCatalyst5@Select"])
         assert record.get_inventory_counts() == {"芯片助剂": 0, "采购凭证": 450}
-        emit(solver, node=catalyst.RECEIPT, first=["MowerGrowthCatalyst5@Begin"])
-        emit(solver, node=catalyst.RECEIPT, first=["MowerGrowthCatalyst5@Begin"])
+        emit(solver, node=catalyst.RECEIPT, first=["MowerGrowthCatalyst5@Select"])
+        emit(solver, node=catalyst.RECEIPT, first=["MowerGrowthCatalyst5@Select"])
         return False
 
     core.running.side_effect = running
     assert runner.purchase_catalyst(
         solver,
-        {"uid": "test", "catalyst_purchase": 5},
+        {"uid": "test", "catalyst_purchase": 5, "catalyst_target": 5},
         datetime.now() + timedelta(minutes=5),
     )
-    core.append_task.assert_called_once_with(
-        "Custom", {"task_names": [catalyst.entry_for_count(5)]}
-    )
+    assert [c.args[1]["task_names"] for c in core.append_task.call_args_list] == [
+        [catalyst.entry_for_count(5)],
+        ["MowerGrowthCatalyst5@Select"],
+    ]
     assert record.get_inventory_counts(["芯片助剂", "采购凭证"]) == {
         "芯片助剂": 5,
         "采购凭证": 0,
@@ -334,23 +360,26 @@ def test_custom_completion_without_obtained_receipt_cannot_credit_inventory(solv
     solver, core = solver
     core.running.side_effect = lambda: (emit(solver, message=10002), False)[1]
     assert not runner.purchase_catalyst(
-        solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
+        solver,
+        {"uid": "test", "catalyst_purchase": 1, "catalyst_target": 4},
+        datetime.now() + timedelta(minutes=5),
     )
     assert record.get_inventory_counts() == {"芯片助剂": 3, "采购凭证": 180}
     assert not runner.purchase_catalyst(
-        solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
+        solver,
+        {"uid": "test", "catalyst_purchase": 1, "catalyst_target": 4},
+        datetime.now() + timedelta(minutes=5),
     )
-    assert core.append_task.call_count == 1
+    assert core.append_task.call_count == 2
 
 
 @pytest.mark.parametrize(
     "previous,started,known",
     [
-        # No Purchase match: MAA reports the step preceding the matched Quantity.
-        ("Increase2", False, True),
-        # Purchase matched, receipt missing: pre_task is Quantity.
-        ("Quantity", True, False),
-        ("Quantity", False, False),
+        # MAA reports the predecessor of the last matched step.
+        ("Increase1", False, True),
+        ("Increase2", True, False),
+        ("Increase2", False, False),
         ("Increase1", True, False),
     ],
 )
@@ -359,9 +388,11 @@ def test_process_error_retains_stock_and_holds_stock_only_after_possible_payment
 ):
     solver, core = solver
     record.save_inventory_counts({"芯片助剂": 0, "采购凭证": 841})
-    entry = ["MowerGrowthCatalyst3@Begin"]
+    entry = ["MowerGrowthCatalyst3@Select"]
 
     def running():
+        if solver.maa_catalyst_run is None:
+            return False
         if started:
             emit(solver, 20001, node="Purchase", first=entry)
         emit(
@@ -374,7 +405,7 @@ def test_process_error_retains_stock_and_holds_stock_only_after_possible_payment
         return False
 
     core.running.side_effect = running
-    action = {"uid": "test", "catalyst_purchase": 3}
+    action = {"uid": "test", "catalyst_purchase": 3, "catalyst_target": 3}
     deadline = datetime.now() + timedelta(minutes=5)
     assert not runner.purchase_catalyst(solver, action, deadline)
     assert record.get_inventory_counts() == {"芯片助剂": 0, "采购凭证": 841}
@@ -382,7 +413,7 @@ def test_process_error_retains_stock_and_holds_stock_only_after_possible_payment
     if not known:
         assert catalyst.begin_purchase("test", 1) is None
     assert not runner.purchase_catalyst(solver, action, deadline)
-    assert core.append_task.call_count == 1
+    assert core.append_task.call_count == 2
 
 
 def test_unaccepted_task_keeps_known_inventory_and_blocks_unchanged_retry(solver):
@@ -390,11 +421,15 @@ def test_unaccepted_task_keeps_known_inventory_and_blocks_unchanged_retry(solver
     core.append_task.side_effect = RuntimeError("unsupported task")
     with pytest.raises(RuntimeError, match="unsupported"):
         runner.purchase_catalyst(
-            solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
+            solver,
+            {"uid": "test", "catalyst_purchase": 1, "catalyst_target": 4},
+            datetime.now() + timedelta(minutes=5),
         )
     assert record.get_inventory_counts() == {"芯片助剂": 3, "采购凭证": 180}
     assert not runner.purchase_catalyst(
-        solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
+        solver,
+        {"uid": "test", "catalyst_purchase": 1, "catalyst_target": 4},
+        datetime.now() + timedelta(minutes=5),
     )
     assert core.append_task.call_count == 1
     core.close.assert_called_once()
@@ -409,7 +444,9 @@ def test_stop_during_accepted_task_preserves_last_balances(solver):
 
     core.running.side_effect = running
     assert not runner.purchase_catalyst(
-        solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
+        solver,
+        {"uid": "test", "catalyst_purchase": 1, "catalyst_target": 4},
+        datetime.now() + timedelta(minutes=5),
     )
     assert record.get_inventory_counts() == {"芯片助剂": 3, "采购凭证": 180}
     core.stop.assert_called()
@@ -422,14 +459,21 @@ def test_due_task_after_navigation_does_not_block_a_later_purchase(solver):
         solver.find_next_task, "return_value", SimpleNamespace(time=datetime.now())
     )
     assert not runner.purchase_catalyst(
-        solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
+        solver,
+        {"uid": "test", "catalyst_purchase": 1, "catalyst_target": 4},
+        datetime.now() + timedelta(minutes=5),
     )
     core.append_task.assert_not_called()
     solver.find_next_task.return_value = None
     solver.scene_graph_navigation.side_effect = None
-    core.running.side_effect = lambda: (emit(solver, first=[catalyst.ENTRY]), False)[1]
+    core.running.side_effect = lambda: (
+        emit(solver, first=["MowerGrowthCatalyst@Purchase"]),
+        False,
+    )[1]
     assert runner.purchase_catalyst(
-        solver, {"uid": "test"}, datetime.now() + timedelta(minutes=5)
+        solver,
+        {"uid": "test", "catalyst_purchase": 1, "catalyst_target": 4},
+        datetime.now() + timedelta(minutes=5),
     )
 
 
@@ -445,7 +489,9 @@ def test_purchase_yields_without_spending_or_starting_maa(solver, reason):
         config.stop_maa.set()
     else:
         deadline = datetime.now() - timedelta(seconds=1)
-    assert not runner.purchase_catalyst(solver, {"uid": "test"}, deadline)
+    assert not runner.purchase_catalyst(
+        solver, {"uid": "test", "catalyst_purchase": 1, "catalyst_target": 4}, deadline
+    )
     core.append_task.assert_not_called()
     assert record.get_inventory_counts() == {"芯片助剂": 3, "采购凭证": 180}
 
@@ -510,11 +556,67 @@ def test_depot_read_can_release_legacy_receipt_after_balances_were_already_synce
     assert not catalyst.finish_purchase("old", success=True)
 
 
-def test_unchanged_inventory_after_uncertain_exchange_does_not_repeat_payment(stock):
-    token = catalyst.begin_purchase("test")
-    catalyst.finish_purchase(token)
-    sync_stock(snapshot())
-    assert catalyst.begin_purchase("test") is None
+@pytest.mark.parametrize(
+    "live,paid,expected",
+    [
+        ((3, 90), 0, (3, 90)),
+        ((2, 180), 1, (3, 90)),
+        ((0, 180), 0, (0, 180)),
+        (None, 0, (0, 360)),
+    ],
+)
+def test_repeated_stale_cloud_cannot_spend_beyond_live_shortage(
+    solver, monkeypatch, live, paid, expected
+):
+    solver, core = solver
+    before = {"芯片助剂": 0, "采购凭证": 360}
+    record.save_inventory_counts(before)
+    catalyst.finish_purchase(catalyst.begin_purchase("test", 3))
+    for at in (9999999999, 10000000000):
+        sync_stock(snapshot(owned=0, vouchers=360), at=at)
+
+    def read(frame):
+        assert core.append_task.call_count == 1
+        solver.recog.update.assert_called_once()
+        if live is not None:
+            return {"芯片助剂": live[0], "采购凭证": live[1]}
+
+    monkeypatch.setattr(catalyst, "read_shop_balances", read)
+
+    def running():
+        if solver.maa_catalyst_run:
+            assert solver.maa_catalyst_run["count"] == paid
+            emit(solver, first=["MowerGrowthCatalyst@Purchase"])
+            emit(solver, first=["MowerGrowthCatalyst@Purchase"])
+        return False
+
+    core.running.side_effect = running
+    action = {"uid": "test", "catalyst_purchase": 3, "catalyst_target": 3}
+    assert runner.purchase_catalyst(
+        solver, action, datetime.now() + timedelta(minutes=5)
+    ) == (live is not None)
+    assert core.append_task.call_count == (2 if paid else 1)
+    if paid:
+        assert core.append_task.call_args.args[1] == {
+            "task_names": ["MowerGrowthCatalyst@Purchase"]
+        }
+    solver.scene_graph_navigation.assert_called_once()
+    sync_stock(snapshot(owned=0, vouchers=360), at=10000000001, force=True)
+    assert record.get_inventory_counts(list(before)) == dict(zip(before, expected))
+
+
+def test_read_actual_purchase_dialog_and_reject_missing_red_balance(monkeypatch):
+    from arknights_mower.utils import rapidocr
+    from arknights_mower.utils.image import bytes2img
+
+    monkeypatch.setenv("MOWER_OCR_MODE", "local")
+    monkeypatch.setattr(rapidocr, "engine", None)
+    frame = bytes2img(
+        (Path(__file__).parent / "fixtures/catalyst/quantity-dialog.png").read_bytes()
+    )
+    assert catalyst.read_shop_balances(frame) == {"芯片助剂": 0, "采购凭证": 841}
+    frame[:70] = 0
+    assert catalyst.read_shop_balances(frame) is None
 
 
 def test_partial_cloud_snapshot_does_not_supply_missing_exchange_balances():

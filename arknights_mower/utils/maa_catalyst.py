@@ -1,6 +1,7 @@
 """Purchase the exact catalyst shortage through a bounded MAA Custom task."""
 
 import json
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from uuid import uuid4
@@ -43,7 +44,7 @@ def custom_tasks(count=None):
             "roi": [318, 139, 956, 484],
             "action": "ClickSelf",
             "postDelay": 800,
-            "next": ["MowerGrowthCatalyst@Quantity"],
+            "next": [],
         },
         "MowerGrowthCatalyst@Swipe": {
             "algorithm": "JustReturn",
@@ -56,18 +57,13 @@ def custom_tasks(count=None):
             "exceededNext": [],
             "next": ["MowerGrowthCatalyst@Find", "MowerGrowthCatalyst@Swipe"],
         },
-        "MowerGrowthCatalyst@Quantity": {
-            "algorithm": "OcrDetect",
-            "text": ["1"],
-            "fullMatch": True,
-            "roi": [876, 405, 85, 51],
-            "next": ["MowerGrowthCatalyst@Purchase"],
-        },
         "MowerGrowthCatalyst@Purchase": {
             "algorithm": "OcrDetect",
-            "text": ["购买物品"],
-            "roi": [872, 556, 137, 48],
-            "action": "ClickSelf",
+            "text": [str(count)],
+            "fullMatch": True,
+            "roi": [876, 405, 85, 51],
+            "action": "ClickRect",
+            "specificRect": [905, 570, 22, 12],
             "postDelay": 1000,
             "maxTimes": 1,
             "exceededNext": [],
@@ -86,9 +82,14 @@ def custom_tasks(count=None):
                     for value in definition[field]
                 ]
         result[name.replace("MowerGrowthCatalyst@", prefix)] = definition
-    result[prefix + "Quantity"]["text"] = [str(count)]
     if count > 1:
-        result[prefix + "Find"]["next"] = [prefix + "Increase1"]
+        result[prefix + "Select"] = {
+            "algorithm": "OcrDetect",
+            "text": ["1"],
+            "fullMatch": True,
+            "roi": [876, 405, 85, 51],
+            "next": [prefix + "Increase1"],
+        }
     for step in range(1, count):
         result[prefix + f"Increase{step}"] = {
             "algorithm": "JustReturn",
@@ -98,16 +99,21 @@ def custom_tasks(count=None):
             "maxTimes": 1,
             "exceededNext": [],
             "next": [
-                prefix + (f"Increase{step + 1}" if step + 1 < count else "Quantity")
+                prefix + (f"Increase{step + 1}" if step + 1 < count else "Purchase")
             ],
         }
     return result
 
 
-def entry_for_count(count):
+def entry_for_count(count, step="Begin"):
     if type(count) is not int or not 1 <= count <= MAX_PURCHASE:
         raise ValueError("芯片助剂单次兑换数量必须为一至99个")
-    return ENTRY if count == 1 else f"MowerGrowthCatalyst{count}@Begin"
+    batch = "" if count == 1 else str(count)
+    return f"MowerGrowthCatalyst{batch}@{step}"
+
+
+def payment_entry(count):
+    return entry_for_count(count, "Purchase" if count == 1 else "Select")
 
 
 @contextmanager
@@ -257,6 +263,82 @@ def unconfirmed_balance_items(conn, uid):
     return (CATALYST, VOUCHER) if _needs_balance(_read(conn), uid) else ()
 
 
+def read_shop_balances(frame):
+    import cv2
+
+    from arknights_mower.utils import rapidocr
+
+    img = cv2.resize(frame, (1280, 720))
+    if rapidocr.engine is None:
+        rapidocr.initialize_ocr()
+
+    def line(region):
+        rows = rapidocr.engine(
+            cv2.resize(region, None, fx=2, fy=2),
+            use_det=False,
+            use_cls=False,
+            use_rec=True,
+        )[0]
+        if rows and len(rows) == 1 and rows[0][1] >= 0.90:
+            return rows[0][0].replace(" ", "")
+        return ""
+
+    if line(img[177:214, 180:301]) != CATALYST:
+        return None
+    owned = re.fullmatch(r"已有([0-9]+)", line(img[200:234, 1037:1170]))
+    # The red certificate and the next purple currency delimit the entire balance.
+    hsv = cv2.cvtColor(img[30:40], cv2.COLOR_RGB2HSV)
+    red = cv2.inRange(hsv, (168, 120, 80), (179, 255, 255)).nonzero()[1]
+    purple = cv2.inRange(hsv, (115, 65, 80), (139, 255, 255)).nonzero()[1]
+    if owned is None or not red.size or not purple.size:
+        return None
+    right = purple[purple > red.max()]
+    if not right.size or right.min() - red.max() < 12:
+        return None
+    vouchers = line(img[24:55, red.max() + 1 : right.min()])
+    if re.fullmatch(r"[0-9]+", vouchers):
+        return {CATALYST: int(owned[1]), VOUCHER: int(vouchers)}
+    return None
+
+
+def _save_balances(conn, balances, observed_at=None):
+    from arknights_mower.solvers import record
+
+    record._write_inventory_counts(conn, balances)
+    conn.executemany(
+        "DELETE FROM workshop_inventory_pending WHERE item_name=?",
+        [(name,) for name in balances],
+    )
+    record._mark_workshop_inventory(conn, balances, observed_at)
+
+
+def prepare_payment(token, target, balances):
+    """Record the open dialog and bind its remaining shortage to this receipt."""
+    from arknights_mower.solvers import record
+
+    with record._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        value = _read(conn)
+        if not value or value["token"] != token or value["status"] != "running":
+            return None
+        missing = max(0, target - balances[CATALYST])
+        count = (
+            min(missing, MAX_PURCHASE) if balances[VOUCHER] >= PRICE * missing else 0
+        )
+        _save_balances(conn, balances)
+        value.update(
+            before=balances, expected=balances, pending=True, shop_observed=True
+        )
+        if count:
+            value["count"] = count
+        else:
+            value["status"] = "reconciled"
+        _write(conn, value)
+        conn.commit()
+    record.workshop_inventory_changed.set()
+    return count
+
+
 def finish_purchase(token, *, success=False, payment_possible=True):
     from arknights_mower.solvers import record
 
@@ -288,7 +370,6 @@ def finish_purchase(token, *, success=False, payment_possible=True):
 
 def protect_cloud_balances(conn, uid, counts, observed_at, blocked):
     """Reconcile the exchange and both quantities inside the inventory write transaction."""
-    from arknights_mower.solvers import record
 
     value = _read(conn)
     if not value or value["uid"] != uid:
@@ -313,15 +394,8 @@ def protect_cloud_balances(conn, uid, counts, observed_at, blocked):
         if observed_at <= cutoff or any(t > observed_at for t in markers.values()):
             return pair
         balances = {name: counts[name] for name in pair}
-        record._write_inventory_counts(conn, balances)
-        conn.executemany(
-            "DELETE FROM workshop_inventory_pending WHERE item_name=?",
-            [(name,) for name in pair],
-        )
-        record._mark_workshop_inventory(conn, pair, observed_at)
+        _save_balances(conn, balances, observed_at)
         value.update(status="reconciled", pending=False, expected=balances)
-        if balances == value.get("before"):
-            value.update(status="failed", evidence=_evidence(conn))
         _write(conn, value)
         return pair
 
@@ -365,8 +439,9 @@ def record_callback(solver, message, payload, generation):
         or payload.get("subtask") != "ProcessTask"
     ):
         return
-    entry = entry_for_count(run["count"])
-    prefix = entry.removesuffix("Begin")
+    count = run["count"]
+    entry = payment_entry(count)
+    prefix = entry[: entry.index("@") + 1]
     same_entry = payload.get("first") == [entry]
     details = payload.get("details")
     node = details.get("task") if isinstance(details, dict) else None
@@ -374,8 +449,10 @@ def record_callback(solver, message, payload, generation):
         run.update(payment_started=True, failed_before_purchase=False)
     elif message == 20000 and same_entry and not run.get("payment_started"):
         previous = payload.get("pre_task")
-        run["failed_before_purchase"] = previous in (
-            prefix + step for step in ("Begin", "RedTickets", "Find", "Swipe")
-        ) or previous in (f"{prefix}Increase{step}" for step in range(1, run["count"]))
+        # MAA reports the predecessor of the last matched step. Once the
+        # final increment matched, a missing callback cannot rule out payment.
+        run["failed_before_purchase"] = previous == prefix + "Select" or previous in (
+            f"{prefix}Increase{step}" for step in range(1, count - 1)
+        )
     elif message in (20001, 20002) and node == RECEIPT and same_entry:
         run["confirmed"] = finish_purchase(run["token"], success=True)
