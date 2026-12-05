@@ -476,7 +476,6 @@ def 读取仓库(记录快照时刻=None):
                 scanned_counts[name] = count
                 scanned_observed_at[name] = at
     db_dict.update(scanned_counts)
-    from arknights_mower.utils.maa_catalyst import preserve_cloud
 
     display_fallbacks = {}
     db_dict = save_inventory_counts(
@@ -488,9 +487,7 @@ def 读取仓库(记录快照时刻=None):
         cloud_counts=cloud_counts,
         cloud_at=cloud_at,
         discard_unobserved=bool(scanned_observed_at),
-        preserve_cloud=preserve_cloud(cloud_snapshot)
-        if cloud_snapshot.get("_mower_player")
-        else (),
+        inventory_uid=str(cloud_snapshot.get("_mower_player", {}).get("uid", "")),
     )
     新物品 = {name: count for name, count in db_dict.items() if name in key_mapping}
     新物品json = {key_mapping[name][0]: count for name, count in 新物品.items()}

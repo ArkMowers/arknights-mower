@@ -1647,6 +1647,7 @@ def save_inventory_counts(
     scanned_observed_at=None,
     cloud_counts=None,
     cloud_at=0,
+    inventory_uid="",
     force_cloud=False,
     invalidate_missing=False,
     invalidation_scope=None,
@@ -1656,6 +1657,17 @@ def save_inventory_counts(
 ):
     with _conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        before_receipt = conn.total_changes
+        if inventory_uid:
+            from arknights_mower.utils.maa_catalyst import protect_cloud_balances
+
+            blocked = set(preserve_cloud)
+            if battle_inventory_active.is_set():
+                blocked.update(("芯片助剂", "采购凭证"))
+            preserve_cloud = blocked | protect_cloud_balances(
+                conn, inventory_uid, cloud_counts or {}, cloud_at, blocked
+            )
+        receipt_changed = conn.total_changes != before_receipt
         effective = dict(inventorys)
         current = dict(conn.execute("SELECT item_name, count FROM inventory"))
         protected = dict(
@@ -1829,6 +1841,7 @@ def save_inventory_counts(
         clear_workshop_recipe_rejections(observed)
         if (
             invalidated
+            or receipt_changed
             or any(current.get(name) != count for name, count in effective.items())
             or any(
                 timestamp > protected.get(name, 0)
@@ -2003,12 +2016,15 @@ def invalidate_workshop_inventory(names, *, keep_last_confirmed=False):
         workshop_inventory_changed.set()
 
 
-def _mark_workshop_inventory(conn, names):
+def _mark_workshop_inventory(conn, names, observed_at=None):
+    if observed_at is None:
+        observed_at = datetime.now().timestamp()
     conn.executemany(
         "INSERT INTO workshop_inventory_updates (item_name, observed_at) VALUES (?, ?) "
         "ON CONFLICT(item_name) DO UPDATE SET observed_at = excluded.observed_at",
-        [(name, datetime.now().timestamp()) for name in names],
+        [(name, observed_at) for name in names],
     )
+    return observed_at
 
 
 def save_log(message: str, task: str = "{}", level: str = "INFO"):

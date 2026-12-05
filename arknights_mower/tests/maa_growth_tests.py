@@ -1055,6 +1055,8 @@ def test_idle_growth_buys_missing_catalyst_then_uses_native_chips(
         json.dumps([{**case.goal, "module_id": "elite2"}])
     )
     record.save_inventory_counts({"芯片助剂": 3, "采购凭证": 90})
+    case.snapshot["_mower_player"] = {"uid": "test"}
+    (case.tmp / "cultivate.json").write_text(json.dumps(case.snapshot))
     steps = []
 
     def purchase(solver, action, deadline):
@@ -1065,14 +1067,6 @@ def test_idle_growth_buys_missing_catalyst_then_uses_native_chips(
             finish_purchase(token)
             return False
         return finish_purchase(token, success=True)
-
-    def read_shop(solver, uid, token, deadline):
-        from arknights_mower.utils.maa_catalyst import record_shop_balances
-
-        steps.append("read_shop")
-        return record_shop_balances(uid, token, {"芯片助剂": 4, "采购凭证": 0})
-
-    monkeypatch.setattr(runner, "_read_catalyst_shop", read_shop)
 
     def manufacture(solver, action, deadline):
         assert not action.get("catalyst_purchase")
@@ -1099,12 +1093,20 @@ def test_idle_growth_buys_missing_catalyst_then_uses_native_chips(
         _auto_schedule_mastery_after_scan=MagicMock(),
     )
     runner.run_growth(solver)
-    assert steps == [
-        "purchase",
-        *(["read_shop"] if receipt_lost else []),
-        "native_chips",
-        "promotion",
-    ]
+    if receipt_lost:
+        assert steps == ["purchase"]
+        runner.run_growth(solver)
+        assert steps == ["purchase"]
+        balances = {"芯片助剂": 4, "采购凭证": 0}
+        record.save_inventory_counts(
+            balances,
+            scanned_counts={},
+            cloud_counts=balances,
+            cloud_at=9999999999,
+            inventory_uid="test",
+        )
+        runner.run_growth(solver)
+    assert steps == ["purchase", "native_chips", "promotion"]
     assert record.get_inventory_counts()["采购凭证"] == 0
     assert record.get_inventory_counts()["芯片助剂"] == 0
     assert record.get_inventory_counts()["先锋芯片组"] == 0
