@@ -1493,7 +1493,7 @@ class EmergencyRecoveryMixin:
         )
 
     def _emergency_supersede_coordination(self, queued):
-        """救急替代首次提交前失效的替班方案，保留原用尽请求供交接实读后复核。"""
+        """救急接管失效替班和交接完成后的用尽请求，正常交接实读后复核。"""
         supports = [
             task
             for task in queued
@@ -1501,8 +1501,6 @@ class EmergencyRecoveryMixin:
             and not getattr(task, "backup_group_request", None)
             and not getattr(task, "arrangement_retry_room", None)
         ]
-        if not supports:
-            return set()
         superseded = {id(task) for task in supports}
         requests = {
             frozenset(task.coordination_request_names)
@@ -1512,18 +1510,45 @@ class EmergencyRecoveryMixin:
         }
         state = self.emergency_state
         for task in queued:
+            origins = frozenset(getattr(task, "coordination_request_names", ()))
             if (
                 task.type == TaskTypes.EXHAUST_OFF
                 and not task.plan
                 and not getattr(task, "ordinary_coordination", False)
-                and frozenset(getattr(task, "coordination_request_names", ()))
-                in requests
+                and origins
                 and not getattr(task, "backup_group_request", None)
-                and not getattr(task, "urgent_recovery_reserved_names", ())
-                and not getattr(task, "urgent_recovery_reserved_slots", ())
             ):
+                probe = copy.copy(task)
+                probe.execution_retained = False
+                probe.__dict__.pop("execution_failure", None)
+                if (
+                    self._emergency_preserves_task(probe)
+                    or self._coordination_commit_started(task)
+                    or getattr(task, "backup_explicit_slots", ())
+                ):
+                    continue
+                if any(
+                    pending is not task
+                    and id(pending) not in superseded
+                    and frozenset(getattr(pending, "coordination_request_names", ()))
+                    == origins
+                    for pending in queued
+                ):
+                    continue
+                # 前置交接已完成时，空请求的资源预约由救急恢复接管。
+                if origins not in requests and not (
+                    task.retains_execution
+                    and getattr(task, "urgent_recovery_support_names", ())
+                    and (
+                        getattr(task, "urgent_recovery_reserved_names", ())
+                        or getattr(task, "urgent_recovery_reserved_slots", ())
+                    )
+                ):
+                    continue
                 state.setdefault("deferred_exhaust_requests", []).append(task)
                 superseded.add(id(task))
+        if not superseded:
+            return set()
         if state["phase"] != "returning":
             # 旧批次可能只核对过未被预约遮住的工作岗位。
             state.update(
@@ -2691,6 +2716,10 @@ class EmergencyRecoveryMixin:
                 for name in request.coordination_request_names
             ):
                 # 读回仍需用尽下班时，原请求按原时间重新寻找替班。
+                from arknights_mower.utils.urgent_recovery import PENDING_FIELDS
+
+                for field in PENDING_FIELDS:
+                    request.__dict__.pop(field, None)
                 request.__dict__.pop("execution_failure", None)
                 self.tasks.append(request)
         self.emergency_state = None

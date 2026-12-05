@@ -481,6 +481,62 @@ def test_rescue_reallocation_keeps_occupied_beds_until_workers_can_leave(staffin
     assert projected.get_current_operator("dormitory_1", 2).name == resident
 
 
+@pytest.mark.parametrize("restored", [False, True])
+@pytest.mark.parametrize("pending_support", [False, True])
+def test_rescue_adopts_exhaustion_reservations_only_after_support_finishes(
+    staffing, restored, pending_support
+):
+    solver, state = staffing.solver, staffing.state
+    request = SchedulerTask(
+        NOW - timedelta(hours=8), task_type=TaskTypes.EXHAUST_OFF, meta_data=PRIMARY[2]
+    )
+    request.coordination_request_names = [PRIMARY[2]]
+    request.urgent_recovery_request_names = [PRIMARY[2]]
+    request.urgent_recovery_support_names = [PRIMARY[0]]
+    request.urgent_recovery_reserved_names = [COVERS[2]]
+    request.urgent_recovery_reserved_slots = [("dormitory_1", 2)]
+    solver.tasks = [request]
+    solver._retain_failed_task(request, "没有同时满足替班和床位的方案", [])
+    if pending_support:
+        support = SchedulerTask(
+            request.time,
+            task_plan={solver.op_data.operators[PRIMARY[0]].room: [PRIMARY[0]]},
+            task_type=TaskTypes.SELF_CORRECTION,
+        )
+        support.exhaust_support = support.mood_physical_started = True
+        support.coordination_request_names = [PRIMARY[2]]
+        solver.tasks.append(support)
+        solver._retain_failed_task(support, "等待房间实读", list(support.plan))
+    if restored:
+        solver.emergency_state, solver.tasks = pickle.loads(
+            pickle.dumps((state, solver.tasks))
+        )
+        state = solver.emergency_state
+        request = solver.tasks[0]
+    for _ in range(2):
+        solver._emergency_tick()
+    task = takeover(solver)
+    if pending_support:
+        assert request in solver.tasks
+        assert not state.get("deferred_exhaust_requests")
+        assert task.plan != state["rescue_plan"]
+        return
+    assert request not in solver.tasks
+    assert state["deferred_exhaust_requests"] == [request]
+    assert request.time == NOW - timedelta(hours=8)
+    assert task.plan == state["rescue_plan"]
+    staffing.place(task.plan)
+    solver.tasks.remove(task)
+    assert solver._emergency_reconcile_staffing()
+    solver._emergency_sync_reservations()
+    solver._open_emergency_beds()
+    solver._emergency_plan_beds(state)
+    projected = solver.op_data.project_arrangements(
+        [task.plan for task in solver.tasks]
+    )
+    assert all(projected.operators[name].is_resting() for name in PRIMARY)
+
+
 def test_started_handoff_keeps_its_slots_and_rescue_finishes_after_release(staffing):
     from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 
@@ -555,6 +611,10 @@ def test_confirmed_normal_handoff_rechecks_original_exhaust_request(
         NOW - timedelta(hours=8), task_type=TaskTypes.EXHAUST_OFF, meta_data=name
     )
     request.coordination_request_names = [name]
+    request.urgent_recovery_request_names = [name]
+    request.urgent_recovery_support_names = [PRIMARY[2]]
+    request.urgent_recovery_reserved_names = [COVERS[0]]
+    request.urgent_recovery_reserved_slots = [("dormitory_1", 2)]
     solver._retain_failed_task(request, "等待已排定的替班交接", [], dependency=True)
     state["deferred_exhaust_requests"] = [request]
     solver.emergency_state = pickle.loads(pickle.dumps(state))
@@ -570,9 +630,13 @@ def test_confirmed_normal_handoff_rechecks_original_exhaust_request(
     solver.plan_metadata = MagicMock()
     assert not solver._emergency_finish_handoff()
     assert request not in solver.tasks
+    assert request.urgent_recovery_reserved_names == [COVERS[0]]
     assert solver._emergency_finish_handoff()
     assert solver.emergency_state is None
     assert (request in solver.tasks) is still_due
     if still_due:
         assert not getattr(request, "execution_failure", None)
         assert request.time == NOW - timedelta(hours=8)
+        assert not getattr(request, "urgent_recovery_reserved_names", ())
+        assert not getattr(request, "urgent_recovery_reserved_slots", ())
+        assert not getattr(request, "urgent_recovery_support_names", ())
