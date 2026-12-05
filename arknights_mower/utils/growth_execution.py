@@ -185,9 +185,7 @@ def reconcile_snapshot(snapshot):
                 elif field == "mainSkillLevel":
                     char[field] = max(char.get(field, 1), target)
         conn.commit()
-    from arknights_mower.utils.maa_catalyst import preserve_cloud
-
-    return result, protected | preserve_cloud(snapshot)
+    return result, protected
 
 
 def publish_progress():

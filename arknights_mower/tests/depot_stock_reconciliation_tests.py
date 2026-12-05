@@ -209,7 +209,6 @@ def test_unconfirmed_catalyst_exchange_retains_balances_in_both_inventory_views(
     from arknights_mower.utils.maa_catalyst import (
         begin_purchase,
         finish_purchase,
-        record_shop_balances,
     )
     from arknights_mower.utils.mastery_materials import MaterialBudget
 
@@ -261,9 +260,6 @@ def test_unconfirmed_catalyst_exchange_retains_balances_in_both_inventory_views(
     assert token
     finish_purchase(token)
     check({"32001": 0, "4006": 841}, 200)
-    assert record_shop_balances("test", token, {"芯片助剂": 3, "采购凭证": 571})
-    cloud(9999999998, 841)
-    check({"32001": 3, "4006": 571}, 9999999998)
     cloud(9999999999, 571, 3)
     check({"32001": 3, "4006": 571}, 9999999999)
 

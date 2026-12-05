@@ -90,6 +90,7 @@ class cultivate:
                         **resp,
                         "_mower_player": {key: i[key] for key in player_fields},
                     }
+                inventory_uid = str(resp.get("_mower_player", {}).get("uid", ""))
                 items = resp.get("data", {}).get("items")
                 if items is not None:
                     if not valid_inventory_items(items):
@@ -126,7 +127,6 @@ class cultivate:
                 if force_inventory and items is None:
                     if calibrate:
                         from arknights_mower.solvers.record import save_inventory_counts
-                        from arknights_mower.utils.maa_catalyst import preserve_cloud
 
                         save_inventory_counts(
                             {},
@@ -136,7 +136,7 @@ class cultivate:
                             force_cloud=True,
                             invalidate_missing=True,
                             invalidation_scope=invalidation_scope,
-                            preserve_cloud=preserve_cloud(resp),
+                            inventory_uid=inventory_uid,
                         )
                     raise ValueError("森空岛未返回库存，无法完成库存同步")
 
@@ -172,6 +172,7 @@ class cultivate:
                         invalidate_missing=calibrate,
                         invalidation_scope=invalidation_scope,
                         preserve_cloud=preserve_cloud,
+                        inventory_uid=inventory_uid,
                     )
                 if completed:
                     remove_completed_goals(resp["data"], skills)

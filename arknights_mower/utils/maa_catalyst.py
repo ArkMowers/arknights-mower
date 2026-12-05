@@ -13,7 +13,6 @@ ENTRY = "MowerGrowthCatalyst@Begin"
 RECEIPT = "CreditShop-Bought"
 TASK_QUANTITY = ContextVar("maa_catalyst_quantity", default=1)
 MAX_PURCHASE = 99
-BALANCE_ENTRY = "MowerCatalystBalance@Begin"
 
 
 def custom_tasks(count=None):
@@ -45,7 +44,7 @@ def custom_tasks(count=None):
             "roi": [318, 139, 956, 484],
             "action": "ClickSelf",
             "postDelay": 800,
-            "next": ["MowerGrowthCatalyst@Quantity"],
+            "next": [],
         },
         "MowerGrowthCatalyst@Swipe": {
             "algorithm": "JustReturn",
@@ -58,18 +57,13 @@ def custom_tasks(count=None):
             "exceededNext": [],
             "next": ["MowerGrowthCatalyst@Find", "MowerGrowthCatalyst@Swipe"],
         },
-        "MowerGrowthCatalyst@Quantity": {
-            "algorithm": "OcrDetect",
-            "text": ["1"],
-            "fullMatch": True,
-            "roi": [876, 405, 85, 51],
-            "next": ["MowerGrowthCatalyst@Purchase"],
-        },
         "MowerGrowthCatalyst@Purchase": {
             "algorithm": "OcrDetect",
-            "text": ["购买物品"],
-            "roi": [872, 556, 137, 48],
-            "action": "ClickSelf",
+            "text": [str(count)],
+            "fullMatch": True,
+            "roi": [876, 405, 85, 51],
+            "action": "ClickRect",
+            "specificRect": [905, 570, 22, 12],
             "postDelay": 1000,
             "maxTimes": 1,
             "exceededNext": [],
@@ -88,9 +82,14 @@ def custom_tasks(count=None):
                     for value in definition[field]
                 ]
         result[name.replace("MowerGrowthCatalyst@", prefix)] = definition
-    result[prefix + "Quantity"]["text"] = [str(count)]
     if count > 1:
-        result[prefix + "Find"]["next"] = [prefix + "Increase1"]
+        result[prefix + "Select"] = {
+            "algorithm": "OcrDetect",
+            "text": ["1"],
+            "fullMatch": True,
+            "roi": [876, 405, 85, 51],
+            "next": [prefix + "Increase1"],
+        }
     for step in range(1, count):
         result[prefix + f"Increase{step}"] = {
             "algorithm": "JustReturn",
@@ -100,28 +99,21 @@ def custom_tasks(count=None):
             "maxTimes": 1,
             "exceededNext": [],
             "next": [
-                prefix + (f"Increase{step + 1}" if step + 1 < count else "Quantity")
+                prefix + (f"Increase{step + 1}" if step + 1 < count else "Purchase")
             ],
         }
-    # Reuse shop navigation, ending at the open item dialog without a payment edge.
-    for step in ("Begin", "RedTickets", "Find", "Swipe"):
-        node = tasks["MowerGrowthCatalyst@" + step].copy()
-        node["next"] = (
-            []
-            if step == "Find"
-            else [
-                name.replace("MowerGrowthCatalyst@", "MowerCatalystBalance@")
-                for name in node["next"]
-            ]
-        )
-        result["MowerCatalystBalance@" + step] = node
     return result
 
 
-def entry_for_count(count):
+def entry_for_count(count, step="Begin"):
     if type(count) is not int or not 1 <= count <= MAX_PURCHASE:
         raise ValueError("芯片助剂单次兑换数量必须为一至99个")
-    return ENTRY if count == 1 else f"MowerGrowthCatalyst{count}@Begin"
+    batch = "" if count == 1 else str(count)
+    return f"MowerGrowthCatalyst{batch}@{step}"
+
+
+def payment_entry(count):
+    return entry_for_count(count, "Purchase" if count == 1 else "Select")
 
 
 @contextmanager
@@ -246,7 +238,9 @@ def cancel_purchase(token):
 def _await_balance(conn, value):
     from arknights_mower.solvers import record
 
-    record._mark_workshop_inventory(conn, (CATALYST, VOUCHER))
+    value["inventory_after"] = record._mark_workshop_inventory(
+        conn, (CATALYST, VOUCHER)
+    )
     value["status"] = "unconfirmed"
     _write(conn, value)
 
@@ -269,48 +263,6 @@ def unconfirmed_balance_items(conn, uid):
     return (CATALYST, VOUCHER) if _needs_balance(_read(conn), uid) else ()
 
 
-def balance_request(uid):
-    from arknights_mower.solvers import record
-
-    with record._conn() as conn:
-        value = _read(conn)
-        if not _needs_balance(value, uid):
-            return None
-        observations = tuple(
-            conn.execute(
-                "SELECT item_name, observed_at FROM workshop_inventory_updates "
-                "WHERE item_name IN (?, ?) ORDER BY item_name",
-                (CATALYST, VOUCHER),
-            )
-        )
-        return value["token"], observations
-
-
-def record_shop_balances(uid, token, balances):
-    from arknights_mower.solvers import record
-
-    with record._conn() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        value = _read(conn)
-        if not _needs_balance(value, uid) or value["token"] != token:
-            return False
-        record._write_inventory_counts(conn, balances)
-        conn.executemany(
-            "DELETE FROM workshop_inventory_pending WHERE item_name=?",
-            [(name,) for name in balances],
-        )
-        record._mark_workshop_inventory(conn, balances)
-        value.update(
-            status="reconciled", expected=balances, pending=True, shop_observed=True
-        )
-        if balances == value.get("before"):
-            value.update(status="failed", evidence=_evidence(conn))
-        _write(conn, value)
-        conn.commit()
-    record.workshop_inventory_changed.set()
-    return True
-
-
 def read_shop_balances(frame):
     import cv2
 
@@ -331,10 +283,7 @@ def read_shop_balances(frame):
             return rows[0][0].replace(" ", "")
         return ""
 
-    if (
-        line(img[177:214, 180:301]) != CATALYST
-        or line(img[552:606, 830:1013]) != "购买物品"
-    ):
+    if line(img[177:214, 180:301]) != CATALYST:
         return None
     owned = re.fullmatch(r"已有([0-9]+)", line(img[200:234, 1037:1170]))
     # The red certificate and the next purple currency delimit the entire balance.
@@ -350,6 +299,44 @@ def read_shop_balances(frame):
     if re.fullmatch(r"[0-9]+", vouchers):
         return {CATALYST: int(owned[1]), VOUCHER: int(vouchers)}
     return None
+
+
+def _save_balances(conn, balances, observed_at=None):
+    from arknights_mower.solvers import record
+
+    record._write_inventory_counts(conn, balances)
+    conn.executemany(
+        "DELETE FROM workshop_inventory_pending WHERE item_name=?",
+        [(name,) for name in balances],
+    )
+    record._mark_workshop_inventory(conn, balances, observed_at)
+
+
+def prepare_payment(token, target, balances):
+    """Record the open dialog and bind its remaining shortage to this receipt."""
+    from arknights_mower.solvers import record
+
+    with record._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        value = _read(conn)
+        if not value or value["token"] != token or value["status"] != "running":
+            return None
+        missing = max(0, target - balances[CATALYST])
+        count = (
+            min(missing, MAX_PURCHASE) if balances[VOUCHER] >= PRICE * missing else 0
+        )
+        _save_balances(conn, balances)
+        value.update(
+            before=balances, expected=balances, pending=True, shop_observed=True
+        )
+        if count:
+            value["count"] = count
+        else:
+            value["status"] = "reconciled"
+        _write(conn, value)
+        conn.commit()
+    record.workshop_inventory_changed.set()
+    return count
 
 
 def finish_purchase(token, *, success=False, payment_possible=True):
@@ -381,53 +368,62 @@ def finish_purchase(token, *, success=False, payment_possible=True):
     return True
 
 
-def preserve_cloud(snapshot):
-    from arknights_mower.solvers import record
+def protect_cloud_balances(conn, uid, counts, observed_at, blocked):
+    """Reconcile the exchange and both quantities inside the inventory write transaction."""
 
-    uid = str(snapshot.get("_mower_player", {}).get("uid", ""))
-    with record._conn() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        value = _read(conn)
-        if (
-            value
-            and value["uid"] == uid
-            and (
-                value["status"] == "unconfirmed"
-                or (value["status"] == "running" and not value.get("pending"))
-            )
+    value = _read(conn)
+    if not value or value["uid"] != uid:
+        return set()
+    pair = {CATALYST, VOUCHER}
+    if _needs_balance(value, uid):
+        if blocked.intersection(pair) or not all(
+            type(counts.get(n)) is int and counts[n] >= 0 for n in pair
         ):
-            return {CATALYST, VOUCHER}
-        if not value or value["uid"] != uid or not value.get("pending"):
-            return set()
-        counts = {
-            item["id"]: int(item["count"])
-            for item in snapshot["data"].get("items") or ()
-            if item["id"] in ("4006", "32001")
-            and str(item.get("count", "")).isdecimal()
-        }
-        current = dict(conn.execute("SELECT item_name, count FROM inventory"))
-        expected = value["expected"]
-        if value.get("shop_observed"):
-            caught_up = all(
-                key in counts and counts[key] == current.get(name)
-                for key, name in (("4006", VOUCHER), ("32001", CATALYST))
+            return pair
+        markers = dict(
+            conn.execute(
+                "SELECT item_name, observed_at FROM workshop_inventory_updates WHERE item_name IN (?, ?)",
+                (CATALYST, VOUCHER),
             )
+        )
+        # A legacy failed receipt stores the interruption times in its evidence.
+        if value["status"] == "failed":
+            cutoff = max((row[2] or 0 for row in value["evidence"]["stock"]), default=0)
         else:
-            caught_up = (
-                "4006" in counts
-                and expected[VOUCHER] is not None
-                and counts["4006"] <= expected[VOUCHER]
-                and (
-                    current.get(CATALYST) is None
-                    or counts.get("32001") == current[CATALYST]
-                )
+            cutoff = value.get("inventory_after", max(markers.values(), default=0))
+        if observed_at <= cutoff or any(t > observed_at for t in markers.values()):
+            return pair
+        balances = {name: counts[name] for name in pair}
+        _save_balances(conn, balances, observed_at)
+        value.update(status="reconciled", pending=False, expected=balances)
+        _write(conn, value)
+        return pair
+
+    if value["status"] == "running" and not value.get("pending"):
+        return pair
+    if not value.get("pending"):
+        return set()
+    current = dict(conn.execute("SELECT item_name, count FROM inventory"))
+    if value.get("shop_observed"):
+        caught_up = all(
+            name in counts and counts[name] == current.get(name) for name in pair
+        )
+    else:
+        expected = value["expected"]
+        caught_up = (
+            VOUCHER in counts
+            and expected[VOUCHER] is not None
+            and counts[VOUCHER] <= expected[VOUCHER]
+            and (
+                current.get(CATALYST) is None
+                or counts.get(CATALYST) == current[CATALYST]
             )
-        if caught_up:
-            value["pending"] = False
-            _write(conn, value)
-            conn.commit()
-            return set()
-    return {CATALYST, VOUCHER}
+        )
+    if caught_up:
+        value["pending"] = False
+        _write(conn, value)
+        return set()
+    return pair
 
 
 def record_callback(solver, message, payload, generation):
@@ -443,8 +439,9 @@ def record_callback(solver, message, payload, generation):
         or payload.get("subtask") != "ProcessTask"
     ):
         return
-    entry = entry_for_count(run["count"])
-    prefix = entry.removesuffix("Begin")
+    count = run["count"]
+    entry = payment_entry(count)
+    prefix = entry[: entry.index("@") + 1]
     same_entry = payload.get("first") == [entry]
     details = payload.get("details")
     node = details.get("task") if isinstance(details, dict) else None
@@ -452,8 +449,10 @@ def record_callback(solver, message, payload, generation):
         run.update(payment_started=True, failed_before_purchase=False)
     elif message == 20000 and same_entry and not run.get("payment_started"):
         previous = payload.get("pre_task")
-        run["failed_before_purchase"] = previous in (
-            prefix + step for step in ("Begin", "RedTickets", "Find", "Swipe")
-        ) or previous in (f"{prefix}Increase{step}" for step in range(1, run["count"]))
+        # MAA reports the predecessor of the last matched step. Once the
+        # final increment matched, a missing callback cannot rule out payment.
+        run["failed_before_purchase"] = previous == prefix + "Select" or previous in (
+            f"{prefix}Increase{step}" for step in range(1, count - 1)
+        )
     elif message in (20001, 20002) and node == RECEIPT and same_entry:
         run["confirmed"] = finish_purchase(run["token"], success=True)
