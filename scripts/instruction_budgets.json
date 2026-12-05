@@ -1,0 +1,15 @@
+{
+  "unit": "Latin words plus CJK characters, counted by scripts/verify_agent_instructions.py",
+  "defaults": {
+    "AGENTS.md": 500,
+    "SKILL.md": 2000
+  },
+  "files": {
+    "AGENTS.md": 850,
+    ".agents/AGENTS.md": 1550,
+    "ui/AGENTS.md": 600,
+    ".agents/skills/mower-commit/SKILL.md": 4300,
+    ".agents/skills/mower-pr/SKILL.md": 4500,
+    ".agents/skills/mower-version-update/SKILL.md": 3000
+  }
+}

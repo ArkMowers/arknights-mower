@@ -1,1045 +1,566 @@
-<script setup lang="jsx">
+<script setup>
+import {
+  computed,
+  nextTick,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch
+} from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import CheckboxIcon from '@vicons/ionicons5/es/CheckboxOutline'
+import SwapVerticalOutline from '@vicons/ionicons5/es/SwapVerticalOutline'
+import ConfigurationSearch from '@/configuration/ConfigurationSearch.vue'
+import SettingsCategory from '@/configuration/SettingsCategory.vue'
+import SettingsNavigation from '@/configuration/SettingsNavigation.vue'
+import NavigationOrderDialog from '@/configuration/NavigationOrderDialog.vue'
+import NavigationResizer from '@/configuration/NavigationResizer.vue'
+import SettingsSearchResults from '@/configuration/SettingsSearchResults.vue'
+import MaaSection from '@/configuration/sections/MaaSection.vue'
+import {
+  SETTINGS_PATH,
+  TASKS_PATH,
+  findSection,
+  searchConfiguration,
+  settingsGroups,
+  settingsSections,
+  updateAvailability
+} from '@/configuration/catalog'
+import { useConfigurationContext } from '@/configuration/context'
+import { orderNavigation } from '@/configuration/navigationOrder'
+import { useTaskPageScroll } from '@/configuration/taskPageScroll'
 import { useConfigStore } from '@/stores/config'
-import { usePlanStore } from '@/stores/plan'
-import { storeToRefs } from 'pinia'
-import { computed, inject } from 'vue'
+import { useGuiStore } from '@/stores/gui'
+import { sessionLocation } from '@/utils/sessionNavigation'
+import {
+  elementTop,
+  highlightReveal,
+  setSearchFocus,
+  takeSearchFocus,
+  watchSettingsAnchor
+} from '@/configuration/searchFocus'
+import '@/styles/settings.css'
 
-import { pinyin_match } from '@/utils/common'
+// 设置：Mower 怎样连接与运行，以及它自身的界面、通知、账号与维护。任务在任务配置中。
+// 所有分类按右侧导航的顺序上下相连，打开就能看到设置项，可以一直滚动下去；导航的每一行写出
+// 这个分类的现状，需要处理的分类标为橙色。地址 /settings/<分类> 跟随当前看到的分类，
+// /settings 打开这次会话中上次查看的分类，第一次是连接与启动；#分组 定位到分类中的那一组。
+// 内容区较窄时不显示右侧导航，页面顶部改用分类选择。分类的顺序可以自定义，保存在 gui.yml。
+defineOptions({ name: 'SettingsPage' })
 
-import { folder_dialog } from '@/utils/dialog'
+const route = useRoute()
+const router = useRouter()
+const config = useConfigStore()
+const gui = useGuiStore()
+const context = useConfigurationContext()
 
-const config_store = useConfigStore()
-const plan_store = usePlanStore()
+const orderedGroups = computed(() =>
+  orderNavigation(settingsGroups, settingsSections, gui.settingsNavigationOrder)
+)
+const defaultGroups = orderNavigation(settingsGroups, settingsSections)
+const sections = computed(() => orderedGroups.value.flatMap((group) => group.items))
+const orderEditing = ref(false)
+const orderParts = computed(() => [
+  { kind: 'settings', label: '设置', groups: orderedGroups.value, defaultGroups }
+])
+// 右侧导航的宽度与任务配置共用，拖动它的左边缘调整，保存在 gui.yml。
+const navigationWidth = computed(() =>
+  gui.configurationNavigationWidth
+    ? { '--configuration-nav-width': `${gui.configurationNavigationWidth}px` }
+    : undefined
+)
+const entry = computed(() => findSection(route.params.entry)?.id ?? '')
+// 这次会话中上次查看的分类，第一次是排在最前面的分类。
+const lastSection = ref(sections.value[0].id)
+// 当前看到的分类：导航的高亮和地址都跟随它。
+const current = ref(entry.value || lastSection.value)
+// 分类中的设置在它接近可见区域时才加载，之后保持挂载，未保存的设备草稿等不会丢失。
+const mounted = ref([current.value])
 
-const mobile = inject('mobile')
+// 开启了 MAA 自动检查更新时，打开设置就加载 MAA 分类，检查不必等到滚到那里。
+const autoMaaUpdates = computed(
+  () =>
+    updateAvailability(context.value, 'MAA').editable &&
+    Boolean(
+      config.maa_auto_check_update ||
+      config.maa_resource_auto_check_update ||
+      config.maa_auto_update ||
+      config.maa_resource_auto_update
+    )
+)
+const loaded = (id) => mounted.value.includes(id) || (id === 'maa' && autoMaaUpdates.value)
 
-const {
-  run_order_delay,
-  dorm_order,
-  drone_room,
-  drone_count_limit,
-  drone_interval,
-  reload_room,
-  start_automatically,
-  adb,
-  package_type,
-  simulator,
-  theme,
-  resting_threshold,
-  fia_threshold,
-  rescue_threshold,
-  favorite,
-  tap_to_launch_game,
-  exit_game_when_idle,
-  return_home_when_idle,
-  close_simulator_when_idle,
-  screenshot,
-  screenshot_interval,
-  run_order_grandet_mode,
-  webview,
-  fix_mumu12_adb_disconnect,
-  touch_method,
-  free_room,
-  merge_interval,
-  fia_fool,
-  refresh_backup_plan_after_mood,
-  assistant_follows_schedule,
-  droidcast,
-  mumu12IPC,
-  maa_adb_path,
-  maa_gap,
-  custom_screenshot,
-  check_for_updates,
-  waiting_scene,
-  enable_party,
-  leifeng_mode,
-  item_list,
-  workshop_settings,
-  ai_type,
-  ai_key
-} = storeToRefs(config_store)
+const query = ref('')
+const searching = computed(() => Boolean(query.value.trim()))
+const results = computed(() => searchConfiguration(query.value, context.value))
 
-const { operators } = storeToRefs(plan_store)
-
-const { left_side_facility } = plan_store
-
-const facility_with_empty = computed(() => {
-  return [{ label: '（加速任意贸易站）', value: '' }].concat(left_side_facility)
-})
-
-const simulator_types = [
-  { label: '夜神', value: '夜神' },
-  { label: '蓝叠模拟器Air（macOS）', value: 'BlueStacksAir' },
-  { label: 'MuMu模拟器12', value: 'MuMu12' },
-  { label: 'Waydroid', value: 'Waydroid' },
-  { label: '雷电模拟器9', value: '雷电9' },
-  { label: 'ReDroid', value: 'ReDroid' },
-  { label: 'MuMu模拟器Pro', value: 'MuMuPro' },
-  { label: 'Genymotion', value: 'Genymotion' },
-  { label: '其它', value: '' }
-]
-
-const launch_options = [
-  { label: '使用adb命令启动', value: 'adb' },
-  { label: '点击屏幕启动', value: 'tap' },
-  { label: '自定义命令启动', value: 'custom' }
-]
-
-const defaultLaunchCommand =
-  'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -n {package}/{activity}'
-
-function reset_launch_command() {
-  tap_to_launch_game.value.command = defaultLaunchCommand
-}
-
-async function select_simulator_folder() {
-  const folder_path = await folder_dialog()
-  if (folder_path) {
-    simulator.value.simulator_folder = folder_path
-  }
-}
-
-import { render_op_label } from '@/utils/op_select'
-
-const scale_marks = {}
-const display_marks = [0.5, 1.0, 1.5, 2.0, 3.0]
-for (let i = 0.5; i <= 3.0; i += 0.25) {
-  scale_marks[i] = display_marks.includes(i) ? `${i * 100}%` : ''
-}
-
-const new_scale = ref(webview.value.scale)
-
-import { file_dialog } from '@/utils/dialog'
-
-async function select_maa_adb_path() {
-  const file_path = await file_dialog()
-  if (file_path) {
-    maa_adb_path.value = file_path
-  }
-}
-
-const screenshot_method = computed({
-  get() {
-    let result = 'adb_gzip'
-    if (droidcast.value.enable) {
-      result = 'droidcast'
-    } else if (custom_screenshot.value.enable) {
-      result = 'custom'
-    } else if (mumu12IPC.value) {
-      result = 'mumu12IPC'
-    }
-    if (result === 'mumu12IPC' && simulator.value.name !== 'MuMu12') {
-      return 'adb_gzip'
-    }
-    return result
-  },
-  set(value) {
-    droidcast.value.enable = false
-    custom_screenshot.value.enable = false
-    mumu12IPC.value = false
-    if (value == 'droidcast') {
-      droidcast.value.enable = true
-    } else if (value == 'custom') {
-      custom_screenshot.value.enable = true
-    } else if (value == 'mumu12IPC' && simulator.value.name === 'MuMu12') {
-      mumu12IPC.value = true
-    }
-  }
-})
-
-const tested = ref(false)
-const image = ref('')
-const elapsed = ref(0)
-const loading = ref(false)
-const axios = inject('axios')
-
-const scene_name = {
-  CONNECTING: '正在提交反馈至神经',
-  UNKNOWN: '未知',
-  LOADING: '加载中',
-  LOGIN_LOADING: '场景跳转时的等待界面',
-  LOGIN_MAIN_NOENTRY: '登录页面（无按钮入口）',
-  OPERATOR_ONGOING: '代理作战'
-}
-
-const onSelectionChange = (newValue) => {
-  if (newValue === '夜神') {
-    simulator.value.index = '-1'
-  } else {
-    simulator.value.index = '0'
-  }
-}
-import { ref } from 'vue'
-import ChatBotSetting from '../components/ChatBotSetting.vue'
-
-const showSettingModal = ref(false)
-const editingIndex = ref(null)
-
-const tempSetting = ref({
-  operator: '',
-  items: []
-})
-const deepClone = (obj) => JSON.parse(JSON.stringify(obj))
-const openEdit = (index) => {
-  tempSetting.value = workshop_settings.value[index]
-  editingIndex.value = index
-  showSettingModal.value = true
-}
-
-const workshop_setting_close = () => {
-  if (editingIndex.value === null) {
-    workshop_settings.value.push(deepClone(tempSetting.value))
-  } else {
-    workshop_settings.value[editingIndex.value] = deepClone(tempSetting.value)
-  }
-  showSettingModal.value = false
-  editingIndex.value = null
-}
-function createNewItem() {
-  return {
-    item_names: [],
-    children_lower_limit: 20,
-    self_upper_limit: 20
-  }
-}
-
-const idleAction = ref('') // 'idle' | 'home' | 'exit' | 'close'
-
-const idleOptions = [
-  { label: '无操作', value: 'idle' },
-  { label: '返回首页', value: 'home' },
-  { label: '退出游戏', value: 'exit' },
-  { label: '关闭模拟器', value: 'close' }
-]
-
-watch(idleAction, (val) => {
-  if (val == 'idle') {
-    return_home_when_idle.value = false
-    exit_game_when_idle.value = false
-    close_simulator_when_idle.value = false
-    return
-  }
-  return_home_when_idle.value = val === 'home'
-  exit_game_when_idle.value = val === 'exit'
-  close_simulator_when_idle.value = val === 'close'
-})
-
-watch(
-  [return_home_when_idle, exit_game_when_idle, close_simulator_when_idle],
-  ([home, exit, close]) => {
-    if (home) idleAction.value = 'home'
-    else if (exit) idleAction.value = 'exit'
-    else if (close) idleAction.value = 'close'
-    else idleAction.value = 'idle'
-  }
+const sectionOptions = computed(() =>
+  orderedGroups.value.map((group) => ({
+    type: 'group',
+    key: group.id,
+    label: group.title,
+    children: group.items.map((section) => ({ label: section.title, value: section.id }))
+  }))
 )
 
-if (return_home_when_idle.value) {
-  idleAction.value = 'home'
-} else if (exit_game_when_idle.value) {
-  idleAction.value = 'exit'
-} else if (close_simulator_when_idle.value) {
-  idleAction.value = 'close'
-} else {
-  idleAction.value = 'idle'
+const isSettingsRoute = () =>
+  route.path === SETTINGS_PATH || route.path.startsWith(`${SETTINGS_PATH}/`)
+
+// ---------- 连续页面：每个分类的位置、当前分类和定位 ----------
+const scroller = ref(null)
+const pages = new Map()
+const pageRef = (id) => (element) => {
+  const node = element?.$el ?? element
+  if (node) pages.set(id, node)
+  else pages.delete(id)
 }
+const pageTop = (id) => pages.get(id)?.offsetTop ?? 0
+// 分类标题固定在顶部时占的高度：判断当前分类和定位分组时都从标题下方算起。
+const headerHeight = () =>
+  pages.get(current.value)?.querySelector?.('.settings-category-header')?.offsetHeight ?? 0
+
+// 平滑地滚到分类开头：每一帧重新读取目标，途中有分类加载、内容变高时仍然停在开头。
+const pageScroll = useTaskPageScroll({ scroller })
+
+function mount(id) {
+  if (id && !mounted.value.includes(id)) mounted.value.push(id)
+}
+
+// 正在滚向的分类：滚动途中导航保持高亮这一项，地址也不随途经的分类变化。
+let revealing = null
+
+function revealPosition(target, smooth) {
+  revealing = target
+  clearTimeout(addressTimer)
+  nextTick(() => {
+    if (revealing !== target) return
+    pageScroll.scrollTo(target, {
+      smooth,
+      done(interrupted) {
+        if (revealing !== target) return
+        revealing = null
+        if (interrupted) onScroll()
+      }
+    })
+  })
+}
+
+function reveal(id, { smooth = true } = {}) {
+  const section = findSection(id)
+  if (!section) return
+  cancelGroupReveal()
+  mount(section.id)
+  current.value = section.id
+  lastSection.value = section.id
+  revealPosition(() => pageTop(section.id), smooth)
+}
+
+let cancelGroupReveal = () => {}
+
+function revealGroup(id, hash) {
+  reveal(id, { smooth: false })
+  const focus = takeSearchFocus(`${route.path}${hash}`)
+  let cancelled = false
+  let stopWatching
+  let clearHighlight
+  let revealTimer
+  cancelGroupReveal = () => {
+    cancelled = true
+    stopWatching?.()
+    clearTimeout(revealTimer)
+    clearHighlight?.()
+  }
+  nextTick(() => {
+    const root = pages.get(id)
+    if (cancelled || !root) return
+    stopWatching = watchSettingsAnchor(root, hash, (target) => {
+      const element = scroller.value
+      if (!element || searching.value) return
+      const { scrollTarget, clear } = highlightReveal(target, focus)
+      revealPosition(() => elementTop(element, scrollTarget) - headerHeight() - 16, true)
+      clearHighlight = clear
+      revealTimer = setTimeout(clear, 2400)
+    })
+  })
+}
+
+function open(id) {
+  const section = findSection(id)
+  if (!section) return
+  query.value = ''
+  reveal(section.id)
+  if (section.id !== entry.value || route.hash)
+    router.push(sessionLocation(router.resolve(section.to), route))
+}
+
+// 选择搜索结果：地址改变时由下面的地址监听清空搜索并定位；结果就是当前地址时直接定位。
+// 结果是某一项设置时记下它的名称，定位后标出这一行。
+function selectResult(result) {
+  setSearchFocus(result)
+  const target = router.resolve(result.to)
+  if (target.path !== route.path || target.hash !== route.hash) return
+  query.value = ''
+  const id = findSection(target.params.entry)?.id
+  if (!id) return
+  if (target.hash) revealGroup(id, target.hash)
+  else reveal(id)
+}
+
+let spyFrame = 0
+let addressTimer = 0
+
+watch(searching, (active) => {
+  if (active) clearTimeout(addressTimer)
+})
+
+function onScroll() {
+  if (!spyFrame && globalThis.requestAnimationFrame) spyFrame = requestAnimationFrame(updateCurrent)
+}
+
+// 分类标题下方所在的分类就是当前分类；停下片刻后地址换成这个分类，不增加历史记录。
+function updateCurrent() {
+  spyFrame = 0
+  const element = scroller.value
+  if (!element || !isSettingsRoute() || revealing || searching.value) return
+  const probe = element.scrollTop + headerHeight() + 8
+  let id = sections.value[0].id
+  for (const section of sections.value) {
+    if (pageTop(section.id) <= probe) id = section.id
+    else break
+  }
+  if (id === current.value) return
+  current.value = id
+  lastSection.value = id
+  clearTimeout(addressTimer)
+  addressTimer = setTimeout(() => {
+    if (isSettingsRoute() && entry.value !== current.value) {
+      router.replace(sessionLocation(router.resolve(findSection(current.value).to), route))
+    }
+  }, 220)
+}
+
+// /settings 没有指明分类时换成上次查看的分类的地址。
+function settle() {
+  if (!isSettingsRoute()) return
+  if (!entry.value) {
+    router.replace(sessionLocation(router.resolve(findSection(lastSection.value).to), route))
+    return
+  }
+  lastSection.value = entry.value
+}
+
+// 地址改变：侧栏快捷入口、导航、搜索结果或连接菜单。滚动更新地址时保留当前位置。
+watch(
+  () => [route.params, route.hash],
+  () => {
+    if (!isSettingsRoute()) return
+    const wasSearching = searching.value
+    query.value = ''
+    settle()
+    if (!entry.value) return
+    if (route.hash) revealGroup(entry.value, route.hash)
+    else if (wasSearching || entry.value !== current.value) reveal(entry.value)
+  }
+)
+settle()
+
+let observer
+onMounted(() => {
+  if (typeof IntersectionObserver !== 'undefined' && scroller.value) {
+    observer = new IntersectionObserver(
+      (records) => {
+        for (const record of records) {
+          if (record.isIntersecting) mount(record.target.dataset.settingsSection)
+        }
+      },
+      { root: scroller.value, rootMargin: '100% 0px 100% 0px' }
+    )
+    for (const element of pages.values()) observer.observe(element)
+  }
+  if (route.hash && entry.value) revealGroup(entry.value, route.hash)
+  else reveal(current.value, { smooth: false })
+})
+
+// 离开设置时页面被缓存，滚动区域暂时移出文档，回来时滚动位置会归零。离开前记下当前分类和在
+// 这个分类中滚到的位置：回来时地址仍是这个分类就回到原处，地址换成了别的分类就显示那个分类。
+let leftAt = null
+let returning = false
+
+onBeforeRouteLeave(() => {
+  const element = scroller.value
+  if (!element || searching.value) {
+    leftAt = null
+    return
+  }
+  const offset = revealing ? 0 : element.scrollTop - pageTop(current.value)
+  leftAt = { id: current.value, offset }
+})
+onDeactivated(() => {
+  returning = true
+  cancelGroupReveal()
+  revealing = null
+  pageScroll.interrupt()
+  clearTimeout(addressTimer)
+})
+onActivated(() => {
+  if (!returning) return
+  returning = false
+  query.value = ''
+  settle()
+  const id = entry.value || lastSection.value
+  if (route.hash && entry.value) revealGroup(id, route.hash)
+  else if (id === current.value && leftAt?.id === id)
+    revealPosition(() => pageTop(id) + leftAt.offset, false)
+  else reveal(id, { smooth: false })
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  cancelGroupReveal()
+  revealing = null
+  pageScroll.dispose()
+  clearTimeout(addressTimer)
+  if (spyFrame) cancelAnimationFrame(spyFrame)
+})
 </script>
 
 <template>
-  <div class="grid-two">
-    <div class="grid-left">
-      <div>
-        <n-card title="Mower设置">
-          <n-form
-            :label-placement="mobile ? 'top' : 'left'"
-            :show-feedback="false"
-            label-width="120"
-            label-align="left"
+  <div class="settings-config settings-page">
+    <div class="settings-config-narrow">
+      <n-select
+        class="settings-config-picker"
+        :value="current"
+        :options="sectionOptions"
+        :consistent-menu-width="false"
+        aria-label="选择设置分类"
+        @update:value="open"
+      />
+      <ConfigurationSearch
+        v-model="query"
+        class="settings-config-search"
+        placeholder="搜索设置或任务"
+        @keydown.esc="query = ''"
+      />
+      <SessionLink
+        :to="TASKS_PATH"
+        class="settings-config-tasks"
+        aria-label="任务配置"
+        title="任务配置"
+      >
+        <n-icon :component="CheckboxIcon" aria-hidden="true" />
+      </SessionLink>
+    </div>
+    <div
+      ref="scroller"
+      class="settings-config-main"
+      @scroll.passive="onScroll"
+      @pointerdown="pageScroll.interrupt"
+      @keydown="pageScroll.interrupt"
+    >
+      <div class="settings-config-inner">
+        <SettingsSearchResults
+          v-if="searching"
+          :query="query"
+          :results="results"
+          @select="selectResult"
+        />
+        <!-- 搜索时保留已加载的分类，其中未保存的设备草稿等不会丢失。 -->
+        <div v-show="!searching" class="settings-stream">
+          <SettingsCategory
+            v-for="section in sections"
+            :key="section.id"
+            :ref="pageRef(section.id)"
+            :section="section"
+            :context="context"
+            :deferred="!loaded(section.id)"
           >
-            <n-form-item label="服务器">
-              <n-radio-group v-model:value="package_type">
-                <n-space>
-                  <n-radio value="official">官服</n-radio>
-                  <n-radio value="bilibili">BiliBili服</n-radio>
-                </n-space>
-              </n-radio-group>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>ADB路径</span>
-                <help-text>
-                  <div>MuMu12：<code>模拟器路径\\shell\\adb.exe</code></div>
-                  <div>
-                    蓝叠Air（macOS）：Homebrew 安装后通常位于
-                    <code>/opt/homebrew/bin/adb</code>（Intel 机器为
-                    <code>/usr/local/bin/adb</code>）
-                  </div>
-                </help-text>
-              </template>
-              <n-input type="textarea" :autosize="true" v-model:value="maa_adb_path" />
-              <n-button @click="select_maa_adb_path" class="dialog-btn">...</n-button>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>ADB连接地址</span>
-                <help-text>
-                  <div>不同模拟器adb地址不同。如不填，系统会自动去寻找adb device中的第一个。</div>
-                  <div>夜神：<code>127.0.0.1:62001</code></div>
-                  <div>蓝叠Air：<code>127.0.0.1:5555</code></div>
-                </help-text>
-              </template>
-              <n-input v-model:value="adb" />
-            </n-form-item>
-            <n-form-item label="触控方案">
-              <n-radio-group v-model:value="touch_method">
-                <n-space>
-                  <n-radio value="scrcpy">scrcpy-1.21-novideo</n-radio>
-                  <n-radio value="maatouch">MaaTouch-1.1.0</n-radio>
-                </n-space>
-              </n-radio-group>
-            </n-form-item>
-            <n-form-item label="模拟器">
-              <n-select
-                v-model:value="simulator.name"
-                :options="simulator_types"
-                @update:value="onSelectionChange"
-              />
-            </n-form-item>
-            <n-form-item v-if="simulator.name">
-              <template #label>
-                <span>模拟器文件夹</span>
-                <help-text>
-                  <div>夜神：写到bin文件夹</div>
-                  <div>MuMu12: 写到nx_main文件夹</div>
-                </help-text>
-              </template>
-              <n-input
-                v-model:value="simulator.simulator_folder"
-                type="textarea"
-                :autosize="true"
-              />
-              <n-button @click="select_simulator_folder" class="dialog-btn">...</n-button>
-            </n-form-item>
-            <n-form-item v-if="simulator.name">
-              <template #label>
-                <span>多开编号</span>
-                <help-text>
-                  <div>除夜神单开选择-1以外，其他的按照改模拟器多开器中的序号。</div>
-                </help-text>
-              </template>
-              <n-input v-model:value="simulator.index" />
-            </n-form-item>
-            <n-form-item label="模拟器启动时间" v-if="simulator.name">
-              <n-input-number v-model:value="simulator.wait_time">
-                <template #suffix>秒</template>
-              </n-input-number>
-            </n-form-item>
-            <n-form-item v-if="simulator.name">
-              <template #label>
-                <span>模拟器老板键</span>
-                <help-text>
-                  <div>启动模拟器后按此快捷键</div>
-                  <div>若不需要此功能，请留空</div>
-                  <div>加号分隔按键，不要空格</div>
-                  <div>
-                    按键名参考
-                    <n-button
-                      text
-                      tag="a"
-                      href="https://pyautogui.readthedocs.io/en/latest/keyboard.html#keyboard-keys"
-                      target="_blank"
-                      type="primary"
-                    >
-                      KEYBOARD_KEYS
-                    </n-button>
-                  </div>
-                </help-text>
-              </template>
-              <n-input
-                v-model:value="simulator.hotkey"
-                placeholder="输入模拟器的老板键，组合键用分号隔开，或留空以停用"
-              />
-            </n-form-item>
-            <n-form-item label="启动游戏">
-              <n-select v-model:value="tap_to_launch_game.mode" :options="launch_options" />
-            </n-form-item>
-            <n-form-item v-if="tap_to_launch_game.mode == 'tap'" label="点击坐标">
-              <span class="coord-label">X:</span>
-              <n-input-number v-model:value="tap_to_launch_game.x" />
-              <span class="coord-label">Y:</span>
-              <n-input-number v-model:value="tap_to_launch_game.y" />
-            </n-form-item>
-            <n-form-item v-if="tap_to_launch_game.mode == 'custom'">
-              <template #label>
-                <span>启动命令</span>
-                <help-text>
-                  <div>
-                    在 Android shell 中执行，支持 <code>{package}</code> 和 <code>{activity}</code>
-                  </div>
-                </help-text>
-              </template>
-              <n-input
-                v-model:value="tap_to_launch_game.command"
-                type="textarea"
-                :autosize="true"
-              />
-              <n-button class="dialog-btn" @click="reset_launch_command">预设</n-button>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>任务结束后</span>
-                <help-text>
-                  <div>返回首页：降低功耗</div>
-                  <div>退出游戏：降低功耗</div>
-                  <div>关闭模拟器：减少空闲时的资源占用、避免模拟器长时间运行出现问题</div>
-                </help-text>
-              </template>
-
-              <n-select v-model:value="idleAction" :options="idleOptions" />
-            </n-form-item>
-            <n-form-item
-              :show-label="false"
-              v-if="simulator.name == 'MuMu12' && close_simulator_when_idle"
-            >
-              <n-checkbox v-model:checked="fix_mumu12_adb_disconnect">
-                关闭MuMu模拟器12时结束adb进程
-                <help-text>
-                  <div>运行命令<code>taskkill /f /t /im adb.exe</code></div>
-                  <div>使用MuMu模拟器12时，若遇到adb断连问题，可尝试开启此选项</div>
-                </help-text>
-              </n-checkbox>
-            </n-form-item>
-            <n-form-item :show-label="false">
-              <n-checkbox v-model:checked="start_automatically">启动后自动开始任务</n-checkbox>
-            </n-form-item>
-            <n-form-item :show-label="false">
-              <n-checkbox v-model:checked="check_for_updates">检查版本更新</n-checkbox>
-            </n-form-item>
-            <n-form-item label="截图方案">
-              <n-radio-group v-model:value="screenshot_method">
-                <n-flex>
-                  <n-radio value="adb_gzip">
-                    ADB+Gzip<help-text>无损压缩，兼容性好</help-text>
-                  </n-radio>
-                  <n-radio value="droidcast">
-                    DroidCast<help-text>有损压缩，速度更快</help-text>
-                  </n-radio>
-                  <n-radio v-if="simulator.name === 'MuMu12'" value="mumu12IPC">
-                    MuMu 截图增强<help-text>如果选择，则强制使用MuMu自带的触控方案</help-text>
-                  </n-radio>
-                  <n-radio value="custom">
-                    自定义命令<help-text>向<code>STDOUT</code>打印图像</help-text>
-                  </n-radio>
-                </n-flex>
-              </n-radio-group>
-            </n-form-item>
-            <n-form-item label="旋转截图" v-if="droidcast.enable">
-              <n-radio-group v-model:value="droidcast.rotate">
-                <n-flex>
-                  <n-radio :value="false">不旋转</n-radio>
-                  <n-radio :value="true">旋转180度</n-radio>
-                </n-flex>
-              </n-radio-group>
-            </n-form-item>
-            <n-form-item label="截图命令" v-if="custom_screenshot.enable">
-              <n-input v-model:value="custom_screenshot.command" type="textarea" :autosize="true" />
-              <n-button class="dialog-btn" @click="test_screenshot" :loading="loading">
-                测试
-              </n-button>
-            </n-form-item>
-            <n-form-item v-if="custom_screenshot.enable && tested" :show-label="false">
-              <n-flex vertical>
-                <n-image :src="'data:image/jpeg;base64,' + image" width="100%" />
-                <div>（截图用时{{ elapsed }}ms）</div>
-              </n-flex>
-            </n-form-item>
-            <n-form-item label="截图最短间隔">
-              <n-input-number v-model:value="screenshot_interval" :precision="0">
-                <template #suffix>毫秒</template>
-              </n-input-number>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>截图保存时间</span>
-                <help-text>可填小数</help-text>
-              </template>
-              <n-input-number v-model:value="screenshot">
-                <template #suffix>小时</template>
-              </n-input-number>
-            </n-form-item>
-            <n-form-item label="等待时间">
-              <n-table size="small" class="waiting-table">
-                <thead>
-                  <tr>
-                    <th>场景</th>
-                    <th>截图间隔</th>
-                    <th>等待次数</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(value, key) in waiting_scene">
-                    <td>{{ scene_name[key] }}</td>
-                    <td>
-                      <n-input-number v-model:value="value[0]" :show-button="false" :precision="0">
-                        <template #suffix>秒</template>
-                      </n-input-number>
-                    </td>
-                    <td>
-                      <n-input-number v-model:value="value[1]" :show-button="false" :precision="0">
-                        <template #suffix>次</template>
-                      </n-input-number>
-                    </td>
-                  </tr>
-                </tbody>
-              </n-table>
-              <!-- {{ waiting_scene }} -->
-            </n-form-item>
-            <n-form-item label="界面缩放">
-              <n-slider
-                v-model:value="new_scale"
-                :step="0.25"
-                :min="0.5"
-                :max="3.0"
-                :marks="scale_marks"
-                :format-tooltip="(x) => `${x * 100}%`"
-              />
-              <n-button
-                class="scale-apply"
-                :disabled="new_scale == webview.scale"
-                @click="webview.scale = new_scale"
-              >
-                应用
-              </n-button>
-            </n-form-item>
-            <n-form-item :show-label="false">
-              <n-checkbox v-model:checked="webview.tray">
-                使用托盘图标
-                <help-text>重启生效</help-text>
-              </n-checkbox>
-            </n-form-item>
-            <n-form-item label="显示主题">
-              <n-radio-group v-model:value="theme">
-                <n-space>
-                  <n-radio value="light">亮色</n-radio>
-                  <n-radio value="dark">暗色</n-radio>
-                </n-space>
-              </n-radio-group>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>日常任务间隔</span>
-                <help-text>
-                  <div>可填小数</div>
-                  <div>清理智、日常/周常任务领取、借助战打OF-1</div>
-                </help-text>
-              </template>
-              <n-input-number v-model:value="maa_gap">
-                <template #suffix>小时</template>
-              </n-input-number>
-            </n-form-item>
-          </n-form>
-        </n-card>
-      </div>
-      <div>
-        <SKLand />
-      </div>
-      <div>
-        <Depotswitch />
-      </div>
-      <div>
-        <DailyMission />
+            <MaaSection v-if="section.id === 'maa'" :eager-updates="autoMaaUpdates" />
+          </SettingsCategory>
+        </div>
       </div>
     </div>
 
-    <div class="grid-right">
-      <div>
-        <n-card title="基建设置">
-          <n-form
-            :label-placement="mobile ? 'top' : 'left'"
-            :show-feedback="false"
-            label-width="140"
-            label-align="left"
-          >
-            <n-form-item>
-              <n-flex>
-                <n-checkbox v-model:checked="enable_party">
-                  <div class="item">线索收集</div>
-                </n-checkbox>
-                <n-checkbox v-model:checked="leifeng_mode">
-                  雷锋模式
-                  <help-text>
-                    <div>开启时，向好友赠送多余的线索；</div>
-                    <div>关闭则超过9个线索才送好友。</div>
-                  </help-text>
-                </n-checkbox>
-              </n-flex>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>跑单前置延时</span>
-                <help-text>
-                  <div>推荐范围5-10</div>
-                  <div>可填小数</div>
-                </help-text>
-              </template>
-              <n-input-number v-model:value="run_order_delay">
-                <template #suffix>分钟</template>
-              </n-input-number>
-            </n-form-item>
-            <n-form-item :show-label="false">
-              <n-checkbox v-model:checked="run_order_grandet_mode.enable">葛朗台跑单</n-checkbox>
-            </n-form-item>
-            <n-form-item v-if="run_order_grandet_mode.enable">
-              <template #label>
-                <span>葛朗台缓冲时间</span>
-                <help-text>推荐范围：15-30</help-text>
-              </template>
-              <n-input-number v-model:value="run_order_grandet_mode.buffer_time">
-                <template #suffix>秒</template>
-              </n-input-number>
-            </n-form-item>
-            <n-form-item v-if="run_order_grandet_mode.enable" :show-label="false">
-              <n-checkbox v-model:checked="run_order_grandet_mode.back_to_index">
-                跑单前返回主界面以保持登录状态
-              </n-checkbox>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>无人机使用房间</span>
-                <help-text>
-                  <div>加速制造站为指定制造站加速</div>
-                  <div>（加速任意贸易站）只会加速有跑单人员作备班的站</div>
-                  <div>例：没填龙舌兰但书的卖玉站 （加速任意贸易站） 不会被加速</div>
-                  <div>如需要加速特定某个贸易站请指定对应房间</div>
-                </help-text>
-              </template>
-              <n-select :options="facility_with_empty" v-model:value="drone_room" />
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>无人机使用阈值</span>
-                <help-text>
-                  <div>如加速贸易，推荐大于 贸易站数*10 + 92</div>
-                  <div>如加速制造，推荐大于 贸易站数*10</div>
-                </help-text>
-              </template>
-              <n-input-number v-model:value="drone_count_limit" />
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>无人机加速间隔</span>
-                <help-text>
-                  <div>可填小数</div>
-                </help-text>
-              </template>
-              <n-input-number v-model:value="drone_interval">
-                <template #suffix>小时</template>
-              </n-input-number>
-            </n-form-item>
-            <n-form-item label="搓玉补货房间">
-              <n-select
-                multiple
-                filterable
-                tag
-                :options="left_side_facility"
-                v-model:value="reload_room"
-              />
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>心情阈值</span>
-                <help-text>
-                  <div>2电站推荐不低于65%</div>
-                  <div>3电站推荐不低于50%</div>
-                  <div>即将大更新推荐设置成80%</div>
-                </help-text>
-              </template>
-              <div class="threshold">
-                <n-slider
-                  v-model:value="resting_threshold"
-                  :step="5"
-                  :min="50"
-                  :max="80"
-                  :format-tooltip="(v) => `${v}%`"
-                />
-                <n-input-number v-model:value="resting_threshold" :step="5" :min="50" :max="80">
-                  <template #suffix>%</template>
-                </n-input-number>
-              </div>
-            </n-form-item>
-            <n-form-item :show-label="false">
-              <n-checkbox v-model:checked="free_room">
-                宿舍不养闲人
-                <help-text>干员心情回满后，立即释放宿舍空位</help-text>
-              </n-checkbox>
-            </n-form-item>
-            <n-form-item v-if="free_room">
-              <template #label>
-                <span>任务合并间隔</span>
-                <help-text>
-                  <div>可填小数</div>
-                  <div>将不养闲人任务合并至下一个指定间隔内的任务</div>
-                </help-text>
-              </template>
-              <n-input-number v-model:value="merge_interval">
-                <template #suffix>分钟</template>
-              </n-input-number>
-            </n-form-item>
-            <n-form-item :show-label="false">
-              <n-checkbox v-model:checked="fia_fool">
-                菲亚防呆
-                <help-text
-                  >当菲亚替换干员心情均超过90%时菲亚等待半小时，不确定菲亚替换心情消耗请启用本选项</help-text
-                >
-              </n-checkbox>
-            </n-form-item>
-            <n-form-item :show-label="false">
-              <n-checkbox v-model:checked="refresh_backup_plan_after_mood">
-                读取心情后先刷新副表
-                <help-text
-                  >开启后，仅在缓存清零重启时，Mower
-                  会先读取心情并按载入心情数据模式自动重启，再触发副表和后续排班。</help-text
-                >
-              </n-checkbox>
-            </n-form-item>
-            <n-form-item :show-label="false">
-              <n-checkbox v-model:checked="assistant_follows_schedule">
-                训练室协助位总是跟随排班
-                <help-text
-                  >勾选后专精时的协助位不会使用设置的专精工具人，在基建排班时会根据排班表来替换训练室的协助位。</help-text
-                >
-              </n-checkbox>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>宿舍优先级排序</span>
-                <help-text>
-                  <div>正常情况千万不需要，除非你有特殊情况</div>
-                </help-text>
-              </template>
-              <slick-dorm-select v-model="dorm_order"></slick-dorm-select>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>菲亚阈值</span>
-                <help-text>
-                  <div>开启防呆设计时，菲亚只充心情在90%以下的干员，且此处设置无效</div>
-                  <div>
-                    不开启防呆设计时，菲亚优先充心情在该阈值以下的干员，若心情均高于该阈值则充心情最低者
-                  </div>
-                </help-text>
-              </template>
-              <div class="threshold">
-                <n-slider
-                  v-model:value="fia_threshold"
-                  :step="5"
-                  :min="50"
-                  :max="90"
-                  :format-tooltip="(v) => `${v}%`"
-                />
-                <n-input-number v-model:value="fia_threshold" :step="5" :min="50" :max="90">
-                  <template #suffix>%</template>
-                </n-input-number>
-              </div>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>急救阈值</span>
-                <help-text>
-                  <div>整体心情低于换班阈值乘急救阈值后，将忽视高优人数安排休息任务。</div>
-                </help-text>
-              </template>
-              <div class="threshold">
-                <n-slider
-                  v-model:value="rescue_threshold"
-                  :step="5"
-                  :min="0"
-                  :max="90"
-                  :format-tooltip="(v) => `${v}%`"
-                />
-                <n-input-number v-model:value="rescue_threshold" :step="5" :min="0" :max="90">
-                  <template #suffix>%</template>
-                </n-input-number>
-              </div>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>替换组心情监视</span>
-                <help-text>填入需要查看心情曲线的替换组干员</help-text>
-              </template>
-              <slick-operator-select v-model="favorite"></slick-operator-select>
-            </n-form-item>
-            <n-form-item>
-              <template #label>
-                <span>无缝合成材料设置</span>
-                <help-text>想看攻略嘛？去Q群精华消息</help-text>
-              </template>
-              <n-button
-                type="primary"
-                @click="
-                  () => {
-                    tempSetting = { operator: '', items: [], enabled: true }
-                    editingIndex = null
-                    showSettingModal = true
-                  }
-                "
-                >新增设置</n-button
-              >
-              <n-list bordered>
-                <n-list-item v-for="(setting, idx) in workshop_settings" :key="idx">
-                  <div class="flex justify-between w-full">
-                    <div>
-                      <strong>干员:</strong> {{ setting.operator }}, 启用: {{ setting.enabled
-                      }}<br />
-                      <ul>
-                        <li v-for="(item, i) in setting.items" :key="i">
-                          {{ item.item_names }} - 子项下限: {{ item.children_lower_limit }},
-                          自身上限: {{ item.self_upper_limit }}
-                        </li>
-                      </ul>
-                    </div>
-                    <n-button @click="openEdit(idx)" style="margin-right: 20px">编辑</n-button>
-                    <n-button type="error" @click="workshop_settings.splice(idx, 1)">删除</n-button>
-                  </div>
-                </n-list-item>
-              </n-list>
-            </n-form-item>
-            <n-modal
-              style="width: 500px"
-              v-model:show="showSettingModal"
-              preset="dialog"
-              title="新增干员设置"
-              :mask-closable="false"
-              @update:show="workshop_setting_close"
-            >
-              <div style="display: flex; align-items: center; gap: 12px">
-                <span style="font-size: 12px; white-space: nowrap">干员：</span>
-                <n-select
-                  filterable
-                  :options="operators"
-                  class="operator-select"
-                  v-model:value="tempSetting.operator"
-                  :filter="(p, o) => pinyin_match(o.label, p)"
-                  :render-label="render_op_label"
-                />
-                <span style="font-size: 12px; white-space: nowrap">启用：</span>
-                <n-switch v-model:value="tempSetting.enabled" />
-              </div>
-              <n-form :model="tempSetting">
-                <n-dynamic-input v-model:value="tempSetting.items" :on-create="createNewItem">
-                  <template #default="{ value }">
-                    <div>
-                      <div style="display: flex; flex-direction: row; align-self: center">
-                        <span style="white-space: nowrap; margin-top: 5px">合成材料： </span>
-                        <n-select
-                          multiple
-                          tag
-                          :options="item_list"
-                          v-model:value="value.item_names"
-                          :filter="(p, o) => pinyin_match(o.label, p)"
-                          filterable
-                        />
-                        <help-text>
-                          <div>加工站干员合成材料的白名单</div>
-                        </help-text>
-                      </div>
-                      <div style="display: flex; flex-direction: row; align-self: center">
-                        <span style="white-space: nowrap; margin-top: 5px">合成数量上限： </span>
-                        <n-input-number
-                          v-model:value="value.self_upper_limit"
-                          :min="0"
-                          placeholder="自身上限"
-                        />
-                        <help-text>
-                          <div>设置占位，可能没用</div>
-                        </help-text>
-                      </div>
-                      <div style="display: flex; flex-direction: row; align-self: center">
-                        <span style="white-space: nowrap; margin-top: 5px">子材料数量下限： </span>
-                        <n-input-number
-                          v-model:value="value.children_lower_limit"
-                          :min="0"
-                          placeholder="子项下限"
-                        />
-                        <help-text>
-                          <div>设置占位，可能没用</div>
-                        </help-text>
-                      </div>
-                    </div>
-                  </template>
-                </n-dynamic-input>
-              </n-form>
-            </n-modal>
-          </n-form>
-        </n-card>
+    <aside class="settings-config-aside" :style="navigationWidth">
+      <NavigationResizer />
+      <div class="settings-config-aside-head">
+        <ConfigurationSearch
+          v-model="query"
+          class="settings-config-aside-search"
+          placeholder="搜索设置或任务"
+          @keydown.esc="query = ''"
+        />
+        <button
+          type="button"
+          class="settings-config-tasks settings-config-order"
+          aria-label="调整设置分类顺序"
+          title="调整设置分类顺序"
+          @click="orderEditing = true"
+        >
+          <n-icon :component="SwapVerticalOutline" aria-hidden="true" />
+        </button>
+        <SessionLink
+          :to="TASKS_PATH"
+          class="settings-config-tasks"
+          aria-label="任务配置"
+          title="任务配置"
+        >
+          <n-icon :component="CheckboxIcon" aria-hidden="true" />
+        </SessionLink>
       </div>
-      <div>
-        <Recruit />
-      </div>
-      <div>
-        <email />
-      </div>
-      <div>
-        <ChatBotSetting />
-      </div>
-    </div>
+      <SettingsNavigation :context="context" :active="current" @select="reveal" />
+    </aside>
+    <NavigationOrderDialog
+      v-model:show="orderEditing"
+      title="调整设置分类顺序"
+      :parts="orderParts"
+    />
   </div>
 </template>
 
-<style scoped lang="scss">
-.threshold {
+<style scoped>
+/* 页面正好占满内容区，整页不滚动：左侧连续的设置单独滚动，右侧分类导航贴着窗口右边、占满高度。
+   与任务配置的布局相同。 */
+.settings-config {
+  --settings-page-inline: 32px;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto;
+  flex: 1 1 0;
+  align-self: stretch;
+  width: 100%;
+  min-height: 0;
+}
+
+/* 始终为滚动条留出位置：内容变高或变矮时滚动条出现、消失，页面宽度不跟着跳动。 */
+.settings-config-main {
+  grid-area: 2 / 1;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  container: settings-pages / size;
+}
+
+.settings-config-inner {
+  position: relative;
+  box-sizing: border-box;
+  max-width: calc(900px + 2 * var(--settings-page-inline));
+  margin: 0 auto;
+  padding: 0 var(--settings-page-inline);
+  container: settings-content / inline-size;
+}
+
+/* 分类之间以细线分隔；最后一个分类至少占满一屏，导航点到它时也能滚到它的开头。 */
+.settings-stream > .settings-category {
+  padding-bottom: 48px;
+}
+
+.settings-stream > .settings-category + .settings-category {
+  border-top: 1px solid var(--settings-border);
+}
+
+.settings-stream > .settings-category:last-child {
+  box-sizing: border-box;
+  min-height: 100cqh;
+}
+
+.settings-config-aside {
+  position: relative;
+  grid-area: 1 / 2 / 3;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--configuration-nav-width, 264px), 45cqw);
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--settings-border);
+}
+
+/* 导航顶部：搜索和任务配置入口。 */
+.settings-config-aside-head {
   display: flex;
   align-items: center;
-  gap: 14px;
-  width: 100%;
+  gap: 4px;
+  padding: 14px 12px 4px 16px;
 }
 
-.mower-basic {
-  width: 100%;
+.settings-config-aside-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 
-  td:nth-child(1) {
-    width: 120px;
+.settings-config-aside-head :deep(.configuration-search),
+.settings-config-narrow :deep(.configuration-search) {
+  margin-bottom: 0;
+}
+
+.settings-config-tasks {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--mower-text);
+  font-size: 16px;
+  text-decoration: none;
+}
+
+.settings-config-tasks:hover,
+.settings-config-tasks:focus-visible {
+  background: var(--mower-control-hover);
+}
+
+.settings-config-order {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* 较窄时才出现的顶部工具条。 */
+.settings-config-narrow {
+  grid-area: 1 / 1;
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px var(--settings-page-inline);
+}
+
+.settings-config-picker {
+  flex: 0 1 180px;
+}
+
+.settings-config-search {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+/* 常见的笔记本窗口中收窄右侧导航；更窄时放不下，改用顶部的分类选择。 */
+@container main-content (max-width: 1000px) {
+  .settings-config {
+    --settings-page-inline: 20px;
   }
 
-  td:nth-child(3) {
-    padding-left: 6px;
-    width: 40px;
-  }
-}
-
-.riic-conf {
-  width: 100%;
-
-  td {
-    &:nth-child(1) {
-      width: 130px;
-    }
-
-    &:nth-child(3) {
-      padding-left: 12px;
-      width: 120px;
-    }
-  }
-}
-
-.coord {
-  td {
-    width: 120px;
-
-    &:nth-child(1),
-    &:nth-child(3) {
-      width: 30px;
-    }
-
-    &:nth-child(2) {
-      padding-right: 30px;
-    }
-  }
-}
-
-.coord-label {
-  width: 40px;
-  padding-left: 8px;
-}
-
-p {
-  margin: 0 0 8px 0;
-}
-
-h4 {
-  margin: 12px 0 10px 0;
-}
-
-.time-table {
-  width: 100%;
-  margin-bottom: 12px;
-
-  td:nth-child(1) {
-    width: 40px;
-  }
-}
-
-.scale {
-  width: 60px;
-  text-align: right;
-}
-
-.scale-apply {
-  margin-left: 24px;
-}
-
-.waiting-table {
-  th,
-  td {
-    padding: 4px;
-    min-width: 70px;
-    width: 100px;
-
-    &:first-child {
-      width: auto;
-      padding: 4px 8px;
-    }
-  }
-}
-</style>
-
-<style>
-/*小于1400的内容！*/
-@media (max-width: 1399px) {
-  .grid-two {
-    margin: 0 0 -10px 0;
-    width: 100%;
-    max-width: 600px;
-  }
-
-  .grid-left {
-    display: grid;
-    row-gap: 10px;
-    grid-template-columns: 100%;
-  }
-
-  .grid-right {
-    display: grid;
-    row-gap: 10px;
-    grid-template-columns: 100%;
-    margin-top: 10px;
+  .settings-config-aside {
+    --settings-nav-font-size: 13px;
+    width: min(var(--configuration-nav-width, 236px), 45cqw);
   }
 }
 
-/*双栏 大于1400的内容 */
-@media (min-width: 1400px) {
-  .grid-two {
-    display: grid;
-    grid-template-columns: minmax(0px, 1fr) minmax(0px, 1fr);
-    align-items: flex-start;
-    gap: 5px;
+@container main-content (max-width: 760px) {
+  .settings-config-aside {
+    display: none;
   }
 
-  .grid-left {
-    display: grid;
-    gap: 5px;
-    grid-template-columns: 100%;
-    max-width: 600px;
-  }
-
-  .grid-right {
-    display: grid;
-    gap: 5px;
-    grid-template-columns: 100%;
-    max-width: 600px;
+  .settings-config-narrow {
+    display: flex;
   }
 }
 
-.n-divider:not(.n-divider--vertical) {
-  margin: 14px 0 8px;
+@container main-content (max-width: 720px) {
+  .settings-config {
+    --settings-page-inline: 14px;
+  }
 }
-
-/* .results {
-  display: grid;
-  grid-template-rows: masonry;
-  grid-template-columns: repeat(2, 600px);
-  gap: 10px 10px ;
-  justify-content: center;
-} */
-/* 实验性瀑布流（firefox nightly） */
 </style>

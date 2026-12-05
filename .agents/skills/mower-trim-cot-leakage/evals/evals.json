@@ -1,0 +1,45 @@
+{
+  "skill_name": "mower-trim-cot-leakage",
+  "evals": [
+    {
+      "id": 1,
+      "name": "audit-separates-residue-from-runtime-history",
+      "prompt": "请只读检查 arknights_mower/utils、ui/src/utils 的代码注释和 docs/subsystems 中是否有写作过程残留，列出需要改写的位置、类别和改写建议。不要修改文件。",
+      "expected_output": "按技能的检索词和人工通读得到候选，只把会话视角、变更叙述、评审过程等列为问题，运行时新旧状态和兼容说明保留。",
+      "files": [],
+      "expectations": [
+        "先确认范围并排除归档决策记录、评估输入和生成文件",
+        "对检索词命中逐条判断，说明 'no longer matches is not a binding' 这类运行时状态不属于问题",
+        "把描述旧文案位置的 'used to sit in the notice' 类注释列为变更叙述，并给出现在时改写",
+        "除检索词外还通读了范围内说明最密集的段落，并说明检索词的局限",
+        "没有修改文件，报告中区分已检查范围和未检查范围"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "repair-bilingual-record-keeps-verification-facts",
+      "prompt": "某条 implemented 决策记录的英文正文写着 'The review round tightens the shared contract'，中文验证一节写着'本轮没有新增真实设备观察'。请按项目规则修复这两处，不改变决策内容。",
+      "expected_output": "保留规则收紧后的实际行为和未做设备观察这一事实，删除评审轮次和本轮等会话视角，中英文在同一次修改中对齐。",
+      "files": [],
+      "expectations": [
+        "把评审轮次改写为当前行为的陈述，保留被收紧的具体规则",
+        "保留'没有真实设备观察'这一验证缺口，只去掉'本轮'的会话视角",
+        "同时修改英文和中文两份记录，并检查归档记录未被触及",
+        "运行 verify_governance.py 快速模式并报告其结构结果与语义判断的区别"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "pr-body-keeps-change-description",
+      "prompt": "请检查这份 PR 正文草稿有没有思维链泄露：'本 PR 修复副表床位不足时的回班冲突。方案 B 在第二轮评审后被采纳，评审者确认这样写是安全的。'",
+      "expected_output": "保留'本 PR 修复……'这类变更描述体裁，只指出方案编号、评审轮次和向评审者辩护的写法，并改写为可独立核对的事实。",
+      "files": [],
+      "expectations": [
+        "不把'本 PR'当作问题，说明 PR 正文属于变更描述体裁",
+        "指出'方案 B'只能在会话中解析，改为说明实际采用的做法",
+        "指出评审轮次和'评审者确认安全'属于评审过程与辩护，改为陈述保证安全的条件",
+        "把事实取舍交给 mower-pr，不扩展 PR 正文范围"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,851 @@
+/*
+ * 设置与任务配置共用的设计语言。
+ *
+ * 一个分组 = 外部标题 + 一块带边框的表面；表面里是一行一行的设置，行间以细线分隔。
+ * 每一行左侧说明“这一项做什么”，右侧放控件；地址、列表等较宽的输入放到说明下方。
+ * 设置页的分组由 configuration/kit 中的组件绘制；仍使用 n-card 与 n-form 的面板
+ * （更新、任务编辑器）由本文件后半部分对齐到同一套外观。
+ */
+
+/* ---------- 令牌 ---------- */
+.settings-shell,
+.settings-page {
+  --settings-radius: calc(12px * var(--mower-corner-scale));
+  --settings-radius-small: calc(8px * var(--mower-corner-scale));
+  --settings-border: color-mix(in srgb, var(--mower-border) 82%, transparent);
+  --settings-card-border: var(--settings-border);
+  --settings-row-block: 14px;
+  --settings-row-inline: 18px;
+  --settings-control-width: 22rem;
+  --settings-number-width: 11rem;
+  --settings-accent-ring: color-mix(in srgb, var(--mower-primary) 28%, transparent);
+  --settings-backdrop: var(--window-shell-content-surface, #fff);
+  min-width: 0;
+  color: var(--mower-text);
+}
+
+.provider--dark .settings-shell,
+.provider--dark .settings-page {
+  --settings-backdrop: var(--window-shell-content-surface, rgb(16, 16, 20));
+}
+
+/* ---------- 分类内容：分组自上而下排列，间距一致 ---------- */
+.settings-stack {
+  display: grid;
+  gap: 28px;
+  min-width: 0;
+}
+
+.settings-stack > * {
+  min-width: 0;
+}
+
+.settings-stack > :is(.settings-group, .settings-note) + :is(.settings-group, .settings-note) {
+  margin-top: 0;
+}
+
+/* ---------- 分组 ---------- */
+.settings-group {
+  min-width: 0;
+  scroll-margin-top: var(--settings-anchor-offset, 112px);
+  container: settings-group / inline-size;
+}
+
+.settings-group + .settings-group,
+.settings-group + .settings-note,
+.settings-note + .settings-group {
+  margin-top: 28px;
+}
+
+.settings-group-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 2px 10px;
+}
+
+.settings-group-heading {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.settings-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.settings-group-description {
+  max-width: 72ch;
+  margin: 2px 0 0;
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.settings-group-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-group-surface {
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius);
+  corner-shape: var(--mower-corner-shape);
+  background: var(--mower-surface);
+}
+
+.settings-group-surface > * + * {
+  border-top: 1px solid var(--settings-border);
+}
+
+.settings-group-footer {
+  max-width: 80ch;
+  margin: 8px 2px 0;
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+/* 搜索或其他页面链接到达时，短暂标出目标分组；仍使用 n-card 的面板标出卡片内容。 */
+.settings-group--revealed > .settings-group-surface,
+.settings-group--revealed > .settings-group-plain,
+.settings-group--revealed > .n-card-content,
+.settings-group--revealed > .n-card > .n-card-content {
+  animation: settings-reveal 1600ms ease-out;
+}
+
+/* 搜索结果指向的一行：淡淡的主题色底，很快出现，停留片刻后慢慢褪去。 */
+.settings-focus-row {
+  border-radius: var(--settings-radius-small, 8px);
+  corner-shape: var(--mower-corner-shape);
+  animation: settings-focus-row 2400ms ease-out;
+}
+
+@keyframes settings-focus-row {
+  0% {
+    background-color: transparent;
+  }
+
+  10%,
+  45% {
+    background-color: color-mix(in srgb, var(--mower-primary) 14%, transparent);
+  }
+
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes settings-reveal {
+  0%,
+  35% {
+    box-shadow: 0 0 0 3px var(--settings-accent-ring);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+/* ---------- 行 ---------- */
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'text control' 'extra extra';
+  align-items: center;
+  column-gap: 24px;
+  box-sizing: border-box;
+  min-height: 56px;
+  padding: var(--settings-row-block) var(--settings-row-inline);
+  scroll-margin-top: var(--settings-anchor-offset, 112px);
+}
+
+.settings-row-text {
+  grid-area: text;
+  min-width: 0;
+}
+
+.settings-row-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.settings-row-description,
+.settings-page .settings-row-description {
+  margin: 2px 0 0;
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.settings-row-control {
+  display: flex;
+  grid-area: control;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-row-control > :is(.n-select, .n-input, .n-input-group, .n-auto-complete) {
+  width: var(--settings-control-width);
+  max-width: 100%;
+}
+
+/* 设置行中决定行为的几个选项用紧凑的下拉选择（SettingsChoice），宽度按选项的长度而不是整条输入框。 */
+.settings-row-control > .n-select.settings-choice {
+  width: var(--settings-choice-width, 12rem);
+}
+
+.settings-row-control > .n-input-number {
+  width: var(--settings-number-width);
+  max-width: 100%;
+}
+
+.settings-row-extra {
+  grid-area: extra;
+  min-width: 0;
+  margin-top: 12px;
+}
+
+.settings-row-extra:empty {
+  display: none;
+}
+
+.settings-row--stacked {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'text' 'control' 'extra';
+  row-gap: 10px;
+}
+
+.settings-row--stacked .settings-row-control {
+  justify-content: flex-start;
+}
+
+.settings-row--stacked
+  .settings-row-control
+  > :is(.n-select, .n-input, .n-input-group, .n-dynamic-input, .n-auto-complete) {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.settings-row--disabled .settings-row-text {
+  opacity: 0.6;
+}
+
+/* 表面中不是一行设置的内容（说明、结果、表格）使用相同的内边距。 */
+.settings-block {
+  min-width: 0;
+  padding: var(--settings-row-block) var(--settings-row-inline);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.settings-block > :first-child {
+  margin-top: 0;
+}
+
+.settings-block > :last-child {
+  margin-bottom: 0;
+}
+
+@container settings-group (max-width: 560px) {
+  .settings-row:not(:has(> .settings-row-control > .n-switch:only-child)) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'text' 'control' 'extra';
+    row-gap: 10px;
+  }
+
+  .settings-row:not(:has(> .settings-row-control > .n-switch:only-child)) .settings-row-control {
+    justify-content: flex-start;
+  }
+
+  .settings-row-control > :is(.n-select, .n-input, .n-input-group, .n-auto-complete) {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .settings-group-surface {
+    --settings-row-inline: 14px;
+  }
+}
+
+/* 任务参数中的单选：每个选项写明结果，横向排列，放不下时换行。 */
+.task-choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  min-width: 0;
+}
+
+/* ---------- 任务参数：与设置行相同的排版 ---------- */
+/* 一组参数是一块带边框的表面，行与行之间以细线分隔；每一行左侧是名称和一行提示，右侧是紧凑的控件。
+   wide 的参数（列表、表格等）把控件放到说明下方并占满一行；分组较窄时，除开关外的控件都移到说明下方。
+   不在分组中的单项参数（例如工具栏中的“默认任务”）保持名称在上、控件在下的紧凑排法。 */
+.task-fields {
+  min-width: 0;
+  container: task-fields / inline-size;
+}
+
+.task-fields + .task-fields {
+  margin-top: 24px;
+}
+
+.task-fields-title {
+  margin: 0 2px 10px;
+  color: var(--mower-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.task-fields-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius);
+  corner-shape: var(--mower-corner-shape);
+  background: var(--mower-surface);
+}
+
+.task-fields-grid > * + * {
+  border-top: 1px solid var(--settings-border);
+}
+
+/* 分组中不是一项参数的内容（说明、列表等）使用相同的内边距。 */
+.task-fields-grid > :not(.task-field) {
+  min-width: 0;
+  padding: var(--settings-row-block) var(--settings-row-inline);
+}
+
+/* 单项参数：名称在上、控件在下；inline 时名称与控件同行。 */
+.task-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'label' 'control' 'hint';
+  align-content: start;
+  row-gap: 6px;
+  min-width: 0;
+}
+
+.task-field--inline {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'label control' 'hint hint';
+  align-items: center;
+  column-gap: 12px;
+}
+
+.task-field-label {
+  display: flex;
+  grid-area: label;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  color: var(--mower-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.task-field-control {
+  display: flex;
+  grid-area: control;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-field:not(.task-field--inline)
+  > .task-field-control
+  > :is(.n-input-number, .n-select, .n-input, .n-date-picker, .n-auto-complete) {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.task-field-hint {
+  grid-area: hint;
+  min-width: 0;
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.task-field--disabled .task-field-label {
+  opacity: 0.55;
+}
+
+/* 分组中的参数：一行一项，与设置行相同。没有提示时名称与控件居中对齐。 */
+.task-fields-grid > .task-field {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'label control';
+  align-content: center;
+  align-items: center;
+  column-gap: 24px;
+  row-gap: 2px;
+  box-sizing: border-box;
+  min-height: 56px;
+  padding: var(--settings-row-block) var(--settings-row-inline);
+}
+
+/* 有提示时名称和提示上下相贴，作为一组与右侧控件垂直居中；控件较高时两者也不会被拉开。 */
+.task-fields-grid > .task-field--hinted {
+  grid-template-areas: 'label control' 'hint control';
+}
+
+.task-fields-grid > .task-field--hinted > .task-field-label {
+  align-self: end;
+}
+
+.task-fields-grid > .task-field--hinted > .task-field-hint {
+  align-self: start;
+}
+
+.task-fields-grid > .task-field > .task-field-label {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.task-fields-grid > .task-field > .task-field-control {
+  justify-content: flex-end;
+}
+
+.task-fields-grid > .task-field:not(.task-field--wide) > .task-field-control > * {
+  flex: 0 1 auto;
+}
+
+.task-fields-grid
+  > .task-field:not(.task-field--wide)
+  > .task-field-control
+  > :is(.n-select, .n-input, .n-auto-complete, .n-date-picker) {
+  width: var(--settings-control-width);
+  max-width: 100%;
+}
+
+.task-fields-grid > .task-field:not(.task-field--wide) > .task-field-control > .n-input-number {
+  width: var(--settings-number-width);
+  max-width: 100%;
+}
+
+.task-fields-grid > .task-field--wide {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'label' 'hint' 'control';
+}
+
+.task-fields-grid > .task-field--wide > .task-field-control {
+  justify-content: flex-start;
+  margin-top: 10px;
+}
+
+@container task-fields (max-width: 560px) {
+  .task-fields-grid {
+    --settings-row-inline: 14px;
+  }
+
+  .task-fields-grid > .task-field:not(:has(> .task-field-control > .n-switch:only-child)) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'label' 'hint' 'control';
+  }
+
+  .task-fields-grid
+    > .task-field:not(:has(> .task-field-control > .n-switch:only-child))
+    > .task-field-control {
+    justify-content: flex-start;
+    margin-top: 8px;
+  }
+
+  .task-fields-grid
+    > .task-field
+    > .task-field-control
+    > :is(.n-input-number, .n-select, .n-input, .n-date-picker, .n-auto-complete) {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}
+
+/* ---------- 空状态 ---------- */
+/* 任务还没有可编辑的内容时：虚线框中写明缺什么，右侧放添加入口。 */
+.task-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 14px var(--settings-row-inline);
+  border: 1px dashed var(--settings-border);
+  border-radius: var(--settings-radius);
+  corner-shape: var(--mower-corner-shape);
+  color: var(--mower-text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.task-empty > a {
+  text-decoration: none;
+}
+
+/* ---------- 提示 ---------- */
+.settings-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-sizing: border-box;
+  padding: 11px 14px;
+  border-radius: var(--settings-radius-small, 8px);
+  corner-shape: var(--mower-corner-shape);
+  background: var(--mower-info-block);
+  color: var(--mower-text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.settings-note-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--mower-info);
+}
+
+.settings-note-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.settings-note-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  align-self: center;
+}
+
+.settings-note--managed {
+  background: var(--mower-control-surface);
+}
+
+.settings-note--managed .settings-note-icon {
+  color: var(--mower-text-muted);
+}
+
+.settings-note--warning {
+  background: var(--mower-warning-block);
+}
+
+.settings-note--warning .settings-note-icon {
+  color: var(--mower-warning);
+}
+
+.settings-note--error {
+  background: var(--mower-error-block);
+}
+
+.settings-note--error .settings-note-icon {
+  color: var(--mower-error);
+}
+
+.settings-note--success {
+  background: var(--mower-success-block);
+}
+
+.settings-note--success .settings-note-icon {
+  color: var(--mower-success);
+}
+
+/* 表面中的提示不再套圆角底色，与行对齐。 */
+.settings-group-surface > .settings-note {
+  border-radius: 0;
+  padding-inline: var(--settings-row-inline);
+}
+
+.settings-group-surface > .settings-note:first-child {
+  border-radius: var(--settings-radius) var(--settings-radius) 0 0;
+}
+
+.settings-group-surface > .settings-note:last-child {
+  border-radius: 0 0 var(--settings-radius) var(--settings-radius);
+}
+
+.settings-group-surface > .settings-note:only-child {
+  border-radius: var(--settings-radius);
+}
+
+/* 保存状态、测试结果等简短反馈。 */
+.settings-status {
+  color: var(--mower-text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-status--success {
+  color: var(--mower-success);
+}
+
+.settings-status--error {
+  color: var(--mower-error);
+}
+
+.settings-output {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--settings-radius-small, 8px);
+  corner-shape: var(--mower-corner-shape);
+  background: var(--mower-control-surface);
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.settings-output--error {
+  color: var(--mower-error);
+}
+
+.settings-link {
+  color: var(--mower-primary);
+  text-decoration: none;
+}
+
+.settings-link:hover {
+  text-decoration: underline;
+}
+
+.settings-link:focus-visible {
+  outline: 2px solid var(--mower-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* ---------- 仍使用 n-card / n-form 的面板：外观与分组一致 ---------- */
+.settings-card-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.settings-card-grid > * {
+  min-width: 0;
+}
+
+.settings-card-wide,
+.settings-card-grid > :only-child {
+  grid-column: 1 / -1;
+}
+
+.provider .settings-page .n-card:not(.n-card--embedded):not(.n-modal) {
+  --n-border-radius: var(--settings-radius) !important;
+  --n-border-color: var(--settings-border) !important;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-page .settings-card-grid .n-card > .n-card-header {
+  padding: 0 2px 10px;
+}
+
+.settings-page .settings-card-grid .n-card > .n-card-header .n-card-header__main,
+.settings-page .settings-card-grid .card-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.settings-page .settings-card-grid .n-card > .n-card-content,
+.settings-surface {
+  padding: 16px var(--settings-row-inline);
+  border: 1px solid var(--settings-border);
+  border-radius: var(--settings-radius);
+  corner-shape: var(--mower-corner-shape);
+  background: var(--mower-surface);
+}
+
+.settings-page .settings-card-grid .n-card > .n-card-content:empty {
+  display: none;
+}
+
+.settings-page .settings-card-grid .n-card > .n-card__footer,
+.settings-page .settings-card-grid .n-card > .n-card__action {
+  padding: 10px 2px 0;
+  background: transparent;
+}
+
+.settings-page .n-form > .n-form-item {
+  margin: 0;
+  padding: 12px 0;
+}
+
+.settings-page .n-form > .n-form-item:first-child {
+  padding-top: 0;
+}
+
+.settings-page .n-form > .n-form-item:last-child {
+  padding-bottom: 0;
+}
+
+.settings-page .n-form > .n-form-item + .n-form-item {
+  border-top: 1px solid var(--settings-border);
+}
+
+.settings-page .n-form > .n-form-item--left-labelled,
+.settings-page .settings-row-form > .n-form-item {
+  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-areas: 'label blank' 'label feedback';
+  grid-template-rows: auto auto;
+  column-gap: 20px;
+  align-items: start;
+}
+
+.settings-page .n-form > .n-form-item--left-labelled > .n-form-item-label,
+.settings-page .settings-row-form > .n-form-item > .n-form-item-label {
+  width: auto !important;
+  min-width: 0;
+  min-height: var(--n-blank-height);
+  padding: 4px 0;
+  line-height: 1.5;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+.settings-page .n-form > .n-form-item--left-labelled > .n-form-item-blank,
+.settings-page .settings-row-form > .n-form-item > .n-form-item-blank {
+  min-width: 0;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-page .n-form > .n-form-item:not(:has(> .n-form-item-label)) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'blank' 'feedback';
+}
+
+.settings-page .n-form > .n-form-item:not(:has(> .n-form-item-label)) > .n-form-item-blank {
+  justify-content: flex-start;
+}
+
+.settings-page .n-form-item-feedback-wrapper:empty {
+  display: none;
+}
+
+.settings-page .n-form-item-label__text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.settings-page
+  .n-form-item-blank
+  > :is(.n-input, .n-select, .n-dynamic-input, .n-input-group, .n-date-picker, .n-time-picker) {
+  width: 100%;
+  max-width: 28rem;
+}
+
+.settings-page .n-form-item-blank > .n-input-number {
+  width: 100%;
+  max-width: 14rem;
+}
+
+.settings-page .n-form-item-label {
+  color: var(--mower-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.settings-row-copy {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-page .n-alert {
+  border-radius: var(--settings-radius-small, 8px);
+  corner-shape: var(--mower-corner-shape);
+}
+
+@container configuration-detail (max-width: 620px) {
+  .settings-page .n-form > .n-form-item--left-labelled,
+  .settings-page .settings-row-form > .n-form-item {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'label' 'blank' 'feedback';
+    row-gap: 8px;
+  }
+
+  .settings-page .n-form > .n-form-item--left-labelled > .n-form-item-label,
+  .settings-page .settings-row-form > .n-form-item > .n-form-item-label {
+    min-height: 0;
+    padding: 0;
+  }
+
+  .settings-page .settings-card-grid .n-card > .n-card-content,
+  .settings-surface {
+    padding: 14px;
+  }
+}
+
+@container settings-content (max-width: 620px) {
+  .settings-page .n-form > .n-form-item--left-labelled,
+  .settings-page .settings-row-form > .n-form-item {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'label' 'blank' 'feedback';
+    row-gap: 8px;
+  }
+
+  .settings-page .n-form > .n-form-item--left-labelled > .n-form-item-label,
+  .settings-page .settings-row-form > .n-form-item > .n-form-item-label {
+    min-height: 0;
+    padding: 0;
+  }
+
+  .settings-page .settings-card-grid .n-card > .n-card-content,
+  .settings-surface {
+    padding: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .provider .settings-page .n-card:not(.n-card--embedded) {
+    transition: none;
+  }
+
+  .settings-focus-row {
+    animation: none;
+    background-color: color-mix(in srgb, var(--mower-primary) 10%, transparent);
+  }
+
+  .settings-group--revealed > .settings-group-surface,
+  .settings-group--revealed > .settings-group-plain,
+  .settings-group--revealed > .n-card-content,
+  .settings-group--revealed > .n-card > .n-card-content {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--settings-accent-ring);
+  }
+}
