@@ -543,7 +543,12 @@ def test_actual_native_core_replacement_uses_fresh_process(
             download = Mock()
             shared = runtime.load_maa_with_navigation(target, None, download)
             try:
-                download.assert_not_called()
+                if sys.platform == "darwin":
+                    download.assert_called_once_with(
+                        runtime.navigation_cache_path(target).resolve()
+                    )
+                else:
+                    download.assert_not_called()
                 assert child.poll() is None
                 assert shared.append_task("Build", {}) == build
             finally:
