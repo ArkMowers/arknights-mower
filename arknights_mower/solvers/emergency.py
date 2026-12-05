@@ -2191,6 +2191,18 @@ class EmergencyRecoveryMixin:
         state, data = self.emergency_state, self.op_data
         if (
             state.get("dorm_replan_pending")
+            and state.get("release_plan") is not None
+            and not any(
+                getattr(task, "emergency_recovery_release", False)
+                for task in self.tasks
+            )
+        ):
+            # 重分床位接管旧规划；仍有实际清退任务时保留其剩余责任。
+            state.pop("release_plan", None)
+            state.pop("release_members", None)
+            self._emergency_save()
+        if (
+            state.get("dorm_replan_pending")
             or state["phase"] == "returning"
             or any(
                 getattr(task, "emergency_staffing", False)

@@ -163,6 +163,69 @@ def test_unsaved_takeover_is_not_dispatched(staffing):
     assert not any(getattr(task, "emergency_takeover", False) for task in solver.tasks)
 
 
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("retained_release", [False, True])
+def test_bed_reallocation_reconciles_old_release_summary(
+    staffing, restart, retained_release
+):
+    solver, state = staffing.solver, staffing.state
+    staffing.place(copy.deepcopy(state["rescue_plan"]))
+    solver.op_data.operators[PRIMARY[-1]].time_stamp = None
+    solver.op_data.dorm_mood_estimates.clear()
+    state.update(
+        phase="recovering",
+        staffing_complete=True,
+        takeover_complete=True,
+        dorm_replan_pending=True,
+        next_read=NOW,
+        release_plan={
+            "dormitory_1": ["Current", "Current", PRIMARY[0], "Current", "Current"]
+        },
+        release_members=[],
+    )
+    original = copy.deepcopy(state["release_plan"])
+    if retained_release:
+        task = SchedulerTask(NOW - timedelta(hours=3), task_plan=original)
+        task.emergency_staffing = task.emergency_recovery_release = True
+        solver.tasks.append(task)
+        solver._retain_failed_task(task, "宿舍安排尚未确认", task.plan)
+    if restart:
+        solver.emergency_state, solver.tasks = pickle.loads(
+            pickle.dumps((state, solver.tasks))
+        )
+        state = solver.emergency_state
+    solver.plan_metadata = MagicMock()
+    solver._emergency_observe_recovery = MagicMock(return_value=True)
+    solver._emergency_update_targets = MagicMock()
+    solver._emergency_replan_releases = MagicMock()
+
+    solver._emergency_tick()
+
+    if retained_release:
+        for _ in range(3):
+            solver._emergency_tick()
+        pending = [
+            task
+            for task in solver.tasks
+            if getattr(task, "emergency_recovery_release", False)
+        ]
+        assert len(pending) == 1
+        assert pending[0].plan == original
+        assert pending[0].time == NOW - timedelta(hours=3)
+        assert pending[0].retains_execution
+        assert state["release_plan"] == original
+    else:
+        assert "release_plan" not in state
+        resting = {
+            name
+            for task in solver.tasks
+            if getattr(task, "emergency_dorm", False)
+            for row in task.plan.values()
+            for name in row
+        }
+        assert set(PRIMARY[:-1]) <= resting
+
+
 @pytest.mark.parametrize("fresh_observation", [False, True])
 @pytest.mark.parametrize("training", [False, True])
 def test_failed_takeover_observes_due_rooms_without_recreating_task(
