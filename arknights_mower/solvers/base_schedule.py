@@ -9110,6 +9110,8 @@ class BaseSchedulerSolver(
                 positions=group_dorm_positions,
             )
 
+        backup_entry_slots = self._backup_explicit_slots(original, conditions)
+        backup_entry_dorm_slots = explicit_dorm_slots & backup_entry_slots
         current_dorm_layout = dorm_rebalance_signature(self.op_data)
         priority_changed = (
             previous_dorm_layout is not None
@@ -9135,9 +9137,27 @@ class BaseSchedulerSolver(
                         if name != "Current"
                     }
                     if priority_changed
-                    else waiting_slots
+                    else waiting_slots | backup_entry_dorm_slots
                 ),
             )
+            migration_destinations = {
+                name: (room, index)
+                for room, names in dorm_migration.items()
+                for index, name in enumerate(names)
+                if name in self.op_data.operators
+            }
+            for room, index in sorted(backup_entry_dorm_slots):
+                name = transition_plan[room][index]
+                target = dorm_migration.get(room, [])[index : index + 1]
+                if migration_destinations.get(name, (room, index)) != (
+                    room,
+                    index,
+                ) or target not in ([], ["Current"], [name]):
+                    if failure_reasons is not None:
+                        failure_reasons.append(
+                            f"宿舍迁移或回班与副表的指定入住冲突：{name}"
+                        )
+                    return None
             _merge_shift_transition(transition_plan, dorm_migration, self.op_data)
             # 副表收回原床位时沿用宿舍迁移结果；新床的恢复时间须重新读取。
             for room, names in dorm_migration.items():
@@ -9199,7 +9219,7 @@ class BaseSchedulerSolver(
             self.op_data,
             transition_plan,
             previous_retention_names,
-            explicit_slots=self._backup_explicit_slots(original, conditions),
+            explicit_slots=backup_entry_slots,
             reserved_names=reserved_names,
             reserved_slots=reserved_slots,
         )
