@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from arknights_mower.solvers import base_schedule, emergency, record
+from arknights_mower.solvers import base_schedule, emergency, mastery_reader, record
 from arknights_mower.tests import mass_mood_recovery_tests
 from arknights_mower.tests.automatic_rescue_tests import make_episode
 from arknights_mower.tests.mass_mood_recovery_tests import COVERS, NOW, PRIMARY
@@ -187,6 +187,41 @@ def test_observation_continues_only_unread_rooms_after_release(observation_solve
     solver._emergency_ready.assert_called()
     solver._emergency_restore.assert_not_called()
     solver._emergency_schedule_staffing.assert_called_once()
+
+
+def test_training_recheck_resumes_after_strict_release(observation_solver, monkeypatch):
+    episode = observation_solver
+    solver = episode.solver
+    solver.op_data.facility_levels["train"] = 3
+    episode.state.update(
+        phase="recovering",
+        staffing_complete=True,
+        pending_read_rooms=["train"],
+        training_recheck_pending=True,
+    )
+    episode.state.pop("read_collection_pending")
+    release = set_release_window(episode, 90)
+    read = MagicMock(return_value=mastery_reader.RoomState("empty"))
+    monkeypatch.setattr(mastery_reader, "read_room_state", read)
+
+    solver._emergency_tick()
+
+    read.assert_not_called()
+    solver.enter_room.assert_not_called()
+    assert release.time == NOW + timedelta(seconds=90)
+    persisted = pickle.loads(pickle.dumps(episode.saves[-1]))
+    assert persisted["pending_read_rooms"] == ["train"]
+    assert persisted["training_recheck_pending"]
+
+    episode.state = solver.emergency_state = persisted
+    solver.train_room_state = None
+    finish_release(episode, release)
+    solver._emergency_tick()
+
+    solver.enter_room.assert_called_once_with("train", max_attempts=1)
+    read.assert_called_once_with(solver, enter=False)
+    assert "pending_read_rooms" not in persisted
+    assert "training_recheck_pending" not in persisted
 
 
 def test_due_observation_plans_new_strict_release_before_any_room(observation_solver):

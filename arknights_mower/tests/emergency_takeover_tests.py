@@ -3,7 +3,7 @@
 import copy
 import pickle
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -464,8 +464,42 @@ def test_live_source_training_check_keeps_residents_and_dispatches_other_work(
         assert not solver.tasks
 
     if room_status != "empty":
-        solver.train_room_state = mastery_reader.RoomState("empty")
-        solver._emergency_schedule_staffing()
+        solver.plan_metadata = MagicMock()
+        solver._emergency_ready = MagicMock(return_value=False)
+        solver._emergency_update_targets = MagicMock()
+        solver._emergency_plan_beds = MagicMock()
+        solver._emergency_replan_releases = MagicMock()
+        solver._emergency_collect = MagicMock()
+        solver.enter_room = MagicMock()
+        solver.get_agent_from_room = MagicMock()
+        reconcile = MagicMock()
+        monkeypatch.setattr(mastery_reader, "reconcile_short", reconcile)
+
+        # 仍受保护的实读只消费本轮机会，不重复尝试或下发被挡住的换班。
+        read.reset_mock()
+        state["next_read"] = NOW
+        solver._emergency_tick()
+        read.assert_called_once_with(solver, enter=False)
+        assert not solver.tasks
+        assert state["next_read"] > NOW
+        for _ in range(5):
+            solver._emergency_tick()
+        read.assert_called_once()
+        assert not solver.tasks
+
+        # 下一轮收到空闲实读后，只补做先前受保护的工作岗位。
+        read.reset_mock()
+        read.return_value = mastery_reader.RoomState("empty")
+        state["next_read"] = NOW
+        solver._emergency_tick()
+        read.assert_called_once_with(solver, enter=False)
+        train_entries = [
+            entry
+            for entry in solver.enter_room.call_args_list
+            if entry.args[0] == "train"
+        ]
+        assert train_entries == [call("train", max_attempts=1)] * 2
+        reconcile.assert_not_called()
         resumed = next(task for task in solver.tasks if task.emergency_staffing)
         assert resumed.plan == {protected_room: original[protected_room]}
         assert not state["staffing_complete"]
