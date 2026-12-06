@@ -20,6 +20,7 @@ from arknights_mower.utils import (
     resting_correction,
     scheduler_task,
 )
+from arknights_mower.utils.scene import Scene
 from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
@@ -219,9 +220,35 @@ def test_training_recheck_resumes_after_strict_release(observation_solver, monke
     solver._emergency_tick()
 
     solver.enter_room.assert_called_once_with("train", max_attempts=1)
-    read.assert_called_once_with(solver, enter=False)
+    read.assert_called_once_with(solver, observe_only=True)
     assert "pending_read_rooms" not in persisted
     assert "training_recheck_pending" not in persisted
+
+
+def test_training_recheck_does_not_reenter_from_infrastructure(
+    observation_solver, monkeypatch
+):
+    solver = observation_solver.solver
+    state = observation_solver.state
+    state["training_recheck_pending"] = True
+    solver.train_scene = MagicMock(return_value=Scene.INFRA_MAIN)
+    read_panel = MagicMock(return_value=mastery_reader.RoomPanel(idle_marker=True))
+    monkeypatch.setattr(mastery_reader, "read_main_panel", read_panel)
+
+    solver._emergency_recheck_training()
+
+    solver.enter_room.assert_called_once_with("train", max_attempts=1)
+    read_panel.assert_not_called()
+    assert solver.train_room_state.read_failed
+    assert state["training_recheck_pending"]
+
+    solver.enter_room.reset_mock()
+    solver.train_scene.return_value = Scene.TRAIN_MAIN
+    solver._emergency_recheck_training()
+
+    solver.enter_room.assert_called_once_with("train", max_attempts=1)
+    read_panel.assert_called_once_with(solver)
+    assert "training_recheck_pending" not in state
 
 
 def test_due_observation_plans_new_strict_release_before_any_room(observation_solver):

@@ -376,7 +376,7 @@ class EmergencyRecoveryMixin:
 
         try:
             self.enter_room("train", max_attempts=1)
-            room_state = read_room_state(self, enter=False)
+            room_state = read_room_state(self, observe_only=True)
         except (MowerExit, DeviceRecoveryError, SharedADBError):
             raise
         except Exception as exc:

@@ -466,8 +466,8 @@ def _schedule_amiya_form_recheck(solver, plan):
     )
 
 
-def _check_pending_amiya_form(solver, room):
-    """Recheck on every room visit; never turn a missing form into a global pause."""
+def _check_pending_amiya_form(solver, room, *, observe_only=False):
+    """保留待升变组合的保护，并在专精流程中核对所需技能。"""
     from arknights_mower.utils.csleep import MowerExit
     from arknights_mower.utils.device.recovery import DeviceRecoveryError
     from arknights_mower.utils.mastery_db import (
@@ -498,10 +498,20 @@ def _check_pending_amiya_form(solver, room):
         if pending is None:
             return
         pending_id = pending["id"]
-        solver.amiya_pending_plan_id = pending_id
+        if not observe_only:
+            solver.amiya_pending_plan_id = pending_id
     plan = get_plan_by_id(pending_id)
     if not plan or plan["status"] in ("completed", "failed"):
-        solver.amiya_pending_plan_id = None
+        if not observe_only:
+            solver.amiya_pending_plan_id = None
+        return
+    if observe_only:
+        # 只保持待升变组合的保护，技能核对与任务队列留给专精流程。
+        if not room.slots_reliable or (
+            room.train_slot == "阿米娅" and room.support_slot in PROTECT_OPERATORS
+        ):
+            room.amiya_form_waiting = True
+            room.protected = True
         return
     if not room.slots_reliable:
         room.amiya_form_waiting = True
@@ -874,7 +884,9 @@ def _classify_panel(solver, panel) -> str:
     return state
 
 
-def _fill_slots_and_protection(solver, room, want_mood=False, scan_plan=None):
+def _fill_slots_and_protection(
+    solver, room, want_mood=False, scan_plan=None, *, observe_only=False
+):
     # enable_mastery OFF：槽位/保护无人消费（reconcile 被 gate、_compute_protected 恒 False），
     # 不白开进驻浮窗（§7.3 防卡检查只看 locked，面板态即可）。
     if config.conf.mastery_enabled:
@@ -895,13 +907,13 @@ def _fill_slots_and_protection(solver, room, want_mood=False, scan_plan=None):
     else:
         mood = None
     if config.conf.mastery_enabled:
-        _check_pending_amiya_form(solver, room)
+        _check_pending_amiya_form(solver, room, observe_only=observe_only)
     if not room.amiya_form_waiting:
         room.protected = _compute_protected(solver, room, scan_plan=scan_plan)
     return mood
 
 
-def _retry_ocr(solver, scan_plan=None) -> RoomState:
+def _retry_ocr(solver, scan_plan=None, *, observe_only=False) -> RoomState:
     """§4.3：OCR/亮点计算失败 → 原地重试 5 次（重读截图，不点动画）。
 
     每一轮都重新确认画面在训练室主界面（read_main_panel 内部判，判不到返回 None）：
@@ -922,7 +934,9 @@ def _retry_ocr(solver, scan_plan=None) -> RoomState:
         if state != "ocr_fail":
             room = RoomState(state, panel)
             if state in ("waiting_collect", "empty"):
-                _fill_slots_and_protection(solver, room, scan_plan=scan_plan)
+                _fill_slots_and_protection(
+                    solver, room, scan_plan=scan_plan, observe_only=observe_only
+                )
             return room
         logger.warning(
             f"[mastery] 训练室倒计时与面板状态不一致（第{i + 1}次），重读截图"
@@ -934,8 +948,13 @@ def _retry_ocr(solver, scan_plan=None) -> RoomState:
     return RoomState("training", first or RoomPanel(), read_failed=True)
 
 
-def read_room_state(solver, enter=True, want_mood=False, scan_plan=None):
+def read_room_state(
+    solver, enter=True, want_mood=False, scan_plan=None, *, observe_only=False
+):
     """进房读全部状态。enter=False 表示已在房内（排班 gate 用）。
+
+    observe_only=True 只观察当前训练室并判保护。进房由调用方负责，离开训练室
+    主界面或待收取界面时保守按读取失败处理，不重新进房或推进专精计划。
 
     §4.3 读全：进驻详情浮窗（协助位/训练位）+ 左下角（干员/技能/倒计时/图标）；
     按 §4.3 状态矩阵判定；OCR 失败组合原地重试 5 次，仍不一致保守训练中。
@@ -948,16 +967,19 @@ def read_room_state(solver, enter=True, want_mood=False, scan_plan=None):
     mood_info）；心情取不到的状态返回空列表 []（TRAIN_FINISH 横幅页浮窗不可靠 /
     OCR 失败保守训练中只读面板）。否则返回 RoomState（不破坏现有调用）。
     """
-    if enter:
+    if enter and not observe_only:
         solver.enter_room("train")
-    scene = _settle_in_room(solver)
+    scene = solver.train_scene() if observe_only else _settle_in_room(solver)
+    if observe_only and scene not in (Scene.TRAIN_MAIN, Scene.TRAIN_FINISH):
+        room = RoomState("training", read_failed=True)
+        return (room, []) if want_mood else room
     if scene == Scene.TRAIN_FINISH:
         # 完成横幅页：只读左下角面板供收取，不读进驻详情/不算保护（该页 get_agent_from_room
         # 不可靠）。保护判定等收取完成回 TRAIN_MAIN 后再读（§4.3 读全以主页面为主）。
         room = RoomState("waiting_collect", _safe_read_panel(solver) or RoomPanel())
         solver.last_mastery_observation = datetime.now()
         if config.conf.mastery_enabled:
-            _check_pending_amiya_form(solver, room)
+            _check_pending_amiya_form(solver, room, observe_only=observe_only)
         return (room, []) if want_mood else room
     if scene == Scene.TRAIN_MAIN:
         panel = read_main_panel(solver)
@@ -966,13 +988,13 @@ def read_room_state(solver, enter=True, want_mood=False, scan_plan=None):
             # 处理，不读左下角面板、不开进驻浮窗（非主页面上的面板区域与槽位都是垃圾）。
             room = RoomState("training", RoomPanel())
             if config.conf.mastery_enabled:
-                _check_pending_amiya_form(solver, room)
+                _check_pending_amiya_form(solver, room, observe_only=observe_only)
             return (room, []) if want_mood else room
         state = _classify_panel(solver, panel)
         if state == "ocr_fail":
-            room = _retry_ocr(solver, scan_plan=scan_plan)
+            room = _retry_ocr(solver, scan_plan=scan_plan, observe_only=observe_only)
             if config.conf.mastery_enabled and not room.slots_read:
-                _check_pending_amiya_form(solver, room)
+                _check_pending_amiya_form(solver, room, observe_only=observe_only)
             # OCR 失败路径（含重试成功后的槽位填，未带心情）→ 心情取不到
             return (room, []) if want_mood else room
         room = RoomState(state, panel)
@@ -980,7 +1002,11 @@ def read_room_state(solver, enter=True, want_mood=False, scan_plan=None):
         # 无从对照是不是换了人（`support_slot`/`train_slot` 留空 = 没读，不是没人）。
         if want_mood or state in ("waiting_collect", "empty", "training"):
             mood = _fill_slots_and_protection(
-                solver, room, want_mood=want_mood, scan_plan=scan_plan
+                solver,
+                room,
+                want_mood=want_mood,
+                scan_plan=scan_plan,
+                observe_only=observe_only,
             )
             return (room, mood) if want_mood else room
         return room
@@ -990,7 +1016,7 @@ def read_room_state(solver, enter=True, want_mood=False, scan_plan=None):
     # 不消费假干员/假倒计时，等下次自然进房到主页面再读）。
     room = RoomState("training", RoomPanel())
     if config.conf.mastery_enabled:
-        _check_pending_amiya_form(solver, room)
+        _check_pending_amiya_form(solver, room, observe_only=observe_only)
     return (room, []) if want_mood else room
 
 

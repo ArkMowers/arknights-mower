@@ -479,7 +479,7 @@ def test_live_source_training_check_keeps_residents_and_dispatches_other_work(
         read.reset_mock()
         state["next_read"] = NOW
         solver._emergency_tick()
-        read.assert_called_once_with(solver, enter=False)
+        read.assert_called_once_with(solver, observe_only=True)
         assert not solver.tasks
         assert state["next_read"] > NOW
         for _ in range(5):
@@ -492,7 +492,7 @@ def test_live_source_training_check_keeps_residents_and_dispatches_other_work(
         read.return_value = mastery_reader.RoomState("empty")
         state["next_read"] = NOW
         solver._emergency_tick()
-        read.assert_called_once_with(solver, enter=False)
+        read.assert_called_once_with(solver, observe_only=True)
         train_entries = [
             entry
             for entry in solver.enter_room.call_args_list
