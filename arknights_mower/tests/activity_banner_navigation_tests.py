@@ -225,7 +225,11 @@ def test_unconfirmed_terminal_entry_falls_back_to_activity_list(
     original = event_shop.rapidocr.engine
     clock = [0.0]
     monkeypatch.setattr(activity_navigation, "monotonic", lambda: clock[0])
-    solver.sleep.side_effect = lambda _: clock.__setitem__(0, 5.0)
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    solver.sleep.side_effect = sleep
 
     def ocr(frame, **kwargs):
         if (
