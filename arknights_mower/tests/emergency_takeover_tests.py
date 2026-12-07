@@ -579,9 +579,9 @@ def test_rescue_reallocation_keeps_occupied_beds_until_workers_can_leave(staffin
 
 
 @pytest.mark.parametrize("restored", [False, True])
-@pytest.mark.parametrize("pending_support", [False, True])
+@pytest.mark.parametrize("support_request", [None, PRIMARY[2], PRIMARY[3], PRIMARY[1]])
 def test_rescue_adopts_exhaustion_reservations_only_after_support_finishes(
-    staffing, restored, pending_support
+    staffing, restored, support_request
 ):
     solver, state = staffing.solver, staffing.state
     request = SchedulerTask(
@@ -594,16 +594,23 @@ def test_rescue_adopts_exhaustion_reservations_only_after_support_finishes(
     request.urgent_recovery_reserved_slots = [("dormitory_1", 2)]
     solver.tasks = [request]
     solver._retain_failed_task(request, "没有同时满足替班和床位的方案", [])
-    if pending_support:
+    if support_request is not None:
         support = SchedulerTask(
             request.time,
             task_plan={solver.op_data.operators[PRIMARY[0]].room: [PRIMARY[0]]},
             task_type=TaskTypes.SELF_CORRECTION,
         )
         support.exhaust_support = support.mood_physical_started = True
-        support.coordination_request_names = [PRIMARY[2]]
+        support.coordination_request_names = [support_request]
         solver.tasks.append(support)
         solver._retain_failed_task(support, "等待房间实读", list(support.plan))
+    dependent = support_request in PRIMARY[2:]
+    if dependent:
+        solver.task = request
+        solver.skip = MagicMock()
+        solver.overtake_room()
+        assert request.execution_failure["reason"] == "等待已排定的替班交接"
+        solver.task = None
     if restored:
         solver.emergency_state, solver.tasks = pickle.loads(
             pickle.dumps((state, solver.tasks))
@@ -613,10 +620,23 @@ def test_rescue_adopts_exhaustion_reservations_only_after_support_finishes(
     for _ in range(2):
         solver._emergency_tick()
     task = takeover(solver)
-    if pending_support:
+    if dependent:
         assert request in solver.tasks
         assert not state.get("deferred_exhaust_requests")
         assert task.plan != state["rescue_plan"]
+        assert request.urgent_recovery_reserved_names == [COVERS[2]]
+        assert request.urgent_recovery_reserved_slots == [("dormitory_1", 2)]
+        support = next(
+            task for task in solver.tasks if getattr(task, "exhaust_support", False)
+        )
+        solver.tasks.remove(support)
+        solver._emergency_tick()
+        assert request not in solver.tasks
+        assert state["deferred_exhaust_requests"] == [request]
+        assert request.time == NOW - timedelta(hours=8)
+        return
+    if support_request is not None:
+        assert state["deferred_exhaust_requests"] == [request]
         return
     assert request not in solver.tasks
     assert state["deferred_exhaust_requests"] == [request]

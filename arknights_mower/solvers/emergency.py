@@ -772,7 +772,9 @@ class EmergencyRecoveryMixin:
             for index, name in enumerate(row):
                 if name != "Current" and (room == "train" or name in protected):
                     row[index] = "Current"
-                    skipped = True
+                    actual = self.op_data.get_current_operator(room, index)
+                    if actual is None or actual.name != name:
+                        skipped = True
         if skipped and self._emergency_active():
             from arknights_mower.solvers.mastery_reader import RoomState
 
@@ -1168,7 +1170,7 @@ class EmergencyRecoveryMixin:
         plan = rescue_plan_for(data, state["rescue_plan"])
         if (room_state := getattr(self, "train_room_state", None)) is not None:
             self._emergency_protect_training(plan, room_state)
-        self._suppress_train_arrangement(plan)
+        self._suppress_train_arrangement(plan, rescue_staffing=True)
         plan = {
             room: names
             for room, names in plan.items()
@@ -1560,11 +1562,15 @@ class EmergencyRecoveryMixin:
                     or getattr(task, "backup_explicit_slots", ())
                 ):
                     continue
+                members = set(self._exhaust_coordination_members(origins))
                 if any(
                     pending is not task
                     and id(pending) not in superseded
-                    and frozenset(getattr(pending, "coordination_request_names", ()))
-                    == origins
+                    and (
+                        self._exhaust_support_matches(pending, members)
+                        or frozenset(getattr(pending, "coordination_request_names", ()))
+                        == origins
+                    )
                     for pending in queued
                 ):
                     continue
@@ -1691,7 +1697,7 @@ class EmergencyRecoveryMixin:
             return False
         if (room_state := getattr(self, "train_room_state", None)) is not None:
             self._emergency_protect_training(pending, room_state)
-        self._suppress_train_arrangement(pending)
+        self._suppress_train_arrangement(pending, rescue_staffing=True)
         self._emergency_sync_compensation(pending)
         state["staffing_plan"] = {
             room: row
