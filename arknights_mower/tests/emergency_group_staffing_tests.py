@@ -361,7 +361,9 @@ def test_rescue_training_recheck_requires_a_missing_or_different_occupant(
     assert bool(state.get("training_recheck_pending")) == (not matched)
 
 
-@pytest.mark.parametrize("waiting", ["scheduled", "deferred", "legacy", "unmatched"])
+@pytest.mark.parametrize(
+    "waiting", ["scheduled", "deferred", "legacy", "unmatched", "canceled"]
+)
 def test_rescue_retires_training_recheck_once_the_blocked_slots_match(
     staffing, monkeypatch, waiting
 ):
@@ -380,7 +382,9 @@ def test_rescue_retires_training_recheck_once_the_blocked_slots_match(
     assert not solver.tasks
 
     solver.op_data.update_detail(names[0], 24, "train", 0, True)
-    if waiting != "unmatched":
+    if waiting == "canceled":
+        del state["rescue_plan"]["train"]
+    elif waiting != "unmatched":
         solver.op_data.update_detail(names[1], 24, "train", 1, True)
     if waiting == "legacy":
         state["training_recheck_pending"] = True
@@ -405,6 +409,49 @@ def test_rescue_retires_training_recheck_once_the_blocked_slots_match(
         assert all(call.args[0] != "train" for call in solver.enter_room.call_args_list)
         assert "training_recheck_pending" not in state
     assert "pending_read_rooms" not in state
+
+
+@pytest.mark.parametrize("restored", [False, True])
+def test_rescue_low_mood_replacement_retires_the_old_training_target(
+    staffing, monkeypatch, restored
+):
+    from arknights_mower.solvers import mastery_reader
+
+    solver, state = staffing.solver, staffing.state
+    staffing.place({room: list(row) for room, row in state["rescue_plan"].items()})
+    room = solver.op_data.operators[PRIMARY[0]].room
+    worker, replacement = COVERS[0], "年"
+    solver.op_data.update_detail(worker, 24, "train", 0, True)
+    solver.op_data.add(Operator(replacement, "", mood=24, time_stamp=NOW))
+    solver.op_data.facility_levels["train"] = 3
+    solver.train_room_state = mastery_reader.RoomState("training")
+    solver._emergency_schedule_staffing()
+    assert state["training_recheck_pending"] == {(room, 0): worker}
+
+    solver.op_data.update_detail(worker, 0, room, 0, True)
+    state["worker_replacements"] = {room: [[replacement]]}
+    solver._emergency_schedule_staffing()
+    assert state["rescue_plan"][room] == [replacement]
+    task = staffing_task(solver)
+    assert task.plan == {room: [replacement]}
+    staffing.place(task.plan)
+    solver.tasks.remove(task)
+    if restored:
+        state = solver.emergency_state = pickle.loads(pickle.dumps(state))
+        solver.train_room_state = None
+    solver.enter_room = MagicMock()
+    solver.get_agent_from_room = MagicMock()
+    solver.back = MagicMock()
+    solver.back_to_infrastructure = MagicMock()
+    solver._emergency_collect = MagicMock()
+    read = MagicMock(return_value=mastery_reader.RoomState("training"))
+    monkeypatch.setattr(mastery_reader, "read_room_state", read)
+
+    for _ in range(2):
+        assert solver._emergency_observe_recovery()
+
+    read.assert_not_called()
+    assert "training_recheck_pending" not in state
 
 
 @pytest.mark.parametrize("complete", [False, True])

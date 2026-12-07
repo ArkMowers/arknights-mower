@@ -194,6 +194,7 @@ def test_training_recheck_resumes_after_strict_release(observation_solver, monke
     episode = observation_solver
     solver = episode.solver
     solver.op_data.facility_levels["train"] = 3
+    episode.state["rescue_plan"]["train"] = ["泡普卡"]
     episode.state.update(
         phase="recovering",
         staffing_complete=True,

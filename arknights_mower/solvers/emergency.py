@@ -766,7 +766,7 @@ class EmergencyRecoveryMixin:
             pending[room, index] = name
 
     def _emergency_training_recheck_needed(self):
-        """实读已匹配的岗位移出复查，保留仍未确认的目标。"""
+        """只保留仍在当前安排内且实际驻员尚未匹配的复查目标。"""
         state = self.emergency_state
         pending = state["training_recheck_pending"]
         if pending is True:
@@ -779,10 +779,15 @@ class EmergencyRecoveryMixin:
             self._suppress_train_arrangement(plan, rescue_staffing=True)
             return bool(state.get("training_recheck_pending"))
 
+        rescue_plan = state["rescue_plan"]
+        release_plan = state.get("release_plan") or {}
         for (room, index), name in list(pending.items()):
-            actual = self.op_data.get_current_operator(room, index)
-            if actual is not None and actual.name == name:
-                del pending[room, index]
+            row = rescue_plan.get(room, release_plan.get(room, ()))
+            if index < len(row) and row[index] == name:
+                actual = self.op_data.get_current_operator(room, index)
+                if actual is None or actual.name != name:
+                    continue
+            del pending[room, index]
         if not pending:
             state.pop("training_recheck_pending")
         return bool(pending)
