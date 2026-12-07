@@ -7001,7 +7001,7 @@ class BaseSchedulerSolver(
                         and name != "Current"
                         and (actual is None or actual.name != name)
                     ):
-                        self.emergency_state["training_recheck_pending"] = True
+                        self._emergency_record_training_recheck(room, index, name)
                     names[index] = "Current"
                     changed = True
             if changed and all(name == "Current" for name in names):

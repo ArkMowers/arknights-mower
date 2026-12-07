@@ -198,7 +198,7 @@ def test_training_recheck_resumes_after_strict_release(observation_solver, monke
         phase="recovering",
         staffing_complete=True,
         pending_read_rooms=["train"],
-        training_recheck_pending=True,
+        training_recheck_pending={("train", 0): "泡普卡"},
     )
     episode.state.pop("read_collection_pending")
     release = set_release_window(episode, 90)

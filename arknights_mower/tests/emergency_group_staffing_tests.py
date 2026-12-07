@@ -358,7 +358,53 @@ def test_rescue_training_recheck_requires_a_missing_or_different_occupant(
     solver._emergency_schedule_staffing()
 
     assert not solver.tasks
-    assert state.get("training_recheck_pending", False) == (not matched)
+    assert bool(state.get("training_recheck_pending")) == (not matched)
+
+
+@pytest.mark.parametrize("waiting", ["scheduled", "deferred", "legacy", "unmatched"])
+def test_rescue_retires_training_recheck_once_the_blocked_slots_match(
+    staffing, monkeypatch, waiting
+):
+    from arknights_mower.solvers import mastery_reader
+
+    solver, state = staffing.solver, staffing.state
+    staffing.place({room: list(row) for room, row in state["rescue_plan"].items()})
+    names = ["逻各斯", "阿米娅"]
+    state["rescue_plan"]["train"] = names
+    for name in names:
+        solver.op_data.add(Operator(name, "", mood=24, time_stamp=NOW))
+    solver.op_data.facility_levels["train"] = 3
+    solver.train_room_state = mastery_reader.RoomState("training")
+    solver._emergency_schedule_staffing()
+    assert state["training_recheck_pending"]
+    assert not solver.tasks
+
+    solver.op_data.update_detail(names[0], 24, "train", 0, True)
+    if waiting != "unmatched":
+        solver.op_data.update_detail(names[1], 24, "train", 1, True)
+    if waiting == "legacy":
+        state["training_recheck_pending"] = True
+    if waiting in ("deferred", "legacy"):
+        state["pending_read_rooms"] = ["train"]
+    solver.enter_room = MagicMock()
+    solver.get_agent_from_room = MagicMock()
+    solver.back = MagicMock()
+    solver.back_to_infrastructure = MagicMock()
+    solver._emergency_collect = MagicMock()
+    read = MagicMock(return_value=solver.train_room_state)
+    monkeypatch.setattr(mastery_reader, "read_room_state", read)
+
+    for _ in range(2):
+        assert solver._emergency_observe_recovery()
+
+    if waiting == "unmatched":
+        assert read.call_count == 2
+        assert state["training_recheck_pending"]
+    else:
+        read.assert_not_called()
+        assert all(call.args[0] != "train" for call in solver.enter_room.call_args_list)
+        assert "training_recheck_pending" not in state
+    assert "pending_read_rooms" not in state
 
 
 @pytest.mark.parametrize("complete", [False, True])

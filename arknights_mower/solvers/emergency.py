@@ -325,25 +325,27 @@ class EmergencyRecoveryMixin:
                 op.time_stamp = None
                 op.rest_mood_release_limit = None
         state = self.emergency_state if self._emergency_active() else None
-        recheck_training = state is not None and state.get("training_recheck_pending")
+        had_training_recheck = bool(state and state.get("training_recheck_pending"))
+        recheck_training = (
+            had_training_recheck and self._emergency_training_recheck_needed()
+        )
+        failed_training_room = "train" in self.op_data.plan and any(
+            getattr(task, "emergency_staffing", False)
+            and "train"
+            in (getattr(task, "execution_failure", None) or {}).get("rooms", ())
+            for task in self.tasks
+        )
         rooms = sorted(
             room
             for room in set(rooms)
             if (room in self.op_data.plan or room == "train" and recheck_training)
-            and (
-                room != "train"
-                or recheck_training
-                or any(
-                    getattr(task, "emergency_staffing", False)
-                    and room
-                    in (getattr(task, "execution_failure", None) or {}).get("rooms", ())
-                    for task in self.tasks
-                )
-            )
+            and (room != "train" or recheck_training or failed_training_room)
         )
         if yield_to_releases:
             if state is not None:
                 rooms = state.setdefault("pending_read_rooms", rooms)
+        if had_training_recheck and not recheck_training and not failed_training_room:
+            rooms[:] = [room for room in rooms if room != "train"]
         facility_levels = getattr(self.op_data, "facility_levels", {})
         rooms[:] = [room for room in rooms if facility_levels.get(room) != 0]
         for room in list(rooms):
@@ -758,6 +760,33 @@ class EmergencyRecoveryMixin:
             and getattr(room_state, "protected", False) is True
         )
 
+    def _emergency_record_training_recheck(self, room, index, name):
+        pending = self.emergency_state.setdefault("training_recheck_pending", {})
+        if isinstance(pending, dict):
+            pending[room, index] = name
+
+    def _emergency_training_recheck_needed(self):
+        """实读已匹配的岗位移出复查，保留仍未确认的目标。"""
+        state = self.emergency_state
+        pending = state["training_recheck_pending"]
+        if pending is True:
+            # 旧存档只有标记，用当前救急表重建仍受保护的实际差异。
+            state.pop("training_recheck_pending")
+            plan = copy.deepcopy(state["rescue_plan"])
+            self._emergency_protect_training(
+                plan, getattr(self, "train_room_state", None)
+            )
+            self._suppress_train_arrangement(plan, rescue_staffing=True)
+            return bool(state.get("training_recheck_pending"))
+
+        for (room, index), name in list(pending.items()):
+            actual = self.op_data.get_current_operator(room, index)
+            if actual is not None and actual.name == name:
+                del pending[room, index]
+        if not pending:
+            state.pop("training_recheck_pending")
+        return bool(pending)
+
     def _emergency_protect_training(self, plan, room_state):
         """救急跳过受保护训练室及其驻员，其他岗位继续接管。"""
         if not self._emergency_training_protected(room_state):
@@ -768,18 +797,19 @@ class EmergencyRecoveryMixin:
             if op.current_room == "train"
         }
         skipped = False
+        active = self._emergency_active()
         for room, row in plan.items():
             for index, name in enumerate(row):
                 if name != "Current" and (room == "train" or name in protected):
                     row[index] = "Current"
                     actual = self.op_data.get_current_operator(room, index)
-                    if actual is None or actual.name != name:
+                    if active and (actual is None or actual.name != name):
+                        self._emergency_record_training_recheck(room, index, name)
                         skipped = True
-        if skipped and self._emergency_active():
+        if skipped:
             from arknights_mower.solvers.mastery_reader import RoomState
 
             self.train_room_state = room_state or RoomState(read_failed=True)
-            self.emergency_state["training_recheck_pending"] = True
         return True
 
     def _emergency_sync_compensation(self, plan):
