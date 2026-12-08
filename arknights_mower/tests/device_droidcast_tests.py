@@ -761,7 +761,7 @@ class DroidCastTests(unittest.TestCase):
             events,
             ["shared", "reconnect", "cleanup", "stop", "start", "rebind", "probe"],
         )
-        self.assertIsNone(self.control._ui_unresponsive_failure)
+        self.assertIsNone(self.control._restart_failure)
         self.assertEqual(self.control._bound_adb_generation, 1)
 
     def test_ui_recovery_retains_offline_cleanup_across_recovery_budgets(self):
@@ -783,7 +783,7 @@ class DroidCastTests(unittest.TestCase):
             self.assertEqual(recovered.error.code, "close_failed")
             self.assertIs(self.control._device, self.device)
             self.assertIs(self.control._cleanup_device, self.device)
-            self.assertIs(self.control._ui_unresponsive_failure, failure)
+            self.assertIs(self.control._restart_failure, failure)
             self.assertTrue(helper._remote_cleanup_pending)
             self.assertFalse(failure.stop_requested)
             self.assertFalse(failure.start_requested)
@@ -816,7 +816,7 @@ class DroidCastTests(unittest.TestCase):
         self.assertEqual(self.adb.actions, ["USB-A"])
         self.assertEqual(self.simulator.actions, [])
         self.assertIs(self.control._cleanup_device, self.device)
-        self.assertIs(self.control._ui_unresponsive_failure, failure)
+        self.assertIs(self.control._restart_failure, failure)
         self.assertTrue(helper._remote_cleanup_pending)
         self.assertFalse(failure.stop_requested)
         self.control._adapter.rebind.assert_not_called()
@@ -845,7 +845,7 @@ class DroidCastTests(unittest.TestCase):
         self.assertEqual(self.simulator.actions, [])
         self.assertIs(self.control._device, self.device)
         self.assertIs(self.control._cleanup_device, self.device)
-        self.assertIs(self.control._ui_unresponsive_failure, failure)
+        self.assertIs(self.control._restart_failure, failure)
         self.assertTrue(helper._remote_cleanup_pending)
         self.assertFalse(failure.stop_requested)
         self.control._adapter.rebind.assert_not_called()

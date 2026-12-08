@@ -23,14 +23,23 @@ class DeviceStartupCleanupError(DeviceRecoveryError):
         self.device = device
 
 
-class UIUnresponsiveError(DeviceRecoveryError):
-    """ADB 可读，但两次有界输入投递均未能完成。"""
+class InstanceUnresponsiveError(DeviceRecoveryError):
+    """同一次故障保留原实例及已发出的重启动作。"""
 
-    def __init__(self, message="设备界面未响应输入投递"):
+    def __init__(self, message):
         super().__init__(message)
         self.restart_binding = None
         self.stop_requested = False
         self.start_requested = False
+
+
+class UIUnresponsiveError(InstanceUnresponsiveError):
+    def __init__(self, message="设备界面未响应输入投递"):
+        super().__init__(message)
+
+
+class CaptureUnresponsiveError(InstanceUnresponsiveError):
+    """运行中的原实例连续两轮无法返回标准 ADB 截图。"""
 
 
 _input_reconciliation = ContextVar("input_reconciliation", default="task")

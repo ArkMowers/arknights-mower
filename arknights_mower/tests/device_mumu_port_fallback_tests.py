@@ -136,7 +136,7 @@ def test_creation_time_first_reported_by_recheck_rejects_later_replacement(
             session.ensure_ready()
     else:
         failure = UIUnresponsiveError()
-        session.record_ui_failure(failure)
+        session.record_restart_failure(failure)
         with pytest.raises(SessionFailure) as rejected:
             session.restart(failure, deadline=session.begin_budget())
         assert not failure.stop_requested
@@ -382,7 +382,7 @@ def test_successful_first_capture_keeps_its_first_observed_identity(
                 session.ensure_ready(frame_probe=capture_adb.frame_size)
         else:
             failure = UIUnresponsiveError()
-            session.record_ui_failure(failure)
+            session.record_restart_failure(failure)
             with pytest.raises(SessionFailure) as rejected:
                 session.restart(failure, deadline=session.begin_budget())
             assert not failure.stop_requested
@@ -819,7 +819,7 @@ def test_ui_restart_retains_permission_when_first_creation_time_is_added(
     session.bind(profile(manager))
     session.ensure_ready()
     failure = UIUnresponsiveError()
-    session.record_ui_failure(failure)
+    session.record_restart_failure(failure)
     if creation_phase == "inspection":
         state["created"] = 111
     with pytest.raises(SessionFailure):
@@ -855,7 +855,7 @@ def test_ui_restart_retains_identity_first_observed_during_timed_out_inspection(
     assert session.profile.mumu_created_timestamp == ""
     run.created, run.failures = 111, 1
     failure = UIUnresponsiveError()
-    session.record_ui_failure(failure)
+    session.record_restart_failure(failure)
     with pytest.raises(SessionFailure) as rejected:
         session.restart(failure, deadline=session.begin_budget())
     assert rejected.value.observation.code == "binding_changed"
@@ -1144,7 +1144,7 @@ def test_ui_recovery_retries_manager_timeout_before_any_restart_action(
     )
     session.bind(profile(manager), resolved_adb="verified-adb")
     failure = UIUnresponsiveError()
-    session.record_ui_failure(failure)
+    session.record_restart_failure(failure)
     deadline = session.begin_budget()
     if failures == 1:
         ready = session.restart(failure, deadline=deadline)

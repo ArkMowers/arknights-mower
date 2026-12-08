@@ -17,6 +17,11 @@ WIDTH, HEIGHT = 1920, 1080
 MAX_RAW_BYTES = 16 + WIDTH * HEIGHT * 4
 MAX_COMPRESSED_BYTES = MAX_RAW_BYTES + 64 * 1024
 CAPTURE_TIMEOUT = 10
+SCREENCAP_COMMAND = "screencap 2>/dev/null | gzip -1"
+
+
+class FrameOutputTimeout(TimeoutError):
+    """ADB 已受理截图命令，但在完整截图时限内没有返回图像数据。"""
 
 
 class ADBCaptureSession:
@@ -139,7 +144,14 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
         output = bytearray()
         while True:
             connection.settimeout(remaining())
-            data = connection.recv(min(65536, limit + 1 - len(output)))
+            try:
+                data = connection.recv(min(65536, limit + 1 - len(output)))
+            except TimeoutError as exc:
+                if command == SCREENCAP_COMMAND and not output:
+                    raise FrameOutputTimeout(
+                        "ADB 截图命令已受理，等待图像数据超时"
+                    ) from exc
+                raise
             remaining()
             if not data:
                 return bytes(output)
@@ -178,13 +190,19 @@ def _capture_adb_frame(adb_path, serial, *, header_size=None):
             raise ValueError("ADB 无法确认 Android SDK 版本，不能验证截图帧头")
         header_size = 16 if int(sdk_output) >= 27 else 12
     capture = CaptureRequest()
-    compressed = _adb_output(
-        serial,
-        "screencap 2>/dev/null | gzip -1",
-        MAX_COMPRESSED_BYTES,
-        remaining,
-        on_request=capture.start,
-    )
+    try:
+        compressed = _adb_output(
+            serial,
+            SCREENCAP_COMMAND,
+            MAX_COMPRESSED_BYTES,
+            remaining,
+            on_request=capture.start,
+        )
+    except FrameOutputTimeout as exc:
+        io_timeout(0)
+        if capture_timeout < CAPTURE_TIMEOUT:
+            raise TimeoutError("ADB 截图受到剩余恢复时间限制") from exc
+        raise
     remaining()
     frame = decode_adb_frame(compressed, header_size=header_size)
     remaining()

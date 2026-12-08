@@ -15,6 +15,7 @@ from arknights_mower.utils.device.io_budget import device_io_budget
 from arknights_mower.utils.device.screenshot import (
     MAX_COMPRESSED_BYTES,
     MAX_RAW_BYTES,
+    FrameOutputTimeout,
     capture_adb_frame,
     decode_adb_frame,
 )
@@ -183,6 +184,31 @@ class ADBCaptureTests(unittest.TestCase):
                 self.assertTrue(
                     all(0 < timeout <= 10 for timeout in connection.timeouts)
                 )
+
+    def test_only_full_budget_wait_for_first_screencap_byte_confirms_timeout(self):
+        class Stall(CaptureSocket):
+            def recv(self, size):
+                if not self.output:
+                    raise TimeoutError("timed out")
+                return super().recv(size)
+
+        for sockets, budget, expected in (
+            ([CaptureSocket(b"27"), Stall(b"")], 30, FrameOutputTimeout),
+            ([CaptureSocket(b"27"), Stall(b"")], 2, TimeoutError),
+            ([Stall(b"")], 30, TimeoutError),
+            ([CaptureSocket(b"27"), Stall(b"partial")], 30, TimeoutError),
+        ):
+            with (
+                self.subTest(budget=budget, expected=expected, sockets=sockets),
+                device_io_budget(lambda: budget),
+                patch(
+                    "arknights_mower.utils.device.screenshot.socket.create_connection",
+                    side_effect=sockets,
+                ),
+                self.assertRaises(TimeoutError) as error,
+            ):
+                capture_adb_frame("chosen-adb", "chosen-serial")
+            self.assertIs(type(error.exception), expected)
 
     def test_sdk_failure_prevents_frame_capture_and_closes_owned_socket(self):
         for sdk in (b"", b"unknown", b"27\nerror", b"0", b"2" * 65):

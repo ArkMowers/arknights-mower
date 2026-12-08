@@ -366,6 +366,8 @@ When a device becomes unresponsive or disconnected:
 4. If the budget exhausts without reaching `ready`, the current recovery cycle returns a structured failure. Task supervision retains the scheduler and pending tasks and waits through a cancellable 30-second cooldown before another finite cycle; no failed cycle selects another instance or expands its own deadline.
 5. Ordinary navigation re-observes the Capture Frame before selecting a new edge. An uncertain side effect pauses dispatch while task supervision rebuilds the owned DeviceSession, observes actual facility state and checkpoints before existing solver reentry. Cancellation remains available; the original input is never replayed. The [shared observation boundary](process-recovery.md#dispatch-recovery) defines recovery of the pending high-level task.
 
+During a running DroidCast session, recovery verifies the bound endpoint with a standard ADB screenshot. If ADB accepts the screenshot command and the full capture deadline expires before the first data byte, the session reports `frame_output_timeout`. If local recovery exhausts its attempts with this verdict, the next cycle checks the original running endpoint again. A matching timeout permits one restart of the bound managed instance under its existing restart authority. The confirmation and restart share the cycle's Recovery Budget. Recovery releases the owned helpers before shutdown, rebinds them after startup and verifies a frame from the configured backend. If that verification fails, the same failure record allows another verification and prevents a second shutdown. [Offline recovery tests](../../arknights_mower/tests/device_ui_recovery_tests.py) cover this sequence.
+
 ---
 
 ## 6. Architectural References
