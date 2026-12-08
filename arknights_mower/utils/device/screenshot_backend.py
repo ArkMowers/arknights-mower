@@ -146,7 +146,7 @@ class ScreenshotSession:
     def capture(self, capture, rebuild, recover, standard_adb=None):
         self.rebuilt = False
         if self.degraded:
-            return self._standard_frame(standard_adb)
+            return self.standard_frame(standard_adb)
         started = time.monotonic()
         try:
             frame = validate_frame(capture())
@@ -201,7 +201,7 @@ class ScreenshotSession:
             self._raise_failure(cause)
         if self.backend != DEGRADABLE_BACKEND or standard_adb is None:
             self._raise_failure(cause)
-        return self._standard_frame(standard_adb, cause)
+        return self.standard_frame(standard_adb, cause)
 
     def _report_failure(self, stage, cause, started):
         logger.warning(
@@ -217,7 +217,7 @@ class ScreenshotSession:
             str(cause)[:1000],
         )
 
-    def _standard_frame(self, standard_adb, cause=None):
+    def standard_frame(self, standard_adb, cause=None):
         """One plain ADB screencap, recorded as this session's degradation."""
         if cause is None and self.degraded and self.failure is not None:
             cause = self.failure.cause

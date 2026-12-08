@@ -24,6 +24,10 @@ class FrameOutputTimeout(TimeoutError):
     """ADB 已受理截图命令，但在完整截图时限内没有返回图像数据。"""
 
 
+class FrameWaitLimited(TimeoutError):
+    """截图命令未返回首字节，但剩余时间不足以确认完整超时。"""
+
+
 class ADBCaptureSession:
     """Reuse a verified header layout only for this bound capture session."""
 
@@ -199,9 +203,8 @@ def _capture_adb_frame(adb_path, serial, *, header_size=None):
             on_request=capture.start,
         )
     except FrameOutputTimeout as exc:
-        io_timeout(0)
         if capture_timeout < CAPTURE_TIMEOUT:
-            raise TimeoutError("ADB 截图受到剩余恢复时间限制") from exc
+            raise FrameWaitLimited("ADB 截图受到剩余恢复时间限制") from exc
         raise
     remaining()
     frame = decode_adb_frame(compressed, header_size=header_size)

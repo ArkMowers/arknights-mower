@@ -41,9 +41,9 @@ class UIUnresponsiveError(InstanceUnresponsiveError):
 class CaptureUnresponsiveError(InstanceUnresponsiveError):
     """运行中的原实例连续两轮无法返回标准 ADB 截图。"""
 
-    def allow_next_restart(self):
-        self.stop_requested = False
-        self.start_requested = False
+    def __init__(self, message):
+        super().__init__(message)
+        self.droidcast_error = None
 
 
 _input_reconciliation = ContextVar("input_reconciliation", default="task")

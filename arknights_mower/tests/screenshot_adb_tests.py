@@ -16,6 +16,7 @@ from arknights_mower.utils.device.screenshot import (
     MAX_COMPRESSED_BYTES,
     MAX_RAW_BYTES,
     FrameOutputTimeout,
+    FrameWaitLimited,
     capture_adb_frame,
     decode_adb_frame,
 )
@@ -194,7 +195,7 @@ class ADBCaptureTests(unittest.TestCase):
 
         for sockets, budget, expected in (
             ([CaptureSocket(b"27"), Stall(b"")], 30, FrameOutputTimeout),
-            ([CaptureSocket(b"27"), Stall(b"")], 2, TimeoutError),
+            ([CaptureSocket(b"27"), Stall(b"")], 2, FrameWaitLimited),
             ([Stall(b"")], 30, TimeoutError),
             ([CaptureSocket(b"27"), Stall(b"partial")], 30, TimeoutError),
         ):

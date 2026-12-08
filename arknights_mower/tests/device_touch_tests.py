@@ -414,6 +414,22 @@ class TouchTests(unittest.TestCase):
         self.assertIs(device._recovery_error, failure)
         self.assertEqual(self.backend.sent, [])
 
+    def test_standard_capture_rebind_skips_droidcast_and_restores_touch(self):
+        device = self.control.start().unwrap()
+        self.conf.device.screenshot_backend = "droidcast"
+        self.conf.sync_legacy_device_fields()
+        replacement = InputBackend()
+        self.factory.return_value = replacement
+        with patch.object(device, "start_droidcast") as start_helper:
+            LegacyDeviceAdapter().rebind(
+                device, self.control._last_preflight, standard_capture=True
+            )
+        start_helper.assert_not_called()
+        self.assertTrue(device.input_alive())
+        self.assertEqual(self.backend.closed, 1)
+        self.assertEqual(replacement.sent, [])
+        self.assertEqual(self.conf.device.screenshot_backend, "droidcast")
+
     def test_verified_rebind_releases_old_non_touch_failure_after_cleanup(self):
         device = self.control.start().unwrap()
         device._recovery_error = DeviceRecoveryError("previous readiness failed")
