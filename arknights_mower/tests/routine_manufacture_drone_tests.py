@@ -9,6 +9,7 @@ import cv2
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers import growth
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils.image import bytes2img
 from arknights_mower.utils.manufacture_product import product_task_meta
@@ -292,6 +293,47 @@ def test_routine_drone_ignores_wrong_room_during_pause_recheck(routine_drone):
     assert solver._routine_drone_pauses[room] is pause
     assert solver.drone_time is original_time
     assert solver.todo_task and state.page == "overview"
+
+
+@pytest.mark.parametrize("minutes_until_run_order", [1, 30])
+def test_routine_drone_before_sleep_after_skipping_todo(
+    routine_drone, monkeypatch, minutes_until_run_order
+):
+    solver, state, _, clock, _ = routine_drone
+    state.paused = False
+    task = SchedulerTask(
+        time=clock.current + timedelta(minutes=minutes_until_run_order),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+    solver.skip()
+    solver.task_count = 0
+    solver._refresh_workshop_inventory = Mock()
+    solver._schedule_maintenance_backup_check = Mock()
+    solver.handle_idle_action = Mock()
+    solver._idle_sleep = Mock()
+    solver.check_current_focus = Mock()
+    monkeypatch.setattr(growth, "run_growth", Mock())
+    monkeypatch.setattr(base, "send_message", Mock())
+    monkeypatch.setattr(base.task_template, "render", Mock(return_value=""))
+
+    solver.rest_until_next_task()
+
+    if minutes_until_run_order == 1:
+        solver.enter_room.assert_not_called()
+    else:
+        solver.enter_room.assert_called_once_with(ROOM)
+        solver._confirm_drone_count.assert_called_once_with(
+            199 - solver.drone_count_limit
+        )
+        assert solver.drone_time == clock.current
+        assert state.page == "overview"
+        solver._idle_sleep.assert_not_called()
+        solver.rest_until_next_task()
+        solver.enter_room.assert_called_once()
+    solver._idle_sleep.assert_called_once()
+    assert solver.tasks == [task]
 
 
 @pytest.mark.parametrize("future_return", [False, True])
