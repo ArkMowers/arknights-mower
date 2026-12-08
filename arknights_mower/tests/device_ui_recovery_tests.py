@@ -186,6 +186,139 @@ def test_standard_frame_recovers_during_cooldown(ui_session, monkeypatch):
     assert env.control._restart_failure is None
 
 
+@pytest.mark.parametrize(
+    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
+)
+@pytest.mark.parametrize("after_launch", ["frame_timeout", "offline", "stopped"])
+def test_persistent_capture_failure_retries_launch_until_frame_returns(
+    ui_session, monkeypatch, after_launch
+):
+    import numpy as np
+
+    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
+
+    env = ui_session
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    monkeypatch.setattr(
+        env.handle,
+        "capture_frame",
+        Mock(side_effect=[RuntimeError("HTTP 500"), frame, frame]),
+        raising=False,
+    )
+    standard = Mock(side_effect=FrameOutputTimeout("no frame"))
+    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+
+    def boot():
+        env.simulator.state = "running"
+        if env.simulator.actions.count("start") == 3:
+            standard.side_effect = None
+            standard.return_value = (1920, 1080)
+            env.session.adb.rows = [("USB-A", "device")]
+        elif after_launch == "offline":
+            env.session.adb.rows = [("USB-A", "offline")]
+        elif after_launch == "stopped":
+            env.simulator.state = "stopped"
+            env.session.adb.rows = []
+
+    env.simulator.on_start = boot
+    assert not env.control.capture().ok
+    assert not env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    # 模拟立即重入，仍在启动保护期内。
+    assert not env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.clock.sleep(30)
+    assert not env.control.recover().ok
+    assert env.simulator.actions.count("start") == 2
+    env.clock.sleep(30)
+    assert env.control.recover().ok
+    assert env.simulator.actions.count("start") == 3
+    assert env.simulator.actions.count("stop") == (
+        1 if after_launch == "stopped" else 3
+    )
+    assert env.control.capture().value is frame
+    assert env.control._restart_failure is None
+
+
+@pytest.mark.parametrize(
+    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
+)
+def test_repeated_droidcast_response_failures_after_launch_allow_another_restart(
+    ui_session, monkeypatch
+):
+    import numpy as np
+
+    from arknights_mower.utils.device.droidcast import DroidCastError
+    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
+
+    env = ui_session
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+    def standard(adb_path, serial, timeout):
+        if serial == "USB-A":
+            raise FrameOutputTimeout("no frame")
+        return (1920, 1080)
+
+    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    monkeypatch.setattr(
+        env.handle,
+        "capture_frame",
+        Mock(
+            side_effect=[
+                RuntimeError("HTTP 500"),
+                DroidCastError("http_timeout", "no reply"),
+                DroidCastError("http_failed", "HTTP 500"),
+                frame,
+                frame,
+            ]
+        ),
+        raising=False,
+    )
+    assert not env.control.capture().ok
+    assert not env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.clock.sleep(30)
+    assert env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"] * 2
+    assert env.control.capture().value is frame
+
+
+@pytest.mark.parametrize(
+    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
+)
+@pytest.mark.parametrize("verdict", ["unauthorized", "cancelled", "ready"])
+def test_repeat_restart_requires_new_evidence_after_protection(
+    ui_session, monkeypatch, verdict
+):
+    import numpy as np
+
+    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
+
+    env = ui_session
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    monkeypatch.setattr(
+        env.handle,
+        "capture_frame",
+        Mock(side_effect=[RuntimeError("HTTP 500"), frame]),
+        raising=False,
+    )
+    standard = Mock(side_effect=FrameOutputTimeout("no frame"))
+    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    assert not env.control.capture().ok
+    assert not env.control.recover().ok
+    env.clock.sleep(30)
+    if verdict == "cancelled":
+        env.session.begin_shutdown()
+    elif verdict == "unauthorized":
+        env.session.adb.rows = [("USB-B", "unauthorized")]
+    else:
+        standard.side_effect = None
+        standard.return_value = (1920, 1080)
+    result = env.control.recover()
+    assert result.ok == (verdict == "ready")
+    assert env.simulator.actions == ["stop", "start"]
+
+
 def fail_ui(env):
     operation = Mock(side_effect=UIUnresponsiveError())
     result = env.control.execute(operation)

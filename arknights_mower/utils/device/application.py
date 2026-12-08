@@ -139,6 +139,10 @@ class PreflightRejected(MowerExit):
         self.code = code
 
 
+DROIDCAST_RESPONSE_ERRORS = frozenset(
+    {"droidcast_http_timeout", "droidcast_http_failed", "droidcast_start_timeout"}
+)
+
 RECOVERABLE_DEVICE_ERRORS = (
     DeviceRecoveryError,
     PreflightRejected,
@@ -1763,6 +1767,23 @@ class DeviceControl(Generic[D]):
                 return self._failure("recovery_failed", exc)
 
     def _recover_unresponsive_instance(self, *, deadline=None) -> DeviceResult[D]:
+        if deadline is None and self._session is not None:
+            deadline = self._session.begin_budget()
+        previous_code = getattr(self._session_error, "code", None)
+        result = self._restart_and_verify_instance(deadline)
+        if (
+            previous_code in DROIDCAST_RESPONSE_ERRORS
+            and not result.ok
+            and getattr(result.error.cause, "code", None) in DROIDCAST_RESPONSE_ERRORS
+            and self._helper_cleanup_error is None
+            and self._session.capture_restart_due(self._restart_failure)
+        ):
+            self._restart_failure.allow_next_restart()
+            logger.warning("重启后的 DroidCast 仍未返回截图，重新启动原实例")
+            return self._restart_and_verify_instance(deadline)
+        return result
+
+    def _restart_and_verify_instance(self, deadline) -> DeviceResult[D]:
         failure = self._restart_failure
         try:
             if self._session is None or self._device is None:
@@ -1774,8 +1795,6 @@ class DeviceControl(Generic[D]):
                     "preparation_interrupted",
                     "完整重启需要结束临时整备，请重新授权启动。",
                 )
-            if deadline is None:
-                deadline = self._session.begin_budget()
             with self._io_budget():
                 try:
                     self._device.close()

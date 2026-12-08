@@ -19,6 +19,7 @@ from arknights_mower.utils.device.endpoint_identity import (
 from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
 from arknights_mower.utils.device.preflight import FrameObservation, parse_display_size
 from arknights_mower.utils.device.recovery import (
+    CaptureUnresponsiveError,
     DeviceRecoveryError,
     InstanceUnresponsiveError,
 )
@@ -314,7 +315,7 @@ class DeviceSession:
         frame_probe=None,
         prepare_target=None,
     ) -> ReadinessResult:
-        """只对故障发生时绑定的实例发出一次关闭。"""
+        """核验故障发生时的实例绑定后执行受控重启。"""
 
         deadline = min(
             deadline,
@@ -345,9 +346,31 @@ class DeviceSession:
                 # 补全创建时间仍指向原实例，同一故障的后续恢复沿用该身份。
                 failure.restart_binding = self._restart_binding()
 
+    def capture_restart_due(self, failure):
+        return (
+            isinstance(failure, CaptureUnresponsiveError)
+            and failure.start_requested
+            and self._launched_at is not None
+            and self.clock.monotonic() - self._launched_at
+            >= max(self._startup_wait, self.policy.timeout)
+        )
+
     def _restart_bound(
         self, failure, deadline, *, frame_probe=None, prepare_target=None
     ):
+        if self.capture_restart_due(failure):
+            observed = self.observe(
+                deadline, frame_probe=frame_probe, prepare_target=prepare_target
+            )
+            self._check_observation(observed)
+            if observed.state == "ready":
+                return observed
+            if observed.instance_state == "stopped" or (
+                observed.instance_state in {"starting", "running"}
+                and (not observed.code or observed.code == "frame_output_timeout")
+            ):
+                failure.allow_next_restart()
+
         if not failure.stop_requested:
             while True:
                 try:
