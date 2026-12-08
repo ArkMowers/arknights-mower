@@ -380,9 +380,16 @@ class DroidCastSession:
                         raise DroidCastError(
                             "http_failed", "DroidCast 图像超过 16 MiB 上限"
                         )
-                frame = cv2.imdecode(
-                    np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR_RGB
-                )
+                if not data:
+                    raise DroidCastError("frame_failed", "DroidCast 返回空图像")
+                try:
+                    frame = cv2.imdecode(
+                        np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR_RGB
+                    )
+                except cv2.error as exc:
+                    raise DroidCastError(
+                        "frame_failed", "DroidCast 图像解码失败"
+                    ) from exc
                 if frame is None:
                     raise DroidCastError("frame_failed", "DroidCast 未返回可解码图像")
                 self.starting = False

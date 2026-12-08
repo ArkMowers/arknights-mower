@@ -245,6 +245,116 @@ def test_persistent_capture_failure_retries_launch_until_frame_returns(
     "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
 )
 @pytest.mark.parametrize(
+    ("returned_state", "has_frame"),
+    [("running", True), ("starting", True), ("running", False)],
+)
+def test_stopped_instance_returns_before_launch(
+    ui_session, monkeypatch, returned_state, has_frame
+):
+    import numpy as np
+
+    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
+
+    env = ui_session
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    monkeypatch.setattr(
+        env.handle,
+        "capture_frame",
+        Mock(side_effect=[RuntimeError("HTTP 500"), frame, frame]),
+        raising=False,
+    )
+    standard = Mock(side_effect=FrameOutputTimeout("no output"))
+    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    assert not env.control.capture().ok
+    assert not env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.clock.sleep(30)
+
+    inspect = env.simulator.inspect
+    states = iter(["stopped", returned_state])
+
+    def self_starting(profile, timeout):
+        env.simulator.state = next(states, "running")
+        env.session.adb.rows = (
+            [] if env.simulator.state == "stopped" else [("USB-B", "device")]
+        )
+        return inspect(profile, timeout)
+
+    monkeypatch.setattr(env.simulator, "inspect", self_starting)
+    if has_frame:
+        standard.side_effect = None
+        standard.return_value = (1920, 1080)
+    recovered = env.control.recover()
+    assert recovered.ok == has_frame
+    assert env.simulator.actions == ["stop", "start"]
+    if not has_frame:
+        monkeypatch.setattr(env.simulator, "inspect", inspect)
+
+        def ready_after_restart():
+            env.simulator.state = "running"
+            standard.side_effect = None
+            standard.return_value = (1920, 1080)
+
+        env.simulator.on_start = ready_after_restart
+        env.clock.sleep(30)
+        assert env.control.recover().ok
+        assert env.simulator.actions == ["stop", "start", "stop", "start"]
+    assert env.control.capture().value is frame
+
+
+@pytest.mark.parametrize(
+    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
+)
+@pytest.mark.parametrize("response", ["empty", "bad_image", "decoder_error"])
+def test_invalid_droidcast_response_after_restart_uses_standard_frame(
+    ui_session, monkeypatch, response
+):
+    import cv2
+    import numpy as np
+
+    from arknights_mower.tests.device_droidcast_tests import HTTP, Process
+    from arknights_mower.utils.device.droidcast import DroidCastSession
+    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
+
+    env = ui_session
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    helper = DroidCastSession("verified-adb", "USB-B")
+    helper.http, helper.process, helper.port = HTTP(), Process(), 50000
+    helper.http.data = b"" if response == "empty" else b"broken image"
+    monkeypatch.setattr(helper, "_verify_owned_mapping", lambda: None)
+    if response == "decoder_error":
+        monkeypatch.setattr(
+            cv2, "imdecode", Mock(side_effect=cv2.error("decode failed"))
+        )
+
+    def capture():
+        if env.simulator.actions:
+            return helper.capture_frame()
+        raise RuntimeError("HTTP 500")
+
+    def standard(adb_path, serial, timeout):
+        if serial == "USB-A":
+            raise FrameOutputTimeout("no frame")
+        return (1920, 1080)
+
+    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    monkeypatch.setattr(env.handle, "capture_frame", capture, raising=False)
+    monkeypatch.setattr(env.handle, "input_alive", lambda: True, raising=False)
+    monkeypatch.setattr(env.handle, "standard_frame", lambda: frame, raising=False)
+    assert not env.control.capture().ok
+    result = env.control.recover()
+    assert result.ok, result.error
+    status = env.control.settings_status()
+    assert status["error"]["code"] == "droidcast_frame_failed"
+    assert status["screenshot_backend"]["effective"] == "adb_gzip"
+    assert env.control.capture().value is frame
+    assert env.simulator.actions == ["stop", "start"]
+
+
+@pytest.mark.parametrize(
+    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
+)
+@pytest.mark.parametrize(
     "stage",
     [
         "preflight",

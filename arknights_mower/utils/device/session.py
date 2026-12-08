@@ -360,7 +360,7 @@ class DeviceSession:
     def _restart_bound(
         self, failure, deadline, *, frame_probe=None, prepare_target=None
     ):
-        repeat_restart = False
+        repeat_action = None
         if self.capture_restart_due(failure):
             observed = self.observe(
                 deadline, frame_probe=frame_probe, prepare_target=prepare_target
@@ -368,13 +368,14 @@ class DeviceSession:
             self._check_observation(observed)
             if observed.state == "ready":
                 return observed
-            if observed.instance_state == "stopped" or (
-                observed.instance_state in {"starting", "running"}
-                and (not observed.code or observed.code == "frame_output_timeout")
+            if observed.instance_state == "stopped":
+                repeat_action = "start"
+            elif observed.instance_state in {"starting", "running"} and (
+                not observed.code or observed.code == "frame_output_timeout"
             ):
-                repeat_restart = True
+                repeat_action = "restart"
 
-        if repeat_restart or not failure.stop_requested:
+        if repeat_action or not failure.stop_requested:
             while True:
                 try:
                     with device_io_budget(lambda: self._remaining(deadline)):
@@ -417,7 +418,10 @@ class DeviceSession:
                         return False
                 return self._restart_after_stop(failure, deadline)
 
-            self._action(restart_once, deadline)
+            # A stopped observation permits only a launch. If the instance
+            # started on its own, wait for its current frame below.
+            if repeat_action != "start" or instance.state == "stopped":
+                self._action(restart_once, deadline)
         elif not failure.start_requested:
             self._action(
                 lambda timeout: self._restart_after_stop(failure, deadline), deadline
