@@ -297,7 +297,7 @@ def test_terminal_currency_requires_a_unique_strong_template(
 
 @pytest.mark.parametrize(
     "capture_duration,ocr_duration,expected",
-    [(12.0, 0.0, False), (2.0, 12.0, False), (2.0, 1.0, True)],
+    [(16.0, 0.0, False), (2.0, 14.0, False), (2.0, 1.0, True)],
 )
 def test_activity_confirmation_shares_budget_between_capture_and_ocr(
     activity, tmp_path, monkeypatch, capture_duration, ocr_duration, expected
@@ -349,11 +349,28 @@ def test_activity_confirmation_shares_budget_between_capture_and_ocr(
     navigator = nav.ActivityNavigation(solver, activity[1])
 
     assert navigator.confirm_activity_home() is expected
-    assert clock[0] == (3.0 if expected else 5.0)
-    if capture_duration < 5.0:
-        open_service.assert_called_once_with(tmp_path, 5.0)
+    assert clock[0] == (3.0 if expected else 15.0)
+    if capture_duration < 15.0:
+        open_service.assert_called_once_with(tmp_path, 15.0)
     else:
         open_service.assert_not_called()
+
+
+def test_activity_home_appears_after_entry_animation(activity, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(nav, "monotonic", lambda: clock[0])
+    solver = MagicMock(stage_meta=activity[0][0])
+    navigator = nav.ActivityNavigation(solver, activity[1])
+
+    def read():
+        clock[0] += 2.0
+        if clock[0] < 6.0:
+            return [[[], "入场动画", 0.99]]
+        return [[[], "测试活动", 0.99], [[], "作战结束时间", 0.99]]
+
+    monkeypatch.setattr(navigator, "read", read)
+    assert navigator.confirm_activity_home()
+    assert clock[0] == 6.0
 
 
 def test_activity_confirmation_rejects_late_in_process_ocr_result(
@@ -365,7 +382,7 @@ def test_activity_confirmation_rejects_late_in_process_ocr_result(
     navigator = nav.ActivityNavigation(solver, activity[1])
 
     def read(*args, **kwargs):
-        clock[0] += 12.0
+        clock[0] += 16.0
         return [[[], "测试活动", 0.99], [[], "作战结束时间", 0.99]], None
 
     monkeypatch.setattr(nav.rapidocr, "engine", read)

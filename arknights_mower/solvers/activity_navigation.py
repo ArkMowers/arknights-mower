@@ -229,7 +229,7 @@ class ActivityNavigation:
         return False
 
     def confirm_activity_home(self):
-        deadline = monotonic() + 5
+        deadline = monotonic() + 15
 
         def remaining():
             seconds = deadline - monotonic()
