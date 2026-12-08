@@ -2802,6 +2802,7 @@ class BaseSchedulerSolver(
                 if not any(queued is self.task for queued in self.tasks):
                     self.tasks.append(self.task)
                 self._retain_failed_task(self.task, msg, [])
+                self._emergency_admit(blocked_names=candidates)
             self.skip()
 
     def _has_pending_exhausted_shift(self, candidates, *, request_names=None):

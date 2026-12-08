@@ -459,9 +459,9 @@ class EmergencyRecoveryMixin:
         self._reconcile_initial_staffing()
         self._emergency_save()
 
-    def _emergency_admit(self):
-        """用初始化观测预演普通轮休，在普通驻员纠错前完成救急判断。"""
-        if not config.conf.automatic_rescue_enable:
+    def _emergency_admit(self, *, blocked_names=None):
+        """预演普通轮休，核对初始化或运行中用尽下班受阻后的救急条件。"""
+        if not config.conf.automatic_rescue_enable or self._emergency_active():
             return
         if any(
             getattr(task, "run_order_restore_pending", False) for task in self.tasks
@@ -470,6 +470,21 @@ class EmergencyRecoveryMixin:
             logger.info("自动救急准入等待普通跑单恢复原驻员")
             return
         now = datetime.now()
+        if blocked_names is not None:
+            blocked_names = {
+                name
+                for name in blocked_names
+                if (op := self.op_data.operators.get(name)) is not None
+                and op.is_working()
+                and (op.current_room, op.current_index) == (op.room, op.index)
+                and not op.mood_is_prediction
+                and op.time_stamp is not None
+                and op.time_stamp <= now
+                and op.mood == 0
+                and (op.working_zero_deadline(now) or now) <= now
+            }
+            if not blocked_names:
+                return
         trial = copy.copy(self)
         data = trial.op_data = self.op_data.project_arrangements([])
         estimated = []
@@ -493,7 +508,9 @@ class EmergencyRecoveryMixin:
         for name in names:
             op = data.operators[name]
             if (
-                op.multi_group
+                blocked_names is not None
+                and name not in blocked_names
+                or op.multi_group
                 or not has_resting_mood(op)
                 or op.mood_is_prediction
                 or data._can_standby(op)
@@ -503,7 +520,7 @@ class EmergencyRecoveryMixin:
             if op.mood < data.rescue_mood_threshold(op):
                 low_groups.add(("group", op.group) if op.group else ("operator", name))
                 required.append(name)
-        if not required or len(low_groups) < 2:
+        if not required or (blocked_names is None and len(low_groups) < 2):
             return
         # 已在宿舍不代表正常排班能接回：清缓存后实际岗位可能仍是救急驻员。
         normal_handoff = None
@@ -577,7 +594,9 @@ class EmergencyRecoveryMixin:
             )
         names = [name for name in names if name not in shared]
         logger.info(
-            "多组主班心情低于救急线且当前原生轮休无法安排，启动自动救急：%s",
+            "多组主班心情低于救急线且当前原生轮休无法安排，启动自动救急：%s"
+            if blocked_names is None
+            else "在岗主班心情耗尽且当前原生轮休无法安排，启动自动救急：%s",
             "、".join(f"[[operator:{name}]]" for name in required),
             extra={"log_agents": list(required)},
         )

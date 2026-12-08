@@ -648,6 +648,48 @@ def test_multiple_low_groups_with_current_native_capacity_do_not_enter(solver):
     assert not solver._emergency_active()
 
 
+@pytest.mark.parametrize(
+    "case", ["blocked", "positive_countdown", "prediction", "cover", "order_restore"]
+)
+def test_runtime_exhaustion_checks_rescue_only_for_a_blocked_observed_zero(
+    solver, case
+):
+    setup_startup(solver)
+    solver._emergency_startup_pending = False
+    config.conf.automatic_rescue_enable = True
+    data = solver.op_data
+    owner = data.operators[PRIMARY[0]]
+    for name in PRIMARY:
+        data.operators[name].mood = 24
+    owner.mood = 0
+    owner.exhaust_require = True
+    if case != "cover":
+        for name in COVERS:
+            data.operators[name].mood = 0
+    if case == "positive_countdown":
+        owner.exhaust_time = NOW + timedelta(minutes=55)
+    elif case == "prediction":
+        owner.mood_is_prediction = True
+    task = SchedulerTask(
+        time=NOW, task_type=TaskTypes.EXHAUST_OFF, meta_data=owner.name
+    )
+    solver.tasks = [task]
+    solver.task = task
+    if case == "order_restore":
+        restore = SchedulerTask(time=NOW, task_type=TaskTypes.RUN_ORDER)
+        restore.run_order_restore_pending = True
+        solver.tasks.append(restore)
+
+    solver.overtake_room()
+
+    assert solver._emergency_active() is (case == "blocked")
+    if case == "cover":
+        assert any(item.type == TaskTypes.SHIFT_OFF for item in solver.tasks)
+    elif case != "blocked":
+        assert task in solver.tasks and task.time == NOW
+    solver.enter_room.assert_not_called()
+
+
 def test_multiple_low_groups_competing_for_current_beds_enter(solver):
     setup_startup(solver)
     config.conf.automatic_rescue_enable = True
