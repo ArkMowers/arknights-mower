@@ -260,7 +260,7 @@ class DroidCastSession:
             try:
                 self.close()
             except Exception as cleanup_error:
-                if isinstance(exc, CaptureBudgetExpired):
+                if isinstance(exc, (Exception, CaptureBudgetExpired)):
                     raise cleanup_error from exc
                 exc.add_note(f"DroidCast 清理失败：{cleanup_error}")
             if not isinstance(exc, Exception) or isinstance(

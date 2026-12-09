@@ -30,7 +30,10 @@ from arknights_mower.utils import config
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.device import droidcast
-from arknights_mower.utils.device.adb_client.server import SharedADBError
+from arknights_mower.utils.device.adb_client.server import (
+    SharedADBBudgetExpired,
+    SharedADBError,
+)
 from arknights_mower.utils.device.adb_client.server import run_adb as guarded_run_adb
 from arknights_mower.utils.device.application import DeviceControl, LegacyDeviceAdapter
 from arknights_mower.utils.device.device import Device
@@ -1469,6 +1472,70 @@ class DroidCastTests(unittest.TestCase):
         )
         self.assertEqual(self.android.forwards, {})
         self.assertEqual(self.android.processes, [])
+
+    def _rebuild_forward_at_caller_deadline(self, *, cleanup_fails):
+        self.assertTrue(self.control.capture().ok)
+        self.http.failure = requests.ReadTimeout("helper capture failed")
+        deadline = self.clock.now + 10
+        self.clock.sleep(9.2)
+        new_forward = None
+
+        def create_forward(argv, *, timeout, **kwargs):
+            nonlocal new_forward
+            result = self.android.run(argv, timeout=timeout, **kwargs)
+            new_forward = argv[5]
+            self.clock.sleep(timeout)
+            return result
+
+        def checked_adb(argv, *, run, **kwargs):
+            if argv[3:5] == ["forward", "--no-rebind"]:
+                return guarded_run_adb(
+                    argv,
+                    run=run,
+                    probe=lambda timeout: None,
+                    monotonic=self.clock.monotonic,
+                    **kwargs,
+                )
+            if (
+                cleanup_fails
+                and new_forward is not None
+                and argv[3:] == ["forward", "--remove", new_forward]
+            ):
+                raise subprocess.CalledProcessError(
+                    1, argv, stderr=b"forward removal denied"
+                )
+            return self.android.run(argv, **kwargs)
+
+        expected = ScreenshotFailure if cleanup_fails else CaptureBudgetExpired
+        with (
+            patch(f"{MODULE}.run_adb", checked_adb),
+            patch(f"{MODULE}.run_command", create_forward),
+            self.assertRaises(expected) as caught,
+            capture_io_budget(lambda: deadline - self.clock.now),
+        ):
+            self.control.capture().unwrap()
+
+        self.assertEqual(self.clock.now, deadline)
+        self.assertIsNotNone(new_forward)
+        self.assertEqual(len(self.android.processes), 1)
+        self.assertEqual(self.standard.commands, [])
+        return caught.exception, new_forward
+
+    def test_rebuild_at_deadline_reports_failed_forward_removal(self):
+        failure, forward = self._rebuild_forward_at_caller_deadline(cleanup_fails=True)
+
+        self.assertTrue(failure.cleanup_failed)
+        self.assertEqual(failure.code, "droidcast_cleanup_failed")
+        self.assertIn("forward removal denied", str(failure))
+        self.assertIsInstance(failure.cause.__cause__.__cause__, SharedADBBudgetExpired)
+        self.assertIn(forward, self.android.forwards)
+
+    def test_rebuild_at_deadline_times_out_after_successful_forward_removal(self):
+        self._rebuild_forward_at_caller_deadline(cleanup_fails=False)
+
+        self.assertEqual(self.android.forwards, {})
+        self.http.failure = None
+        self.assertTrue(self.control.capture().ok)
 
     # A frame is the hot path: the ownership check runs per frame before, and
     # each run is an `adb forward --list` subprocess. Reading the mapping is
