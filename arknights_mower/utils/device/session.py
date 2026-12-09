@@ -22,6 +22,8 @@ from arknights_mower.utils.device.recovery import (
     CaptureUnresponsiveError,
     DeviceRecoveryError,
     InstanceUnresponsiveError,
+    RecoveryDeadlineExpired,
+    SessionFailure,
 )
 from arknights_mower.utils.device.screenshot import FrameOutputTimeout, FrameWaitLimited
 from arknights_mower.utils.log import logger
@@ -160,12 +162,6 @@ TOUCH_BACKEND_NAMES = {
     "scrcpy": "scrcpy",
     "maatouch": "MaaTouch",
 }
-
-
-class SessionFailure(DeviceRecoveryError):
-    def __init__(self, observation: ReadinessResult, message: str):
-        super().__init__(message)
-        self.observation = observation
 
 
 class FrameRecoveryExhausted(SessionFailure):
@@ -563,7 +559,7 @@ class DeviceSession:
         self.clock.sleep(0)
         remaining = deadline - self.clock.monotonic()
         if remaining <= 0:
-            raise SessionFailure(self.last, BUDGET_EXHAUSTED)
+            raise RecoveryDeadlineExpired(self.last, BUDGET_EXHAUSTED)
         return remaining
 
     def observe(

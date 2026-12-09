@@ -367,6 +367,51 @@ class DroidCastTests(unittest.TestCase):
         self.assertEqual(self.android.forwards, {})
         self.assertEqual(self.simulator.actions, [])
 
+    def test_refused_start_accepts_a_frame_when_the_next_request_connects(self):
+        self.http.failure = requests.ConnectionError("connection refused")
+
+        def retry(seconds):
+            self.clock.sleep(seconds)
+            self.http.failure = None
+
+        with patch(f"{MODULE}.budget_sleep", retry):
+            result = self.control.capture()
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(len(self.http.calls), 2)
+        self.assertEqual(
+            self.control.settings_status()["screenshot_backend"]["effective"],
+            "droidcast",
+        )
+
+    def test_cancelled_startup_retry_propagates_cancellation(self):
+        self.device.start_droidcast()
+        self.http.failure = requests.ConnectionError("connection refused")
+        with (
+            patch(f"{MODULE}.budget_sleep", side_effect=MowerExit()),
+            self.assertRaises(MowerExit),
+        ):
+            self.device.capture_frame()
+        self.assertEqual(len(self.http.calls), 1)
+
+    def test_deadline_before_http_does_not_report_a_refused_connection(self):
+        from arknights_mower.utils.device.io_budget import device_io_budget
+        from arknights_mower.utils.device.session import SessionFailure
+
+        self.device.start_droidcast()
+        session = self.control._session
+        session.begin_budget()
+        with (
+            self.assertRaises(SessionFailure),
+            device_io_budget(session.remaining),
+            patch.object(
+                self.device._droidcast,
+                "_verify_owned_mapping",
+                side_effect=lambda: self.clock.sleep(session.remaining()),
+            ),
+        ):
+            self.device.capture_frame()
+        self.assertFalse(self.http.calls)
+
     def test_http_timeout_rebuilds_once_and_keeps_selected_backend(self):
         self.http.failure = requests.ReadTimeout("read stalled")
         with patch.object(

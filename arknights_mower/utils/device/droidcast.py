@@ -22,7 +22,10 @@ from arknights_mower.utils.device.adb_client.server import (
 from arknights_mower.utils.device.capture_time import CaptureRequest
 from arknights_mower.utils.device.io_budget import budget_sleep, io_timeout
 from arknights_mower.utils.device.manager_io import run_command
-from arknights_mower.utils.device.recovery import DeviceRecoveryError
+from arknights_mower.utils.device.recovery import (
+    DeviceRecoveryError,
+    RecoveryDeadlineExpired,
+)
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.network import get_new_port
 
@@ -46,6 +49,16 @@ class DroidCastError(RuntimeError):
     def __init__(self, code, message):
         self.code = f"droidcast_{code}"
         super().__init__(message)
+
+
+class DroidCastStartupBudgetExpired(DroidCastError):
+    """已观察到启动期连接失败，本轮已无时间重试。"""
+
+    def __init__(self, connection_error):
+        super().__init__(
+            "start_timeout",
+            f"DroidCast 启动期间连接失败，等待重试时预算耗尽：{connection_error}",
+        )
 
 
 class DroidCastSession:
@@ -335,10 +348,14 @@ class DroidCastSession:
 
         deadline = time.monotonic() + io_timeout(START_TIMEOUT)
         self._verify_owned_mapping()
+
+        def remaining_for_request():
+            return min(io_timeout(START_TIMEOUT), deadline - time.monotonic())
+
+        remaining = remaining_for_request()
         while True:
             if self._interrupted.is_set():
                 raise DroidCastError("closed", "DroidCast 会话正在关闭")
-            remaining = min(io_timeout(START_TIMEOUT), deadline - time.monotonic())
             if remaining <= 0:
                 raise DroidCastError(
                     "start_timeout", "DroidCast 未在限定时间提供截图服务"
@@ -409,7 +426,15 @@ class DroidCastSession:
                     raise DroidCastError(
                         "http_failed", f"DroidCast HTTP 连接失败：{exc}"
                     ) from exc
-                budget_sleep(min(0.1, max(0, deadline - time.monotonic())))
+                try:
+                    budget_sleep(min(0.1, max(0, deadline - time.monotonic())))
+                    remaining = remaining_for_request()
+                except (RecoveryDeadlineExpired, TimeoutError) as expired:
+                    if self._interrupted.is_set():
+                        raise DroidCastError(
+                            "closed", "DroidCast 会话正在关闭"
+                        ) from expired
+                    raise DroidCastStartupBudgetExpired(exc) from expired
             except (requests.RequestException, HTTPError, OSError) as exc:
                 raise DroidCastError(
                     "http_failed", f"DroidCast HTTP 读取失败：{exc}"

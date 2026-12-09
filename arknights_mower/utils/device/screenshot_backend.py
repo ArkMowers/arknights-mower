@@ -8,7 +8,10 @@ import numpy as np
 from arknights_mower.utils.config.device_profile import capture_compatibility_error
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.device.adb_client.server import SharedADBError
-from arknights_mower.utils.device.droidcast import DroidCastError
+from arknights_mower.utils.device.droidcast import (
+    DroidCastError,
+    DroidCastStartupBudgetExpired,
+)
 from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     ManagerQueryTimeout,
@@ -247,7 +250,8 @@ class ScreenshotSession:
     @staticmethod
     def _blocks_recovery(cause):
         return (
-            getattr(cause, "cleanup_failed", False)
+            isinstance(cause, DroidCastStartupBudgetExpired)
+            or getattr(cause, "cleanup_failed", False)
             or getattr(cause, "code", None) in BLOCKING_BACKEND_CODES
         )
 

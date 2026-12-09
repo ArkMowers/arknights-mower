@@ -355,6 +355,84 @@ def test_invalid_droidcast_response_after_restart_uses_standard_frame(
     "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
 )
 @pytest.mark.parametrize(
+    ("seconds", "preflight"), [(9, False), (10, False), (11, False), (9, True)]
+)
+def test_refused_droidcast_start_keeps_fallback_across_deadline(
+    ui_session, monkeypatch, seconds, preflight
+):
+    import numpy as np
+    import requests
+
+    from arknights_mower.tests.device_droidcast_tests import HTTP, Process
+    from arknights_mower.tests.device_preflight_tests import PreflightIO
+    from arknights_mower.utils.device import droidcast, io_budget
+    from arknights_mower.utils.device.preflight import PreflightService
+    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
+
+    env = ui_session
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    helper = droidcast.DroidCastSession("verified-adb", "USB-B")
+    helper.http, helper.process, helper.port = HTTP(), Process(), 50000
+    helper.starting = True
+    helper.http.failure = requests.ConnectionError("connection refused")
+    monkeypatch.setattr(helper, "_verify_owned_mapping", lambda: None)
+    monkeypatch.setattr(
+        droidcast, "time", SimpleNamespace(monotonic=env.clock.monotonic)
+    )
+    monkeypatch.setattr(io_budget, "csleep", env.clock.sleep)
+
+    def standard(adb_path, serial, timeout):
+        if serial == "USB-A":
+            raise FrameOutputTimeout("no frame")
+        return (1920, 1080)
+
+    def capture():
+        if not env.simulator.actions:
+            raise RuntimeError("HTTP 500")
+        return helper.capture_frame()
+
+    if preflight:
+        io = PreflightIO()
+        io.host = "windows"
+        io.paths.add("verified-adb")
+        io.targets = [("USB-B", "device")]
+        io.capture_frame = lambda adb, serial, profile: (
+            helper.capture_frame()
+            if profile.screenshot_backend == "droidcast"
+            else frame
+        )
+        env.control._preflight = PreflightService(io)
+    boot = env.simulator.on_start
+
+    def launch():
+        boot()
+        env.clock.sleep(env.session.remaining() - seconds)
+
+    env.simulator.on_start = launch
+    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    monkeypatch.setattr(env.handle, "capture_frame", capture, raising=False)
+    monkeypatch.setattr(env.handle, "input_alive", lambda: True, raising=False)
+    monkeypatch.setattr(env.handle, "standard_frame", lambda: frame, raising=False)
+
+    assert not env.control.capture().ok
+    recovered = env.control.recover()
+    assert helper.http.calls
+    if seconds <= 10:
+        assert not recovered.ok
+        assert env.clock.now == pytest.approx(env.session._deadline)
+        attempts = len(helper.http.calls)
+        recovered = env.control.recover()
+        assert len(helper.http.calls) == attempts
+    assert recovered.ok, recovered.error
+    assert env.control.settings_status()["error"]["code"] == "droidcast_start_timeout"
+    assert env.control.capture().value is frame
+    assert env.simulator.actions == ["stop", "start"]
+
+
+@pytest.mark.parametrize(
+    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
+)
+@pytest.mark.parametrize(
     "stage",
     [
         "preflight",
