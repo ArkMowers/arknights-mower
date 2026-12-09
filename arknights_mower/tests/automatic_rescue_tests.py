@@ -1493,13 +1493,12 @@ def test_completed_staffing_plan_reconciles_actual_roster_and_rearms_orders(solv
 
 
 def test_existing_healthy_temporary_workers_are_not_rescanned(solver):
-    make_episode(solver)
+    state = make_episode(solver)
+    solver.op_data = solver.op_data.project_arrangements([state["rescue_plan"]])
     solver.op_data.plan["room_1_1"][0].facility = "制造站"
-    solver.op_data.operators[PRIMARY[0]]._current_room = ""
-    solver.op_data.operators[COVERS[0]]._current_room = "room_1_1"
-    solver.op_data.operators[COVERS[0]].current_index = 0
     solver._emergency_schedule_staffing()
     assert not any(getattr(t, "emergency_staffing", False) for t in solver.tasks)
+    solver.enter_room.assert_not_called()
 
 
 @pytest.mark.parametrize("name", ["但书", "龙舌兰", "佩佩", "可露希尔"])

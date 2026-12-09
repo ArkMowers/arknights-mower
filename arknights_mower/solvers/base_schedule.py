@@ -2668,6 +2668,24 @@ class BaseSchedulerSolver(
             self.last_room = ""
             logger.debug("重设上次房间为空")
 
+    def _exhaust_coordination_members(self, request_names):
+        """展开原请求的绑组，供用尽下班和救急识别同一前置交接。"""
+        members = []
+        for name in request_names:
+            op = self.op_data.operators.get(name)
+            members.extend(
+                self.op_data.shift_group_members(op.group)
+                if op and op.group
+                else [name]
+            )
+        return list(dict.fromkeys(members))
+
+    @staticmethod
+    def _exhaust_support_matches(task, members):
+        return getattr(task, "exhaust_support", False) and not members.isdisjoint(
+            getattr(task, "coordination_request_names", ())
+        )
+
     def overtake_room(self):
         request_names = list(
             getattr(self.task, "coordination_request_names", ())
@@ -2675,16 +2693,7 @@ class BaseSchedulerSolver(
         )
         if not request_names:
             return
-        candidates = list(
-            dict.fromkeys(
-                member
-                for name in request_names
-                for op in [self.op_data.operators[name]]
-                for member in (
-                    self.op_data.shift_group_members(op.group) if op.group else [name]
-                )
-            )
-        )
+        candidates = self._exhaust_coordination_members(request_names)
         if getattr(
             self.task, "ordinary_coordination", False
         ) and not self._ordinary_coordination_needed(request_names):
@@ -2709,14 +2718,13 @@ class BaseSchedulerSolver(
         if self._has_pending_exhausted_shift(candidates, request_names=request_names):
             logger.debug("用尽下班已有完整待执行恢复安排：%s", candidates)
             return
+        members = set(candidates)
         support = next(
             (
                 pending
                 for pending in self.tasks
                 if pending is not self.task
-                and getattr(pending, "exhaust_support", False)
-                and set(getattr(pending, "coordination_request_names", ()))
-                & set(candidates)
+                and self._exhaust_support_matches(pending, members)
             ),
             None,
         )
@@ -5029,6 +5037,7 @@ class BaseSchedulerSolver(
                         if (
                             self.task.plan
                             and getattr(self.task, "exhaust_support", False)
+                            and not self._coordination_commit_started(self.task)
                             and not self._coordination_support_valid(
                                 self.task.plan, self.task.coordination_request_names
                             )
@@ -6967,7 +6976,9 @@ class BaseSchedulerSolver(
                 del plan[room]
         return notify_training
 
-    def _suppress_train_arrangement(self, fix_plan: dict) -> bool:
+    def _suppress_train_arrangement(
+        self, fix_plan: dict, *, rescue_staffing=False
+    ) -> bool:
         """排除被接管的训练岗位与实际驻员，其他岗位继续换班。"""
         slots = self._protected_training_slots()
         if not slots:
@@ -6985,6 +6996,12 @@ class BaseSchedulerSolver(
                     or actual is not None
                     and actual.name in protected
                 ):
+                    if (
+                        rescue_staffing
+                        and name != "Current"
+                        and (actual is None or actual.name != name)
+                    ):
+                        self._emergency_record_training_recheck(room, index, name)
                     names[index] = "Current"
                     changed = True
             if changed and all(name == "Current" for name in names):
@@ -24394,8 +24411,11 @@ class BaseSchedulerSolver(
             except Exception as e:
                 logger.warning(f"换人前训练室状态读取失败: {e}")
                 room_state = None
-            if config.conf.mastery_enabled:
+            if config.conf.mastery_enabled or getattr(
+                self.task, "emergency_staffing", False
+            ):
                 self.train_room_state = room_state or RoomState(read_failed=True)
+            if config.conf.mastery_enabled:
                 self._suppress_dispatchable_arrangement(self.task, plan)
             if getattr(self.task, "emergency_staffing", False):
                 self._emergency_protect_training(plan, room_state)

@@ -2,6 +2,7 @@
 
 import pickle
 from datetime import timedelta
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -12,6 +13,7 @@ from arknights_mower.tests.emergency_group_return_tests import (
     legacy_solver as legacy_solver,
 )
 from arknights_mower.tests.mass_mood_recovery_tests import COVERS, NOW, PRIMARY
+from arknights_mower.utils.operators import Operator
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
@@ -68,6 +70,78 @@ def test_restart_only_requeues_outstanding_rooms(staffing):
     assert room not in staffing_task(solver).plan
     assert len(staffing_task(solver).plan) == 3
     assert staffing_task(solver).emergency_takeover
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("entry", ["staffing", "tick"])
+def test_completed_rescue_rechecks_workers_after_interrupted_handoff(
+    staffing, restart, entry
+):
+    solver, state = staffing.solver, staffing.state
+    assert solver._emergency_schedule_staffing()
+    solver.op_data = solver.op_data.project_arrangements([staffing_task(solver).plan])
+    solver.tasks.clear()
+    assert solver._emergency_reconcile_staffing()
+    returned = PRIMARY[:2]
+    changed = {solver.op_data.operators[name].room: [name] for name in returned}
+    solver.op_data = solver.op_data.project_arrangements([changed])
+    for name in returned:
+        solver.op_data.operators[name].mood = 0
+    if restart:
+        solver.emergency_state = pickle.loads(pickle.dumps(state))
+        state = solver.emergency_state
+
+    if entry == "tick":
+        state["next_read"] = NOW
+        solver.plan_metadata = MagicMock()
+        solver._emergency_observe_recovery = MagicMock(return_value=True)
+        solver._emergency_update_targets = MagicMock()
+        solver._emergency_replan_releases = MagicMock()
+        solver._emergency_tick()
+    else:
+        assert solver._emergency_schedule_staffing()
+
+    task = staffing_task(solver)
+    assert task.plan == {room: state["rescue_plan"][room] for room in changed}
+    assert not state["staffing_complete"]
+    assert state["phase"] == "staffing"
+    assert not task.emergency_takeover
+    for _ in range(3):
+        solver._emergency_schedule_staffing()
+        assert solver.tasks == [task]
+    solver.op_data = solver.op_data.project_arrangements([task.plan])
+    solver.tasks.remove(task)
+    assert solver._emergency_reconcile_staffing()
+    assert state["phase"] == "recovering"
+    solver._emergency_sync_reservations()
+    solver._open_emergency_beds()
+    solver._emergency_plan_beds(state)
+    resting = {
+        name
+        for queued in solver.tasks
+        if getattr(queued, "emergency_dorm", False)
+        for names in queued.plan.values()
+        for name in names
+    }
+    assert set(returned) <= resting
+
+
+def test_completed_rescue_rechecks_an_unobserved_workroom(staffing, monkeypatch):
+    solver, state = staffing.solver, staffing.state
+    solver.op_data = solver.op_data.project_arrangements([state["rescue_plan"]])
+    state.update(phase="recovering", staffing_complete=True, takeover_complete=True)
+    room = next(iter(state["rescue_plan"]))
+    observed = solver.op_data.get_current_room
+    monkeypatch.setattr(
+        solver.op_data,
+        "get_current_room",
+        lambda name, *args: None if name == room else observed(name, *args),
+    )
+
+    solver._emergency_schedule_staffing()
+
+    assert staffing_task(solver).plan == {room: state["rescue_plan"][room]}
+    assert not state["staffing_complete"]
 
 
 def test_finished_manual_workers_keep_working_after_mood_drops(staffing):
@@ -207,6 +281,177 @@ def test_rescue_training_protection_does_not_pull_residents_into_workrooms(
     assert solver._emergency_reconcile_staffing()
     assert solver.op_data.operators[worker.name].current_room == "train"
     assert state["staffing_complete"]
+
+
+def test_rescue_rechecks_a_workroom_blocked_by_cached_training_occupants(
+    staffing, monkeypatch
+):
+    from arknights_mower.solvers import mastery_reader
+    from arknights_mower.utils import config
+
+    solver, state = staffing.solver, staffing.state
+    monkeypatch.setattr(config.conf, "enable_mastery", True)
+    monkeypatch.setattr(config.conf, "assistant_follows_schedule", False)
+    solver._train_mastery_active = MagicMock(return_value=False)
+    solver.train_room_state = None
+    worker = solver.op_data.operators[COVERS[0]]
+    support = Operator("逻各斯", "", mood=24, time_stamp=NOW)
+    solver.op_data.add(support)
+    solver.op_data.update_detail(support.name, 24, "train", 0, True)
+    solver.op_data.update_detail(worker.name, 24, "train", 1, True)
+    solver.op_data.facility_levels["train"] = 3
+    blocked_room = solver.op_data.operators[PRIMARY[0]].room
+    assert solver._train_protected()
+
+    solver._emergency_schedule_staffing()
+
+    task = staffing_task(solver)
+    assert set(task.plan) == state["rescue_plan"].keys() - {blocked_room}
+    staffing.place(task.plan)
+    solver.tasks.remove(task)
+    assert solver._emergency_reconcile_staffing()
+    assert state["training_recheck_pending"]
+
+    solver.plan_metadata = MagicMock()
+    solver._emergency_ready = MagicMock(return_value=False)
+    solver._emergency_update_targets = MagicMock()
+    solver._emergency_plan_beds = MagicMock()
+    solver._emergency_collect = MagicMock()
+    solver.enter_room = MagicMock()
+    solver.get_agent_from_room = MagicMock()
+    solver.back = MagicMock()
+    solver.back_to_infrastructure = MagicMock()
+    read = MagicMock(
+        return_value=mastery_reader.RoomState(
+            "empty",
+            support_slot=support.name,
+            train_slot=worker.name,
+            slots_read=True,
+            slots_reliable=True,
+        )
+    )
+    monkeypatch.setattr(mastery_reader, "read_room_state", read)
+    state["next_read"] = NOW
+    solver._emergency_tick()
+
+    read.assert_called_once_with(solver, observe_only=True)
+    assert staffing_task(solver).plan == {blocked_room: [worker.name]}
+    assert "training_recheck_pending" not in state
+
+
+@pytest.mark.parametrize("matched", [True, False])
+def test_rescue_training_recheck_requires_a_missing_or_different_occupant(
+    staffing, matched
+):
+    from arknights_mower.solvers.mastery_reader import RoomState
+
+    solver, state = staffing.solver, staffing.state
+    staffing.place({room: list(row) for room, row in state["rescue_plan"].items()})
+    names = ["逻各斯", "阿米娅"]
+    for index, name in enumerate(names):
+        solver.op_data.add(Operator(name, "", mood=24, time_stamp=NOW))
+        if matched or index == 0:
+            solver.op_data.update_detail(name, 24, "train", index, True)
+    solver.train_room_state = RoomState("training")
+    state["rescue_plan"]["train"] = names
+
+    solver._emergency_schedule_staffing()
+
+    assert not solver.tasks
+    assert bool(state.get("training_recheck_pending")) == (not matched)
+
+
+@pytest.mark.parametrize(
+    "waiting", ["scheduled", "deferred", "legacy", "unmatched", "canceled"]
+)
+def test_rescue_retires_training_recheck_once_the_blocked_slots_match(
+    staffing, monkeypatch, waiting
+):
+    from arknights_mower.solvers import mastery_reader
+
+    solver, state = staffing.solver, staffing.state
+    staffing.place({room: list(row) for room, row in state["rescue_plan"].items()})
+    names = ["逻各斯", "阿米娅"]
+    state["rescue_plan"]["train"] = names
+    for name in names:
+        solver.op_data.add(Operator(name, "", mood=24, time_stamp=NOW))
+    solver.op_data.facility_levels["train"] = 3
+    solver.train_room_state = mastery_reader.RoomState("training")
+    solver._emergency_schedule_staffing()
+    assert state["training_recheck_pending"]
+    assert not solver.tasks
+
+    solver.op_data.update_detail(names[0], 24, "train", 0, True)
+    if waiting == "canceled":
+        del state["rescue_plan"]["train"]
+    elif waiting != "unmatched":
+        solver.op_data.update_detail(names[1], 24, "train", 1, True)
+    if waiting == "legacy":
+        state["training_recheck_pending"] = True
+    if waiting in ("deferred", "legacy"):
+        state["pending_read_rooms"] = ["train"]
+    solver.enter_room = MagicMock()
+    solver.get_agent_from_room = MagicMock()
+    solver.back = MagicMock()
+    solver.back_to_infrastructure = MagicMock()
+    solver._emergency_collect = MagicMock()
+    read = MagicMock(return_value=solver.train_room_state)
+    monkeypatch.setattr(mastery_reader, "read_room_state", read)
+
+    for _ in range(2):
+        assert solver._emergency_observe_recovery()
+
+    if waiting == "unmatched":
+        assert read.call_count == 2
+        assert state["training_recheck_pending"]
+    else:
+        read.assert_not_called()
+        assert all(call.args[0] != "train" for call in solver.enter_room.call_args_list)
+        assert "training_recheck_pending" not in state
+    assert "pending_read_rooms" not in state
+
+
+@pytest.mark.parametrize("restored", [False, True])
+def test_rescue_low_mood_replacement_retires_the_old_training_target(
+    staffing, monkeypatch, restored
+):
+    from arknights_mower.solvers import mastery_reader
+
+    solver, state = staffing.solver, staffing.state
+    staffing.place({room: list(row) for room, row in state["rescue_plan"].items()})
+    room = solver.op_data.operators[PRIMARY[0]].room
+    worker, replacement = COVERS[0], "年"
+    solver.op_data.update_detail(worker, 24, "train", 0, True)
+    solver.op_data.add(Operator(replacement, "", mood=24, time_stamp=NOW))
+    solver.op_data.facility_levels["train"] = 3
+    solver.train_room_state = mastery_reader.RoomState("training")
+    solver._emergency_schedule_staffing()
+    assert state["training_recheck_pending"] == {(room, 0): worker}
+
+    solver.op_data.update_detail(worker, 0, room, 0, True)
+    state["worker_replacements"] = {room: [[replacement]]}
+    solver._emergency_schedule_staffing()
+    assert state["rescue_plan"][room] == [replacement]
+    task = staffing_task(solver)
+    assert task.plan == {room: [replacement]}
+    staffing.place(task.plan)
+    solver.tasks.remove(task)
+    if restored:
+        state = solver.emergency_state = pickle.loads(pickle.dumps(state))
+        solver.train_room_state = None
+    solver.enter_room = MagicMock()
+    solver.get_agent_from_room = MagicMock()
+    solver.back = MagicMock()
+    solver.back_to_infrastructure = MagicMock()
+    solver._emergency_collect = MagicMock()
+    read = MagicMock(return_value=mastery_reader.RoomState("training"))
+    monkeypatch.setattr(mastery_reader, "read_room_state", read)
+
+    for _ in range(2):
+        assert solver._emergency_observe_recovery()
+
+    read.assert_not_called()
+    assert "training_recheck_pending" not in state
 
 
 @pytest.mark.parametrize("complete", [False, True])

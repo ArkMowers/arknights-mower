@@ -3,7 +3,7 @@
 import copy
 import pickle
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -161,6 +161,69 @@ def test_unsaved_takeover_is_not_dispatched(staffing):
     with pytest.raises(RuntimeError, match="save failed"):
         solver._emergency_schedule_staffing()
     assert not any(getattr(task, "emergency_takeover", False) for task in solver.tasks)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("retained_release", [False, True])
+def test_bed_reallocation_reconciles_old_release_summary(
+    staffing, restart, retained_release
+):
+    solver, state = staffing.solver, staffing.state
+    staffing.place(copy.deepcopy(state["rescue_plan"]))
+    solver.op_data.operators[PRIMARY[-1]].time_stamp = None
+    solver.op_data.dorm_mood_estimates.clear()
+    state.update(
+        phase="recovering",
+        staffing_complete=True,
+        takeover_complete=True,
+        dorm_replan_pending=True,
+        next_read=NOW,
+        release_plan={
+            "dormitory_1": ["Current", "Current", PRIMARY[0], "Current", "Current"]
+        },
+        release_members=[],
+    )
+    original = copy.deepcopy(state["release_plan"])
+    if retained_release:
+        task = SchedulerTask(NOW - timedelta(hours=3), task_plan=original)
+        task.emergency_staffing = task.emergency_recovery_release = True
+        solver.tasks.append(task)
+        solver._retain_failed_task(task, "宿舍安排尚未确认", task.plan)
+    if restart:
+        solver.emergency_state, solver.tasks = pickle.loads(
+            pickle.dumps((state, solver.tasks))
+        )
+        state = solver.emergency_state
+    solver.plan_metadata = MagicMock()
+    solver._emergency_observe_recovery = MagicMock(return_value=True)
+    solver._emergency_update_targets = MagicMock()
+    solver._emergency_replan_releases = MagicMock()
+
+    solver._emergency_tick()
+
+    if retained_release:
+        for _ in range(3):
+            solver._emergency_tick()
+        pending = [
+            task
+            for task in solver.tasks
+            if getattr(task, "emergency_recovery_release", False)
+        ]
+        assert len(pending) == 1
+        assert pending[0].plan == original
+        assert pending[0].time == NOW - timedelta(hours=3)
+        assert pending[0].retains_execution
+        assert state["release_plan"] == original
+    else:
+        assert "release_plan" not in state
+        resting = {
+            name
+            for task in solver.tasks
+            if getattr(task, "emergency_dorm", False)
+            for row in task.plan.values()
+            for name in row
+        }
+        assert set(PRIMARY[:-1]) <= resting
 
 
 @pytest.mark.parametrize("fresh_observation", [False, True])
@@ -400,6 +463,47 @@ def test_live_source_training_check_keeps_residents_and_dispatches_other_work(
         solver._emergency_schedule_staffing()
         assert not solver.tasks
 
+    if room_status != "empty":
+        solver.plan_metadata = MagicMock()
+        solver._emergency_ready = MagicMock(return_value=False)
+        solver._emergency_update_targets = MagicMock()
+        solver._emergency_plan_beds = MagicMock()
+        solver._emergency_replan_releases = MagicMock()
+        solver._emergency_collect = MagicMock()
+        solver.enter_room = MagicMock()
+        solver.get_agent_from_room = MagicMock()
+        reconcile = MagicMock()
+        monkeypatch.setattr(mastery_reader, "reconcile_short", reconcile)
+
+        # 仍受保护的实读只消费本轮机会，不重复尝试或下发被挡住的换班。
+        read.reset_mock()
+        state["next_read"] = NOW
+        solver._emergency_tick()
+        read.assert_called_once_with(solver, observe_only=True)
+        assert not solver.tasks
+        assert state["next_read"] > NOW
+        for _ in range(5):
+            solver._emergency_tick()
+        read.assert_called_once()
+        assert not solver.tasks
+
+        # 下一轮收到空闲实读后，只补做先前受保护的工作岗位。
+        read.reset_mock()
+        read.return_value = mastery_reader.RoomState("empty")
+        state["next_read"] = NOW
+        solver._emergency_tick()
+        read.assert_called_once_with(solver, observe_only=True)
+        train_entries = [
+            entry
+            for entry in solver.enter_room.call_args_list
+            if entry.args[0] == "train"
+        ]
+        assert train_entries == [call("train", max_attempts=1)] * 2
+        reconcile.assert_not_called()
+        resumed = next(task for task in solver.tasks if task.emergency_staffing)
+        assert resumed.plan == {protected_room: original[protected_room]}
+        assert not state["staffing_complete"]
+
 
 @pytest.mark.parametrize("restored", [False, True])
 def test_rescue_takes_over_unsubmitted_exhaust_handoff_and_fills_beds(
@@ -472,6 +576,82 @@ def test_rescue_reallocation_keeps_occupied_beds_until_workers_can_leave(staffin
         [task.plan for task in solver.tasks]
     )
     assert projected.get_current_operator("dormitory_1", 2).name == resident
+
+
+@pytest.mark.parametrize("restored", [False, True])
+@pytest.mark.parametrize("support_request", [None, PRIMARY[2], PRIMARY[3], PRIMARY[1]])
+def test_rescue_adopts_exhaustion_reservations_only_after_support_finishes(
+    staffing, restored, support_request
+):
+    solver, state = staffing.solver, staffing.state
+    request = SchedulerTask(
+        NOW - timedelta(hours=8), task_type=TaskTypes.EXHAUST_OFF, meta_data=PRIMARY[2]
+    )
+    request.coordination_request_names = [PRIMARY[2]]
+    request.urgent_recovery_request_names = [PRIMARY[2]]
+    request.urgent_recovery_support_names = [PRIMARY[0]]
+    request.urgent_recovery_reserved_names = [COVERS[2]]
+    request.urgent_recovery_reserved_slots = [("dormitory_1", 2)]
+    solver.tasks = [request]
+    solver._retain_failed_task(request, "没有同时满足替班和床位的方案", [])
+    if support_request is not None:
+        support = SchedulerTask(
+            request.time,
+            task_plan={solver.op_data.operators[PRIMARY[0]].room: [PRIMARY[0]]},
+            task_type=TaskTypes.SELF_CORRECTION,
+        )
+        support.exhaust_support = support.mood_physical_started = True
+        support.coordination_request_names = [support_request]
+        solver.tasks.append(support)
+        solver._retain_failed_task(support, "等待房间实读", list(support.plan))
+    dependent = support_request in PRIMARY[2:]
+    if dependent:
+        solver.task = request
+        solver.skip = MagicMock()
+        solver.overtake_room()
+        assert request.execution_failure["reason"] == "等待已排定的替班交接"
+        solver.task = None
+    if restored:
+        solver.emergency_state, solver.tasks = pickle.loads(
+            pickle.dumps((state, solver.tasks))
+        )
+        state = solver.emergency_state
+        request = solver.tasks[0]
+    for _ in range(2):
+        solver._emergency_tick()
+    task = takeover(solver)
+    if dependent:
+        assert request in solver.tasks
+        assert not state.get("deferred_exhaust_requests")
+        assert task.plan != state["rescue_plan"]
+        assert request.urgent_recovery_reserved_names == [COVERS[2]]
+        assert request.urgent_recovery_reserved_slots == [("dormitory_1", 2)]
+        support = next(
+            task for task in solver.tasks if getattr(task, "exhaust_support", False)
+        )
+        solver.tasks.remove(support)
+        solver._emergency_tick()
+        assert request not in solver.tasks
+        assert state["deferred_exhaust_requests"] == [request]
+        assert request.time == NOW - timedelta(hours=8)
+        return
+    if support_request is not None:
+        assert state["deferred_exhaust_requests"] == [request]
+        return
+    assert request not in solver.tasks
+    assert state["deferred_exhaust_requests"] == [request]
+    assert request.time == NOW - timedelta(hours=8)
+    assert task.plan == state["rescue_plan"]
+    staffing.place(task.plan)
+    solver.tasks.remove(task)
+    assert solver._emergency_reconcile_staffing()
+    solver._emergency_sync_reservations()
+    solver._open_emergency_beds()
+    solver._emergency_plan_beds(state)
+    projected = solver.op_data.project_arrangements(
+        [task.plan for task in solver.tasks]
+    )
+    assert all(projected.operators[name].is_resting() for name in PRIMARY)
 
 
 def test_started_handoff_keeps_its_slots_and_rescue_finishes_after_release(staffing):
@@ -548,6 +728,10 @@ def test_confirmed_normal_handoff_rechecks_original_exhaust_request(
         NOW - timedelta(hours=8), task_type=TaskTypes.EXHAUST_OFF, meta_data=name
     )
     request.coordination_request_names = [name]
+    request.urgent_recovery_request_names = [name]
+    request.urgent_recovery_support_names = [PRIMARY[2]]
+    request.urgent_recovery_reserved_names = [COVERS[0]]
+    request.urgent_recovery_reserved_slots = [("dormitory_1", 2)]
     solver._retain_failed_task(request, "等待已排定的替班交接", [], dependency=True)
     state["deferred_exhaust_requests"] = [request]
     solver.emergency_state = pickle.loads(pickle.dumps(state))
@@ -563,9 +747,13 @@ def test_confirmed_normal_handoff_rechecks_original_exhaust_request(
     solver.plan_metadata = MagicMock()
     assert not solver._emergency_finish_handoff()
     assert request not in solver.tasks
+    assert request.urgent_recovery_reserved_names == [COVERS[0]]
     assert solver._emergency_finish_handoff()
     assert solver.emergency_state is None
     assert (request in solver.tasks) is still_due
     if still_due:
         assert not getattr(request, "execution_failure", None)
         assert request.time == NOW - timedelta(hours=8)
+        assert not getattr(request, "urgent_recovery_reserved_names", ())
+        assert not getattr(request, "urgent_recovery_reserved_slots", ())
+        assert not getattr(request, "urgent_recovery_support_names", ())
