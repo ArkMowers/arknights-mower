@@ -121,7 +121,7 @@ from arknights_mower.utils.device.adb_client.server import (
 )
 from arknights_mower.utils.device.application import RECOVERABLE_DEVICE_ERRORS
 from arknights_mower.utils.device.device import Device
-from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
 from arknights_mower.utils.device.recovery import (
     DeviceRecoveryError,
     input_reconciliation_scope,
@@ -27847,8 +27847,14 @@ class BaseSchedulerSolver(
         if remaining_time <= 0:
             return
         if remaining_time > 120 and not round_stop.pending():
+            # 导航、进房重试和加速确认共用同一截止时间，为下一项任务保留两分钟。
+            drone_deadline = monotonic() + remaining_time - 120
             try:
-                self._check_routine_drone(idle_deadline=wake_at)
+                with (
+                    self.observation_deadline(drone_deadline),
+                    device_io_budget(self._observation_remaining),
+                ):
+                    self._check_routine_drone(idle_deadline=wake_at)
             except (RecognizeError, RoomEntryUnconfirmed) as error:
                 logger.warning(f"休眠前未能检查无人机加速：{error}")
             if (

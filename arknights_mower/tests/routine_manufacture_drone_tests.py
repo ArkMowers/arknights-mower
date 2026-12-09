@@ -8,10 +8,11 @@ from unittest.mock import Mock
 import cv2
 import pytest
 
+from arknights_mower.solvers import base_mixin, growth
 from arknights_mower.solvers import base_schedule as base
-from arknights_mower.solvers import growth
 from arknights_mower.solvers.base_mixin import RoomEntryUnconfirmed
 from arknights_mower.utils import config, scheduler_task
+from arknights_mower.utils import solver as solver_utils
 from arknights_mower.utils.image import bytes2img
 from arknights_mower.utils.manufacture_product import product_task_meta
 from arknights_mower.utils.operators import Operators
@@ -470,6 +471,63 @@ def test_routine_drone_room_entry_failure_keeps_original_wake_time(
     else:
         solver.handle_idle_action.assert_called_once_with(expected_sleep)
         solver._idle_sleep.assert_called_once_with(expected_sleep, round_end=True)
+
+
+@pytest.mark.parametrize("step", ["room_entry", "confirm"])
+def test_routine_drone_stops_tapping_before_run_order(idle_drone, monkeypatch, step):
+    solver, _, clock = idle_drone
+    started = clock.current
+    task = SchedulerTask(
+        time=started + timedelta(seconds=121),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def monotonic():
+        return (clock.current - started).total_seconds()
+
+    def sleep(seconds):
+        clock.current += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(base, "monotonic", monotonic)
+    monkeypatch.setattr(base_mixin, "perf_counter", monotonic)
+    monkeypatch.setattr(solver_utils, "time", SimpleNamespace(monotonic=monotonic))
+    monkeypatch.setattr(solver_utils, "csleep", sleep)
+    taps = []
+    solver.device = SimpleNamespace(tap=lambda point: taps.append((monotonic(), point)))
+    solver.recog.update = Mock()
+    solver.tap = solver_utils.BaseSolver.tap.__get__(solver)
+    solver.sleep = solver_utils.BaseSolver.sleep.__get__(solver)
+
+    if step == "room_entry":
+        solver.enter_room = type(solver).enter_room.__get__(solver)
+        solver.scene = Mock(return_value=Scene.INFRA_MAIN)
+        solver.detect_room.return_value = None
+        solver.find.side_effect = lambda resource: (
+            ((960, 540), (1000, 580)) if resource == "control_central" else None
+        )
+        solver.adjust_room = Mock(return_value=((100, 100), (200, 200)))
+        solver.back_to_index = Mock()
+        solver.back_to_infrastructure = Mock()
+        monkeypatch.setattr(base_mixin.segment, "base", lambda *a, **kw: {ROOM: (0, 0)})
+    else:
+        solver.scene = Mock(return_value=Scene.INFRA_DETAILS)
+
+        def confirm(room, *, routine):
+            assert room == ROOM and routine
+            solver.sleep(0.8)
+            type(solver)._confirm_drone_count(solver, 5)
+
+        solver.drone = Mock(side_effect=confirm)
+
+    solver.rest_until_next_task()
+
+    assert taps
+    assert all(elapsed < 1 for elapsed, _ in taps)
+    assert (1440, 864) not in [point for _, point in taps]
+    solver._idle_sleep.assert_called_once_with(120, round_end=True)
+    assert solver.tasks == [task]
 
 
 @pytest.mark.parametrize("future_return", [False, True])
