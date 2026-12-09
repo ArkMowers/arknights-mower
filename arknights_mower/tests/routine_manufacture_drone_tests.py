@@ -13,6 +13,9 @@ from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers.base_mixin import RoomEntryUnconfirmed
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils import solver as solver_utils
+from arknights_mower.utils.device.application import DeviceControl
+from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.device.screenshot_backend import ScreenshotSession
 from arknights_mower.utils.image import bytes2img
 from arknights_mower.utils.manufacture_product import product_task_meta
 from arknights_mower.utils.operators import Operators
@@ -473,8 +476,10 @@ def test_routine_drone_room_entry_failure_keeps_original_wake_time(
         solver._idle_sleep.assert_called_once_with(expected_sleep, round_end=True)
 
 
-@pytest.mark.parametrize("step", ["room_entry", "confirm"])
-def test_routine_drone_stops_tapping_before_run_order(idle_drone, monkeypatch, step):
+@pytest.mark.parametrize(
+    "step", ["room_entry", "confirm", "capture", "capture_timeout"]
+)
+def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch, step):
     solver, _, clock = idle_drone
     started = clock.current
     task = SchedulerTask(
@@ -511,7 +516,7 @@ def test_routine_drone_stops_tapping_before_run_order(idle_drone, monkeypatch, s
         solver.back_to_index = Mock()
         solver.back_to_infrastructure = Mock()
         monkeypatch.setattr(base_mixin.segment, "base", lambda *a, **kw: {ROOM: (0, 0)})
-    else:
+    elif step == "confirm":
         solver.scene = Mock(return_value=Scene.INFRA_DETAILS)
 
         def confirm(room, *, routine):
@@ -520,12 +525,35 @@ def test_routine_drone_stops_tapping_before_run_order(idle_drone, monkeypatch, s
             type(solver)._confirm_drone_count(solver, 5)
 
         solver.drone = Mock(side_effect=confirm)
+    else:
+        control = DeviceControl(lambda: config.conf, Mock(), session=Mock())
+        control._screenshot = ScreenshotSession(config.conf.device, "windows")
+        control._state = "connected"
+        control.recover = Mock(side_effect=RuntimeError("设备未发生故障"))
+
+        def capture():
+            sleep(io_timeout(1.25))
+            if step == "capture_timeout":
+                raise TimeoutError("截图后端达到读图时限")
+            io_timeout(0)
+            return solver.recog.img
+
+        control._device = SimpleNamespace(
+            device_id="device", capture_frame=Mock(side_effect=capture)
+        )
+        solver.drone = Mock(side_effect=lambda *a, **kw: control.capture().unwrap())
 
     solver.rest_until_next_task()
 
-    assert taps
-    assert all(elapsed < 1 for elapsed, _ in taps)
-    assert (1440, 864) not in [point for _, point in taps]
+    if step.startswith("capture"):
+        control._device.capture_frame.assert_called_once()
+        control.recover.assert_not_called()
+        assert control._session_error is None
+        assert control._last_error is None
+    else:
+        assert taps
+        assert all(elapsed < 1 for elapsed, _ in taps)
+        assert (1440, 864) not in [point for _, point in taps]
     solver._idle_sleep.assert_called_once_with(120, round_end=True)
     assert solver.tasks == [task]
 

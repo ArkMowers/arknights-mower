@@ -13,6 +13,7 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     ManagerQueryTimeout,
 )
+from arknights_mower.utils.device.io_budget import DeviceIOBudgetExhausted, io_timeout
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.log import logger
 
@@ -152,6 +153,7 @@ class ScreenshotSession:
             frame = validate_frame(capture())
         except (
             MowerExit,
+            DeviceIOBudgetExhausted,
             DeviceRecoveryError,
             InstanceBindingError,
             ManagerQueryTimeout,
@@ -161,6 +163,7 @@ class ScreenshotSession:
         except FrameSizeMismatch as exc:
             self._raise_failure(exc)
         except Exception as exc:
+            io_timeout(0)
             cause = exc
         else:
             self.failure = None
@@ -177,7 +180,7 @@ class ScreenshotSession:
                 rebuild()
             stage = "capture_after_rebuild"
             frame = validate_frame(capture())
-        except MowerExit:
+        except (MowerExit, DeviceIOBudgetExhausted):
             raise
         except (
             DeviceRecoveryError,
@@ -191,6 +194,7 @@ class ScreenshotSession:
             self._report_failure(stage, exc, started)
             self._raise_failure(exc)
         except Exception as exc:
+            io_timeout(0)
             cause = exc
             self._report_failure(stage, cause, started)
         else:
@@ -227,6 +231,7 @@ class ScreenshotSession:
             frame = validate_frame(standard_adb())
         except (
             MowerExit,
+            DeviceIOBudgetExhausted,
             DeviceRecoveryError,
             InstanceBindingError,
             ManagerQueryTimeout,
@@ -234,6 +239,7 @@ class ScreenshotSession:
         ):
             raise
         except Exception as exc:
+            io_timeout(0)
             self._raise_failure(cause or exc, exc if cause is not None else None)
         self.backend = STANDARD_ADB_BACKEND
         self.degraded = True

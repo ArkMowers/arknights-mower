@@ -24,7 +24,10 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
 )
 from arknights_mower.utils.device.genymotion import genymotion_repair
-from arknights_mower.utils.device.io_budget import device_io_budget
+from arknights_mower.utils.device.io_budget import (
+    DeviceIOBudgetExhausted,
+    device_io_budget,
+)
 from arknights_mower.utils.device.preparation import (
     PreparationError,
     PreparationSession,
@@ -1472,6 +1475,8 @@ class DeviceControl(Generic[D]):
         self._executing = True
         try:
             value = operation(self._device)
+        except DeviceIOBudgetExhausted:
+            raise
         except Exception as exc:
             if isinstance(exc, DeviceRecoveryError):
                 if (

@@ -14,6 +14,7 @@ from arknights_mower.utils import typealias as tp
 from arknights_mower.utils.csleep import MowerExit, csleep
 from arknights_mower.utils.device.adb_client.const import KeyCode
 from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.device.io_budget import DeviceIOBudgetExhausted
 from arknights_mower.utils.email import send_message
 from arknights_mower.utils.image import cropimg
 from arknights_mower.utils.log import logger
@@ -41,7 +42,7 @@ class StrategyError(Exception):
     pass
 
 
-class ObservationTimeout(RecognizeError):
+class ObservationTimeout(RecognizeError, DeviceIOBudgetExhausted):
     """本轮操作结果观察已达到调用方给定的截止时间。"""
 
 
