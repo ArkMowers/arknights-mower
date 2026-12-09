@@ -27853,6 +27853,9 @@ class BaseSchedulerSolver(
                     return
             except RecognizeError as error:
                 logger.warning(f"休眠前未能检查无人机加速：{error}")
+                remaining_time = (wake_at - datetime.now()).total_seconds()
+                if remaining_time <= 0:
+                    return
         for pending in self.tasks:
             if failure := getattr(pending, "execution_failure", None):
                 if failure.get("dependency", False):

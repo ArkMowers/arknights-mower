@@ -336,6 +336,55 @@ def test_routine_drone_before_sleep_after_skipping_todo(
     assert solver.tasks == [task]
 
 
+@pytest.mark.parametrize(
+    "seconds_until_run_order, navigation_seconds, expected_sleep",
+    [(180, 30, 150), (125, 130, None)],
+)
+def test_routine_drone_navigation_failure_keeps_original_wake_time(
+    routine_drone,
+    monkeypatch,
+    seconds_until_run_order,
+    navigation_seconds,
+    expected_sleep,
+):
+    solver, _, _, clock, _ = routine_drone
+    task = SchedulerTask(
+        time=clock.current + timedelta(seconds=seconds_until_run_order),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+    solver.skip()
+    solver.task_count = 0
+    solver._refresh_workshop_inventory = Mock()
+    solver._schedule_maintenance_backup_check = Mock()
+    solver.handle_idle_action = Mock()
+    solver._idle_sleep = Mock()
+    solver.check_current_focus = Mock()
+    monkeypatch.setattr(growth, "run_growth", Mock())
+    monkeypatch.setattr(base, "send_message", Mock())
+    monkeypatch.setattr(base.task_template, "render", Mock(return_value=""))
+
+    def fail_navigation(scene):
+        assert scene == Scene.INFRA_MAIN
+        clock.current += timedelta(seconds=navigation_seconds)
+        raise RecognizeError("未能返回基建全局视角")
+
+    solver.scene_graph_navigation.side_effect = fail_navigation
+
+    solver.rest_until_next_task()
+
+    solver.scene_graph_navigation.assert_called_once_with(Scene.INFRA_MAIN)
+    solver.enter_room.assert_not_called()
+    assert solver.tasks == [task]
+    if expected_sleep is None:
+        solver.handle_idle_action.assert_not_called()
+        solver._idle_sleep.assert_not_called()
+    else:
+        solver.handle_idle_action.assert_called_once_with(expected_sleep)
+        solver._idle_sleep.assert_called_once_with(expected_sleep, round_end=True)
+
+
 @pytest.mark.parametrize("future_return", [False, True])
 def test_routine_drone_skips_confirmed_empty_room_before_entering(
     routine_drone, future_return
