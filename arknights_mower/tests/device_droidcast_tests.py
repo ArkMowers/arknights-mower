@@ -42,6 +42,7 @@ from arknights_mower.utils.device.recovery import (
     DeviceRecoveryError,
     UIUnresponsiveError,
 )
+from arknights_mower.utils.device.screenshot_backend import ScreenshotFailure
 from arknights_mower.utils.device.session import DeviceSession, RecoveryPolicy
 from arknights_mower.utils.device.touch_backend import TouchFailure
 
@@ -1496,6 +1497,70 @@ class DroidCastTests(unittest.TestCase):
             self.assertEqual(self.forward_reads(), 1, "周期检查不得提前触发")
             self.assertTrue(self.control.capture().ok)
             self.assertEqual(self.forward_reads(), 2, "周期检查必须按配置的帧数触发")
+
+    def test_mapping_command_at_caller_deadline_does_not_start_recovery(self):
+        self.assertTrue(self.control.capture().ok)
+        self.device._droidcast._frames_until_mapping_check = 0
+        deadline = self.clock.now + 10
+        self.clock.sleep(9.2)
+
+        def checked_adb(argv, *, run, **kwargs):
+            if argv[1:] != ["forward", "--list"]:
+                return self.android.run(argv, **kwargs)
+
+            def read_mapping(command, *, timeout, **options):
+                self.clock.sleep(timeout)
+                return self.android.run(command, timeout=timeout, **options)
+
+            return guarded_run_adb(
+                argv,
+                run=read_mapping,
+                probe=lambda timeout: None,
+                monotonic=self.clock.monotonic,
+                **kwargs,
+            )
+
+        with (
+            patch(f"{MODULE}.run_adb", checked_adb),
+            patch.object(
+                self.control, "recover", wraps=self.control.recover
+            ) as recover,
+            self.assertRaises(CaptureBudgetExpired),
+            capture_io_budget(lambda: deadline - self.clock.now),
+        ):
+            self.control.capture().unwrap()
+
+        self.assertEqual(self.clock.now, deadline)
+        recover.assert_not_called()
+        self.assertEqual(len(self.http.calls), 1)
+        self.assertTrue(self.control.capture().ok)
+        self.assertEqual(len(self.android.processes), 1)
+
+    def test_shared_adb_failure_at_caller_deadline_is_reported(self):
+        self.assertTrue(self.control.capture().ok)
+        self.device._droidcast._frames_until_mapping_check = 0
+        failure = SharedADBError("共享 ADB 版本不一致")
+        deadline = self.clock.now + 10
+        self.clock.sleep(9.2)
+
+        def failed_mapping(argv, *, timeout, **kwargs):
+            self.assertEqual(argv[1:], ["forward", "--list"])
+            self.clock.sleep(timeout)
+            raise failure
+
+        with (
+            patch(f"{MODULE}.run_adb", failed_mapping),
+            patch.object(
+                self.control, "recover", wraps=self.control.recover
+            ) as recover,
+            self.assertRaises(ScreenshotFailure) as caught,
+            capture_io_budget(lambda: deadline - self.clock.now),
+        ):
+            self.control.capture().unwrap()
+
+        self.assertEqual(self.clock.now, deadline)
+        self.assertIs(caught.exception.cause.__cause__, failure)
+        recover.assert_not_called()
 
     def test_changed_mapping_is_recovered_with_one_rebuild(self):
         # The claim is proven by the first frame after the start.

@@ -7,13 +7,19 @@ import numpy as np
 
 from arknights_mower.utils.config.device_profile import capture_compatibility_error
 from arknights_mower.utils.csleep import MowerExit
-from arknights_mower.utils.device.adb_client.server import SharedADBError
+from arknights_mower.utils.device.adb_client.server import (
+    SharedADBBudgetExpired,
+    SharedADBError,
+)
 from arknights_mower.utils.device.droidcast import DroidCastError
 from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     ManagerQueryTimeout,
 )
-from arknights_mower.utils.device.io_budget import check_capture_budget
+from arknights_mower.utils.device.io_budget import (
+    CaptureBudgetExpired,
+    check_capture_budget,
+)
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.log import logger
 
@@ -157,7 +163,8 @@ class ScreenshotSession:
             InstanceBindingError,
             ManagerQueryTimeout,
             SharedADBError,
-        ):
+        ) as exc:
+            self._check_caller_timeout(exc)
             raise
         except FrameSizeMismatch as exc:
             self._raise_failure(exc)
@@ -169,6 +176,10 @@ class ScreenshotSession:
             return frame
         self._report_failure("capture", cause, started)
         if self._blocks_recovery(cause):
+            self._raise_failure(cause)
+        try:
+            check_capture_budget()
+        except CaptureBudgetExpired:
             self._raise_failure(cause)
         self.rebuilt = True
         stage = "recover"
@@ -187,6 +198,7 @@ class ScreenshotSession:
             ManagerQueryTimeout,
             SharedADBError,
         ) as exc:
+            self._check_caller_timeout(exc)
             self._report_failure(stage, exc, started)
             raise
         except FrameSizeMismatch as exc:
@@ -234,7 +246,8 @@ class ScreenshotSession:
             InstanceBindingError,
             ManagerQueryTimeout,
             SharedADBError,
-        ):
+        ) as exc:
+            self._check_caller_timeout(exc)
             raise
         except Exception as exc:
             self._check_caller_timeout(exc)
@@ -257,7 +270,7 @@ class ScreenshotSession:
                 return
             cause = cause.__cause__
         if isinstance(
-            cause, (TimeoutError, subprocess.TimeoutExpired)
+            cause, (TimeoutError, subprocess.TimeoutExpired, SharedADBBudgetExpired)
         ) and not self._blocks_recovery(cause):
             check_capture_budget()
 
