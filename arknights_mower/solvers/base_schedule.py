@@ -27849,7 +27849,7 @@ class BaseSchedulerSolver(
         if remaining_time > 120 and not round_stop.pending():
             try:
                 self._check_routine_drone(idle_deadline=wake_at)
-            except RecognizeError as error:
+            except (RecognizeError, RoomEntryUnconfirmed) as error:
                 logger.warning(f"休眠前未能检查无人机加速：{error}")
             if (
                 config.maintenance_recheck.is_set()

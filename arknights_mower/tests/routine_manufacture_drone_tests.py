@@ -10,6 +10,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import growth
+from arknights_mower.solvers.base_mixin import RoomEntryUnconfirmed
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils.image import bytes2img
 from arknights_mower.utils.manufacture_product import product_task_meta
@@ -434,6 +435,41 @@ def test_routine_drone_returns_to_dispatch_when_next_task_time_changes(idle_dron
     assert task.time == earlier_time
     solver.handle_idle_action.assert_not_called()
     solver._idle_sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "seconds_until_run_order, entry_seconds, expected_sleep",
+    [(1800, 20, 1780), (125, 130, None)],
+)
+def test_routine_drone_room_entry_failure_keeps_original_wake_time(
+    idle_drone, seconds_until_run_order, entry_seconds, expected_sleep
+):
+    solver, _, clock = idle_drone
+    task = SchedulerTask(
+        time=clock.current + timedelta(seconds=seconds_until_run_order),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def fail_entry(room):
+        assert room == ROOM
+        clock.current += timedelta(seconds=entry_seconds)
+        raise RoomEntryUnconfirmed("未能确认制造站画面")
+
+    solver.enter_room.side_effect = fail_entry
+
+    solver.rest_until_next_task()
+
+    solver.enter_room.assert_called_once_with(ROOM)
+    solver._confirm_drone_count.assert_not_called()
+    assert solver.tasks == [task]
+    if expected_sleep is None:
+        solver.handle_idle_action.assert_not_called()
+        solver._idle_sleep.assert_not_called()
+    else:
+        solver.handle_idle_action.assert_called_once_with(expected_sleep)
+        solver._idle_sleep.assert_called_once_with(expected_sleep, round_end=True)
 
 
 @pytest.mark.parametrize("future_return", [False, True])
