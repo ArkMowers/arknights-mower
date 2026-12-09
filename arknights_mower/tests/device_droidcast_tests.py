@@ -34,6 +34,10 @@ from arknights_mower.utils.device.adb_client.server import SharedADBError
 from arknights_mower.utils.device.adb_client.server import run_adb as guarded_run_adb
 from arknights_mower.utils.device.application import DeviceControl, LegacyDeviceAdapter
 from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.device.io_budget import (
+    CaptureBudgetExpired,
+    capture_io_budget,
+)
 from arknights_mower.utils.device.recovery import (
     DeviceRecoveryError,
     UIUnresponsiveError,
@@ -1114,6 +1118,48 @@ class DroidCastTests(unittest.TestCase):
         self.assertIn("phase=body", detail)
         self.assertIn("received_bytes=0", detail)
         self.assertIn("body stalled", detail)
+
+    def test_late_headers_leave_only_the_remaining_budget_for_the_body(self):
+        socket = Mock()
+        close_response = Mock()
+
+        def delayed_response(url, *, timeout, **kwargs):
+            self.clock.sleep(1.6)
+
+            def stalled_read(size):
+                allowed = (
+                    socket.settimeout.call_args.args[0]
+                    if socket.settimeout.called
+                    else timeout[1]
+                )
+                self.clock.sleep(allowed)
+                raise ReadTimeoutError(None, "/screenshot", "body stalled")
+
+            raw = SimpleNamespace(
+                _fp=SimpleNamespace(
+                    fp=SimpleNamespace(raw=SimpleNamespace(_sock=socket))
+                ),
+                closed=False,
+                read1=stalled_read,
+            )
+            return SimpleNamespace(status_code=200, raw=raw, close=close_response)
+
+        self.clock.sleep(8.2)
+        with (
+            patch.object(self.http, "get", side_effect=delayed_response),
+            patch.object(
+                self.control, "recover", wraps=self.control.recover
+            ) as recover,
+            self.assertRaises(CaptureBudgetExpired),
+            capture_io_budget(lambda: 10 - self.clock.now),
+        ):
+            self.control.capture()
+
+        self.assertAlmostEqual(self.clock.now, 10)
+        self.assertAlmostEqual(socket.settimeout.call_args.args[0], 0.2)
+        close_response.assert_called_once_with()
+        recover.assert_not_called()
+        self.assertTrue(self.control.capture().ok)
 
     def test_body_deadline_retains_partial_byte_count_and_timeout_context(self):
         def response(*args, **kwargs):
