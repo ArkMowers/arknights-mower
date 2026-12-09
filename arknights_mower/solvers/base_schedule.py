@@ -5478,7 +5478,6 @@ class BaseSchedulerSolver(
         if (
             room is None
             or self.op_data is None
-            or (idle_deadline is not None and room not in self.op_data.plan)
             or room in self.op_data.run_order_rooms
             or self._confirmed_empty_manufacture_room(room)
             or (pause is not None and not pause.can_recheck())
@@ -5489,7 +5488,7 @@ class BaseSchedulerSolver(
             )
             or not self.no_pending_task(2)
         ):
-            return False
+            return
         if idle_deadline is not None:
             self.scene_graph_navigation(Scene.INFRA_MAIN)
             if (
@@ -5498,14 +5497,13 @@ class BaseSchedulerSolver(
                 or not self.no_pending_task(2)
                 or idle_deadline - datetime.now() <= timedelta(minutes=2)
             ):
-                return True
+                return
         if pause is not None:
             pause.checked_roster = pause.observed_roster
         self.drone(room, routine=True)
         if room not in pauses:
             self.drone_time = datetime.now()
             logger.info(f"记录本次无人机使用时间为:{self.drone_time}")
-        return True
 
     def translate_room(self, room):
         translations = {
@@ -27839,7 +27837,8 @@ class BaseSchedulerSolver(
         ):
             self._stop_after_round()
             return
-        wake_at = first.time
+        first_task_time = first.time
+        wake_at = first_task_time
         if config.conf.maa_rg_enable:
             _, opening = long_task_window(config.conf, now)
             if opening is not None:
@@ -27849,13 +27848,19 @@ class BaseSchedulerSolver(
             return
         if remaining_time > 120 and not round_stop.pending():
             try:
-                if self._check_routine_drone(idle_deadline=wake_at):
-                    return
+                self._check_routine_drone(idle_deadline=wake_at)
             except RecognizeError as error:
                 logger.warning(f"休眠前未能检查无人机加速：{error}")
-                remaining_time = (wake_at - datetime.now()).total_seconds()
-                if remaining_time <= 0:
-                    return
+            if (
+                config.maintenance_recheck.is_set()
+                or round_stop.pending()
+                or self.find_next_task() is not first
+                or first.time != first_task_time
+            ):
+                return
+            remaining_time = (wake_at - datetime.now()).total_seconds()
+            if remaining_time <= 0:
+                return
         for pending in self.tasks:
             if failure := getattr(pending, "execution_failure", None):
                 if failure.get("dependency", False):

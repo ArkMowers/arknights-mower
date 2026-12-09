@@ -295,18 +295,9 @@ def test_routine_drone_ignores_wrong_room_during_pause_recheck(routine_drone):
     assert solver.todo_task and state.page == "overview"
 
 
-@pytest.mark.parametrize("minutes_until_run_order", [1, 30])
-def test_routine_drone_before_sleep_after_skipping_todo(
-    routine_drone, monkeypatch, minutes_until_run_order
-):
+@pytest.fixture
+def idle_drone(routine_drone, monkeypatch):
     solver, state, _, clock, _ = routine_drone
-    state.paused = False
-    task = SchedulerTask(
-        time=clock.current + timedelta(minutes=minutes_until_run_order),
-        task_type=TaskTypes.RUN_ORDER,
-        meta_data="room_2_1",
-    )
-    solver.tasks.append(task)
     solver.skip()
     solver.task_count = 0
     solver._refresh_workshop_inventory = Mock()
@@ -317,6 +308,25 @@ def test_routine_drone_before_sleep_after_skipping_todo(
     monkeypatch.setattr(growth, "run_growth", Mock())
     monkeypatch.setattr(base, "send_message", Mock())
     monkeypatch.setattr(base.task_template, "render", Mock(return_value=""))
+    return solver, state, clock
+
+
+@pytest.mark.parametrize(
+    "minutes_until_run_order, room_in_rotation", [(1, True), (30, True), (30, False)]
+)
+def test_routine_drone_before_sleep_after_skipping_todo(
+    idle_drone, minutes_until_run_order, room_in_rotation
+):
+    solver, state, clock = idle_drone
+    state.paused = False
+    if not room_in_rotation:
+        del solver.op_data.plan[ROOM]
+    task = SchedulerTask(
+        time=clock.current + timedelta(minutes=minutes_until_run_order),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
 
     solver.rest_until_next_task()
 
@@ -329,10 +339,38 @@ def test_routine_drone_before_sleep_after_skipping_todo(
         )
         assert solver.drone_time == clock.current
         assert state.page == "overview"
-        solver._idle_sleep.assert_not_called()
-        solver.rest_until_next_task()
-        solver.enter_room.assert_called_once()
-    solver._idle_sleep.assert_called_once()
+    solver._idle_sleep.assert_called_once_with(
+        minutes_until_run_order * 60, round_end=True
+    )
+    assert solver.tasks == [task]
+
+
+@pytest.mark.parametrize("drone_count", [99, 100])
+def test_routine_drone_with_zero_interval_sleeps_when_stock_is_reserved(
+    idle_drone, drone_count
+):
+    solver, state, clock = idle_drone
+    state.paused = False
+    config.conf.drone_interval = 0
+    config.conf.drone_count_limit = 100
+    task = SchedulerTask(
+        time=clock.current + timedelta(minutes=30),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def read_stock(_):
+        clock.current += timedelta(seconds=10)
+        return drone_count
+
+    solver.digit_reader.get_drone.side_effect = read_stock
+
+    solver.rest_until_next_task()
+
+    solver.enter_room.assert_called_once_with(ROOM)
+    solver._confirm_drone_count.assert_not_called()
+    solver._idle_sleep.assert_called_once_with(1790, round_end=True)
     assert solver.tasks == [task]
 
 
@@ -341,29 +379,18 @@ def test_routine_drone_before_sleep_after_skipping_todo(
     [(180, 30, 150), (125, 130, None)],
 )
 def test_routine_drone_navigation_failure_keeps_original_wake_time(
-    routine_drone,
-    monkeypatch,
+    idle_drone,
     seconds_until_run_order,
     navigation_seconds,
     expected_sleep,
 ):
-    solver, _, _, clock, _ = routine_drone
+    solver, _, clock = idle_drone
     task = SchedulerTask(
         time=clock.current + timedelta(seconds=seconds_until_run_order),
         task_type=TaskTypes.RUN_ORDER,
         meta_data="room_2_1",
     )
     solver.tasks.append(task)
-    solver.skip()
-    solver.task_count = 0
-    solver._refresh_workshop_inventory = Mock()
-    solver._schedule_maintenance_backup_check = Mock()
-    solver.handle_idle_action = Mock()
-    solver._idle_sleep = Mock()
-    solver.check_current_focus = Mock()
-    monkeypatch.setattr(growth, "run_growth", Mock())
-    monkeypatch.setattr(base, "send_message", Mock())
-    monkeypatch.setattr(base.task_template, "render", Mock(return_value=""))
 
     def fail_navigation(scene):
         assert scene == Scene.INFRA_MAIN
@@ -383,6 +410,30 @@ def test_routine_drone_navigation_failure_keeps_original_wake_time(
     else:
         solver.handle_idle_action.assert_called_once_with(expected_sleep)
         solver._idle_sleep.assert_called_once_with(expected_sleep, round_end=True)
+
+
+def test_routine_drone_returns_to_dispatch_when_next_task_time_changes(idle_drone):
+    solver, state, clock = idle_drone
+    state.paused = False
+    task = SchedulerTask(
+        time=clock.current + timedelta(minutes=30),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+    earlier_time = clock.current + timedelta(minutes=5)
+
+    def advance_order(_):
+        task.time = earlier_time
+
+    solver._confirm_drone_count.side_effect = advance_order
+
+    solver.rest_until_next_task()
+
+    solver._confirm_drone_count.assert_called_once()
+    assert task.time == earlier_time
+    solver.handle_idle_action.assert_not_called()
+    solver._idle_sleep.assert_not_called()
 
 
 @pytest.mark.parametrize("future_return", [False, True])
