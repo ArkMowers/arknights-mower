@@ -21,6 +21,8 @@ from arknights_mower.solvers.garrison.vision import (
     classify,
 )
 from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 FIXTURES = Path(__file__).parent / "fixtures" / "garrison"
@@ -225,6 +227,87 @@ def test_reconnect_loading_ends_at_deadline_or_timeout(
     assert min(budget, timeout) <= solver.time.monotonic() < min(budget, timeout) + 1
     assert progress == {"match": {"round": 3}}
     worker.device.tap.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("task_seconds", "error", "message"),
+    [
+        (60, model.GarrisonError, "操作后没有观察到预期画面，保留当前对局"),
+        (6, solver.GarrisonYield, solver.GarrisonYield.DEADLINE),
+        (10, solver.GarrisonYield, solver.GarrisonYield.DEADLINE),
+    ],
+)
+@pytest.mark.parametrize("capture_error", [TimeoutError, DeviceRecoveryError])
+def test_slow_reconnect_capture_uses_earlier_deadline(
+    monkeypatch, task_seconds, error, message, capture_error
+):
+    start = datetime(2026, 12, 9)
+    loading = Frame(None, [], "unknown", False)
+    progress = {"match": {"round": 3}}
+    worker = solver.GarrisonSolver(
+        Mock(),
+        Mock(),
+        progress,
+        Mock(),
+        transition_timeout_seconds=10,
+        deadline=lambda: start + timedelta(seconds=task_seconds),
+    )
+    replay_unchanged_lobby(monkeypatch, worker, loading)
+    monkeypatch.setattr(
+        solver,
+        "datetime",
+        Mock(now=lambda: start + timedelta(seconds=solver.time.monotonic())),
+    )
+    worker.click = Mock()
+    budgets = []
+
+    def capture():
+        worker.sleep(io_timeout(2))
+        seconds = io_timeout(19)
+        budgets.append(seconds)
+        worker.sleep(seconds)
+        if seconds < 19:
+            raise capture_error("截图未在设备 I/O 预算内返回")
+        return loading
+
+    worker.capture.side_effect = capture
+    with pytest.raises(error, match=message), device_io_budget(worker.remaining):
+        worker.start_or_resume(frame("left"))
+
+    assert io_timeout(21) == 21
+    assert budgets == [min(task_seconds, 10) - 2]
+    assert solver.time.monotonic() == min(task_seconds, 10)
+    assert progress == {"match": {"round": 3}}
+    worker.click.assert_called_once()
+
+
+def test_early_capture_timeout_keeps_the_device_error():
+    worker = solver.GarrisonSolver(Mock(), Mock(), {}, Mock())
+    failure = TimeoutError("截图后端提前超时")
+    worker.capture = Mock(side_effect=failure)
+
+    with pytest.raises(TimeoutError) as error:
+        worker.wait(bool, 10)
+
+    assert error.value is failure
+
+
+def test_capture_cleanup_failure_at_timeout_keeps_the_device_error(monkeypatch):
+    worker = solver.GarrisonSolver(Mock(), Mock(), {}, Mock())
+    replay_unchanged_lobby(monkeypatch, worker, Frame(None, [], "unknown", False))
+    failure = DeviceRecoveryError("截图资源清理失败")
+    failure.cleanup_failed = True
+
+    def capture():
+        worker.sleep(io_timeout(21))
+        raise failure
+
+    worker.capture.side_effect = capture
+    with pytest.raises(DeviceRecoveryError) as error:
+        worker.wait(bool, 10)
+
+    assert error.value is failure
+    assert solver.time.monotonic() == 10
 
 
 def test_slow_event_entry_reaches_lobby(monkeypatch):

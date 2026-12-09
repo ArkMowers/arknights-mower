@@ -2,6 +2,7 @@
 
 import time
 from datetime import datetime
+from subprocess import TimeoutExpired
 
 import cv2
 
@@ -9,6 +10,7 @@ from arknights_mower.utils import config, rapidocr
 from arknights_mower.utils.config.conf import DEFAULT_GARRISON_TRANSITION_TIMEOUT
 from arknights_mower.utils.csleep import MowerExit, csleep
 from arknights_mower.utils.device.io_budget import device_io_budget
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.log import logger, save_screenshot_frame
 from arknights_mower.utils.scene import Scene
@@ -178,8 +180,23 @@ class GarrisonSolver:
 
     def wait_for_observation(self, read, predicate, timeout):
         end = time.monotonic() + min(timeout, self.remaining())
+
+        def read_remaining():
+            task_remaining = self.remaining()
+            observation_remaining = end - time.monotonic()
+            if observation_remaining <= 0:
+                raise TimeoutError("卫戍协议画面观察超时")
+            return min(task_remaining, observation_remaining)
+
         while time.monotonic() < end:
-            frame = read()
+            try:
+                with device_io_budget(read_remaining):
+                    frame = read()
+            except (TimeoutError, TimeoutExpired, DeviceRecoveryError) as exc:
+                self.remaining()
+                if time.monotonic() < end or getattr(exc, "cleanup_failed", False):
+                    raise
+                return None
             remaining = min(self.remaining(), end - time.monotonic())
             if remaining <= 0:
                 break
