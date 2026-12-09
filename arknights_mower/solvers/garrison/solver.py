@@ -6,6 +6,7 @@ from datetime import datetime
 import cv2
 
 from arknights_mower.utils import config, rapidocr
+from arknights_mower.utils.config.conf import DEFAULT_GARRISON_TRANSITION_TIMEOUT
 from arknights_mower.utils.csleep import MowerExit, csleep
 from arknights_mower.utils.device.io_budget import device_io_budget
 from arknights_mower.utils.graph import SceneGraphSolver
@@ -17,7 +18,6 @@ from .model import GarrisonError, catalogue, goal_reached, normal_name, record_w
 from .upstream import FarmSession, panel_open, strategy_panel
 from .vision import Vision
 
-MATCH_TRANSITION_SECONDS = 60
 MATCH_SECONDS = 12 * 60
 
 
@@ -32,7 +32,15 @@ class GarrisonNavigation(SceneGraphSolver):
     def transition(self):
         return True
 
-    def run(self, capture, click, wait, *, team_exit_pending=False):
+    def run(
+        self,
+        capture,
+        click,
+        wait,
+        *,
+        team_exit_pending=False,
+        transition_timeout_seconds=DEFAULT_GARRISON_TRANSITION_TIMEOUT,
+    ):
         frame = capture()
         if frame.screen == "tutorial":
             raise GarrisonError("请先手动完成卫戍协议教程")
@@ -49,7 +57,7 @@ class GarrisonNavigation(SceneGraphSolver):
             lambda f: (
                 f.screen == "lobby" or (team_exit_pending and f.screen == "result")
             ),
-            MATCH_TRANSITION_SECONDS,
+            transition_timeout_seconds,
         )
 
 
@@ -63,6 +71,7 @@ class GarrisonSolver:
         *,
         target_wins=3,
         match_limit=None,
+        transition_timeout_seconds=DEFAULT_GARRISON_TRANSITION_TIMEOUT,
         deadline=None,
         vision=None,
     ):
@@ -70,6 +79,7 @@ class GarrisonSolver:
         self.progress, self.save = progress, save
         self.match_limit = match_limit
         self.target_wins = target_wins
+        self.transition_timeout_seconds = transition_timeout_seconds
         if target_wins not in (3, 6):
             raise ValueError("策略刻章目标必须为三胜或六胜")
         self.deadline = deadline
@@ -193,6 +203,7 @@ class GarrisonSolver:
             self.click,
             self.wait,
             team_exit_pending=self.progress.get("team_exit_pending", False),
+            transition_timeout_seconds=self.transition_timeout_seconds,
         )
 
     def leave_terminated_team(self, frame):
@@ -208,18 +219,20 @@ class GarrisonSolver:
         if not can_leave(frame) and not frame.terminated_team_reconnect():
             frame = self.wait(
                 lambda f: can_leave(f) or f.terminated_team_reconnect(),
-                MATCH_TRANSITION_SECONDS,
+                self.transition_timeout_seconds,
                 read=self.read_frame,
             )
         if button := frame.terminated_team_reconnect():
             self.progress["team_exit_pending"] = True
             self.persist()
             self.click(button.center)
-            frame = self.wait(can_leave, MATCH_TRANSITION_SECONDS, read=self.read_frame)
+            frame = self.wait(
+                can_leave, self.transition_timeout_seconds, read=self.read_frame
+            )
         if frame.screen == "result":
             self.text_click(frame, "^返回主页$")
             frame = self.wait(
-                lobby_ready, MATCH_TRANSITION_SECONDS, read=self.read_frame
+                lobby_ready, self.transition_timeout_seconds, read=self.read_frame
             )
         self.progress.pop("team_exit_pending")
         self.persist()
@@ -337,7 +350,7 @@ class GarrisonSolver:
                         "confirm-ready",
                     }
                 ),
-                MATCH_TRANSITION_SECONDS,
+                self.transition_timeout_seconds,
             )
             if frame.screen != "mode":
                 return frame
@@ -360,7 +373,8 @@ class GarrisonSolver:
             self.persist()
             self.text_click(frame, "^开始模拟$")
             frame = self.wait(
-                lambda f: f.screen in {"info", "strategy"}, MATCH_TRANSITION_SECONDS
+                lambda f: f.screen in {"info", "strategy"},
+                self.transition_timeout_seconds,
             )
         return frame
 
@@ -655,7 +669,7 @@ class GarrisonSolver:
                 frame,
                 self.can_dispatch_frame,
                 timeout=(
-                    MATCH_TRANSITION_SECONDS
+                    self.transition_timeout_seconds
                     if state and state[0] == "battle" and frame.screen == "unknown"
                     else 15
                 ),
@@ -690,7 +704,7 @@ class GarrisonSolver:
                             "strategy",
                         }
                     ),
-                    MATCH_TRANSITION_SECONDS,
+                    self.transition_timeout_seconds,
                 )
                 continue
             if frame.screen == "info":
@@ -711,7 +725,7 @@ class GarrisonSolver:
                         f.screen
                         in {"prep", "battle", "battle-timeout", "choice", "result"}
                     ),
-                    MATCH_TRANSITION_SECONDS,
+                    self.transition_timeout_seconds,
                 )
                 continue
             elif frame.screen == "prep":
@@ -750,7 +764,7 @@ class GarrisonSolver:
                 ):
                     return
                 frame = self.wait(
-                    lambda f: f.screen == "lobby", MATCH_TRANSITION_SECONDS
+                    lambda f: f.screen == "lobby", self.transition_timeout_seconds
                 )
                 if self.remaining() < MATCH_SECONDS:
                     self.yield_reason = GarrisonYield.INSUFFICIENT_MATCH_TIME

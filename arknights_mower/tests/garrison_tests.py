@@ -202,17 +202,27 @@ def test_slow_match_entry_waits_for_the_first_playable_frame(
 
 
 @pytest.mark.parametrize(
-    ("budget", "error"), [(12, solver.GarrisonYield), (70, model.GarrisonError)]
+    ("budget", "timeout", "error"),
+    [
+        (12, 60, solver.GarrisonYield),
+        (70, 60, model.GarrisonError),
+        (100, 180, solver.GarrisonYield),
+        (200, 180, model.GarrisonError),
+    ],
 )
-def test_reconnect_loading_ends_at_deadline_or_timeout(monkeypatch, budget, error):
+def test_reconnect_loading_ends_at_deadline_or_timeout(
+    monkeypatch, budget, timeout, error
+):
     progress = {"match": {"round": 3}}
-    worker = solver.GarrisonSolver(Mock(), Mock(), progress, Mock())
+    worker = solver.GarrisonSolver(
+        Mock(), Mock(), progress, Mock(), transition_timeout_seconds=timeout
+    )
     loading = Frame(None, [], "unknown", False)
     replay_unchanged_lobby(monkeypatch, worker, loading)
     worker._end = budget
     with pytest.raises(error):
         worker.start_or_resume(frame("left"))
-    assert min(budget, 60) <= solver.time.monotonic() < min(budget, 60) + 1
+    assert min(budget, timeout) <= solver.time.monotonic() < min(budget, timeout) + 1
     assert progress == {"match": {"round": 3}}
     worker.device.tap.assert_called_once()
 
@@ -473,12 +483,22 @@ def test_stop_and_legacy_failed_match_resume_without_reset(
         runner.config.stop_maa.clear()
 
 
-@pytest.mark.parametrize("interrupted", [False, True])
-def test_squad_intro_can_outlast_unknown_screen_timeout(monkeypatch, interrupted):
+@pytest.mark.parametrize(
+    ("intro_seconds", "timeout", "interrupted"),
+    [(23, 60, False), (23, 60, True), (75, 180, False)],
+)
+def test_squad_intro_can_outlast_unknown_screen_timeout(
+    monkeypatch, intro_seconds, timeout, interrupted
+):
     now = 0
     monkeypatch.setattr(solver.time, "monotonic", lambda: now)
     s = solver.GarrisonSolver(
-        Mock(), Mock(), {"match": {"phase": "starting"}}, Mock(), match_limit=1
+        Mock(),
+        Mock(),
+        {"match": {"phase": "starting"}},
+        Mock(),
+        match_limit=1,
+        transition_timeout_seconds=timeout,
     )
     s._quick_confirmed = True
     outcome = Frame(None, [Text("返回主页", 0, 0, 20, 20)], "result", False)
@@ -486,9 +506,9 @@ def test_squad_intro_can_outlast_unknown_screen_timeout(monkeypatch, interrupted
     def capture():
         if interrupted and now >= 7:
             raise solver.GarrisonYield
-        if now < 23:
+        if now < intro_seconds:
             return Frame(None, [], "unknown", False)
-        return frame("prep") if now == 23 else outcome
+        return frame("prep") if now == intro_seconds else outcome
 
     def advance(seconds):
         nonlocal now
@@ -1315,7 +1335,11 @@ def test_dispatch_records_window_and_handoff_reason_at_debug(
     conf = Conf(
         maa_rg_enable=1,
         maa_long_task_type="garrison",
-        garrison={"mode": "matches", "match_limit": 1 if end_reason is None else 2},
+        garrison={
+            "mode": "matches",
+            "match_limit": 1 if end_reason is None else 2,
+            "transition_timeout_seconds": 180,
+        },
         maa_long_task_weekly_windows=None
         if legacy
         else [{"start": "21:50", "end": "7:00", "weekdays": list(range(7))}],
@@ -1337,6 +1361,10 @@ def test_dispatch_records_window_and_handoff_reason_at_debug(
 
     def enter(worker):
         nonlocal now
+        assert worker.transition_timeout_seconds == 180
+        conf.garrison.transition_timeout_seconds = 95
+        assert worker.remaining() > 0
+        assert worker.transition_timeout_seconds == 180
         if settles_match:
             now = window_end - timedelta(minutes=10)
             worker.capture = Mock(return_value=frame("lobby"))
@@ -1371,6 +1399,7 @@ def test_dispatch_records_window_and_handoff_reason_at_debug(
     assert dispatch[0].levelno == logging.DEBUG
     assert source in dispatch[0].getMessage()
     assert str(task_end if legacy else window_end) in dispatch[0].getMessage()
+    assert "过场等待上限=180 秒" in dispatch[0].getMessage()
     if end_reason is None:
         assert handoff == []
     else:
