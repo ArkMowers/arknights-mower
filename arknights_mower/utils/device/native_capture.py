@@ -46,6 +46,7 @@ class NativeCaptureSession:
         self._channel = None
         self._buffer = None
         self._failure = None
+        self._request_pending = False
         self._closed = False
         self._interrupted = Event()
         self._lock = Lock()
@@ -76,8 +77,22 @@ class NativeCaptureSession:
             raise TimeoutError(f"{self._label} 未在限定时间返回截图")
         return remaining
 
+    def _receive(self, deadline):
+        while not self._channel.poll(min(0.05, self._remaining(deadline))):
+            pass
+        response = self._channel.recv()
+        self._request_pending = False
+        if response[0] != "ok":
+            _, message, code, size = response
+            failure = self._error_type(message)
+            failure.return_code = code
+            failure.actual_size = size
+            raise failure
+        return response[1]
+
     def capture_frame(self) -> np.ndarray:
-        deadline = time.monotonic() + io_timeout(CAPTURE_TIMEOUT)
+        timeout = io_timeout(CAPTURE_TIMEOUT)
+        deadline = time.monotonic() + timeout
         if not self._lock.acquire(timeout=self._remaining(deadline)):
             raise TimeoutError(f"{self._label} 未在限定时间完成前一张截图")
         try:
@@ -93,18 +108,13 @@ class NativeCaptureSession:
                         )
                     if self._process is None:
                         self._start()
+                if self._request_pending:
+                    # Drain the reply to the capture abandoned by the caller.
+                    self._receive(deadline)
                 self._remaining(deadline)
                 self._channel.send("capture")
-                while not self._channel.poll(min(0.05, self._remaining(deadline))):
-                    pass
-                response = self._channel.recv()
-                if response[0] != "ok":
-                    _, message, code, size = response
-                    failure = self._error_type(message)
-                    failure.return_code = code
-                    failure.actual_size = size
-                    raise failure
-                _, requested_at = response
+                self._request_pending = True
+                requested_at = self._receive(deadline)
                 self._remaining(deadline)
                 frame = (
                     np.frombuffer(self._buffer, np.uint8).reshape(1080, 1920, 3).copy()

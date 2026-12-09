@@ -9,8 +9,11 @@ import cv2
 from arknights_mower.utils import config, rapidocr
 from arknights_mower.utils.config.conf import DEFAULT_GARRISON_TRANSITION_TIMEOUT
 from arknights_mower.utils.csleep import MowerExit, csleep
-from arknights_mower.utils.device.io_budget import device_io_budget
-from arknights_mower.utils.device.recovery import DeviceRecoveryError
+from arknights_mower.utils.device.io_budget import (
+    CaptureBudgetExpired,
+    capture_io_budget,
+    device_io_budget,
+)
 from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.log import logger, save_screenshot_frame
 from arknights_mower.utils.scene import Scene
@@ -182,17 +185,15 @@ class GarrisonSolver:
         end = time.monotonic() + min(timeout, self.remaining())
 
         def read_remaining():
-            task_remaining = self.remaining()
-            observation_remaining = end - time.monotonic()
-            if observation_remaining <= 0:
-                raise TimeoutError("卫戍协议画面观察超时")
-            return min(task_remaining, observation_remaining)
+            return min(self.remaining(), end - time.monotonic())
 
         while time.monotonic() < end:
             try:
-                with device_io_budget(read_remaining):
+                with capture_io_budget(read_remaining):
                     frame = read()
-            except (TimeoutError, TimeoutExpired, DeviceRecoveryError) as exc:
+            except CaptureBudgetExpired:
+                return None
+            except (TimeoutError, TimeoutExpired) as exc:
                 self.remaining()
                 if time.monotonic() < end or getattr(exc, "cleanup_failed", False):
                     raise

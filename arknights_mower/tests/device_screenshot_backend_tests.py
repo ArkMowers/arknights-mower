@@ -2,10 +2,13 @@
 
 import subprocess
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 
+from arknights_mower.solvers.garrison.model import GarrisonError
+from arknights_mower.solvers.garrison.solver import GarrisonSolver
 from arknights_mower.tests.device_preflight_tests import PreflightIO
 from arknights_mower.tests.device_session_tests import (
     ADB,
@@ -15,6 +18,7 @@ from arknights_mower.tests.device_session_tests import (
 )
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.device.application import DeviceControl
+from arknights_mower.utils.device.io_budget import io_timeout
 from arknights_mower.utils.device.preflight import PreflightService
 from arknights_mower.utils.device.session import DeviceSession
 
@@ -138,6 +142,49 @@ class ScreenshotBackendTests(unittest.TestCase):
             self.assertTrue(self.control.capture().ok)
         self.assertEqual(self.handle.rebuilds, 0)
         self.assertEqual(self.simulator.actions, [])
+
+    def test_garrison_timeout_leaves_the_next_adb_capture_available(self):
+        clock = self.session.clock
+        elapsed = []
+        black = np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+        def capture():
+            elapsed.append(clock.now)
+            if len(elapsed) == 1:
+                clock.sleep(8)
+            elif len(elapsed) == 2:
+                allowed = io_timeout(3)
+                clock.sleep(allowed)
+                if allowed < 3:
+                    raise TimeoutError("ADB 截图读取超时")
+            return black
+
+        self.handle.capture_frame = capture
+        with (
+            patch(
+                "arknights_mower.solvers.garrison.solver.time",
+                SimpleNamespace(monotonic=clock.monotonic),
+            ),
+            patch.object(
+                self.control, "recover", wraps=self.control.recover
+            ) as recover,
+        ):
+            worker = GarrisonSolver(Mock(), Mock(), {}, Mock())
+            worker.sleep = clock.sleep
+            with self.assertRaisesRegex(GarrisonError, "保留当前对局"):
+                worker.wait(
+                    lambda frame: False,
+                    10,
+                    read=lambda: self.control.capture().unwrap(),
+                )
+            self.assertEqual(clock.now, 10)
+            result = self.control.capture()
+
+        self.assertTrue(result.ok, result.error)
+        self.assertIs(result.value, black)
+        self.assertEqual(elapsed, [0, 8.2, 10])
+        recover.assert_not_called()
+        self.assertEqual(self.handle.rebuilds, 0)
 
     def test_failed_recovery_preserves_initial_and_later_capture_diagnostics(self):
         self.handle.frames = [

@@ -6,6 +6,7 @@ import logging
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from subprocess import TimeoutExpired
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -237,7 +238,10 @@ def test_reconnect_loading_ends_at_deadline_or_timeout(
         (10, solver.GarrisonYield, solver.GarrisonYield.DEADLINE),
     ],
 )
-@pytest.mark.parametrize("capture_error", [TimeoutError, DeviceRecoveryError])
+@pytest.mark.parametrize(
+    "capture_error",
+    [TimeoutError("截图未返回"), TimeoutExpired("截图命令", 1)],
+)
 def test_slow_reconnect_capture_uses_earlier_deadline(
     monkeypatch, task_seconds, error, message, capture_error
 ):
@@ -267,7 +271,7 @@ def test_slow_reconnect_capture_uses_earlier_deadline(
         budgets.append(seconds)
         worker.sleep(seconds)
         if seconds < 19:
-            raise capture_error("截图未在设备 I/O 预算内返回")
+            raise capture_error
         return loading
 
     worker.capture.side_effect = capture
@@ -292,11 +296,14 @@ def test_early_capture_timeout_keeps_the_device_error():
     assert error.value is failure
 
 
-def test_capture_cleanup_failure_at_timeout_keeps_the_device_error(monkeypatch):
+@pytest.mark.parametrize("cleanup_failed", [False, True])
+def test_capture_failure_at_timeout_keeps_the_device_error(monkeypatch, cleanup_failed):
     worker = solver.GarrisonSolver(Mock(), Mock(), {}, Mock())
     replay_unchanged_lobby(monkeypatch, worker, Frame(None, [], "unknown", False))
-    failure = DeviceRecoveryError("截图资源清理失败")
-    failure.cleanup_failed = True
+    failure = DeviceRecoveryError(
+        "截图资源清理失败" if cleanup_failed else "截图设备断开"
+    )
+    failure.cleanup_failed = cleanup_failed
 
     def capture():
         worker.sleep(io_timeout(21))

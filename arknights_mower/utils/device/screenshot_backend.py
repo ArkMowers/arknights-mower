@@ -13,6 +13,7 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     ManagerQueryTimeout,
 )
+from arknights_mower.utils.device.io_budget import check_capture_budget
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.log import logger
 
@@ -161,6 +162,7 @@ class ScreenshotSession:
         except FrameSizeMismatch as exc:
             self._raise_failure(exc)
         except Exception as exc:
+            self._check_caller_timeout(exc)
             cause = exc
         else:
             self.failure = None
@@ -191,6 +193,7 @@ class ScreenshotSession:
             self._report_failure(stage, exc, started)
             self._raise_failure(exc)
         except Exception as exc:
+            self._check_caller_timeout(exc)
             cause = exc
             self._report_failure(stage, cause, started)
         else:
@@ -234,6 +237,7 @@ class ScreenshotSession:
         ):
             raise
         except Exception as exc:
+            self._check_caller_timeout(exc)
             self._raise_failure(cause or exc, exc if cause is not None else None)
         self.backend = STANDARD_ADB_BACKEND
         self.degraded = True
@@ -243,6 +247,19 @@ class ScreenshotSession:
                 self.profile, self.host, cause, degraded=True
             )
         return frame
+
+    def _check_caller_timeout(self, cause):
+        if isinstance(cause, DroidCastError):
+            if self._blocks_recovery(cause):
+                return
+            if cause.code in {"droidcast_http_timeout", "droidcast_start_timeout"}:
+                check_capture_budget()
+                return
+            cause = cause.__cause__
+        if isinstance(
+            cause, (TimeoutError, subprocess.TimeoutExpired)
+        ) and not self._blocks_recovery(cause):
+            check_capture_budget()
 
     @staticmethod
     def _blocks_recovery(cause):

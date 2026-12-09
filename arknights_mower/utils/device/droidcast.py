@@ -20,7 +20,11 @@ from arknights_mower.utils.device.adb_client.server import (
     run_adb,
 )
 from arknights_mower.utils.device.capture_time import CaptureRequest
-from arknights_mower.utils.device.io_budget import budget_sleep, io_timeout
+from arknights_mower.utils.device.io_budget import (
+    CaptureBudgetExpired,
+    budget_sleep,
+    io_timeout,
+)
 from arknights_mower.utils.device.manager_io import run_command
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.log import logger
@@ -247,6 +251,8 @@ class DroidCastSession:
             try:
                 self.close()
             except Exception as cleanup_error:
+                if isinstance(exc, CaptureBudgetExpired):
+                    raise cleanup_error from exc
                 exc.add_note(f"DroidCast 清理失败：{cleanup_error}")
             if not isinstance(exc, Exception) or isinstance(
                 exc, (DroidCastError, MowerExit, DeviceRecoveryError)
@@ -333,7 +339,8 @@ class DroidCastSession:
 
         import cv2
 
-        deadline = time.monotonic() + io_timeout(START_TIMEOUT)
+        timeout = io_timeout(START_TIMEOUT)
+        deadline = time.monotonic() + timeout
         self._verify_owned_mapping()
         while True:
             if self._interrupted.is_set():
