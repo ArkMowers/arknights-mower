@@ -14,6 +14,7 @@ from arknights_mower.solvers.base_mixin import RoomEntryUnconfirmed
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils import solver as solver_utils
 from arknights_mower.utils.device.application import DeviceControl
+from arknights_mower.utils.device.droidcast import DroidCastError
 from arknights_mower.utils.device.io_budget import io_timeout
 from arknights_mower.utils.device.screenshot_backend import ScreenshotSession
 from arknights_mower.utils.image import bytes2img
@@ -477,7 +478,8 @@ def test_routine_drone_room_entry_failure_keeps_original_wake_time(
 
 
 @pytest.mark.parametrize(
-    "step", ["room_entry", "confirm", "capture", "capture_timeout"]
+    "step",
+    ["room_entry", "confirm", "capture", "capture_timeout", "capture_http_timeout"],
 )
 def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch, step):
     solver, _, clock = idle_drone
@@ -535,6 +537,8 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
             sleep(io_timeout(1.25))
             if step == "capture_timeout":
                 raise TimeoutError("截图后端达到读图时限")
+            if step == "capture_http_timeout":
+                raise DroidCastError("http_timeout", "截图后端达到读图时限")
             io_timeout(0)
             return solver.recog.img
 

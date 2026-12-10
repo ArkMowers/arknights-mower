@@ -15,7 +15,16 @@ from arknights_mower.tests.device_session_tests import (
 )
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.device.application import DeviceControl
+from arknights_mower.utils.device.droidcast import DroidCastError
+from arknights_mower.utils.device.io_budget import (
+    DeviceIOBudgetExhausted,
+    device_io_budget,
+)
 from arknights_mower.utils.device.preflight import PreflightService
+from arknights_mower.utils.device.screenshot_backend import (
+    ScreenshotFailure,
+    ScreenshotSession,
+)
 from arknights_mower.utils.device.session import DeviceSession
 
 
@@ -80,6 +89,43 @@ class ScreenshotBackendTests(unittest.TestCase):
             session=self.session,
         )
         self.assertTrue(self.control.start().ok)
+
+    def test_caller_deadline_preserves_screenshot_cleanup_failure(self):
+        for stage in ("capture", "rebuild", "capture_after_rebuild", "fallback"):
+            with self.subTest(stage=stage):
+                expired = False
+                error = DroidCastError("cleanup_failed", "截图辅助进程无法关闭")
+                session = ScreenshotSession(self.conf.device, "windows")
+                session.degraded = stage == "fallback"
+                initial = RuntimeError("第一次截图失败")
+
+                def remaining():
+                    if expired:
+                        raise DeviceIOBudgetExhausted("调用方截止")
+                    return 1
+
+                def fail_cleanup():
+                    nonlocal expired
+                    expired = True
+                    raise error
+
+                def capture():
+                    if stage == "capture" or session.rebuilt:
+                        fail_cleanup()
+                    raise initial
+
+                with (
+                    self.assertRaises(ScreenshotFailure) as raised,
+                    device_io_budget(remaining),
+                ):
+                    session.capture(
+                        capture,
+                        fail_cleanup if stage == "rebuild" else lambda: None,
+                        lambda: False,
+                        standard_adb=fail_cleanup,
+                    )
+                self.assertIs(raised.exception.cause, error)
+                self.assertTrue(raised.exception.cleanup_failed)
 
     def test_ready_capture_failure_rebuilds_once_and_stays_failed_without_switch(self):
         before = self.conf.model_dump()

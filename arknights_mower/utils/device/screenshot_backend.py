@@ -163,7 +163,7 @@ class ScreenshotSession:
         except FrameSizeMismatch as exc:
             self._raise_failure(exc)
         except Exception as exc:
-            io_timeout(0)
+            self._check_capture_timeout_budget(exc)
             cause = exc
         else:
             self.failure = None
@@ -194,7 +194,8 @@ class ScreenshotSession:
             self._report_failure(stage, exc, started)
             self._raise_failure(exc)
         except Exception as exc:
-            io_timeout(0)
+            if stage == "capture_after_rebuild":
+                self._check_capture_timeout_budget(exc)
             cause = exc
             self._report_failure(stage, cause, started)
         else:
@@ -239,7 +240,7 @@ class ScreenshotSession:
         ):
             raise
         except Exception as exc:
-            io_timeout(0)
+            self._check_capture_timeout_budget(exc)
             self._raise_failure(cause or exc, exc if cause is not None else None)
         self.backend = STANDARD_ADB_BACKEND
         self.degraded = True
@@ -256,6 +257,14 @@ class ScreenshotSession:
             getattr(cause, "cleanup_failed", False)
             or getattr(cause, "code", None) in BLOCKING_BACKEND_CODES
         )
+
+    @classmethod
+    def _check_capture_timeout_budget(cls, cause):
+        if not cls._blocks_recovery(cause) and (
+            isinstance(cause, (TimeoutError, subprocess.TimeoutExpired))
+            or getattr(cause, "code", None) == "droidcast_http_timeout"
+        ):
+            io_timeout(0)
 
     def _raise_failure(self, cause, fallback=None):
         """Report this capture's failure without disabling subsequent captures."""
