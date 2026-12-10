@@ -3205,3 +3205,129 @@ def test_startup_handoff_preserves_pending_once_group_departure(solver):
     ] == [request]
     assert request.time == NOW
     solver.enter_room.assert_not_called()
+
+
+@pytest.mark.usefixtures("offline_maintenance")
+@pytest.mark.parametrize("order_delay", [0, 30])
+def test_started_rescue_yields_to_order_and_resumes_remaining_rooms(
+    solver, order_delay
+):
+    from arknights_mower.utils.scheduler_task import scheduling
+
+    remaining_plan = {"room_1_2": [COVERS[1]]}
+    takeover = SchedulerTask(time=NOW - timedelta(minutes=1), task_plan=remaining_plan)
+    takeover.emergency_takeover = takeover.emergency_staffing = True
+    order = SchedulerTask(
+        time=NOW + timedelta(seconds=order_delay),
+        task_type=TaskTypes.RUN_ORDER,
+        task_plan={"room_1_1": ["但书"]},
+        meta_data="room_1_1",
+    )
+    solver.tasks = [takeover, order]
+    solver.task = takeover
+
+    assert solver._defer_arrangement_for_priority_task("room_1_2", remaining_plan)
+
+    for now in [NOW, order.time, order.time + timedelta(seconds=1)]:
+        scheduling(solver.tasks, time_now=now, op_data=solver.op_data)
+        assert solver.find_next_task() is order
+        assert takeover.plan is remaining_plan
+        assert takeover.time == NOW - timedelta(minutes=1)
+        assert takeover.retains_execution
+
+    # 跑单转为原班恢复时仍是同一任务，恢复完成后救急才继续。
+    order.run_order_original_roster = {"room_1_1": [PRIMARY[0]]}
+    order.run_order_restore_pending = True
+    order.prepare_run_order_restoration()
+    solver.tasks = pickle.loads(pickle.dumps(solver.tasks))
+    order, takeover = solver.tasks
+    scheduling(solver.tasks, time_now=order.time, op_data=solver.op_data)
+    assert solver.find_next_task() is order
+    solver.tasks.remove(order)
+    scheduling(solver.tasks, time_now=order.time, op_data=solver.op_data)
+    assert solver.find_next_task() is takeover
+    assert takeover.plan == remaining_plan
+
+
+@pytest.mark.usefixtures("offline_maintenance")
+@pytest.mark.parametrize("unavailable", ["removed", "failed", "rescheduled"])
+def test_rescue_can_continue_when_yield_target_is_unavailable(solver, unavailable):
+    from arknights_mower.utils.scheduler_task import scheduling
+
+    takeover = SchedulerTask(time=NOW, task_plan={"room_1_2": [COVERS[1]]})
+    takeover.emergency_takeover = takeover.emergency_staffing = True
+    order = SchedulerTask(time=NOW, task_type=TaskTypes.RUN_ORDER, meta_data="room_1_1")
+    solver.tasks = [takeover, order]
+    solver.task = takeover
+    assert solver._defer_arrangement_for_priority_task("room_1_2", takeover.plan)
+    assert solver.find_next_task() is order
+    if unavailable == "removed":
+        solver.tasks.remove(order)
+    elif unavailable == "failed":
+        order.execution_failure = {"reason": "订单画面待复查"}
+    else:
+        order.time = NOW + timedelta(hours=1)
+    scheduling(solver.tasks, time_now=NOW, op_data=solver.op_data)
+    assert solver.find_next_task() is takeover
+    assert takeover.time == NOW
+    assert takeover.retains_execution
+
+
+@pytest.mark.usefixtures("offline_maintenance")
+def test_dorm_only_rescue_yield_survives_resorting(solver):
+    from arknights_mower.utils.scheduler_task import (
+        defer_dorm_before_priority_task,
+        scheduling,
+    )
+
+    takeover = SchedulerTask(
+        time=NOW,
+        task_plan={"dormitory_1": ["冰酿", "闪灵", PRIMARY[0], "Free", "Free"]},
+    )
+    takeover.emergency_takeover = takeover.emergency_staffing = True
+    order = SchedulerTask(time=NOW, task_type=TaskTypes.RUN_ORDER, meta_data="room_1_1")
+    solver.tasks = [takeover, order]
+
+    assert defer_dorm_before_priority_task(
+        takeover, solver.tasks, "dormitory_1", NOW, solver.op_data
+    )
+    scheduling(solver.tasks, time_now=NOW, op_data=solver.op_data)
+    assert solver.find_next_task() is order
+    assert takeover.time == NOW and takeover.retains_execution
+
+
+@pytest.mark.usefixtures("offline_maintenance")
+def test_infra_main_dispatches_order_restoration_then_resumes_rescue(
+    solver, pending_normal_order
+):
+    from arknights_mower.utils.scheduler_task import scheduling
+
+    order, _, source = pending_normal_order
+    make_episode(solver)
+    solver._emergency_startup_pending = False
+    solver._emergency_tick = MagicMock()
+    # 跑单临时驻员仍在贸易站，原驻员已离开救急任务的下一间房。
+    original = solver.op_data.operators[COVERS[0]]
+    original._current_room, original.current_index = "", -1
+    order.run_order_restore_pending = False
+    order.meta_data = "room_1_1"
+    order.plan = {"room_1_1": ["但书"]}
+    takeover = SchedulerTask(time=NOW, task_plan={source: [COVERS[1]]})
+    takeover.emergency_takeover = takeover.emergency_staffing = True
+    solver.task = takeover
+    solver.tasks = [takeover, order]
+    assert solver._defer_arrangement_for_priority_task(source, takeover.plan)
+    solver.task = solver.find_next_task()
+    assert solver.task is order
+    order.run_order_restore_pending = True
+
+    solver.infra_main()
+    assert order not in solver.tasks
+    assert solver.op_data.get_current_room("room_1_1", True) == [COVERS[0]]
+
+    scheduling(solver.tasks, time_now=NOW, op_data=solver.op_data)
+    solver.task = solver.find_next_task()
+    assert solver.task is takeover
+    solver.infra_main()
+    assert takeover not in solver.tasks
+    assert solver.op_data.get_current_room(source, True) == [COVERS[1]]
