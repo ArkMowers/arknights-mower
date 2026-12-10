@@ -94,8 +94,17 @@ def test_loading_notice_requires_text_at_its_original_position(variant):
     assert Recognizer(device).find("loading7") is None
 
 
-def test_navigation_waits_for_startup_without_back_or_restart():
+@pytest.mark.parametrize("startup_screen", ["notice", "publisher_logo", "title_banner"])
+def test_navigation_waits_for_startup_without_back_or_restart(startup_screen):
     frame = bytes2img((FIXTURES / "startup_logo_fading_20261016.jpg").read_bytes())
+    if startup_screen == "publisher_logo":
+        frame[635:] = 0
+        frame = np.roll(frame, 4, axis=0)
+    elif startup_screen == "title_banner":
+        frame.fill(30)
+        banner = loadres("startup_title_banner")
+        height, width = banner.shape[:2]
+        frame[705 : 705 + height, 766 : 766 + width] = banner // 4 + 30
     login_start = np.zeros_like(frame)
     age_rating = loadres("12cadpa")
     height, width = age_rating.shape[:2]

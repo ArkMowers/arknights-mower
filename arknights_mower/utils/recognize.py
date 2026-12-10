@@ -426,7 +426,11 @@ class Recognizer:
             self.scene = Scene.MISSION_TRAINEE
         elif self.find("spent_credit"):
             self.scene = Scene.SHOP_UNLOCK_SCHEDULE
-        elif self.find("loading7"):
+        elif (
+            self.find("loading7")
+            or self.find("startup_publisher_logo")
+            or self.find("startup_title_banner")
+        ):
             self.scene = Scene.LOADING
         elif self.find("clue/daily"):
             self.scene = Scene.CLUE_DAILY
@@ -1098,6 +1102,8 @@ class Recognizer:
             "loading4": (828, 429),
             # 启动画面的健康提示随 Logo 淡入淡出，按固定位置匹配文字形状。
             "loading7": (106, 635),
+            "startup_publisher_logo": ((686, 388), (927, 499)),
+            "startup_title_banner": (766, 705),
             "main_theme": ((250, 940), (570, 1080)),
             "main_theme_small": (321, 973),
             "materiel_ico": (892, 61),
