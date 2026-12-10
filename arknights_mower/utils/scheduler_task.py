@@ -472,30 +472,27 @@ def protect_priority_tasks(
             tasks[index] = projected
     for task in tasks:
         simplify_dorm_fill(task, tasks, now, op_data)
-    # 接管让行期间保留关键任务原有时刻，复核其他工作能否在其之前完成。
-    if not yielding:
-        swaps = sorted(
-            (
-                t
-                for t in tasks
-                if config.conf.mastery_enabled and t.type == TaskTypes.SWAP_SUPPORT
-            ),
-            key=lambda t: t.time,
-        )
-        _advance_support_swaps_for_maintenance(
-            swaps, run_order_delay, execution_time, now, op_data, tasks
-        )
-        for swap in swaps:
-            _advance_swap_before_orders(tasks, swap, now, execution_time, op_data)
+    swaps = sorted(
+        (
+            t
+            for t in tasks
+            if config.conf.mastery_enabled and t.type == TaskTypes.SWAP_SUPPORT
+        ),
+        key=lambda t: t.time,
+    )
+    _advance_support_swaps_for_maintenance(
+        swaps, run_order_delay, execution_time, now, op_data, tasks
+    )
+    for swap in swaps:
+        _advance_swap_before_orders(tasks, swap, now, execution_time, op_data)
     _schedule_priority_tasks(tasks, execution_time, now, op_data)
-    if not yielding:
-        _advance_mood_limit_releases(
-            tasks,
-            run_order_delay,
-            0.75 if execution_time is None else execution_time,
-            now,
-            op_data,
-        )
+    _advance_mood_limit_releases(
+        tasks,
+        run_order_delay,
+        0.75 if execution_time is None else execution_time,
+        now,
+        op_data,
+    )
     _sort_dispatch_tasks(tasks, now, op_data)
     expanded = []
     for task in tasks:

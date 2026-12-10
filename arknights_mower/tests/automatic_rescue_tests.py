@@ -3335,11 +3335,21 @@ def test_infra_main_dispatches_order_restoration_then_resumes_rescue(
 
 @pytest.mark.usefixtures("offline_maintenance")
 @pytest.mark.parametrize(
-    "earlier_type,initial_delay,earlier_delay,changed_delay",
-    [(TaskTypes.RUN_ORDER, 30, 45, 90), (TaskTypes.SWAP_SUPPORT, 15, 25, 40)],
+    "earlier_type,initial_delay,earlier_delay,changed_delay,expected_wait",
+    [
+        (TaskTypes.RUN_ORDER, 30, 45, 90, 45),
+        (TaskTypes.SWAP_SUPPORT, 15, 25, 100, 25),
+        (TaskTypes.SWAP_SUPPORT, 15, 25, 40, 0),
+    ],
 )
 def test_rescheduled_yield_target_does_not_delay_earlier_priority_wakeup(
-    solver, monkeypatch, earlier_type, initial_delay, earlier_delay, changed_delay
+    solver,
+    monkeypatch,
+    earlier_type,
+    initial_delay,
+    earlier_delay,
+    changed_delay,
+    expected_wait,
 ):
     from arknights_mower.solvers import base_schedule, growth
 
@@ -3374,13 +3384,18 @@ def test_rescheduled_yield_target_does_not_delay_earlier_priority_wakeup(
         task_type=earlier_type,
         meta_data="room_1_3" if earlier_type == TaskTypes.RUN_ORDER else "",
     )
-    solver.tasks, solver.task = [takeover, target, earlier], takeover
+    solver.tasks, solver.task = [takeover, target], takeover
     assert solver._defer_arrangement_for_priority_task("room_1_2", plan)
     assert solver.find_next_task() is target
 
     target.time = NOW + timedelta(seconds=changed_delay)
+    solver.tasks.append(earlier)
     solver.rest_until_next_task()
-    solver._idle_sleep.assert_called_once_with(earlier_delay, round_end=True)
+    if expected_wait:
+        solver._idle_sleep.assert_called_once_with(expected_wait, round_end=True)
+    else:
+        solver._idle_sleep.assert_not_called()
+    assert earlier.time == NOW + timedelta(seconds=expected_wait)
     assert solver.find_next_task() is earlier
     assert takeover.time == NOW and takeover.plan is plan and takeover.retains_execution
 
@@ -3423,4 +3438,53 @@ def test_yielded_rescue_keeps_window_protection_for_due_clue_task(
     assert solver._run_clue_flow.called is clue_fits
     assert (clue in solver.tasks) is not clue_fits
     assert order.time == NOW + timedelta(seconds=order_delay)
+    assert takeover.time == NOW and takeover.plan is plan and takeover.retains_execution
+
+
+@pytest.mark.usefixtures("offline_maintenance")
+@pytest.mark.parametrize("target_type", [TaskTypes.RUN_ORDER, TaskTypes.RELEASE_DORM])
+def test_yielded_rescue_keeps_mood_limit_release_lead_time(
+    solver, pending_normal_order, target_type
+):
+    from arknights_mower.utils.scheduler_task import protect_priority_tasks
+
+    make_episode(solver)
+    solver._emergency_startup_pending = False
+    solver._emergency_tick = MagicMock()
+    solver._run_clue_flow = MagicMock(return_value=True)
+    solver._arrangement_room_budget = MagicMock(return_value=timedelta(seconds=120))
+
+    plan = {"room_1_2": [COVERS[1]]}
+    takeover = SchedulerTask(time=NOW, task_plan=plan)
+    takeover.emergency_takeover = takeover.emergency_staffing = True
+    order = SchedulerTask(
+        time=NOW + timedelta(seconds=100),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_1_1",
+    )
+    cutoff = NOW + timedelta(seconds=60 if target_type == TaskTypes.RUN_ORDER else 30)
+    release = SchedulerTask(
+        time=cutoff,
+        task_type=TaskTypes.RELEASE_DORM,
+        task_plan={"dormitory_1": ["冰酿", "闪灵", "Current", "Current", "Free"]},
+        meta_data=PRIMARY[0],
+        strict_mood_limit=True,
+    )
+    clue = SchedulerTask(time=NOW, task_type=TaskTypes.CLUE_PARTY)
+    solver.task = takeover
+    if target_type == TaskTypes.RUN_ORDER:
+        solver.tasks = [takeover, order]
+        assert solver._defer_arrangement_for_priority_task("room_1_2", plan)
+        solver.tasks.extend([release, clue])
+    else:
+        solver.tasks = [takeover, release, clue]
+        assert solver._defer_arrangement_for_priority_task("room_1_2", plan)
+
+    protect_priority_tasks(solver.tasks, time_now=NOW, op_data=solver.op_data)
+    assert solver.find_next_task() is release
+    assert release.time <= NOW
+    assert release.mood_limit_deadline == cutoff
+    solver.task = clue
+    solver.infra_main()
+    solver._run_clue_flow.assert_not_called()
     assert takeover.time == NOW and takeover.plan is plan and takeover.retains_execution
