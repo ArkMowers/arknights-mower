@@ -39,6 +39,8 @@ def prepare_order(solver, monkeypatch, original=ORIGINAL, buffer=1, adjusted=Tru
     solver.task = task
     solver.tasks = [task]
     solver.accept_order = MagicMock()
+    solver._reach_run_order_trade_page = MagicMock()
+    solver._wait_for_run_order_completion = MagicMock()
     solver.sleep = MagicMock()
     solver.record_selection_failure = MagicMock()
     solver.swipe_left.side_effect = lambda *a, **k: (
@@ -64,7 +66,7 @@ def test_run_order_staffing_and_restoration_have_separate_log_scopes(
 ):
     task, _ = prepare_order(solver, monkeypatch, adjusted=False)
     solver.op_data.facility_states[ROOM] = {"facility": "trade"}
-    solver.accept_order.side_effect = lambda: base_schedule.logger.info(
+    solver.accept_order.side_effect = lambda **_: base_schedule.logger.info(
         "贸易站 B101：已收取订单", extra={"log_room": ROOM}
     )
     capture(caplog, monkeypatch)
@@ -229,7 +231,7 @@ def test_observed_order_roster_runs_without_selection_or_restoration(
         solver.drone.assert_called_once_with(ROOM, not_customize=True)
         solver.sleep.assert_not_called()
     else:
-        solver.sleep.assert_called_once_with(60)
+        solver._wait_for_run_order_completion.assert_called_once_with(ROOM, 60)
         solver.accept_order.assert_called_once()
         solver.drone.assert_not_called()
 
@@ -241,21 +243,15 @@ def test_observed_order_roster_retains_order_on_failure(solver, monkeypatch, fai
     )
     original_plan = copy.deepcopy(task.plan)
     original_time = task.time
-    monkeypatch.setattr(solver, "waiting_solver", MagicMock())
     operation = {
         "countdown": solver.get_order_remaining_time,
         "collection": solver.accept_order,
         "drone": solver.drone,
-        "waiting": solver.waiting_solver,
+        "waiting": solver._wait_for_run_order_completion,
     }[failure]
-    if failure == "waiting":
-        solver.waiting_scene = [solver.scene()]
-        operation.return_value = False
-        assert solver.agent_arrange(task.plan) is False
-    else:
-        operation.side_effect = RuntimeError("订单处理失败")
-        with pytest.raises(RuntimeError, match="订单处理失败"):
-            solver.agent_arrange(task.plan)
+    operation.side_effect = RuntimeError("订单处理失败")
+    with pytest.raises(RuntimeError, match="订单处理失败"):
+        solver.agent_arrange(task.plan)
 
     assert task.plan == original_plan
     assert task.time == original_time
@@ -446,7 +442,7 @@ def test_post_insertion_failure_keeps_compensation_and_retries_only_restore(
         [60, error] if failure == "countdown" else None
     )
     if failure == "wait":
-        solver.sleep.side_effect = error
+        solver._wait_for_run_order_completion.side_effect = error
     elif failure == "collect":
         solver.accept_order.side_effect = error
     elif failure == "restore":
@@ -465,7 +461,7 @@ def test_post_insertion_failure_keeps_compensation_and_retries_only_restore(
     assert_pending_restoration(task)
     assert solver.op_data.get_current_room(ROOM, True) == ["但书", COVERS[1]]
     solver.get_order_remaining_time.reset_mock(side_effect=True)
-    solver.sleep.reset_mock(side_effect=True)
+    solver._wait_for_run_order_completion.reset_mock(side_effect=True)
     solver.accept_order.reset_mock(side_effect=True)
     solver.tap_confirm.side_effect = lambda room, new_plan: place(
         solver.choose_agent.call_args.args[0]

@@ -28,6 +28,8 @@ def window(replay, monkeypatch):
     config.conf.run_order_grandet_mode.buffer_time = 1
     solver.drone_room = "room_9_9"
     solver.accept_order = MagicMock()
+    solver._reach_run_order_trade_page = MagicMock()
+    solver._wait_for_run_order_completion = MagicMock()
     solver.record_selection_failure = MagicMock()
     solver.plan_metadata = MagicMock()
     solver.find = MagicMock(
@@ -230,9 +232,9 @@ def test_retained_order_confirmation_still_uses_new_calibration(window, monkeypa
     assert order.run_order_calibrated_time == clock.now() + timedelta(seconds=60)
     solver.find = MagicMock(return_value=None)
     monkeypatch.setattr(config, "screenshot_avg", 0)
-    solver.sleep.reset_mock()
+    solver._wait_for_run_order_selection = MagicMock()
     base.BaseSchedulerSolver.tap_confirm(solver, ROOM, result)
-    solver.sleep.assert_called_once_with(119.0)
+    solver._wait_for_run_order_selection.assert_called_once_with(ROOM, 119.0)
 
 
 @pytest.mark.parametrize("miss_before_swap", [False, True])

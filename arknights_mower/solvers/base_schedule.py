@@ -17306,7 +17306,19 @@ class BaseSchedulerSolver(
                 ):
                     raise
                 return
-            if self.scene() == Scene.INFRA_ARRANGE:
+            scene = self.scene()
+            if (
+                self.task.type == TaskTypes.RUN_ORDER
+                and room.startswith("room_")
+                and scene in (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
+                and not self.find("double_confirm/main")
+                and not getattr(observation, "room_return_attempted", False)
+            ):
+                deadline = monotonic() + self.performance_profile.transition_timeout
+                self.back(interval=0.2)
+                if self._wait_for_run_order_room_or_confirmation(room, deadline):
+                    return
+            if scene == Scene.INFRA_ARRANGE:
                 self.back(interval=0.2)
                 return
             raise
@@ -17341,7 +17353,7 @@ class BaseSchedulerSolver(
             )
             if wait_confirm > 0:
                 logger.info(f"等待跑单 {str(wait_confirm)} 秒")
-                self.sleep(wait_confirm)
+                self._wait_for_run_order_selection(room, wait_confirm)
         templates = ("confirm_blue", "confirm_train", "arrange_confirm")
         if training_slot is not None:
             templates = (templates[training_slot], "arrange_confirm")
@@ -17386,6 +17398,13 @@ class BaseSchedulerSolver(
                         )
                         if destination != template
                     ):
+                        break
+                    if (
+                        self.task.type == TaskTypes.RUN_ORDER
+                        and room.startswith("room_")
+                        and self.scene() == Scene.INFRA_MAIN
+                    ):
+                        self._return_from_run_order_selection(room, observation)
                         break
                     if any(
                         self.find(destination)
@@ -17469,6 +17488,7 @@ class BaseSchedulerSolver(
     def _return_from_run_order_selection(self, room, observation, *, deadline=None):
         if self.find("arrange_confirm"):
             return
+        observation.room_return_attempted = True
         timeout = self.performance_profile.transition_timeout
         for attempt in range(2):
             started = monotonic()
@@ -17477,7 +17497,12 @@ class BaseSchedulerSolver(
                 transition_deadline = min(deadline, transition_deadline)
                 if transition_deadline <= started:
                     break
-            self.back(interval=min(0.2, transition_deadline - started))
+            if (
+                self.scene() in (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
+                and self.find("confirm_blue", score=0.9)
+                and not self.find("double_confirm/main")
+            ):
+                self.back(interval=min(0.2, transition_deadline - started))
             if self._wait_for_run_order_room_or_confirmation(room, transition_deadline):
                 return
             if (
@@ -17551,6 +17576,119 @@ class BaseSchedulerSolver(
                     self._observation_remaining()
                 return False
             self.sleep(min(poll_interval, remaining))
+
+    def _wait_for_run_order_selection(self, room, seconds):
+        ready_at = monotonic() + seconds
+        profile = self.performance_profile
+        selection = (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
+        transition = (Scene.CONNECTING, Scene.LOADING, Scene.UNKNOWN, Scene.UNDEFINED)
+        recovery_left = 2
+        while True:
+            scene = self.scene()
+            if (
+                scene in selection
+                and self.find("confirm_blue")
+                and not self.find("double_confirm/main")
+                and not self.find("arrange_confirm")
+            ):
+                remaining = ready_at - monotonic()
+                if remaining <= 0:
+                    return
+                self.sleep(min(3, remaining))
+                continue
+
+            if not recovery_left:
+                raise AgentSelectionNotReady("跑单等待中再次脱离选人页，交回原班恢复")
+            recovery_left -= 1
+            now = monotonic()
+            deadline = min(
+                ready_at
+                + min(
+                    profile.transition_timeout,
+                    run_order_buffer_seconds(self.task, config.conf) / 2,
+                ),
+                now + 3 * profile.transition_timeout,
+            )
+            logger.info("%s 跑单确认前选人页已变化，恢复暂选名单", room)
+            with self.observation_deadline(deadline):
+                # 先让遮挡或转场消失。若暂选已经返回，无需退页或重新选择。
+                if scene in transition:
+                    while self.scene() in transition:
+                        self.sleep(profile.poll_interval)
+                    if self.scene() in selection:
+                        self.require_agent_selection_page()
+                        target = [name for name in self.task.plan[room] if name]
+                        if (
+                            self.wait_for_arranged_agents(target, quick_check=True)
+                            is None
+                        ):
+                            self.choose_agent(
+                                self.task.plan[room], room, fast_mode=False
+                            )
+                        continue
+                self._reach_run_order_trade_page(room, order_list=False)
+                self.turn_on_room_detail(room)
+                self._open_room_selection(room)
+                self.choose_agent(
+                    self.task.plan[room], room, fast_mode=False, fresh_room_entry=True
+                )
+
+    def _reach_run_order_trade_page(self, room, *, order_list):
+        """只在已核实的目标房间操作，转场中先等反馈。"""
+        profile = self.performance_profile
+        deadline = monotonic() + 3 * profile.transition_timeout
+        actions = set()
+        with self.observation_deadline(deadline):
+            while True:
+                self._observation_remaining()
+                scene = self.scene()
+                if scene in (Scene.INFRA_DETAILS, Scene.ORDER_LIST) and (
+                    self.detect_room() == room and not self.find("double_confirm/main")
+                ):
+                    if (scene == Scene.ORDER_LIST) == order_list:
+                        return
+                    if scene == Scene.ORDER_LIST:
+                        arrow = self.find("nav_button")
+                        action = "退回贸易站"
+                        pos = self.get_pos(arrow, x_rate=0.08) if arrow else None
+                    elif pos := self.find("arrange_check_in_on"):
+                        action = "收起进驻面板"
+                    else:
+                        action, pos = (
+                            "打开订单页",
+                            (self.recog.w * 0.05, self.recog.h * 0.95),
+                        )
+                    if pos and action not in actions:
+                        actions.add(action)
+                        self.tap(pos, interval=profile.poll_interval)
+                        continue
+                elif (
+                    scene == Scene.INFRA_MAIN
+                    and "重进贸易站" not in actions
+                    and self.find("control_central")
+                    and not self.find("double_confirm/main")
+                ):
+                    actions.add("重进贸易站")
+                    # 地图已证明先前的房内操作不再生效。重进后可再打开目标页面一次。
+                    actions.difference_update(
+                        ("退回贸易站", "收起进驻面板", "打开订单页")
+                    )
+                    logger.info("%s 跑单退到基建总览，重新进入目标贸易站", room)
+                    try:
+                        self.enter_room(room, max_attempts=1)
+                    except RoomEntryUnconfirmed:
+                        pass  # 继续观察本次进房结果。
+                    continue
+                self.sleep(profile.poll_interval)
+
+    def _wait_for_run_order_completion(self, room, seconds):
+        ready_at = monotonic() + seconds
+        while True:
+            self._reach_run_order_trade_page(room, order_list=True)
+            remaining = ready_at - monotonic()
+            if remaining <= 0:
+                return
+            self.sleep(min(3, remaining))
 
     def _open_check_in_detail(self):
         """训练室主页面点 arrange_check_in（屏幕左侧 ~(101,441)）开进驻信息浮窗。
@@ -21701,7 +21839,10 @@ class BaseSchedulerSolver(
         return _current_room
 
     def get_order_remaining_time(self):
-        self._wait_drone_interface()
+        if self.task.type == TaskTypes.RUN_ORDER and self.task.meta_data:
+            self._reach_run_order_trade_page(self.task.meta_data, order_list=True)
+        else:
+            self._wait_drone_interface()
         # 订单剩余时间
         execute_time = self.double_read_time(
             self._run_order_time_region(),
@@ -23561,7 +23702,7 @@ class BaseSchedulerSolver(
                             else:
                                 self.task.time = calibrated
                             logger.info(f"订单倒计时 {remaining_time}秒")
-                            self.back()
+                            self._reach_run_order_trade_page(room, order_list=False)
                             self.turn_on_room_detail(room)
                         else:
                             self._report_missed_order(room, remaining_time)
@@ -23974,12 +24115,14 @@ class BaseSchedulerSolver(
             )
             self.sleep(min(poll_interval, remaining))
 
-    def accept_order(self, *, room=None):
+    def accept_order(self, *, room=None, verify=False):
         task = getattr(self, "task", None)
         if task is not None and task.type == TaskTypes.RUN_ORDER and task.meta_data:
             self._cache_facility_state_from_current_page(task.meta_data, "trade")
             if room is None:
                 room = task.meta_data
+        if verify:
+            self._reach_run_order_trade_page(room, order_list=True)
         log_room = room
         if not isinstance(log_room, str) or not re.fullmatch(
             r"room_[1-3]_[1-3]", log_room
@@ -23996,16 +24139,19 @@ class BaseSchedulerSolver(
             else {}
         )
         wait = 0
+        order_scope = ((450, 675), (600, 750))
         # 等待订单完成
-        while self.find("order_ready", scope=((450, 675), (600, 750))) is None:
+        while self.find("order_ready", scope=order_scope) is None:
             if wait > 6:
                 break
             self.recog.update()
             self.sleep(0.5)
+            if verify:
+                self._reach_run_order_trade_page(room, order_list=True)
             wait += 1
         not_take = not getattr(task, "run_order_collect_only", False)
         collected = False
-        while self.find("order_ready", scope=((450, 675), (600, 750))) is not None:
+        while self.find("order_ready", scope=order_scope) is not None:
             if not_take:
                 # 动画过渡防抖：若首帧已充分定格则直接放行，否则最多等待 2 次采样 (~0.3s)
                 scores = self.order_reader.get_buff_scores(self.recog.img)
@@ -24036,14 +24182,28 @@ class BaseSchedulerSolver(
                 else:
                     self.order_reader.save(self.recog.img, log_group="base-scheduler")
                 not_take = False
+            if verify:
+                self._reach_run_order_trade_page(room, order_list=True)
+                if not self.find("order_ready", scope=order_scope):
+                    break
             if not collected:
                 logger.info(f"{label}：正在收取订单", extra=log_extra)
             self.tap((self.recog.w * 0.25, self.recog.h * 0.25), interval=0.5)
+            if verify:
+                # 一次提交只观察结果，避免在旧帧或动画上重复点收取。
+                deadline = monotonic() + 3 * self.performance_profile.transition_timeout
+                with self.observation_deadline(deadline):
+                    while True:
+                        self._reach_run_order_trade_page(room, order_list=True)
+                        if not self.find("order_ready", scope=order_scope):
+                            break
+                        self.sleep(self.performance_profile.poll_interval)
             collected = True
         logger.info(
             f"{label}：" + ("已收取订单" if collected else "未识别到可收取订单"),
             extra=log_extra,
         )
+        return collected
 
     def _can_refresh_idle_dorm_search(self):
         return (
@@ -24706,19 +24866,13 @@ class BaseSchedulerSolver(
                         )
                     ):
                         logger.info(f"停止{wait_time}秒等待订单完成")
-                        self.sleep(wait_time)
-                        # 等待服务器交互
-                        if self.scene() in self.waiting_scene:
-                            if not self.waiting_solver():
-                                if getattr(
-                                    self.task, "run_order_restore_pending", False
-                                ):
-                                    return self._retain_run_order_restoration()
-                                return False
+                        self._wait_for_run_order_completion(room, wait_time)
                     else:
                         self._report_missed_order(room, wait_time)
                         missed_order = True
-                    self.accept_order()
+                    if self.accept_order(verify=True) is False and not missed_order:
+                        self._report_missed_order(room, wait_time)
+                        missed_order = True
                     if self.drone_room is None or (
                         self.drone_room == room and room in self.op_data.run_order_rooms
                     ):
@@ -24731,12 +24885,7 @@ class BaseSchedulerSolver(
                                 not_customize=True,
                                 skip_enter=True,
                             )
-                    if config.conf.run_order_buffer_time > 0:
-                        while self.find("bill_accelerate") is not None:
-                            self.back(interval=0.5)
-                    else:
-                        self.back(interval=0.5)
-                        self.back(interval=0.5)
+                    self._reach_run_order_trade_page(room, order_list=False)
                 if not new_plan:
                     del plan[room]
                     if getattr(self.task, "maintenance_replacement_run", False):

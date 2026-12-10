@@ -26,6 +26,7 @@ from arknights_mower.utils.scheduler_task import SchedulerTask
         "delayed",
         "retry",
         "map_after_retry",
+        "map_after_submission",
         "stuck",
         "wrong_room",
         "secondary",
@@ -64,6 +65,7 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
             "arrange_confirm": "secondary",
             "control_central": "map",
             "room_detail": "details",
+            "nav_button": "order",
         }
         page = "details" if state["page"] == "wrong_room" else state["page"]
         return (1768, 1015) if visible.get(name) == page else None
@@ -76,6 +78,7 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
             "selection": Scene.INFRA_ARRANGE_ORDER,
             "connecting": Scene.CONNECTING,
             "secondary": Scene.INFRA_ARRANGE_CONFIRM,
+            "order": Scene.ORDER_LIST,
         }[state["page"]]
 
     def choose(names, room, **kwargs):
@@ -85,7 +88,10 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
 
     def tap(*args, **kwargs):
         if state["page"] == "details":
-            state["page"] = "selection"
+            state["page"] = "order" if args[0][0] < 200 else "selection"
+            return
+        if state["page"] == "order":
+            state["page"] = "details"
             return
         if state["page"] == "secondary":
             secondary_clicks.append(state["now"])
@@ -107,7 +113,11 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
             sleep(0.5)
             state["page"] = "details"
         else:
-            state["page"] = "selection"
+            state["page"] = (
+                "map"
+                if room_return == "map_after_submission" and confirmations == [target]
+                else "selection"
+            )
         return True
 
     def back(interval=1):
@@ -162,6 +172,12 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
     )
     solver.waiting_solver = MagicMock(side_effect=finish_submission)
     solver.tap_confirm = base_schedule.BaseSchedulerSolver.tap_confirm.__get__(solver)
+    solver._reach_run_order_trade_page = (
+        base_schedule.BaseSchedulerSolver._reach_run_order_trade_page.__get__(solver)
+    )
+    solver._wait_for_run_order_completion = (
+        base_schedule.BaseSchedulerSolver._wait_for_run_order_completion.__get__(solver)
+    )
     solver.get_agent_from_room.side_effect = observe
 
     if room_return in ("stuck", "wrong_room"):
@@ -182,7 +198,8 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
     solver.agent_arrange(task.plan)
 
     assert confirmations == [target, ORIGINAL]
-    assert len(returns) == (2 if room_return in ("retry", "map_after_retry") else 1)
+    expected_returns = {"retry": 2, "map_after_retry": 2, "map_after_submission": 0}
+    assert len(returns) == expected_returns.get(room_return, 1)
     if len(returns) == 2:
         assert returns[1] - returns[0] == pytest.approx(
             solver.performance_profile.transition_timeout
@@ -191,6 +208,8 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
         assert reentries == [
             pytest.approx(returns[1] + solver.performance_profile.transition_timeout)
         ]
+    elif room_return == "map_after_submission":
+        assert len(reentries) == 1
     else:
         assert reentries == []
     assert len(secondary_clicks) == int(room_return == "secondary")
@@ -201,7 +220,7 @@ def test_retained_selection_after_submission_verifies_room_before_reading_roster
     )
     assert observed[0] == observed[-1] == ORIGINAL
     assert observed[1:-1] and all(row == target for row in observed[1:-1])
-    solver.accept_order.assert_called_once_with()
+    solver.accept_order.assert_called_once_with(verify=True)
     solver.drone.assert_not_called()
     solver.record_selection_failure.assert_not_called()
     assert solver.op_data.get_current_room(ROOM, True) == ORIGINAL
