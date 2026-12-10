@@ -167,6 +167,12 @@ def start_service(directory, deadline=None):
     if deadline is not None:
         # 两个解释器共享同一系统单调时钟，协调进程据此限定注册等待预算。
         environment[SERVICE_DEADLINE_ENV] = repr(float(deadline))
+    options = runtime.detached_options()
+    if sys.platform == "win32":
+        # The model worker inherits the coordinator's windowless console.
+        options["creationflags"] = (
+            subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        )
     try:
         log = _open_service_log(directory)
     except OSError:
@@ -179,7 +185,7 @@ def start_service(directory, deadline=None):
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=log if log is not None else subprocess.DEVNULL,
-            **runtime.detached_options(),
+            **options,
         )
     finally:
         if log is not None:
