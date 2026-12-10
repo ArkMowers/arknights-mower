@@ -690,6 +690,98 @@ def test_runtime_exhaustion_checks_rescue_only_for_a_blocked_observed_zero(
     solver.enter_room.assert_not_called()
 
 
+@pytest.mark.parametrize("wait", ["countdown", "run_order", "both", "incomplete"])
+def test_runtime_rescue_releases_original_failure_when_wait_ends(
+    solver, monkeypatch, wait
+):
+    from arknights_mower.solvers import base_schedule
+
+    now = NOW
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    monkeypatch.setattr(emergency, "datetime", Clock)
+    setup_startup(solver)
+    solver._emergency_startup_pending = False
+    config.conf.automatic_rescue_enable = True
+    owner = solver.op_data.operators[PRIMARY[0]]
+    for name in PRIMARY:
+        solver.op_data.operators[name].mood = 24
+    owner.mood = 0
+    owner.exhaust_require = True
+    for name in COVERS:
+        solver.op_data.operators[name].mood = 0
+    cutoff = NOW + timedelta(seconds=30)
+    if wait != "run_order":
+        owner.exhaust_time = cutoff
+
+    original = SchedulerTask(
+        time=NOW, task_type=TaskTypes.EXHAUST_OFF, meta_data=owner.name
+    )
+    solver.tasks = [original]
+    solver.task = original
+    restore = SchedulerTask(
+        time=NOW,
+        task_type=TaskTypes.RUN_ORDER,
+        task_plan={"room_2_1": [PRIMARY[3]]},
+        meta_data="room_2_1",
+    )
+    restore.run_order_restore_pending = True
+    if wait in ("run_order", "both"):
+        solver.tasks.append(restore)
+
+    solver.overtake_room()
+    failure = original.execution_failure
+    solver._resume_failed_tasks()
+    assert original.execution_failure is failure
+    assert not solver._emergency_active()
+    assert not solver._failure_snapshot_changed(original, failure)
+
+    if wait != "run_order":
+        now = cutoff
+        if wait in ("countdown", "incomplete"):
+            wakeup = solver.find_next_task()
+            assert wakeup.type == TaskTypes.NOT_SPECIFIC
+            assert wakeup.time == cutoff
+            now -= timedelta(seconds=1)
+            solver._resume_failed_tasks()
+            assert solver.find_next_task() is wakeup
+            assert (
+                sum(task.type == TaskTypes.NOT_SPECIFIC for task in solver.tasks) == 1
+            )
+            now = cutoff
+            solver.tasks.remove(wakeup)
+        else:
+            solver._resume_failed_tasks()
+            assert original.execution_failure is failure
+    if wait in ("run_order", "both"):
+        solver.tasks.remove(restore)
+
+    assert not solver._failure_snapshot_changed(original, failure)
+    solver._resume_failed_tasks()
+    assert solver.find_next_task() is original
+    assert original.time == NOW
+    assert sum(task is original for task in solver.tasks) == 1
+    assert owner.time_stamp == NOW
+    if wait == "incomplete":
+        monkeypatch.setattr(
+            emergency,
+            "native_opportunity",
+            lambda *a, **kw: NativeProjection(None, False),
+        )
+    solver.overtake_room()
+    assert solver._emergency_active() is (wait != "incomplete")
+    if wait == "incomplete":
+        solver._resume_failed_tasks()
+        assert solver.find_next_task() is None
+        assert original.time == NOW
+    solver.enter_room.assert_not_called()
+
+
 def test_multiple_low_groups_competing_for_current_beds_enter(solver):
     setup_startup(solver)
     config.conf.automatic_rescue_enable = True

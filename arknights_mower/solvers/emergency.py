@@ -459,32 +459,67 @@ class EmergencyRecoveryMixin:
         self._reconcile_initial_staffing()
         self._emergency_save()
 
-    def _emergency_admit(self, *, blocked_names=None):
+    def _emergency_waits_for_order_restore(self):
+        return any(
+            getattr(task, "run_order_restore_pending", False) for task in self.tasks
+        )
+
+    def _emergency_blocked_zero_deadlines(self, names, now):
+        return {
+            name: op.working_zero_deadline(now) or now
+            for name in names
+            if (op := self.op_data.operators.get(name)) is not None
+            and op.is_working()
+            and (op.current_room, op.current_index) == (op.room, op.index)
+            and not op.mood_is_prediction
+            and op.time_stamp is not None
+            and op.time_stamp <= now
+            and op.mood == 0
+        }
+
+    def _emergency_recheck_due(self, failure):
+        names = failure.get("rescue_recheck_names")
+        if (
+            not names
+            or not config.conf.automatic_rescue_enable
+            or self._emergency_active()
+            or self._emergency_waits_for_order_restore()
+        ):
+            return False
+        now = datetime.now()
+        deadlines = self._emergency_blocked_zero_deadlines(names, now)
+        if not deadlines:
+            return False
+        recheck_at = min(deadlines.values())
+        if recheck_at > now:
+            self._ensure_ordinary_planning_wake(recheck_at)
+            return False
+        return True
+
+    def _emergency_admit(self, *, blocked_names=None, blocked_task=None):
         """预演普通轮休，核对初始化或运行中用尽下班受阻后的救急条件。"""
         if not config.conf.automatic_rescue_enable or self._emergency_active():
             return
-        if any(
-            getattr(task, "run_order_restore_pending", False) for task in self.tasks
-        ):
-            # 普通纠错先释放原驻员；救急准入不能清除这条补偿依赖。
-            logger.info("自动救急准入等待普通跑单恢复原驻员")
-            return
+        waiting_for_restore = self._emergency_waits_for_order_restore()
         now = datetime.now()
         if blocked_names is not None:
-            blocked_names = {
+            deadlines = self._emergency_blocked_zero_deadlines(blocked_names, now)
+            waiting = tuple(
                 name
-                for name in blocked_names
-                if (op := self.op_data.operators.get(name)) is not None
-                and op.is_working()
-                and (op.current_room, op.current_index) == (op.room, op.index)
-                and not op.mood_is_prediction
-                and op.time_stamp is not None
-                and op.time_stamp <= now
-                and op.mood == 0
-                and (op.working_zero_deadline(now) or now) <= now
+                for name, deadline in deadlines.items()
+                if waiting_for_restore or deadline > now
+            )
+            if waiting and blocked_task is not None:
+                blocked_task.execution_failure["rescue_recheck_names"] = waiting
+            blocked_names = {
+                name for name, deadline in deadlines.items() if deadline <= now
             }
             if not blocked_names:
                 return
+        if waiting_for_restore:
+            # 普通纠错先释放原驻员；救急准入不能清除这条补偿依赖。
+            logger.info("自动救急准入等待普通跑单恢复原驻员")
+            return
         trial = copy.copy(self)
         data = trial.op_data = self.op_data.project_arrangements([])
         estimated = []
@@ -616,6 +651,8 @@ class EmergencyRecoveryMixin:
             "next_read": now,
         }
         self.emergency_state = state
+        if blocked_task is not None:
+            blocked_task.execution_failure.pop("rescue_recheck_names", None)
         self._emergency_filter_tasks(initial=True)
         state["observed_at"] = datetime.now()
         self._initial_staffing_pending = False

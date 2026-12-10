@@ -2073,7 +2073,7 @@ class BaseSchedulerSolver(
         for room in plan.keys() - held - ready.keys():
             del plan[room]
 
-    def _resume_observed_task(self, task):
+    def _resume_observed_task(self, task, message="相关观测或安排已更新，恢复原任务"):
         from arknights_mower.utils.retained_recovery import (
             reconcile_retained_recovery,
         )
@@ -2087,7 +2087,7 @@ class BaseSchedulerSolver(
         task.__dict__.pop("product_shift_predecessors", None)
         task.__dict__.pop("process_recovery_fia_wait", None)
         self._log_arrangement(
-            "相关观测或安排已更新，恢复原任务",
+            message,
             task=task,
             log_group="credit-shop"
             if task.type in (TaskTypes.CREDIT_SHOP, TaskTypes.MAA_MALL)
@@ -2333,6 +2333,10 @@ class BaseSchedulerSolver(
                     self._restore_legacy_room_failure(task, failure)
                 elif predecessors or self._failure_snapshot_changed(task, failure):
                     self._resume_observed_task(task)
+                elif self._emergency_recheck_due(failure):
+                    self._resume_observed_task(
+                        task, "救急准入等待条件已解除，恢复原任务"
+                    )
                 else:
                     continue
             if getattr(task, "arrangement_failures", None):
@@ -2802,7 +2806,7 @@ class BaseSchedulerSolver(
                 if not any(queued is self.task for queued in self.tasks):
                     self.tasks.append(self.task)
                 self._retain_failed_task(self.task, msg, [])
-                self._emergency_admit(blocked_names=candidates)
+                self._emergency_admit(blocked_names=candidates, blocked_task=self.task)
             self.skip()
 
     def _has_pending_exhausted_shift(self, candidates, *, request_names=None):
