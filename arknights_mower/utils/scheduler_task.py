@@ -551,34 +551,13 @@ def _sort_dispatch_tasks(tasks, now, op_data=None):
     due_priority = {
         id(task) for task in _priority_tasks(tasks, op_data) if task.time <= now
     }
-    # 救急让行后，目标仍可派发且落在原操作时段内才保留让行。
-    active_ids = {id(task) for task in tasks}
-    yielding, yield_targets = set(), set()
-    for task in tasks:
-        handoff = getattr(task, "emergency_priority_yield", None)
-        if handoff is None:
-            continue
-        target, finish = handoff
-        if (
-            id(target) in active_ids
-            and target.time <= finish
-            and (target.type != TaskTypes.SWAP_SUPPORT or config.conf.mastery_enabled)
-        ):
-            yielding.add(id(task))
-            yield_targets.add(id(target))
-        else:
-            del task.emergency_priority_yield
     initial_fia_due = any(
         getattr(task, "initial_fia", False) and task.time <= now for task in tasks
     )
     tasks.sort(
         key=lambda task: (
             bool(getattr(task, "execution_failure", None)),
-            not (
-                getattr(task, "emergency_takeover", False)
-                and task.time <= now
-                and id(task) not in yielding
-            ),
+            not (getattr(task, "emergency_takeover", False) and task.time <= now),
             id(task) not in due_priority,
             not (
                 initial_fia_due
@@ -595,10 +574,31 @@ def _sort_dispatch_tasks(tasks, now, op_data=None):
                 and task.time <= now
             ),
             not (getattr(task, "strict_mood_limit", False) and task.time <= now),
-            id(task) not in yield_targets,
             task.time,
         )
     )
+    # 只移动让行的接管任务，保留关键任务之间的优先级和时序。
+    for task in tasks.copy():
+        handoff = getattr(task, "emergency_priority_yield", None)
+        if handoff is None:
+            continue
+        target, finish = handoff
+        target_index = next(
+            (index for index, pending in enumerate(tasks) if pending is target), None
+        )
+        if (
+            target_index is None
+            or target.time > finish
+            or target.type == TaskTypes.SWAP_SUPPORT
+            and not config.conf.mastery_enabled
+        ):
+            del task.emergency_priority_yield
+            continue
+        task_index = next(
+            index for index, pending in enumerate(tasks) if pending is task
+        )
+        if task_index < target_index:
+            tasks.insert(target_index, tasks.pop(task_index))
 
 
 def _advance_mood_limit_releases(

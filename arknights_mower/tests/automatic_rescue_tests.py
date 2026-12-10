@@ -3331,3 +3331,61 @@ def test_infra_main_dispatches_order_restoration_then_resumes_rescue(
     solver.infra_main()
     assert takeover not in solver.tasks
     assert solver.op_data.get_current_room(source, True) == [COVERS[1]]
+
+
+@pytest.mark.usefixtures("offline_maintenance")
+@pytest.mark.parametrize(
+    "earlier_type,initial_delay,earlier_delay,changed_delay",
+    [(TaskTypes.RUN_ORDER, 30, 45, 90), (TaskTypes.SWAP_SUPPORT, 15, 25, 40)],
+)
+def test_rescheduled_yield_target_does_not_delay_earlier_priority_wakeup(
+    solver, monkeypatch, earlier_type, initial_delay, earlier_delay, changed_delay
+):
+    from arknights_mower.solvers import base_schedule, growth
+
+    config.conf.enable_mastery = earlier_type == TaskTypes.SWAP_SUPPORT
+    config.conf.maa_rg_enable = False
+    monkeypatch.setattr(growth, "run_growth", MagicMock())
+    monkeypatch.setattr(
+        base_schedule.task_template, "render", MagicMock(return_value="")
+    )
+    for method in (
+        "_refresh_workshop_inventory",
+        "_schedule_maintenance_backup_check",
+        "_stop_after_round",
+        "_idle_sleep",
+        "handle_idle_action",
+        "check_current_focus",
+    ):
+        monkeypatch.setattr(solver, method, MagicMock())
+    solver.task_count = 0
+    solver._arrangement_room_budget = MagicMock(return_value=timedelta(seconds=120))
+
+    plan = {"room_1_2": [COVERS[1]]}
+    takeover = SchedulerTask(time=NOW, task_plan=plan)
+    takeover.emergency_takeover = takeover.emergency_staffing = True
+    target = SchedulerTask(
+        time=NOW + timedelta(seconds=initial_delay),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_1_1",
+    )
+    earlier = SchedulerTask(
+        time=NOW + timedelta(seconds=earlier_delay),
+        task_type=earlier_type,
+        meta_data="room_1_3" if earlier_type == TaskTypes.RUN_ORDER else "",
+    )
+    solver.tasks, solver.task = [takeover, target, earlier], takeover
+    assert solver._defer_arrangement_for_priority_task("room_1_2", plan)
+    assert solver.find_next_task() is target
+
+    target.time = NOW + timedelta(seconds=changed_delay)
+    solver.rest_until_next_task()
+    solver._idle_sleep.assert_called_once_with(earlier_delay, round_end=True)
+    assert solver.find_next_task() is earlier
+    assert takeover.time == NOW and takeover.plan is plan and takeover.retains_execution
+
+    solver.tasks.remove(earlier)
+    solver._idle_sleep.reset_mock()
+    solver.rest_until_next_task()
+    solver._idle_sleep.assert_called_once_with(changed_delay, round_end=True)
+    assert solver.find_next_task() is target
