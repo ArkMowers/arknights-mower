@@ -14,6 +14,7 @@ from arknights_mower.solvers.base_mixin import RoomEntryUnconfirmed
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils import solver as solver_utils
 from arknights_mower.utils.device.application import DeviceControl
+from arknights_mower.utils.device.device import Device
 from arknights_mower.utils.device.droidcast import DroidCastError
 from arknights_mower.utils.device.io_budget import io_timeout
 from arknights_mower.utils.device.screenshot_backend import ScreenshotSession
@@ -479,7 +480,14 @@ def test_routine_drone_room_entry_failure_keeps_original_wake_time(
 
 @pytest.mark.parametrize(
     "step",
-    ["room_entry", "confirm", "capture", "capture_timeout", "capture_http_timeout"],
+    [
+        "room_entry",
+        "confirm",
+        "capture",
+        "capture_timeout",
+        "capture_http_timeout",
+        "touch_display",
+    ],
 )
 def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch, step):
     solver, _, clock = idle_drone
@@ -527,6 +535,27 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
             type(solver)._confirm_drone_count(solver, 5)
 
         solver.drone = Mock(side_effect=confirm)
+    elif step == "touch_display":
+        monkeypatch.setattr(config, "MNT_COMPATIBILITY_MODE", True)
+        control = DeviceControl(lambda: config.conf, Mock(), session=Mock())
+        control._state = "connected"
+        device = Device.__new__(Device)
+        device.device_id = "device"
+        device._profile = config.conf.device.model_copy(
+            update={"touch_backend": "maatouch"}
+        )
+        device.control = Mock()
+        device.control.input_alive.return_value = True
+        device.session_control = control
+
+        def read_display(command):
+            assert "DisplayFrames" in command
+            sleep(io_timeout(1.25))
+            io_timeout(0)
+
+        device.client = SimpleNamespace(run=Mock(side_effect=read_display))
+        control._device = device
+        solver.drone = Mock(side_effect=lambda *a, **kw: device.tap((1440, 864)))
     else:
         control = DeviceControl(lambda: config.conf, Mock(), session=Mock())
         control._screenshot = ScreenshotSession(config.conf.device, "windows")
@@ -554,6 +583,10 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
         control.recover.assert_not_called()
         assert control._session_error is None
         assert control._last_error is None
+    elif step == "touch_display":
+        device.client.run.assert_called_once()
+        device.control.tap.assert_not_called()
+        assert control.execute(lambda target: None).ok
     else:
         assert taps
         assert all(elapsed < 1 for elapsed, _ in taps)

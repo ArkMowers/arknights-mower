@@ -1021,9 +1021,13 @@ class Device:
         if self.profile.touch_backend == "maatouch":
             try:
                 frames = self.display_frames()
-            except MowerExit:
+            except (MowerExit, DeviceIOBudgetExhausted):
                 raise
             except Exception as exc:
+                if isinstance(exc, TimeoutError) and not getattr(
+                    exc, "cleanup_failed", False
+                ):
+                    io_timeout(0)
                 raise TouchFailure(
                     self.profile,
                     __system__,
@@ -1093,9 +1097,7 @@ class Device:
                 except (MowerExit, TouchFailure):
                     raise
                 except Exception as exc:
-                    if not input_started and isinstance(
-                        exc, (DeviceRecoveryError, DeviceIOBudgetExhausted)
-                    ):
+                    if not input_started and isinstance(exc, DeviceRecoveryError):
                         raise
                     delivery_unknown = input_started and (
                         getattr(
@@ -1105,6 +1107,12 @@ class Device:
                         )
                         is not False
                     )
+                    if (
+                        isinstance(exc, DeviceIOBudgetExhausted)
+                        and not delivery_unknown
+                        and not getattr(exc, "cleanup_failed", False)
+                    ):
+                        raise
                     failure = TouchFailure(
                         config.conf.device,
                         __system__,
