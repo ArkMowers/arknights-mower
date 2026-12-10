@@ -3389,3 +3389,38 @@ def test_rescheduled_yield_target_does_not_delay_earlier_priority_wakeup(
     solver.rest_until_next_task()
     solver._idle_sleep.assert_called_once_with(changed_delay, round_end=True)
     assert solver.find_next_task() is target
+
+
+@pytest.mark.usefixtures("offline_maintenance")
+@pytest.mark.parametrize("order_delay,clue_fits", [(30, False), (230, True)])
+def test_yielded_rescue_keeps_window_protection_for_due_clue_task(
+    solver, pending_normal_order, order_delay, clue_fits
+):
+    from arknights_mower.utils.scheduler_task import estimate_task_duration
+
+    make_episode(solver)
+    solver._emergency_startup_pending = False
+    solver._emergency_tick = MagicMock()
+    solver._run_clue_flow = MagicMock(return_value=True)
+    solver._arrangement_room_budget = MagicMock(return_value=timedelta(seconds=240))
+
+    plan = {"room_1_2": [COVERS[1]]}
+    takeover = SchedulerTask(time=NOW, task_plan=plan)
+    takeover.emergency_takeover = takeover.emergency_staffing = True
+    order = SchedulerTask(
+        time=NOW + timedelta(seconds=order_delay),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_1_1",
+    )
+    clue = SchedulerTask(time=NOW, task_type=TaskTypes.CLUE_PARTY)
+    assert estimate_task_duration(clue, op_data=solver.op_data) == timedelta(minutes=3)
+    solver.tasks, solver.task = [takeover, clue, order], takeover
+    assert solver._defer_arrangement_for_priority_task("room_1_2", plan)
+    assert solver.find_next_task() is (clue if clue_fits else order)
+
+    solver.task = clue
+    solver.infra_main()
+    assert solver._run_clue_flow.called is clue_fits
+    assert (clue in solver.tasks) is not clue_fits
+    assert order.time == NOW + timedelta(seconds=order_delay)
+    assert takeover.time == NOW and takeover.plan is plan and takeover.retains_execution

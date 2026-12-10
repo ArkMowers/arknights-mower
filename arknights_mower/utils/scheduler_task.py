@@ -420,16 +420,32 @@ def protect_priority_tasks(
     active = task_view(tasks, TaskScope.DISPATCH, op_data)
     active_ids = {id(task) for task in active}
     waiting = [task for task in tasks if id(task) not in active_ids]
+    ready, yielding = [], []
+    for task in active:
+        handoff = getattr(task, "emergency_priority_yield", None)
+        if handoff is not None:
+            target, finish = handoff
+            if (
+                id(target) in active_ids
+                and target.time <= finish
+                and (
+                    target.type != TaskTypes.SWAP_SUPPORT or config.conf.mastery_enabled
+                )
+            ):
+                yielding.append(task)
+                continue
+            del task.emergency_priority_yield
+        ready.append(task)
     if any(
         getattr(task, "emergency_takeover", False) and task.time <= now
-        for task in active
+        for task in ready
     ):
-        _sort_dispatch_tasks(active, now, op_data)
-        dispatch_queue[:] = active + waiting
+        _sort_dispatch_tasks(ready, now, op_data)
+        dispatch_queue[:] = ready + yielding + waiting
         return
     # 保留任务只在临时副本上计算避让时间，派发队列仍使用原任务和原时间。
     originals = {}
-    tasks = active
+    tasks = ready
     # 到期切换共用一次巡检和执行窗口，不能把其中几个站塞到关键任务前。
     batch = [
         task
@@ -456,27 +472,30 @@ def protect_priority_tasks(
             tasks[index] = projected
     for task in tasks:
         simplify_dorm_fill(task, tasks, now, op_data)
-    swaps = sorted(
-        (
-            t
-            for t in tasks
-            if config.conf.mastery_enabled and t.type == TaskTypes.SWAP_SUPPORT
-        ),
-        key=lambda t: t.time,
-    )
-    _advance_support_swaps_for_maintenance(
-        swaps, run_order_delay, execution_time, now, op_data, tasks
-    )
-    for swap in swaps:
-        _advance_swap_before_orders(tasks, swap, now, execution_time, op_data)
+    # 接管让行期间保留关键任务原有时刻，复核其他工作能否在其之前完成。
+    if not yielding:
+        swaps = sorted(
+            (
+                t
+                for t in tasks
+                if config.conf.mastery_enabled and t.type == TaskTypes.SWAP_SUPPORT
+            ),
+            key=lambda t: t.time,
+        )
+        _advance_support_swaps_for_maintenance(
+            swaps, run_order_delay, execution_time, now, op_data, tasks
+        )
+        for swap in swaps:
+            _advance_swap_before_orders(tasks, swap, now, execution_time, op_data)
     _schedule_priority_tasks(tasks, execution_time, now, op_data)
-    _advance_mood_limit_releases(
-        tasks,
-        run_order_delay,
-        0.75 if execution_time is None else execution_time,
-        now,
-        op_data,
-    )
+    if not yielding:
+        _advance_mood_limit_releases(
+            tasks,
+            run_order_delay,
+            0.75 if execution_time is None else execution_time,
+            now,
+            op_data,
+        )
     _sort_dispatch_tasks(tasks, now, op_data)
     expanded = []
     for task in tasks:
@@ -488,7 +507,7 @@ def protect_priority_tasks(
             expanded.extend(batch)
         else:
             expanded.append(original)
-    dispatch_queue[:] = expanded + waiting
+    dispatch_queue[:] = expanded + yielding + waiting
 
 
 def _advance_support_swaps_for_maintenance(
@@ -577,28 +596,6 @@ def _sort_dispatch_tasks(tasks, now, op_data=None):
             task.time,
         )
     )
-    # 只移动让行的接管任务，保留关键任务之间的优先级和时序。
-    for task in tasks.copy():
-        handoff = getattr(task, "emergency_priority_yield", None)
-        if handoff is None:
-            continue
-        target, finish = handoff
-        target_index = next(
-            (index for index, pending in enumerate(tasks) if pending is target), None
-        )
-        if (
-            target_index is None
-            or target.time > finish
-            or target.type == TaskTypes.SWAP_SUPPORT
-            and not config.conf.mastery_enabled
-        ):
-            del task.emergency_priority_yield
-            continue
-        task_index = next(
-            index for index, pending in enumerate(tasks) if pending is task
-        )
-        if task_index < target_index:
-            tasks.insert(target_index, tasks.pop(task_index))
 
 
 def _advance_mood_limit_releases(
