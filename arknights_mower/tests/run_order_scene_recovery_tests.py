@@ -156,6 +156,71 @@ def test_return_from_order_page_uses_the_arrow_in_the_combined_navigation_bar(tr
     solver.back.assert_not_called()
 
 
+@pytest.mark.parametrize("page", ["roster", "room", "orders"])
+def test_navigation_rechecks_the_target_page_before_one_retry(trade, page):
+    solver, state = trade
+    returning = page == "orders"
+    state.scene = Scene.ORDER_LIST if returning else Scene.INFRA_DETAILS
+    panel_open = page == "roster"
+    find = solver.find
+    sleep = solver.sleep
+    clicks = []
+
+    def visible(name, **kwargs):
+        if name == "arrange_check_in_on" and panel_open:
+            return (100, 410)
+        return find(name, **kwargs)
+
+    def tap(pos, *, interval):
+        nonlocal panel_open
+        clicks.append((pos, state.now))
+        if len(clicks) == 2:
+            if panel_open:
+                panel_open = False
+            else:
+                state.scene = Scene.INFRA_DETAILS if returning else Scene.ORDER_LIST
+        if len(clicks) == 3:
+            state.scene = Scene.ORDER_LIST
+        sleep(interval)
+
+    solver.find = visible
+    solver.tap = tap
+    solver._reach_run_order_trade_page(ROOM, order_list=not returning)
+
+    assert len(clicks) == (3 if page == "roster" else 2)
+    assert clicks[0][0] == clicks[1][0]
+    assert clicks[1][1] - clicks[0][1] >= 1
+    if page == "roster":
+        assert clicks[2][0] == (96, 1026)
+
+
+def test_order_wait_keeps_the_network_budget_and_original_completion_time(trade):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    sleep = solver.sleep
+
+    def connect_during_wait(seconds):
+        sleep(seconds)
+        if state.now == 3:
+            state.scene = Scene.CONNECTING
+
+    def resume_after_connection():
+        sleep(10)
+        state.scene = Scene.ORDER_LIST
+        state.ready = True
+        return True
+
+    solver.sleep = connect_during_wait
+    solver.waiting_solver = Mock(side_effect=resume_after_connection)
+    solver.tap = Mock()
+
+    solver._wait_for_run_order_completion(ROOM, 10)
+
+    solver.waiting_solver.assert_called_once_with()
+    solver.tap.assert_not_called()
+    assert state.ready and state.now == 13
+
+
 def test_order_collection_stops_after_a_single_unconfirmed_click(trade):
     solver, state = trade
     state.scene = Scene.ORDER_LIST

@@ -17650,11 +17650,23 @@ class BaseSchedulerSolver(
         """只在已核实的目标房间操作，转场中先等反馈。"""
         profile = self.performance_profile
         deadline = monotonic() + 3 * profile.transition_timeout
-        actions = set()
-        with self.observation_deadline(deadline):
-            while True:
+        network_scenes = {Scene.CONNECTING, Scene.LOADING}
+        actions = {}
+        reentered = False
+        retry_delay = max(1.0, 2 * profile.poll_interval)
+        while True:
+            with self.observation_deadline(deadline):
                 self._observation_remaining()
                 scene = self.scene()
+            if scene in network_scenes:
+                # 联网等待沿用原预算和跑单补偿。出单时点由调用方继续管理。
+                network_scenes.remove(scene)
+                started = monotonic()
+                if not self.waiting_solver():
+                    raise RecognizeError("跑单联网等待超时")
+                deadline += monotonic() - started
+                continue
+            with self.observation_deadline(deadline):
                 if scene in (Scene.INFRA_DETAILS, Scene.ORDER_LIST) and (
                     self.detect_room() == room and not self.find("double_confirm/main")
                 ):
@@ -17671,21 +17683,22 @@ class BaseSchedulerSolver(
                             "打开订单页",
                             (self.recog.w * 0.05, self.recog.h * 0.95),
                         )
-                    if pos and action not in actions:
-                        actions.add(action)
+                    attempts, retry_at = actions.get(action, (0, 0))
+                    now = monotonic()
+                    if pos and attempts < 2 and now >= retry_at:
+                        # sleep 会清除旧截图。只有新帧仍显示同房入口才允许补点。
+                        actions[action] = (attempts + 1, now + retry_delay)
                         self.tap(pos, interval=profile.poll_interval)
                         continue
                 elif (
                     scene == Scene.INFRA_MAIN
-                    and "重进贸易站" not in actions
+                    and not reentered
                     and self.find("control_central")
                     and not self.find("double_confirm/main")
                 ):
-                    actions.add("重进贸易站")
+                    reentered = True
                     # 地图已证明先前的房内操作不再生效。重进后可再打开目标页面一次。
-                    actions.difference_update(
-                        ("退回贸易站", "收起进驻面板", "打开订单页")
-                    )
+                    actions.clear()
                     logger.info("%s 跑单退到基建总览，重新进入目标贸易站", room)
                     try:
                         self.enter_room(room, max_attempts=1)
@@ -24892,19 +24905,15 @@ class BaseSchedulerSolver(
                     # 此时才进入订单页读倒计时，避免换人前往返进入房间。
                     wait_time = self.get_order_remaining_time()
                     logger.debug(f"订单剩余时间 {wait_time} 秒")
-                    if (
-                        0
-                        < wait_time
-                        < (
-                            run_order_entry_seconds(self.task, config.conf)
-                            + run_order_network_allowance(self.task)
-                        )
-                    ):
-                        logger.info(f"停止{wait_time}秒等待订单完成")
-                        self._wait_for_run_order_completion(room, wait_time)
-                    else:
+                    window_end = run_order_entry_seconds(
+                        self.task, config.conf
+                    ) + run_order_network_allowance(self.task)
+                    if wait_time > 0 and wait_time >= window_end:
                         self._report_missed_order(room, wait_time)
                         missed_order = True
+                    elif wait_time > 0:
+                        logger.info(f"停止{wait_time}秒等待订单完成")
+                        self._wait_for_run_order_completion(room, wait_time)
                     if self.accept_order(verify=True) is False and not missed_order:
                         self._report_missed_order(room, None)
                         missed_order = True
