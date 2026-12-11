@@ -7,6 +7,7 @@ import math
 import threading
 from bisect import bisect_left
 from collections import OrderedDict
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
@@ -452,6 +453,8 @@ class CalculatedMood:
         return MappingProxyType(moods), MappingProxyType(rates)
 
     def _snapshot(self, now=None):
+        if now is None and getattr(_runtime, "dorm_model", None) is self:
+            now = self.at
         if now is None:
             self.advance(max(datetime.now(), self.at or datetime.min))
             moods = self._known_moods()
@@ -474,6 +477,27 @@ class CalculatedMood:
         cached.move_to_end(key)
         return cached[key]
 
+    @contextmanager
+    def apply_dorm_readings(self, owner, observed_at):
+        """用旧阵容结算到本次读房，再按核对后的阵容依次校准实读心情。"""
+        at = max(observed_at, self.at or datetime.min)
+        self.advance(at)
+        previous_positions = self.positions
+        samples = []
+        _runtime.dorm_model = self
+        _runtime.dorm_samples = samples
+        try:
+            yield
+        finally:
+            del _runtime.dorm_model, _runtime.dorm_samples
+        sync_model(owner, at, advance_clock=False)
+        for name, position in self.positions.items():
+            if previous_positions.get(name, ("", -1)) != position:
+                self.barriers[name] = at
+                self.revision += 1
+        for name, value, sampled_at in samples:
+            self.observe(name, value, sampled_at)
+
     def observe(self, name, value, observed_at=None):
         observed_at = observed_at or datetime.now()
         if (
@@ -482,6 +506,9 @@ class CalculatedMood:
             or not 0 <= value <= 24
         ):
             return False
+        if getattr(_runtime, "dorm_model", None) is self:
+            _runtime.dorm_samples.append((name, value, observed_at))
+            return True
         barrier = max(
             (
                 stamp
@@ -512,7 +539,10 @@ class CalculatedMood:
 
     def move(self, name, room, index, now=None):
         position = (room, index)
-        if self.positions.get(name) == position:
+        if (
+            getattr(_runtime, "dorm_model", None) is self
+            or self.positions.get(name) == position
+        ):
             return
         now = max(now or datetime.now(), self.at or datetime.min)
         self.advance(now)
@@ -722,6 +752,8 @@ def sync_model(owner, now=None, *, advance_clock=True):
     from arknights_mower.utils import config
 
     model = owner.mood_model
+    if getattr(_runtime, "dorm_model", None) is model:
+        return model
     now = now or getattr(owner, "_projection_now", None) or datetime.now()
     stages = dict(known_operator_stages(owner))
     levels = _facility_levels(owner)

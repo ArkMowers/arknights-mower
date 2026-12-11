@@ -354,6 +354,69 @@ def test_multi_source_ordinary_read_tracks_measured_recipient(
     assert results == [("芬", -4, -4.55), ("香草", -4.55, -4)]
 
 
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_dorm_read_calculates_only_observed_rosters(
+    dorm_solver, five_slot_room, monkeypatch, interrupt, caplog
+):
+    from arknights_mower.utils.operators import Operator
+
+    room = dorm_recovery_tests.ROOM
+    old_names = ["杜林", "车尔尼", "爱丽丝", "岳羽由加莉"]
+    for op in dorm_solver.op_data.operators.values():
+        if op.current_room == room:
+            op.current_room, op.current_index = "", -1
+    data = enable(dorm_solver, monkeypatch)
+    for index, name in enumerate(old_names):
+        if name not in data.operators:
+            data.add(Operator(name, ""))
+        op = data.operators[name]
+        op.current_room, op.current_index = room, index
+        data.mood_model.observe(name, 24, NOW)
+    sync_model(data, NOW)
+    reader, _, _, names, _ = five_slot_room(False, empty=(4,))
+    names[:] = ["杜林", "聆音", "黑键", "岳羽由加莉", ""]
+    reader.op_data = data
+    reader.detect_room.return_value = room
+    reader.sleep = lambda _: reader.recog.update()
+
+    def read_mood(image):
+        if interrupt and image[0, 0] == 14:
+            raise RuntimeError("宿舍读房中断")
+        return 19 if image[0, 0] == 13 else 24
+
+    reader.read_accurate_mood = read_mood
+    save = MagicMock()
+    monkeypatch.setattr("arknights_mower.solvers.record.save_agent_action", save)
+    monkeypatch.setattr(calculated_mood, "datetime", datetime)
+    data.mood_model.at = datetime.now()
+    seen = []
+    rates = calculated_mood.shared_rates
+
+    def record(payload):
+        seen.append(payload["rooms"][room]["roster"].copy())
+        return rates(payload)
+
+    monkeypatch.setattr(calculated_mood, "shared_rates", record)
+    if interrupt:
+        with pytest.raises(RuntimeError, match="宿舍读房中断"):
+            reader.get_agent_from_room(room)
+        assert data.get_current_room(room, True) == [*old_names, ""]
+        assert data.mood_model.rooms[room]["roster"] == old_names
+        save.assert_not_called()
+        interrupt = False
+
+    rows = reader.get_agent_from_room(room)
+    assert [row["agent"] for row in rows] == names
+    assert data.calculated_mood_rate("黑键") is not None
+    assert names[:-1] in seen
+    assert all(roster in (old_names, names[:-1]) for roster in seen), seen
+    assert "黑键的单回来源尚未确定" not in caplog.text
+    stamp = data.mood_model.observed["黑键"]
+    assert data.operators["黑键"].time_stamp == stamp
+    stored = next(call for call in save.call_args_list if call.args[0] == "黑键")
+    assert stored.kwargs["current_time"] == stamp
+
+
 def test_new_room_read_overrides_a_cached_recipient_after_promotion(
     solver, monkeypatch
 ):

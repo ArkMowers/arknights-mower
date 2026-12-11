@@ -241,6 +241,7 @@ def save_action_to_sqlite_decorator(func):
         preserve_depletion_rate=False,
         *,
         group_transitions=None,
+        sampled_at=None,
     ):
         agent = self.operators[name]  # 干员
 
@@ -253,6 +254,8 @@ def save_action_to_sqlite_decorator(func):
             if group_transitions is not None
             else {}
         )
+        if sampled_at is not None:
+            recovery_context["sampled_at"] = sampled_at
         result = func(
             self,
             name,
@@ -277,7 +280,7 @@ def save_action_to_sqlite_decorator(func):
             related_operator=related_operator,
             mood_event=mood_event
             or ("crafting" if current_room == "factory" else None),
-            current_time=recorded_at,
+            current_time=recorded_at or sampled_at,
             context_key=mood_context(self, current_room),
             current_index=current_index,
         )
