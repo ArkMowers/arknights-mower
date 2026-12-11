@@ -93,6 +93,43 @@ def test_selection_wait_reenters_and_reselects_with_original_confirmation_time(
     assert state.now == 9
 
 
+@pytest.mark.parametrize("retained", [True, False])
+def test_selection_wait_rechecks_tentative_roster_after_network(
+    trade, monkeypatch, retained
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    sleep = solver.sleep
+
+    def connect_during_wait(seconds):
+        sleep(seconds)
+        if state.now == 3:
+            state.scene = Scene.CONNECTING
+
+    def resume_after_connection():
+        sleep(10)
+        state.scene = Scene.INFRA_ARRANGE_ORDER
+        return True
+
+    solver.sleep = connect_during_wait
+    solver.waiting_solver = Mock(side_effect=resume_after_connection)
+    solver.wait_for_arranged_agents = Mock(return_value=["但书"] if retained else None)
+    solver.choose_agent = Mock()
+    monkeypatch.setattr(base, "run_order_buffer_seconds", lambda *args: 30)
+
+    solver._wait_for_run_order_selection(ROOM, 10)
+
+    solver.waiting_solver.assert_called_once_with()
+    solver.wait_for_arranged_agents.assert_called_once_with(["但书"], quick_check=True)
+    if retained:
+        solver.choose_agent.assert_not_called()
+    else:
+        solver.choose_agent.assert_called_once_with(["但书"], ROOM, fast_mode=False)
+    solver.enter_room.assert_not_called()
+    solver.back.assert_not_called()
+    assert state.now == 13
+
+
 def test_order_wait_reopens_after_late_map_and_during_countdown_then_collects(trade):
     solver, state = trade
     sleep = solver.sleep

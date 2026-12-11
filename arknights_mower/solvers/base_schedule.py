@@ -17595,6 +17595,7 @@ class BaseSchedulerSolver(
         profile = self.performance_profile
         selection = (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
         transition = (Scene.CONNECTING, Scene.LOADING, Scene.UNKNOWN, Scene.UNDEFINED)
+        network_scenes = {Scene.CONNECTING, Scene.LOADING}
         recovery_left = 2
         while True:
             scene = self.scene()
@@ -17623,12 +17624,19 @@ class BaseSchedulerSolver(
                 now + 3 * profile.transition_timeout,
             )
             logger.info("%s 跑单确认前选人页已变化，恢复暂选名单", room)
-            with self.observation_deadline(deadline):
-                # 先让遮挡或转场消失。若暂选已经返回，无需退页或重新选择。
-                if scene in transition:
-                    while self.scene() in transition:
-                        self.sleep(profile.poll_interval)
-                    if self.scene() in selection:
+            if scene in transition:
+                while scene in transition:
+                    if scene in network_scenes:
+                        deadline = self._wait_for_run_order_network(
+                            scene, deadline, network_scenes
+                        )
+                    else:
+                        with self.observation_deadline(deadline):
+                            self.sleep(profile.poll_interval)
+                    scene = self.scene()
+                if scene in selection:
+                    # 若暂选仍在，核对后沿用，不退页也不重复选择。
+                    with self.observation_deadline(deadline):
                         self.require_agent_selection_page()
                         target = [name for name in self.task.plan[room] if name]
                         if (
@@ -17638,13 +17646,24 @@ class BaseSchedulerSolver(
                             self.choose_agent(
                                 self.task.plan[room], room, fast_mode=False
                             )
-                        continue
-                self._reach_run_order_trade_page(room, order_list=False)
+                    continue
+            deadline = self._reach_run_order_trade_page(
+                room, order_list=False, deadline=deadline, network_scenes=network_scenes
+            )
+            with self.observation_deadline(deadline):
                 self.turn_on_room_detail(room)
                 self._open_room_selection(room)
                 self.choose_agent(
                     self.task.plan[room], room, fast_mode=False, fresh_room_entry=True
                 )
+
+    def _wait_for_run_order_network(self, scene, deadline, network_scenes):
+        # 联网等待沿用原预算和跑单补偿。只顺延观察截止时间。
+        network_scenes.remove(scene)
+        started = monotonic()
+        if not self.waiting_solver():
+            raise RecognizeError("跑单联网等待超时")
+        return deadline + (monotonic() - started)
 
     def _reach_run_order_trade_page(
         self, room, *, order_list, deadline=None, network_scenes=None
@@ -17663,12 +17682,9 @@ class BaseSchedulerSolver(
                 self._observation_remaining()
                 scene = self.scene()
             if scene in network_scenes:
-                # 联网等待沿用原预算和跑单补偿。出单时点由调用方继续管理。
-                network_scenes.remove(scene)
-                started = monotonic()
-                if not self.waiting_solver():
-                    raise RecognizeError("跑单联网等待超时")
-                deadline += monotonic() - started
+                deadline = self._wait_for_run_order_network(
+                    scene, deadline, network_scenes
+                )
                 continue
             with self.observation_deadline(deadline):
                 if scene in (Scene.INFRA_DETAILS, Scene.ORDER_LIST) and (
