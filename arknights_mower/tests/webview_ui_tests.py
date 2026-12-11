@@ -47,21 +47,21 @@ class TestLinuxWebviewBackendError(unittest.TestCase):
                     f"if '{backend}' != os.environ['AVAILABLE_BACKEND']:\n"
                     f"    raise {error}('unavailable')\n"
                 )
-            for gui, kde, available, expected in (
+            for requested_gui, kde, available, expected in (
                 ("", False, "qt", ["gtk", "qt"]),
                 ("", True, "qt", ["qt"]),
                 ("gtk", True, "gtk", ["gtk"]),
                 ("qt", False, "", ["qt", "gtk"]),
             ):
                 with (
-                    self.subTest(gui=gui, kde=kde, available=available),
+                    self.subTest(gui=requested_gui, kde=kde, available=available),
                     mock.patch("webview_ui.platform.system", return_value="Linux"),
                     mock.patch.dict(
                         os.environ,
                         PYTHONPATH=temporary,
                         PROBE_RECORD=str(record),
                         AVAILABLE_BACKEND=available or "unavailable",
-                        PYWEBVIEW_GUI=gui,
+                        PYWEBVIEW_GUI=requested_gui,
                     ),
                 ):
                     if kde:

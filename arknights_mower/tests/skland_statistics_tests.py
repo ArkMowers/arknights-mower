@@ -560,7 +560,7 @@ class SklandRouteTests(unittest.TestCase):
             patch.object(skland_view, "fetch_pair_rewards") as fetch,
             patch.object(skland_view, "get_path") as get_path,
         ):
-            for method, path in (
+            for method, route in (
                 ("GET", "/skland/rewards"),
                 ("HEAD", "/skland/rewards"),
                 ("GET", "/skland/rewards?month=2026-10"),
@@ -569,7 +569,7 @@ class SklandRouteTests(unittest.TestCase):
                 for headers in ({}, {"token": "wrong"}):
                     self.assertEqual(
                         self.client.open(
-                            path, method=method, headers=headers
+                            route, method=method, headers=headers
                         ).status_code,
                         403,
                     )
