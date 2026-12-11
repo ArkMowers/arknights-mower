@@ -221,6 +221,68 @@ def test_order_wait_keeps_the_network_budget_and_original_completion_time(trade)
     assert state.ready and state.now == 13
 
 
+def test_zero_countdown_refresh_waits_for_network_before_reopening(trade):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    solver.digit_reader = Mock()
+    solver.digit_reader.get_time.return_value = "00:00:00"
+    solver.recog.gray.shape = (1080, 1920)
+
+    def wait_for_network():
+        solver.sleep(9)
+        state.scene = Scene.INFRA_DETAILS
+        return True
+
+    def tap(pos, *, interval):
+        if pos == (68, 56):
+            state.scene = Scene.CONNECTING
+        elif pos == (96, 1026):
+            assert state.scene == Scene.INFRA_DETAILS
+            state.scene = Scene.ORDER_LIST
+            state.ready = True
+        else:
+            assert pos == (480, 270) and state.ready
+            state.ready = False
+        solver.sleep(interval)
+
+    solver.waiting_solver = Mock(side_effect=wait_for_network)
+    solver.tap = Mock(side_effect=tap)
+
+    assert solver.accept_order(verify=True) is True
+
+    solver.waiting_solver.assert_called_once_with()
+    assert [click.args[0] for click in solver.tap.call_args_list] == [
+        (68, 56),
+        (96, 1026),
+        (480, 270),
+    ]
+
+
+def test_single_collection_click_waits_for_network_to_confirm_result(trade):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    state.ready = True
+
+    def tap(pos, *, interval):
+        state.scene = Scene.CONNECTING
+        solver.sleep(interval)
+
+    def wait_for_network():
+        solver.sleep(9)
+        state.scene = Scene.ORDER_LIST
+        state.ready = False
+        return True
+
+    solver.tap = Mock(side_effect=tap)
+    solver.waiting_solver = Mock(side_effect=wait_for_network)
+
+    assert solver.accept_order(verify=True) is True
+
+    solver.tap.assert_called_once_with((480, 270), interval=0.5)
+    solver.waiting_solver.assert_called_once_with()
+    assert state.now == 9.5
+
+
 def test_order_collection_stops_after_a_single_unconfirmed_click(trade):
     solver, state = trade
     state.scene = Scene.ORDER_LIST

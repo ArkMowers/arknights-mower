@@ -17646,11 +17646,15 @@ class BaseSchedulerSolver(
                     self.task.plan[room], room, fast_mode=False, fresh_room_entry=True
                 )
 
-    def _reach_run_order_trade_page(self, room, *, order_list):
-        """只在已核实的目标房间操作，转场中先等反馈。"""
+    def _reach_run_order_trade_page(
+        self, room, *, order_list, deadline=None, network_scenes=None
+    ):
+        """返回扣除联网等待耗时后的导航截止时间。"""
         profile = self.performance_profile
-        deadline = monotonic() + 3 * profile.transition_timeout
-        network_scenes = {Scene.CONNECTING, Scene.LOADING}
+        if deadline is None:
+            deadline = monotonic() + 3 * profile.transition_timeout
+        if network_scenes is None:
+            network_scenes = {Scene.CONNECTING, Scene.LOADING}
         actions = {}
         reentered = False
         retry_delay = max(1.0, 2 * profile.poll_interval)
@@ -17671,7 +17675,7 @@ class BaseSchedulerSolver(
                     self.detect_room() == room and not self.find("double_confirm/main")
                 ):
                     if (scene == Scene.ORDER_LIST) == order_list:
-                        return
+                        return deadline
                     if scene == Scene.ORDER_LIST:
                         arrow = self.find("nav_button")
                         action = "退回贸易站"
@@ -24153,9 +24157,13 @@ class BaseSchedulerSolver(
 
         logger.info("%s 跑单倒计时已归零，重新打开订单页确认出单", room)
         deadline = monotonic() + 2 * self.performance_profile.transition_timeout
-        with self.observation_deadline(deadline):
-            self._reach_run_order_trade_page(room, order_list=False)
-            self._reach_run_order_trade_page(room, order_list=True)
+        network_scenes = {Scene.CONNECTING, Scene.LOADING}
+        deadline = self._reach_run_order_trade_page(
+            room, order_list=False, deadline=deadline, network_scenes=network_scenes
+        )
+        self._reach_run_order_trade_page(
+            room, order_list=True, deadline=deadline, network_scenes=network_scenes
+        )
         return True
 
     def accept_order(self, *, room=None, verify=False):
@@ -24240,9 +24248,15 @@ class BaseSchedulerSolver(
             if verify:
                 # 一次提交只观察结果，避免在旧帧或动画上重复点收取。
                 deadline = monotonic() + 3 * self.performance_profile.transition_timeout
-                with self.observation_deadline(deadline):
-                    while True:
-                        self._reach_run_order_trade_page(room, order_list=True)
+                network_scenes = {Scene.CONNECTING, Scene.LOADING}
+                while True:
+                    deadline = self._reach_run_order_trade_page(
+                        room,
+                        order_list=True,
+                        deadline=deadline,
+                        network_scenes=network_scenes,
+                    )
+                    with self.observation_deadline(deadline):
                         if not self.find("order_ready", scope=order_scope):
                             break
                         self.sleep(self.performance_profile.poll_interval)
