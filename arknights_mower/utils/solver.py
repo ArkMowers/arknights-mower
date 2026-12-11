@@ -53,6 +53,7 @@ class BaseSolver:
         Scene.CONNECTING,
         Scene.UNKNOWN,
         Scene.LOADING,
+        Scene.STARTUP_LOADING,
         Scene.LOGIN_LOADING,
         Scene.LOGIN_MAIN_NOENTRY,
         Scene.OPERATOR_ONGOING,
@@ -1011,15 +1012,18 @@ class BaseSolver:
 
     def waiting_solver(self, *, restart_on_timeout: bool = True, first_check=None):
         """等待当前场景变化；超时返回 False，可由调用方禁止重启。"""
-        if restart_on_timeout or self.recog.__dict__.get(
-            "_network_wait_without_restart"
-        ):
-            return self._wait_for_scene_change(restart_on_timeout, first_check)
-        self.recog._network_wait_without_restart = True
+        recognizer = self.recog
+        previous = recognizer.__dict__.get("_scene_wait_restart_on_timeout")
+        recognizer._scene_wait_restart_on_timeout = (
+            restart_on_timeout and previous is not False
+        )
         try:
-            return self._wait_for_scene_change(False, first_check)
+            return self._wait_for_scene_change(restart_on_timeout, first_check)
         finally:
-            self.recog.__dict__.pop("_network_wait_without_restart", None)
+            if previous is None:
+                recognizer.__dict__.pop("_scene_wait_restart_on_timeout", None)
+            else:
+                recognizer._scene_wait_restart_on_timeout = previous
 
     def _wait_for_scene_change(self, restart_on_timeout, first_check):
         self._observation_remaining()
@@ -1027,9 +1031,12 @@ class BaseSolver:
         self._observation_remaining()
         if scene not in self.waiting_scene:
             return True
-        sleep_time, wait_count = getattr(
-            config.conf.waiting_scene, scene_list[str(scene)]["label"]
+        wait_label = (
+            "LOADING"
+            if scene == Scene.STARTUP_LOADING
+            else scene_list[str(scene)]["label"]
         )
+        sleep_time, wait_count = getattr(config.conf.waiting_scene, wait_label)
         if (
             scene != Scene.CONNECTING
             or first_check is None

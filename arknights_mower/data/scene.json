@@ -595,6 +595,10 @@
     "label": "DEPOT",
     "comment": "仓库"
   },
+  "9997": {
+    "label": "STARTUP_LOADING",
+    "comment": "游戏启动加载中"
+  },
   "9998": {
     "label": "LOADING",
     "comment": "场景跳转时的等待界面"

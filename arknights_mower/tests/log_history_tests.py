@@ -371,7 +371,7 @@ def test_malformed_rescue_room_uses_an_independent_source(room):
     assert snapshot(stream)["records"] == [{**record, "seq": 2}]
 
 
-@pytest.mark.parametrize("number", [9, 9998, -1])
+@pytest.mark.parametrize("number", [9, 9997, 9998, -1])
 def test_wait_scene_end_survives_detail_trimming(number):
     stream = LogStream(detail_limit=1)
     stream.publish(facility("first"))
