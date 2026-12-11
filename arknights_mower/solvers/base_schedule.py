@@ -7782,17 +7782,30 @@ class BaseSchedulerSolver(
             logger.info("清理旧版跑单倒计时等待，按当前订单重新规划：%s", room)
 
     def _report_missed_order(self, room, remaining):
-        logger.error(
-            "检测到漏单：%s 订单倒计时 %s 秒超出跑单窗口",
-            room,
-            remaining,
-            extra={"archive_screenshots": True},
-        )
-        save_exception(Exception("检测到漏单"))
+        if remaining is None:
+            summary = "未确认出单"
+            subject = "贸易站跑单结果未确认"
+            logger.warning(
+                "%s：%s 等待后未出现可收取订单",
+                summary,
+                room,
+                extra={"archive_screenshots": True},
+            )
+        else:
+            summary = "检测到漏单"
+            subject = "贸易站漏单提醒"
+            logger.error(
+                "%s：%s 订单倒计时 %s 秒超出跑单窗口",
+                summary,
+                room,
+                remaining,
+                extra={"archive_screenshots": True},
+            )
+        save_exception(Exception(summary))
         room_label = self.translate_room(room) if room in base_room_list else str(room)
         send_message(
-            f"检测到漏单：{room_label}。",
-            subject="贸易站漏单提醒",
+            f"{summary}：{room_label}。",
+            subject=subject,
             level="WARNING",
             archive_screenshots=True,
             screenshot_source=getattr(self, "device", None),
@@ -24115,6 +24128,23 @@ class BaseSchedulerSolver(
             )
             self.sleep(min(poll_interval, remaining))
 
+    def _refresh_run_order_at_zero(self, room):
+        gray = self.recog.gray
+        height, width = gray.shape[:2]
+        try:
+            countdown = self.digit_reader.get_time(gray, height, width)
+        except (IndexError, cv2.error):
+            return False
+        if countdown != "00:00:00":
+            return False
+
+        logger.info("%s 跑单倒计时已归零，重新打开订单页确认出单", room)
+        deadline = monotonic() + 2 * self.performance_profile.transition_timeout
+        with self.observation_deadline(deadline):
+            self._reach_run_order_trade_page(room, order_list=False)
+            self._reach_run_order_trade_page(room, order_list=True)
+        return True
+
     def accept_order(self, *, room=None, verify=False):
         task = getattr(self, "task", None)
         if task is not None and task.type == TaskTypes.RUN_ORDER and task.meta_data:
@@ -24140,10 +24170,15 @@ class BaseSchedulerSolver(
         )
         wait = 0
         order_scope = ((450, 675), (600, 750))
+        refresh_available = verify
         # 等待订单完成
         while self.find("order_ready", scope=order_scope) is None:
             if wait > 6:
-                break
+                if not refresh_available or not self._refresh_run_order_at_zero(room):
+                    break
+                refresh_available = False
+                wait = 0
+                continue
             self.recog.update()
             self.sleep(0.5)
             if verify:
@@ -24871,7 +24906,7 @@ class BaseSchedulerSolver(
                         self._report_missed_order(room, wait_time)
                         missed_order = True
                     if self.accept_order(verify=True) is False and not missed_order:
-                        self._report_missed_order(room, wait_time)
+                        self._report_missed_order(room, None)
                         missed_order = True
                     if self.drone_room is None or (
                         self.drone_room == room and room in self.op_data.run_order_rooms

@@ -166,3 +166,43 @@ def test_order_collection_stops_after_a_single_unconfirmed_click(trade):
         solver.accept_order(verify=True)
 
     solver.tap.assert_called_once_with((480, 270), interval=0.5)
+
+
+@pytest.mark.parametrize(
+    ("countdown", "ready_after_reopen"),
+    [("00:00:00", True), ("00:00:00", False), ("00:00:05", False), (None, False)],
+)
+def test_order_collection_refreshes_the_stale_zero_countdown_once(
+    trade, countdown, ready_after_reopen
+):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    solver.recog.gray = Mock(shape=(1080, 1920))
+    solver.digit_reader = Mock()
+    solver.digit_reader.get_time.return_value = countdown
+    if countdown is None:
+        solver.digit_reader.get_time.side_effect = IndexError
+
+    def tap(pos, *, interval):
+        if pos == (68, 56):
+            assert state.scene == Scene.ORDER_LIST and not state.ready
+            state.scene = Scene.INFRA_DETAILS
+        elif pos == (96, 1026):
+            assert state.scene == Scene.INFRA_DETAILS
+            state.scene = Scene.ORDER_LIST
+            state.ready = ready_after_reopen
+        else:
+            assert pos == (480, 270) and state.scene == Scene.ORDER_LIST and state.ready
+            state.ready = False
+
+    solver.tap = Mock(side_effect=tap)
+
+    assert solver.accept_order(verify=True) is ready_after_reopen
+
+    positions = [call.args[0] for call in solver.tap.call_args_list]
+    expected = [(68, 56), (96, 1026)] if countdown == "00:00:00" else []
+    if ready_after_reopen:
+        expected.append((480, 270))
+    assert positions == expected
+    assert state.now <= 7
+    solver.digit_reader.get_time.assert_called_once()

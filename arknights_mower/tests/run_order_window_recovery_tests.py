@@ -129,6 +129,27 @@ def test_in_window_order_keeps_normal_insertion_and_restoration(window, remainin
     ]
 
 
+def test_in_window_order_without_ready_button_reports_unconfirmed_and_replans(window):
+    solver, _, order = window
+    solver.get_order_remaining_time.side_effect = [30, 5]
+    solver.accept_order.return_value = False
+
+    solver.infra_main()
+
+    base.send_message.assert_called_once_with(
+        "未确认出单：B101。",
+        subject="贸易站跑单结果未确认",
+        level="WARNING",
+        archive_screenshots=True,
+        screenshot_source=solver.device,
+    )
+    assert solver.op_data.get_current_room(ROOM, True) == ["鸿雪"]
+    assert order not in solver.tasks
+    assert not getattr(order, "run_order_restore_pending", False)
+    refresh = solver.find_next_task()
+    assert refresh.type == TaskTypes.REFRESH_TIME and refresh.meta_data == ROOM
+
+
 @pytest.mark.parametrize("remaining", [0, -1, 5502.5])
 @pytest.mark.parametrize("with_observation", [False, True])
 def test_saved_countdown_failure_becomes_one_normal_order_read(

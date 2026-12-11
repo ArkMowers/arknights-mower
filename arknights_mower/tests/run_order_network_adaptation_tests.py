@@ -718,11 +718,11 @@ def test_real_confirmation_uses_bound_buffer_without_extra_five_seconds(
     bind_run_order_network([task], solver.recog, ui.config.conf, ui.clock.now())
     begin_run_order_network(task, solver.recog, ui.config.conf, ui.clock.now())
     solver.find = MagicMock(return_value=None)
-    solver.sleep = MagicMock()
+    solver._wait_for_run_order_selection = MagicMock()
 
     ui.base.BaseSchedulerSolver.tap_confirm(solver, ROOM, {ROOM: ["图耶"]})
 
-    solver.sleep.assert_called_once_with(135.0)
+    solver._wait_for_run_order_selection.assert_called_once_with(ROOM, 135.0)
 
 
 def test_drone_reread_replaces_binding_even_when_new_time_equals_old_applied_time(
@@ -780,10 +780,13 @@ def test_real_insertion_uses_bound_window_and_restores_original_roster(
     observe(solver.recog, now=ui.clock.now())
     bind_run_order_network([task], solver.recog, ui.config.conf, ui.clock.now())
     solver.get_order_remaining_time.side_effect = [90, 110]
+    solver._reach_run_order_trade_page = MagicMock()
+    solver._wait_for_run_order_completion = MagicMock()
 
     assert solver.agent_arrange(task.plan) is not False
 
     ui.base.send_message.assert_not_called()
+    solver._wait_for_run_order_completion.assert_called_once_with(ROOM, 110)
     assert ui.occupants[ROOM] == ["图耶"]
     assert not hasattr(task, "run_order_restore_pending")
     assert "_run_order_network_compensation" not in solver.recog.__dict__
