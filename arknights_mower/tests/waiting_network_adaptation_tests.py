@@ -94,6 +94,35 @@ def remember(waiting, seconds, scene="CONNECTING", base=10):
     )
 
 
+@pytest.mark.parametrize(
+    ("login_at", "restart_on_timeout", "elapsed", "restarts"),
+    [(54, True, 54, 0), (None, False, 60, 0), (None, True, 60, 1)],
+)
+def test_startup_wait_owns_the_configured_timeout(
+    waiting, login_at, restart_on_timeout, elapsed, restarts
+):
+    waiting.conf.run_order_delay = 0.5
+    waiting.recog.scene = Scene.STARTUP_LOADING
+    waiting.scene_at = lambda seconds: (
+        Scene.LOGIN_START
+        if login_at is not None and seconds >= login_at
+        else Scene.STARTUP_LOADING
+    )
+    observation = remember(waiting, 40)
+
+    assert waiting.solver.waiting_solver(restart_on_timeout=restart_on_timeout) is (
+        login_at is not None
+    )
+    assert waiting.clock.seconds == elapsed
+    assert waiting.device.exit.call_count == restarts
+    assert (
+        get_network_adaptation(waiting.recog).take_wait(
+            "LOADING", waiting.clock.now(), base_seconds=60
+        )
+        == observation
+    )
+
+
 def test_next_same_scene_uses_base_plus_observation_without_extra_margin(waiting):
     remember(waiting, 30)
     waiting.scene_at = lambda elapsed: (

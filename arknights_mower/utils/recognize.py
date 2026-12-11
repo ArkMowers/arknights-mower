@@ -213,7 +213,7 @@ class Recognizer:
         return False
 
     def check_loading_time(self):
-        if self._network_wait_is_managed():
+        if self._scene_wait_is_managed():
             return
         if self.scene == Scene.CONNECTING:
             self.loading_time += 1
@@ -236,17 +236,20 @@ class Recognizer:
         if min_val < 0.02:
             return (min_loc[0] + 960 + 42, min_loc[1] + 42)
 
-    def _network_wait_is_managed(self):
+    def _scene_wait_is_managed(self):
+        restart_on_timeout = self.__dict__.get("_scene_wait_restart_on_timeout")
         if self.scene not in (Scene.CONNECTING, Scene.LOADING):
             self.__dict__.pop("_network_wait_episode", None)
-            return False
-        return getattr(self, "_network_wait_without_restart", False) or isinstance(
+            return (
+                self.scene == Scene.STARTUP_LOADING and restart_on_timeout is not None
+            )
+        return restart_on_timeout is False or isinstance(
             getattr(self, "_network_wait_guard", None), NetworkWaitGuard
         )
 
     def check_freeze(self, current_time):
         # 等待函数按同一截止时间决定是否重启，此处不提前关闭游戏。
-        if self._network_wait_is_managed():
+        if self._scene_wait_is_managed():
             self.last_scene = self.scene
             self.last_scene_time = current_time
             return
