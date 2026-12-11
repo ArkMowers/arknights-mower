@@ -16,6 +16,7 @@ from arknights_mower.utils.device.device import DeviceRecoveryError
 from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.image import bytes2img, loadres
 from arknights_mower.utils.log import should_archive_record
+from arknights_mower.utils.network_adaptation import get_network_adaptation
 from arknights_mower.utils.recognize import RecognizeError, Recognizer
 from arknights_mower.utils.scene import Scene
 from arknights_mower.utils.scene_recovery import (
@@ -53,7 +54,7 @@ def test_startup_logo_is_loading(filename):
     device.check_current_focus.return_value = False
     recognizer = Recognizer(device, (FIXTURES / filename).read_bytes())
 
-    assert recognizer.get_scene() == Scene.LOADING
+    assert recognizer.get_scene() == Scene.STARTUP_LOADING
     device.check_current_focus.assert_not_called()
     device.exit.assert_not_called()
 
@@ -71,7 +72,7 @@ def test_startup_logo_remains_loading_during_fade(brightness):
     )
     recognizer = Recognizer(device)
 
-    assert recognizer.get_scene() == Scene.LOADING
+    assert recognizer.get_scene() == Scene.STARTUP_LOADING
     device.check_current_focus.assert_called_once_with()
 
 
@@ -94,22 +95,40 @@ def test_loading_notice_requires_text_at_its_original_position(variant):
     assert Recognizer(device).find("loading7") is None
 
 
-@pytest.mark.parametrize("startup_screen", ["notice", "publisher_logo", "title_banner"])
-def test_navigation_waits_for_startup_without_back_or_restart(startup_screen):
+@pytest.mark.parametrize(
+    ("startup_screen", "shift"),
+    [
+        ("notice", (0, 0)),
+        ("publisher_logo", (4, 0)),
+        ("publisher_logo", (-3, 3)),
+        ("publisher_logo", (7, -3)),
+        ("title_banner", (0, 0)),
+        ("title_banner", (-3, 3)),
+        ("title_banner", (3, -3)),
+    ],
+)
+def test_navigation_waits_for_startup_without_back_or_restart(
+    startup_screen, shift, monkeypatch
+):
+    conf = Conf()
+    conf.waiting_scene.LOADING = (3, 20)
+    conf.waiting_scene_network_adaptive = True
+    monkeypatch.setattr(config, "conf", conf)
     frame = bytes2img((FIXTURES / "startup_logo_fading_20261016.jpg").read_bytes())
     if startup_screen == "publisher_logo":
         frame[635:] = 0
-        frame = np.roll(frame, 4, axis=0)
     elif startup_screen == "title_banner":
         frame.fill(30)
         banner = loadres("startup_title_banner")
         height, width = banner.shape[:2]
         frame[705 : 705 + height, 766 : 766 + width] = banner // 4 + 30
+    frame = np.roll(frame, shift, axis=(0, 1))
     login_start = np.zeros_like(frame)
     age_rating = loadres("12cadpa")
     height, width = age_rating.shape[:2]
     login_start[21 : 21 + height, 1810 : 1810 + width] = age_rating
-    frames = iter([frame] * 4 + [login_start])
+    black = np.zeros_like(frame)
+    frames = iter([frame, black, frame, black, login_start])
 
     def capture():
         current = next(frames, login_start)
@@ -120,7 +139,18 @@ def test_navigation_waits_for_startup_without_back_or_restart(startup_screen):
     solver.device.screencap.side_effect = capture
     solver.device.check_current_focus.return_value = False
     solver.recog = Recognizer(solver.device)
-    solver.sleep = Mock(side_effect=lambda *_: solver.recog.update())
+    observed_scenes = []
+
+    def sleep(_):
+        solver.recog.update()
+        observed_scenes.append(solver.scene())
+
+    solver.sleep = Mock(side_effect=sleep)
+    assert solver.scene() == Scene.STARTUP_LOADING
+    adaptation = get_network_adaptation(solver.recog)
+    observation = adaptation.record(
+        "CONNECTING", elapsed_seconds=40, base_seconds=60, observed_at=datetime.now()
+    )
 
     solver.scene_graph_navigation(Scene.LOGIN_START)
 
@@ -129,6 +159,11 @@ def test_navigation_waits_for_startup_without_back_or_restart(startup_screen):
     solver.device.send_keyevent.assert_not_called()
     solver.device.exit.assert_not_called()
     solver.device.launch.assert_not_called()
+    assert observed_scenes == [Scene.STARTUP_LOADING] * 3 + [Scene.LOGIN_START]
+    assert solver.sleep.call_args_list == [call(3)] * 4
+    assert (
+        adaptation.take_wait("LOADING", datetime.now(), base_seconds=60) == observation
+    )
 
 
 @pytest.mark.parametrize(

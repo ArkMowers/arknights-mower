@@ -313,6 +313,12 @@ class Recognizer:
             self.scene = Scene.LOGIN_START
         elif self.find("login_connecting"):
             self.scene = Scene.LOGIN_LOADING
+        elif (
+            self.find("loading7")
+            or self.find("startup_publisher_logo")
+            or self.find("startup_title_banner")
+        ):
+            self.scene = Scene.STARTUP_LOADING
 
         # 固定区域匹配
         elif self.find("trade_strategy_select"):
@@ -426,12 +432,6 @@ class Recognizer:
             self.scene = Scene.MISSION_TRAINEE
         elif self.find("spent_credit"):
             self.scene = Scene.SHOP_UNLOCK_SCHEDULE
-        elif (
-            self.find("loading7")
-            or self.find("startup_publisher_logo")
-            or self.find("startup_title_banner")
-        ):
-            self.scene = Scene.LOADING
         elif self.find("clue/daily"):
             self.scene = Scene.CLUE_DAILY
         elif self.find("clue/receive"):
@@ -449,7 +449,11 @@ class Recognizer:
         elif self.find("read_and_agree") or self.find("next_step"):
             self.scene = Scene.AGREEMENT_UPDATE
         elif self.is_black():
-            self.scene = Scene.LOADING
+            self.scene = (
+                Scene.STARTUP_LOADING
+                if self.last_scene == Scene.STARTUP_LOADING
+                else Scene.LOADING
+            )
 
         # 模板匹配
         elif self.detect_index_scene():
@@ -1102,8 +1106,8 @@ class Recognizer:
             "loading4": (828, 429),
             # 启动画面的健康提示随 Logo 淡入淡出，按固定位置匹配文字形状。
             "loading7": (106, 635),
-            "startup_publisher_logo": ((686, 388), (927, 499)),
-            "startup_title_banner": (766, 705),
+            "startup_publisher_logo": ((682, 384), (931, 503)),
+            "startup_title_banner": ((762, 701), (1158, 745)),
             "main_theme": ((250, 940), (570, 1080)),
             "main_theme_small": (321, 973),
             "materiel_ico": (892, 61),

@@ -53,6 +53,7 @@ class BaseSolver:
         Scene.CONNECTING,
         Scene.UNKNOWN,
         Scene.LOADING,
+        Scene.STARTUP_LOADING,
         Scene.LOGIN_LOADING,
         Scene.LOGIN_MAIN_NOENTRY,
         Scene.OPERATOR_ONGOING,
@@ -1027,9 +1028,12 @@ class BaseSolver:
         self._observation_remaining()
         if scene not in self.waiting_scene:
             return True
-        sleep_time, wait_count = getattr(
-            config.conf.waiting_scene, scene_list[str(scene)]["label"]
+        wait_label = (
+            "LOADING"
+            if scene == Scene.STARTUP_LOADING
+            else scene_list[str(scene)]["label"]
         )
+        sleep_time, wait_count = getattr(config.conf.waiting_scene, wait_label)
         if (
             scene != Scene.CONNECTING
             or first_check is None
