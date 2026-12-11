@@ -480,23 +480,29 @@ class CalculatedMood:
     @contextmanager
     def apply_dorm_readings(self, owner, observed_at):
         """用旧阵容结算到本次读房，再按核对后的阵容依次校准实读心情。"""
+        from arknights_mower.utils.csleep import cancellation_scope, check_cancelled
+
         at = max(observed_at, self.at or datetime.min)
         self.advance(at)
-        previous_positions = self.positions
-        samples = []
-        _runtime.dorm_model = self
-        _runtime.dorm_samples = samples
-        try:
-            yield
-        finally:
-            del _runtime.dorm_model, _runtime.dorm_samples
-        sync_model(owner, at, advance_clock=False)
-        for name, position in self.positions.items():
-            if previous_positions.get(name, ("", -1)) != position:
-                self.barriers[name] = at
-                self.revision += 1
-        for name, value, sampled_at in samples:
-            self.observe(name, value, sampled_at)
+        # 首笔床位写入后，先让名单、活动记录和心情样本一致，再响应停止。
+        check_cancelled()
+        with cancellation_scope(lambda: False):
+            previous_positions = self.positions
+            samples = []
+            _runtime.dorm_model = self
+            _runtime.dorm_samples = samples
+            try:
+                yield
+            finally:
+                del _runtime.dorm_model, _runtime.dorm_samples
+            sync_model(owner, at, advance_clock=False)
+            for name, position in self.positions.items():
+                if previous_positions.get(name, ("", -1)) != position:
+                    self.barriers[name] = at
+                    self.revision += 1
+            for name, value, sampled_at in samples:
+                self.observe(name, value, sampled_at)
+        check_cancelled()
 
     def observe(self, name, value, observed_at=None):
         observed_at = observed_at or datetime.now()
