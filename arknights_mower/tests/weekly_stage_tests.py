@@ -202,6 +202,24 @@ class TestSelectLatestActivityStages(unittest.TestCase):
         got = select_latest_activity_stages([s], self.km, 3000)
         self.assertEqual([g["code"] for g in got], ["TO-9"])
 
+    def test_preloaded_rerun_does_not_replace_open_stages(self):
+        stages = [
+            _stage("UR-8", "未许之地", 2001, 3000, drops=[_drop("30023", "MATERIAL")]),
+            _stage(
+                "DS-7", "星星不愿入睡", 1000, 2000, drops=[_drop("31013", "MATERIAL")]
+            ),
+            _stage("DS-EX-1", "星星不愿入睡", 1500, 2000),
+        ]
+        for now, expected in [
+            (1000, ["DS-7"]),
+            (2000, ["DS-7"]),
+            (2001, ["UR-8"]),
+            (3001, []),
+        ]:
+            with self.subTest(now=now):
+                selected = select_latest_activity_stages(stages, self.km, now)
+                self.assertEqual([entry["code"] for entry in selected], expected)
+
     def test_mixed_ended_and_ongoing_picks_ongoing(self):
         # 已结束的活动被时间过滤掉，只留还没结束的
         ended = _stage("TO-1", "活动A", start=100, end=2000, drops=[])
