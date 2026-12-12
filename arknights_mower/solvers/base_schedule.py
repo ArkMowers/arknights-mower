@@ -17607,8 +17607,7 @@ class BaseSchedulerSolver(
         profile = self.performance_profile
         selection = (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
         transition = (Scene.CONNECTING, Scene.LOADING, Scene.UNKNOWN, Scene.UNDEFINED)
-        network_scenes = {Scene.CONNECTING, Scene.LOADING}
-        recovery_left = 2
+        deadline = None
         while True:
             scene = self.scene()
             if (
@@ -17617,37 +17616,7 @@ class BaseSchedulerSolver(
                 and not self.find("double_confirm/main")
                 and not self.find("arrange_confirm")
             ):
-                remaining = ready_at - monotonic()
-                if remaining <= 0:
-                    return
-                self.sleep(min(3, remaining))
-                continue
-
-            if not recovery_left:
-                raise AgentSelectionNotReady("跑单等待中再次脱离选人页，交回原班恢复")
-            recovery_left -= 1
-            now = monotonic()
-            deadline = min(
-                ready_at
-                + min(
-                    profile.transition_timeout,
-                    run_order_buffer_seconds(self.task, config.conf) / 2,
-                ),
-                now + 3 * profile.transition_timeout,
-            )
-            logger.info("%s 跑单确认前选人页已变化，恢复暂选名单", room)
-            if scene in transition:
-                while scene in transition:
-                    if scene in network_scenes:
-                        deadline = self._wait_for_run_order_network(
-                            scene, deadline, network_scenes
-                        )
-                    else:
-                        with self.observation_deadline(deadline):
-                            self.sleep(profile.poll_interval)
-                    scene = self.scene()
-                if scene in selection:
-                    # 若暂选仍在，核对后沿用，不退页也不重复选择。
+                if deadline is not None:
                     with self.observation_deadline(deadline):
                         self.require_agent_selection_page()
                         target = [name for name in self.task.plan[room] if name]
@@ -17658,7 +17627,34 @@ class BaseSchedulerSolver(
                             self.choose_agent(
                                 self.task.plan[room], room, fast_mode=False
                             )
+                    deadline = None
                     continue
+                remaining = ready_at - monotonic()
+                if remaining <= 0:
+                    return
+                self.sleep(min(3, remaining))
+                continue
+
+            if deadline is None:
+                deadline = min(
+                    ready_at
+                    + min(
+                        profile.transition_timeout,
+                        run_order_buffer_seconds(self.task, config.conf) / 2,
+                    ),
+                    monotonic() + 3 * profile.transition_timeout,
+                )
+                network_scenes = {Scene.CONNECTING, Scene.LOADING}
+                logger.info("%s 跑单确认前选人页已变化，恢复暂选名单", room)
+            if scene in network_scenes:
+                deadline = self._wait_for_run_order_network(
+                    scene, deadline, network_scenes
+                )
+                continue
+            if scene in transition or scene in selection:
+                with self.observation_deadline(deadline):
+                    self.sleep(profile.poll_interval)
+                continue
             deadline = self._reach_run_order_trade_page(
                 room, order_list=False, deadline=deadline, network_scenes=network_scenes
             )
@@ -17668,9 +17664,10 @@ class BaseSchedulerSolver(
                 self.choose_agent(
                     self.task.plan[room], room, fast_mode=False, fresh_room_entry=True
                 )
+            deadline = None
 
     def _wait_for_run_order_network(self, scene, deadline, network_scenes):
-        # 联网等待沿用原预算和跑单补偿。只顺延观察截止时间。
+        # 同一步导航或收单确认共用联网等待，补点和重新读屏不刷新预算。
         network_scenes.remove(scene)
         started = monotonic()
         if not self.waiting_solver():
@@ -17686,7 +17683,7 @@ class BaseSchedulerSolver(
             deadline = monotonic() + 3 * profile.transition_timeout
         if network_scenes is None:
             network_scenes = {Scene.CONNECTING, Scene.LOADING}
-        actions = {}
+        retry_at = {}
         reentered = False
         retry_delay = max(1.0, 2 * profile.poll_interval)
         while True:
@@ -17715,11 +17712,10 @@ class BaseSchedulerSolver(
                             "打开订单页",
                             (self.recog.w * 0.05, self.recog.h * 0.95),
                         )
-                    attempts, retry_at = actions.get(action, (0, 0))
                     now = monotonic()
-                    if pos and attempts < 2 and now >= retry_at:
+                    if pos and now >= retry_at.get(action, 0):
                         # sleep 会清除旧截图。只有新帧仍显示同房入口才允许补点。
-                        actions[action] = (attempts + 1, now + retry_delay)
+                        retry_at[action] = now + retry_delay
                         self.tap(pos, interval=profile.poll_interval)
                         continue
                 elif (
@@ -17730,7 +17726,7 @@ class BaseSchedulerSolver(
                 ):
                     reentered = True
                     # 地图已证明先前的房内操作不再生效。重进后可再打开目标页面一次。
-                    actions.clear()
+                    retry_at.clear()
                     logger.info("%s 跑单退到基建总览，重新进入目标贸易站", room)
                     try:
                         self.enter_room(room, max_attempts=1)
@@ -24245,13 +24241,10 @@ class BaseSchedulerSolver(
 
         logger.info("%s 跑单倒计时已归零，重新打开订单页确认出单", room)
         deadline = monotonic() + 2 * self.performance_profile.transition_timeout
-        network_scenes = {Scene.CONNECTING, Scene.LOADING}
         deadline = self._reach_run_order_trade_page(
-            room, order_list=False, deadline=deadline, network_scenes=network_scenes
+            room, order_list=False, deadline=deadline
         )
-        self._reach_run_order_trade_page(
-            room, order_list=True, deadline=deadline, network_scenes=network_scenes
-        )
+        self._reach_run_order_trade_page(room, order_list=True, deadline=deadline)
         return True
 
     def accept_order(self, *, room=None, verify=False):
