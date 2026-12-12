@@ -1245,7 +1245,13 @@ class DeviceControl(Generic[D]):
                 result.ok
                 or result.error is None
                 or result.error.code != "manager_timeout"
-                or profile.preset_id != "windows.mumu12"
+                or not (
+                    profile.preset_id == "windows.mumu12"
+                    or (
+                        profile.preset_id == "macos.mumu_pro"
+                        and profile.topology_fingerprint
+                    )
+                )
                 or self._session is None
             ):
                 return result
