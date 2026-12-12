@@ -600,8 +600,15 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
     assert solver.tasks == [task]
 
 
-def test_degraded_adb_handshake_at_idle_deadline_keeps_wake_time(
-    idle_drone, monkeypatch
+@pytest.mark.parametrize(
+    "time_out",
+    [
+        screenshot_tests.time_out_shared_adb_handshake,
+        screenshot_tests.time_out_adb_devices,
+    ],
+)
+def test_degraded_adb_timeout_at_idle_deadline_keeps_wake_time(
+    idle_drone, monkeypatch, time_out
 ):
     solver, _, clock = idle_drone
     start = clock.current
@@ -635,7 +642,7 @@ def test_degraded_adb_handshake_at_idle_deadline_keeps_wake_time(
     def read_devices(path, timeout):
         if not attempts:
             attempts.append(monotonic())
-            screenshot_tests.time_out_shared_adb_handshake(timeout, monotonic, sleep)
+            time_out(timeout, monotonic, sleep)
         return devices(path, timeout)
 
     device.adb.devices = read_devices

@@ -535,36 +535,47 @@ class DeviceSession:
             raise
         except (MowerExit, SessionFailure):
             raise
-        except SharedADBError as exc:
-            if isinstance(exc, (SharedADBBudgetExpired, SharedADBHandshakeTimeout)):
-                try:
-                    io_timeout(0)
-                except (CaptureBudgetExpired, DeviceIOBudgetExhausted):
-                    self.last = previous
-                    raise
-                except SessionFailure:
-                    # 会话自己的恢复预算到期时仍保留已取得的握手诊断。
-                    pass
-            self.last = ReadinessResult(
-                "offline",
-                self.last.serial,
-                self.adb_path,
-                code="adb_server_unavailable",
-                message=str(exc),
-            )
-            result = self.last
         except Exception as exc:
+            try:
+                self._check_observation_timeout(exc)
+            except (CaptureBudgetExpired, DeviceIOBudgetExhausted):
+                self.last = previous
+                raise
+            adb_error = isinstance(exc, SharedADBError)
             self.last = ReadinessResult(
                 "offline",
                 self.last.serial,
                 self.adb_path,
-                self.last.instance_state,
-                code="transport_probe_failed",
+                "unknown" if adb_error else self.last.instance_state,
+                code="adb_server_unavailable"
+                if adb_error
+                else "transport_probe_failed",
                 message=str(exc),
             )
             result = self.last
         self._report_observation(result)
         return result
+
+    @staticmethod
+    def _check_observation_timeout(exc):
+        if (
+            isinstance(
+                exc,
+                (
+                    SharedADBBudgetExpired,
+                    SharedADBHandshakeTimeout,
+                    TimeoutError,
+                    subprocess.TimeoutExpired,
+                ),
+            )
+            and not isinstance(exc, ManagerQueryTimeout)
+            and not getattr(exc, "cleanup_failed", False)
+        ):
+            try:
+                io_timeout(0)
+            except SessionFailure:
+                # 会话自己的恢复预算到期时，保留已取得的设备诊断。
+                pass
 
     def _format_human_observation(self, observation: ReadinessResult) -> str:
         """One sentence for what this observation means, empty when it says nothing."""
@@ -684,6 +695,7 @@ class DeviceSession:
                 ):
                     raise
                 except Exception as exc:
+                    self._check_observation_timeout(exc)
                     self.last = ReadinessResult(
                         "absent", "", code="missing_adb", message=str(exc)
                     )
@@ -716,6 +728,7 @@ class DeviceSession:
             )
             return self.last
         except (TimeoutError, subprocess.TimeoutExpired) as exc:
+            self._check_observation_timeout(exc)
             created = getattr(exc, "mumu_created_timestamp", "")
             self.last = ReadinessResult(
                 "offline",
@@ -751,6 +764,7 @@ class DeviceSession:
             except (MowerExit, SessionFailure, DeviceIOBudgetExhausted, SharedADBError):
                 raise
             except Exception as exc:
+                self._check_observation_timeout(exc)
                 self.last = ReadinessResult(
                     "absent", serial, code="missing_adb", message=str(exc)
                 )
@@ -850,7 +864,8 @@ class DeviceSession:
             output = probe(self.adb_path, serial, self._remaining(deadline))
         except (MowerExit, SessionFailure, DeviceIOBudgetExhausted):
             raise
-        except Exception:
+        except Exception as exc:
+            self._check_observation_timeout(exc)
             return
         if not isinstance(output, str):
             return
@@ -875,6 +890,7 @@ class DeviceSession:
             )
             if isinstance(exc, (MowerExit, SessionFailure, DeviceIOBudgetExhausted)):
                 raise
+            self._check_observation_timeout(exc)
             if isinstance(exc, ManagerQueryTimeout):
                 return False, "manager_timeout", str(exc)
             if isinstance(exc, InstanceBindingError):

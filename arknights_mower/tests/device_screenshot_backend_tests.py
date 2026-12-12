@@ -14,7 +14,7 @@ from arknights_mower.tests.device_session_tests import (
     Simulator,
 )
 from arknights_mower.utils.config.conf import Conf
-from arknights_mower.utils.device.adb_client.server import probe_adb_server
+from arknights_mower.utils.device.adb_client.server import probe_adb_server, run_adb
 from arknights_mower.utils.device.application import DeviceControl
 from arknights_mower.utils.device.droidcast import DroidCastError
 from arknights_mower.utils.device.io_budget import (
@@ -41,6 +41,35 @@ def time_out_shared_adb_handshake(timeout, monotonic, sleep):
     connection.recv.side_effect = read_version
     probe_adb_server(
         io_timeout(timeout), monotonic=monotonic, socket_factory=lambda *_: connection
+    )
+
+
+def time_out_adb_devices(timeout, monotonic, sleep):
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    connection.recv.side_effect = [b"OKAY", b"0004", b"0029"]
+
+    def probe(remaining):
+        return probe_adb_server(
+            remaining, monotonic=monotonic, socket_factory=lambda *_: connection
+        )
+
+    def run(argv, *, timeout, **kwargs):
+        if argv[1] == "version":
+            return subprocess.CompletedProcess(
+                argv, 0, stdout=b"Android Debug Bridge version 1.0.41\n"
+            )
+        assert argv[1] == "devices"
+        assert connection.recv.call_count == 3
+        sleep(timeout)
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    run_adb(
+        ["verified-adb", "devices"],
+        timeout=io_timeout(timeout),
+        probe=probe,
+        run=run,
+        monotonic=monotonic,
     )
 
 
@@ -312,21 +341,32 @@ class ScreenshotBackendTests(unittest.TestCase):
         self.assertEqual(self.simulator.actions, [])
         self.assertEqual(self.adb.actions, [])
 
-    def test_degraded_capture_keeps_an_early_adb_handshake_diagnostic(self):
-        self.conf.device.screenshot_backend = "droidcast"
-        self.assertTrue(self.control.capture().ok)
-        clock = self.session.clock
-        self.adb.devices = Mock(
-            side_effect=lambda path, timeout: time_out_shared_adb_handshake(
-                0.25, clock.monotonic, clock.sleep
-            )
+    def test_degraded_capture_keeps_early_adb_timeout_diagnostics(self):
+        cases = (
+            (
+                time_out_shared_adb_handshake,
+                "adb_server_unavailable",
+                "共享 ADB server 未完成主机握手",
+            ),
+            (time_out_adb_devices, "transport_probe_failed", "devices"),
         )
-        with device_io_budget(lambda: 1 - clock.now):
-            result = self.control.capture()
+        for time_out, code, message in cases:
+            with self.subTest(code=code):
+                self.setUp()
+                self.conf.device.screenshot_backend = "droidcast"
+                self.assertTrue(self.control.capture().ok)
+                clock = self.session.clock
+                self.adb.devices = Mock(
+                    side_effect=lambda path, timeout: time_out(
+                        0.25, clock.monotonic, clock.sleep
+                    )
+                )
+                with device_io_budget(lambda: 1 - clock.now):
+                    result = self.control.capture()
 
-        self.assertFalse(result.ok)
-        self.assertEqual(self.session.last.code, "adb_server_unavailable")
-        self.assertIn("共享 ADB server 未完成主机握手", result.error.message)
+                self.assertFalse(result.ok)
+                self.assertEqual(self.session.last.code, code)
+                self.assertIn(message, result.error.message)
 
     def test_degraded_capture_rejects_a_different_verified_endpoint(self):
         self.conf.device.screenshot_backend = "droidcast"
