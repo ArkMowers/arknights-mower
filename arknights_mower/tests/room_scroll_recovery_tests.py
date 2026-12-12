@@ -1,6 +1,7 @@
 """断线弹窗或无效滚动不能把房间读取困在固定像素 while 循环中。"""
 
 import sys
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -186,6 +187,7 @@ def five_slot_room():
             Mock()
         )
         s.op_data = Mock()
+        s.op_data.mood_model.apply_dorm_readings.return_value = nullcontext()
         s.op_data.plan = {"central": [None] * 5}
         s.op_data.mood_calculation_enabled = False
         s.op_data.room_observations = {}
@@ -522,7 +524,7 @@ def test_last_second_of_full_width_bar_preserves_sample_and_bed_deadline(
     s.op_data.is_recovery_dorm.return_value = True
     s.op_data.is_dynamic_dorm_position.return_value = True
 
-    def write(name, mood, room, index, update):
+    def write(name, mood, room, index, update, *, sampled_at=None):
         if update:
             op.mood, op.time_stamp = mood, ready
         return index

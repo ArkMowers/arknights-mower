@@ -9,7 +9,7 @@ from collections import Counter, defaultdict, deque
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import cache, wraps
+from functools import cache, partial, wraps
 from tempfile import TemporaryDirectory
 from time import monotonic, perf_counter
 from typing import Literal, Optional
@@ -8128,6 +8128,8 @@ class BaseSchedulerSolver(
         if deadline is None:
             return False
         task.execution_retained = True
+        if getattr(task, "emergency_takeover", False):
+            task.emergency_priority_yield = (deadline, finish)
         protect_priority_tasks(self.tasks, op_data=self.op_data)
         logger.info(
             "保留 %s 的剩余安排，先执行 %s（%s）",
@@ -21169,6 +21171,51 @@ class BaseSchedulerSolver(
                 )
             return deadline
 
+        # 实时心情计算只接收核对后的宿舍名单，读房期间先保留各床位的写入。
+        batch_dorm = retain_dorm_time and calculated_mood
+        dorm_writes = []
+        first_sample = None
+
+        def apply_reading(function, *args, **kwargs):
+            if batch_dorm:
+                dorm_writes.append(partial(function, *args, **kwargs))
+                return None
+            return function(*args, **kwargs)
+
+        def recovery_bed_at(index, name):
+            return next(
+                (
+                    bed
+                    for bed in self.op_data.all_dorms()
+                    if bed.position == (room, index)
+                    and self.op_data.is_recovery_dorm(bed, name, **recovery_context)
+                ),
+                None,
+            )
+
+        def update_operator(args, kwargs, previous_position, working_time, row):
+            name, mood, _, index, update_time = args
+            agent = self.op_data.operators[name]
+            high_no_time = self.op_data.update_detail(*args, **kwargs)
+            if working_time is not None:
+                agent.exhaust_time = working_time
+                row["time"] = working_time
+            BaseSchedulerSolver._record_dorm_admission(
+                self, name, room, index, previous_position
+            )
+            pending = getattr(self.task, "idle_dorm_search_names", {}).get(room, set())
+            if update_time and name in pending:
+                pending.discard(name)
+                if mood >= agent.upper_limit:
+                    self.op_data.stop_idle_dorm_search()
+            row["depletion_rate"] = agent.depletion_rate
+            return high_no_time
+
+        def refresh_timer(index, row, refresh_fia):
+            self.op_data.refresh_dorm_time(room, index, row, **recovery_context)
+            if refresh_fia:
+                self._refresh_fiammetta_task(row["time"])
+
         true_exhaust_rooms = getattr(self.op_data, "true_exhaust_room", ("central",))
         result = []
         observation_complete = True
@@ -21362,7 +21409,11 @@ class BaseSchedulerSolver(
                             )
                         _mood, update_time = agent.mood, False
                 else:
-                    _mood = agent.current_mood()
+                    _mood = (
+                        agent.current_mood(datetime.now())
+                        if batch_dorm
+                        else agent.current_mood()
+                    )
                     if unconfirmed_full_mood and _mood == 24:
                         _mood = -1
                 edge_fourth = i == 3 and (offsets[i] > 0 or reread_fourth)
@@ -21425,17 +21476,7 @@ class BaseSchedulerSolver(
                         update_time and _name == "菲亚梅塔"
                     )
                     if retain_dorm_time and _name != "菲亚梅塔":
-                        bed = next(
-                            (
-                                bed
-                                for bed in self.op_data.all_dorms()
-                                if bed.position == (room, i)
-                                and self.op_data.is_recovery_dorm(
-                                    bed, _name, **recovery_context
-                                )
-                            ),
-                            None,
-                        )
+                        bed = recovery_bed_at(i, _name)
                         if bed is not None:
                             retained = (
                                 previous_position == (room, i)
@@ -21540,21 +21581,34 @@ class BaseSchedulerSolver(
                 if charge_transition:
                     record_kwargs["preserve_depletion_rate"] = True
                 record_kwargs.update(recovery_context)
-                high_no_time = self.op_data.update_detail(*update_args, **record_kwargs)
-                if working_time is not None:
-                    agent.exhaust_time = working_time
-                    data["time"] = working_time
-                BaseSchedulerSolver._record_dorm_admission(
-                    self, _name, room, i, previous_position
+                if batch_dorm:
+                    sampled_at = datetime.now()
+                    first_sample = first_sample or sampled_at
+                    if update_time:
+                        record_kwargs["sampled_at"] = sampled_at
+                high_no_time = apply_reading(
+                    update_operator,
+                    update_args,
+                    record_kwargs,
+                    previous_position,
+                    working_time,
+                    data,
                 )
-                pending = getattr(self.task, "idle_dorm_search_names", {}).get(
-                    room, set()
-                )
-                if update_time and _name in pending:
-                    pending.discard(_name)
-                    if _mood >= agent.upper_limit:
-                        self.op_data.stop_idle_dorm_search()
-                data["depletion_rate"] = agent.depletion_rate
+                if batch_dorm:
+                    bed = recovery_bed_at(i, _name)
+                    retained_bed = (
+                        bed
+                        if bed is not None
+                        and previous_position == (room, i)
+                        and bed.name == _name
+                        and bed.time is not None
+                        else None
+                    )
+                    high_no_time = (
+                        i
+                        if bed is not None and retained_bed is None and update_time
+                        else None
+                    )
                 if (
                     training_observation is None
                     and high_no_time is not None
@@ -21573,15 +21627,19 @@ class BaseSchedulerSolver(
                 and _name != "菲亚梅塔"
                 and _name in self.op_data.operators
             ):
-                _, bed = self.op_data.get_dorm_by_name(_name, **recovery_context)
+                if batch_dorm:
+                    bed = retained_bed
+                else:
+                    _, bed = self.op_data.get_dorm_by_name(_name, **recovery_context)
                 if bed is not None and bed.name == _name and bed.time is not None:
+                    ready_at = bed.time
                     # 满条仍在读秒时，已读到的 24 点期限优先于旧记录。
                     if (
                         unconfirmed_full_mood
                         and agent.upper_limit == 24
                         and slot_deadline is not None
                     ):
-                        bed.time = slot_deadline
+                        ready_at = slot_deadline
                     elif (
                         not unconfirmed_full_mood
                         and slot_deadline is not None
@@ -21591,10 +21649,11 @@ class BaseSchedulerSolver(
                         sampled_at = slot_deadline - remaining
                         if bed.time <= sampled_at and 0 <= measured < agent.upper_limit:
                             # 旧期限已到，但这张图上仍低于个人上限，按同帧心情和倒计时换算。
-                            bed.time = sampled_at + remaining * (
+                            ready_at = sampled_at + remaining * (
                                 (agent.upper_limit - measured) / (24 - measured)
                             )
-                    data["time"] = bed.time
+                    data["time"] = ready_at
+                    apply_reading(setattr, bed, "time", ready_at)
                     result.append(data)
                     continue
             if (
@@ -21621,9 +21680,8 @@ class BaseSchedulerSolver(
                     data["time"] = read_slot_time(i, _name)
                     if after_roster:
                         self._check_room_roster_frame(room, after_roster, sampled=True)
-                self.op_data.refresh_dorm_time(room, i, data, **recovery_context)
-                if refresh_fia and (update_time or unconfirmed_full_mood):
-                    self._refresh_fiammetta_task(data["time"])
+                refresh_fia = refresh_fia and (update_time or unconfirmed_full_mood)
+                apply_reading(refresh_timer, i, data, refresh_fia)
                 logger.debug(f"停止记录时间:{str(data)}")
             result.append(data)
         if (
@@ -21633,8 +21691,9 @@ class BaseSchedulerSolver(
             and "after" in swap_moods
         ):
             if swap_moods["after"] == 24:
-                self.task.fia_charge_confirmed = True
-            save_agent_action(
+                apply_reading(setattr, self.task, "fia_charge_confirmed", True)
+            apply_reading(
+                save_agent_action,
                 swap_target,
                 swap_target_snapshot["agent_current_room"],
                 room,
@@ -21647,7 +21706,8 @@ class BaseSchedulerSolver(
             )
             # 充能技能以满心情触发；补记自身交换前的 24，展示时间
             # 与实读的交换后心情相差一秒，不改写实际采样或恢复计时。
-            save_agent_action(
+            apply_reading(
+                save_agent_action,
                 "菲亚梅塔",
                 swap_fia_snapshot["agent_current_room"],
                 room,
@@ -21708,18 +21768,30 @@ class BaseSchedulerSolver(
         ):
             # 旧排班可能未标注设施类型，直接核对刚读完的房间标题。
             self.op_data.update_facility_state(room, "manufacture")
-        self._reconcile_room_observation(
-            room, result, expected_agents=expected_agents, **recovery_context
+        batch = (
+            self.op_data.mood_model.apply_dorm_readings(
+                self.op_data, first_sample or datetime.now()
+            )
+            if batch_dorm
+            else nullcontext()
         )
-        if (
-            retain_dorm_time
-            and observation_complete
-            and self.task is not None
-            and self.task.type != TaskTypes.FIAMMETTA
-        ):
-            from arknights_mower.utils.dorm_recovery import reconcile_recovery_marker
+        with batch:
+            for write in dorm_writes:
+                write()
+            self._reconcile_room_observation(
+                room, result, expected_agents=expected_agents, **recovery_context
+            )
+            if (
+                retain_dorm_time
+                and observation_complete
+                and self.task is not None
+                and self.task.type != TaskTypes.FIAMMETTA
+            ):
+                from arknights_mower.utils.dorm_recovery import (
+                    reconcile_recovery_marker,
+                )
 
-            reconcile_recovery_marker(self.op_data, room, result)
+                reconcile_recovery_marker(self.op_data, room, result)
         if released_support is not None and (
             not released_support.current_room or released_support.is_resting()
         ):
