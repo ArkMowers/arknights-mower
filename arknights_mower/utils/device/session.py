@@ -361,15 +361,6 @@ class DeviceSession:
                 # 补全创建时间仍指向原实例，同一故障的后续恢复沿用该身份。
                 failure.restart_binding = self._restart_binding()
 
-    def capture_restart_due(self, failure):
-        return (
-            isinstance(failure, CaptureUnresponsiveError)
-            and failure.start_requested
-            and self._launched_at is not None
-            and self.clock.monotonic() - self._launched_at
-            >= max(self._startup_wait, self.policy.timeout)
-        )
-
     def _restart_bound(
         self,
         failure,
@@ -379,81 +370,39 @@ class DeviceSession:
         frame_probe=None,
         prepare_target=None,
     ):
-        first_capture_restart = (
-            isinstance(failure, CaptureUnresponsiveError) and not failure.stop_requested
-        )
-        action = None if failure.stop_requested else "restart"
-        if first_capture_restart or self.capture_restart_due(failure):
-            # 只有当前调用刚复核过的画面可以复用。清理期间的新观察也会使它失效。
-            observed = timeout_observation
-            if observed is None or observed is not self.last:
-                observed = self.observe(
-                    deadline, frame_probe=frame_probe, prepare_target=prepare_target
-                )
-            self._check_observation(observed)
-            if observed.state == "ready":
-                return observed
-            if observed.instance_state == "stopped":
-                action = "start"
-            elif first_capture_restart:
-                if not observed.confirms_frame_timeout(failure.observation):
-                    raise SessionFailure(
-                        observed, observed.message or "尚未确认原端点的截图首字节超时。"
-                    )
-            elif observed.instance_state in {"starting", "running"} and (
-                not observed.code or observed.code == "frame_output_timeout"
-            ):
-                action = "restart"
-
-        if action:
+        if failure.stop_requested and not failure.start_requested:
+            # 关停回执不确定时只确认退出，不能重发关停。
+            action = "start"
+        elif failure.start_requested and not self._capture_restart_due(failure):
+            action = "wait"
+        else:
+            # 清理期间若有新的观察，关停前必须重新取图。
+            observed = timeout_observation if timeout_observation is self.last else None
             while True:
-                try:
-                    with device_io_budget(lambda: self._remaining(deadline)):
-                        instance = self.inspect_instance(
-                            self.profile, self._remaining(deadline)
+                if isinstance(failure, CaptureUnresponsiveError):
+                    if observed is None:
+                        observed = self.observe(
+                            deadline,
+                            frame_probe=frame_probe,
+                            prepare_target=prepare_target,
                         )
-                    break
-                except (MowerExit, DeviceRecoveryError):
-                    raise
-                except (TimeoutError, subprocess.TimeoutExpired) as exc:
-                    self.last = ReadinessResult(
-                        "offline",
-                        "",
-                        self.adb_path,
-                        code="manager_timeout",
-                        message=str(exc),
-                    )
-                    self.clock.sleep(
-                        min(self.policy.poll_interval, self._remaining(deadline))
-                    )
-                except Exception as exc:
-                    self.last = ReadinessResult(
-                        "offline",
-                        self.last.serial,
-                        self.adb_path,
-                        code=getattr(exc, "code", "manager_output"),
-                        message=str(exc),
-                    )
-                    raise SessionFailure(self.last, str(exc)) from exc
-            if instance.state not in {"running", "starting", "stopped"}:
-                raise SessionFailure(self.last, "无法确认原实例状态，已拒绝自动重启。")
+                    self._check_observation(observed)
+                    if observed.state == "ready":
+                        return observed
 
-            if (
-                first_capture_restart
-                and action == "restart"
-                and instance.state != "stopped"
-                and (
-                    instance.state != "running"
-                    or instance.serial != failure.observation.serial
+                action = self._restart_action(failure, observed, deadline)
+                if action != "retry":
+                    break
+                # 管理器超时后，重试必须同时复核原实例和画面。
+                observed = None
+                self.clock.sleep(
+                    min(self.policy.poll_interval, self._remaining(deadline))
                 )
-            ):
-                raise SessionFailure(
-                    self.last, "原实例状态或端点已改变，已取消本次关停。"
-                )
+
+        if action in {"start", "restart"}:
 
             def restart_once(timeout):
-                # A lost acknowledgement cannot authorize another stop.
-                if instance.state != "stopped":
+                if action == "restart":
                     failure.stop_requested = True
                     failure.start_requested = False
                     logger.warning("%s，正在关闭已绑定的模拟器实例", failure)
@@ -461,14 +410,7 @@ class DeviceSession:
                         return False
                 return self._restart_after_stop(failure, deadline)
 
-            # A stopped observation permits only a launch. If the instance
-            # started on its own, wait for its current frame below.
-            if action != "start" or instance.state == "stopped":
-                self._action(restart_once, deadline)
-        elif not failure.start_requested:
-            self._action(
-                lambda timeout: self._restart_after_stop(failure, deadline), deadline
-            )
+            self._action(restart_once, deadline)
 
         return self._wait_ready(
             deadline,
@@ -476,6 +418,69 @@ class DeviceSession:
             frame_probe=frame_probe,
             prepare_target=prepare_target,
         )
+
+    def _capture_restart_due(self, failure):
+        return (
+            isinstance(failure, CaptureUnresponsiveError)
+            and self._launched_at is not None
+            and self.clock.monotonic() - self._launched_at
+            >= max(self._startup_wait, self.policy.timeout)
+        )
+
+    def _restart_action(
+        self, failure, observed: ReadinessResult | None, deadline: float
+    ) -> Literal["retry", "wait", "start", "restart"]:
+        """在发出命令前核对本次观察和管理器返回的实例状态。"""
+        if observed is not None and observed.code == "manager_timeout":
+            return "retry"
+        if observed is not None and observed.instance_state != "stopped":
+            if failure.start_requested:
+                if observed.instance_state not in {"starting", "running"} or (
+                    observed.code and observed.code != "frame_output_timeout"
+                ):
+                    return "wait"
+            elif not observed.confirms_frame_timeout(failure.observation):
+                raise SessionFailure(
+                    observed, observed.message or "尚未确认原端点的截图首字节超时。"
+                )
+
+        try:
+            with device_io_budget(lambda: self._remaining(deadline)):
+                instance = self.inspect_instance(
+                    self.profile, self._remaining(deadline)
+                )
+        except (MowerExit, DeviceRecoveryError):
+            raise
+        except (TimeoutError, subprocess.TimeoutExpired) as exc:
+            self.last = ReadinessResult(
+                "offline", "", self.adb_path, code="manager_timeout", message=str(exc)
+            )
+            return "retry"
+        except Exception as exc:
+            self.last = ReadinessResult(
+                "offline",
+                self.last.serial,
+                self.adb_path,
+                code=getattr(exc, "code", "manager_output"),
+                message=str(exc),
+            )
+            raise SessionFailure(self.last, str(exc)) from exc
+
+        if instance.state == "stopped":
+            return "start"
+        if instance.state not in {"running", "starting"}:
+            raise SessionFailure(self.last, "无法确认原实例状态，已拒绝自动重启。")
+        if observed is not None:
+            if observed.instance_state == "stopped":
+                return "wait"
+            if (
+                instance.state != observed.instance_state
+                or (instance.serial or "") != observed.serial
+            ):
+                raise SessionFailure(
+                    observed, "原实例状态或端点已改变，已取消本次关停。"
+                )
+        return "restart"
 
     def _restart_after_stop(self, failure, deadline):
         if not self._await_stopped(deadline):
