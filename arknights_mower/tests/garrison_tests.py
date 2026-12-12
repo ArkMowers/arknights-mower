@@ -301,7 +301,14 @@ def test_early_capture_timeout_keeps_the_device_error():
 
 @pytest.mark.parametrize(
     "backend",
-    ["adb", "droidcast", "adb_read", "degraded_handshake", "degraded_devices"],
+    [
+        "adb",
+        "droidcast",
+        "adb_read",
+        "degraded_handshake",
+        "degraded_devices",
+        "degraded_mumu",
+    ],
 )
 def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend):
     device = screenshot_tests.ScreenshotBackendTests()
@@ -321,7 +328,7 @@ def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend
     monkeypatch.setattr(solver, "time", SimpleNamespace(monotonic=clock.monotonic))
     black = np.zeros((1080, 1920, 3), dtype=np.uint8)
     captures = []
-    handshake_at = []
+    readiness_at = []
 
     def capture():
         captures.append(clock.now)
@@ -342,20 +349,24 @@ def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend
         return black
 
     if degraded:
-        devices = device.adb.devices
-        time_out = (
-            screenshot_tests.time_out_adb_devices
-            if backend == "degraded_devices"
-            else screenshot_tests.time_out_shared_adb_handshake
-        )
+        mumu = backend == "degraded_mumu"
+        original_probe = device.simulator.inspect if mumu else device.adb.devices
+        time_out = {
+            "degraded_mumu": screenshot_tests.time_out_mumu_port_query,
+            "degraded_devices": screenshot_tests.time_out_adb_devices,
+            "degraded_handshake": screenshot_tests.time_out_shared_adb_handshake,
+        }[backend]
 
-        def read_devices(path, timeout):
+        def read_ready(target, timeout):
             if 9 <= clock.now < 10:
-                handshake_at.append(clock.now)
+                readiness_at.append(clock.now)
                 time_out(timeout, clock.monotonic, clock.sleep)
-            return devices(path, timeout)
+            return original_probe(target, timeout)
 
-        device.adb.devices = read_devices
+        if mumu:
+            device.simulator.inspect = read_ready
+        else:
+            device.adb.devices = read_ready
         device.handle.standard_frame = capture
     else:
         device.handle.capture_frame = capture
@@ -371,7 +382,7 @@ def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend
     assert result.ok and result.value is black
     if degraded:
         assert captures == [0, 10]
-        assert handshake_at == [9.2]
+        assert readiness_at == [9.2]
     else:
         assert captures == [0, 9.2 if backend == "droidcast" else 8.2, 10]
     assert device.handle.rebuilds == rebuilds

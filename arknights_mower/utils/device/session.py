@@ -558,24 +558,26 @@ class DeviceSession:
 
     @staticmethod
     def _check_observation_timeout(exc):
-        if (
-            isinstance(
-                exc,
-                (
-                    SharedADBBudgetExpired,
-                    SharedADBHandshakeTimeout,
-                    TimeoutError,
-                    subprocess.TimeoutExpired,
-                ),
-            )
-            and not isinstance(exc, ManagerQueryTimeout)
-            and not getattr(exc, "cleanup_failed", False)
+        if not isinstance(
+            exc,
+            (
+                SharedADBBudgetExpired,
+                SharedADBHandshakeTimeout,
+                TimeoutError,
+                subprocess.TimeoutExpired,
+            ),
         ):
-            try:
-                io_timeout(0)
-            except SessionFailure:
-                # 会话自己的恢复预算到期时，保留已取得的设备诊断。
-                pass
+            return
+        if getattr(exc, "cleanup_failed", False) or getattr(
+            exc.__cause__, "cleanup_failed", False
+        ):
+            exc.cleanup_failed = True
+            raise exc
+        try:
+            io_timeout(0)
+        except SessionFailure:
+            # 会话自己的恢复预算到期时，保留已取得的设备诊断。
+            pass
 
     def _format_human_observation(self, observation: ReadinessResult) -> str:
         """One sentence for what this observation means, empty when it says nothing."""
