@@ -24938,12 +24938,12 @@ class BaseSchedulerSolver(
                     window_end = run_order_entry_seconds(
                         self.task, config.conf
                     ) + run_order_network_allowance(self.task)
-                    if wait_time > 0 and wait_time >= window_end:
-                        self._report_missed_order(room, wait_time)
-                        missed_order = True
-                    elif wait_time > 0:
+                    if 0 < wait_time < window_end:
                         logger.info(f"停止{wait_time}秒等待订单完成")
                         self._wait_for_run_order_completion(room, wait_time)
+                    else:
+                        self._report_missed_order(room, wait_time)
+                        missed_order = True
                     if self.accept_order(verify=True) is False and not missed_order:
                         self._report_missed_order(room, None)
                         missed_order = True

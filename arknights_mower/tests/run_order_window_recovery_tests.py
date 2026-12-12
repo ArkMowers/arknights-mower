@@ -114,34 +114,32 @@ def test_post_swap_miss_notifies_and_restores_without_completed_order_evidence(
 
 @pytest.mark.parametrize("remaining", [0, -0.2])
 @pytest.mark.parametrize("collected", [True, False])
-def test_zero_after_swap_checks_collection_before_notifying(
+def test_nonpositive_countdown_after_swap_reports_window_miss_once(
     window, remaining, collected
 ):
     solver, _, order = window
-    solver.get_order_remaining_time.side_effect = [30, remaining]
-
-    def collect(*, verify):
-        assert verify
-        base.send_message.assert_not_called()
-        return collected
-
-    solver.accept_order.side_effect = collect
+    solver.get_order_remaining_time.side_effect = [55, remaining]
+    solver.accept_order.return_value = collected
     solver.infra_main()
 
     solver.accept_order.assert_called_once_with(verify=True)
     solver._wait_for_run_order_completion.assert_not_called()
-    if collected:
-        base.send_message.assert_not_called()
-    else:
-        base.send_message.assert_called_once_with(
-            "未确认出单：B101。",
-            subject="贸易站跑单结果未确认",
-            level="WARNING",
-            archive_screenshots=True,
-            screenshot_source=solver.device,
-        )
+    base.send_message.assert_called_once_with(
+        "检测到漏单：B101。",
+        subject="贸易站漏单提醒",
+        level="WARNING",
+        archive_screenshots=True,
+        screenshot_source=solver.device,
+    )
     assert solver.op_data.get_current_room(ROOM, True) == ["鸿雪"]
     assert order not in solver.tasks
+    assert not getattr(order, "run_order_restore_pending", False)
+    reads = [
+        task
+        for task in solver.tasks
+        if task.type == TaskTypes.REFRESH_TIME and task.meta_data == ROOM
+    ]
+    assert len(reads) == 1
 
 
 @pytest.mark.parametrize("remaining", [1, 30, 659.5])
@@ -163,11 +161,12 @@ def test_in_window_order_keeps_normal_insertion_and_restoration(window, remainin
 
 def test_in_window_order_without_ready_button_reports_unconfirmed_and_replans(window):
     solver, _, order = window
-    solver.get_order_remaining_time.side_effect = [30, 5]
+    solver.get_order_remaining_time.side_effect = [55, 46]
     solver.accept_order.return_value = False
 
     solver.infra_main()
 
+    solver._wait_for_run_order_completion.assert_called_once_with(ROOM, 46)
     base.send_message.assert_called_once_with(
         "未确认出单：B101。",
         subject="贸易站跑单结果未确认",
