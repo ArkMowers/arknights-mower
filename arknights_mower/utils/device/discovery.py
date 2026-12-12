@@ -104,6 +104,7 @@ class DiscoveryService:
         confirmed_package=None,
         resolved_adb=None,
         prepare_capture=None,
+        inspection_timeout=None,
     ) -> PreflightResult:
         """Read only the saved instance; never enumerate or start during detection."""
         capture_options = (
@@ -173,9 +174,10 @@ class DiscoveryService:
         try:
             if self._simulator is None:
                 raise ValueError("未配置模拟器管理器")
-            instance = self._simulator.inspect(
-                profile, max(10, profile.manager_query_timeout)
-            )
+            timeout = max(10, profile.manager_query_timeout)
+            if inspection_timeout is not None:
+                timeout = min(timeout, inspection_timeout)
+            instance = self._simulator.inspect(profile, timeout)
         except MowerExit:
             raise
         except SharedADBError as exc:

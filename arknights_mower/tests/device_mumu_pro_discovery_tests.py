@@ -223,7 +223,7 @@ class MuMuProDiscoveryTests(unittest.TestCase):
                 self.controller._monotonic = clock.monotonic
                 session = DeviceSession(ADB(), self.controller, clock=clock)
                 session.bind(profile, resolved_adb="verified-adb")
-                session.begin_budget(deadline=10)
+                session.begin_budget(deadline=4.25)
                 preflight = Mock()
                 preflight.host_platform.return_value = "macos"
                 preflight.check.return_value = PreflightResult(
@@ -242,7 +242,10 @@ class MuMuProDiscoveryTests(unittest.TestCase):
 
                 def run(argv, **kwargs):
                     if self.run.call_count == 1:
+                        clock.sleep(3)
                         raise subprocess.TimeoutExpired(argv, 3)
+                    if self.run.call_count > 2:
+                        self.rows[1]["adb_port"] = 16500
                     return query(argv, **kwargs)
 
                 self.run.side_effect = run
@@ -256,8 +259,43 @@ class MuMuProDiscoveryTests(unittest.TestCase):
                 else:
                     self.assertTrue(control._check_profile(profile).ok)
                     preflight.check.assert_called_once()
-                self.assertGreater(clock.now, 0)
+                    self.assertEqual(
+                        preflight.check.call_args.args[0].last_serial, serial
+                    )
+                self.assertEqual(self.run.call_count, 2)
+                self.assertEqual(self.run.call_args.kwargs["timeout"], 0.25)
+                self.assertEqual(clock.now, 4)
                 self.assertEqual(session.actions, 0)
+
+    def test_first_runtime_inspection_uses_only_remaining_time(self):
+        profile = self.selected_profile()
+        clock = Clock()
+        self.controller._monotonic = clock.monotonic
+        session = DeviceSession(ADB(), self.controller, clock=clock)
+        session.bind(profile, resolved_adb="verified-adb")
+        session.begin_budget(deadline=0.25)
+        preflight = Mock()
+        preflight.host_platform.return_value = "macos"
+        control = DeviceControl(
+            Mock(),
+            Mock(),
+            session=session,
+            preflight=preflight,
+            discovery=DiscoveryService(Mock(), self.controller),
+        )
+        self.addCleanup(control.close)
+
+        def timeout(argv, **kwargs):
+            clock.sleep(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        self.run.side_effect = timeout
+        with self.assertRaises(SessionFailure) as failure:
+            control._check_profile(profile)
+        self.assertEqual(failure.exception.observation.code, "manager_timeout")
+        self.assertEqual(clock.now, 0.25)
+        self.run.assert_called_once()
+        preflight.check.assert_not_called()
 
     def test_start_retries_identity_query_without_repeating_the_command(self):
         profile = self.selected_profile()

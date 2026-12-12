@@ -747,7 +747,7 @@ class DeviceControl(Generic[D]):
             if profile.preset_id == "windows.mumu12" and ready.mumu_created_timestamp:
                 verified_fields["mumu_created_timestamp"] = ready.mumu_created_timestamp
             verified = profile.model_copy(update=verified_fields)
-            checked = self._retry_mumu_preflight(
+            checked = self._check_profile(
                 verified,
                 lambda current: self._preflight.check(
                     current,
@@ -1159,7 +1159,7 @@ class DeviceControl(Generic[D]):
         )
         self._preparation.ensure(profile, authorization)
 
-    def _retry_mumu_preflight(self, profile, check):
+    def _check_profile(self, profile, check=None):
         last_timeout = None
 
         def fail_after_budget(result, cause):
@@ -1220,7 +1220,12 @@ class DeviceControl(Generic[D]):
                         "binding_changed", "MuMu 实例状态或连接地址已变化，请重新检测。"
                     )
             try:
-                result = check(profile)
+                if check is not None:
+                    result = check(profile)
+                else:
+                    result = self._check_profile_once(
+                        profile, binding_verified=last_timeout is not None
+                    )
             except (SessionFailure, TimeoutError) as exc:
                 if last_timeout is None:
                     raise
@@ -1258,10 +1263,7 @@ class DeviceControl(Generic[D]):
             last_timeout = result
             wait_after_timeout(result)
 
-    def _check_profile(self, profile):
-        return self._retry_mumu_preflight(profile, self._check_profile_once)
-
-    def _check_profile_once(self, profile):
+    def _check_profile_once(self, profile, *, binding_verified):
         capture_options = {}
         if (
             profile.screenshot_backend == "droidcast"
@@ -1271,10 +1273,17 @@ class DeviceControl(Generic[D]):
         # The bound session already resolved and validated its ADB executable.
         # Reuse it for every preset so capture and preflight cannot disagree.
         bound_adb = getattr(self._session, "adb_path", "") or ""
+        # 超时重试已核对同一实例和地址，预检直接使用刚核对的地址。
+        inspect_mumu = (
+            profile.preset_id == "macos.mumu_pro"
+            and profile.topology_fingerprint
+            and not binding_verified
+        )
         if (
-            profile.preset_id == "macos.bluestacks_air"
-            or (profile.preset_id == "macos.mumu_pro" and profile.topology_fingerprint)
+            profile.preset_id == "macos.bluestacks_air" or inspect_mumu
         ) and self._discovery is not None:
+            if inspect_mumu and self._session is not None:
+                capture_options["inspection_timeout"] = self._session.remaining()
             return self._discovery.check_binding(
                 profile,
                 self._preflight,
