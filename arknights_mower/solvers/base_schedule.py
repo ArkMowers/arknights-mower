@@ -121,7 +121,7 @@ from arknights_mower.utils.device.adb_client.server import (
 )
 from arknights_mower.utils.device.application import RECOVERABLE_DEVICE_ERRORS
 from arknights_mower.utils.device.device import Device
-from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
 from arknights_mower.utils.device.recovery import (
     DeviceRecoveryError,
     input_reconciliation_scope,
@@ -5466,27 +5466,7 @@ class BaseSchedulerSolver(
                 else:
                     if clue_result is not False:
                         self.last_clue = datetime.now()
-            drone_room = self.drone_room
-            pauses = getattr(self, "_routine_drone_pauses", {})
-            pause = pauses.get(drone_room)
-            if (
-                drone_room is not None
-                and drone_room not in self.op_data.run_order_rooms
-                and not self._confirmed_empty_manufacture_room(drone_room)
-                and (pause is None or pause.can_recheck())
-                and (
-                    self.drone_time is None
-                    or self.drone_time
-                    < datetime.now() - timedelta(hours=config.conf.drone_interval)
-                )
-                and self.no_pending_task(2)
-            ):
-                if pause is not None:
-                    pause.checked_roster = pause.observed_roster
-                self.drone(drone_room, routine=True)
-                if drone_room not in pauses:
-                    self.drone_time = datetime.now()
-                    logger.info(f"记录本次无人机使用时间为:{self.drone_time}")
+            self._check_routine_drone()
             if self.no_pending_task(2) and (
                 self.reload_time is None
                 or self.reload_time
@@ -5508,6 +5488,41 @@ class BaseSchedulerSolver(
             self.collect_notification = True
         else:
             return self.handle_error()
+
+    def _check_routine_drone(self, *, idle_deadline=None):
+        """在基建待办或休眠前复用常规加速的资格检查。"""
+        room = self.drone_room
+        pauses = getattr(self, "_routine_drone_pauses", {})
+        pause = pauses.get(room)
+        if (
+            room is None
+            or self.op_data is None
+            or room in self.op_data.run_order_rooms
+            or self._confirmed_empty_manufacture_room(room)
+            or (pause is not None and not pause.can_recheck())
+            or (
+                self.drone_time is not None
+                and self.drone_time
+                >= datetime.now() - timedelta(hours=config.conf.drone_interval)
+            )
+            or not self.no_pending_task(2)
+        ):
+            return
+        if idle_deadline is not None:
+            self.scene_graph_navigation(Scene.INFRA_MAIN)
+            if (
+                config.maintenance_recheck.is_set()
+                or round_stop.pending()
+                or not self.no_pending_task(2)
+                or idle_deadline - datetime.now() <= timedelta(minutes=2)
+            ):
+                return
+        if pause is not None:
+            pause.checked_roster = pause.observed_roster
+        self.drone(room, routine=True)
+        if room not in pauses:
+            self.drone_time = datetime.now()
+            logger.info(f"记录本次无人机使用时间为:{self.drone_time}")
 
     def translate_room(self, room):
         translations = {
@@ -28137,7 +28152,8 @@ class BaseSchedulerSolver(
         ):
             self._stop_after_round()
             return
-        wake_at = first.time
+        first_task_time = first.time
+        wake_at = first_task_time
         if config.conf.maa_rg_enable:
             _, opening = long_task_window(config.conf, now)
             if opening is not None:
@@ -28145,6 +28161,27 @@ class BaseSchedulerSolver(
         remaining_time = (wake_at - now).total_seconds()
         if remaining_time <= 0:
             return
+        if remaining_time > 120 and not round_stop.pending():
+            # 导航、进房重试和加速确认共用同一截止时间，为下一项任务保留两分钟。
+            drone_deadline = monotonic() + remaining_time - 120
+            try:
+                with (
+                    self.observation_deadline(drone_deadline),
+                    device_io_budget(self._observation_remaining),
+                ):
+                    self._check_routine_drone(idle_deadline=wake_at)
+            except (RecognizeError, RoomEntryUnconfirmed) as error:
+                logger.warning(f"休眠前未能检查无人机加速：{error}")
+            if (
+                config.maintenance_recheck.is_set()
+                or round_stop.pending()
+                or self.find_next_task() is not first
+                or first.time != first_task_time
+            ):
+                return
+            remaining_time = (wake_at - datetime.now()).total_seconds()
+            if remaining_time <= 0:
+                return
         for pending in self.tasks:
             if failure := getattr(pending, "execution_failure", None):
                 if failure.get("dependency", False):

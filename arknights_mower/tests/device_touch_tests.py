@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import MagicMock, call, patch
@@ -18,7 +18,11 @@ from arknights_mower.utils import config
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.config.device_profile import PresetId
 from arknights_mower.utils.device.application import DeviceControl, LegacyDeviceAdapter
-from arknights_mower.utils.device.io_budget import device_io_budget
+from arknights_mower.utils.device.io_budget import (
+    DeviceIOBudgetExhausted,
+    device_io_budget,
+    io_timeout,
+)
 from arknights_mower.utils.device.maatouch.core import Client as MaaTouchClient
 from arknights_mower.utils.device.preflight import PreflightError
 from arknights_mower.utils.device.recovery import (
@@ -386,6 +390,49 @@ class TouchTests(unittest.TestCase):
         self.assertEqual(raised.exception.phase, "probe")
         self.assertEqual(self.backend.sent, [])
 
+    def test_caller_deadline_interrupts_probe_without_sending_or_failing_session(self):
+        self.control.start().unwrap()
+        clock = self.control._session.clock
+        deadline = clock.now + 0.05
+        expired = DeviceIOBudgetExhausted("调用方截止")
+        scrcpy = Scrcpy.__new__(Scrcpy)
+        scrcpy.control_socket_lock = Lock()
+        self.backend.check_control_alive = scrcpy.check_control_alive
+
+        def remaining():
+            available = deadline - clock.now
+            if available <= 0:
+                raise expired
+            return available
+
+        with (
+            self.assertRaises(DeviceIOBudgetExhausted) as raised,
+            patch(
+                "arknights_mower.utils.device.device.time.monotonic", clock.monotonic
+            ),
+            patch("arknights_mower.utils.device.io_budget.csleep", clock.sleep),
+            device_io_budget(remaining),
+            scrcpy.control_socket_lock,
+        ):
+            self.control.execute(lambda target: target.tap((20, 30)))
+        self.assertIs(raised.exception, expired)
+        self.assertEqual(clock.now, deadline)
+        self.assertEqual(self.backend.sent, [])
+        self.assertEqual(self.factory.call_count, 1)
+        self.assertTrue(self.control.execute(lambda target: None).ok)
+
+    def test_caller_deadline_during_send_keeps_unknown_delivery(self):
+        self.control.start().unwrap()
+        expired = DeviceIOBudgetExhausted("调用方截止")
+        self.backend.error = expired
+
+        result = self.control.execute(lambda target: target.tap((20, 30)))
+
+        self.assertEqual(result.error.code, "touch_result_unknown")
+        self.assertIs(result.error.cause.__cause__, expired)
+        self.assertEqual(self.backend.sent, [(20, 30)])
+        self.assertEqual(self.backend.closed, 1)
+
     def test_resume_verified_releases_non_touch_failure_without_replaying_input(self):
         device = self.control.start().unwrap()
         device._recovery_error = DeviceRecoveryError("previous readiness failed")
@@ -455,6 +502,42 @@ class TouchTests(unittest.TestCase):
         self.assertFalse(raised.exception.delivery_unknown)
         self.assertEqual(raised.exception.transport, "adb")
         self.assertEqual(self.backend.sent, [])
+
+    def test_maatouch_display_read_deadline_leaves_session_connected(self):
+        self.conf.device.touch_backend = "maatouch"
+        self.conf.sync_legacy_device_fields()
+        self.peer.return_value = self.backend
+        self.control.start().unwrap()
+        clock = self.control._session.clock
+
+        for raw_timeout in (False, True):
+            with self.subTest(raw_timeout=raw_timeout):
+                deadline = clock.now + 0.05
+                expired = DeviceIOBudgetExhausted("调用方截止")
+
+                def remaining():
+                    available = deadline - clock.now
+                    if available <= 0:
+                        raise expired
+                    return available
+
+                def read_display(command):
+                    self.assertIn("DisplayFrames", command)
+                    clock.sleep(io_timeout(1))
+                    if raw_timeout:
+                        raise TimeoutError("ADB 尺寸读取超时")
+                    io_timeout(0)
+
+                with (
+                    self.assertRaises(DeviceIOBudgetExhausted) as raised,
+                    patch.object(config, "MNT_COMPATIBILITY_MODE", True),
+                    patch.object(self.io, "run", side_effect=read_display),
+                    device_io_budget(remaining),
+                ):
+                    self.control.execute(lambda target: target.tap((20, 30))).unwrap()
+                self.assertIs(raised.exception, expired)
+                self.assertEqual(self.backend.sent, [])
+                self.assertTrue(self.control.execute(lambda target: None).ok)
 
     def real_maatouch(self, process):
         self.conf.device.touch_backend = "maatouch"
@@ -660,6 +743,22 @@ class TouchTests(unittest.TestCase):
         self.assertFalse(self.control.execute(lambda target: target.tap((20, 30))).ok)
         self.assertEqual(self.peer.call_count, 1)
 
+    def test_maatouch_presend_deadline_preserves_failed_helper_cleanup(self):
+        process = OwnedProcess()
+        process.terminate_error = OSError("cannot terminate")
+        self.real_maatouch(process)
+        expired = DeviceIOBudgetExhausted("调用方截止")
+
+        with patch(
+            "arknights_mower.utils.device.maatouch.session.Session._io",
+            side_effect=expired,
+        ):
+            result = self.control.execute(lambda target: target.tap((20, 30)))
+
+        self.assertEqual(result.error.code, "touch_preparation_failed")
+        self.assertTrue(result.error.cause.cleanup_failed)
+        self.assertFalse(result.error.cause.delivery_unknown)
+
     def test_scrcpy_coordinate_range_matches_signed_packet_fields(self):
         device, helper = self.real_scrcpy()
         wire = helper.control_socket
@@ -692,6 +791,61 @@ class TouchTests(unittest.TestCase):
         self.assertEqual(result.error.cause.phase, "preparation")
         wire.sendall.assert_not_called()
         self.assertIs(device.control.scrcpy, helper)
+
+    def test_scrcpy_deadline_before_first_packet_leaves_session_connected(self):
+        device, helper = self.real_scrcpy()
+        wire = helper.control_socket
+        clock = self.control._session.clock
+        deadline = clock.now + 0.05
+        expired = DeviceIOBudgetExhausted("调用方截止")
+
+        def remaining():
+            available = deadline - clock.now
+            if available <= 0:
+                raise expired
+            return available
+
+        def pack(*args):
+            clock.now = deadline
+            return original_pack(*args)
+
+        original_pack = struct.pack
+        with (
+            self.assertRaises(DeviceIOBudgetExhausted) as raised,
+            patch("arknights_mower.utils.device.scrcpy.control.struct.pack", pack),
+            device_io_budget(remaining),
+        ):
+            self.control.execute(lambda target: target.tap((20, 30))).unwrap()
+        self.assertIs(raised.exception, expired)
+        wire.sendall.assert_not_called()
+        self.assertIs(device.control.scrcpy, helper)
+        self.assertTrue(self.control.execute(lambda target: None).ok)
+
+    def test_scrcpy_deadline_after_first_packet_remains_unknown(self):
+        _, helper = self.real_scrcpy()
+        wire = helper.control_socket
+        clock = self.control._session.clock
+        deadline = clock.now + 0.05
+        expired = DeviceIOBudgetExhausted("调用方截止")
+
+        def remaining():
+            available = deadline - clock.now
+            if available <= 0:
+                raise expired
+            return available
+
+        def send(packet):
+            clock.now = deadline
+
+        with (
+            patch.object(wire, "sendall", side_effect=send) as sendall,
+            self.assertRaises(DeviceIOBudgetExhausted),
+            device_io_budget(remaining),
+        ):
+            result = self.control.execute(lambda target: target.tap((20, 30)))
+        self.assertEqual(result.error.code, "touch_result_unknown")
+        self.assertIs(result.error.cause.__cause__, expired)
+        sendall.assert_called_once()
 
     def test_scrcpy_packet_failure_after_down_remains_unknown_without_replay(self):
         device, helper = self.real_scrcpy()

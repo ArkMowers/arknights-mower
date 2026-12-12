@@ -8,8 +8,19 @@ from unittest.mock import Mock
 import cv2
 import pytest
 
+from arknights_mower.solvers import base_mixin, growth
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_mixin import RoomEntryUnconfirmed
+from arknights_mower.tests import device_screenshot_backend_tests as screenshot_tests
 from arknights_mower.utils import config, scheduler_task
+from arknights_mower.utils import solver as solver_utils
+from arknights_mower.utils.device.adb_client import socket as adb_socket
+from arknights_mower.utils.device.adb_client.core import Client
+from arknights_mower.utils.device.application import DeviceControl
+from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.device.droidcast import DroidCastError
+from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.device.screenshot_backend import ScreenshotSession
 from arknights_mower.utils.image import bytes2img
 from arknights_mower.utils.manufacture_product import product_task_meta
 from arknights_mower.utils.operators import Operators
@@ -292,6 +303,398 @@ def test_routine_drone_ignores_wrong_room_during_pause_recheck(routine_drone):
     assert solver._routine_drone_pauses[room] is pause
     assert solver.drone_time is original_time
     assert solver.todo_task and state.page == "overview"
+
+
+@pytest.fixture
+def idle_drone(routine_drone, monkeypatch):
+    solver, state, _, clock, _ = routine_drone
+    solver.skip()
+    solver.task_count = 0
+    solver._refresh_workshop_inventory = Mock()
+    solver._schedule_maintenance_backup_check = Mock()
+    solver.handle_idle_action = Mock()
+    solver._idle_sleep = Mock()
+    solver.check_current_focus = Mock()
+    monkeypatch.setattr(growth, "run_growth", Mock())
+    monkeypatch.setattr(base, "send_message", Mock())
+    monkeypatch.setattr(base.task_template, "render", Mock(return_value=""))
+    return solver, state, clock
+
+
+@pytest.mark.parametrize(
+    "minutes_until_run_order, room_in_rotation", [(1, True), (30, True), (30, False)]
+)
+def test_routine_drone_before_sleep_after_skipping_todo(
+    idle_drone, minutes_until_run_order, room_in_rotation
+):
+    solver, state, clock = idle_drone
+    state.paused = False
+    if not room_in_rotation:
+        del solver.op_data.plan[ROOM]
+    task = SchedulerTask(
+        time=clock.current + timedelta(minutes=minutes_until_run_order),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    solver.rest_until_next_task()
+
+    if minutes_until_run_order == 1:
+        solver.enter_room.assert_not_called()
+    else:
+        solver.enter_room.assert_called_once_with(ROOM)
+        solver._confirm_drone_count.assert_called_once_with(
+            199 - solver.drone_count_limit
+        )
+        assert solver.drone_time == clock.current
+        assert state.page == "overview"
+    solver._idle_sleep.assert_called_once_with(
+        minutes_until_run_order * 60, round_end=True
+    )
+    assert solver.tasks == [task]
+
+
+@pytest.mark.parametrize("drone_count", [99, 100])
+def test_routine_drone_with_zero_interval_sleeps_when_stock_is_reserved(
+    idle_drone, drone_count
+):
+    solver, state, clock = idle_drone
+    state.paused = False
+    config.conf.drone_interval = 0
+    config.conf.drone_count_limit = 100
+    task = SchedulerTask(
+        time=clock.current + timedelta(minutes=30),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def read_stock(_):
+        clock.current += timedelta(seconds=10)
+        return drone_count
+
+    solver.digit_reader.get_drone.side_effect = read_stock
+
+    solver.rest_until_next_task()
+
+    solver.enter_room.assert_called_once_with(ROOM)
+    solver._confirm_drone_count.assert_not_called()
+    solver._idle_sleep.assert_called_once_with(1790, round_end=True)
+    assert solver.tasks == [task]
+
+
+@pytest.mark.parametrize(
+    "seconds_until_run_order, navigation_seconds, expected_sleep",
+    [(180, 30, 150), (125, 130, None)],
+)
+def test_routine_drone_navigation_failure_keeps_original_wake_time(
+    idle_drone,
+    seconds_until_run_order,
+    navigation_seconds,
+    expected_sleep,
+):
+    solver, _, clock = idle_drone
+    task = SchedulerTask(
+        time=clock.current + timedelta(seconds=seconds_until_run_order),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def fail_navigation(scene):
+        assert scene == Scene.INFRA_MAIN
+        clock.current += timedelta(seconds=navigation_seconds)
+        raise RecognizeError("未能返回基建全局视角")
+
+    solver.scene_graph_navigation.side_effect = fail_navigation
+
+    solver.rest_until_next_task()
+
+    solver.scene_graph_navigation.assert_called_once_with(Scene.INFRA_MAIN)
+    solver.enter_room.assert_not_called()
+    assert solver.tasks == [task]
+    if expected_sleep is None:
+        solver.handle_idle_action.assert_not_called()
+        solver._idle_sleep.assert_not_called()
+    else:
+        solver.handle_idle_action.assert_called_once_with(expected_sleep)
+        solver._idle_sleep.assert_called_once_with(expected_sleep, round_end=True)
+
+
+def test_routine_drone_returns_to_dispatch_when_next_task_time_changes(idle_drone):
+    solver, state, clock = idle_drone
+    state.paused = False
+    task = SchedulerTask(
+        time=clock.current + timedelta(minutes=30),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+    earlier_time = clock.current + timedelta(minutes=5)
+
+    def advance_order(_):
+        task.time = earlier_time
+
+    solver._confirm_drone_count.side_effect = advance_order
+
+    solver.rest_until_next_task()
+
+    solver._confirm_drone_count.assert_called_once()
+    assert task.time == earlier_time
+    solver.handle_idle_action.assert_not_called()
+    solver._idle_sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "seconds_until_run_order, entry_seconds, expected_sleep",
+    [(1800, 20, 1780), (125, 130, None)],
+)
+def test_routine_drone_room_entry_failure_keeps_original_wake_time(
+    idle_drone, seconds_until_run_order, entry_seconds, expected_sleep
+):
+    solver, _, clock = idle_drone
+    task = SchedulerTask(
+        time=clock.current + timedelta(seconds=seconds_until_run_order),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def fail_entry(room):
+        assert room == ROOM
+        clock.current += timedelta(seconds=entry_seconds)
+        raise RoomEntryUnconfirmed("未能确认制造站画面")
+
+    solver.enter_room.side_effect = fail_entry
+
+    solver.rest_until_next_task()
+
+    solver.enter_room.assert_called_once_with(ROOM)
+    solver._confirm_drone_count.assert_not_called()
+    assert solver.tasks == [task]
+    if expected_sleep is None:
+        solver.handle_idle_action.assert_not_called()
+        solver._idle_sleep.assert_not_called()
+    else:
+        solver.handle_idle_action.assert_called_once_with(expected_sleep)
+        solver._idle_sleep.assert_called_once_with(expected_sleep, round_end=True)
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "room_entry",
+        "confirm",
+        "capture",
+        "capture_timeout",
+        "capture_http_timeout",
+        "capture_adb_handshake",
+        "touch_display",
+        "touch_adb_response",
+    ],
+)
+def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch, step):
+    solver, _, clock = idle_drone
+    started = clock.current
+    task = SchedulerTask(
+        time=started + timedelta(seconds=121),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def monotonic():
+        return (clock.current - started).total_seconds()
+
+    def sleep(seconds):
+        clock.current += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(base, "monotonic", monotonic)
+    monkeypatch.setattr(base_mixin, "perf_counter", monotonic)
+    monkeypatch.setattr(solver_utils, "time", SimpleNamespace(monotonic=monotonic))
+    monkeypatch.setattr(solver_utils, "csleep", sleep)
+    taps = []
+    solver.device = SimpleNamespace(tap=lambda point: taps.append((monotonic(), point)))
+    solver.recog.update = Mock()
+    solver.tap = solver_utils.BaseSolver.tap.__get__(solver)
+    solver.sleep = solver_utils.BaseSolver.sleep.__get__(solver)
+
+    if step == "room_entry":
+        solver.enter_room = type(solver).enter_room.__get__(solver)
+        solver.scene = Mock(return_value=Scene.INFRA_MAIN)
+        solver.detect_room.return_value = None
+        solver.find.side_effect = lambda resource: (
+            ((960, 540), (1000, 580)) if resource == "control_central" else None
+        )
+        solver.adjust_room = Mock(return_value=((100, 100), (200, 200)))
+        solver.back_to_index = Mock()
+        solver.back_to_infrastructure = Mock()
+        monkeypatch.setattr(base_mixin.segment, "base", lambda *a, **kw: {ROOM: (0, 0)})
+    elif step == "confirm":
+        solver.scene = Mock(return_value=Scene.INFRA_DETAILS)
+
+        def confirm(room, *, routine):
+            assert room == ROOM and routine
+            solver.sleep(0.8)
+            type(solver)._confirm_drone_count(solver, 5)
+
+        solver.drone = Mock(side_effect=confirm)
+    elif step in {"touch_display", "touch_adb_response"}:
+        monkeypatch.setattr(config, "MNT_COMPATIBILITY_MODE", True)
+        control = DeviceControl(lambda: config.conf, Mock(), session=Mock())
+        control._state = "connected"
+        control.recover = Mock(side_effect=AssertionError("触控准备不应触发设备恢复"))
+        device = Device.__new__(Device)
+        device.device_id = "device"
+        device._profile = config.conf.device.model_copy(
+            update={"touch_backend": "maatouch"}
+        )
+        device.control = Mock()
+        device.control.input_alive.return_value = True
+        device.session_control = control
+
+        def read_display(command):
+            assert "DisplayFrames" in command
+            sleep(io_timeout(1.25))
+            io_timeout(0)
+
+        if step == "touch_adb_response":
+            connection = Mock()
+            chunks = iter((b"OKAY", b"0004"))
+
+            def read_response(buffer, size):
+                chunk = next(chunks, None)
+                if chunk is None:
+                    sleep(connection.settimeout.call_args.args[0])
+                    raise TimeoutError("ADB 主机版本应答读取超时")
+                assert size == len(chunk)
+                buffer[:size] = chunk
+                return size
+
+            connection.recv_into.side_effect = read_response
+            monkeypatch.setattr(
+                adb_socket.socket, "create_connection", Mock(return_value=connection)
+            )
+            device.client = Client.__new__(Client)
+            device.client.device_id = "device"
+        else:
+            device.client = SimpleNamespace(run=Mock(side_effect=read_display))
+        control._device = device
+        solver.drone = Mock(side_effect=lambda *a, **kw: device.tap((1440, 864)))
+    else:
+        control = DeviceControl(lambda: config.conf, Mock(), session=Mock())
+        control._screenshot = ScreenshotSession(config.conf.device, "windows")
+        control._state = "connected"
+        control.recover = Mock(side_effect=RuntimeError("设备未发生故障"))
+
+        def capture():
+            if step == "capture_adb_handshake":
+                screenshot_tests.time_out_shared_adb_handshake(1.25, monotonic, sleep)
+            sleep(io_timeout(1.25))
+            if step == "capture_timeout":
+                raise TimeoutError("截图后端达到读图时限")
+            if step == "capture_http_timeout":
+                raise DroidCastError("http_timeout", "截图后端达到读图时限")
+            io_timeout(0)
+            return solver.recog.img
+
+        control._device = SimpleNamespace(
+            device_id="device", capture_frame=Mock(side_effect=capture)
+        )
+        solver.drone = Mock(side_effect=lambda *a, **kw: control.capture().unwrap())
+
+    solver.rest_until_next_task()
+
+    if step.startswith("capture"):
+        control._device.capture_frame.assert_called_once()
+        control.recover.assert_not_called()
+        assert control._session_error is None
+        assert control._last_error is None
+        assert control._state == "connected"
+    elif step in {"touch_display", "touch_adb_response"}:
+        if step == "touch_adb_response":
+            assert connection.recv_into.call_count == 3
+            connection.sendall.assert_called_once_with(b"000Chost:version")
+            connection.close.assert_called_once()
+        else:
+            device.client.run.assert_called_once()
+        device.control.tap.assert_not_called()
+        control.recover.assert_not_called()
+        assert control._state == "connected"
+        assert control._session_error is None
+        assert control.execute(lambda target: None).ok
+    else:
+        assert taps
+        assert all(elapsed < 1 for elapsed, _ in taps)
+        assert (1440, 864) not in [point for _, point in taps]
+    solver._idle_sleep.assert_called_once_with(120, round_end=True)
+    assert solver.tasks == [task]
+
+
+@pytest.mark.parametrize(
+    "time_out",
+    [
+        screenshot_tests.time_out_shared_adb_handshake,
+        screenshot_tests.time_out_adb_devices,
+        screenshot_tests.time_out_mumu_port_query,
+    ],
+)
+def test_degraded_adb_timeout_at_idle_deadline_keeps_wake_time(
+    idle_drone, monkeypatch, time_out
+):
+    solver, _, clock = idle_drone
+    start = clock.current
+    task = SchedulerTask(
+        time=start + timedelta(seconds=121),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def monotonic():
+        return (clock.current - start).total_seconds()
+
+    def sleep(seconds):
+        clock.current += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(base, "monotonic", monotonic)
+    monkeypatch.setattr(solver_utils, "time", SimpleNamespace(monotonic=monotonic))
+    device = screenshot_tests.ScreenshotBackendTests()
+    device.setUp()
+    device.conf.device.screenshot_backend = "droidcast"
+    assert device.control.capture().ok
+    assert device.control._screenshot.degraded
+    device.session.clock.monotonic = monotonic
+    device.session.clock.sleep = sleep
+    recover = Mock(wraps=device.control.recover)
+    monkeypatch.setattr(device.control, "recover", recover)
+    mumu = time_out is screenshot_tests.time_out_mumu_port_query
+    original_probe = device.simulator.inspect if mumu else device.adb.devices
+    attempts = []
+
+    def read_ready(target, timeout):
+        if not attempts:
+            attempts.append(monotonic())
+            time_out(timeout, monotonic, sleep)
+        return original_probe(target, timeout)
+
+    if mumu:
+        device.simulator.inspect = read_ready
+    else:
+        device.adb.devices = read_ready
+    solver.drone = Mock(side_effect=lambda *a, **kw: device.control.capture().unwrap())
+
+    solver.rest_until_next_task()
+
+    assert attempts == [0]
+    assert monotonic() == 1
+    assert device.control._state == "connected"
+    assert device.session.last.state == "ready"
+    assert device.control.capture().ok
+    recover.assert_not_called()
+    solver._idle_sleep.assert_called_once_with(120, round_end=True)
+    assert solver.tasks == [task]
 
 
 @pytest.mark.parametrize("future_return", [False, True])

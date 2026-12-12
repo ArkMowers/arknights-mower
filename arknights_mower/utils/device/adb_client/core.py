@@ -237,7 +237,10 @@ class Client:
         session = Session()
         try:
             return session.run("host:version") is not None
-        except (socket.timeout, ConnectionError, RuntimeError):
+        except socket.timeout:
+            io_timeout(0)
+            return False
+        except (ConnectionError, RuntimeError):
             return False
         finally:
             session.close()
