@@ -605,6 +605,7 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
     [
         screenshot_tests.time_out_shared_adb_handshake,
         screenshot_tests.time_out_adb_devices,
+        screenshot_tests.time_out_mumu_port_query,
     ],
 )
 def test_degraded_adb_timeout_at_idle_deadline_keeps_wake_time(
@@ -636,16 +637,20 @@ def test_degraded_adb_timeout_at_idle_deadline_keeps_wake_time(
     device.session.clock.sleep = sleep
     recover = Mock(wraps=device.control.recover)
     monkeypatch.setattr(device.control, "recover", recover)
-    devices = device.adb.devices
+    mumu = time_out is screenshot_tests.time_out_mumu_port_query
+    original_probe = device.simulator.inspect if mumu else device.adb.devices
     attempts = []
 
-    def read_devices(path, timeout):
+    def read_ready(target, timeout):
         if not attempts:
             attempts.append(monotonic())
             time_out(timeout, monotonic, sleep)
-        return devices(path, timeout)
+        return original_probe(target, timeout)
 
-    device.adb.devices = read_devices
+    if mumu:
+        device.simulator.inspect = read_ready
+    else:
+        device.adb.devices = read_ready
     solver.drone = Mock(side_effect=lambda *a, **kw: device.control.capture().unwrap())
 
     solver.rest_until_next_task()

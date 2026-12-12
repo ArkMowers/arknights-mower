@@ -280,6 +280,8 @@ class ScreenshotSession:
             ManagerQueryTimeout,
             SharedADBError,
         ) as exc:
+            if self._blocks_recovery(exc):
+                self._raise_failure(cause or exc, exc if cause is not None else None)
             self._check_caller_timeout(exc)
             raise
         except Exception as exc:
