@@ -1,0 +1,61 @@
+[
+  {
+    "activity": "星星不愿入睡",
+    "activity_id": "act56side",
+    "start_ts": 1796166000,
+    "end_ts": 1797364799,
+    "reward_end_ts": 1797969599,
+    "entry_names": [
+      "嬉闹惊梦",
+      "美梦时间"
+    ],
+    "chapters": {
+      "normal": "美梦时间",
+      "ex": "嬉闹惊梦"
+    },
+    "chapter_windows": {
+      "normal": {
+        "startTs": 1796166000,
+        "endTs": 1797364799
+      },
+      "ex": {
+        "startTs": 1796803200,
+        "endTs": 1797364799
+      }
+    },
+    "token_ids": [
+      "act56side_token_gift"
+    ]
+  },
+  {
+    "activity": "未许之地",
+    "activity_id": "act47sre",
+    "start_ts": 1797364800,
+    "end_ts": 1798228799,
+    "reward_end_ts": 1798574399,
+    "entry_names": [
+      "天空生活展会",
+      "逃离哥伦比亚"
+    ],
+    "chapters": {
+      "normal": "天空生活展会",
+      "ex": "逃离哥伦比亚"
+    },
+    "chapter_windows": {
+      "normal": {
+        "startTs": 1797364800,
+        "endTs": 1798228799
+      },
+      "ex": {
+        "startTs": 1797364800,
+        "endTs": 1798228799
+      }
+    },
+    "token_ids": [
+      "act47side_token_bottle_rep_1"
+    ],
+    "token_icon_ids": [
+      "act47side_token_bottle"
+    ]
+  }
+]
