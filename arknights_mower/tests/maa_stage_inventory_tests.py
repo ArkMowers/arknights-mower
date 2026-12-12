@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +14,85 @@ from arknights_mower.utils.maa_stage_inventory import (
     maa_fight_drop_targets,
     select_stages_by_inventory,
 )
+
+
+@pytest.mark.parametrize("history_first", [True, False])
+def test_inventory_route_keeps_saved_preload_drops_separate_from_recommendations(
+    monkeypatch, history_first
+):
+    import server
+    from arknights_mower.utils import maa_stage_inventory as inventory
+
+    def stage(code, event, start, *items):
+        return {
+            "id": code,
+            "stageType": "ACTIVITY",
+            "zoneNameSecond": event,
+            "endTs": {"startTs": start, "endTs": start + 99},
+            "drop": [
+                {"id": item, "type": "MATERIAL", "dropType": "NORMAL"} for item in items
+            ],
+        }
+
+    stages = [
+        stage("DS-6", "星星不愿入睡", 100, "30053"),
+        stage("DS-7", "星星不愿入睡", 100, "31013"),
+        stage("UR-4", "未许之地", 200, "30062", "30052"),
+        stage("UR-5", "未许之地", 200, "30012", "30022"),
+        stage("UR-6", "未许之地", 200, "30033"),
+    ]
+    stages.extend({**row, "endTs": None, "drop": None} for row in stages[2:])
+    if history_first:
+        stages.reverse()
+    conf = SimpleNamespace(
+        maa_weekly_plan=[{"stage": ["UR-4"]}],
+        maa_stage_limit_rules=[{"stage": "UR-5"}],
+        maa_stage_ratio_rules=[{"members": [{"stage": "UR-6"}]}],
+    )
+    monkeypatch.setattr(server.app, "token", "inventory-test", raising=False)
+    monkeypatch.setattr(server, "config", SimpleNamespace(conf=conf))
+    monkeypatch.setattr(inventory, "stage_data_full", stages)
+    monkeypatch.setattr(inventory, "load_inventory_snapshot", lambda: ({}, None))
+    monkeypatch.setattr(inventory, "time", SimpleNamespace(time=lambda: 199))
+    response = server.app.test_client().get(
+        "/stage/inventory-rules", headers={"token": "inventory-test"}
+    )
+    assert response.status_code == 200
+    options = {row["code"]: row for row in response.json["stages"]}
+    for code, item in [("UR-4", "30062"), ("UR-5", "30012"), ("UR-6", "30033")]:
+        assert [mat["id"] for mat in options[code]["materials"]] == [item]
+        assert not options[code]["activity"]
+    suggestion = response.json["activity_ratio_suggestion"]
+    assert [member["stage"] for member in suggestion["members"]] == ["DS-7", "DS-6"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_saved_stage_prefers_open_then_preloaded_materials(reverse, monkeypatch):
+    from arknights_mower.utils import maa_stage_inventory as inventory
+
+    stages = [
+        {
+            "id": code,
+            "stageType": "ACTIVITY",
+            "zoneNameSecond": event,
+            "endTs": {"startTs": start, "endTs": end},
+            "drop": [{"type": "MATERIAL", "id": item, "dropType": "NORMAL"}],
+        }
+        for code, event, start, end, item in [
+            ("AB-1", "往期", 10, 19, "30011"),
+            ("AB-1", "本期", 20, 29, "30012"),
+            ("AB-1", "复刻", 40, 49, "30062"),
+            ("CD-1", "推荐活动", 21, 39, "30023"),
+        ]
+    ]
+    monkeypatch.setattr(
+        inventory, "stage_data_full", stages[::-1] if reverse else stages
+    )
+    for now, expected in [(25, "30012"), (30, "30062")]:
+        options, _ = build_stage_options(weekly_plan=[{"stage": ["AB-1"]}], now=now)
+        saved = next(row for row in options if row["code"] == "AB-1")
+        assert not saved["activity"]
+        assert [mat["id"] for mat in saved["materials"]] == [expected]
 
 
 class MaaStageInventoryTests(unittest.TestCase):
@@ -310,6 +390,38 @@ class MaaStageInventoryTests(unittest.TestCase):
         self.assertFalse(saved_option["activity"])
         self.assertEqual(saved_option["materials"], [])
         self.assertEqual(weekly_plan, [{"weekday": "周一", "stage": ["TL-10"]}])
+
+    def test_inventory_bindings_follow_the_open_event_after_preload(self):
+        stages = [
+            {
+                "id": code,
+                "stageType": "ACTIVITY",
+                "zoneNameSecond": name,
+                "endTs": {"startTs": start, "endTs": end},
+                "drop": [{"id": item, "type": "MATERIAL", "dropType": "NORMAL"}],
+            }
+            for code, name, start, end, item in [
+                ("DS-6", "星星不愿入睡", 1000, 2000, "30053"),
+                ("DS-7", "星星不愿入睡", 1000, 2000, "31013"),
+                ("UR-4", "未许之地", 2001, 3000, "30062"),
+                ("UR-5", "未许之地", 2001, 3000, "30012"),
+            ]
+        ]
+        with patch("arknights_mower.utils.maa_stage_inventory.stage_data_full", stages):
+            for now, expected in [
+                (1500, [("DS-7", "31013"), ("DS-6", "30053")]),
+                (2001, [("UR-5", "30012"), ("UR-4", "30062")]),
+            ]:
+                with self.subTest(now=now):
+                    options, suggestion = build_stage_options(now=now)
+                    self.assertEqual(
+                        [opt["value"] for opt in options if opt["activity"]],
+                        [stage for stage, _ in expected],
+                    )
+                    self.assertEqual(
+                        [(m["stage"], m["item_id"]) for m in suggestion["members"]],
+                        expected,
+                    )
 
     def test_limit_is_applied_before_ratio(self):
         result = select_stages_by_inventory(

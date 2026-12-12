@@ -28,6 +28,8 @@ def window(replay, monkeypatch):
     config.conf.run_order_grandet_mode.buffer_time = 1
     solver.drone_room = "room_9_9"
     solver.accept_order = MagicMock()
+    solver._reach_run_order_trade_page = MagicMock()
+    solver._wait_for_run_order_completion = MagicMock()
     solver.record_selection_failure = MagicMock()
     solver.plan_metadata = MagicMock()
     solver.find = MagicMock(
@@ -83,7 +85,7 @@ def test_pre_swap_miss_retires_stale_order_and_plans_next_order(window, remainin
     assert not getattr(next_order, "execution_failure", None)
 
 
-@pytest.mark.parametrize("remaining", [0, -1, 60, 900])
+@pytest.mark.parametrize("remaining", [60, 900])
 def test_post_swap_miss_notifies_and_restores_without_completed_order_evidence(
     window, remaining
 ):
@@ -110,6 +112,36 @@ def test_post_swap_miss_notifies_and_restores_without_completed_order_evidence(
     solver.drone.assert_not_called()
 
 
+@pytest.mark.parametrize("remaining", [0, -0.2])
+@pytest.mark.parametrize("collected", [True, False])
+def test_nonpositive_countdown_after_swap_reports_window_miss_once(
+    window, remaining, collected
+):
+    solver, _, order = window
+    solver.get_order_remaining_time.side_effect = [55, remaining]
+    solver.accept_order.return_value = collected
+    solver.infra_main()
+
+    solver.accept_order.assert_called_once_with(verify=True)
+    solver._wait_for_run_order_completion.assert_not_called()
+    base.send_message.assert_called_once_with(
+        "检测到漏单：B101。",
+        subject="贸易站漏单提醒",
+        level="WARNING",
+        archive_screenshots=True,
+        screenshot_source=solver.device,
+    )
+    assert solver.op_data.get_current_room(ROOM, True) == ["鸿雪"]
+    assert order not in solver.tasks
+    assert not getattr(order, "run_order_restore_pending", False)
+    reads = [
+        task
+        for task in solver.tasks
+        if task.type == TaskTypes.REFRESH_TIME and task.meta_data == ROOM
+    ]
+    assert len(reads) == 1
+
+
 @pytest.mark.parametrize("remaining", [1, 30, 659.5])
 def test_in_window_order_keeps_normal_insertion_and_restoration(window, remaining):
     solver, _, order = window
@@ -125,6 +157,28 @@ def test_in_window_order_keeps_normal_insertion_and_restoration(window, remainin
         ["但书"],
         ["鸿雪"],
     ]
+
+
+def test_in_window_order_without_ready_button_reports_unconfirmed_and_replans(window):
+    solver, _, order = window
+    solver.get_order_remaining_time.side_effect = [55, 46]
+    solver.accept_order.return_value = False
+
+    solver.infra_main()
+
+    solver._wait_for_run_order_completion.assert_called_once_with(ROOM, 46)
+    base.send_message.assert_called_once_with(
+        "未确认出单：B101。",
+        subject="贸易站跑单结果未确认",
+        level="WARNING",
+        archive_screenshots=True,
+        screenshot_source=solver.device,
+    )
+    assert solver.op_data.get_current_room(ROOM, True) == ["鸿雪"]
+    assert order not in solver.tasks
+    assert not getattr(order, "run_order_restore_pending", False)
+    refresh = solver.find_next_task()
+    assert refresh.type == TaskTypes.REFRESH_TIME and refresh.meta_data == ROOM
 
 
 @pytest.mark.parametrize("remaining", [0, -1, 5502.5])
@@ -230,9 +284,9 @@ def test_retained_order_confirmation_still_uses_new_calibration(window, monkeypa
     assert order.run_order_calibrated_time == clock.now() + timedelta(seconds=60)
     solver.find = MagicMock(return_value=None)
     monkeypatch.setattr(config, "screenshot_avg", 0)
-    solver.sleep.reset_mock()
+    solver._wait_for_run_order_selection = MagicMock()
     base.BaseSchedulerSolver.tap_confirm(solver, ROOM, result)
-    solver.sleep.assert_called_once_with(119.0)
+    solver._wait_for_run_order_selection.assert_called_once_with(ROOM, 119.0)
 
 
 @pytest.mark.parametrize("miss_before_swap", [False, True])

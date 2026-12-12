@@ -1,18 +1,31 @@
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from arknights_mower.utils import config
 from arknights_mower.utils.csleep import MowerExit, csleep
 from arknights_mower.utils.device.io_budget import io_timeout
 from arknights_mower.utils.log import logger
 
+if TYPE_CHECKING:
+    from arknights_mower.utils.device.session import ReadinessResult
+
 T = TypeVar("T")
 
 
 class DeviceRecoveryError(ConnectionError):
     """当前设备恢复预算耗尽；任务保留意图并在冷却后建立新的有限预算。"""
+
+
+class SessionFailure(DeviceRecoveryError):
+    def __init__(self, observation: "ReadinessResult", message: str):
+        super().__init__(message)
+        self.observation = observation
+
+
+class RecoveryDeadlineExpired(SessionFailure):
+    """本轮设备恢复时间已用尽。"""
 
 
 class DeviceStartupCleanupError(DeviceRecoveryError):
@@ -23,14 +36,28 @@ class DeviceStartupCleanupError(DeviceRecoveryError):
         self.device = device
 
 
-class UIUnresponsiveError(DeviceRecoveryError):
-    """ADB 可读，但两次有界输入投递均未能完成。"""
+class InstanceUnresponsiveError(DeviceRecoveryError):
+    """同一次故障保留原实例及已发出的重启动作。"""
 
-    def __init__(self, message="设备界面未响应输入投递"):
+    def __init__(self, message):
         super().__init__(message)
         self.restart_binding = None
         self.stop_requested = False
         self.start_requested = False
+
+
+class UIUnresponsiveError(InstanceUnresponsiveError):
+    def __init__(self, message="设备界面未响应输入投递"):
+        super().__init__(message)
+
+
+class CaptureUnresponsiveError(InstanceUnresponsiveError):
+    """运行中的原实例连续两轮无法返回标准 ADB 截图。"""
+
+    def __init__(self, observation: "ReadinessResult"):
+        super().__init__("运行中的设备连续两轮未返回标准 ADB 截图")
+        self.observation = observation
+        self.droidcast_error = None
 
 
 _input_reconciliation = ContextVar("input_reconciliation", default="task")

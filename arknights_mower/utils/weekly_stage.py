@@ -5,15 +5,14 @@ id / name / stageType / zoneNameSecond（活动名，同活动各 zone 一致）
 {startTs, endTs} 结构或 None{无窗口}/-1{剿灭}）/ drop（[{type, id, dropType}]）/
 difficulty。id 即关卡代号（如 TO-9、TO-S-4）。
 
-选关规则（用户已确认 + 澄清「不要 S 关 / EX 关 / MO 关」）：
-1. 只留**还未结束**的活动：活动结束时间早于当前时间的不显示；
-2. 最近开启 = 一场活动（活动名 zoneNameSecond 相同者算同一场）里，其带窗口（endTs
-   为 {startTs,endTs}）的关的 startTs 最大者为「最新开启的活动」；
+选关规则：
+1. 优先推荐正在开放的普通关。没有开放的普通材料关时，允许预览预载活动。
+   同一范围内按活动名分组，选择关卡开始时间最晚的一组。
 2. 只取活动的「普通关」：剔 突袭/挑战版（difficulty=FOUR_STAR 或代号含「突袭」后缀）
    与 MO 关 / S 关 / EX 关（代号含 `-MO-`/`-S-`/`-EX-` 段）；
 3. 后三关：有 MATERIAL 常规掉落的普通关中，关卡代号尾部数字最大的 3 个；
 4. + 所有掉落固源岩(30012) 或 装置(30062) 的关；
-5. 不卡数量上限、不去重（同关同时满足两者只保留一次，因下拉 value 不能重复）。
+5. 同一关卡代号只保留一次。
 
 只取 MATERIAL 类型、常规掉落（dropType 常规/NORMAL）的材料；剔 ACTIVITY_ITEM/COMPLETE。
 展示的掉落物：掉固源岩/装置（30012/30062）的关只展示这两种，其余关展示其全部
@@ -133,45 +132,33 @@ def activity_end_ts_for_stages(stages, stage_ids) -> int | None:
     return max(end_times) if end_times else None
 
 
-def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
-    """返回「最近开启活动」的选中普通关，按代号尾号大到小。
-
-    只留还未结束的活动：活动结束时间 endTs 早于 now 的直接不显示（now 为当前时间戳）。
-    返回 [{code, materials: [{id, name}]}]。
-    """
-    groups: dict[str, dict] = {}
+def iter_activity_material_stages(stages, key_mapping):
+    """逐条读取带开放时间和常规材料掉落的活动普通关，保留未入选推荐的关卡。"""
     for stage in stages:
-        if stage.get("stageType") != "ACTIVITY":
+        if stage.get("stageType") != "ACTIVITY" or not _is_farmable(stage):
             continue
         window = _window(stage)
         if window is None:
             continue
-        start, end = window
-        if end < now:  # 活动已结束，不显示
-            continue
-        key = _event_key(stage)
-        group = groups.setdefault(key, {"start": start, "stages": []})
-        group["stages"].append(stage)
-        group["start"] = max(group["start"], start)
-
-    if not groups:
-        return []
-
-    # 最新开启的活动 = 其内关 startTs 最大者
-    newest = max(groups, key=lambda key: groups[key]["start"])
-    pool = groups[newest]["stages"]
-
-    entries = []
-    for stage in pool:
-        if not _is_farmable(stage):
-            continue
-        code = _stage_code(stage)
-        if not code:
-            continue
         materials = _materials(stage, key_mapping)
-        if not materials:
+        if materials:
+            yield stage, window, materials
+
+
+def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
+    """返回最近开放活动的普通材料关，按关卡代号尾号降序排列。"""
+    active = {}
+    upcoming = {}
+    for stage, (start, end), materials in iter_activity_material_stages(
+        stages, key_mapping
+    ):
+        if end < now:
             continue
-        entries.append(
+        groups = active if start <= now else upcoming
+        group = groups.setdefault(_event_key(stage), {"start": start, "entries": []})
+        group["start"] = max(group["start"], start)
+        code = _stage_code(stage)
+        group["entries"].append(
             {
                 "code": code,
                 "materials": materials,
@@ -180,9 +167,11 @@ def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
             }
         )
 
-    if not entries:
+    candidates = active or upcoming
+    if not candidates:
         return []
 
+    entries = max(candidates.values(), key=lambda group: group["start"])["entries"]
     ranked = sorted(entries, key=lambda entry: entry["_num"], reverse=True)
     selected = []
     seen = set()

@@ -38,33 +38,49 @@ class ActivityStageUnavailable(ValueError):
 
 def resolve_activity_stage(target):
     stages = list(stage_data_full)
-    exact = next((s for s in stages if target in (s.get("id"), s.get("name"))), None)
-    now = time()
-    if exact is not None:
-        window = exact.get("endTs")
-        if (
-            exact.get("stageType") == "ACTIVITY"
-            and isinstance(window, dict)
-            and now < window.get("startTs", 0)
-        ):
-            raise ActivityStageUnavailable(f"活动关卡 {target} 尚未开放")
+    exact = next((s for s in stages if s.get("id") == target), None)
+    if exact is None:
+        exact = next((s for s in stages if s.get("name") == target), None)
+    if exact and exact.get("stageType") != "ACTIVITY":
         return exact
-    match = re.fullmatch(r"([A-Z0-9]+)-(EX|S)-\d+", target)
+    code = (exact or {}).get("id") or target
+    now = time()
+    timed = [
+        stage
+        for stage in stages
+        if stage.get("id") == code
+        and stage.get("stageType") == "ACTIVITY"
+        and isinstance(stage.get("endTs"), dict)
+    ]
+    for stage in timed:
+        window = stage["endTs"]
+        if window.get("startTs", 0) <= now < window.get("endTs", 0):
+            return stage
+    if timed:
+        raise ActivityStageUnavailable(f"活动关卡 {target} 不在开放时间内")
+
+    # 资源包可能只有同代号的历史记录。本期 EX、S 仍须核对章节开放时间。
+    match = re.fullmatch(r"([A-Z0-9]+)-(EX|S)-\d+", code)
     if match is None:
-        return None
-    activities = {
-        s.get("zoneNameSecond")
+        return exact
+    related = [
+        s
         for s in stages
         if s.get("stageType") == "ACTIVITY"
         and (s.get("id") or "").startswith(match[1] + "-")
-    }
+    ]
+    activities = {s.get("zoneNameSecond") for s in related}
     candidates = [
         shop for shop in activity_shops(now) if shop["activity"] in activities
     ]
+    if not candidates:
+        if any(isinstance(s.get("endTs"), dict) for s in related):
+            raise ActivityStageUnavailable(f"关卡 {code} 没有匹配的开放活动")
+        return exact
     if len(candidates) != 1:
         return None
     shop = candidates[0]
-    kind = chapter_kind(target)
+    kind = chapter_kind(code)
     title = shop.get("chapters", {}).get(kind)
     if not title:
         return None
@@ -78,7 +94,7 @@ def resolve_activity_stage(target):
             f"关卡 {target} 不在活动章节「{title}」的开放时间内"
         )
     return {
-        "id": target,
+        "id": code,
         "name": target,
         "stageType": "ACTIVITY",
         "zoneNameSecond": shop["activity"],
