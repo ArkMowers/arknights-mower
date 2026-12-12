@@ -117,12 +117,14 @@ def staffed_order(monkeypatch):
     def sleep(seconds=1):
         Clock.current += timedelta(seconds=seconds)
 
-    def accept_order():
+    def accept_order(*, verify=False):
         events.append(("collected", "room_1_1", Clock.now()))
         deadlines["room_1_1"] = Clock.now() + timedelta(hours=1)
+        return True
 
     for name in (
         "turn_on_room_detail",
+        "_reach_run_order_trade_page",
         "record_selection_success",
         "_track_idle_dorm_shift",
         "_finish_idle_dorm_shift",
@@ -140,6 +142,9 @@ def staffed_order(monkeypatch):
     monkeypatch.setattr(solver, "choose_agent", MagicMock(side_effect=choose_agents))
     monkeypatch.setattr(solver, "tap_confirm", MagicMock(side_effect=confirm))
     monkeypatch.setattr(solver, "sleep", MagicMock(side_effect=sleep))
+    monkeypatch.setattr(
+        solver, "_wait_for_run_order_completion", lambda room, seconds: sleep(seconds)
+    )
     monkeypatch.setattr(solver, "accept_order", MagicMock(side_effect=accept_order))
     monkeypatch.setattr(
         solver,

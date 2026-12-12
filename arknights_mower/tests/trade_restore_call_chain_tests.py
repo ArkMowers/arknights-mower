@@ -161,7 +161,8 @@ def run_order_screen(
         synchronize()
         return [{"agent": name} for name in occupants]
 
-    def collect_order():
+    def collect_order(*, verify):
+        assert verify
         assert confirmations == [INSERTED]
         assert cached == INSERTED
         assert task.run_order_restore_pending
@@ -170,6 +171,7 @@ def run_order_screen(
         screen.update(cleared=False, missed=False, page="first")
         events.append(("order_collected",))
         capture()
+        return True
 
     solver.enter_room = Mock(side_effect=enter)
     solver.turn_on_room_detail = Mock(side_effect=enter)
@@ -186,6 +188,9 @@ def run_order_screen(
     )
     solver.tap = Mock(side_effect=tap)
     solver.back = Mock(side_effect=lambda *args, **kwargs: phase.update(page="map"))
+    solver._reach_run_order_trade_page = Mock()
+    solver._wait_for_run_order_selection = Mock()
+    solver._wait_for_run_order_completion = Mock()
     solver.get_agent_from_room = Mock(side_effect=read)
     solver.accept_order = Mock(side_effect=collect_order)
     capture()

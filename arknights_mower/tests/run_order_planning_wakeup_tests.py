@@ -111,6 +111,8 @@ def replay(monkeypatch):
     )
     monkeypatch.setattr(base.detector, "infra_notification", lambda image: None)
     instance.sleep = MagicMock()
+    instance._reach_run_order_trade_page = MagicMock()
+    instance._wait_for_run_order_completion = MagicMock()
     return instance, Clock
 
 

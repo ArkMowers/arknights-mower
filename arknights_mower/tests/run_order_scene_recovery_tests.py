@@ -1,0 +1,372 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils import solver as solver_utils
+from arknights_mower.utils.recognize import Scene
+from arknights_mower.utils.scheduler_task import TaskTypes
+
+ROOM = "room_2_1"
+
+
+@pytest.fixture
+def trade(monkeypatch):
+    solver = object.__new__(base.BaseSchedulerSolver)
+    state = SimpleNamespace(now=0.0, scene=Scene.INFRA_DETAILS, room=ROOM, ready=False)
+    solver._selection_profile_snapshot = SimpleNamespace(
+        transition_timeout=2.5, poll_interval=0.25
+    )
+    solver.task = SimpleNamespace(
+        type=TaskTypes.RUN_ORDER, meta_data=ROOM, plan={ROOM: ["但书"]}
+    )
+    solver.recog = Mock(w=1920, h=1080)
+    solver.op_data = None
+    solver._cache_facility_state_from_current_page = Mock()
+    solver.order_reader = Mock()
+    solver.scene = lambda: state.scene
+    solver.detect_room = lambda: state.room
+
+    def sleep(seconds=1):
+        state.now += seconds
+        solver._observation_remaining()
+
+    def find(name, **kwargs):
+        visible = {
+            "control_central": Scene.INFRA_MAIN,
+            "confirm_blue": Scene.INFRA_ARRANGE_ORDER,
+        }
+        if name == "nav_button" and state.scene == Scene.ORDER_LIST:
+            return ((26, 20), (559, 93))
+        if name == "order_ready":
+            return (
+                (500, 700) if state.scene == Scene.ORDER_LIST and state.ready else None
+            )
+        return (42, 20) if visible.get(name) == state.scene else None
+
+    def enter_room(room, *, max_attempts):
+        assert room == ROOM and state.scene == Scene.INFRA_MAIN and max_attempts == 1
+        state.scene = Scene.INFRA_DETAILS
+        state.room = room
+
+    solver.find = find
+    solver.sleep = sleep
+    solver.enter_room = Mock(side_effect=enter_room)
+    solver.back = Mock()
+    monkeypatch.setattr(base, "monotonic", lambda: state.now)
+    monkeypatch.setattr(
+        solver_utils, "time", SimpleNamespace(monotonic=lambda: state.now)
+    )
+    return solver, state
+
+
+def test_selection_wait_reenters_and_reselects_with_original_confirmation_time(
+    trade, monkeypatch
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    sleep = solver.sleep
+
+    def change_scene(seconds=1):
+        sleep(seconds)
+        if state.now == 3:
+            state.scene = Scene.INFRA_MAIN
+
+    def open_selection(room):
+        assert state.scene == Scene.INFRA_DETAILS and room == ROOM
+        state.scene = Scene.INFRA_ARRANGE_ORDER
+
+    solver.sleep = change_scene
+    solver.turn_on_room_detail = Mock()
+    solver._open_room_selection = Mock(side_effect=open_selection)
+    solver.choose_agent = Mock()
+    monkeypatch.setattr(base, "run_order_buffer_seconds", lambda *args: 30)
+
+    solver._wait_for_run_order_selection(ROOM, 9)
+
+    solver.enter_room.assert_called_once_with(ROOM, max_attempts=1)
+    solver.choose_agent.assert_called_once_with(
+        ["但书"], ROOM, fast_mode=False, fresh_room_entry=True
+    )
+    solver.back.assert_not_called()
+    assert state.now == 9
+
+
+@pytest.mark.parametrize("retained", [True, False])
+def test_selection_wait_rechecks_tentative_roster_after_network(
+    trade, monkeypatch, retained
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    sleep = solver.sleep
+
+    def connect_during_wait(seconds):
+        sleep(seconds)
+        if state.now == 3:
+            state.scene = Scene.CONNECTING
+
+    def resume_after_connection():
+        sleep(10)
+        state.scene = Scene.INFRA_ARRANGE_ORDER
+        return True
+
+    solver.sleep = connect_during_wait
+    solver.waiting_solver = Mock(side_effect=resume_after_connection)
+    solver.wait_for_arranged_agents = Mock(return_value=["但书"] if retained else None)
+    solver.choose_agent = Mock()
+    monkeypatch.setattr(base, "run_order_buffer_seconds", lambda *args: 30)
+
+    solver._wait_for_run_order_selection(ROOM, 10)
+
+    solver.waiting_solver.assert_called_once_with()
+    solver.wait_for_arranged_agents.assert_called_once_with(["但书"], quick_check=True)
+    if retained:
+        solver.choose_agent.assert_not_called()
+    else:
+        solver.choose_agent.assert_called_once_with(["但书"], ROOM, fast_mode=False)
+    solver.enter_room.assert_not_called()
+    solver.back.assert_not_called()
+    assert state.now == 13
+
+
+def test_order_wait_reopens_after_late_map_and_during_countdown_then_collects(trade):
+    solver, state = trade
+    sleep = solver.sleep
+    opens = []
+    collects = []
+
+    def tap(pos, *, interval):
+        if state.scene == Scene.INFRA_DETAILS:
+            assert pos == (96, 1026)
+            opens.append(state.now)
+            state.scene = Scene.INFRA_MAIN if len(opens) == 1 else Scene.ORDER_LIST
+        else:
+            assert state.scene == Scene.ORDER_LIST and pos == (480, 270)
+            collects.append(state.now)
+            state.scene = Scene.INFRA_MAIN
+            state.ready = False
+        sleep(interval)
+
+    def leave_during_wait(seconds=1):
+        sleep(seconds)
+        if seconds == 3 and len(opens) == 2:
+            state.scene = Scene.INFRA_MAIN
+
+    solver.tap = tap
+    solver.sleep = leave_during_wait
+    solver._wait_for_run_order_completion(ROOM, 9)
+    assert state.now == 9
+    assert len(opens) == 3
+    state.ready = True
+
+    assert solver.accept_order(verify=True) is True
+
+    assert collects == [9]
+    assert solver.enter_room.call_count == 3
+    assert state.scene == Scene.ORDER_LIST
+
+
+def test_order_collection_does_not_click_an_unverified_room(trade):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    state.room = "room_1_1"
+    state.ready = True
+    solver.tap = Mock()
+
+    with pytest.raises(solver_utils.ObservationTimeout):
+        solver.accept_order(verify=True)
+
+    solver.tap.assert_not_called()
+
+
+def test_return_from_order_page_uses_the_arrow_in_the_combined_navigation_bar(trade):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    solver.tap = Mock(
+        side_effect=lambda *args, **kwargs: setattr(state, "scene", Scene.INFRA_DETAILS)
+    )
+
+    solver._reach_run_order_trade_page(ROOM, order_list=False)
+
+    solver.tap.assert_called_once_with((68, 56), interval=0.25)
+    solver.back.assert_not_called()
+
+
+@pytest.mark.parametrize("page", ["roster", "room", "orders"])
+def test_navigation_rechecks_the_target_page_before_one_retry(trade, page):
+    solver, state = trade
+    returning = page == "orders"
+    state.scene = Scene.ORDER_LIST if returning else Scene.INFRA_DETAILS
+    panel_open = page == "roster"
+    find = solver.find
+    sleep = solver.sleep
+    clicks = []
+
+    def visible(name, **kwargs):
+        if name == "arrange_check_in_on" and panel_open:
+            return (100, 410)
+        return find(name, **kwargs)
+
+    def tap(pos, *, interval):
+        nonlocal panel_open
+        clicks.append((pos, state.now))
+        if len(clicks) == 2:
+            if panel_open:
+                panel_open = False
+            else:
+                state.scene = Scene.INFRA_DETAILS if returning else Scene.ORDER_LIST
+        if len(clicks) == 3:
+            state.scene = Scene.ORDER_LIST
+        sleep(interval)
+
+    solver.find = visible
+    solver.tap = tap
+    solver._reach_run_order_trade_page(ROOM, order_list=not returning)
+
+    assert len(clicks) == (3 if page == "roster" else 2)
+    assert clicks[0][0] == clicks[1][0]
+    assert clicks[1][1] - clicks[0][1] >= 1
+    if page == "roster":
+        assert clicks[2][0] == (96, 1026)
+
+
+def test_order_wait_keeps_the_network_budget_and_original_completion_time(trade):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    sleep = solver.sleep
+
+    def connect_during_wait(seconds):
+        sleep(seconds)
+        if state.now == 3:
+            state.scene = Scene.CONNECTING
+
+    def resume_after_connection():
+        sleep(10)
+        state.scene = Scene.ORDER_LIST
+        state.ready = True
+        return True
+
+    solver.sleep = connect_during_wait
+    solver.waiting_solver = Mock(side_effect=resume_after_connection)
+    solver.tap = Mock()
+
+    solver._wait_for_run_order_completion(ROOM, 10)
+
+    solver.waiting_solver.assert_called_once_with()
+    solver.tap.assert_not_called()
+    assert state.ready and state.now == 13
+
+
+def test_zero_countdown_refresh_waits_for_network_before_reopening(trade):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    solver.digit_reader = Mock()
+    solver.digit_reader.get_time.return_value = "00:00:00"
+    solver.recog.gray.shape = (1080, 1920)
+
+    def wait_for_network():
+        solver.sleep(9)
+        state.scene = Scene.INFRA_DETAILS
+        return True
+
+    def tap(pos, *, interval):
+        if pos == (68, 56):
+            state.scene = Scene.CONNECTING
+        elif pos == (96, 1026):
+            assert state.scene == Scene.INFRA_DETAILS
+            state.scene = Scene.ORDER_LIST
+            state.ready = True
+        else:
+            assert pos == (480, 270) and state.ready
+            state.ready = False
+        solver.sleep(interval)
+
+    solver.waiting_solver = Mock(side_effect=wait_for_network)
+    solver.tap = Mock(side_effect=tap)
+
+    assert solver.accept_order(verify=True) is True
+
+    solver.waiting_solver.assert_called_once_with()
+    assert [click.args[0] for click in solver.tap.call_args_list] == [
+        (68, 56),
+        (96, 1026),
+        (480, 270),
+    ]
+
+
+def test_single_collection_click_waits_for_network_to_confirm_result(trade):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    state.ready = True
+
+    def tap(pos, *, interval):
+        state.scene = Scene.CONNECTING
+        solver.sleep(interval)
+
+    def wait_for_network():
+        solver.sleep(9)
+        state.scene = Scene.ORDER_LIST
+        state.ready = False
+        return True
+
+    solver.tap = Mock(side_effect=tap)
+    solver.waiting_solver = Mock(side_effect=wait_for_network)
+
+    assert solver.accept_order(verify=True) is True
+
+    solver.tap.assert_called_once_with((480, 270), interval=0.5)
+    solver.waiting_solver.assert_called_once_with()
+    assert state.now == 9.5
+
+
+def test_order_collection_stops_after_a_single_unconfirmed_click(trade):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    state.ready = True
+    solver.tap = Mock()
+
+    with pytest.raises(solver_utils.ObservationTimeout):
+        solver.accept_order(verify=True)
+
+    solver.tap.assert_called_once_with((480, 270), interval=0.5)
+
+
+@pytest.mark.parametrize(
+    ("countdown", "ready_after_reopen"),
+    [("00:00:00", True), ("00:00:00", False), ("00:00:05", False), (None, False)],
+)
+def test_order_collection_refreshes_the_stale_zero_countdown_once(
+    trade, countdown, ready_after_reopen
+):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    solver.recog.gray = Mock(shape=(1080, 1920))
+    solver.digit_reader = Mock()
+    solver.digit_reader.get_time.return_value = countdown
+    if countdown is None:
+        solver.digit_reader.get_time.side_effect = IndexError
+
+    def tap(pos, *, interval):
+        if pos == (68, 56):
+            assert state.scene == Scene.ORDER_LIST and not state.ready
+            state.scene = Scene.INFRA_DETAILS
+        elif pos == (96, 1026):
+            assert state.scene == Scene.INFRA_DETAILS
+            state.scene = Scene.ORDER_LIST
+            state.ready = ready_after_reopen
+        else:
+            assert pos == (480, 270) and state.scene == Scene.ORDER_LIST and state.ready
+            state.ready = False
+
+    solver.tap = Mock(side_effect=tap)
+
+    assert solver.accept_order(verify=True) is ready_after_reopen
+
+    positions = [call.args[0] for call in solver.tap.call_args_list]
+    expected = [(68, 56), (96, 1026)] if countdown == "00:00:00" else []
+    if ready_after_reopen:
+        expected.append((480, 270))
+    assert positions == expected
+    assert state.now <= 7
+    solver.digit_reader.get_time.assert_called_once()

@@ -174,7 +174,7 @@ def confirmation(solver, monkeypatch):
     solver.scene.side_effect = lambda: (
         Scene.INFRA_MAIN
         if state.page == "map"
-        else Scene.INFRA_ARRANGE
+        else Scene.INFRA_ARRANGE_ORDER
         if state.page == "selection"
         else Scene.INFRA_DETAILS
     )
@@ -308,7 +308,7 @@ def test_insertion_and_restoration_confirm_their_own_target_rosters(
     }
     assert len(deadlines) == 2
     assert dict(deadlines)[tuple(inserted)] < dict(deadlines)[tuple(ORIGINAL)]
-    ui.solver.accept_order.assert_called_once_with()
+    ui.solver.accept_order.assert_called_once_with(verify=True)
     ui.solver.drone.assert_not_called()
     confirmations = [
         record for record in caplog.records if record.getMessage().startswith("已确认 ")
@@ -409,7 +409,7 @@ def test_observed_failed_restoration_reselects_same_target_with_one_allowance(
         if pending and pending["restoring"] and pending["expires_at"] is not None
     }
     assert len(restore_deadlines) == 1
-    ui.solver.accept_order.assert_called_once_with()
+    ui.solver.accept_order.assert_called_once_with(verify=True)
     ui.solver.drone.assert_not_called()
 
 
