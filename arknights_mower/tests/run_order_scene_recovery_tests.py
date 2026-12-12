@@ -453,6 +453,37 @@ def test_continuous_network_transitions_cannot_renew_the_navigation_deadline(tra
     assert solver.waiting_solver.call_count == 2
 
 
+@pytest.mark.parametrize("collect", [False, True])
+def test_repeated_network_on_unchanged_page_cannot_extend_one_operation(trade, collect):
+    solver, state = trade
+    page = Scene.ORDER_LIST if collect else Scene.INFRA_DETAILS
+    state.scene = page
+    state.ready = True
+    sleep = solver.sleep
+
+    def advance(seconds):
+        sleep(seconds)
+        state.scene = Scene.CONNECTING if state.scene == page else page
+
+    def reconnect():
+        sleep(2)
+        state.scene = page
+        return True
+
+    solver.waiting_solver = Mock(side_effect=reconnect)
+    solver.sleep = advance
+    solver.tap = Mock(side_effect=lambda pos, *, interval: advance(interval))
+    with pytest.raises(solver_utils.ObservationTimeout):
+        if collect:
+            solver.accept_order(verify=True)
+        else:
+            solver._reach_run_order_trade_page(ROOM, order_list=True)
+    assert state.now == (10 if collect else 9.5)
+    solver.waiting_solver.assert_called_once_with()
+    if collect:
+        solver.tap.assert_called_once_with((480, 270), interval=0.5)
+
+
 def test_single_collection_click_waits_for_network_to_confirm_result(trade):
     solver, state = trade
     state.scene = Scene.ORDER_LIST

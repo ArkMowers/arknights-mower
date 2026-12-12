@@ -17667,7 +17667,7 @@ class BaseSchedulerSolver(
             deadline = None
 
     def _wait_for_run_order_network(self, scene, deadline, network_scenes):
-        # 连续过渡期间同一联网画面共用一次预算。恢复操作后才开始下一段联网等待。
+        # 同一步导航或收单确认共用联网等待，补点和重新读屏不刷新预算。
         network_scenes.remove(scene)
         started = monotonic()
         if not self.waiting_solver():
@@ -17716,7 +17716,6 @@ class BaseSchedulerSolver(
                     if pos and now >= retry_at.get(action, 0):
                         # sleep 会清除旧截图。只有新帧仍显示同房入口才允许补点。
                         retry_at[action] = now + retry_delay
-                        network_scenes.update((Scene.CONNECTING, Scene.LOADING))
                         self.tap(pos, interval=profile.poll_interval)
                         continue
                 elif (
@@ -17728,7 +17727,6 @@ class BaseSchedulerSolver(
                     reentered = True
                     # 地图已证明先前的房内操作不再生效。重进后可再打开目标页面一次。
                     retry_at.clear()
-                    network_scenes.update((Scene.CONNECTING, Scene.LOADING))
                     logger.info("%s 跑单退到基建总览，重新进入目标贸易站", room)
                     try:
                         self.enter_room(room, max_attempts=1)
@@ -24331,9 +24329,13 @@ class BaseSchedulerSolver(
             if verify:
                 # 一次提交只观察结果，避免在旧帧或动画上重复点收取。
                 deadline = monotonic() + 3 * self.performance_profile.transition_timeout
+                network_scenes = {Scene.CONNECTING, Scene.LOADING}
                 while True:
                     deadline = self._reach_run_order_trade_page(
-                        room, order_list=True, deadline=deadline
+                        room,
+                        order_list=True,
+                        deadline=deadline,
+                        network_scenes=network_scenes,
                     )
                     with self.observation_deadline(deadline):
                         if not self.find("order_ready", scope=order_scope):
