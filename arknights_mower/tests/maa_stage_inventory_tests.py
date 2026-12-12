@@ -311,6 +311,38 @@ class MaaStageInventoryTests(unittest.TestCase):
         self.assertEqual(saved_option["materials"], [])
         self.assertEqual(weekly_plan, [{"weekday": "周一", "stage": ["TL-10"]}])
 
+    def test_inventory_bindings_follow_the_open_event_after_preload(self):
+        stages = [
+            {
+                "id": code,
+                "stageType": "ACTIVITY",
+                "zoneNameSecond": name,
+                "endTs": {"startTs": start, "endTs": end},
+                "drop": [{"id": item, "type": "MATERIAL", "dropType": "NORMAL"}],
+            }
+            for code, name, start, end, item in [
+                ("DS-6", "星星不愿入睡", 1000, 2000, "30053"),
+                ("DS-7", "星星不愿入睡", 1000, 2000, "31013"),
+                ("UR-4", "未许之地", 2001, 3000, "30062"),
+                ("UR-5", "未许之地", 2001, 3000, "30012"),
+            ]
+        ]
+        with patch("arknights_mower.utils.maa_stage_inventory.stage_data_full", stages):
+            for now, expected in [
+                (1500, [("DS-7", "31013"), ("DS-6", "30053")]),
+                (2001, [("UR-5", "30012"), ("UR-4", "30062")]),
+            ]:
+                with self.subTest(now=now):
+                    options, suggestion = build_stage_options(now=now)
+                    self.assertEqual(
+                        [opt["value"] for opt in options if opt["activity"]],
+                        [stage for stage, _ in expected],
+                    )
+                    self.assertEqual(
+                        [(m["stage"], m["item_id"]) for m in suggestion["members"]],
+                        expected,
+                    )
+
     def test_limit_is_applied_before_ratio(self):
         result = select_stages_by_inventory(
             ["ACT-A", "ACT-B", "1-7"],
