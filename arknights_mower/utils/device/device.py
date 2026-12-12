@@ -393,7 +393,9 @@ class Device:
             self._interrupt_error = errors[0]
             raise errors[0]
 
-    def _connect_once(self, *, wait_for_device: bool = True) -> None:
+    def _connect_once(
+        self, *, wait_for_device: bool = True, standard_capture=False
+    ) -> None:
         """一次完整连接：先确认 ADB 在线，再初始化截图和触控，各执行一次。"""
         with self._recovery_scope():
             try:
@@ -408,7 +410,7 @@ class Device:
                 self.device_id = self.client.device_id
                 if not self.check_resolution():
                     raise MowerExit
-                if config.conf.droidcast.enable:
+                if config.conf.droidcast.enable and not standard_capture:
                     try:
                         if not self.start_droidcast():
                             raise ConnectionError("DroidCast启动失败")
@@ -435,7 +437,9 @@ class Device:
     def start(self, *, wait_for_device: bool = True) -> None:
         self._connect_once(wait_for_device=wait_for_device)
 
-    def rebind_target(self, serial: str, adb_path: str, *, game_package=None) -> None:
+    def rebind_target(
+        self, serial: str, adb_path: str, *, game_package=None, standard_capture=False
+    ) -> None:
         """Rebuild this handle only after its application verified the endpoint."""
         self._check_open()
         if not serial.strip():
@@ -456,7 +460,7 @@ class Device:
             }
         )
         self.strict_target = True
-        self._connect_once(wait_for_device=False)
+        self._connect_once(wait_for_device=False, standard_capture=standard_capture)
 
     def run(self, cmd: str) -> Optional[bytes]:
         return self.recover(lambda: self.client.run(cmd))

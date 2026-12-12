@@ -256,7 +256,13 @@ class ProductionSessionADB:
         """Verify the bound endpoint without starting the selected capture helper."""
         window = self._adb_window(timeout)
         with device_io_budget(window.remaining):
-            frame = validate_frame(capture_adb_frame(adb_path, serial))
+            confirm_timeout = (
+                self._profile is not None
+                and self._profile.screenshot_backend == "droidcast"
+            )
+            frame = validate_frame(
+                capture_adb_frame(adb_path, serial, confirm_timeout=confirm_timeout)
+            )
             return frame.shape[1], frame.shape[0]
 
     def _capture_frame(self, adb_path: str, serial: str, timeout: float):

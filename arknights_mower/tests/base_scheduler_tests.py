@@ -3377,6 +3377,7 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
             side_effect=lambda: events.append("countdown") or 120
         )
         solver.scene = MagicMock(return_value=Scene.INFRA_DETAILS)
+        solver._reach_run_order_trade_page = MagicMock()
         solver.back = MagicMock(
             side_effect=lambda *args, **kwargs: setattr(
                 solver.scene, "return_value", Scene.INFRA_MAIN
@@ -3390,7 +3391,10 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
         solver, room, events = self.make_solver()
         now = datetime(2026, 9, 26, 12)
         solver.turn_on_room_detail.side_effect = lambda *_: events.append("detail")
-        solver.back.side_effect = lambda *_: events.append("back")
+        solver._reach_run_order_trade_page.side_effect = lambda *_args, **_kwargs: (
+            events.append("back")
+        )
+        solver._wait_for_run_order_selection = MagicMock()
         with patch.object(base_schedule, "datetime") as clock:
             clock.now.return_value = now
             result = solver.agent_arrange_room({}, room, solver.task.plan)
@@ -3414,7 +3418,7 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
             ],
         )
         solver.get_order_remaining_time.assert_called_once_with()
-        solver.sleep.assert_called_once_with(90.0)
+        solver._wait_for_run_order_selection.assert_called_once_with(room, 90.0)
         self.assertEqual(result, {room: ["旧干员"]})
 
     def test_extra_room_target_stops_without_modifying_task(self):
@@ -3490,17 +3494,20 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
             invalidate()
 
         solver.recog.update.side_effect = invalidate
+        solver.scene.return_value = Scene.INFRA_ARRANGE_ORDER
         solver.find.side_effect = find
         solver.sleep = MagicMock(side_effect=sleep)
         solver.tap = MagicMock(side_effect=tap)
         with (
             patch.object(base_schedule, "datetime", Clock),
+            patch.object(base_schedule, "monotonic", lambda: Clock.now().timestamp()),
             patch.object(base_schedule.config, "screenshot_avg", 2000),
         ):
             BaseSchedulerSolver.tap_confirm(solver, room, {room: ["旧干员"]})
 
         self.assertEqual(taps, [confirm_at])
-        solver.sleep.assert_called_once_with(88.0)
+        self.assertGreater(solver.sleep.call_count, 1)
+        self.assertTrue(all(call.args[0] <= 3 for call in solver.sleep.call_args_list))
 
     def make_order_with_retained_selection(self, submitted_agent="但书"):
         solver, room, _ = self.make_solver()
@@ -3540,7 +3547,13 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
         solver.find.side_effect = find
         solver.tap = MagicMock(side_effect=tap)
         solver.sleep = MagicMock()
+        solver._wait_for_run_order_selection = MagicMock()
         solver.waiting_solver = MagicMock(side_effect=finish_submission)
+        solver.scene.side_effect = lambda: {
+            "selection": Scene.INFRA_ARRANGE_ORDER,
+            "connecting": Scene.CONNECTING,
+            "details": Scene.INFRA_DETAILS,
+        }[state["page"]]
         solver.back.side_effect = lambda *_args, **_kwargs: state.update(page="details")
         solver.detect_room = MagicMock(return_value=room)
         solver.tap_confirm = BaseSchedulerSolver.tap_confirm.__get__(solver)
@@ -3621,7 +3634,10 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
                 solver.choose_agent.assert_called_once()
                 solver.tap_confirm.assert_not_called()
                 solver.recog.update.assert_not_called()
-                solver.back.assert_called_once()
+                solver._reach_run_order_trade_page.assert_called_once_with(
+                    room, order_list=False
+                )
+                solver.back.assert_not_called()
                 self.assertIn(room, solver.task.plan)
 
     def test_outside_countdown_reports_miss_before_selection(self):
@@ -3886,8 +3902,10 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
             side_effect=lambda: events.append("countdown") or 5
         )
         solver.accept_order = MagicMock(
-            side_effect=lambda: events.append("accept_order")
+            side_effect=lambda *, verify: events.append("accept_order") or True
         )
+        solver._wait_for_run_order_completion = MagicMock()
+        solver._reach_run_order_trade_page = MagicMock()
         solver.sleep = MagicMock()
         solver.scene = MagicMock(return_value=Scene.INFRA_DETAILS)
         solver.find = MagicMock(return_value=None)
@@ -3930,6 +3948,7 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
         solver.agent_arrange_room = MagicMock(return_value={room: ["Lancet-2"]})
         solver.get_order_remaining_time = MagicMock(return_value=120)
         solver.accept_order = MagicMock()
+        solver._reach_run_order_trade_page = MagicMock()
         solver.find = MagicMock(return_value=None)
 
         with (
@@ -3949,7 +3968,7 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
             archive_screenshots=True,
             screenshot_source=getattr(solver, "device", None),
         )
-        solver.accept_order.assert_called_once_with()
+        solver.accept_order.assert_called_once_with(verify=True)
         self.assertEqual(solver.agent_arrange_room.call_count, 2)
 
 

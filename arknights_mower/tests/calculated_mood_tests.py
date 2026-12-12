@@ -1730,6 +1730,69 @@ def mood_timing_details(caplog):
     ]
 
 
+def test_dorm_forecasts_report_each_warning_once_per_calculation_batch(
+    caplog, monkeypatch
+):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    residents = {"流明": 24, "闪灵": 24, "断罪者": 20.20645, "槐琥": 21.36774}
+    dorm = {"roster": list(residents), "level": 5}
+    value = model(residents, {"dormitory_1": dorm})
+    solver = SimpleNamespace(op_data=SimpleNamespace(mood_calculation_enabled=True))
+
+    @calculated_mood.log_mood_calculation("普通换班规划")
+    def forecast(solver, index):
+        future = NOW + timedelta(milliseconds=index * 8)
+        assert value.value("槐琥", future) is None
+
+    @calculated_mood.log_mood_calculation("基建调度")
+    def dispatch(solver):
+        for index in range(1, 73):
+            forecast(solver, index)
+        calculated_mood.finish_mood_calculation()
+        forecast(solver, 73)
+
+    caplog.set_level(logging.INFO, logger="arknights_mower.utils.log")
+    dispatch(solver)
+
+    starts = [event for event in mood_timing_events(caplog) if event["anchor"]]
+    assert len(starts) == 2
+    warnings = [
+        record for record in caplog.records if record.levelno == logging.WARNING
+    ]
+    assert [record.getMessage() for record in warnings] == [
+        "心情演算含未量化技能：槐琥的单回来源尚未确定，可能的恢复速率不同"
+    ] * 2
+    assert [record.log_parent["id"] for record in warnings] == [
+        event["id"] for event in starts
+    ]
+    assert value.moods == residents and value.at == NOW
+
+
+def test_mood_batch_reports_only_new_reasons_when_warning_sets_overlap(caplog):
+    first = {"流明": 24, "闪灵": 24, "断罪者": 20, "槐琥": 21}
+    second = {"安赛尔": 24, "琴柳": 24, "图耶": 6}
+    rooms = {"dormitory_1": {"roster": list(first), "level": 5}}
+    solver = SimpleNamespace(op_data=SimpleNamespace(mood_calculation_enabled=True))
+
+    @calculated_mood.log_mood_calculation("基建调度")
+    def dispatch(solver):
+        model(first, rooms).advance(NOW + timedelta(seconds=1))
+        both = {**rooms, "dormitory_2": {"roster": list(second), "level": 5}}
+        value = model({**first, **second}, both)
+        value.advance(NOW + timedelta(seconds=2))
+        assert value.uncertain_recovery == {"槐琥", "图耶"}
+
+    dispatch(solver)
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+    ]
+    assert len(messages) == 2
+    assert "槐琥" in messages[0]
+    assert "图耶" in messages[1] and "槐琥" not in messages[1]
+
+
 @pytest.mark.parametrize(
     ("elapsed", "info_duration"),
     [(0.0, "0.000"), (0.002, "0.002"), (8.754, "8.754")],

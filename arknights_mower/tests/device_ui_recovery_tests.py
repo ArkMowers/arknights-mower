@@ -16,18 +16,22 @@ from arknights_mower.utils.device.recovery import (
     DeviceRecoveryError,
     UIUnresponsiveError,
 )
-from arknights_mower.utils.device.session import DeviceSession, RecoveryPolicy
+from arknights_mower.utils.device.session import (
+    DeviceSession,
+    RecoveryPolicy,
+)
 from arknights_mower.utils.device.touch_backend import TouchFailure
 
 
 @pytest.fixture
-def ui_session():
+def ui_session(request):
     events = []
     conf = Conf(
         device={
             "preset_id": "windows.mumu12",
             "instance_id": "0",
             "last_serial": "USB-A",
+            **getattr(request, "param", {}),
         }
     )
     clock, adb, simulator = Clock(), ADB(), Simulator()
@@ -57,10 +61,10 @@ def ui_session():
         def open_verified(self, configuration, result):
             return handle
 
-        def rebind(self, device, result):
+        def rebind(self, device, result, *, standard_capture=False):
             assert device is handle
             assert device.closed
-            events.append("rebind")
+            events.append("rebind_adb" if standard_capture else "rebind")
             device.closed = False
             device.device_id = result.serial
 
@@ -203,7 +207,7 @@ def test_dispatch_recovery_retries_preflight_without_restarting_again(
 
     env = ui_session
     operation = fail_ui(env)
-    failure = env.control._ui_unresponsive_failure
+    failure = env.control._restart_failure
     check = env.control._check_profile
     env.control._check_profile = Mock(
         return_value=PreflightResult(
@@ -219,7 +223,7 @@ def test_dispatch_recovery_retries_preflight_without_restarting_again(
 
     assert not first.ok and first.error.code == "frame_failed"
     assert env.control._device is env.handle
-    assert env.control._ui_unresponsive_failure is failure
+    assert env.control._restart_failure is failure
     assert failure.stop_requested and failure.start_requested
     assert env.simulator.actions == ["stop", "start"]
     env.control._check_profile = check
@@ -240,7 +244,7 @@ def test_dispatch_recovery_retries_preflight_without_restarting_again(
     assert scheduler.tasks is pending and scheduler.tasks == [task]
     assert task.time == datetime(2026, 10, 20, 12, 30)
     scheduler.recog.update.assert_called_once_with()
-    assert env.control._ui_unresponsive_failure is None
+    assert env.control._restart_failure is None
     assert env.events == ["close", "stop", "start", "close", "rebind", "probe"]
     assert env.simulator.actions == ["stop", "start"]
     operation.assert_called_once_with(env.handle)
@@ -249,14 +253,14 @@ def test_dispatch_recovery_retries_preflight_without_restarting_again(
 def test_cancellation_during_restart_preflight_still_releases_owner(ui_session):
     env = ui_session
     fail_ui(env)
-    failure = env.control._ui_unresponsive_failure
+    failure = env.control._restart_failure
     env.control._check_profile = Mock(side_effect=MowerExit("cancelled"))
 
     result = env.control.recover()
 
     assert not result.ok and result.error.code == "cancelled"
     assert env.control._device is None
-    assert env.control._ui_unresponsive_failure is failure
+    assert env.control._restart_failure is failure
     assert env.simulator.actions == ["stop", "start"]
     assert env.events == ["close", "stop", "start", "close"]
 
@@ -317,7 +321,7 @@ def test_cleanup_reconnect_rejects_unconfirmed_original_target(
 ):
     env = ui_session
     fail_ui(env)
-    failure = env.control._ui_unresponsive_failure
+    failure = env.control._restart_failure
     env.handle.close_error = RuntimeError("owned helper needs original transport")
     env.session.adb.rows = [("USB-A", "offline")]
     if target_change == "binding":
@@ -335,7 +339,7 @@ def test_cleanup_reconnect_rejects_unconfirmed_original_target(
     assert env.simulator.actions == []
     assert env.control._device is env.handle
     assert env.control._cleanup_device is env.handle
-    assert env.control._ui_unresponsive_failure is failure
+    assert env.control._restart_failure is failure
     assert not failure.stop_requested
 
 
@@ -366,7 +370,7 @@ def test_parent_expiration_during_failed_cleanup_prevents_transport_reconnect(
 ):
     env = ui_session
     fail_ui(env)
-    failure = env.control._ui_unresponsive_failure
+    failure = env.control._restart_failure
 
     def slow_close():
         env.clock.sleep(2)
@@ -385,7 +389,7 @@ def test_parent_expiration_during_failed_cleanup_prevents_transport_reconnect(
 
     assert env.session.adb.actions == []
     assert env.simulator.actions == []
-    assert env.control._ui_unresponsive_failure is failure
+    assert env.control._restart_failure is failure
     assert env.control._cleanup_device is env.handle
 
 
@@ -462,9 +466,9 @@ def test_independent_new_session_does_not_inherit_closed_owner_ui_failure(
 ):
     env = ui_session
     fail_ui(env)
-    failure = env.control._ui_unresponsive_failure
+    failure = env.control._restart_failure
     assert env.control.close().ok
-    assert env.control._ui_unresponsive_failure is failure
+    assert env.control._restart_failure is failure
     if changed_target:
         env.conf.device.instance_id = "1"
 
@@ -472,7 +476,7 @@ def test_independent_new_session_does_not_inherit_closed_owner_ui_failure(
     assert env.control.recover().ok
 
     assert env.simulator.actions == []
-    assert env.control._ui_unresponsive_failure is None
+    assert env.control._restart_failure is None
     assert env.session.profile.instance_id == ("1" if changed_target else "0")
 
 
@@ -481,20 +485,20 @@ def test_failed_close_does_not_retire_original_ui_failure_or_allow_new_session(
 ):
     env = ui_session
     fail_ui(env)
-    failure = env.control._ui_unresponsive_failure
+    failure = env.control._restart_failure
     env.handle.close_error = RuntimeError("owned helper still running")
 
     assert not env.control.close().ok
     assert not env.control.start().ok
 
-    assert env.control._ui_unresponsive_failure is failure
+    assert env.control._restart_failure is failure
     assert env.simulator.actions == []
 
 
 def test_failed_independent_start_retains_original_ui_failure(ui_session):
     env = ui_session
     fail_ui(env)
-    failure = env.control._ui_unresponsive_failure
+    failure = env.control._restart_failure
     assert env.control.close().ok
     env.control._adapter.open_verified = Mock(
         side_effect=DeviceRecoveryError("new session failed")
@@ -502,18 +506,18 @@ def test_failed_independent_start_retains_original_ui_failure(ui_session):
 
     assert not env.control.start().ok
 
-    assert env.control._ui_unresponsive_failure is failure
+    assert env.control._restart_failure is failure
     assert env.simulator.actions == []
 
 
 def test_existing_session_start_does_not_retire_ui_failure(ui_session):
     env = ui_session
     fail_ui(env)
-    failure = env.control._ui_unresponsive_failure
+    failure = env.control._restart_failure
 
     assert not env.control.start().ok
 
-    assert env.control._ui_unresponsive_failure is failure
+    assert env.control._restart_failure is failure
     assert env.control.recover().ok
     assert env.simulator.actions == ["stop", "start"]
 

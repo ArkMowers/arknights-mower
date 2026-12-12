@@ -11,7 +11,10 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from arknights_mower.data import key_mapping, stage_data_full
-from arknights_mower.utils.weekly_stage import select_latest_activity_stages
+from arknights_mower.utils.weekly_stage import (
+    iter_activity_material_stages,
+    select_latest_activity_stages,
+)
 
 UNBOUND_STAGE_IDS = frozenset({"", "Annihilation"})
 
@@ -147,6 +150,28 @@ def _iter_plan_stages(weekly_plan: Iterable) -> Iterable[str]:
                 yield stage.strip()
 
 
+def _saved_stage_materials(stages, codes, now):
+    """为已保存的关卡补齐默认材料，同代号优先取开放中的记录，其次取预载记录。"""
+    if not codes:
+        return {}
+    matches = [stage for stage in stages if stage.get("id") in codes]
+    result = {}
+    priorities = {}
+    for stage, (start, end), materials in iter_activity_material_stages(
+        matches, key_mapping
+    ):
+        code = stage["id"]
+        priority = (start <= now <= end, end >= now, start)
+        if code not in priorities or priority > priorities[code]:
+            priorities[code] = priority
+            result[code] = materials
+    for stage in matches:
+        code = stage["id"]
+        if code not in result and (materials := normal_materials_for_stage(stage)):
+            result[code] = materials
+    return result
+
+
 def build_stage_options(
     weekly_plan: Iterable = (),
     limit_rules: Iterable = (),
@@ -155,12 +180,10 @@ def build_stage_options(
 ) -> tuple[list[dict], dict | None]:
     """构造可绑定关卡，并给出当前活动的关卡-物品绑定关系。"""
     stages = list(stage_data_full)
-    stage_by_id = {str(stage.get("id")): stage for stage in stages if stage.get("id")}
-    activity_entries = select_latest_activity_stages(
-        stages, key_mapping, int(time.time()) if now is None else now
-    )
+    now = int(time.time()) if now is None else now
+    activity_entries = select_latest_activity_stages(stages, key_mapping, now)
     activity_codes = [entry["code"] for entry in activity_entries]
-    activity_materials = {
+    materials_by_code = {
         entry["code"]: list(entry.get("materials") or []) for entry in activity_entries
     }
 
@@ -177,17 +200,19 @@ def build_stage_options(
             for member in (_value(rule, "members", []) or [])
         )
 
+    saved_codes = set(requested).difference(
+        activity_codes, DEFAULT_STAGE_DROP_IDS, UNBOUND_STAGE_IDS
+    )
+    materials_by_code.update(_saved_stage_materials(stages, saved_codes, now))
+
     options = []
     seen = set()
     for stage_id in requested:
         if not stage_id or stage_id in UNBOUND_STAGE_IDS or stage_id in seen:
             continue
         seen.add(stage_id)
-        stage = stage_by_id.get(stage_id)
-        materials = (
-            activity_materials[stage_id]
-            if stage_id in activity_materials
-            else default_materials_for_stage(stage_id, stage)
+        materials = materials_by_code.get(stage_id) or default_materials_for_stage(
+            stage_id
         )
         material_names = "、".join(item["name"] for item in materials)
         options.append(

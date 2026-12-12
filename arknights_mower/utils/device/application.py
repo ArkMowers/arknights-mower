@@ -18,6 +18,7 @@ from arknights_mower import __system__
 from arknights_mower.utils.csleep import MowerExit, cancellation_scope, csleep
 from arknights_mower.utils.device.adb_client.server import SharedADBError
 from arknights_mower.utils.device.discovery import DiscoveryResult, DiscoveryService
+from arknights_mower.utils.device.droidcast import DroidCastError
 from arknights_mower.utils.device.endpoint_identity import (
     AVD_PRESETS,
     CONFIRMED_START_PRESETS,
@@ -33,8 +34,10 @@ from arknights_mower.utils.device.preparation import (
     PreparationSession,
 )
 from arknights_mower.utils.device.recovery import (
+    CaptureUnresponsiveError,
     DeviceRecoveryError,
     DeviceStartupCleanupError,
+    InstanceUnresponsiveError,
     UIUnresponsiveError,
 )
 from arknights_mower.utils.device.redroid import redroid_repair
@@ -46,6 +49,7 @@ from arknights_mower.utils.device.screenshot_backend import (
 from arknights_mower.utils.device.session import (
     BUDGET_EXHAUSTED,
     DeviceSession,
+    FrameRecoveryExhausted,
     ReadinessResult,
     SessionFailure,
 )
@@ -96,7 +100,9 @@ class DeviceAdapter(Protocol[D]):
         self, configuration: DeviceConfiguration, result: "PreflightResult"
     ) -> D: ...
 
-    def rebind(self, device: D, result: "PreflightResult") -> None: ...
+    def rebind(
+        self, device: D, result: "PreflightResult", *, standard_capture=False
+    ) -> None: ...
 
 
 class LegacyDeviceAdapter:
@@ -125,9 +131,14 @@ class LegacyDeviceAdapter:
             wait_for_device=False,
         )
 
-    def rebind(self, device: "Device", result: "PreflightResult") -> None:
+    def rebind(
+        self, device: "Device", result: "PreflightResult", *, standard_capture=False
+    ) -> None:
         device.rebind_target(
-            result.serial, result.adb_path, game_package=result.game_package
+            result.serial,
+            result.adb_path,
+            game_package=result.game_package,
+            standard_capture=standard_capture,
         )
 
 
@@ -138,6 +149,15 @@ class PreflightRejected(MowerExit):
         super().__init__(message)
         self.code = code
 
+
+DROIDCAST_RESPONSE_ERRORS = frozenset(
+    {
+        "droidcast_http_timeout",
+        "droidcast_http_failed",
+        "droidcast_start_timeout",
+        "droidcast_frame_failed",
+    }
+)
 
 RECOVERABLE_DEVICE_ERRORS = (
     DeviceRecoveryError,
@@ -284,7 +304,7 @@ class DeviceControl(Generic[D]):
         self._run_active = False
         self._defer_cancel_close = False
         self._session_error: Exception | None = None
-        self._ui_unresponsive_failure: UIUnresponsiveError | None = None
+        self._restart_failure: InstanceUnresponsiveError | None = None
         self._dispatch_pause: TouchFailure | None = None
         self._last_error: dict | None = None
         self._screenshot: ScreenshotSession | None = None
@@ -357,7 +377,8 @@ class DeviceControl(Generic[D]):
     def confirm_ui_responsive(self) -> None:
         """仅在真实输入投递探测成功后释放本次界面故障的重启记录。"""
         with self._configuration():
-            self._ui_unresponsive_failure = None
+            if isinstance(self._restart_failure, UIUnresponsiveError):
+                self._restart_failure = None
 
     @property
     def _readiness(self) -> ReadinessResult | None:
@@ -1119,7 +1140,7 @@ class DeviceControl(Generic[D]):
             self._bound_adb_generation = self._adb_recovery.generation
         self._serial = self._device.device_id
         if not recovering:
-            self._ui_unresponsive_failure = None
+            self._restart_failure = None
         self._state = "paused" if self._dispatch_pause is not None else "connected"
         logger.info("设备初始化完成")
         if self._dispatch_pause is not None:
@@ -1483,11 +1504,11 @@ class DeviceControl(Generic[D]):
             if isinstance(exc, DeviceRecoveryError):
                 if (
                     isinstance(exc, UIUnresponsiveError)
-                    and self._ui_unresponsive_failure is None
+                    and self._restart_failure is None
                 ):
-                    self._ui_unresponsive_failure = exc
+                    self._restart_failure = exc
                     if self._session is not None:
-                        self._session.record_ui_failure(exc)
+                        self._session.record_restart_failure(exc)
                 self._session_error = exc
                 self._state = "failed"
                 if (
@@ -1526,8 +1547,8 @@ class DeviceControl(Generic[D]):
                 or self._closing_count
             ):
                 return self._closing_failure()
-            if self._ui_unresponsive_failure is not None:
-                return self._recover_ui_unresponsive()
+            if self._restart_failure is not None:
+                return self._recover_unresponsive_instance()
             deadline = None
             if self._helper_cleanup_error is not None:
                 if self._cleanup_device is None:
@@ -1619,6 +1640,26 @@ class DeviceControl(Generic[D]):
                     frame_probe = getattr(
                         self._session.adb, "standard_frame_size", None
                     )
+                if (
+                    isinstance(previous_error, FrameRecoveryExhausted)
+                    and previous_error.observation.serial == self.serial
+                    and previous_error.observation.instance_state == "running"
+                    and self._session.profile.screenshot_backend == "droidcast"
+                    and self._session.can_restart_instance()
+                    and self._session.policy.attempts > 0
+                    and not (self._preparation and self._preparation.prepared_size)
+                ):
+                    if deadline is None:
+                        deadline = self._session.begin_budget()
+                    confirmed = self._session.confirm_frame_timeout(
+                        previous_error.observation, deadline, self._prepare_target
+                    )
+                    if confirmed is not None:
+                        self._restart_failure = CaptureUnresponsiveError(confirmed)
+                        self._session.record_restart_failure(self._restart_failure)
+                        return self._recover_unresponsive_instance(
+                            deadline=deadline, timeout_observation=confirmed
+                        )
                 ready = self._session.ensure_ready(
                     deadline=deadline,
                     frame_probe=frame_probe,
@@ -1669,12 +1710,15 @@ class DeviceControl(Generic[D]):
                             "adb_path": ready.adb_path,
                         }
                     )
+                    degraded = (
+                        self._screenshot is not None and self._screenshot.degraded
+                    )
                     with self._io_budget():
                         check_profile = (
                             profile.model_copy(
                                 update={"screenshot_backend": "adb_gzip"}
                             )
-                            if input_only
+                            if input_only or degraded
                             else profile
                         )
                         result = self._check_profile(check_profile)
@@ -1697,16 +1741,10 @@ class DeviceControl(Generic[D]):
                                     + self._session.remaining()
                                 )
                                 self._session._action(lambda timeout: True, deadline)
-                            self._adapter.rebind(self._device, result)
+                            self._rebind_with_input(
+                                profile, result, standard_capture=degraded
+                            )
                             helpers_rebuilt = True
-                            if input_probe is not None and not input_probe():
-                                raise TouchFailure(
-                                    profile,
-                                    __system__,
-                                    ConnectionError(
-                                        "触控连接初始化后已断开，尚未发送输入"
-                                    ),
-                                )
                             if self._adb_recovery is not None:
                                 self._bound_adb_generation = (
                                     self._adb_recovery.generation
@@ -1746,8 +1784,10 @@ class DeviceControl(Generic[D]):
                 )
                 return self._failure("recovery_failed", exc)
 
-    def _recover_ui_unresponsive(self) -> DeviceResult[D]:
-        failure = self._ui_unresponsive_failure
+    def _recover_unresponsive_instance(
+        self, *, deadline=None, timeout_observation: ReadinessResult | None = None
+    ) -> DeviceResult[D]:
+        failure = self._restart_failure
         try:
             if self._session is None or self._device is None:
                 raise DeviceRecoveryError(
@@ -1758,7 +1798,8 @@ class DeviceControl(Generic[D]):
                     "preparation_interrupted",
                     "完整重启需要结束临时整备，请重新授权启动。",
                 )
-            deadline = self._session.begin_budget()
+            if deadline is None:
+                deadline = self._session.begin_budget()
             with self._io_budget():
                 try:
                     self._device.close()
@@ -1779,41 +1820,30 @@ class DeviceControl(Generic[D]):
                 ready = self._session.restart(
                     failure,
                     deadline=deadline,
+                    timeout_observation=timeout_observation,
                     frame_probe=getattr(self._session.adb, "standard_frame_size", None),
                     prepare_target=self._prepare_target,
                 )
                 profile = self._session.profile.model_copy(
                     update={"last_serial": ready.serial, "adb_path": ready.adb_path}
                 )
-                result = self._check_profile(profile)
-                self._last_preflight = result
-                if not result.ok:
-                    raise PreflightRejected(result.error.message, result.error.code)
-                self._adapter.rebind(self._device, result)
-                input_probe = getattr(self._device, "input_alive", None)
-                if input_probe is not None and not input_probe():
-                    raise TouchFailure(
-                        profile,
-                        __system__,
-                        ConnectionError("触控连接初始化后已断开，尚未发送输入"),
-                    )
-                probe = getattr(self._device, "_probe_ui_responsive", None)
-                if not callable(probe):
-                    raise DeviceRecoveryError("重建后的设备缺少界面输入响应检查")
-                resume_verified = getattr(self._device, "resume_verified", None)
-                if resume_verified is not None:
-                    resume_verified()
-                probe()
-                self.confirm_ui_responsive()
+                if isinstance(failure, CaptureUnresponsiveError):
+                    self._restore_capture(profile, failure)
+                else:
+                    self._bind_restarted_device(profile)
+                    probe = getattr(self._device, "_probe_ui_responsive", None)
+                    if not callable(probe):
+                        raise DeviceRecoveryError("重建后的设备缺少界面输入响应检查")
+                    probe()
+                self._restart_failure = None
             if self._adb_recovery is not None:
                 self._bound_adb_generation = self._adb_recovery.generation
             self._session_error = None
             self._state = "paused" if self._dispatch_pause is not None else "connected"
-            self._last_error = (
-                self._dispatch_pause.to_dict()
-                if self._dispatch_pause is not None
-                else None
+            diagnostic = self._dispatch_pause or (
+                self._screenshot.failure if self._screenshot is not None else None
             )
+            self._last_error = diagnostic.to_dict() if diagnostic is not None else None
             return DeviceResult(
                 True,
                 self._state,
@@ -1840,6 +1870,60 @@ class DeviceControl(Generic[D]):
                 if self._helper_cleanup_error and not isinstance(exc, MowerExit)
                 else "recovery_failed",
                 exc,
+            )
+
+    def _restore_capture(self, profile, failure: CaptureUnresponsiveError):
+        if failure.droidcast_error is None:
+            try:
+                self._bind_restarted_device(profile)
+                validate_frame(self._device.capture_frame())
+                return
+            except (DroidCastError, ScreenshotFailure, PreflightRejected) as exc:
+                if exc.code not in DROIDCAST_RESPONSE_ERRORS or getattr(
+                    exc, "cleanup_failed", False
+                ):
+                    raise
+                cause = exc.cause if isinstance(exc, ScreenshotFailure) else exc
+                failure.droidcast_error = DroidCastError(
+                    exc.code.removeprefix("droidcast_"), str(cause)
+                )
+                self._device.close()
+
+        self._bind_restarted_device(profile, standard_capture=True)
+        screenshot = ScreenshotSession(profile, self._last_preflight.host_platform)
+        screenshot.standard_frame(self._standard_adb_ready, failure.droidcast_error)
+        self._screenshot = screenshot
+        logger.warning(
+            "原实例已恢复，截图已降级到标准 ADB：%s", failure.droidcast_error
+        )
+
+    def _bind_restarted_device(self, profile, *, standard_capture=False):
+        if standard_capture:
+            profile = profile.model_copy(update={"screenshot_backend": "adb_gzip"})
+        result = self._check_profile(profile)
+        self._last_preflight = result
+        if not result.ok:
+            raise PreflightRejected(result.error.message, result.error.code)
+        if result.serial != profile.last_serial or result.adb_path != profile.adb_path:
+            raise DeviceRecoveryError("预检端点与已确认的原实例不符")
+        self._rebind_with_input(profile, result, standard_capture=standard_capture)
+        resume_verified = getattr(self._device, "resume_verified", None)
+        if resume_verified is not None:
+            resume_verified()
+
+    def _rebind_with_input(self, profile, result, *, standard_capture):
+        if standard_capture:
+            self._adapter.rebind(self._device, result, standard_capture=True)
+        else:
+            self._adapter.rebind(self._device, result)
+        input_probe = getattr(self._device, "input_alive", None)
+        if (standard_capture and input_probe is None) or (
+            input_probe is not None and not input_probe()
+        ):
+            raise TouchFailure(
+                profile,
+                __system__,
+                ConnectionError("触控连接初始化后已断开，尚未发送输入"),
             )
 
     def _recover_adb_server(self, deadline):

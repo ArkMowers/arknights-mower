@@ -17,6 +17,15 @@ WIDTH, HEIGHT = 1920, 1080
 MAX_RAW_BYTES = 16 + WIDTH * HEIGHT * 4
 MAX_COMPRESSED_BYTES = MAX_RAW_BYTES + 64 * 1024
 CAPTURE_TIMEOUT = 10
+SCREENCAP_COMMAND = "screencap 2>/dev/null | gzip -1"
+
+
+class FrameOutputTimeout(TimeoutError):
+    """ADB 已受理截图命令，但等待首字节满 10 秒仍无输出。"""
+
+
+class FrameWaitLimited(TimeoutError):
+    """截图命令未返回首字节，但剩余时间不足以确认完整超时。"""
 
 
 class ADBCaptureSession:
@@ -136,10 +145,24 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
 
         request(f"host:transport:{serial}")
         request(f"exec:{command}", on_request)
+        accepted_at = time.monotonic()
         output = bytearray()
         while True:
-            connection.settimeout(remaining())
-            data = connection.recv(min(65536, limit + 1 - len(output)))
+            timeout = remaining()
+            connection.settimeout(timeout)
+            try:
+                data = connection.recv(min(65536, limit + 1 - len(output)))
+            except TimeoutError as exc:
+                if command == SCREENCAP_COMMAND and not output:
+                    if (
+                        timeout < CAPTURE_TIMEOUT
+                        or time.monotonic() < accepted_at + CAPTURE_TIMEOUT
+                    ):
+                        raise FrameWaitLimited("ADB 截图首字节等待不足 10 秒") from exc
+                    raise FrameOutputTimeout(
+                        "ADB 截图命令已受理，等待图像数据超时"
+                    ) from exc
+                raise
             remaining()
             if not data:
                 return bytes(output)
@@ -148,7 +171,9 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
                 raise ValueError("ADB 截图响应超过字节上限")
 
 
-def capture_adb_frame(adb_path: str, serial: str) -> np.ndarray:
+def capture_adb_frame(
+    adb_path: str, serial: str, *, confirm_timeout=False
+) -> np.ndarray:
     """Capture the pinned target within one deadline and fixed memory bounds.
 
     The SDK selects the raw header layout, avoiding the ambiguous four-byte
@@ -156,17 +181,23 @@ def capture_adb_frame(adb_path: str, serial: str) -> np.ndarray:
     Android 8.1 (SDK 27); Android 8.0 still writes the legacy three words.
     The existing shared server is only observed, never started or restarted.
     """
-    return _capture_adb_frame(adb_path, serial)[0]
+    return _capture_adb_frame(adb_path, serial, confirm_timeout=confirm_timeout)[0]
 
 
-def _capture_adb_frame(adb_path, serial, *, header_size=None):
+def _capture_adb_frame(adb_path, serial, *, header_size=None, confirm_timeout=False):
     if not serial.strip():
         raise ValueError("ADB 截图必须明确指定设备 serial")
-    capture_timeout = io_timeout(CAPTURE_TIMEOUT)
+    # Only the DroidCast recovery probe reserves time for setup and a full
+    # first-byte wait. All reads and decoding share the original deadline.
+    capture_timeout = io_timeout(
+        2 * CAPTURE_TIMEOUT if confirm_timeout else CAPTURE_TIMEOUT
+    )
     deadline = time.monotonic() + capture_timeout
 
     def remaining():
-        timeout = io_timeout(min(capture_timeout, deadline - time.monotonic()))
+        timeout = io_timeout(
+            min(CAPTURE_TIMEOUT, capture_timeout, deadline - time.monotonic())
+        )
         if timeout <= 0:
             raise TimeoutError("ADB gzip 截图执行或读取超时")
         return timeout
@@ -180,7 +211,7 @@ def _capture_adb_frame(adb_path, serial, *, header_size=None):
     capture = CaptureRequest()
     compressed = _adb_output(
         serial,
-        "screencap 2>/dev/null | gzip -1",
+        SCREENCAP_COMMAND,
         MAX_COMPRESSED_BYTES,
         remaining,
         on_request=capture.start,
