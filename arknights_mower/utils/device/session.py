@@ -66,6 +66,14 @@ class ReadinessResult:
     message: str = ""
     mumu_created_timestamp: str = ""
 
+    def same_endpoint(self, other: "ReadinessResult") -> bool:
+        return (
+            self.serial == other.serial
+            and self.adb_path == other.adb_path
+            and self.instance_state == other.instance_state
+            and self.mumu_created_timestamp == other.mumu_created_timestamp
+        )
+
 
 DEFAULT_RECOVERY_ATTEMPTS: int = 3
 DEFAULT_RECOVERY_TIMEOUT: float = 180.0
@@ -261,7 +269,9 @@ class DeviceSession:
             prepare_target=prepare_target,
         )
         self._check_observation(observed)
-        return observed == previous
+        return observed.code == "frame_output_timeout" and observed.same_endpoint(
+            previous
+        )
 
     def record_restart_failure(self, failure: InstanceUnresponsiveError) -> None:
         if failure.restart_binding is None:
@@ -938,7 +948,7 @@ class DeviceSession:
             ready = self._ensure_ready(deadline, frame_probe, prepare_target)
         except SessionFailure as exc:
             if (
-                str(exc) == BUDGET_EXHAUSTED
+                isinstance(exc, RecoveryDeadlineExpired)
                 and exc.observation is not initial
                 and exc.observation.code == "frame_output_timeout"
             ):
@@ -1212,9 +1222,7 @@ class DeviceSession:
             if (
                 observation.code == "frame_wait_limited"
                 and previous.code == "frame_output_timeout"
-                and previous.serial == observation.serial
-                and previous.adb_path == observation.adb_path
-                and previous.instance_state == observation.instance_state
+                and observation.same_endpoint(previous)
             ):
                 raise FrameRecoveryExhausted(previous, previous.message)
             self._check_observation(observation)
@@ -1329,9 +1337,7 @@ class DeviceSession:
                 self.clock.sleep(
                     min(self.policy.poll_interval, self._remaining(deadline))
                 )
-            except SessionFailure as exc:
-                if str(exc) != BUDGET_EXHAUSTED:
-                    raise
+            except RecoveryDeadlineExpired as exc:
                 # The reason the target never became ready is the verdict the
                 # user has to act on; a bare budget message hides it.
                 raise self._not_ready_failure(exc) from exc

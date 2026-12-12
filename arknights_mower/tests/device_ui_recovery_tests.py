@@ -4,6 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from arknights_mower.tests.device_session_tests import ADB, Clock, Preflight, Simulator
@@ -17,7 +18,12 @@ from arknights_mower.utils.device.recovery import (
     DeviceRecoveryError,
     UIUnresponsiveError,
 )
-from arknights_mower.utils.device.session import DeviceSession, RecoveryPolicy
+from arknights_mower.utils.device.screenshot import FrameOutputTimeout, FrameWaitLimited
+from arknights_mower.utils.device.session import (
+    DeviceSession,
+    FrameRecoveryExhausted,
+    RecoveryPolicy,
+)
 from arknights_mower.utils.device.touch_backend import TouchFailure
 
 
@@ -121,10 +127,6 @@ def ui_session(request):
 def test_droidcast_runtime_recovers_bound_instance_once(
     ui_session, monkeypatch, first_byte_timeout
 ):
-    import numpy as np
-
-    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
-
     env = ui_session
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     capture = Mock(
@@ -163,21 +165,32 @@ def test_droidcast_runtime_recovers_bound_instance_once(
     assert env.events[:4] == ["close", "stop", "start", "rebind"]
 
 
-@pytest.mark.parametrize(
+droidcast_session = pytest.mark.parametrize(
     "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
 )
-def test_standard_frame_recovers_during_cooldown(ui_session, monkeypatch):
-    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
 
-    env = ui_session
-    monkeypatch.setattr(
-        env.handle,
-        "capture_frame",
-        Mock(side_effect=RuntimeError("HTTP 500")),
-        raising=False,
+
+def stall_capture(env):
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    env.handle.capture_frame = Mock(
+        side_effect=[RuntimeError("HTTP 500"), frame, frame]
     )
-    standard = Mock(side_effect=FrameOutputTimeout("no frame"))
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    env.session.adb.standard_frame_size = Mock(
+        side_effect=FrameOutputTimeout("no frame")
+    )
+    return frame, env.session.adb.standard_frame_size
+
+
+def ready_after_restart(adb_path, serial, timeout):
+    if serial == "USB-A":
+        raise FrameOutputTimeout("no frame")
+    return (1920, 1080)
+
+
+@droidcast_session
+def test_standard_frame_recovers_during_cooldown(ui_session):
+    env = ui_session
+    _, standard = stall_capture(env)
     assert not env.control.capture().ok
     standard.side_effect = None
     standard.return_value = (1920, 1080)
@@ -187,27 +200,13 @@ def test_standard_frame_recovers_during_cooldown(ui_session, monkeypatch):
     assert env.control._restart_failure is None
 
 
-@pytest.mark.parametrize(
-    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
-)
+@droidcast_session
 @pytest.mark.parametrize("after_launch", ["frame_timeout", "offline", "stopped"])
 def test_persistent_capture_failure_retries_launch_until_frame_returns(
-    ui_session, monkeypatch, after_launch
+    ui_session, after_launch
 ):
-    import numpy as np
-
-    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
-
     env = ui_session
-    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    monkeypatch.setattr(
-        env.handle,
-        "capture_frame",
-        Mock(side_effect=[RuntimeError("HTTP 500"), frame, frame]),
-        raising=False,
-    )
-    standard = Mock(side_effect=FrameOutputTimeout("no frame"))
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    frame, standard = stall_capture(env)
 
     def boot():
         env.simulator.state = "running"
@@ -241,9 +240,7 @@ def test_persistent_capture_failure_retries_launch_until_frame_returns(
     assert env.control._restart_failure is None
 
 
-@pytest.mark.parametrize(
-    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
-)
+@droidcast_session
 @pytest.mark.parametrize(
     ("returned_state", "has_frame"),
     [("running", True), ("starting", True), ("running", False)],
@@ -251,20 +248,8 @@ def test_persistent_capture_failure_retries_launch_until_frame_returns(
 def test_stopped_instance_returns_before_launch(
     ui_session, monkeypatch, returned_state, has_frame
 ):
-    import numpy as np
-
-    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
-
     env = ui_session
-    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    monkeypatch.setattr(
-        env.handle,
-        "capture_frame",
-        Mock(side_effect=[RuntimeError("HTTP 500"), frame, frame]),
-        raising=False,
-    )
-    standard = Mock(side_effect=FrameOutputTimeout("no output"))
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    frame, standard = stall_capture(env)
     assert not env.control.capture().ok
     assert not env.control.recover().ok
     assert env.simulator.actions == ["stop", "start"]
@@ -302,45 +287,42 @@ def test_stopped_instance_returns_before_launch(
     assert env.control.capture().value is frame
 
 
-@pytest.mark.parametrize(
-    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
-)
-@pytest.mark.parametrize("response", ["empty", "bad_image", "decoder_error"])
-def test_invalid_droidcast_response_after_restart_uses_standard_frame(
-    ui_session, monkeypatch, response
-):
-    import cv2
-    import numpy as np
-
+def restarted_droidcast(env):
     from arknights_mower.tests.device_droidcast_tests import HTTP, Process
     from arknights_mower.utils.device.droidcast import DroidCastSession
-    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
 
-    env = ui_session
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     helper = DroidCastSession("verified-adb", "USB-B")
     helper.http, helper.process, helper.port = HTTP(), Process(), 50000
-    helper.http.data = b"" if response == "empty" else b"broken image"
-    monkeypatch.setattr(helper, "_verify_owned_mapping", lambda: None)
-    if response == "decoder_error":
-        monkeypatch.setattr(
-            cv2, "imdecode", Mock(side_effect=cv2.error("decode failed"))
-        )
+    helper._verify_owned_mapping = lambda: None
 
     def capture():
         if env.simulator.actions:
             return helper.capture_frame()
         raise RuntimeError("HTTP 500")
 
-    def standard(adb_path, serial, timeout):
-        if serial == "USB-A":
-            raise FrameOutputTimeout("no frame")
-        return (1920, 1080)
+    env.session.adb.standard_frame_size = ready_after_restart
+    env.handle.capture_frame = capture
+    env.handle.input_alive = lambda: True
+    env.handle.standard_frame = lambda: frame
+    return helper, frame
 
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
-    monkeypatch.setattr(env.handle, "capture_frame", capture, raising=False)
-    monkeypatch.setattr(env.handle, "input_alive", lambda: True, raising=False)
-    monkeypatch.setattr(env.handle, "standard_frame", lambda: frame, raising=False)
+
+@droidcast_session
+@pytest.mark.parametrize("response", ["empty", "bad_image", "decoder_error"])
+def test_invalid_droidcast_response_after_restart_uses_standard_frame(
+    ui_session, monkeypatch, response
+):
+    import cv2
+
+    env = ui_session
+    helper, frame = restarted_droidcast(env)
+    helper.http.data = b"" if response == "empty" else b"broken image"
+    if response == "decoder_error":
+        monkeypatch.setattr(
+            cv2, "imdecode", Mock(side_effect=cv2.error("decode failed"))
+        )
+
     assert not env.control.capture().ok
     result = env.control.recover()
     assert result.ok, result.error
@@ -351,45 +333,27 @@ def test_invalid_droidcast_response_after_restart_uses_standard_frame(
     assert env.simulator.actions == ["stop", "start"]
 
 
-@pytest.mark.parametrize(
-    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
-)
+@droidcast_session
 @pytest.mark.parametrize(
     ("seconds", "preflight"), [(9, False), (10, False), (11, False), (9, True)]
 )
 def test_refused_droidcast_start_keeps_fallback_across_deadline(
     ui_session, monkeypatch, seconds, preflight
 ):
-    import numpy as np
     import requests
 
-    from arknights_mower.tests.device_droidcast_tests import HTTP, Process
     from arknights_mower.tests.device_preflight_tests import PreflightIO
     from arknights_mower.utils.device import droidcast, io_budget
     from arknights_mower.utils.device.preflight import PreflightService
-    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
 
     env = ui_session
-    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    helper = droidcast.DroidCastSession("verified-adb", "USB-B")
-    helper.http, helper.process, helper.port = HTTP(), Process(), 50000
+    helper, frame = restarted_droidcast(env)
     helper.starting = True
     helper.http.failure = requests.ConnectionError("connection refused")
-    monkeypatch.setattr(helper, "_verify_owned_mapping", lambda: None)
     monkeypatch.setattr(
         droidcast, "time", SimpleNamespace(monotonic=env.clock.monotonic)
     )
     monkeypatch.setattr(io_budget, "csleep", env.clock.sleep)
-
-    def standard(adb_path, serial, timeout):
-        if serial == "USB-A":
-            raise FrameOutputTimeout("no frame")
-        return (1920, 1080)
-
-    def capture():
-        if not env.simulator.actions:
-            raise RuntimeError("HTTP 500")
-        return helper.capture_frame()
 
     if preflight:
         io = PreflightIO()
@@ -409,11 +373,6 @@ def test_refused_droidcast_start_keeps_fallback_across_deadline(
         env.clock.sleep(env.session.remaining() - seconds)
 
     env.simulator.on_start = launch
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
-    monkeypatch.setattr(env.handle, "capture_frame", capture, raising=False)
-    monkeypatch.setattr(env.handle, "input_alive", lambda: True, raising=False)
-    monkeypatch.setattr(env.handle, "standard_frame", lambda: frame, raising=False)
-
     assert not env.control.capture().ok
     recovered = env.control.recover()
     assert helper.http.calls
@@ -429,9 +388,7 @@ def test_refused_droidcast_start_keeps_fallback_across_deadline(
     assert env.simulator.actions == ["stop", "start"]
 
 
-@pytest.mark.parametrize(
-    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
-)
+@droidcast_session
 @pytest.mark.parametrize(
     "stage",
     [
@@ -447,20 +404,12 @@ def test_refused_droidcast_start_keeps_fallback_across_deadline(
 def test_restart_degrades_only_screenshot_and_retains_input(
     ui_session, monkeypatch, stage
 ):
-    import numpy as np
-
     from arknights_mower.utils.device.droidcast import DroidCastError
-    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
 
     env = ui_session
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
 
-    def standard(adb_path, serial, timeout):
-        if serial == "USB-A":
-            raise FrameOutputTimeout("no frame")
-        return (1920, 1080)
-
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    env.session.adb.standard_frame_size = ready_after_restart
     helper_error = DroidCastError("http_failed", "HTTP 500")
 
     def fail_capture():
@@ -531,27 +480,11 @@ def test_restart_degrades_only_screenshot_and_retains_input(
     assert "rebind_adb" in env.events
 
 
-@pytest.mark.parametrize(
-    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
-)
+@droidcast_session
 @pytest.mark.parametrize("verdict", ["unauthorized", "cancelled", "ready"])
-def test_repeat_restart_requires_new_evidence_after_protection(
-    ui_session, monkeypatch, verdict
-):
-    import numpy as np
-
-    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
-
+def test_repeat_restart_requires_new_evidence_after_protection(ui_session, verdict):
     env = ui_session
-    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    monkeypatch.setattr(
-        env.handle,
-        "capture_frame",
-        Mock(side_effect=[RuntimeError("HTTP 500"), frame]),
-        raising=False,
-    )
-    standard = Mock(side_effect=FrameOutputTimeout("no frame"))
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    _, standard = stall_capture(env)
     assert not env.control.capture().ok
     assert not env.control.recover().ok
     env.clock.sleep(30)
@@ -567,68 +500,99 @@ def test_repeat_restart_requires_new_evidence_after_protection(
     assert env.simulator.actions == ["stop", "start"]
 
 
+@droidcast_session
 @pytest.mark.parametrize(
-    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
+    ("budget", "setup", "frame_delay", "first_waits"),
+    [
+        (12, 8, None, [4]),
+        (12, 8, 3, [3]),
+        (36, 8, None, [10, 10]),
+        (30, 0, None, [10, 10, 10]),
+        (35, 0, None, [10, 10, 10, 5]),
+        (39, 0, None, [10, 10, 10, 9]),
+    ],
 )
-@pytest.mark.parametrize("seconds", [30, 35, 39])
-def test_short_recovery_budget_keeps_full_timeout_for_fresh_confirmation(
-    ui_session, monkeypatch, seconds
+def test_only_full_wait_after_accepted_screencap_can_restart(
+    ui_session, monkeypatch, budget, setup, frame_delay, first_waits
 ):
-    import numpy as np
-
-    from arknights_mower.utils.device.screenshot import (
-        FrameOutputTimeout,
-        FrameWaitLimited,
-    )
-    from arknights_mower.utils.device.session import FrameRecoveryExhausted
+    from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
+    from arknights_mower.tests.screenshot_fixtures import gzip_frame, rgba_frame
+    from arknights_mower.utils.device import screenshot
+    from arknights_mower.utils.device.session_io import ProductionSessionADB
 
     env = ui_session
-    env.session.policy = RecoveryPolicy(timeout=seconds, local_wait=1)
-    probes = []
+    env.session.policy = RecoveryPolicy(timeout=budget, local_wait=1)
+    adb = ProductionSessionADB(monotonic=env.clock.monotonic)
+    adb.bind(env.session.profile)
+    waits = []
 
-    def standard(adb, serial, timeout):
-        probes.append((serial, timeout))
+    class DelayedSocket(CaptureSocket):
+        def sendall(self, data):
+            super().sendall(data)
+            if b"getprop" in data:
+                self.output.extend(b"27")
+                if setup:
+                    env.clock.sleep(min(setup - 1, self.timeouts[-1]))
+            elif setup and b"screencap" in data:
+                env.clock.sleep(1)
+
+        delivered = False
+
+        def recv(self, size):
+            if not self.output and not self.delivered and b"screencap" in self.sent[-1]:
+                if frame_delay is None or frame_delay >= self.timeouts[-1]:
+                    waits.append(self.timeouts[-1])
+                    env.clock.sleep(self.timeouts[-1])
+                    raise TimeoutError("no output")
+                waits.append(frame_delay)
+                env.clock.sleep(frame_delay)
+                self.output.extend(gzip_frame(rgba_frame(modern=True)))
+                self.delivered = True
+            return super().recv(size)
+
+    def standard(path, serial, timeout):
         if serial == "USB-B":
             return (1920, 1080)
-        env.clock.sleep(min(timeout, 10))
-        if timeout < 10:
-            raise FrameWaitLimited("short")
-        raise FrameOutputTimeout("no output")
+        assert serial == "USB-A"
+        return adb.standard_frame_size(path, serial, timeout)
 
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    monkeypatch.setattr(screenshot, "time", env.clock)
+    monkeypatch.setattr(screenshot, "guard_adb", Mock())
     monkeypatch.setattr(
-        env.handle,
-        "capture_frame",
-        Mock(
-            side_effect=[
-                RuntimeError("HTTP 500"),
-                np.zeros((1080, 1920, 3), dtype=np.uint8),
-            ]
-        ),
-        raising=False,
+        screenshot.socket, "create_connection", lambda *a, **kw: DelayedSocket(b"")
     )
+    env.session.adb.standard_frame_size = standard
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    env.handle.capture_frame = Mock(side_effect=[RuntimeError("HTTP 500"), frame])
+
+    env.handle.rebuild_screenshot = Mock()
     first = env.control.capture()
-    assert isinstance(first.error.cause, FrameRecoveryExhausted)
     assert not env.simulator.actions
-    previous = len(probes)
-    assert env.control.recover().ok
-    assert probes[previous][0] == "USB-A" and probes[previous][1] >= 10
-    assert env.simulator.actions == ["stop", "start"]
+    assert env.clock.now <= budget
+    assert waits == first_waits
+    if frame_delay:
+        assert first.ok and first.value is frame
+        return
+    assert not first.ok
+    recovered = env.control.recover()
+    assert env.clock.now <= 2 * budget
+    if budget == 12:
+        assert not recovered.ok
+        assert not env.simulator.actions
+        assert env.control._restart_failure is None
+        assert waits == [4, 4]
+    else:
+        assert isinstance(first.error.cause, FrameRecoveryExhausted)
+        assert recovered.ok, recovered.error
+        assert waits == first_waits + [10]
+        assert env.simulator.actions == ["stop", "start"]
 
 
-@pytest.mark.parametrize(
-    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
-)
+@droidcast_session
 @pytest.mark.parametrize("case", ["short_only", "partial_output", "changed_serial"])
 def test_inconclusive_last_probe_cannot_authorize_restart(
     ui_session, monkeypatch, case
 ):
-    from arknights_mower.utils.device.screenshot import (
-        FrameOutputTimeout,
-        FrameWaitLimited,
-    )
-    from arknights_mower.utils.device.session import FrameRecoveryExhausted
-
     env = ui_session
     env.session.policy = RecoveryPolicy(
         timeout=9 if case == "short_only" else 35, local_wait=1
@@ -667,39 +631,19 @@ def test_inconclusive_last_probe_cannot_authorize_restart(
     assert not env.simulator.actions
 
 
-@pytest.mark.parametrize(
-    "ui_session", [{"screenshot_backend": "droidcast"}], indirect=True
-)
+@droidcast_session
 def test_unused_repeat_restart_authority_expires_with_cycle(ui_session, monkeypatch):
-    import numpy as np
-
-    from arknights_mower.utils.device.screenshot import FrameOutputTimeout
-
     env = ui_session
-    late = False
-
-    def standard(adb, serial, timeout):
-        nonlocal late
-        late = True
-        raise FrameOutputTimeout("no output")
-
-    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
-    monkeypatch.setattr(
-        env.handle,
-        "capture_frame",
-        Mock(side_effect=[RuntimeError("HTTP 500"), frame]),
-        raising=False,
-    )
+    _, standard = stall_capture(env)
     assert not env.control.capture().ok
     assert not env.control.recover().ok
     assert env.simulator.actions == ["stop", "start"]
     env.clock.sleep(30)
-    late = False
+    standard.reset_mock()
     inspect = env.simulator.inspect
 
     def slow_inspect(profile, timeout):
-        if late:
+        if standard.called:
             env.clock.sleep(timeout)
         return inspect(profile, timeout)
 
@@ -707,9 +651,8 @@ def test_unused_repeat_restart_authority_expires_with_cycle(ui_session, monkeypa
     assert not env.control.recover().ok
     assert env.control._restart_failure.start_requested
     monkeypatch.setattr(env.simulator, "inspect", inspect)
-    monkeypatch.setattr(
-        env.session.adb, "standard_frame_size", lambda *args: (1920, 1080)
-    )
+    standard.side_effect = None
+    standard.return_value = (1920, 1080)
     assert env.control.recover().ok
     assert env.simulator.actions == ["stop", "start"]
 

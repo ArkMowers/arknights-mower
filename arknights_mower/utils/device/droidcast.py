@@ -46,19 +46,10 @@ MAPPING_CHECK_FRAMES = 20
 
 
 class DroidCastError(RuntimeError):
-    def __init__(self, code, message):
+    def __init__(self, code, message, *, budget_expired=False):
         self.code = f"droidcast_{code}"
+        self.budget_expired = budget_expired
         super().__init__(message)
-
-
-class DroidCastStartupBudgetExpired(DroidCastError):
-    """已观察到启动期连接失败，本轮已无时间重试。"""
-
-    def __init__(self, connection_error):
-        super().__init__(
-            "start_timeout",
-            f"DroidCast 启动期间连接失败，等待重试时预算耗尽：{connection_error}",
-        )
 
 
 class DroidCastSession:
@@ -434,7 +425,11 @@ class DroidCastSession:
                         raise DroidCastError(
                             "closed", "DroidCast 会话正在关闭"
                         ) from expired
-                    raise DroidCastStartupBudgetExpired(exc) from expired
+                    raise DroidCastError(
+                        "start_timeout",
+                        f"DroidCast 启动期间连接失败，等待重试时预算耗尽：{exc}",
+                        budget_expired=True,
+                    ) from expired
             except (requests.RequestException, HTTPError, OSError) as exc:
                 raise DroidCastError(
                     "http_failed", f"DroidCast HTTP 读取失败：{exc}"

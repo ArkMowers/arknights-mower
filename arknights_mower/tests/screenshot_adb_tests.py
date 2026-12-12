@@ -189,22 +189,41 @@ class ADBCaptureTests(unittest.TestCase):
     def test_only_full_budget_wait_for_first_screencap_byte_confirms_timeout(self):
         class Stall(CaptureSocket):
             def recv(self, size):
+                nonlocal now
                 if not self.output:
+                    now += min(self.timeouts[-1], elapsed)
                     raise TimeoutError("timed out")
                 return super().recv(size)
 
-        for sockets, budget, expected in (
-            ([CaptureSocket(b"27"), Stall(b"")], 30, FrameOutputTimeout),
-            ([CaptureSocket(b"27"), Stall(b"")], 2, FrameWaitLimited),
-            ([Stall(b"")], 30, TimeoutError),
-            ([CaptureSocket(b"27"), Stall(b"partial")], 30, TimeoutError),
+        for setup, budget, elapsed, sockets, expected in (
+            (0, 30, 10, [CaptureSocket(b"27"), Stall(b"")], FrameOutputTimeout),
+            (0, 30, 2, [CaptureSocket(b"27"), Stall(b"")], FrameWaitLimited),
+            (6, 30, 4, [CaptureSocket(b"27"), Stall(b"")], FrameWaitLimited),
+            (8.5, 30, 1.5, [CaptureSocket(b"27"), Stall(b"")], FrameWaitLimited),
+            (0, 2, 2, [CaptureSocket(b"27"), Stall(b"")], FrameWaitLimited),
+            (0, 30, 10, [Stall(b"")], TimeoutError),
+            (0, 30, 10, [CaptureSocket(b"27"), Stall(b"partial")], TimeoutError),
         ):
+            now = 0
+
+            def connect(address, timeout):
+                nonlocal now
+                if len(sockets) == 2:
+                    now += setup
+                return sockets.pop(0)
+
             with (
-                self.subTest(budget=budget, expected=expected, sockets=sockets),
-                device_io_budget(lambda: budget),
+                self.subTest(
+                    setup=setup, budget=budget, elapsed=elapsed, expected=expected
+                ),
+                device_io_budget(lambda: budget - now),
+                patch(
+                    "arknights_mower.utils.device.screenshot.time.monotonic",
+                    lambda: now,
+                ),
                 patch(
                     "arknights_mower.utils.device.screenshot.socket.create_connection",
-                    side_effect=sockets,
+                    connect,
                 ),
                 self.assertRaises(TimeoutError) as error,
             ):

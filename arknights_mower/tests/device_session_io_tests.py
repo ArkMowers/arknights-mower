@@ -278,13 +278,13 @@ class DisplayProbeTests(unittest.TestCase):
             self.assertEqual(
                 adapter.standard_frame_size("chosen-adb", "USB-A", 2), (1920, 1080)
             )
-        capture.assert_called_once_with("chosen-adb", "USB-A")
+        capture.assert_called_once_with("chosen-adb", "USB-A", confirm_timeout=True)
 
     def test_standard_probe_rejects_completion_after_its_deadline(self):
         now = [0]
         adapter = ProductionSessionADB(monotonic=lambda: now[0])
 
-        def capture(*args):
+        def capture(*args, **kwargs):
             now[0] = 3
             return np.zeros((1080, 1920, 3), dtype=np.uint8)
 

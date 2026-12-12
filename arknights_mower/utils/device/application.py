@@ -1733,21 +1733,10 @@ class DeviceControl(Generic[D]):
                                     + self._session.remaining()
                                 )
                                 self._session._action(lambda timeout: True, deadline)
-                            if degraded:
-                                self._adapter.rebind(
-                                    self._device, result, standard_capture=True
-                                )
-                            else:
-                                self._adapter.rebind(self._device, result)
+                            self._rebind_with_input(
+                                profile, result, standard_capture=degraded
+                            )
                             helpers_rebuilt = True
-                            if input_probe is not None and not input_probe():
-                                raise TouchFailure(
-                                    profile,
-                                    __system__,
-                                    ConnectionError(
-                                        "触控连接初始化后已断开，尚未发送输入"
-                                    ),
-                                )
                             if self._adb_recovery is not None:
                                 self._bound_adb_generation = (
                                     self._adb_recovery.generation
@@ -1828,39 +1817,7 @@ class DeviceControl(Generic[D]):
                     update={"last_serial": ready.serial, "adb_path": ready.adb_path}
                 )
                 if isinstance(failure, CaptureUnresponsiveError):
-                    if failure.droidcast_error is None:
-                        try:
-                            self._bind_restarted_device(profile)
-                            validate_frame(self._device.capture_frame())
-                        except (
-                            DroidCastError,
-                            ScreenshotFailure,
-                            PreflightRejected,
-                        ) as exc:
-                            if exc.code not in DROIDCAST_RESPONSE_ERRORS or getattr(
-                                exc, "cleanup_failed", False
-                            ):
-                                raise
-                            cause = (
-                                exc.cause if isinstance(exc, ScreenshotFailure) else exc
-                            )
-                            failure.droidcast_error = DroidCastError(
-                                exc.code.removeprefix("droidcast_"), str(cause)
-                            )
-                            self._device.close()
-                    if failure.droidcast_error is not None:
-                        self._bind_restarted_device(profile, standard_capture=True)
-                        screenshot = ScreenshotSession(
-                            profile, self._last_preflight.host_platform
-                        )
-                        screenshot.standard_frame(
-                            self._standard_adb_ready, failure.droidcast_error
-                        )
-                        self._screenshot = screenshot
-                        logger.warning(
-                            "原实例已恢复，截图已降级到标准 ADB：%s",
-                            failure.droidcast_error,
-                        )
+                    self._restore_capture(profile, failure)
                 else:
                     self._bind_restarted_device(profile)
                     probe = getattr(self._device, "_probe_ui_responsive", None)
@@ -1904,6 +1861,31 @@ class DeviceControl(Generic[D]):
                 exc,
             )
 
+    def _restore_capture(self, profile, failure: CaptureUnresponsiveError):
+        if failure.droidcast_error is None:
+            try:
+                self._bind_restarted_device(profile)
+                validate_frame(self._device.capture_frame())
+                return
+            except (DroidCastError, ScreenshotFailure, PreflightRejected) as exc:
+                if exc.code not in DROIDCAST_RESPONSE_ERRORS or getattr(
+                    exc, "cleanup_failed", False
+                ):
+                    raise
+                cause = exc.cause if isinstance(exc, ScreenshotFailure) else exc
+                failure.droidcast_error = DroidCastError(
+                    exc.code.removeprefix("droidcast_"), str(cause)
+                )
+                self._device.close()
+
+        self._bind_restarted_device(profile, standard_capture=True)
+        screenshot = ScreenshotSession(profile, self._last_preflight.host_platform)
+        screenshot.standard_frame(self._standard_adb_ready, failure.droidcast_error)
+        self._screenshot = screenshot
+        logger.warning(
+            "原实例已恢复，截图已降级到标准 ADB：%s", failure.droidcast_error
+        )
+
     def _bind_restarted_device(self, profile, *, standard_capture=False):
         if standard_capture:
             profile = profile.model_copy(update={"screenshot_backend": "adb_gzip"})
@@ -1913,6 +1895,12 @@ class DeviceControl(Generic[D]):
             raise PreflightRejected(result.error.message, result.error.code)
         if result.serial != profile.last_serial or result.adb_path != profile.adb_path:
             raise DeviceRecoveryError("预检端点与已确认的原实例不符")
+        self._rebind_with_input(profile, result, standard_capture=standard_capture)
+        resume_verified = getattr(self._device, "resume_verified", None)
+        if resume_verified is not None:
+            resume_verified()
+
+    def _rebind_with_input(self, profile, result, *, standard_capture):
         if standard_capture:
             self._adapter.rebind(self._device, result, standard_capture=True)
         else:
@@ -1926,9 +1914,6 @@ class DeviceControl(Generic[D]):
                 __system__,
                 ConnectionError("触控连接初始化后已断开，尚未发送输入"),
             )
-        resume_verified = getattr(self._device, "resume_verified", None)
-        if resume_verified is not None:
-            resume_verified()
 
     def _recover_adb_server(self, deadline):
         try:
