@@ -52,12 +52,17 @@ def test_stage_resolution_uses_the_activity_chapter_mapping(activity, target, ti
     assert "drop" not in meta
 
 
+@pytest.mark.parametrize("with_history", [False, True])
 @pytest.mark.parametrize("now,opened", [(139, False), (140, True), (190, False)])
 def test_ex_chapter_window_is_checked_before_terminal_navigation(
-    activity, monkeypatch, now, opened
+    activity, monkeypatch, now, opened, with_history
 ):
     from arknights_mower.solvers.navigation import NavigationSolver, SceneGraphSolver
 
+    if with_history:
+        activity[0].append(
+            {"id": "AB-EX-1", "stageType": "ACTIVITY", "zoneNameSecond": "测试活动"}
+        )
     monkeypatch.setattr(nav, "time", lambda: now)
     solver = object.__new__(NavigationSolver)
     terminal = MagicMock()
@@ -71,6 +76,49 @@ def test_ex_chapter_window_is_checked_before_terminal_navigation(
     else:
         assert result is False
         terminal.assert_not_called()
+
+
+@pytest.mark.parametrize("history_first", [True, False])
+def test_exact_stage_window_overrides_history_and_wider_chapter(
+    activity, monkeypatch, history_first
+):
+    stages, _ = activity
+    history = {
+        "id": "AB-EX-1",
+        "name": "旧名称",
+        "stageType": "ACTIVITY",
+        "zoneNameSecond": "测试活动",
+    }
+    timed = {**history, "name": "新名称", "endTs": {"startTs": 155, "endTs": 170}}
+    stages.extend([history, timed] if history_first else [timed, history])
+    for now in (154, 170):
+        monkeypatch.setattr(nav, "time", lambda: now)
+        with pytest.raises(nav.ActivityStageUnavailable):
+            nav.resolve_activity_stage("AB-EX-1")
+        with pytest.raises(nav.ActivityStageUnavailable):
+            nav.resolve_activity_stage("旧名称")
+    monkeypatch.setattr(nav, "time", lambda: 155)
+    assert nav.resolve_activity_stage("AB-EX-1") == timed
+
+
+def test_historical_chapter_requires_current_window_only_for_matching_event(
+    activity, monkeypatch
+):
+    stages, shop = activity
+    stages[0]["endTs"] = {"startTs": 100, "endTs": 200}
+    history = {"id": "AB-S-1", "stageType": "ACTIVITY", "zoneNameSecond": "测试活动"}
+    archived = {**history, "id": "CD-EX-1", "zoneNameSecond": "往期活动"}
+    stages.extend([history, archived])
+    assert nav.resolve_activity_stage("AB-S-1")["endTs"] == shop["chapter_windows"]["s"]
+    shop.pop("chapter_windows")
+    with pytest.raises(nav.ActivityStageUnavailable):
+        nav.resolve_activity_stage("AB-S-1")
+    monkeypatch.setattr(nav, "activity_shops", lambda _: [])
+    for now in (99, 200):
+        monkeypatch.setattr(nav, "time", lambda: now)
+        with pytest.raises(nav.ActivityStageUnavailable):
+            nav.resolve_activity_stage("AB-S-1")
+        assert nav.resolve_activity_stage("CD-EX-1") == archived
 
 
 def test_known_activity_stage_waits_for_its_own_start(activity, monkeypatch):

@@ -132,21 +132,27 @@ def activity_end_ts_for_stages(stages, stage_ids) -> int | None:
     return max(end_times) if end_times else None
 
 
-def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
-    """返回最近开放活动的普通材料关，按关卡代号尾号降序排列。"""
-    active = {}
-    upcoming = {}
+def iter_activity_material_stages(stages, key_mapping):
+    """逐条读取带开放时间和常规材料掉落的活动普通关，保留未入选推荐的关卡。"""
     for stage in stages:
         if stage.get("stageType") != "ACTIVITY" or not _is_farmable(stage):
             continue
         window = _window(stage)
         if window is None:
             continue
-        start, end = window
-        if end < now:
-            continue
         materials = _materials(stage, key_mapping)
-        if not materials:
+        if materials:
+            yield stage, window, materials
+
+
+def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
+    """返回最近开放活动的普通材料关，按关卡代号尾号降序排列。"""
+    active = {}
+    upcoming = {}
+    for stage, (start, end), materials in iter_activity_material_stages(
+        stages, key_mapping
+    ):
+        if end < now:
             continue
         groups = active if start <= now else upcoming
         group = groups.setdefault(_event_key(stage), {"start": start, "entries": []})
