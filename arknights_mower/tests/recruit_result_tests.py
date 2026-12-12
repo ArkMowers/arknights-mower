@@ -179,6 +179,21 @@ def test_screenshot_results_are_recorded_before_dismissal(
     solver.sleep.assert_not_called()
 
 
+def test_obscured_middle_character_does_not_confirm_a_short_name():
+    solver = make_solver()
+    frame = result_frame("jessica_20260926", 890)
+    frame[749:849, 790:890] = recruit.loadres("recruit/riic_res/SNIPER", True)
+    # 遮暗“西”后，仍需保留“卡”的笔画，避免把“杰”误认成“黑”。
+    frame[730:860, 1022:1137] //= 2
+    solver.recog._gray = frame
+    solver.sleep = Mock()
+
+    solver.transition()
+
+    assert solver.result_agent == {}
+    solver.tap.assert_not_called()
+
+
 @pytest.mark.parametrize("light_x", [1040, 1540])
 def test_short_name_keeps_nearby_marks_but_ignores_distant_light(light_x):
     solver = make_solver()
