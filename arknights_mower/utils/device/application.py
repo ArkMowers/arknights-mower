@@ -37,6 +37,7 @@ from arknights_mower.utils.device.recovery import (
     CaptureUnresponsiveError,
     DeviceRecoveryError,
     DeviceStartupCleanupError,
+    InstanceStartupDeadlineExpired,
     InstanceUnresponsiveError,
     UIUnresponsiveError,
 )
@@ -725,7 +726,9 @@ class DeviceControl(Generic[D]):
                 raise MowerExit("设备会话正在关闭")
             timeout = deadline - clock.monotonic()
             if timeout <= 0:
-                raise TimeoutError("实例启动与检测时间预算已耗尽，请检查实例后重试。")
+                raise InstanceStartupDeadlineExpired(
+                    "实例启动与检测时间预算已耗尽，请检查实例后重试。"
+                )
             return timeout
 
         with device_io_budget(remaining):

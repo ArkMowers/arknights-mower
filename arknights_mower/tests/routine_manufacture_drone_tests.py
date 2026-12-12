@@ -14,6 +14,8 @@ from arknights_mower.solvers.base_mixin import RoomEntryUnconfirmed
 from arknights_mower.tests import device_screenshot_backend_tests as screenshot_tests
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils import solver as solver_utils
+from arknights_mower.utils.device.adb_client import socket as adb_socket
+from arknights_mower.utils.device.adb_client.core import Client
 from arknights_mower.utils.device.application import DeviceControl
 from arknights_mower.utils.device.device import Device
 from arknights_mower.utils.device.droidcast import DroidCastError
@@ -489,6 +491,7 @@ def test_routine_drone_room_entry_failure_keeps_original_wake_time(
         "capture_http_timeout",
         "capture_adb_handshake",
         "touch_display",
+        "touch_adb_response",
     ],
 )
 def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch, step):
@@ -537,10 +540,11 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
             type(solver)._confirm_drone_count(solver, 5)
 
         solver.drone = Mock(side_effect=confirm)
-    elif step == "touch_display":
+    elif step in {"touch_display", "touch_adb_response"}:
         monkeypatch.setattr(config, "MNT_COMPATIBILITY_MODE", True)
         control = DeviceControl(lambda: config.conf, Mock(), session=Mock())
         control._state = "connected"
+        control.recover = Mock(side_effect=AssertionError("触控准备不应触发设备恢复"))
         device = Device.__new__(Device)
         device.device_id = "device"
         device._profile = config.conf.device.model_copy(
@@ -555,7 +559,27 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
             sleep(io_timeout(1.25))
             io_timeout(0)
 
-        device.client = SimpleNamespace(run=Mock(side_effect=read_display))
+        if step == "touch_adb_response":
+            connection = Mock()
+            chunks = iter((b"OKAY", b"0004"))
+
+            def read_response(buffer, size):
+                chunk = next(chunks, None)
+                if chunk is None:
+                    sleep(connection.settimeout.call_args.args[0])
+                    raise TimeoutError("ADB 主机版本应答读取超时")
+                assert size == len(chunk)
+                buffer[:size] = chunk
+                return size
+
+            connection.recv_into.side_effect = read_response
+            monkeypatch.setattr(
+                adb_socket.socket, "create_connection", Mock(return_value=connection)
+            )
+            device.client = Client.__new__(Client)
+            device.client.device_id = "device"
+        else:
+            device.client = SimpleNamespace(run=Mock(side_effect=read_display))
         control._device = device
         solver.drone = Mock(side_effect=lambda *a, **kw: device.tap((1440, 864)))
     else:
@@ -588,9 +612,17 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
         assert control._session_error is None
         assert control._last_error is None
         assert control._state == "connected"
-    elif step == "touch_display":
-        device.client.run.assert_called_once()
+    elif step in {"touch_display", "touch_adb_response"}:
+        if step == "touch_adb_response":
+            assert connection.recv_into.call_count == 3
+            connection.sendall.assert_called_once_with(b"000Chost:version")
+            connection.close.assert_called_once()
+        else:
+            device.client.run.assert_called_once()
         device.control.tap.assert_not_called()
+        control.recover.assert_not_called()
+        assert control._state == "connected"
+        assert control._session_error is None
         assert control.execute(lambda target: None).ok
     else:
         assert taps

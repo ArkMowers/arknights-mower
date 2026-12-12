@@ -23,7 +23,11 @@ from arknights_mower.utils.device.io_budget import (
     check_capture_budget,
     io_timeout,
 )
-from arknights_mower.utils.device.recovery import DeviceRecoveryError
+from arknights_mower.utils.device.recovery import (
+    DeviceRecoveryError,
+    InstanceStartupDeadlineExpired,
+    RecoveryDeadlineExpired,
+)
 from arknights_mower.utils.log import logger
 
 BACKEND_LABELS = {
@@ -177,7 +181,11 @@ class ScreenshotSession:
         ):
             check_capture_budget()
             if check_device_budget:
-                io_timeout(0)
+                try:
+                    io_timeout(0)
+                except (InstanceStartupDeadlineExpired, RecoveryDeadlineExpired):
+                    # Keep the original I/O error when the local deadline expires.
+                    pass
 
     def capture(self, capture, rebuild, recover, standard_adb=None):
         self.rebuilt = False
