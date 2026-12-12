@@ -54,8 +54,9 @@ class UIUnresponsiveError(InstanceUnresponsiveError):
 class CaptureUnresponsiveError(InstanceUnresponsiveError):
     """运行中的原实例连续两轮无法返回标准 ADB 截图。"""
 
-    def __init__(self, message):
-        super().__init__(message)
+    def __init__(self, observation: "ReadinessResult"):
+        super().__init__("运行中的设备连续两轮未返回标准 ADB 截图")
+        self.observation = observation
         self.droidcast_error = None
 
 

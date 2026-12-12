@@ -500,31 +500,16 @@ def test_repeat_restart_requires_new_evidence_after_protection(ui_session, verdi
     assert env.simulator.actions == ["stop", "start"]
 
 
-@droidcast_session
-@pytest.mark.parametrize(
-    ("budget", "setup", "frame_delay", "first_waits"),
-    [
-        (12, 8, None, [4]),
-        (12, 8, 3, [3]),
-        (36, 8, None, [10, 10]),
-        (30, 0, None, [10, 10, 10]),
-        (35, 0, None, [10, 10, 10, 5]),
-        (39, 0, None, [10, 10, 10, 9]),
-    ],
-)
-def test_only_full_wait_after_accepted_screencap_can_restart(
-    ui_session, monkeypatch, budget, setup, frame_delay, first_waits
-):
+def timed_capture(env, monkeypatch, *, budget, setup=0):
     from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
     from arknights_mower.tests.screenshot_fixtures import gzip_frame, rgba_frame
     from arknights_mower.utils.device import screenshot
     from arknights_mower.utils.device.session_io import ProductionSessionADB
 
-    env = ui_session
     env.session.policy = RecoveryPolicy(timeout=budget, local_wait=1)
     adb = ProductionSessionADB(monotonic=env.clock.monotonic)
     adb.bind(env.session.profile)
-    waits = []
+    probe = SimpleNamespace(waits=[], frame_delay=None)
 
     class DelayedSocket(CaptureSocket):
         def sendall(self, data):
@@ -540,12 +525,12 @@ def test_only_full_wait_after_accepted_screencap_can_restart(
 
         def recv(self, size):
             if not self.output and not self.delivered and b"screencap" in self.sent[-1]:
-                if frame_delay is None or frame_delay >= self.timeouts[-1]:
-                    waits.append(self.timeouts[-1])
+                if probe.frame_delay is None or probe.frame_delay >= self.timeouts[-1]:
+                    probe.waits.append(self.timeouts[-1])
                     env.clock.sleep(self.timeouts[-1])
                     raise TimeoutError("no output")
-                waits.append(frame_delay)
-                env.clock.sleep(frame_delay)
+                probe.waits.append(probe.frame_delay)
+                env.clock.sleep(probe.frame_delay)
                 self.output.extend(gzip_frame(rgba_frame(modern=True)))
                 self.delivered = True
             return super().recv(size)
@@ -563,9 +548,33 @@ def test_only_full_wait_after_accepted_screencap_can_restart(
     )
     env.session.adb.standard_frame_size = standard
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    env.handle.capture_frame = Mock(side_effect=[RuntimeError("HTTP 500"), frame])
+    env.handle.capture_frame = Mock(
+        side_effect=[RuntimeError("HTTP 500"), frame, frame]
+    )
 
     env.handle.rebuild_screenshot = Mock()
+    return probe, frame
+
+
+@droidcast_session
+@pytest.mark.parametrize(
+    ("budget", "setup", "frame_delay", "first_waits"),
+    [
+        (12, 8, None, [4]),
+        (12, 8, 3, [3]),
+        (36, 8, None, [10, 10]),
+        (30, 0, None, [10, 10, 10]),
+        (35, 0, None, [10, 10, 10, 5]),
+        (39, 0, None, [10, 10, 10, 9]),
+    ],
+)
+def test_only_full_wait_after_accepted_screencap_can_restart(
+    ui_session, monkeypatch, budget, setup, frame_delay, first_waits
+):
+    env = ui_session
+    probe, frame = timed_capture(env, monkeypatch, budget=budget, setup=setup)
+    probe.frame_delay = frame_delay
+    waits = probe.waits
     first = env.control.capture()
     assert not env.simulator.actions
     assert env.clock.now <= budget
@@ -629,6 +638,123 @@ def test_inconclusive_last_probe_cannot_authorize_restart(
         assert probes[-1][0] == "USB-C"
     assert env.control._restart_failure is None
     assert not env.simulator.actions
+
+
+def expire_before_first_stop(env, monkeypatch):
+    probe, frame = timed_capture(env, monkeypatch, budget=30)
+    assert not env.control.capture().ok
+    assert probe.waits == [10, 10, 10]
+    env.clock.sleep(30)
+    inspect = env.simulator.inspect
+
+    def slow_manager(profile, timeout):
+        if env.handle.closed:
+            env.clock.sleep(timeout)
+            raise TimeoutError("manager unavailable")
+        return inspect(profile, timeout)
+
+    monkeypatch.setattr(env.simulator, "inspect", slow_manager)
+    assert not env.control.recover().ok
+    assert env.clock.now == 90
+    assert probe.waits == [10] * 4
+    assert not env.simulator.actions
+    failure = env.control._restart_failure
+    assert failure is not None and not failure.stop_requested
+    monkeypatch.setattr(env.simulator, "inspect", inspect)
+    env.clock.sleep(30)
+
+    return probe, frame
+
+
+@droidcast_session
+@pytest.mark.parametrize("outcome", ["ready", "timeout", "stopped"])
+def test_unused_first_restart_requires_fresh_frame_evidence(
+    ui_session, monkeypatch, outcome
+):
+    env = ui_session
+    probe, frame = expire_before_first_stop(env, monkeypatch)
+    if outcome == "ready":
+        probe.frame_delay = 1
+    elif outcome == "stopped":
+        env.simulator.state = "stopped"
+        env.session.adb.rows = []
+
+    result = env.control.recover()
+    assert result.ok, result.error
+    if outcome == "ready":
+        assert not env.simulator.actions
+        assert probe.waits == [10] * 4 + [1]
+        assert result.serial == "USB-A"
+    elif outcome == "stopped":
+        assert env.simulator.actions == ["start"]
+    else:
+        assert probe.waits == [10] * 5
+        assert env.simulator.actions == ["stop", "start"]
+    assert env.control._restart_failure is None
+    assert env.control.capture().value is frame
+
+
+@droidcast_session
+@pytest.mark.parametrize("outcome", ["short_wait", "partial", "changed_endpoint"])
+def test_inconclusive_first_restart_recheck_retains_recovery(
+    ui_session, monkeypatch, outcome
+):
+    env = ui_session
+    probe, _ = expire_before_first_stop(env, monkeypatch)
+    failure = env.control._restart_failure
+    with monkeypatch.context() as patch:
+        if outcome == "changed_endpoint":
+            patch.setattr(env.simulator, "serial", "USB-C")
+            patch.setattr(env.session.adb, "rows", [("USB-C", "device")])
+            error = FrameOutputTimeout("no output")
+        elif outcome == "partial":
+            error = TimeoutError("partial output")
+        else:
+            error = FrameWaitLimited("short wait")
+        patch.setattr(env.session.adb, "standard_frame_size", Mock(side_effect=error))
+        assert not env.control.recover().ok
+    assert env.control._restart_failure is failure
+    assert not env.simulator.actions
+    probe.frame_delay = 1
+    assert env.control.recover().ok
+    assert not env.simulator.actions
+
+
+@droidcast_session
+def test_endpoint_changed_before_first_stop_requires_new_observation(
+    ui_session, monkeypatch
+):
+    env = ui_session
+    probe, _ = expire_before_first_stop(env, monkeypatch)
+    inspect = env.simulator.inspect
+
+    def drift(profile, timeout):
+        instance = inspect(profile, timeout)
+        if len(probe.waits) == 5:
+            return replace(instance, serial="USB-C")
+        return instance
+
+    monkeypatch.setattr(env.simulator, "inspect", drift)
+    assert not env.control.recover().ok
+    assert probe.waits == [10] * 5
+    assert not env.simulator.actions
+    assert not env.control._restart_failure.stop_requested
+
+
+@droidcast_session
+def test_first_restart_recheck_never_reissues_uncertain_stop(ui_session, monkeypatch):
+    env = ui_session
+    probe, _ = expire_before_first_stop(env, monkeypatch)
+
+    def uncertain_stop(profile, timeout):
+        env.simulator.actions.append("stop")
+        raise OSError("lost stop acknowledgement")
+
+    monkeypatch.setattr(env.simulator, "stop", uncertain_stop)
+    assert not env.control.recover().ok
+    assert not env.control.recover().ok
+    assert probe.waits == [10] * 5
+    assert env.simulator.actions == ["stop"]
 
 
 @droidcast_session

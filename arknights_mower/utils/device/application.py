@@ -1644,14 +1644,15 @@ class DeviceControl(Generic[D]):
                 ):
                     if deadline is None:
                         deadline = self._session.begin_budget()
-                    if self._session.confirm_frame_timeout(
+                    confirmed = self._session.confirm_frame_timeout(
                         previous_error.observation, deadline, self._prepare_target
-                    ):
-                        self._restart_failure = CaptureUnresponsiveError(
-                            "运行中的设备连续两轮未返回标准 ADB 截图"
-                        )
+                    )
+                    if confirmed is not None:
+                        self._restart_failure = CaptureUnresponsiveError(confirmed)
                         self._session.record_restart_failure(self._restart_failure)
-                        return self._recover_unresponsive_instance(deadline=deadline)
+                        return self._recover_unresponsive_instance(
+                            deadline=deadline, timeout_observation=confirmed
+                        )
                 ready = self._session.ensure_ready(
                     deadline=deadline,
                     frame_probe=frame_probe,
@@ -1776,7 +1777,9 @@ class DeviceControl(Generic[D]):
                 )
                 return self._failure("recovery_failed", exc)
 
-    def _recover_unresponsive_instance(self, *, deadline=None) -> DeviceResult[D]:
+    def _recover_unresponsive_instance(
+        self, *, deadline=None, timeout_observation: ReadinessResult | None = None
+    ) -> DeviceResult[D]:
         failure = self._restart_failure
         try:
             if self._session is None or self._device is None:
@@ -1810,6 +1813,7 @@ class DeviceControl(Generic[D]):
                 ready = self._session.restart(
                     failure,
                     deadline=deadline,
+                    timeout_observation=timeout_observation,
                     frame_probe=getattr(self._session.adb, "standard_frame_size", None),
                     prepare_target=self._prepare_target,
                 )
