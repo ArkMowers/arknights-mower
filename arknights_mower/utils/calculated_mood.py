@@ -67,6 +67,7 @@ def _finish_mood_timing(timing, *, failed=False):
         f"心情推算{result}，耗时 {sum(elapsed.values()):.3f} 秒",
     )
     elapsed.clear()
+    timing["reported_warnings"].clear()
     timing["parent"] = None
     timing["last_work"] = None
 
@@ -94,6 +95,7 @@ def log_mood_calculation(label):
                 "parent": None,
                 "label": label,
                 "elapsed": {},
+                "reported_warnings": set(),
                 "last_work": None,
                 "measuring": False,
             }
@@ -332,10 +334,19 @@ class CalculatedMood:
             }
         )
         warnings = tuple(sorted(set(result.get("unquantified", []))))
-        if warnings and warnings != getattr(self, "_warnings", ()):
+        timing = getattr(_runtime, "timing", None)
+        if timing is not None:
+            reported = timing["reported_warnings"]
+            new_warnings = [warning for warning in warnings if warning not in reported]
+            reported.update(new_warnings)
+        else:
+            new_warnings = (
+                warnings if warnings != getattr(self, "_warnings", ()) else ()
+            )
+        if new_warnings:
             from arknights_mower.utils.log import logger
 
-            logger.warning("心情演算含未量化技能：" + "；".join(warnings))
+            logger.warning("心情演算含未量化技能：" + "；".join(new_warnings))
         self._warnings = warnings
         inputs_changed = (
             self.automatic_targets != result["automaticTargets"]
