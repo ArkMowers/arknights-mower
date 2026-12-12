@@ -2,7 +2,7 @@
 
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 
@@ -14,11 +14,13 @@ from arknights_mower.tests.device_session_tests import (
     Simulator,
 )
 from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.device.adb_client.server import probe_adb_server
 from arknights_mower.utils.device.application import DeviceControl
 from arknights_mower.utils.device.droidcast import DroidCastError
 from arknights_mower.utils.device.io_budget import (
     DeviceIOBudgetExhausted,
     device_io_budget,
+    io_timeout,
 )
 from arknights_mower.utils.device.preflight import PreflightService
 from arknights_mower.utils.device.screenshot_backend import (
@@ -26,6 +28,20 @@ from arknights_mower.utils.device.screenshot_backend import (
     ScreenshotSession,
 )
 from arknights_mower.utils.device.session import DeviceSession
+
+
+def time_out_shared_adb_handshake(timeout, monotonic, sleep):
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+
+    def read_version(_size):
+        sleep(connection.settimeout.call_args.args[0])
+        raise TimeoutError("ADB 版本应答超时")
+
+    connection.recv.side_effect = read_version
+    probe_adb_server(
+        io_timeout(timeout), monotonic=monotonic, socket_factory=lambda *_: connection
+    )
 
 
 class CaptureHandle:
@@ -295,6 +311,22 @@ class ScreenshotBackendTests(unittest.TestCase):
         self.assertEqual(self.handle.standard_captures, 2)
         self.assertEqual(self.simulator.actions, [])
         self.assertEqual(self.adb.actions, [])
+
+    def test_degraded_capture_keeps_an_early_adb_handshake_diagnostic(self):
+        self.conf.device.screenshot_backend = "droidcast"
+        self.assertTrue(self.control.capture().ok)
+        clock = self.session.clock
+        self.adb.devices = Mock(
+            side_effect=lambda path, timeout: time_out_shared_adb_handshake(
+                0.25, clock.monotonic, clock.sleep
+            )
+        )
+        with device_io_budget(lambda: 1 - clock.now):
+            result = self.control.capture()
+
+        self.assertFalse(result.ok)
+        self.assertEqual(self.session.last.code, "adb_server_unavailable")
+        self.assertIn("共享 ADB server 未完成主机握手", result.error.message)
 
     def test_degraded_capture_rejects_a_different_verified_endpoint(self):
         self.conf.device.screenshot_backend = "droidcast"

@@ -1451,7 +1451,9 @@ class DeviceControl(Generic[D]):
         if failure is not None:
             raise failure
         if ready.state != "ready":
-            raise ScreenshotUnavailable("目标设备不再就绪，不能降级到标准 ADB 截图")
+            raise ScreenshotUnavailable(
+                ready.message or "目标设备不再就绪，不能降级到标准 ADB 截图"
+            )
         return frame
 
     def _execute(

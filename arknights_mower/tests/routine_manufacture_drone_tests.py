@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import cv2
 import pytest
@@ -11,9 +11,9 @@ import pytest
 from arknights_mower.solvers import base_mixin, growth
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers.base_mixin import RoomEntryUnconfirmed
+from arknights_mower.tests import device_screenshot_backend_tests as screenshot_tests
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils import solver as solver_utils
-from arknights_mower.utils.device.adb_client.server import probe_adb_server
 from arknights_mower.utils.device.application import DeviceControl
 from arknights_mower.utils.device.device import Device
 from arknights_mower.utils.device.droidcast import DroidCastError
@@ -566,11 +566,7 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
 
         def capture():
             if step == "capture_adb_handshake":
-                probe_adb_server(
-                    io_timeout(1.25),
-                    monotonic=monotonic,
-                    socket_factory=lambda *_: connection,
-                )
+                screenshot_tests.time_out_shared_adb_handshake(1.25, monotonic, sleep)
             sleep(io_timeout(1.25))
             if step == "capture_timeout":
                 raise TimeoutError("截图后端达到读图时限")
@@ -579,14 +575,6 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
             io_timeout(0)
             return solver.recog.img
 
-        connection = MagicMock()
-        connection.__enter__.return_value = connection
-
-        def read_version(_size):
-            sleep(connection.settimeout.call_args.args[0])
-            raise TimeoutError("ADB 版本应答超时")
-
-        connection.recv.side_effect = read_version
         control._device = SimpleNamespace(
             device_id="device", capture_frame=Mock(side_effect=capture)
         )
@@ -608,6 +596,59 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
         assert taps
         assert all(elapsed < 1 for elapsed, _ in taps)
         assert (1440, 864) not in [point for _, point in taps]
+    solver._idle_sleep.assert_called_once_with(120, round_end=True)
+    assert solver.tasks == [task]
+
+
+def test_degraded_adb_handshake_at_idle_deadline_keeps_wake_time(
+    idle_drone, monkeypatch
+):
+    solver, _, clock = idle_drone
+    start = clock.current
+    task = SchedulerTask(
+        time=start + timedelta(seconds=121),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def monotonic():
+        return (clock.current - start).total_seconds()
+
+    def sleep(seconds):
+        clock.current += timedelta(seconds=seconds)
+
+    monkeypatch.setattr(base, "monotonic", monotonic)
+    monkeypatch.setattr(solver_utils, "time", SimpleNamespace(monotonic=monotonic))
+    device = screenshot_tests.ScreenshotBackendTests()
+    device.setUp()
+    device.conf.device.screenshot_backend = "droidcast"
+    assert device.control.capture().ok
+    assert device.control._screenshot.degraded
+    device.session.clock.monotonic = monotonic
+    device.session.clock.sleep = sleep
+    recover = Mock(wraps=device.control.recover)
+    monkeypatch.setattr(device.control, "recover", recover)
+    devices = device.adb.devices
+    attempts = []
+
+    def read_devices(path, timeout):
+        if not attempts:
+            attempts.append(monotonic())
+            screenshot_tests.time_out_shared_adb_handshake(timeout, monotonic, sleep)
+        return devices(path, timeout)
+
+    device.adb.devices = read_devices
+    solver.drone = Mock(side_effect=lambda *a, **kw: device.control.capture().unwrap())
+
+    solver.rest_until_next_task()
+
+    assert attempts == [0]
+    assert monotonic() == 1
+    assert device.control._state == "connected"
+    assert device.session.last.state == "ready"
+    assert device.control.capture().ok
+    recover.assert_not_called()
     solver._idle_sleep.assert_called_once_with(120, round_end=True)
     assert solver.tasks == [task]
 
