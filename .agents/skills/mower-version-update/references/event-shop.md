@@ -9,7 +9,7 @@
 | 输入 | 必需数据 | 用途 |
 | --- | --- | --- |
 | `activity_table.json` | `basicInfo` 的活动 ID、名称、`hasStage`、`templateShopId`、`startTime`、`endTime`、`rewardEndTime`；`zoneToActivity` | 识别当前开放且有商店的 SS，绑定章节，区分活动结束和奖励领取截止 |
-| `zone_table.json` | `zones` 中所属区域的 ID、名称和章节顺序 | 提供普通、EX、S 章节名称和活动入口关键词，不能只读取已经有作战关卡的区域 |
+| `zone_table.json` | `zones` 中所属区域的 ID、名称、章节顺序及 `zoneValidInfo` 中各区域的 `startTs` 和 `endTs` | 提供普通、EX、S 的章节名称和各自的开放时间，包含尚无关卡明细的章节 |
 | `stage_table.json` | `stages` 的 `code`、`zoneId`、`stageDropInfo.displayDetailRewards`；生成完整关卡数据时仍保留有效期和掉落 | 关联实际关卡与章节，提取 `ACTIVITY_ITEM` 代币 ID |
 | `item_table.json` | `items` 中代币对应的 `iconId` | 查找复刻代币实际使用的图标 |
 | MAA 物品资源 | 与代币 ID 或图标 ID 对应的 `resource/template/items/ID.png`，以及实际安装使用的增量资源 | 在终端定位活动代币图标 |
@@ -17,6 +17,14 @@
 SS ID 识别沿用生成器中的 `act数字side` 和复刻 `act数字sre`。同时要求存在关卡和商店。新活动改变这些约定时，修正生成器和测试，不能将小游戏、签到或其他类型商店当成 SS。
 
 生成前对照[活动商店资源约定](../../../../docs/subsystems/resource-update.md#activity-shop-resources)核对当期和下一期 SS。遇到预载更新时，检查同一资源包能否在活动开始前识别当期 SS，并在复刻开放后识别复刻 SS。商店奖励领取截止沿用 `rewardEndTime`。
+
+## 提前准备活动导航和自动作业
+
+预载表已提供活动普通关、代币、章节名称和开放时间时，一次生成当期和下一期的导航数据。即使 EX、S 关卡明细尚未公布，也可提前写入 `chapters` 和 `chapter_windows`。只要这些信息齐全且关卡编号能唯一确定开放中的活动，章节开放时无需再次更新资源。缺少章节开放时间时，不能用活动开始时间或商店截止时间代替。
+
+- **活动导航** 用已收录的普通关核对关卡编号前缀。对于未收录的 EX、S 关卡，[关卡解析](../../../../arknights_mower/solvers/activity_navigation.py)按前缀匹配当前开放的 SS，再用目标章节的名称和开放时间判断能否进入。关卡明细和掉落只从实际游戏表生成。
+- **自动作业** 可提前导入已有作业并核对[导航目标](../../../../arknights_mower/utils/maa_copilot.py)。作业中的关卡标识无法解析时，在导航关卡名中填写关卡编号。执行时按[大型任务入口导航](../../../../docs/subsystems/maa-integration.md#large-task-entry-navigation)核对关卡详情页编号，确认一致后才向 MAA 提交作业。
+- **刷理智** 按[活动周计划](../../../../docs/subsystems/maa-integration.md#5-activity-weekly-plans)核对周计划和库存绑定建议。完整关卡表可以收录 EX、S、MO 和突袭关卡，这些关卡均不参与刷理智推荐。当前有开放的普通材料关时，预载复刻不能提前取代当期推荐。
 
 ## 从客户端布局计算商店入口
 
@@ -75,10 +83,16 @@ write_event_shop_data(
 - 商店导航选中活动后，在 5 秒观察预算内确认活动首页。截图 I/O 和共享 OCR 使用剩余时间。进程内 OCR 的同步推理可能在截止后才返回，超时结果会被丢弃。新画面须同时显示目标活动名或章节名，以及「作战结束时间」，确认后点击该期次的固定坐标。背景动画可以继续播放。未登记坐标或首页确认失败时跳过兑换。商店页面同时确认关闭或兑换截止信息及商品库存、售罄或已拥有标记。只见到活动首页、代币数量或专有标题不能证明已经进入可兑换页面。
 - MAA 的 `SS@Store@Begin` 负责标准当期活动商店的货架和支付流程，不能推定其他特殊商店也支持。Mower 仅在页面确认后提交该固定任务。黑名单与方案切换条件相互独立。
 
-在已有项目 Python 环境中运行针对性离线验证：
+用同一份资源离线回放开放时间边界，分别检查章节导航和活动推荐。
+
+1. 模拟 EX 关卡明细尚未发布的情况。在测试数据中保留 `DS` 普通关、「嬉闹惊梦」的章节名称和开放时间，移除全部 `DS-EX` 关卡明细。开放前一秒和截止时刻均不能进入该章节，开放时刻应能将 `DS-EX-8` 解析到「嬉闹惊梦」。缺少章节开放时间或多个开放活动共用前缀时，确认程序不会猜测导航目标。
+2. 对包含当期和预载复刻的关卡表，分别在当期开放期间和复刻接替当期时检查 `/stage/latest-activity` 及库存绑定建议。核对两处推荐属于同一活动，并且不含特殊关卡。
+
+在项目环境中运行定向测试。
 
 ```bash
 python -m pytest arknights_mower/tests/event_shop_generation_tests.py arknights_mower/tests/activity_navigation_tests.py arknights_mower/tests/activity_banner_navigation_tests.py arknights_mower/tests/maa_event_shop_tests.py arknights_mower/tests/maa_large_task_navigation_tests.py arknights_mower/tests/event_shop_defaults_tests.py
+python -m pytest arknights_mower/tests/weekly_stage_tests.py arknights_mower/tests/maa_stage_inventory_tests.py
 python -m pytest arknights_mower/tests/res_version_tests.py arknights_mower/tests/resource_version_tests.py
 npm --prefix ui test -- src/configuration/tasks/tasks.test.js src/stores/maaProtocolSync.test.js
 ```
