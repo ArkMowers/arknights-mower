@@ -477,8 +477,14 @@ class RecruitSolver(SceneGraphSolver):
         if not img.size:
             return None, False
         img = cv2.threshold(img, 220, 255, cv2.THRESH_BINARY)[1]
-        if not cv2.countNonZero(img):
+        columns = np.flatnonzero(img.any(axis=0))
+        if not columns.size:
             return None, False
+        # 姓名字间距远小于一个汉字。跨过 100 列空白后，排除右侧的动画亮点和信物。
+        gaps = np.flatnonzero(np.diff(columns) > 100)
+        if gaps.size:
+            img[:, columns[gaps[0] + 1] :] = 0
+
         # 只在已定位的图标框内复核。模糊图标仍可用于定位姓名，但不能排除其他职业。
         icon_score, _ = self.template_match(resource, pos)
 

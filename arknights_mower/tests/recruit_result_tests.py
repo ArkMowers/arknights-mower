@@ -23,7 +23,8 @@ def result_frame(name, left=750):
 
 def low_confidence_result_frame():
     frame = result_frame("lava_ready_20261002")
-    frame[740:850, 1160:1220] = 255
+    # 遮住姓名本身，避免低分样本依赖右侧信物的亮度。
+    frame[755:800, 900:1160] = 0
     return frame
 
 
@@ -149,6 +150,7 @@ def test_weak_profession_icon_requires_agreement_with_full_name_pool(
 @pytest.mark.parametrize(
     ("fixture", "expected", "date", "left"),
     [
+        ("12f", "12F", "20261211", 750),
         ("mayer", "梅尔", "20261104", 750),
         ("pinecone", "松果", "20261104", 750),
         ("adnachiel", "安德切尔", "20261104", 750),
@@ -160,7 +162,6 @@ def test_weak_profession_icon_requires_agreement_with_full_name_pool(
 def test_screenshot_results_are_recorded_before_dismissal(
     fixture, expected, date, left
 ):
-    # 2026-11-04 公招日志截图及已有 2026-09-26 样本。
     solver = make_solver()
     solver.recog._gray = result_frame(f"{fixture}_{date}", left)
     if left == 890:
@@ -176,6 +177,29 @@ def test_screenshot_results_are_recorded_before_dismissal(
     assert records_at_tap == [{1: expected}]
     solver.tap.assert_called_once_with((500, 500))
     solver.sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("light_x", [1040, 1540])
+def test_short_name_keeps_nearby_marks_but_ignores_distant_light(light_x):
+    solver = make_solver()
+    frame = np.zeros((1080, 1920), dtype=np.uint8)
+    frame[749:849, 790:890] = recruit.loadres("recruit/riic_res/SPECIAL", True)
+    name = recruit.recruit_res_template["char_272_strong"]
+    height, width = name.shape
+    frame[853 - height : 853, 902 : 902 + width] = name
+    frame[749:849, light_x : light_x + 100] = 255
+    solver.recog._gray = frame
+    solver.sleep = Mock()
+
+    solver.transition()
+
+    if light_x == 1040:
+        assert solver.result_agent == {}
+        solver.tap.assert_not_called()
+    else:
+        assert solver.result_agent == {1: "孑"}
+        solver.tap.assert_called_once_with((500, 500))
+        solver.sleep.assert_not_called()
 
 
 @pytest.mark.parametrize(
