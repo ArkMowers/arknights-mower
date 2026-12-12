@@ -405,6 +405,16 @@ _ROUTABLE_ROOMS = (
 ) - {"train"}
 
 
+def _room_roster_size(op_data: Operators, room: str) -> int:
+    if room in RIGHT_SIDE_ROOM_CAPACITY:
+        if room == "recycle" and getattr(op_data, "recycle_capacity", 2) == 1:
+            return 1
+        return RIGHT_SIDE_ROOM_CAPACITY[room]
+    return len(op_data.plan.get(room, ())) or (
+        5 if room.startswith("dorm") or room == "central" else 3
+    )
+
+
 def _needs_map_drag(previous: str, room: str) -> bool:
     if previous in RIGHT_SIDE_ROOM_CAPACITY:
         # 从会客室返回地图后，B103 和 B303 仍露在屏幕左侧。
@@ -5913,7 +5923,7 @@ class BaseSchedulerSolver(
             try:
                 mood_data = self.get_agent_from_room(
                     room,
-                    list(range(len(self.op_data.plan[room])))
+                    list(range(_room_roster_size(self.op_data, room)))
                     if room in self.op_data.true_exhaust_room
                     else None,
                     **({"force_mood": True} if force_mood else {}),
@@ -20680,17 +20690,7 @@ class BaseSchedulerSolver(
                     frame=getattr(self.recog, "_img", None),
                     captured_at=getattr(self.recog, "capture_started_at", None),
                 )
-        if room in RIGHT_SIDE_ROOM_CAPACITY:
-            length = (
-                1
-                if room == "recycle"
-                and getattr(self.op_data, "recycle_capacity", 2) == 1
-                else RIGHT_SIDE_ROOM_CAPACITY[room]
-            )
-        else:
-            length = len(self.op_data.plan.get(room, [])) or (
-                5 if room.startswith("dorm") or room == "central" else 3
-            )
+        length = _room_roster_size(self.op_data, room)
         if after_roster:
             self._check_room_roster_frame(room, after_roster)
         # 小房间沿用进入详情时的房间核验。五岗的名单端点另行核验房号。
