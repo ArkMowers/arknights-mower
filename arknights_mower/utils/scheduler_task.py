@@ -1926,8 +1926,14 @@ def rebalance_plan_swap_dorms(
                 and bed.name not in reserved_names
             ),
         ]
-    # 显式安排可能把原住客移到另一锁定床位；按投影后的住客保护，
-    # 不能重复分配已安置者，也不能漏掉被新安排挤出的原住客。
+    # 原动态住客已在生效排班的固定位置时，按固定驻员保护该位置。
+    locked_positions.update(
+        (op.room, op.index)
+        for bed in sources
+        if (op := op_data.operators[bed.name]).room.startswith("dormitory_")
+        and (op.current_room, op.current_index) == (op.room, op.index)
+    )
+    # 按投影后的住客保护显式安排，继续为让出床位的原住客分配床位。
     locked_residents = {
         current.name
         for position in locked_positions
@@ -1950,25 +1956,53 @@ def rebalance_plan_swap_dorms(
         )
         for name, (order, bed) in unique.items()
     )
-    beds = [
-        bed
-        for bed in op_data.ordered_dorms()
-        if bed.position not in locked_positions and op_data.is_effective_free_slot(bed)
-    ]
-    assignments, dropped = _recovery_aware_assignments(
-        op_data, beds, candidates, preserve_positions=not reorder
-    )
     plan = {}
-    for _key, _order, name, _time, _position in dropped:
-        op = op_data.operators[name]
-        if op.is_high() and (
-            not op.group
-            or op_data.is_group_shift_anchor(op)
-            or op_data.group_is_resting(op.group)
-            and op_data.is_workaholic_group(op.group)
-        ):
-            members = op_data.groups[op.group] if op.group else [name]
-            _native_return(op_data, plan, members)
+    remaining = candidates
+    returning_groups = set()
+    while True:
+        beds = [
+            bed
+            for bed in op_data.ordered_dorms(inactive_groups=returning_groups)
+            if bed.position not in locked_positions
+            and op_data.is_effective_free_slot(bed, inactive_groups=returning_groups)
+        ]
+        _, dropped = _recovery_aware_assignments(
+            op_data,
+            beds,
+            remaining,
+            clear_invalid_recovery=False,
+            preserve_positions=not reorder,
+        )
+        recalled = set()
+        for _key, _order, name, _time, _position in dropped:
+            op = op_data.operators[name]
+            if op.is_high() and (
+                not op.group
+                or op_data.is_group_shift_anchor(op)
+                or op_data.group_is_resting(op.group)
+                and op_data.is_workaholic_group(op.group)
+            ):
+                if op.group:
+                    returning_groups.add(op.group)
+                    recalled.update(op_data.groups[op.group])
+                recalled.add(name)
+        if not recalled:
+            break
+        _native_return(op_data, plan, sorted(recalled))
+        for room, names in plan.items():
+            for index, name in enumerate(names):
+                if name != "Current":
+                    locked_positions.add((room, index))
+                    recalled.add(name)
+        for name in recalled & unique.keys():
+            op_data.operators[name].clear_dorm_recovery_target()
+        remaining = [
+            candidate for candidate in remaining if candidate[2] not in recalled
+        ]
+
+    assignments, _ = _recovery_aware_assignments(
+        op_data, beds, remaining, preserve_positions=not reorder
+    )
 
     destinations = {}
     for bed in beds:
