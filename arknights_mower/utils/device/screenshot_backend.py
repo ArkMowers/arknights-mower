@@ -7,13 +7,22 @@ import numpy as np
 
 from arknights_mower.utils.config.device_profile import capture_compatibility_error
 from arknights_mower.utils.csleep import MowerExit
-from arknights_mower.utils.device.adb_client.server import SharedADBError
+from arknights_mower.utils.device.adb_client.server import (
+    SharedADBBudgetExpired,
+    SharedADBError,
+    SharedADBHandshakeTimeout,
+)
 from arknights_mower.utils.device.droidcast import DroidCastError
 from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     ManagerQueryTimeout,
 )
-from arknights_mower.utils.device.io_budget import DeviceIOBudgetExhausted, io_timeout
+from arknights_mower.utils.device.io_budget import (
+    CaptureBudgetExpired,
+    DeviceIOBudgetExhausted,
+    check_capture_budget,
+    io_timeout,
+)
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.log import logger
 
@@ -144,6 +153,32 @@ class ScreenshotSession:
         self.degraded = False
         self.failure = None
 
+    def _check_caller_timeout(self, cause, *, check_device_budget=True):
+        if self._blocks_recovery(cause):
+            return
+        timeout_codes = {"droidcast_http_timeout", "droidcast_start_timeout"}
+        if isinstance(cause, DroidCastError) and cause.code not in timeout_codes:
+            cause = cause.__cause__
+        if self._blocks_recovery(cause):
+            return
+        if (
+            isinstance(
+                cause,
+                (
+                    TimeoutError,
+                    subprocess.TimeoutExpired,
+                    SharedADBBudgetExpired,
+                    SharedADBHandshakeTimeout,
+                    DeviceIOBudgetExhausted,
+                ),
+            )
+            or isinstance(cause, DroidCastError)
+            and cause.code in timeout_codes
+        ):
+            check_capture_budget()
+            if check_device_budget:
+                io_timeout(0)
+
     def capture(self, capture, rebuild, recover, standard_adb=None):
         self.rebuilt = False
         if self.degraded:
@@ -158,18 +193,23 @@ class ScreenshotSession:
             InstanceBindingError,
             ManagerQueryTimeout,
             SharedADBError,
-        ):
+        ) as exc:
+            self._check_caller_timeout(exc)
             raise
         except FrameSizeMismatch as exc:
             self._raise_failure(exc)
         except Exception as exc:
-            self._check_capture_timeout_budget(exc)
+            self._check_caller_timeout(exc)
             cause = exc
         else:
             self.failure = None
             return frame
         self._report_failure("capture", cause, started)
         if self._blocks_recovery(cause):
+            self._raise_failure(cause)
+        try:
+            check_capture_budget()
+        except CaptureBudgetExpired:
             self._raise_failure(cause)
         self.rebuilt = True
         stage = "recover"
@@ -188,14 +228,16 @@ class ScreenshotSession:
             ManagerQueryTimeout,
             SharedADBError,
         ) as exc:
+            self._check_caller_timeout(exc)
             self._report_failure(stage, exc, started)
             raise
         except FrameSizeMismatch as exc:
             self._report_failure(stage, exc, started)
             self._raise_failure(exc)
         except Exception as exc:
-            if stage == "capture_after_rebuild":
-                self._check_capture_timeout_budget(exc)
+            self._check_caller_timeout(
+                exc, check_device_budget=stage == "capture_after_rebuild"
+            )
             cause = exc
             self._report_failure(stage, cause, started)
         else:
@@ -237,10 +279,11 @@ class ScreenshotSession:
             InstanceBindingError,
             ManagerQueryTimeout,
             SharedADBError,
-        ):
+        ) as exc:
+            self._check_caller_timeout(exc)
             raise
         except Exception as exc:
-            self._check_capture_timeout_budget(exc)
+            self._check_caller_timeout(exc)
             self._raise_failure(cause or exc, exc if cause is not None else None)
         self.backend = STANDARD_ADB_BACKEND
         self.degraded = True
@@ -257,14 +300,6 @@ class ScreenshotSession:
             getattr(cause, "cleanup_failed", False)
             or getattr(cause, "code", None) in BLOCKING_BACKEND_CODES
         )
-
-    @classmethod
-    def _check_capture_timeout_budget(cls, cause):
-        if not cls._blocks_recovery(cause) and (
-            isinstance(cause, (TimeoutError, subprocess.TimeoutExpired))
-            or getattr(cause, "code", None) == "droidcast_http_timeout"
-        ):
-            io_timeout(0)
 
     def _raise_failure(self, cause, fallback=None):
         """Report this capture's failure without disabling subsequent captures."""

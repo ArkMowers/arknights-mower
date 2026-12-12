@@ -10,6 +10,13 @@ from arknights_mower.utils.csleep import cancellation_scope, csleep
 _remaining: ContextVar[Callable[[], float] | None] = ContextVar(
     "device_io_remaining", default=None
 )
+_capture_remaining: ContextVar[Callable[[], float] | None] = ContextVar(
+    "capture_io_remaining", default=None
+)
+
+
+class CaptureBudgetExpired(BaseException):
+    """End the caller's observation without initiating device recovery."""
 
 
 class DeviceIOBudgetExhausted(Exception):
@@ -19,6 +26,12 @@ class DeviceIOBudgetExhausted(Exception):
 def io_timeout(maximum: float) -> float:
     remaining = _remaining.get()
     return min(maximum, remaining()) if remaining is not None else maximum
+
+
+def check_capture_budget() -> None:
+    remaining = _capture_remaining.get()
+    if remaining is not None:
+        remaining()
 
 
 def budget_sleep(seconds: float) -> None:
@@ -59,3 +72,22 @@ def device_io_budget(remaining: Callable[[], float]):
         available()
     finally:
         _remaining.reset(token)
+
+
+@contextmanager
+def capture_io_budget(remaining: Callable[[], float]):
+    """Limit an observation while keeping a caller deadline distinct from faults."""
+    parent = _capture_remaining.get()
+
+    def available():
+        seconds = min(parent(), remaining()) if parent is not None else remaining()
+        if seconds <= 0:
+            raise CaptureBudgetExpired
+        return seconds
+
+    token = _capture_remaining.set(available)
+    try:
+        with device_io_budget(available):
+            yield
+    finally:
+        _capture_remaining.reset(token)

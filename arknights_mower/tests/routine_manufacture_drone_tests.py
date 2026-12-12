@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import cv2
 import pytest
@@ -13,6 +13,7 @@ from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers.base_mixin import RoomEntryUnconfirmed
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils import solver as solver_utils
+from arknights_mower.utils.device.adb_client.server import probe_adb_server
 from arknights_mower.utils.device.application import DeviceControl
 from arknights_mower.utils.device.device import Device
 from arknights_mower.utils.device.droidcast import DroidCastError
@@ -486,6 +487,7 @@ def test_routine_drone_room_entry_failure_keeps_original_wake_time(
         "capture",
         "capture_timeout",
         "capture_http_timeout",
+        "capture_adb_handshake",
         "touch_display",
     ],
 )
@@ -563,6 +565,12 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
         control.recover = Mock(side_effect=RuntimeError("设备未发生故障"))
 
         def capture():
+            if step == "capture_adb_handshake":
+                probe_adb_server(
+                    io_timeout(1.25),
+                    monotonic=monotonic,
+                    socket_factory=lambda *_: connection,
+                )
             sleep(io_timeout(1.25))
             if step == "capture_timeout":
                 raise TimeoutError("截图后端达到读图时限")
@@ -571,6 +579,14 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
             io_timeout(0)
             return solver.recog.img
 
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+
+        def read_version(_size):
+            sleep(connection.settimeout.call_args.args[0])
+            raise TimeoutError("ADB 版本应答超时")
+
+        connection.recv.side_effect = read_version
         control._device = SimpleNamespace(
             device_id="device", capture_frame=Mock(side_effect=capture)
         )
@@ -583,6 +599,7 @@ def test_routine_drone_honors_deadline_before_run_order(idle_drone, monkeypatch,
         control.recover.assert_not_called()
         assert control._session_error is None
         assert control._last_error is None
+        assert control._state == "connected"
     elif step == "touch_display":
         device.client.run.assert_called_once()
         device.control.tap.assert_not_called()
