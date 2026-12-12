@@ -8115,6 +8115,8 @@ class BaseSchedulerSolver(
         if deadline is None:
             return False
         task.execution_retained = True
+        if getattr(task, "emergency_takeover", False):
+            task.emergency_priority_yield = (deadline, finish)
         protect_priority_tasks(self.tasks, op_data=self.op_data)
         logger.info(
             "保留 %s 的剩余安排，先执行 %s（%s）",
