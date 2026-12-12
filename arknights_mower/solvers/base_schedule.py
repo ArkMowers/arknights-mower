@@ -17717,7 +17717,11 @@ class BaseSchedulerSolver(
                         )
                     attempts, retry_at = actions.get(action, (0, 0))
                     now = monotonic()
-                    if pos and attempts < 2 and now >= retry_at:
+                    if (
+                        pos
+                        and now >= retry_at
+                        and (attempts < 2 or action == "收起进驻面板")
+                    ):
                         # sleep 会清除旧截图。只有新帧仍显示同房入口才允许补点。
                         actions[action] = (attempts + 1, now + retry_delay)
                         self.tap(pos, interval=profile.poll_interval)

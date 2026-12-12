@@ -231,6 +231,76 @@ def test_navigation_rechecks_the_target_page_before_one_retry(trade, page):
         assert clicks[2][0] == (96, 1026)
 
 
+def test_countdown_opens_after_two_ineffective_panel_taps(trade, monkeypatch):
+    solver, state = trade
+    now = base.datetime(2026, 1, 1)
+    monkeypatch.setattr(base, "datetime", SimpleNamespace(now=lambda: now))
+    panel = (101, 441)
+    taps = []
+    find = solver.find
+
+    def visible(name, **kwargs):
+        if name == "arrange_check_in_on" and len(taps) < 3:
+            return panel
+        return find(name, **kwargs)
+
+    def tap(pos, *, interval):
+        taps.append(pos)
+        if pos == (96, 1026):
+            state.scene = Scene.ORDER_LIST
+        solver.sleep(2.25 if len(taps) == 1 else interval)
+
+    def read_time(*args, **kwargs):
+        assert state.scene == Scene.ORDER_LIST
+        return now + base.timedelta(seconds=4)
+
+    solver.find = visible
+    solver.tap = tap
+    solver.double_read_time = read_time
+
+    assert solver.get_order_remaining_time() == 4
+    assert taps == [panel, panel, panel, (96, 1026)]
+    assert state.now < 7.5
+
+
+@pytest.mark.parametrize("after_second", ["open", "other_room", "confirmation"])
+def test_panel_retry_requires_same_room_and_shares_navigation_deadline(
+    trade, after_second
+):
+    solver, state = trade
+    taps = []
+    find = solver.find
+
+    def visible(name, **kwargs):
+        if name == "arrange_check_in_on":
+            return (101, 441)
+        if (
+            name == "double_confirm/main"
+            and len(taps) >= 2
+            and after_second == "confirmation"
+        ):
+            return (500, 500)
+        return find(name, **kwargs)
+
+    def tap(pos, *, interval):
+        assert pos == (101, 441)
+        taps.append(state.now)
+        if len(taps) == 2 and after_second == "other_room":
+            state.room = "room_1_1"
+        solver.sleep(interval)
+
+    solver.find = visible
+    solver.tap = tap
+    with pytest.raises(solver_utils.ObservationTimeout):
+        solver.get_order_remaining_time()
+
+    assert state.now == 7.5
+    if after_second == "open":
+        assert taps == list(range(8))
+    else:
+        assert taps == [0, 1]
+
+
 def test_order_wait_keeps_the_network_budget_and_original_completion_time(trade):
     solver, state = trade
     state.scene = Scene.ORDER_LIST
