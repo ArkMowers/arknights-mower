@@ -8,7 +8,11 @@ from typing import Literal, Protocol
 
 from arknights_mower.utils.config.device_profile import DeviceProfile
 from arknights_mower.utils.csleep import MowerExit, csleep
-from arknights_mower.utils.device.adb_client.server import SharedADBError
+from arknights_mower.utils.device.adb_client.server import (
+    SharedADBBudgetExpired,
+    SharedADBError,
+    SharedADBHandshakeTimeout,
+)
 from arknights_mower.utils.device.endpoint_identity import (
     CONFIRMED_START_PRESETS,
     VERIFIED_ENDPOINT_PRESETS,
@@ -16,7 +20,12 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceEndpointPending,
     ManagerQueryTimeout,
 )
-from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
+from arknights_mower.utils.device.io_budget import (
+    CaptureBudgetExpired,
+    DeviceIOBudgetExhausted,
+    device_io_budget,
+    io_timeout,
+)
 from arknights_mower.utils.device.preflight import FrameObservation, parse_display_size
 from arknights_mower.utils.device.recovery import (
     DeviceRecoveryError,
@@ -516,13 +525,26 @@ class DeviceSession:
     ) -> ReadinessResult:
         if self._shutdown.is_set():
             raise MowerExit("设备会话正在关闭")
+        previous = self.last
         try:
             result = self._observe(
                 deadline, frame_probe=frame_probe, prepare_target=prepare_target
             )
+        except (CaptureBudgetExpired, DeviceIOBudgetExhausted):
+            self.last = previous
+            raise
         except (MowerExit, SessionFailure):
             raise
         except SharedADBError as exc:
+            if isinstance(exc, (SharedADBBudgetExpired, SharedADBHandshakeTimeout)):
+                try:
+                    io_timeout(0)
+                except (CaptureBudgetExpired, DeviceIOBudgetExhausted):
+                    self.last = previous
+                    raise
+                except SessionFailure:
+                    # 会话自己的恢复预算到期时仍保留已取得的握手诊断。
+                    pass
             self.last = ReadinessResult(
                 "offline",
                 self.last.serial,
@@ -654,7 +676,12 @@ class DeviceSession:
             if not self.adb_path:
                 try:
                     self.resolve_adb(deadline)
-                except (MowerExit, SessionFailure, SharedADBError):
+                except (
+                    MowerExit,
+                    SessionFailure,
+                    DeviceIOBudgetExhausted,
+                    SharedADBError,
+                ):
                     raise
                 except Exception as exc:
                     self.last = ReadinessResult(
@@ -664,7 +691,7 @@ class DeviceSession:
             profile = profile.model_copy(update={"adb_path": self.adb_path})
         try:
             instance = self.inspect_instance(profile, self._remaining(deadline))
-        except (MowerExit, SessionFailure, SharedADBError):
+        except (MowerExit, SessionFailure, DeviceIOBudgetExhausted, SharedADBError):
             raise
         except InstanceEndpointPending as exc:
             # The manager confirmed the VM, but its ADB candidate is not yet
@@ -721,7 +748,7 @@ class DeviceSession:
         if not self.adb_path:
             try:
                 self.resolve_adb(deadline)
-            except (MowerExit, SessionFailure):
+            except (MowerExit, SessionFailure, DeviceIOBudgetExhausted, SharedADBError):
                 raise
             except Exception as exc:
                 self.last = ReadinessResult(
@@ -821,7 +848,7 @@ class DeviceSession:
             return
         try:
             output = probe(self.adb_path, serial, self._remaining(deadline))
-        except (MowerExit, SessionFailure):
+        except (MowerExit, SessionFailure, DeviceIOBudgetExhausted):
             raise
         except Exception:
             return
@@ -846,7 +873,7 @@ class DeviceSession:
             self.pin_mumu_creation_time(
                 self.profile, getattr(exc, "mumu_created_timestamp", "")
             )
-            if isinstance(exc, (MowerExit, SessionFailure)):
+            if isinstance(exc, (MowerExit, SessionFailure, DeviceIOBudgetExhausted)):
                 raise
             if isinstance(exc, ManagerQueryTimeout):
                 return False, "manager_timeout", str(exc)

@@ -9,7 +9,7 @@ from pathlib import Path
 from subprocess import TimeoutExpired
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -23,10 +23,7 @@ from arknights_mower.solvers.garrison.vision import (
 )
 from arknights_mower.tests import device_screenshot_backend_tests as screenshot_tests
 from arknights_mower.utils.config.conf import Conf
-from arknights_mower.utils.device.adb_client.server import (
-    SharedADBHandshakeTimeout,
-    probe_adb_server,
-)
+from arknights_mower.utils.device.adb_client.server import SharedADBHandshakeTimeout
 from arknights_mower.utils.device.droidcast import DroidCastError
 from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
@@ -302,40 +299,37 @@ def test_early_capture_timeout_keeps_the_device_error():
     assert error.value is failure
 
 
-@pytest.mark.parametrize("backend", ["adb", "droidcast", "adb_read"])
+@pytest.mark.parametrize("backend", ["adb", "droidcast", "adb_read", "degraded"])
 def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend):
     device = screenshot_tests.ScreenshotBackendTests()
     device.setUp()
     clock = device.session.clock
+    if backend == "degraded":
+        device.conf.device.screenshot_backend = "droidcast"
+        assert device.control.capture().ok
+        assert device.control._screenshot.degraded
+    rebuilds = device.handle.rebuilds
     recover = Mock(wraps=device.control.recover)
     monkeypatch.setattr(device.control, "recover", recover)
-    worker = solver.GarrisonSolver(Mock(), Mock(), {"match": {"round": 3}}, Mock())
+    progress = {"match": {"round": 3}}
+    worker = solver.GarrisonSolver(Mock(), Mock(), progress, Mock())
     worker.sleep = clock.sleep
     monkeypatch.setattr(solver, "time", SimpleNamespace(monotonic=clock.monotonic))
     black = np.zeros((1080, 1920, 3), dtype=np.uint8)
     captures = []
-    connection = MagicMock()
-    connection.__enter__.return_value = connection
-
-    def read_version(_size):
-        clock.sleep(connection.settimeout.call_args.args[0])
-        raise TimeoutError("ADB 版本应答超时")
-
-    connection.recv.side_effect = read_version
+    handshake_at = []
 
     def capture():
         captures.append(clock.now)
         if len(captures) == 1:
-            clock.sleep(9 if backend == "droidcast" else 8)
-        elif len(captures) == 2:
+            clock.sleep(9 if backend in {"droidcast", "degraded"} else 8)
+        elif len(captures) == 2 and backend != "degraded":
             if backend == "adb_read":
                 clock.sleep(io_timeout(3))
                 raise TimeoutError("ADB 截图读取超时")
             try:
-                probe_adb_server(
-                    io_timeout(3),
-                    monotonic=clock.monotonic,
-                    socket_factory=lambda *_: connection,
+                screenshot_tests.time_out_shared_adb_handshake(
+                    3, clock.monotonic, clock.sleep
                 )
             except SharedADBHandshakeTimeout as error:
                 if backend == "droidcast":
@@ -343,17 +337,37 @@ def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend
                 raise
         return black
 
-    device.handle.capture_frame = capture
+    if backend == "degraded":
+        devices = device.adb.devices
+
+        def read_devices(path, timeout):
+            if 9 <= clock.now < 10:
+                handshake_at.append(clock.now)
+                screenshot_tests.time_out_shared_adb_handshake(
+                    timeout, clock.monotonic, clock.sleep
+                )
+            return devices(path, timeout)
+
+        device.adb.devices = read_devices
+        device.handle.standard_frame = capture
+    else:
+        device.handle.capture_frame = capture
     with pytest.raises(model.GarrisonError, match="保留当前对局"):
         worker.wait(
             lambda frame: False, 10, read=lambda: device.control.capture().unwrap()
         )
 
     assert clock.now == 10
+    assert progress == {"match": {"round": 3}}
+    assert device.session.last.state == "ready"
     result = device.control.capture()
     assert result.ok and result.value is black
-    assert captures == [0, 9.2 if backend == "droidcast" else 8.2, 10]
-    assert device.handle.rebuilds == 0
+    if backend == "degraded":
+        assert captures == [0, 10]
+        assert handshake_at == [9.2]
+    else:
+        assert captures == [0, 9.2 if backend == "droidcast" else 8.2, 10]
+    assert device.handle.rebuilds == rebuilds
     recover.assert_not_called()
 
 
