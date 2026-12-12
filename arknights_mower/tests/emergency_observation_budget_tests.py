@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from arknights_mower.solvers import base_schedule, emergency, record
+from arknights_mower.solvers import base_schedule, emergency, mastery_reader, record
 from arknights_mower.tests import mass_mood_recovery_tests
 from arknights_mower.tests.automatic_rescue_tests import make_episode
 from arknights_mower.tests.mass_mood_recovery_tests import COVERS, NOW, PRIMARY
@@ -20,6 +20,7 @@ from arknights_mower.utils import (
     resting_correction,
     scheduler_task,
 )
+from arknights_mower.utils.scene import Scene
 from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
@@ -187,6 +188,68 @@ def test_observation_continues_only_unread_rooms_after_release(observation_solve
     solver._emergency_ready.assert_called()
     solver._emergency_restore.assert_not_called()
     solver._emergency_schedule_staffing.assert_called_once()
+
+
+def test_training_recheck_resumes_after_strict_release(observation_solver, monkeypatch):
+    episode = observation_solver
+    solver = episode.solver
+    solver.op_data.facility_levels["train"] = 3
+    episode.state["rescue_plan"]["train"] = ["泡普卡"]
+    episode.state.update(
+        phase="recovering",
+        staffing_complete=True,
+        pending_read_rooms=["train"],
+        training_recheck_pending={("train", 0): "泡普卡"},
+    )
+    episode.state.pop("read_collection_pending")
+    release = set_release_window(episode, 90)
+    read = MagicMock(return_value=mastery_reader.RoomState("empty"))
+    monkeypatch.setattr(mastery_reader, "read_room_state", read)
+
+    solver._emergency_tick()
+
+    read.assert_not_called()
+    solver.enter_room.assert_not_called()
+    assert release.time == NOW + timedelta(seconds=90)
+    persisted = pickle.loads(pickle.dumps(episode.saves[-1]))
+    assert persisted["pending_read_rooms"] == ["train"]
+    assert persisted["training_recheck_pending"]
+
+    episode.state = solver.emergency_state = persisted
+    solver.train_room_state = None
+    finish_release(episode, release)
+    solver._emergency_tick()
+
+    solver.enter_room.assert_called_once_with("train", max_attempts=1)
+    read.assert_called_once_with(solver, observe_only=True)
+    assert "pending_read_rooms" not in persisted
+    assert "training_recheck_pending" not in persisted
+
+
+def test_training_recheck_does_not_reenter_from_infrastructure(
+    observation_solver, monkeypatch
+):
+    solver = observation_solver.solver
+    state = observation_solver.state
+    state["training_recheck_pending"] = True
+    solver.train_scene = MagicMock(return_value=Scene.INFRA_MAIN)
+    read_panel = MagicMock(return_value=mastery_reader.RoomPanel(idle_marker=True))
+    monkeypatch.setattr(mastery_reader, "read_main_panel", read_panel)
+
+    solver._emergency_recheck_training()
+
+    solver.enter_room.assert_called_once_with("train", max_attempts=1)
+    read_panel.assert_not_called()
+    assert solver.train_room_state.read_failed
+    assert state["training_recheck_pending"]
+
+    solver.enter_room.reset_mock()
+    solver.train_scene.return_value = Scene.TRAIN_MAIN
+    solver._emergency_recheck_training()
+
+    solver.enter_room.assert_called_once_with("train", max_attempts=1)
+    read_panel.assert_called_once_with(solver)
+    assert "training_recheck_pending" not in state
 
 
 def test_due_observation_plans_new_strict_release_before_any_room(observation_solver):

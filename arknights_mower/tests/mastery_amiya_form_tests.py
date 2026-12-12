@@ -163,6 +163,57 @@ def test_later_room_visits_still_read_and_do_not_collect_or_arrange(
     assert len([t for t in solver.tasks if t is not solver.task]) == 1
 
 
+@pytest.mark.parametrize("has_pending_id", [False, True])
+@pytest.mark.parametrize("retry_ocr", [False, True])
+def test_rescue_observation_preserves_waiting_amiya_without_scheduling(
+    case, monkeypatch, has_pending_id, retry_ocr
+):
+    solver, candidate, _, notification, update, _ = case
+    candidate["failed_reason"] = reader.AMIYA_FORM_WAIT_REASON
+    pending_id = candidate["id"] if has_pending_id else None
+    solver.amiya_pending_plan_id = pending_id
+    solver.emergency_state = {"training_recheck_pending": True}
+    solver._emergency_training_protected = (
+        BaseSchedulerSolver._emergency_training_protected
+    )
+    solver.task = None
+    solver.tasks.clear()
+    solver.train_scene.side_effect = [Scene.TRAIN_MAIN, Scene.TRAIN_SKILL_SELECT]
+    read_skill = MagicMock(return_value=True)
+    monkeypatch.setattr(reader, "read_amiya_skill_available", read_skill)
+    monkeypatch.setattr(reader, "_back_to_train_main", lambda _: True)
+    if retry_ocr:
+        solver.find.return_value = None
+        panels = [reader.RoomPanel(), reader.RoomPanel(idle_marker=True)]
+        monkeypatch.setattr(
+            reader, "read_main_panel", MagicMock(side_effect=[*panels, panels[1]])
+        )
+
+    BaseSchedulerSolver._emergency_recheck_training(solver)
+
+    assert solver.train_room_state.amiya_form_waiting
+    assert solver.train_room_state.protected
+    assert solver.emergency_state["training_recheck_pending"]
+    assert solver.amiya_pending_plan_id == pending_id
+    assert not solver.tasks
+    update.assert_not_called()
+    read_skill.assert_not_called()
+    solver.tap.assert_not_called()
+    notification.assert_not_called()
+
+    solver.train_scene.side_effect = None
+    solver.train_scene.return_value = Scene.TRAIN_SKILL_SELECT
+    room = reader.read_room_state(solver)
+
+    assert not room.amiya_form_waiting
+    assert solver.amiya_pending_plan_id is None
+    update.assert_called_once_with(candidate["id"], "idle", failed_reason="")
+    read_skill.assert_called_once_with(solver, candidate)
+    assert len(solver.tasks) == 1
+    assert solver.tasks[0].plan_key == str(candidate["id"])
+    assert "开始训练" in solver.tasks[0].meta_data
+
+
 def test_unreadable_skill_does_not_claim_wrong_form(case):
     solver, candidate, started, notification, _, ocr = case
     room = reader.RoomState(

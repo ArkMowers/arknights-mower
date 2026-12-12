@@ -325,23 +325,27 @@ class EmergencyRecoveryMixin:
                 op.time_stamp = None
                 op.rest_mood_release_limit = None
         state = self.emergency_state if self._emergency_active() else None
+        had_training_recheck = bool(state and state.get("training_recheck_pending"))
+        recheck_training = (
+            had_training_recheck and self._emergency_training_recheck_needed()
+        )
+        failed_training_room = "train" in self.op_data.plan and any(
+            getattr(task, "emergency_staffing", False)
+            and "train"
+            in (getattr(task, "execution_failure", None) or {}).get("rooms", ())
+            for task in self.tasks
+        )
         rooms = sorted(
             room
             for room in set(rooms)
-            if room in self.op_data.plan
-            and (
-                room != "train"
-                or any(
-                    getattr(task, "emergency_staffing", False)
-                    and room
-                    in (getattr(task, "execution_failure", None) or {}).get("rooms", ())
-                    for task in self.tasks
-                )
-            )
+            if (room in self.op_data.plan or room == "train" and recheck_training)
+            and (room != "train" or recheck_training or failed_training_room)
         )
         if yield_to_releases:
             if state is not None:
                 rooms = state.setdefault("pending_read_rooms", rooms)
+        if had_training_recheck and not recheck_training and not failed_training_room:
+            rooms[:] = [room for room in rooms if room != "train"]
         facility_levels = getattr(self.op_data, "facility_levels", {})
         rooms[:] = [room for room in rooms if facility_levels.get(room) != 0]
         for room in list(rooms):
@@ -350,9 +354,12 @@ class EmergencyRecoveryMixin:
             ):
                 self.back_to_infrastructure()
                 return False
-            self.enter_room(room)
-            self.get_agent_from_room(room, None, force_mood=True)
-            self.back()
+            if room == "train" and recheck_training:
+                self._emergency_recheck_training()
+            else:
+                self.enter_room(room)
+                self.get_agent_from_room(room, None, force_mood=True)
+                self.back()
             if yield_to_releases:
                 rooms.remove(room)
                 self._emergency_replan_releases()
@@ -364,6 +371,23 @@ class EmergencyRecoveryMixin:
         if yield_to_releases and state is not None:
             state.pop("pending_read_rooms", None)
         return True
+
+    def _emergency_recheck_training(self):
+        """复用本轮救急观察机会，仅读取训练室，不开始或收取专精。"""
+        from arknights_mower.solvers.mastery_reader import RoomState, read_room_state
+
+        try:
+            self.enter_room("train", max_attempts=1)
+            room_state = read_room_state(self, observe_only=True)
+        except (MowerExit, DeviceRecoveryError, SharedADBError):
+            raise
+        except Exception as exc:
+            logger.warning("自动救急复查训练室失败：%s", exc)
+            room_state = None
+        self.train_room_state = room_state or RoomState(read_failed=True)
+        self.back_to_infrastructure()
+        if not self._emergency_training_protected(self.train_room_state):
+            self.emergency_state.pop("training_recheck_pending", None)
 
     def _emergency_sync_reservations(self):
         state = getattr(self, "emergency_state", None) or {}
@@ -779,9 +803,9 @@ class EmergencyRecoveryMixin:
         self._emergency_save()
         return True
 
-    def _emergency_protect_training(self, plan, room_state):
-        """救急跳过受保护训练室及其驻员，其他岗位继续接管。"""
-        if not (
+    @staticmethod
+    def _emergency_training_protected(room_state):
+        return (
             room_state is None
             or getattr(room_state, "locked", False) is True
             or getattr(room_state, "read_failed", False) is True
@@ -790,17 +814,63 @@ class EmergencyRecoveryMixin:
             and getattr(room_state, "slots_reliable", False) is not True
             or config.conf.mastery_enabled
             and getattr(room_state, "protected", False) is True
-        ):
+        )
+
+    def _emergency_record_training_recheck(self, room, index, name):
+        pending = self.emergency_state.setdefault("training_recheck_pending", {})
+        if isinstance(pending, dict):
+            pending[room, index] = name
+
+    def _emergency_training_recheck_needed(self):
+        """只保留仍在当前安排内且实际驻员尚未匹配的复查目标。"""
+        state = self.emergency_state
+        pending = state["training_recheck_pending"]
+        if pending is True:
+            # 旧存档只有标记，用当前救急表重建仍受保护的实际差异。
+            state.pop("training_recheck_pending")
+            plan = copy.deepcopy(state["rescue_plan"])
+            self._emergency_protect_training(
+                plan, getattr(self, "train_room_state", None)
+            )
+            self._suppress_train_arrangement(plan, rescue_staffing=True)
+            return bool(state.get("training_recheck_pending"))
+
+        rescue_plan = state["rescue_plan"]
+        release_plan = state.get("release_plan") or {}
+        for (room, index), name in list(pending.items()):
+            row = rescue_plan.get(room, release_plan.get(room, ()))
+            if index < len(row) and row[index] == name:
+                actual = self.op_data.get_current_operator(room, index)
+                if actual is None or actual.name != name:
+                    continue
+            del pending[room, index]
+        if not pending:
+            state.pop("training_recheck_pending")
+        return bool(pending)
+
+    def _emergency_protect_training(self, plan, room_state):
+        """救急跳过受保护训练室及其驻员，其他岗位继续接管。"""
+        if not self._emergency_training_protected(room_state):
             return False
         protected = {
             op.name
             for op in self.op_data.operators.values()
             if op.current_room == "train"
         }
+        skipped = False
+        active = self._emergency_active()
         for room, row in plan.items():
             for index, name in enumerate(row):
-                if room == "train" or name in protected:
+                if name != "Current" and (room == "train" or name in protected):
                     row[index] = "Current"
+                    actual = self.op_data.get_current_operator(room, index)
+                    if active and (actual is None or actual.name != name):
+                        self._emergency_record_training_recheck(room, index, name)
+                        skipped = True
+        if skipped:
+            from arknights_mower.solvers.mastery_reader import RoomState
+
+            self.train_room_state = room_state or RoomState(read_failed=True)
         return True
 
     def _emergency_sync_compensation(self, plan):
@@ -1180,9 +1250,8 @@ class EmergencyRecoveryMixin:
             for task in task_view(self.tasks, TaskScope.DISPATCH, data)
         ):
             return True
-        replaced = (
-            state.get("staffing_complete") or state.get("takeover_complete")
-        ) and self._emergency_replace_low_workers()
+        if state.get("staffing_complete") or state.get("takeover_complete"):
+            self._emergency_replace_low_workers()
         retained_staffing = [
             task
             for task in self.tasks
@@ -1190,18 +1259,14 @@ class EmergencyRecoveryMixin:
             and not getattr(task, "emergency_recovery_release", False)
         ]
         plan = rescue_plan_for(data, state["rescue_plan"])
-        self._suppress_train_arrangement(plan)
         if (room_state := getattr(self, "train_room_state", None)) is not None:
             self._emergency_protect_training(plan, room_state)
+        self._suppress_train_arrangement(plan, rescue_staffing=True)
         plan = {
             room: names
             for room, names in plan.items()
             if any(name != "Current" for name in names)
         }
-        if state.get("staffing_complete") and not replaced:
-            self._emergency_reconcile_staffing()
-            if state.get("staffing_complete"):
-                return True
         reserved, positions = retained_task_reservations(data, self.tasks)
         pending, outstanding = {}, {}
         for room, names in plan.items():
@@ -1254,6 +1319,7 @@ class EmergencyRecoveryMixin:
             ):
                 temporary[room] = data.get_current_room(room, True)
         state["phase"] = "staffing"
+        state["staffing_complete"] = False
         task = SchedulerTask(task_plan=copy.deepcopy(pending))
         task.emergency_staffing = True
         task.emergency_takeover = not state["takeover_complete"]
@@ -1553,7 +1619,7 @@ class EmergencyRecoveryMixin:
         )
 
     def _emergency_supersede_coordination(self, queued):
-        """救急替代首次提交前失效的替班方案，保留原用尽请求供交接实读后复核。"""
+        """救急接管失效替班和交接完成后的用尽请求，正常交接实读后复核。"""
         supports = [
             task
             for task in queued
@@ -1561,8 +1627,6 @@ class EmergencyRecoveryMixin:
             and not getattr(task, "backup_group_request", None)
             and not getattr(task, "arrangement_retry_room", None)
         ]
-        if not supports:
-            return set()
         superseded = {id(task) for task in supports}
         requests = {
             frozenset(task.coordination_request_names)
@@ -1572,18 +1636,49 @@ class EmergencyRecoveryMixin:
         }
         state = self.emergency_state
         for task in queued:
+            origins = frozenset(getattr(task, "coordination_request_names", ()))
             if (
                 task.type == TaskTypes.EXHAUST_OFF
                 and not task.plan
                 and not getattr(task, "ordinary_coordination", False)
-                and frozenset(getattr(task, "coordination_request_names", ()))
-                in requests
+                and origins
                 and not getattr(task, "backup_group_request", None)
-                and not getattr(task, "urgent_recovery_reserved_names", ())
-                and not getattr(task, "urgent_recovery_reserved_slots", ())
             ):
+                probe = copy.copy(task)
+                probe.execution_retained = False
+                probe.__dict__.pop("execution_failure", None)
+                if (
+                    self._emergency_preserves_task(probe)
+                    or self._coordination_commit_started(task)
+                    or getattr(task, "backup_explicit_slots", ())
+                ):
+                    continue
+                members = set(self._exhaust_coordination_members(origins))
+                if any(
+                    pending is not task
+                    and id(pending) not in superseded
+                    and (
+                        self._exhaust_support_matches(pending, members)
+                        or frozenset(getattr(pending, "coordination_request_names", ()))
+                        == origins
+                    )
+                    for pending in queued
+                ):
+                    continue
+                # 前置交接已完成时，空请求的资源预约由救急恢复接管。
+                if origins not in requests and not (
+                    task.retains_execution
+                    and getattr(task, "urgent_recovery_support_names", ())
+                    and (
+                        getattr(task, "urgent_recovery_reserved_names", ())
+                        or getattr(task, "urgent_recovery_reserved_slots", ())
+                    )
+                ):
+                    continue
                 state.setdefault("deferred_exhaust_requests", []).append(task)
                 superseded.add(id(task))
+        if not superseded:
+            return set()
         if state["phase"] != "returning":
             # 旧批次可能只核对过未被预约遮住的工作岗位。
             state.update(
@@ -1691,9 +1786,9 @@ class EmergencyRecoveryMixin:
         pending = state.get("staffing_plan", {})
         if not pending:
             return False
-        self._suppress_train_arrangement(pending)
         if (room_state := getattr(self, "train_room_state", None)) is not None:
             self._emergency_protect_training(pending, room_state)
+        self._suppress_train_arrangement(pending, rescue_staffing=True)
         self._emergency_sync_compensation(pending)
         state["staffing_plan"] = {
             room: row
@@ -1762,6 +1857,8 @@ class EmergencyRecoveryMixin:
                 for index, candidates in enumerate(rows)
             )
         )
+        if state.get("training_recheck_pending"):
+            rooms.add("train")
         if "pending_read_rooms" not in state:
             state["read_collection_pending"] = True
             state["pending_read_rooms"] = sorted(rooms)
@@ -2224,6 +2321,18 @@ class EmergencyRecoveryMixin:
     def _emergency_release_ready(self):
         """个人实测达标后只清空宿舍位置，待命主班不改变临时工作组合。"""
         state, data = self.emergency_state, self.op_data
+        if (
+            state.get("dorm_replan_pending")
+            and state.get("release_plan") is not None
+            and not any(
+                getattr(task, "emergency_recovery_release", False)
+                for task in self.tasks
+            )
+        ):
+            # 重分床位接管旧规划；仍有实际清退任务时保留其剩余责任。
+            state.pop("release_plan", None)
+            state.pop("release_members", None)
+            self._emergency_save()
         if (
             state.get("dorm_replan_pending")
             or state["phase"] == "returning"
@@ -2751,6 +2860,10 @@ class EmergencyRecoveryMixin:
                 for name in request.coordination_request_names
             ):
                 # 读回仍需用尽下班时，原请求按原时间重新寻找替班。
+                from arknights_mower.utils.urgent_recovery import PENDING_FIELDS
+
+                for field in PENDING_FIELDS:
+                    request.__dict__.pop(field, None)
                 request.__dict__.pop("execution_failure", None)
                 self.tasks.append(request)
         self.emergency_state = None
