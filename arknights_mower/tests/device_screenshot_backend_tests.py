@@ -2,7 +2,7 @@
 
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 
@@ -14,9 +14,81 @@ from arknights_mower.tests.device_session_tests import (
     Simulator,
 )
 from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.device.adb_client.server import probe_adb_server, run_adb
 from arknights_mower.utils.device.application import DeviceControl
+from arknights_mower.utils.device.droidcast import DroidCastError
+from arknights_mower.utils.device.io_budget import (
+    DeviceIOBudgetExhausted,
+    device_io_budget,
+    io_timeout,
+)
+from arknights_mower.utils.device.mumu_info import mumu_endpoint_with_fallback
 from arknights_mower.utils.device.preflight import PreflightService
+from arknights_mower.utils.device.screenshot_backend import (
+    ScreenshotFailure,
+    ScreenshotSession,
+)
 from arknights_mower.utils.device.session import DeviceSession
+
+
+def time_out_shared_adb_handshake(timeout, monotonic, sleep):
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+
+    def read_version(_size):
+        sleep(connection.settimeout.call_args.args[0])
+        raise TimeoutError("ADB 版本应答超时")
+
+    connection.recv.side_effect = read_version
+    probe_adb_server(
+        io_timeout(timeout), monotonic=monotonic, socket_factory=lambda *_: connection
+    )
+
+
+def time_out_adb_devices(timeout, monotonic, sleep):
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    connection.recv.side_effect = [b"OKAY", b"0004", b"0029"]
+
+    def probe(remaining):
+        return probe_adb_server(
+            remaining, monotonic=monotonic, socket_factory=lambda *_: connection
+        )
+
+    def run(argv, *, timeout, **kwargs):
+        if argv[1] == "version":
+            return subprocess.CompletedProcess(
+                argv, 0, stdout=b"Android Debug Bridge version 1.0.41\n"
+            )
+        assert argv[1] == "devices"
+        assert connection.recv.call_count == 3
+        sleep(timeout)
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    run_adb(
+        ["verified-adb", "devices"],
+        timeout=io_timeout(timeout),
+        probe=probe,
+        run=run,
+        monotonic=monotonic,
+    )
+
+
+def time_out_mumu_port_query(timeout, _monotonic, sleep, *, cleanup_failed=False):
+    def run(argv):
+        assert argv == ["MuMuManager", "adb", "-v", "0"]
+        seconds = io_timeout(timeout)
+        sleep(seconds)
+        error = subprocess.TimeoutExpired(argv, seconds)
+        error.cleanup_failed = cleanup_failed
+        raise error
+
+    mumu_endpoint_with_fallback(
+        {"is_process_started": True, "is_android_started": True},
+        "0",
+        "MuMuManager",
+        run,
+    )
 
 
 class CaptureHandle:
@@ -80,6 +152,43 @@ class ScreenshotBackendTests(unittest.TestCase):
             session=self.session,
         )
         self.assertTrue(self.control.start().ok)
+
+    def test_caller_deadline_preserves_screenshot_cleanup_failure(self):
+        for stage in ("capture", "rebuild", "capture_after_rebuild", "fallback"):
+            with self.subTest(stage=stage):
+                expired = False
+                error = DroidCastError("cleanup_failed", "截图辅助进程无法关闭")
+                session = ScreenshotSession(self.conf.device, "windows")
+                session.degraded = stage == "fallback"
+                initial = RuntimeError("第一次截图失败")
+
+                def remaining():
+                    if expired:
+                        raise DeviceIOBudgetExhausted("调用方截止")
+                    return 1
+
+                def fail_cleanup():
+                    nonlocal expired
+                    expired = True
+                    raise error
+
+                def capture():
+                    if stage == "capture" or session.rebuilt:
+                        fail_cleanup()
+                    raise initial
+
+                with (
+                    self.assertRaises(ScreenshotFailure) as raised,
+                    device_io_budget(remaining),
+                ):
+                    session.capture(
+                        capture,
+                        fail_cleanup if stage == "rebuild" else lambda: None,
+                        lambda: False,
+                        standard_adb=fail_cleanup,
+                    )
+                self.assertIs(raised.exception.cause, error)
+                self.assertTrue(raised.exception.cleanup_failed)
 
     def test_ready_capture_failure_rebuilds_once_and_stays_failed_without_switch(self):
         before = self.conf.model_dump()
@@ -249,6 +358,63 @@ class ScreenshotBackendTests(unittest.TestCase):
         self.assertEqual(self.handle.standard_captures, 2)
         self.assertEqual(self.simulator.actions, [])
         self.assertEqual(self.adb.actions, [])
+
+    def test_degraded_capture_keeps_early_adb_timeout_diagnostics(self):
+        cases = (
+            (
+                time_out_shared_adb_handshake,
+                "adb_server_unavailable",
+                "共享 ADB server 未完成主机握手",
+            ),
+            (time_out_adb_devices, "transport_probe_failed", "devices"),
+            (time_out_mumu_port_query, "manager_timeout", "MuMu 管理程序查询超时"),
+        )
+        for time_out, code, message in cases:
+            with self.subTest(code=code):
+                self.setUp()
+                self.conf.device.screenshot_backend = "droidcast"
+                self.assertTrue(self.control.capture().ok)
+                clock = self.session.clock
+                timeout_probe = Mock(
+                    side_effect=lambda path, timeout: time_out(
+                        0.25, clock.monotonic, clock.sleep
+                    )
+                )
+                if time_out is time_out_mumu_port_query:
+                    self.simulator.inspect = timeout_probe
+                else:
+                    self.adb.devices = timeout_probe
+                with device_io_budget(lambda: 1 - clock.now):
+                    result = self.control.capture()
+
+                self.assertFalse(result.ok)
+                self.assertEqual(self.session.last.code, code)
+                self.assertIn(message, result.error.message)
+
+    def test_degraded_capture_keeps_mumu_query_cleanup_failure_at_deadline(self):
+        self.conf.device.screenshot_backend = "droidcast"
+        self.assertTrue(self.control.capture().ok)
+        clock = self.session.clock
+
+        def remaining():
+            seconds = 1 - clock.now
+            if seconds <= 0:
+                raise DeviceIOBudgetExhausted("调用方截止")
+            return seconds
+
+        self.simulator.inspect = Mock(
+            side_effect=lambda profile, timeout: time_out_mumu_port_query(
+                timeout, clock.monotonic, clock.sleep, cleanup_failed=True
+            )
+        )
+        with (
+            self.assertRaises(ScreenshotFailure) as raised,
+            device_io_budget(remaining),
+        ):
+            self.control.capture().unwrap()
+
+        self.assertTrue(raised.exception.cleanup_failed)
+        self.assertIn("MuMu 管理程序查询超时", str(raised.exception))
 
     def test_degraded_capture_rejects_a_different_verified_endpoint(self):
         self.conf.device.screenshot_backend = "droidcast"

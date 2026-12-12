@@ -33,6 +33,8 @@ from arknights_mower.utils.performance import (
     default_performance_profile,
 )
 
+DEFAULT_GARRISON_TRANSITION_TIMEOUT = 60
+
 
 def validate_drone_count_limit(value):
     limit = TypeAdapter(int).validate_python(value)
@@ -259,6 +261,9 @@ class LongTaskPart(ConfModel):
         match_limit: int = Field(default=1, ge=0, strict=True)
         target_wins: Literal[3, 6] = 3
         run_id: str = Field(default="", max_length=128)
+        transition_timeout_seconds: int = Field(
+            default=DEFAULT_GARRISON_TRANSITION_TIMEOUT, ge=10, le=600, strict=True
+        )
 
         @field_validator("mode", mode="before")
         @classmethod

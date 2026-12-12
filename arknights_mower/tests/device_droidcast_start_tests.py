@@ -17,6 +17,8 @@ from arknights_mower.utils.device.application import (
     prepare_droidcast_capture,
 )
 from arknights_mower.utils.device.discovery import DiscoveryService
+from arknights_mower.utils.device.droidcast import DroidCastError, DroidCastSession
+from arknights_mower.utils.device.io_budget import capture_io_budget, io_timeout
 from arknights_mower.utils.device.preflight import PreflightService
 from arknights_mower.utils.device.preflight_io import ProductionPreflightIO
 
@@ -84,6 +86,23 @@ class DroidCastStartTests(unittest.TestCase):
 
     def installs(self):
         return [args for args in self.android.commands if args[0] == "install"]
+
+    def test_observation_timeout_during_start_preserves_cleanup_failure(self):
+        capture = DroidCastSession(self.profile.adb_path, self.profile.last_serial)
+        cleanup_error = DroidCastError("cleanup_failed", "无法释放转发")
+
+        def create_forward(port):
+            self.clock.sleep(1)
+            io_timeout(0)
+
+        with (
+            self.assertRaises(DroidCastError) as caught,
+            patch.object(capture, "_create_forward", side_effect=create_forward),
+            patch.object(capture, "close", side_effect=[None, cleanup_error]),
+            capture_io_budget(lambda: 1 - self.clock.now),
+        ):
+            capture.start()
+        self.assertIs(caught.exception, cleanup_error)
 
     def test_spawn_rejects_wrong_adb_or_target_without_creating_resources(self):
         for adb_path, serial in (("chosen-adb", "USB-A"), ("manual-adb", "USB-B")):
