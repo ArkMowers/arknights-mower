@@ -299,12 +299,16 @@ def test_early_capture_timeout_keeps_the_device_error():
     assert error.value is failure
 
 
-@pytest.mark.parametrize("backend", ["adb", "droidcast", "adb_read", "degraded"])
+@pytest.mark.parametrize(
+    "backend",
+    ["adb", "droidcast", "adb_read", "degraded_handshake", "degraded_devices"],
+)
 def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend):
     device = screenshot_tests.ScreenshotBackendTests()
     device.setUp()
     clock = device.session.clock
-    if backend == "degraded":
+    degraded = backend.startswith("degraded")
+    if degraded:
         device.conf.device.screenshot_backend = "droidcast"
         assert device.control.capture().ok
         assert device.control._screenshot.degraded
@@ -322,8 +326,8 @@ def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend
     def capture():
         captures.append(clock.now)
         if len(captures) == 1:
-            clock.sleep(9 if backend in {"droidcast", "degraded"} else 8)
-        elif len(captures) == 2 and backend != "degraded":
+            clock.sleep(9 if backend == "droidcast" or degraded else 8)
+        elif len(captures) == 2 and not degraded:
             if backend == "adb_read":
                 clock.sleep(io_timeout(3))
                 raise TimeoutError("ADB 截图读取超时")
@@ -337,15 +341,18 @@ def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend
                 raise
         return black
 
-    if backend == "degraded":
+    if degraded:
         devices = device.adb.devices
+        time_out = (
+            screenshot_tests.time_out_adb_devices
+            if backend == "degraded_devices"
+            else screenshot_tests.time_out_shared_adb_handshake
+        )
 
         def read_devices(path, timeout):
             if 9 <= clock.now < 10:
                 handshake_at.append(clock.now)
-                screenshot_tests.time_out_shared_adb_handshake(
-                    timeout, clock.monotonic, clock.sleep
-                )
+                time_out(timeout, clock.monotonic, clock.sleep)
             return devices(path, timeout)
 
         device.adb.devices = read_devices
@@ -362,7 +369,7 @@ def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend
     assert device.session.last.state == "ready"
     result = device.control.capture()
     assert result.ok and result.value is black
-    if backend == "degraded":
+    if degraded:
         assert captures == [0, 10]
         assert handshake_at == [9.2]
     else:
