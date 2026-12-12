@@ -19,6 +19,10 @@ class CaptureBudgetExpired(BaseException):
     """End the caller's observation without initiating device recovery."""
 
 
+class DeviceIOBudgetExhausted(Exception):
+    """调用方给设备操作的时间已用尽。"""
+
+
 def io_timeout(maximum: float) -> float:
     remaining = _remaining.get()
     return min(maximum, remaining()) if remaining is not None else maximum
