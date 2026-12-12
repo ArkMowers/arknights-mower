@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from .path import get_path
+from .scene import Scene, SceneComment
 
 # The bridge supplies the same field choices and bounds used for validation.
 FIELDS = [
@@ -352,8 +353,8 @@ FIELDS.append(
         scenes=[
             ("CONNECTING", "正在提交反馈至神经"),
             ("UNKNOWN", "未知"),
-            ("LOADING", "加载中"),
-            ("LOGIN_LOADING", "场景跳转时的等待界面"),
+            ("LOADING", SceneComment[Scene.LOADING]),
+            ("LOGIN_LOADING", SceneComment[Scene.LOGIN_LOADING]),
             ("LOGIN_MAIN_NOENTRY", "登录页面（无按钮入口）"),
             ("OPERATOR_ONGOING", "代理作战"),
         ],

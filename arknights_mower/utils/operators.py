@@ -2170,6 +2170,7 @@ class Operators:
         preserve_depletion_rate=False,
         *,
         group_transitions=None,
+        sampled_at=None,
     ):
         """更新对象的详细信息，并记录到SQLite数据库
         参数:
@@ -2207,12 +2208,13 @@ class Operators:
         if update_time:
             from arknights_mower.utils.recall_estimates import observe_work_rate
 
+            reading_time = sampled_at or datetime.now()
             learned_rate = observe_work_rate(
                 agent,
                 mood,
                 current_room,
                 current_index,
-                datetime.now(),
+                reading_time,
                 preserve=preserve_depletion_rate or mood == 0,
             )
             agent.mood_is_prediction = False
@@ -2222,7 +2224,7 @@ class Operators:
             if learned_rate is not None:
                 agent.depletion_rate = learned_rate
                 logger.debug(f"更新 {agent.name} 心情掉率为：{agent.depletion_rate}")
-            agent.time_stamp = datetime.now()
+            agent.time_stamp = reading_time
         elif position_changed:
             agent.work_rate_sample_eligible = False
         from_dorm = agent.current_room.startswith("dorm")
@@ -2253,7 +2255,7 @@ class Operators:
                 agent.depletion_rate = 0
             self.mood_model.move(name, current_room, current_index)
             if update_time:
-                self.mood_model.observe(name, mood)
+                self.mood_model.observe(name, mood, sampled_at)
         if returned_to_post and not to_dorm and not preserve_depletion_rate:
             # 实际回班结束本人的本轮恢复；临时换组后离岗不能重新加入旧等待。
             for group, names in self.group_recovery_full_members.items():

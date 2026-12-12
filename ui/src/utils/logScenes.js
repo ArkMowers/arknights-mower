@@ -1,9 +1,7 @@
 export const WAIT_DISPLAY_DELAY = 1200
 
-// 只有这些场景代表“还在切换/加载”，此时的日志沉默才值得显示等待指示。
-// 9 CONNECTING（正在提交反馈至神经）、9998 LOADING（场景跳转时的等待界面）、
-// -1 UNKNOWN（识别不到画面，通常也在黑屏或转场）。
-export const WAIT_SCENES = new Set([9, 9998, -1])
+// 连接中、游戏启动加载、场景跳转加载和未知场景在日志中显示等待时长。
+export const WAIT_SCENES = new Set([9, 9997, 9998, -1])
 
 const SCENE = /Scene:?\s+(-?\d+):\s*(.*)$/u
 

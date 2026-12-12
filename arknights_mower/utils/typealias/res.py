@@ -136,6 +136,8 @@ Res = Literal[
     "skip",
     "spent_credit",
     "start",
+    "startup_publisher_logo",
+    "startup_title_banner",
     "stone",
     "terminal_eliminate",
     "terminal_longterm",

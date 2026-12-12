@@ -213,7 +213,7 @@ class Recognizer:
         return False
 
     def check_loading_time(self):
-        if self._network_wait_is_managed():
+        if self._scene_wait_is_managed():
             return
         if self.scene == Scene.CONNECTING:
             self.loading_time += 1
@@ -236,17 +236,20 @@ class Recognizer:
         if min_val < 0.02:
             return (min_loc[0] + 960 + 42, min_loc[1] + 42)
 
-    def _network_wait_is_managed(self):
+    def _scene_wait_is_managed(self):
+        restart_on_timeout = self.__dict__.get("_scene_wait_restart_on_timeout")
         if self.scene not in (Scene.CONNECTING, Scene.LOADING):
             self.__dict__.pop("_network_wait_episode", None)
-            return False
-        return getattr(self, "_network_wait_without_restart", False) or isinstance(
+            return (
+                self.scene == Scene.STARTUP_LOADING and restart_on_timeout is not None
+            )
+        return restart_on_timeout is False or isinstance(
             getattr(self, "_network_wait_guard", None), NetworkWaitGuard
         )
 
     def check_freeze(self, current_time):
         # 等待函数按同一截止时间决定是否重启，此处不提前关闭游戏。
-        if self._network_wait_is_managed():
+        if self._scene_wait_is_managed():
             self.last_scene = self.scene
             self.last_scene_time = current_time
             return
@@ -313,6 +316,12 @@ class Recognizer:
             self.scene = Scene.LOGIN_START
         elif self.find("login_connecting"):
             self.scene = Scene.LOGIN_LOADING
+        elif (
+            self.find("loading7")
+            or self.find("startup_publisher_logo")
+            or self.find("startup_title_banner")
+        ):
+            self.scene = Scene.STARTUP_LOADING
 
         # 固定区域匹配
         elif self.find("trade_strategy_select"):
@@ -426,8 +435,6 @@ class Recognizer:
             self.scene = Scene.MISSION_TRAINEE
         elif self.find("spent_credit"):
             self.scene = Scene.SHOP_UNLOCK_SCHEDULE
-        elif self.find("loading7"):
-            self.scene = Scene.LOADING
         elif self.find("clue/daily"):
             self.scene = Scene.CLUE_DAILY
         elif self.find("clue/receive"):
@@ -445,7 +452,11 @@ class Recognizer:
         elif self.find("read_and_agree") or self.find("next_step"):
             self.scene = Scene.AGREEMENT_UPDATE
         elif self.is_black():
-            self.scene = Scene.LOADING
+            self.scene = (
+                Scene.STARTUP_LOADING
+                if self.last_scene == Scene.STARTUP_LOADING
+                else Scene.LOADING
+            )
 
         # 模板匹配
         elif self.detect_index_scene():
@@ -1098,6 +1109,8 @@ class Recognizer:
             "loading4": (828, 429),
             # 启动画面的健康提示随 Logo 淡入淡出，按固定位置匹配文字形状。
             "loading7": (106, 635),
+            "startup_publisher_logo": ((682, 384), (931, 503)),
+            "startup_title_banner": ((762, 701), (1158, 745)),
             "main_theme": ((250, 940), (570, 1080)),
             "main_theme_small": (321, 973),
             "materiel_ico": (892, 61),
