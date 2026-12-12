@@ -18,7 +18,7 @@ _LIFECYCLES = {
     "recruitment-slot",
 }
 _SCENE = re.compile(r"Scene:?\s+(-?)([0-9]+):\s*.*$")
-_WAIT_SCENES = {"9", "9998", "-1"}
+_WAIT_SCENES = {"9", "9997", "9998", "-1"}
 
 
 def record_text(record):

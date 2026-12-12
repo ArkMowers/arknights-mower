@@ -83,7 +83,7 @@ def test_unscoped_query_keeps_original_descriptors(monkeypatch):
         ("depot_consume_expiring_20261018.jpg", Scene.DEPOT),
         ("infra/base_main.png", Scene.INFRA_MAIN),
         ("clue/clue_live_room_details.png", Scene.INFRA_DETAILS),
-        ("login/startup_logo_bright_20261016.jpg", Scene.LOADING),
+        ("login/startup_logo_bright_20261016.jpg", Scene.STARTUP_LOADING),
     ],
 )
 def test_scene_replay_preserves_observed_page(seed, filename, expected):

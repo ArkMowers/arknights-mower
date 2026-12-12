@@ -57,6 +57,14 @@ def test_common_editor_defaults_match_existing_configuration():
         assert field["default"] == actual, field["key"]
 
 
+def test_common_waiting_scene_labels_match_runtime_scene_names(manager):
+    fields = manager.get_common_settings()["fields"]
+    waiting_scene = next(field for field in fields if field["key"] == "waiting_scene")
+    labels = dict(waiting_scene["scenes"])
+    assert labels["LOADING"] == "场景跳转时的等待界面"
+    assert labels["LOGIN_LOADING"] == "登录中"
+
+
 def test_common_settings_persist_without_any_instances(manager):
     defaults = manager.get_common_settings()["values"]
     assert set(defaults) == common.SHARED_CONNECTION_KEYS

@@ -354,6 +354,130 @@ def test_multi_source_ordinary_read_tracks_measured_recipient(
     assert results == [("芬", -4, -4.55), ("香草", -4.55, -4)]
 
 
+@pytest.fixture
+def changed_dorm_reader(dorm_solver, five_slot_room, monkeypatch):
+    from arknights_mower.utils.operators import Operator
+
+    room = dorm_recovery_tests.ROOM
+    old_names = ["杜林", "车尔尼", "爱丽丝", "岳羽由加莉"]
+    for op in dorm_solver.op_data.operators.values():
+        if op.current_room == room:
+            op.current_room, op.current_index = "", -1
+    data = enable(dorm_solver, monkeypatch)
+    for index, name in enumerate(old_names):
+        if name not in data.operators:
+            data.add(Operator(name, ""))
+        op = data.operators[name]
+        op.current_room, op.current_index = room, index
+        data.mood_model.observe(name, 24, NOW)
+    sync_model(data, NOW)
+    reader, _, _, names, _ = five_slot_room(False, empty=(4,))
+    names[:] = ["杜林", "聆音", "黑键", "岳羽由加莉", ""]
+    reader.op_data = data
+    reader.detect_room.return_value = room
+    reader.sleep = lambda _: reader.recog.update()
+
+    monkeypatch.setattr(calculated_mood, "datetime", datetime)
+    data.mood_model.at = datetime.now()
+    return reader, room, old_names, names
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_dorm_read_calculates_only_observed_rosters(
+    changed_dorm_reader, monkeypatch, interrupt, caplog
+):
+    reader, room, old_names, names = changed_dorm_reader
+    data = reader.op_data
+
+    def read_mood(image):
+        if interrupt and image[0, 0] == 14:
+            raise RuntimeError("宿舍读房中断")
+        return 19 if image[0, 0] == 13 else 24
+
+    reader.read_accurate_mood = read_mood
+    save = MagicMock()
+    monkeypatch.setattr("arknights_mower.solvers.record.save_agent_action", save)
+    seen = []
+    rates = calculated_mood.shared_rates
+
+    def record(payload):
+        seen.append(payload["rooms"][room]["roster"].copy())
+        return rates(payload)
+
+    monkeypatch.setattr(calculated_mood, "shared_rates", record)
+    if interrupt:
+        with pytest.raises(RuntimeError, match="宿舍读房中断"):
+            reader.get_agent_from_room(room)
+        assert data.get_current_room(room, True) == [*old_names, ""]
+        assert data.mood_model.rooms[room]["roster"] == old_names
+        save.assert_not_called()
+        interrupt = False
+
+    rows = reader.get_agent_from_room(room)
+    assert [row["agent"] for row in rows] == names
+    assert data.calculated_mood_rate("黑键") is not None
+    assert names[:-1] in seen
+    assert all(roster in (old_names, names[:-1]) for roster in seen), seen
+    assert "黑键的单回来源尚未确定" not in caplog.text
+    stamp = data.mood_model.observed["黑键"]
+    assert data.operators["黑键"].time_stamp == stamp
+    stored = next(call for call in save.call_args_list if call.args[0] == "黑键")
+    assert stored.kwargs["current_time"] == stamp
+
+
+@pytest.mark.parametrize("stop_at", ["before_write", "after_sqlite"])
+def test_dorm_read_stop_keeps_sqlite_and_model_together(
+    changed_dorm_reader, income_db, monkeypatch, stop_at
+):
+    from arknights_mower.solvers import record
+    from arknights_mower.utils.csleep import MowerExit, cancellation_scope
+
+    reader, room, old_names, names = changed_dorm_reader
+    data = reader.op_data
+    stopped = threading.Event()
+
+    def read_mood(image):
+        if stop_at == "before_write" and image[0, 0] == 14:
+            stopped.set()
+        return 19 if image[0, 0] == 13 else 24
+
+    reader.read_accurate_mood = read_mood
+    save = record.save_agent_action
+
+    def save_and_stop(name, *args, **kwargs):
+        save(name, *args, **kwargs)
+        if stop_at == "after_sqlite" and name == "黑键":
+            stopped.set()
+
+    monkeypatch.setattr(record, "save_agent_action", save_and_stop)
+    with cancellation_scope(stopped.is_set), pytest.raises(MowerExit):
+        reader.get_agent_from_room(room)
+
+    rows = record._fetchall(
+        'SELECT name, current_index, mood, "current_time" FROM agent_action ORDER BY rowid'
+    )
+    if stop_at == "before_write":
+        assert rows == []
+        assert data.get_current_room(room, True) == [*old_names, ""]
+        assert data.mood_model.rooms[room]["roster"] == old_names
+        return
+
+    assert [name for name, *_ in rows] == names[:-1]
+    assert data.get_current_room(room, True) == names
+    assert data.mood_model.rooms[room]["roster"] == names[:-1]
+    assert rows[2][2] == 19
+    assert 19 <= data.mood_model.moods["黑键"] < 24
+    for index, (name, bed, mood, stamp) in enumerate(rows):
+        op = data.operators[name]
+        assert data.mood_model.positions[name] == (room, index)
+        assert (op.current_room, op.current_index, op.mood) == (room, bed, mood)
+        assert (
+            data.mood_model.observed[name]
+            == op.time_stamp
+            == datetime.fromisoformat(stamp)
+        )
+
+
 def test_new_room_read_overrides_a_cached_recipient_after_promotion(
     solver, monkeypatch
 ):

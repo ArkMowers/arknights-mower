@@ -420,16 +420,32 @@ def protect_priority_tasks(
     active = task_view(tasks, TaskScope.DISPATCH, op_data)
     active_ids = {id(task) for task in active}
     waiting = [task for task in tasks if id(task) not in active_ids]
+    ready, yielding = [], []
+    for task in active:
+        handoff = getattr(task, "emergency_priority_yield", None)
+        if handoff is not None:
+            target, finish = handoff
+            if (
+                id(target) in active_ids
+                and target.time <= finish
+                and (
+                    target.type != TaskTypes.SWAP_SUPPORT or config.conf.mastery_enabled
+                )
+            ):
+                yielding.append(task)
+                continue
+            del task.emergency_priority_yield
+        ready.append(task)
     if any(
         getattr(task, "emergency_takeover", False) and task.time <= now
-        for task in active
+        for task in ready
     ):
-        _sort_dispatch_tasks(active, now, op_data)
-        dispatch_queue[:] = active + waiting
+        _sort_dispatch_tasks(ready, now, op_data)
+        dispatch_queue[:] = ready + yielding + waiting
         return
     # 保留任务只在临时副本上计算避让时间，派发队列仍使用原任务和原时间。
     originals = {}
-    tasks = active
+    tasks = ready
     # 到期切换共用一次巡检和执行窗口，不能把其中几个站塞到关键任务前。
     batch = [
         task
@@ -488,7 +504,7 @@ def protect_priority_tasks(
             expanded.extend(batch)
         else:
             expanded.append(original)
-    dispatch_queue[:] = expanded + waiting
+    dispatch_queue[:] = expanded + yielding + waiting
 
 
 def _advance_support_swaps_for_maintenance(
@@ -854,15 +870,13 @@ def simplify_dorm_fill(task, tasks, time_now=None, op_data=None):
     task.simple_dorm_fill = True
 
 
-def _dorm_deadline(task, tasks, start, minutes, now, op_data=None):
+def _dorm_deadline(task, tasks, finish, now, op_data=None):
     if (
         (not _is_dorm_only_task(task))
         or getattr(task, "strict_mood_limit", False)
         or getattr(task, "dorm_recovery_restore", [])
     ):
         return None
-    # 跑单时刻已扣除进站提前量，专精时刻已含换人缓冲；统一另留一分钟。
-    finish = start + timedelta(minutes=minutes + 1)
     return next(
         (
             deadline
@@ -879,11 +893,16 @@ def defer_dorm_before_priority_task(task, tasks, room, time_now=None, op_data=No
     if not room.startswith("dormitory_") or not _is_dorm_only_task(task):
         return False
     now = time_now or datetime.now()
-    deadline = _dorm_deadline(
-        task, tasks, now, estimate_dorm_task_minutes(task, room, op_data), now, op_data
+    # 跑单时刻已扣除进站提前量，专精时刻已含换人缓冲；宿舍另留一分钟。
+    finish = now + timedelta(
+        minutes=estimate_dorm_task_minutes(task, room, op_data) + 1
     )
+    deadline = _dorm_deadline(task, tasks, finish, now, op_data)
     if deadline is None:
         return False
+    if getattr(task, "emergency_takeover", False):
+        task.execution_retained = True
+        task.emergency_priority_yield = (deadline, finish)
     if task.retains_execution or has_pending_roommate_readback(task):
         tasks[:] = [queued for queued in tasks if queued is not task]
         tasks.insert(
@@ -1332,9 +1351,8 @@ def _schedule_priority_tasks(tasks, execution_time=None, time_now=None, op_data=
         duration = estimate_task_duration(task, execution_time, projected)
         if next_priority_index is None:
             # 到期关键任务仍先执行；宿舍续行保留一次明确的交回时间。
-            deadline = _dorm_deadline(
-                task, tasks, start, duration.total_seconds() / 60, now, op_data
-            )
+            finish = start + duration + timedelta(minutes=1)
+            deadline = _dorm_deadline(task, tasks, finish, now, op_data)
             if deadline is not None:
                 task.time = max(now, deadline.time) + timedelta(seconds=1)
             else:

@@ -1,5 +1,6 @@
 """共享 OCR 的真实本机传输、并发准入和自有进程生命周期。"""
 
+import json
 import multiprocessing as mp
 import os
 import select
@@ -678,6 +679,46 @@ def test_source_service_survives_first_instance_exit_and_reuses_model(tmp_path):
         client = ocr_shared.SharedOCREngine(directory=directory)
         assert client(np.zeros((32, 64, 3), np.uint8))[0] is None
         assert read_endpoint(directory) == endpoint
+        if sys.platform == "win32":
+            report = tmp_path / "ocr-consoles.json"
+            probe = """
+import ctypes
+import json
+import sys
+from ctypes import wintypes
+from pathlib import Path
+
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.GetConsoleWindow.restype = wintypes.HWND
+kernel.FreeConsole()
+windows = {}
+for role, pid in zip(("coordinator", "worker"), map(int, sys.argv[2:]), strict=True):
+    if kernel.AttachConsole(pid):
+        windows[role] = bool(kernel.GetConsoleWindow())
+        kernel.FreeConsole()
+    else:
+        if ctypes.get_last_error() != 6:  # ERROR_INVALID_HANDLE: no console attached
+            raise ctypes.WinError()
+        windows[role] = False
+Path(sys.argv[1]).write_text(json.dumps(windows), encoding="utf-8")
+"""
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    probe,
+                    str(report),
+                    str(endpoint["pid"]),
+                    str(endpoint["worker_pid"]),
+                ],
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                check=True,
+                timeout=5,
+            )
+            assert json.loads(report.read_text(encoding="utf-8")) == {
+                "coordinator": False,
+                "worker": False,
+            }
     finally:
         # 此数据根内的服务登记只来自上面创建的子进程；共享夹具只替换数据根，
         # 不复制 state_dir 的哈希算法。

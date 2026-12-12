@@ -48,18 +48,21 @@ describe('log scene waits', () => {
     })
   })
 
-  it('records the total dwell across repeated reports of the same waiting scene', () => {
-    const lines = [
-      line('Scene 9998: 场景跳转时的等待界面', 1000),
-      line('Scene 9998: 场景跳转时的等待界面', 61000),
-      line('Scene 201: 基建全局视角', 63000)
-    ]
+  it.each(['Scene 9997: 游戏启动加载中', 'Scene 9998: 场景跳转时的等待界面'])(
+    'records the total dwell across repeated reports of %s',
+    (waitingScene) => {
+      const lines = [
+        line(waitingScene, 1000),
+        line(waitingScene, 61000),
+        line('Scene 201: 基建全局视角', 63000)
+      ]
 
-    const { durations } = scanSceneWaits(lines)
+      const { durations } = scanSceneWaits(lines)
 
-    expect(durations.get(0)).toBe(62000)
-    expect(durations.has(1)).toBe(false)
-  })
+      expect(durations.get(0)).toBe(62000)
+      expect(durations.has(1)).toBe(false)
+    }
+  )
 
   it('does not treat ordinary scene changes as waiting', () => {
     const lines = [

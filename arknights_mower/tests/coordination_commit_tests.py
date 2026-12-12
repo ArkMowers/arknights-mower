@@ -1,5 +1,6 @@
 """首次物理提交前按当前实际阵容复核完整协调准入和普通召回续航。"""
 
+import pickle
 from copy import copy, deepcopy
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -230,6 +231,47 @@ def test_exhaustion_support_keeps_ordinary_endurance_exemption(confirmation):
     assert latest_support_valid(case)
     case.solver.tap_confirm("room_2_2")
     case.solver.tap.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "started", ["mood_physical_started", "urgent_recovery_started"]
+)
+@pytest.mark.parametrize("restored", [False, True])
+def test_dispatch_resumes_started_support_after_admission_changes(
+    confirmation, started, restored
+):
+    case = confirmation
+    solver = case.solver
+    support = case.support
+    support.execution_retained = True
+    setattr(support, started, True)
+    if restored:
+        support = pickle.loads(pickle.dumps(support))
+    solver.task, solver.tasks = support, [support]
+    data = solver.op_data
+    data.operators["陈"].mood = 0
+    if case.calculated:
+        data.mood_model.observe("陈", 0, NOW)
+    assert not solver._coordination_support_valid(support.plan, ["机械师"])
+    solver.planned = True
+    solver.todo_task = solver.collect_notification = False
+    solver.find = Mock(return_value=(100, 200))
+    solver.skip = Mock()
+    original = deepcopy(support.plan)
+    original_time = support.time
+
+    def arrange(plan, *args, **kwargs):
+        solver.op_data = solver.op_data.project_arrangements([plan])
+        plan.clear()
+
+    solver.agent_arrange = Mock(side_effect=arrange)
+    solver.infra_main()
+    assert support.time == original_time
+    solver.agent_arrange.assert_called_once()
+    assert not support.plan
+    assert support not in solver.tasks
+    for room, names in original.items():
+        assert solver.op_data.get_current_room(room, True) == names
 
 
 def test_dispatch_retains_deferred_support_and_resumes_only_after_observation(
