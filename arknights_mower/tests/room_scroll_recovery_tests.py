@@ -840,6 +840,38 @@ def central_fourth(room_reader, frame, central_end_frames, local_ocr, monkeypatc
     return s, install, upper, lower
 
 
+def test_initial_mood_reads_central_without_a_scheduled_roster(
+    central_fourth, monkeypatch
+):
+    s, _, _, _ = central_fourth
+    s.op_data.plan = {"room_1_1": [SimpleNamespace(agent="乌有")]}
+    s.op_data.run_order_rooms = {"room_1_1"}
+    s.op_data.facility_levels = {}
+    s.op_data.mood_calculation_enabled = True
+    s.defer_backup_plan_until_mood_read = True
+    s.enter_room = Mock()
+    s.back = Mock()
+    monkeypatch.setattr(base_schedule, "save_exception", Mock())
+
+    s._read_agent_mood(rooms={"central"})
+
+    s.enter_room.assert_called_once_with("central")
+    s.back.assert_called_once()
+    rows = s._log_room_mood.call_args.args[1]
+    assert [row["agent"] for row in rows] == [
+        "薇薇安娜",
+        "焰尾",
+        "森蚺",
+        "维什戴尔",
+        "",
+    ]
+    assert rows[3]["mood"] == pytest.approx(227 * 24 / 310)
+    assert s.op_data.operators["维什戴尔"].exhaust_time == (
+        s.recog.capture_started_at + timedelta(hours=27, minutes=3)
+    )
+    assert "central" not in s.op_data.plan
+
+
 @pytest.mark.parametrize(
     "plan_length,footer,upper_width",
     [
