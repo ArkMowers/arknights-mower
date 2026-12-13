@@ -130,6 +130,71 @@ def test_selection_wait_rechecks_tentative_roster_after_network(
     assert state.now == 13
 
 
+@pytest.mark.parametrize(
+    ("interruption", "checks"), [("button", 1), ("unknown", 3), ("network", 2)]
+)
+def test_selection_wait_resumes_after_each_interruption(
+    trade, monkeypatch, interruption, checks
+):
+    solver, state = trade
+    selection = Scene.INFRA_ARRANGE_ORDER
+    state.scene = selection
+    monkeypatch.setattr(base, "run_order_buffer_seconds", lambda *args: 8)
+    monkeypatch.setattr(
+        base.config,
+        "conf",
+        SimpleNamespace(
+            waiting_scene=SimpleNamespace(CONNECTING=(1, 10), LOADING=(2, 30)),
+            waiting_scene_network_adaptive=False,
+            run_order_network_adaptive=False,
+        ),
+    )
+    sleep, find = solver.sleep, solver.find
+
+    def advance(seconds):
+        sleep(seconds)
+        state.scene = selection
+        if interruption == "unknown" and state.now in (3, 6.25, 9.5):
+            state.scene = Scene.UNKNOWN
+        if interruption == "network" and (3 <= state.now < 4 or 7 <= state.now < 15):
+            state.scene = Scene.CONNECTING
+
+    def visible(name, **kwargs):
+        if interruption == "button" and name == "confirm_blue" and state.now == 3:
+            return None
+        return find(name, **kwargs)
+
+    solver.sleep = advance
+    solver.find = visible
+    solver.wait_for_arranged_agents = Mock(return_value=["但书"])
+    solver.choose_agent = Mock()
+    solver._wait_for_run_order_selection(ROOM, 30)
+    assert state.now == 30
+    assert solver.wait_for_arranged_agents.call_count == checks
+    solver.enter_room.assert_not_called()
+    solver.choose_agent.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "blocked", ["confirm_blue", "double_confirm/main", "arrange_confirm"]
+)
+def test_selection_wait_stops_if_page_stays_unusable(trade, monkeypatch, blocked):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    monkeypatch.setattr(base, "run_order_buffer_seconds", lambda *args: 8)
+    find = solver.find
+    solver.find = lambda name: (
+        (name != "confirm_blue") if name == blocked else find(name)
+    )
+    solver.choose_agent = Mock()
+    solver.tap = Mock()
+    with pytest.raises(solver_utils.ObservationTimeout):
+        solver._wait_for_run_order_selection(ROOM, 30)
+    assert state.now == 7.5
+    solver.tap.assert_not_called()
+    solver.choose_agent.assert_not_called()
+
+
 def test_order_wait_reopens_after_late_map_and_during_countdown_then_collects(trade):
     solver, state = trade
     sleep = solver.sleep
@@ -194,7 +259,8 @@ def test_return_from_order_page_uses_the_arrow_in_the_combined_navigation_bar(tr
 
 
 @pytest.mark.parametrize("page", ["roster", "room", "orders"])
-def test_navigation_rechecks_the_target_page_before_one_retry(trade, page):
+@pytest.mark.parametrize("effective_tap", [2, 3])
+def test_navigation_rechecks_the_target_page_before_retry(trade, page, effective_tap):
     solver, state = trade
     returning = page == "orders"
     state.scene = Scene.ORDER_LIST if returning else Scene.INFRA_DETAILS
@@ -211,12 +277,12 @@ def test_navigation_rechecks_the_target_page_before_one_retry(trade, page):
     def tap(pos, *, interval):
         nonlocal panel_open
         clicks.append((pos, state.now))
-        if len(clicks) == 2:
+        if len(clicks) == effective_tap:
             if panel_open:
                 panel_open = False
             else:
                 state.scene = Scene.INFRA_DETAILS if returning else Scene.ORDER_LIST
-        if len(clicks) == 3:
+        if len(clicks) == effective_tap + 1:
             state.scene = Scene.ORDER_LIST
         sleep(interval)
 
@@ -224,11 +290,82 @@ def test_navigation_rechecks_the_target_page_before_one_retry(trade, page):
     solver.tap = tap
     solver._reach_run_order_trade_page(ROOM, order_list=not returning)
 
-    assert len(clicks) == (3 if page == "roster" else 2)
-    assert clicks[0][0] == clicks[1][0]
-    assert clicks[1][1] - clicks[0][1] >= 1
+    assert len(clicks) == effective_tap + (page == "roster")
+    for previous, current in zip(clicks, clicks[1:effective_tap]):
+        assert previous[0] == current[0]
+        assert current[1] - previous[1] >= 1
     if page == "roster":
-        assert clicks[2][0] == (96, 1026)
+        assert clicks[-1][0] == (96, 1026)
+
+
+def test_countdown_opens_after_two_ineffective_panel_taps(trade, monkeypatch):
+    solver, state = trade
+    now = base.datetime(2026, 1, 1)
+    monkeypatch.setattr(base, "datetime", SimpleNamespace(now=lambda: now))
+    panel = (101, 441)
+    taps = []
+    find = solver.find
+
+    def visible(name, **kwargs):
+        if name == "arrange_check_in_on" and len(taps) < 3:
+            return panel
+        return find(name, **kwargs)
+
+    def tap(pos, *, interval):
+        taps.append(pos)
+        if pos == (96, 1026):
+            state.scene = Scene.ORDER_LIST
+        solver.sleep(2.25 if len(taps) == 1 else interval)
+
+    def read_time(*args, **kwargs):
+        assert state.scene == Scene.ORDER_LIST
+        return now + base.timedelta(seconds=4)
+
+    solver.find = visible
+    solver.tap = tap
+    solver.double_read_time = read_time
+
+    assert solver.get_order_remaining_time() == 4
+    assert taps == [panel, panel, panel, (96, 1026)]
+    assert state.now < 7.5
+
+
+@pytest.mark.parametrize("after_second", ["open", "other_room", "confirmation"])
+def test_panel_retry_requires_same_room_and_shares_navigation_deadline(
+    trade, after_second
+):
+    solver, state = trade
+    taps = []
+    find = solver.find
+
+    def visible(name, **kwargs):
+        if name == "arrange_check_in_on":
+            return (101, 441)
+        if (
+            name == "double_confirm/main"
+            and len(taps) >= 2
+            and after_second == "confirmation"
+        ):
+            return (500, 500)
+        return find(name, **kwargs)
+
+    def tap(pos, *, interval):
+        assert pos == (101, 441)
+        taps.append(state.now)
+        if len(taps) == 2 and after_second == "other_room":
+            state.room = "room_1_1"
+        solver.sleep(interval)
+
+    solver.find = visible
+    solver.tap = tap
+    with pytest.raises(solver_utils.ObservationTimeout):
+        solver.get_order_remaining_time()
+
+    assert state.now == 7.5
+    if after_second == "open":
+        assert taps == list(range(8))
+    else:
+        assert taps == [0, 1]
 
 
 def test_order_wait_keeps_the_network_budget_and_original_completion_time(trade):
@@ -267,7 +404,11 @@ def test_zero_countdown_refresh_waits_for_network_before_reopening(trade):
 
     def wait_for_network():
         solver.sleep(9)
-        state.scene = Scene.INFRA_DETAILS
+        if solver.waiting_solver.call_count == 1:
+            state.scene = Scene.INFRA_DETAILS
+        else:
+            state.scene = Scene.ORDER_LIST
+            state.ready = True
         return True
 
     def tap(pos, *, interval):
@@ -275,8 +416,7 @@ def test_zero_countdown_refresh_waits_for_network_before_reopening(trade):
             state.scene = Scene.CONNECTING
         elif pos == (96, 1026):
             assert state.scene == Scene.INFRA_DETAILS
-            state.scene = Scene.ORDER_LIST
-            state.ready = True
+            state.scene = Scene.CONNECTING
         else:
             assert pos == (480, 270) and state.ready
             state.ready = False
@@ -287,12 +427,61 @@ def test_zero_countdown_refresh_waits_for_network_before_reopening(trade):
 
     assert solver.accept_order(verify=True) is True
 
-    solver.waiting_solver.assert_called_once_with()
+    assert solver.waiting_solver.call_count == 2
     assert [click.args[0] for click in solver.tap.call_args_list] == [
         (68, 56),
         (96, 1026),
         (480, 270),
     ]
+
+
+def test_continuous_network_transitions_cannot_renew_the_navigation_deadline(trade):
+    solver, state = trade
+    state.scene = Scene.CONNECTING
+
+    def switch():
+        solver.sleep(1)
+        state.scene = (
+            Scene.LOADING if state.scene == Scene.CONNECTING else Scene.CONNECTING
+        )
+        return True
+
+    solver.waiting_solver = Mock(side_effect=switch)
+    with pytest.raises(solver_utils.ObservationTimeout):
+        solver._reach_run_order_trade_page(ROOM, order_list=True)
+    assert state.now == 9.5
+    assert solver.waiting_solver.call_count == 2
+
+
+@pytest.mark.parametrize("collect", [False, True])
+def test_repeated_network_on_unchanged_page_cannot_extend_one_operation(trade, collect):
+    solver, state = trade
+    page = Scene.ORDER_LIST if collect else Scene.INFRA_DETAILS
+    state.scene = page
+    state.ready = True
+    sleep = solver.sleep
+
+    def advance(seconds):
+        sleep(seconds)
+        state.scene = Scene.CONNECTING if state.scene == page else page
+
+    def reconnect():
+        sleep(2)
+        state.scene = page
+        return True
+
+    solver.waiting_solver = Mock(side_effect=reconnect)
+    solver.sleep = advance
+    solver.tap = Mock(side_effect=lambda pos, *, interval: advance(interval))
+    with pytest.raises(solver_utils.ObservationTimeout):
+        if collect:
+            solver.accept_order(verify=True)
+        else:
+            solver._reach_run_order_trade_page(ROOM, order_list=True)
+    assert state.now == (10 if collect else 9.5)
+    solver.waiting_solver.assert_called_once_with()
+    if collect:
+        solver.tap.assert_called_once_with((480, 270), interval=0.5)
 
 
 def test_single_collection_click_waits_for_network_to_confirm_result(trade):
