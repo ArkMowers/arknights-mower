@@ -698,6 +698,8 @@ def shared_applications(service, different_adb_clients):
                 monotonic=service.clock.monotonic,
                 frame=frame,
             )
+            # Both readiness and restart confirmation use this simulated ADB server.
+            adb.standard_frame_size = adb.frame_size
             session = DeviceSession(
                 adb, simulator, clock=service.clock, policy=RecoveryPolicy(local_wait=1)
             )

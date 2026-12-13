@@ -26,15 +26,15 @@ from arknights_mower.utils.device.recovery import (
     SessionFailure,
 )
 from arknights_mower.utils.device.screenshot import FrameOutputTimeout, FrameWaitLimited
+from arknights_mower.utils.device.screenshot_backend import BLOCKING_BACKEND_CODES
 from arknights_mower.utils.log import logger
 
 # The decoded frame the 1920x1080 templates require.
 REQUIRED_DISPLAY_SIZE = [1920, 1080]
 # A missing canvas or a timed-out read-only manager query can resolve inside
 # the same deadline. Invalid instance identity remains terminal.
-FRAME_WAIT_CODES = frozenset(
-    {"frame_failed", "frame_output_timeout", "frame_wait_limited"}
-)
+FRAME_FAILURE_CODES = frozenset({"frame_failed", "frame_output_timeout"})
+FRAME_WAIT_CODES = FRAME_FAILURE_CODES | {"frame_wait_limited"}
 RETRYABLE_WAIT_CODES = FRAME_WAIT_CODES | {"manager_timeout"}
 # The one failure that only says the transaction ran out of time; a verdict with
 # an observed reason is more useful and replaces it wherever one exists.
@@ -66,8 +66,8 @@ class ReadinessResult:
     message: str = ""
     mumu_created_timestamp: str = ""
 
-    def confirms_frame_timeout(self, previous: "ReadinessResult") -> bool:
-        return self.code == "frame_output_timeout" and self.same_endpoint(previous)
+    def confirms_frame_failure(self, previous: "ReadinessResult") -> bool:
+        return self.code in FRAME_FAILURE_CODES and self.same_endpoint(previous)
 
     def same_endpoint(self, other: "ReadinessResult") -> bool:
         return (
@@ -176,7 +176,11 @@ TOUCH_BACKEND_NAMES = {
 
 
 class FrameRecoveryExhausted(SessionFailure):
-    """本轮重连结束后，已受理的 ADB 截图命令仍无输出。"""
+    """本轮重连耗尽时，原实例仍未返回标准画面帧。"""
+
+    def __init__(self, observation, binding):
+        super().__init__(observation, observation.message)
+        self.binding = binding
 
 
 class DeviceSession:
@@ -265,16 +269,29 @@ class DeviceSession:
             )
         )
 
-    def confirm_frame_timeout(
-        self, previous, deadline, prepare_target
+    def confirm_frame_failure(
+        self, failure: FrameRecoveryExhausted, deadline, prepare_target
     ) -> ReadinessResult | None:
+        previous = failure.observation
+        if (
+            not self.can_restart_instance()
+            or not self.policy.attempts
+            or previous.instance_state != "running"
+            or not previous.serial
+            or failure.binding != self._restart_binding()
+            or (
+                self._launched_at is not None
+                and self.clock.monotonic() < self._launched_at + self._startup_wait
+            )
+        ):
+            return None
         observed = self.observe(
             deadline,
             frame_probe=self.adb.standard_frame_size,
             prepare_target=prepare_target,
         )
         self._check_observation(observed)
-        if observed.confirms_frame_timeout(previous):
+        if observed.confirms_frame_failure(previous):
             return observed
         return None
 
@@ -327,7 +344,7 @@ class DeviceSession:
         deadline: float,
         frame_probe=None,
         prepare_target=None,
-        timeout_observation: ReadinessResult | None = None,
+        frame_observation: ReadinessResult | None = None,
     ) -> ReadinessResult:
         """核验故障发生时的实例绑定后执行受控重启。"""
 
@@ -352,7 +369,7 @@ class DeviceSession:
             return self._restart_bound(
                 failure,
                 deadline,
-                timeout_observation=timeout_observation,
+                frame_observation=frame_observation,
                 frame_probe=frame_probe,
                 prepare_target=prepare_target,
             )
@@ -366,7 +383,7 @@ class DeviceSession:
         failure,
         deadline,
         *,
-        timeout_observation=None,
+        frame_observation=None,
         frame_probe=None,
         prepare_target=None,
     ):
@@ -377,7 +394,7 @@ class DeviceSession:
             action = "wait"
         else:
             # 清理期间若有新的观察，关停前必须重新取图。
-            observed = timeout_observation if timeout_observation is self.last else None
+            observed = frame_observation if frame_observation is self.last else None
             while True:
                 if isinstance(failure, CaptureUnresponsiveError):
                     if observed is None:
@@ -436,12 +453,12 @@ class DeviceSession:
         if observed is not None and observed.instance_state != "stopped":
             if failure.start_requested:
                 if observed.instance_state not in {"starting", "running"} or (
-                    observed.code and observed.code != "frame_output_timeout"
+                    observed.code and observed.code not in FRAME_FAILURE_CODES
                 ):
                     return "wait"
-            elif not observed.confirms_frame_timeout(failure.observation):
+            elif not observed.confirms_frame_failure(failure.observation):
                 raise SessionFailure(
-                    observed, observed.message or "尚未确认原端点的截图首字节超时。"
+                    observed, observed.message or "尚未确认原端点持续无法返回有效截图。"
                 )
 
         try:
@@ -901,7 +918,13 @@ class DeviceSession:
                 )
             else:
                 self.last = ReadinessResult(
-                    "booting", serial, self.adb_path, instance_state, code, message
+                    "booting",
+                    serial,
+                    self.adb_path,
+                    instance_state,
+                    code,
+                    message,
+                    mumu_created_timestamp,
                 )
             return self.last
         self.last = ReadinessResult(
@@ -949,13 +972,21 @@ class DeviceSession:
             self.pin_mumu_creation_time(
                 self.profile, getattr(exc, "mumu_created_timestamp", "")
             )
-            if isinstance(exc, (MowerExit, SessionFailure)):
+            if isinstance(exc, (MowerExit, SessionFailure, SharedADBError)):
                 raise
             if isinstance(exc, ManagerQueryTimeout):
                 return False, "manager_timeout", str(exc)
-            if isinstance(exc, InstanceBindingError):
+            if (
+                isinstance(exc, (InstanceBindingError, PermissionError))
+                or getattr(exc, "cleanup_failed", False)
+                or getattr(exc, "code", None) in BLOCKING_BACKEND_CODES
+            ):
                 self.last = ReadinessResult(
-                    "offline", "", self.adb_path, code=exc.code, message=str(exc)
+                    "offline",
+                    "",
+                    self.adb_path,
+                    code=getattr(exc, "code", "capture_blocked"),
+                    message=str(exc),
                 )
                 raise SessionFailure(self.last, str(exc)) from exc
             if isinstance(exc, FrameWaitLimited):
@@ -992,10 +1023,10 @@ class DeviceSession:
             if (
                 isinstance(exc, RecoveryDeadlineExpired)
                 and exc.observation is not initial
-                and exc.observation.code == "frame_output_timeout"
+                and exc.observation.code in FRAME_FAILURE_CODES
             ):
                 raise FrameRecoveryExhausted(
-                    exc.observation, exc.observation.message
+                    exc.observation, self._restart_binding()
                 ) from exc
             logger.error(f"设备未能成功就绪：{exc}")
             raise
@@ -1057,9 +1088,9 @@ class DeviceSession:
                 "MuMu Pro 实例尚未启动，请在模拟器中手动启动后重试。",
             )
         if observation.code in FRAME_WAIT_CODES and observation.serial:
-            # 本轮先重连原端点，运行中的截图持续超时由应用会话复核。
+            # 本轮先重连原端点，下一轮恢复时用标准 ADB 截图复核。
             logger.warning(
-                "设备已连接但未获取到有效画面（暂不重启模拟器）："
+                "设备已连接但未获取到有效画面，先重连设备："
                 f"{_one_line(observation.message) or observation.code}"
             )
         if self.profile.preset_id in CONFIRMED_START_PRESETS:
@@ -1206,8 +1237,8 @@ class DeviceSession:
                 frame_probe=frame_probe,
                 prepare_target=prepare_target,
             )
-        if observation.code == "frame_output_timeout":
-            raise FrameRecoveryExhausted(observation, observation.message)
+        if observation.code in FRAME_FAILURE_CODES:
+            raise FrameRecoveryExhausted(observation, self._restart_binding())
         raise SessionFailure(
             observation,
             "设备未能就绪："
@@ -1263,10 +1294,10 @@ class DeviceSession:
             )
             if (
                 observation.code == "frame_wait_limited"
-                and previous.code == "frame_output_timeout"
+                and previous.code in FRAME_FAILURE_CODES
                 and observation.same_endpoint(previous)
             ):
-                raise FrameRecoveryExhausted(previous, previous.message)
+                raise FrameRecoveryExhausted(previous, self._restart_binding())
             self._check_observation(observation)
             if observation.state == "ready" or (
                 observation.code != "manager_timeout"
@@ -1382,6 +1413,8 @@ class DeviceSession:
             except RecoveryDeadlineExpired as exc:
                 # The reason the target never became ready is the verdict the
                 # user has to act on; a bare budget message hides it.
+                if exc.observation.code in FRAME_FAILURE_CODES:
+                    raise
                 raise self._not_ready_failure(exc) from exc
 
     def _not_ready_failure(self, exc):

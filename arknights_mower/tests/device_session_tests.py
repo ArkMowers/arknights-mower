@@ -871,7 +871,76 @@ class DeviceSessionTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.error.code, "frame_failed")
         self.assertIn("请确认实例已启动并完成渲染后重试", result.error.message)
-        # Restarting the emulator kills the game this gate needs: never do it.
+        # A working standard ADB capture rules out an instance restart.
+        self.assertFalse(self.control.recover().ok)
+        self.assertEqual(self.simulator.actions, [])
+
+    def test_mumu_pro_recovers_portrait_before_opening_device(self):
+        self.conf.device = self.conf.device.model_copy(
+            update={
+                "preset_id": "macos.mumu_pro",
+                "topology_fingerprint": "original",
+                "instance_id": "0",
+                "screenshot_backend": "droidcast",
+            }
+        )
+        self.simulator.state = "stopped"
+
+        def boot():
+            first = self.simulator.actions.count("start") == 1
+            self.simulator.state = "running"
+            self.simulator.serial = "USB-A" if first else "USB-B"
+            self.adb.rows, self.adb.boot = [(self.simulator.serial, "device")], "1"
+            self.adb.frame = (1080, 1920) if first else (1920, 1080)
+
+        self.simulator.on_start = boot
+        self.assertFalse(self.control.start().ok)
+        self.assertEqual(self.simulator.actions, ["start"])
+        self.assertFalse(self.control.recover().ok)
+        self.assertEqual(self.simulator.actions, ["start"])
+        self.clock.sleep(30)
+        result = self.control.recover()
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(result.serial, "USB-B")
+        self.assertEqual(self.simulator.actions, ["start", "stop", "start"])
+
+    def test_failed_first_frame_restart_waits_for_startup_protection(self):
+        self.conf.device = self.conf.device.model_copy(
+            update={"preset_id": "windows.mumu12", "instance_id": "0"}
+        )
+        self.simulator.state, self.simulator.serial = "running", "USB-A"
+        self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"
+        self.adb.frame = (1080, 1920)
+
+        def boot():
+            self.simulator.state = "running"
+            if self.simulator.actions.count("start") == 2:
+                self.adb.frame = (1920, 1080)
+
+        self.simulator.on_start = boot
+        self.assertFalse(self.control.start().ok)
+        self.assertFalse(self.control.recover().ok)
+        self.assertEqual(self.simulator.actions, ["stop", "start"])
+        self.assertFalse(self.control.recover().ok)
+        self.assertEqual(self.simulator.actions, ["stop", "start"])
+        self.clock.sleep(30)
+        self.assertTrue(self.control.recover().ok)
+        self.assertEqual(self.simulator.actions, ["stop", "start"] * 2)
+
+    def test_first_frame_recovery_requires_original_instance_and_endpoint(self):
+        self.conf.device = self.conf.device.model_copy(
+            update={"preset_id": "windows.mumu12", "instance_id": "0"}
+        )
+        self.simulator.state, self.simulator.serial = "running", "USB-A"
+        self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"
+        self.adb.frame = (1080, 1920)
+        self.assertFalse(self.control.start().ok)
+        self.conf.device.instance_id = "1"
+        self.assertFalse(self.control.recover().ok)
+        self.simulator.serial, self.adb.rows = "USB-B", [("USB-B", "device")]
+        self.assertFalse(self.control.recover().ok)
+        self.adb.frame = (1920, 1080)
+        self.assertTrue(self.control.recover().ok)
         self.assertEqual(self.simulator.actions, [])
 
     def test_budget_exhaustion_reports_the_last_observed_reason(self):

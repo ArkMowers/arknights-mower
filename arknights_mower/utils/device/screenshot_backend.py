@@ -91,8 +91,8 @@ class ScreenshotFailure(DeviceRecoveryError):
             or getattr(cause, "code", None) == "droidcast_cleanup_failed"
             or getattr(fallback, "code", None) == "droidcast_cleanup_failed"
         )
-        # A resolution mismatch is a deterministic configuration error. It never
-        # enters the screenshot retry, transport or restart loops.
+        # Report the wrong dimensions immediately. Device recovery checks
+        # whether the bound instance continues to render an invalid frame.
         self.size_mismatch = isinstance(cause, FrameSizeMismatch) or isinstance(
             fallback, FrameSizeMismatch
         )
