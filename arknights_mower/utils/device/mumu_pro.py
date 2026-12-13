@@ -12,7 +12,6 @@ from pathlib import Path
 from arknights_mower.utils.csleep import csleep
 from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
-    ManagerQueryTimeout,
     run_endpoint_command,
 )
 from arknights_mower.utils.device.manager_io import MAX_OUTPUT, run_command
@@ -139,28 +138,16 @@ class MuMuProController:
             )
         return path.resolve()
 
-    def _retry_query(self, query, deadline):
-        """Retry only read-only probes within the caller's remaining time."""
-        while True:
-            csleep(0)
-            remaining = deadline - self._monotonic()
-            if remaining <= 0:
-                raise InstanceBindingError(
-                    "manager_timeout",
-                    "MuMu Pro 管理程序查询超时，请稍后重试。",
-                    ["manager_path"],
-                )
-            try:
-                return query(remaining)
-            except (TimeoutError, subprocess.TimeoutExpired):
-                self._sleep(min(0.2, max(0, deadline - self._monotonic())))
-
     def prepare_manager(self, profile, timeout=6):
         """Open the manager application once when its official port is absent."""
         deadline = self._monotonic() + timeout
         path = self._manager(profile)
 
-        def port_available(remaining):
+        def port_available():
+            csleep(0)
+            remaining = deadline - self._monotonic()
+            if remaining <= 0:
+                raise TimeoutError("MuMu Pro 管理服务启动时间预算已耗尽")
             try:
                 output = run_endpoint_command(
                     [str(path), "port"],
@@ -180,7 +167,7 @@ class MuMuProController:
             return True
 
         try:
-            opened = not self._retry_query(port_available, deadline)
+            opened = not port_available()
             if opened:
                 app = path.parent.parent.parent
                 if app.suffix != ".app" or not (app / "Contents/Info.plist").is_file():
@@ -202,9 +189,7 @@ class MuMuProController:
                         return True
                     raise TimeoutError("MuMu Pro 管理服务尚未就绪")
                 try:
-                    instances = self._retry_query(
-                        lambda budget: self._query(path, "all", budget), deadline
-                    )
+                    instances = self._query(path, "all", remaining)
                     csleep(0)
                     if instances or not opened:
                         return True
@@ -214,8 +199,6 @@ class MuMuProController:
                     if not isinstance(exc.__cause__, subprocess.CalledProcessError):
                         raise
                 self._sleep(min(0.2, max(0, deadline - self._monotonic())))
-        except InstanceBindingError:
-            raise
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise InstanceBindingError(
                 "mumu_pro_manager_start_failed",
@@ -238,8 +221,10 @@ class MuMuProController:
         except InstanceBindingError:
             raise
         except (TimeoutError, subprocess.TimeoutExpired) as exc:
-            raise ManagerQueryTimeout(
-                "MuMu Pro 管理程序查询超时，请稍后重试。"
+            raise InstanceBindingError(
+                "manager_timeout",
+                "MuMu Pro 管理程序查询超时，请稍后重试。",
+                ["manager_path"],
             ) from exc
         except subprocess.CalledProcessError as exc:
             if (exc.stderr or b"").strip() == b"Error: invalidPort":
@@ -262,12 +247,7 @@ class MuMuProController:
 
     def discover(self, profile, timeout=6):
         path = self._manager(profile)
-        try:
-            instances = self._query(path, "all", timeout)
-        except ManagerQueryTimeout as exc:
-            raise InstanceBindingError(
-                "manager_timeout", str(exc), ["manager_path"]
-            ) from exc
+        instances = self._query(path, "all", timeout)
         return {
             "installations": [
                 {
@@ -317,10 +297,7 @@ class MuMuProController:
     def _act(self, profile, timeout, *, starting):
         deadline = self._monotonic() + timeout
         path = self._manager(profile)
-        instance = self._retry_query(
-            lambda remaining: self._verified_instance(profile, path, remaining),
-            deadline,
-        )
+        instance = self._verified_instance(profile, path, deadline - self._monotonic())
         self._check_instance_error(instance)
         if starting and instance["state"] in {"running", "starting"}:
             return True
@@ -370,7 +347,9 @@ class MuMuProController:
         if instance["serial"]:
             remaining = deadline - self._monotonic()
             if remaining <= 0:
-                raise ManagerQueryTimeout("MuMu Pro 实例查询时间预算已耗尽。")
+                raise InstanceBindingError(
+                    "mumu_pro_action_timeout", "MuMu Pro 实例查询时间预算已耗尽。"
+                )
             # The manager reports running before the guest starts listening.
             # Wait without spending recovery attempts or exposing a stale serial.
             try:
