@@ -168,6 +168,27 @@ class MuMuProDiscoveryTests(unittest.TestCase):
             [["info", "1"], ["info", "1"], ["open", "1"], ["info", "1"], ["info", "1"]],
         )
 
+    def test_unreaped_query_stops_readiness_before_or_after_launch(self):
+        profile = self.selected_profile()
+        stopped = subprocess.CompletedProcess(
+            [], 0, output([{**self.rows[1], "state": "stopped"}], selected=True), b""
+        )
+        opened = subprocess.CompletedProcess([], 0, b'{"errcode":0}', b"")
+        for launches, prefix in ((0, []), (1, [stopped, stopped, opened])):
+            with self.subTest(launches=launches):
+                timeout = subprocess.TimeoutExpired("mumutool info", 3)
+                timeout.cleanup_failed = True
+                self.run.reset_mock()
+                self.run.side_effect = [*prefix, timeout]
+                session = DeviceSession(ADB(), self.controller, clock=Clock())
+                session.bind(profile)
+                with self.assertRaises(SessionFailure) as failure:
+                    session.ensure_ready(deadline=10)
+                self.assertEqual(self.run.call_count, len(prefix) + 1)
+                self.assertEqual(failure.exception.observation.code, "cleanup_failed")
+                self.assertEqual(session.actions, launches)
+                self.connect.assert_not_called()
+
     def test_persistent_query_timeout_stops_at_session_deadline(self):
         profile = self.selected_profile()
         clock = Clock()
