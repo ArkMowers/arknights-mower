@@ -7,12 +7,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, Mock
 
+from arknights_mower.tests.device_session_tests import ADB, Clock
 from arknights_mower.utils.config.device_profile import DeviceProfile
 from arknights_mower.utils.device.endpoint_identity import InstanceBindingError
 from arknights_mower.utils.device.mumu_pro import (
     MuMuProController,
     parse_mumu_pro_info,
 )
+from arknights_mower.utils.device.session import DeviceSession, SessionFailure
 
 
 def instance(index, port):
@@ -135,6 +137,101 @@ class MuMuProDiscoveryTests(unittest.TestCase):
                 "topology_fingerprint": row["topology_fingerprint"],
             }
         )
+
+    def test_query_timeout_during_startup_does_not_repeat_launch(self):
+        profile = self.selected_profile()
+        clock, adb = Clock(), ADB()
+        self.controller._monotonic = clock.monotonic
+        adb.rows, adb.boot = [("127.0.0.1:16416", "device")], "1"
+        query = self.run.side_effect
+        self.rows[1]["state"] = "stopped"
+
+        def run(argv, **kwargs):
+            if argv[1:] == ["open", "1"]:
+                self.rows[1]["state"] = "starting"
+                return subprocess.CompletedProcess(argv, 0, b'{"errcode":0}', b"")
+            if self.rows[1]["state"] == "starting":
+                self.rows[1]["state"] = "running"
+                clock.sleep(kwargs["timeout"])
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return query(argv, **kwargs)
+
+        self.run.side_effect = run
+        session = DeviceSession(adb, self.controller, clock=clock)
+        session.bind(profile)
+        ready = session.ensure_ready(deadline=10)
+        self.assertEqual(ready.serial, adb.rows[0][0])
+        self.assertEqual(session.actions, 1)
+        self.assertEqual(adb.actions, [])
+        self.assertEqual(
+            [call.args[0][1:] for call in self.run.call_args_list],
+            [["info", "1"], ["info", "1"], ["open", "1"], ["info", "1"], ["info", "1"]],
+        )
+
+    def test_unreaped_query_stops_readiness_before_or_after_launch(self):
+        profile = self.selected_profile()
+        stopped = subprocess.CompletedProcess(
+            [], 0, output([{**self.rows[1], "state": "stopped"}], selected=True), b""
+        )
+        opened = subprocess.CompletedProcess([], 0, b'{"errcode":0}', b"")
+        for launches, prefix in ((0, []), (1, [stopped, stopped, opened])):
+            with self.subTest(launches=launches):
+                timeout = subprocess.TimeoutExpired("mumutool info", 3)
+                timeout.cleanup_failed = True
+                self.run.reset_mock()
+                self.run.side_effect = [*prefix, timeout]
+                session = DeviceSession(ADB(), self.controller, clock=Clock())
+                session.bind(profile)
+                with self.assertRaises(SessionFailure) as failure:
+                    session.ensure_ready(deadline=10)
+                self.assertEqual(self.run.call_count, len(prefix) + 1)
+                self.assertEqual(failure.exception.observation.code, "cleanup_failed")
+                self.assertEqual(session.actions, launches)
+                self.connect.assert_not_called()
+
+    def test_persistent_query_timeout_stops_at_session_deadline(self):
+        profile = self.selected_profile()
+        clock = Clock()
+
+        def timeout(argv, **kwargs):
+            clock.sleep(kwargs["timeout"])
+            raise TimeoutError()
+
+        self.run.side_effect = timeout
+        self.controller._monotonic = clock.monotonic
+        session = DeviceSession(ADB(), self.controller, clock=clock)
+        session.bind(profile)
+        with self.assertRaises(SessionFailure) as failure:
+            session.ensure_ready(deadline=8)
+        self.assertEqual(failure.exception.observation.code, "manager_timeout")
+        self.assertEqual(clock.now, 8)
+        self.assertEqual(session.actions, 0)
+        self.assertGreater(self.run.call_count, 1)
+        self.connect.assert_not_called()
+
+    def test_late_manager_reply_must_still_match_the_selected_instance(self):
+        profile = self.selected_profile()
+        self.rows[1]["bundle_path"] = "/tmp/mumu-test/recreated/1"
+        self.run.side_effect = [
+            subprocess.TimeoutExpired("info", 3),
+            subprocess.CompletedProcess(
+                [], 0, output([self.rows[1]], selected=True), b""
+            ),
+        ]
+        session = DeviceSession(ADB(), self.controller, clock=Clock())
+        session.bind(profile)
+        with self.assertRaises(SessionFailure) as failure:
+            session.ensure_ready(deadline=10)
+        self.assertEqual(failure.exception.observation.code, "mumu_pro_binding_changed")
+        self.assertEqual(self.run.call_count, 2)
+        self.connect.assert_not_called()
+
+    def test_inventory_discovery_reports_timeout_once(self):
+        self.run.side_effect = subprocess.TimeoutExpired("info", 3)
+        with self.assertRaises(InstanceBindingError) as failure:
+            self.controller.discover(self.profile)
+        self.assertEqual(failure.exception.code, "manager_timeout")
+        self.run.assert_called_once()
 
     def test_lifecycle_verifies_and_operates_only_selected_instance(self):
         profile = self.selected_profile()

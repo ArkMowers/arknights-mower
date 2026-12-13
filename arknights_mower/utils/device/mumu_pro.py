@@ -220,6 +220,20 @@ class MuMuProController:
             )
         except InstanceBindingError:
             raise
+        except (TimeoutError, subprocess.TimeoutExpired) as exc:
+            if getattr(exc, "cleanup_failed", False):
+                failure = InstanceBindingError(
+                    "cleanup_failed",
+                    "MuMu Pro 实例查询超时，未能确认查询进程已退出。",
+                    ["manager_path"],
+                )
+                failure.cleanup_failed = True
+                raise failure from exc
+            raise InstanceBindingError(
+                "manager_timeout",
+                "MuMu Pro 管理程序查询超时，请稍后重试。",
+                ["manager_path"],
+            ) from exc
         except subprocess.CalledProcessError as exc:
             if (exc.stderr or b"").strip() == b"Error: invalidPort":
                 raise InstanceBindingError(
