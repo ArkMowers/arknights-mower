@@ -571,6 +571,78 @@ def test_actual_click_is_preceded_by_saved_submission_responsibility(confirmatio
     assert ui.click_states[0]["submitted"]
 
 
+@pytest.mark.parametrize("button", ["visible", "missing"])
+def test_unbound_insertion_reads_roster_and_collects_before_restoration(
+    confirmation, button
+):
+    ui = confirmation
+    del ui.task.run_order_network_timing
+    target = ui.task.plan[ROOM].copy()
+    appointment = ui.task.time
+    ui.hide_after_first_click = button == "missing"
+    ui.close_on_apply = True
+    # 按钮持续可见时，返回键发出后才显示实际驻员。过渡帧中按钮消失时，房间稍后自行出现。
+    ui.apply_after = 2.6 if ui.hide_after_first_click else 1.7
+    ui.solver._wait_for_run_order_completion = (
+        base_schedule.BaseSchedulerSolver._wait_for_run_order_completion.__get__(
+            ui.solver
+        )
+    )
+
+    def collect(*, verify):
+        assert verify
+        assert ui.reads[-1][1] == ui.physical == target
+        assert ui.clock.seconds >= ui.reads[-1][0] + 4
+        assert ui.task.run_order_original_roster == {ROOM: ORIGINAL}
+        assert ui.solver.choose_agent.call_count == 1
+        ui.hide_after_first_click = False
+        ui.apply_after = 0
+        return True
+
+    ui.solver.accept_order.side_effect = collect
+    ui.solver.agent_arrange(ui.task.plan)
+
+    ui.solver.accept_order.assert_called_once_with(verify=True)
+    assert [row for _, row in ui.clicks] == [target] * (
+        4 if button == "visible" else 1
+    ) + [ORIGINAL]
+    assert not any(ui.click_states)
+    assert ui.physical == ORIGINAL
+    assert ui.task.time == appointment
+    assert ui.task.plan == {}
+    assert not getattr(ui.task, "run_order_restore_pending", False)
+
+
+@pytest.mark.parametrize("failure", ["wrong_room", "partial"])
+def test_unbound_insertion_requires_target_room_and_complete_roster(
+    confirmation, failure
+):
+    ui = confirmation
+    del ui.task.run_order_network_timing
+    ui.apply_after = 1.7
+    appointment = ui.task.time
+    detect = ui.solver.detect_room.side_effect
+    if failure == "wrong_room":
+        ui.solver.detect_room.side_effect = lambda: (
+            "room_1_2" if ui.clicks else detect()
+        )
+        message = "提交换人后未确认回到"
+    else:
+        ui.read_transform = lambda rows: [rows[0], dict(rows[1], observed=False)]
+        message = "驻员名单未读全"
+
+    with pytest.raises(RecognizeError, match=message):
+        ui.solver.agent_arrange(ui.task.plan)
+
+    assert len(ui.clicks) == 4
+    assert len(ui.reads) == (1 if failure == "wrong_room" else 2)
+    assert ui.task.time == appointment
+    assert ui.task.plan == {ROOM: ORIGINAL}
+    assert ui.task.run_order_restore_pending
+    ui.solver.accept_order.assert_not_called()
+    ui.solver.drone.assert_not_called()
+
+
 @pytest.mark.parametrize("excluded", ["disabled", "unbound", "drone", "grandet_off"])
 def test_unprotected_confirmation_preserves_original_retry_limit(
     confirmation, excluded
@@ -586,11 +658,21 @@ def test_unprotected_confirmation_preserves_original_retry_limit(
     else:
         config.conf.run_order_grandet_mode.enable = False
 
-    with pytest.raises(RecognizeError, match="干员确认"):
-        ui.solver.agent_arrange_room({}, ROOM, ui.task.plan)
+    if excluded in ("disabled", "unbound"):
+        with pytest.raises(Exception, match="检测到安排干员未成功"):
+            ui.solver.agent_arrange(ui.task.plan)
+        assert ui.reads[-1] == (ui.clock.seconds, ORIGINAL)
+        assert ui.task.plan == {ROOM: ORIGINAL}
+        assert ui.task.run_order_restore_pending
+        ui.solver.accept_order.assert_not_called()
+    else:
+        with pytest.raises(RecognizeError, match="干员确认"):
+            ui.solver.agent_arrange_room({}, ROOM, ui.task.plan)
 
     assert len(ui.clicks) == 4
-    assert ui.clock.seconds - ui.first_submission == pytest.approx(1.6)
+    assert ui.clock.seconds - ui.first_submission == pytest.approx(
+        1.8 if excluded in ("disabled", "unbound") else 1.6
+    )
     assert not getattr(ui.task, "run_order_confirmation_pending", None)
 
 

@@ -17215,8 +17215,23 @@ class BaseSchedulerSolver(
             pending["exhausted"] = True
             raise RunOrderConfirmationUnresolved(pending["room"]) from exc
 
-    def _observe_run_order_confirmation(self, room, template, observation):
+    def _observe_run_order_confirmation(
+        self, room, template, observation, *, submitted_insertion
+    ):
         pending = getattr(self.task, "run_order_confirmation_pending", None)
+        if (
+            not pending
+            and submitted_insertion
+            and template == "confirm_blue"
+            and self.task.type == TaskTypes.RUN_ORDER
+            and self.task.meta_data == room
+            and not self.task.adjusted
+            and config.conf.run_order_buffer_time > 0
+            and getattr(self.task, "run_order_restore_pending", False)
+        ):
+            # 选人页可能晚于实际换入才消失。回房后由安排流程实读全部岗位，再决定能否继续收单。
+            self._return_from_run_order_selection(room, observation)
+            return True
         if not pending or not pending["submitted"] or pending["room"] != room:
             return False
         deadline = observation.enter_context(self._run_order_confirmation_observation())
@@ -17463,7 +17478,10 @@ class BaseSchedulerSolver(
                     continue
                 if clicks >= 4:
                     if self._observe_run_order_confirmation(
-                        room, template, observation
+                        room,
+                        template,
+                        observation,
+                        submitted_insertion=room in new_plan,
                     ):
                         break
                     raise RecognizeError("干员确认点击未生效，返回房间重试")
@@ -17506,7 +17524,12 @@ class BaseSchedulerSolver(
                 clicks += 1
                 retry_ready = False
             else:
-                if self._observe_run_order_confirmation(room, template, observation):
+                if self._observe_run_order_confirmation(
+                    room,
+                    template,
+                    observation,
+                    submitted_insertion=clicks > 0 and room in new_plan,
+                ):
                     continue
                 raise RecognizeError("干员确认画面仍未稳定，返回房间重试")
 
