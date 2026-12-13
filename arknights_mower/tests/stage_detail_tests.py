@@ -44,6 +44,26 @@ def test_detail_reads_visible_glyphs_after_panel_opens(navigator, sample, expect
     assert navigator.sleep.call_args_list == [call(0.4)] * 4
 
 
+@pytest.mark.parametrize("width_below,expected", [(0, True), (1, True), (4, False)])
+def test_detail_only_separates_the_panel_square(navigator, width_below, expected):
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    folder = Path(__file__).parent / "fixtures/stage_detail"
+    frame[108:170, 1267:1550] = cv2.imread(str(folder / "ex.png"))
+    # Replace the 8 with a 7 whose top bar touches the existing panel square.
+    frame[130:159, 1492:1507] = 0
+    frame[137:159, 1507:1512] = 0
+    frame[135:137, 1493:1507] = 255
+    for row in range(17):
+        right = 1506 - (row + 1) * 3 // 5
+        frame[137 + row, right - 4 : right] = 255
+    frame[137:140, 1507 : 1507 + width_below] = 255
+    navigator.recog.img = frame
+    navigator.name = "OS-EX-7"
+    assert navigator.confirm_selected_stage() is expected
+    if expected:
+        navigator.back.assert_not_called()
+
+
 @pytest.mark.parametrize("area", [None, (1384, 1410), (1516, 1532), (1400, 1430)])
 def test_blank_clipped_or_unknown_shapes_do_not_confirm_a_stage(navigator, area):
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)

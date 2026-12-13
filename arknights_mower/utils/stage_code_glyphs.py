@@ -37,6 +37,19 @@ def read_stage_code(frame) -> str | None:
     if crop.shape[:2] != (54, 141):
         return None
     _, mask = cv2.threshold(crop.min(axis=2), 0, 255, cv2.THRESH_OTSU)
+    # The panel's fixed white square can join the last glyph on its lower left.
+    # Check its one-pixel border, allowing contact down the left edge and
+    # under the bottom-left corner only.
+    patch = mask[20:26, 122:128]
+    square = patch[1:-1, 1:-1]
+    if (
+        square.all()
+        and not patch[0].any()
+        and not patch[1, 0]
+        and not patch[:, -1].any()
+        and not patch[-1, 2:].any()
+    ):
+        square[:] = 0
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
     model = load_stage_glyphs("stage_code.npz")
     result = []
