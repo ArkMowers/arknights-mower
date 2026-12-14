@@ -23446,7 +23446,10 @@ class BaseSchedulerSolver(
                             and not restoring_order
                             and self.task is not None
                             and self.task.type != TaskTypes.SWITCH_PRODUCT
-                            and self._is_ordinary_facility_arrangement(self.task)
+                            and (
+                                self.task.type == TaskTypes.FIAMMETTA
+                                or self._is_ordinary_facility_arrangement(self.task)
+                            )
                         ),
                         pending_plan=plan if not new_plan and not checked else None,
                         **({"training_plan": plan[room]} if room == "train" else {}),
@@ -24199,7 +24202,7 @@ class BaseSchedulerSolver(
                                     )
                                     and self.detect_room() == room
                                 )
-                            if guarded_selection:
+                            if guarded_selection or active_overview(self, room):
                                 self._open_room_selection(room)
                             else:
                                 if (
