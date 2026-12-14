@@ -1066,6 +1066,7 @@ def _uses_overview_budget(task, room, op_data):
         and getattr(task, "arrangement_retry_room", None) != room
         and room not in getattr(task, "arrangement_failures", ())
         and getattr(op_data, "mood_calculation_enabled", False) is True
+        and room in getattr(op_data, "overview_rooms", ())
     )
 
 

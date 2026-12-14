@@ -323,6 +323,7 @@ def test_overview_preserves_full_single_recovery_budget(solver, monkeypatch):
 
     monkeypatch.setattr(operation_timing, "_dorm_durations", {})
     monkeypatch.setattr(config.conf, "test_mood_calculation", True)
+    solver.op_data.overview_rooms.add(ROOM)
     assert estimate_task_duration(solver.task, op_data=solver.op_data) == timedelta(
         seconds=85
     )

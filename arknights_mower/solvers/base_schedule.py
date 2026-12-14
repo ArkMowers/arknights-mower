@@ -86,6 +86,7 @@ from arknights_mower.solvers.secret_front import SecretFront
 from arknights_mower.solvers.shop import CreditShop, CreditShopIncomplete
 from arknights_mower.solvers.skland import SKLand
 from arknights_mower.solvers.staffing_overview import (
+    OverviewFallbackDeferred,
     active_overview,
     enter_staffing_room,
     staffing_batch,
@@ -8256,6 +8257,15 @@ class BaseSchedulerSolver(
         )
         return True
 
+    def _defer_overview_fallback(self, room, plan):
+        if getattr(self, "_product_batch_active", False):
+            return False
+        return self._defer_arrangement_for_priority_task(room, plan) or (
+            defer_dorm_before_priority_task(
+                self.task, self.tasks, room, datetime.now(), self.op_data
+            )
+        )
+
     def _adjust_run_orders(self, order_tasks, *, startup=False):
         run_order_rooms = self.op_data.run_order_rooms
         adj_tasks = scheduling(
@@ -15125,15 +15135,13 @@ class BaseSchedulerSolver(
                             clue_status[cl] = None
 
                 elif scene == Scene.CLUE_GIVE_AWAY:
-                    if placed_clues:
-                        self.wait_product_complete(log_group="clue")
-                        self.recog.update()
-                        capacity = self._read_clue_gift_capacity()
-                        if capacity is not None:
-                            self.clue_count = capacity[0]
+                    self.wait_product_complete(log_group="clue")
+                    self.recog.update()
+                    capacity = self._read_clue_gift_capacity()
+                    if capacity is not None:
+                        self.clue_count = capacity[0]
                     give_away_true = self.leifeng_mode or (
-                        not self.leifeng_mode
-                        and self.clue_count > self.clue_count_limit
+                        capacity is not None and capacity[0] > self.clue_count_limit
                     )
                     if give_away_true and (
                         fast_giveaway := self.find("clue/fast_giveaway")
@@ -23436,6 +23444,7 @@ class BaseSchedulerSolver(
                             and self.task.type != TaskTypes.SWITCH_PRODUCT
                             and self._is_ordinary_facility_arrangement(self.task)
                         ),
+                        pending_plan=plan if not new_plan and not checked else None,
                         **({"training_plan": plan[room]} if room == "train" else {}),
                     )
                     if room == "train":
@@ -23840,6 +23849,8 @@ class BaseSchedulerSolver(
                             self.refresh_run_order_time(room)
                 self._update_facility_arrangement_log(room, plan[room])
                 checked = True
+                if session := active_overview(self, room):
+                    session.pending_plan = None
                 confirmation_pending = True
                 dorm_mood_candidates = None
                 if room.startswith("dorm"):
@@ -24315,6 +24326,8 @@ class BaseSchedulerSolver(
                 if selection_attempted or choose_error > 0:
                     self.record_selection_success()
                 finished = True
+            except OverviewFallbackDeferred:
+                return False
             except (
                 MowerExit,
                 DeviceRecoveryError,

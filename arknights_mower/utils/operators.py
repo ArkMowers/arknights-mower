@@ -448,6 +448,7 @@ class Operators:
         self.facility_states = {}
         self.training_scheduling_protected = False
         self.room_observations = {}
+        self.overview_rooms = set()
         self.reserved_product_beds = {}
         self.reserved_product_replacements = set()
         self.profession_filter = set(agent_arrange_order["职介选择开关"])

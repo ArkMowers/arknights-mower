@@ -27,6 +27,10 @@ from arknights_mower.utils.staffing_overview import (
 )
 
 
+class OverviewFallbackDeferred(Exception):
+    """总览复核失败，剩余时间不足以在关键任务前进房。"""
+
+
 def staffing_batch(function):
     @wraps(function)
     def run(solver, *args, **kwargs):
@@ -59,6 +63,7 @@ class StaffingOverview:
     def __init__(self, solver):
         self.solver = solver
         self.room = None
+        self.pending_plan = None
         self.single_production_slot = False
         self.titles = {
             "central": "控制中枢",
@@ -368,6 +373,7 @@ class StaffingOverview:
                     selection_names=self._selection_names,
                 )
                 if reading is not None:
+                    solver.op_data.overview_rooms.add(self.room)
                     return reading
                 if attempt or not needs_name_refresh(img, self.title):
                     break
@@ -378,8 +384,17 @@ class StaffingOverview:
         room = self.room
         logger.debug("进驻总览未核实 %s 的完整读数，进入房间复核", room)
         self.leave()
-        solver.enter_room(room)
+        self.enter_detail(room)
         return None
+
+    def enter_detail(self, room):
+        solver = self.solver
+        solver.op_data.overview_rooms.discard(room)
+        # 退出总览也消耗时间。提交前按进房路径重新核算，提交后的核对必须完成。
+        plan, self.pending_plan = self.pending_plan, None
+        if plan is not None and solver._defer_overview_fallback(room, plan):
+            raise OverviewFallbackDeferred
+        solver.enter_room(room)
 
 
 def _idle_training_roster(solver):
@@ -400,9 +415,14 @@ def _idle_training_roster(solver):
     return state.support_slot, state.train_slot
 
 
-def enter_staffing_room(solver, room, *, allow_overview=True, training_plan=None):
+def enter_staffing_room(
+    solver, room, *, allow_overview=True, training_plan=None, pending_plan=None
+):
     session = getattr(solver, "_overview", None)
     if session is not None:
+        session.pending_plan = (
+            pending_plan if allow_overview and room != "train" else None
+        )
         expected = None
         if allow_overview and room == "train":
             if training_plan is None:
@@ -421,4 +441,7 @@ def enter_staffing_room(solver, room, *, allow_overview=True, training_plan=None
             if tuple(slot.name for slot in reading.slots) == expected:
                 return
         session.leave()
+        if allow_overview and room != "train":
+            session.enter_detail(room)
+            return
     solver.enter_room(room)

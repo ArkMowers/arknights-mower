@@ -136,6 +136,78 @@ def test_leave_overview_before_training(staff):
     assert s._overview.room is None
 
 
+@pytest.mark.parametrize("kind", [TaskTypes.RUN_ORDER, TaskTypes.SWAP_SUPPORT])
+@pytest.mark.parametrize("failed", ["locate", "read"])
+def test_overview_failure_yields_before_full_room_entry(
+    staff, monkeypatch, kind, failed
+):
+    from arknights_mower.utils import operation_timing
+
+    s = staff
+    config.conf.enable_mastery = True
+    room = "contact"
+    monkeypatch.setattr(operation_timing, "_work_durations", {})
+    s.op_data.plan[room] = [Room("陈", "", [])]
+    s.task.plan = {room: ["陈"]}
+    s.task.time = datetime.now()
+    priority = SchedulerTask(
+        task_type=kind, time=s.task.time + timedelta(seconds=65), meta_data="room_1_1"
+    )
+    s.tasks.append(priority)
+    session = s._overview
+    s.op_data.overview_rooms.add(room)
+    show(s, frame("training"))
+    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=60)
+    assert not s._defer_arrangement_for_priority_task(room, s.task.plan)
+
+    if failed == "locate":
+        session.enter = Mock(return_value=False)
+        assert s._arrange_room({}, room, s.task.plan) is False
+    else:
+        from arknights_mower.solvers.staffing_overview import OverviewFallbackDeferred
+
+        session.room = room
+        session.locate = Mock(return_value=None)
+        session.pending_plan = s.task.plan
+        with pytest.raises(OverviewFallbackDeferred):
+            session.read(1, False)
+    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=70)
+    assert s.tasks == [priority, s.task]
+    assert s.task.plan == {room: ["陈"]}
+    assert s.task.execution_retained
+    s.enter_room.assert_not_called()
+    s.choose_agent.assert_not_called()
+
+
+@pytest.mark.parametrize("submitted,seconds", [(False, 90), (True, 30)])
+def test_fallback_with_enough_time_or_after_submission_enters_room(
+    staff, submitted, seconds, monkeypatch
+):
+    from arknights_mower.utils import operation_timing
+
+    monkeypatch.setattr(operation_timing, "_work_durations", {})
+    s = staff
+    room = "contact"
+    s.op_data.plan[room] = [Room("陈", "", [])]
+    s.task.plan = {room: ["陈"]}
+    s.op_data.overview_rooms.add(room)
+    s.tasks.append(
+        SchedulerTask(
+            task_type=TaskTypes.RUN_ORDER,
+            time=datetime.now() + timedelta(seconds=seconds),
+            meta_data="room_1_1",
+        )
+    )
+    session = s._overview
+    session.pending_plan = None if submitted else s.task.plan
+    session.room = room
+    session.locate = Mock(return_value=None)
+    show(s, frame("training"))
+    assert session.read(1, False) is None
+    s.enter_room.assert_called_once_with(room)
+    assert room not in s.op_data.overview_rooms
+
+
 def test_product_fallback_before_writing_roster(staff):
     s = staff
     show(s, frame("records"))
@@ -1166,6 +1238,7 @@ def test_short_detail_panel_keeps_the_first_resident(staff, title, panel, expect
     staff._overview.room = "central"
     enter_staffing_room(staff, "contact" if title == "办公室" else "factory")
     assert staff._overview.read(1, False).slots == (expected,)
+    assert staff._overview.room in staff.op_data.overview_rooms
     staff.enter_room.assert_not_called()
     assert not screen.needs_name_refresh(image, title)
     image[553:595, 40:239] = 200

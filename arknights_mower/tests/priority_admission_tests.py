@@ -139,6 +139,7 @@ def overview_data(monkeypatch):
         {"default_plan": Plan(rooms.plan, PlanConfig("", "", "")), "backup_plans": []}
     )
     data.operators = rooms.operators
+    data.overview_rooms.update(data.plan)
     return data
 
 
@@ -159,6 +160,14 @@ def test_overview_keeps_priority_margin(overview_data, kind, room, seconds, admi
     scheduling(tasks, time_now=NOW, op_data=overview_data)
     assert (tasks[0] is work) == admitted
     assert critical.time == NOW + timedelta(seconds=seconds)
+
+
+def test_overview_budget_requires_a_successful_read_for_each_room(overview_data):
+    work = task(TaskTypes.SHIFT_OFF, plan={"contact": ["C"], "dormitory_1": ["D"]})
+    overview_data.overview_rooms.clear()
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=115)
+    overview_data.overview_rooms.add("contact")
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=105)
 
 
 def test_overview_mixed_plan_keeps_slow_samples_and_overrides(overview_data):

@@ -205,6 +205,7 @@ def test_confirmation_read_reserves_direct_entry_time(recovery, monkeypatch):
     solver, task, save, _ = recovery
     monkeypatch.setattr(config.conf, "test_mood_calculation", True)
     monkeypatch.setattr(operation_timing, "_dorm_durations", {})
+    solver.op_data.overview_rooms.add(ROOM)
     task.plan = {ROOM: ["Current"] * 5}
     priority = SchedulerTask(
         time=datetime.now() + timedelta(seconds=125), task_type=TaskTypes.RUN_ORDER
