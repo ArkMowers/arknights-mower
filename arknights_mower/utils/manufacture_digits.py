@@ -199,3 +199,39 @@ def read_overview_timer(image) -> int | None:
     if clock[2] > "5" or clock[4] > "5":
         return None
     return int(clock[:2]) * 3600 + int(clock[2:4]) * 60 + int(clock[4:])
+
+
+def read_overview_mood(image) -> int | None:
+    """进驻总览左栏须同时读到当前心情、斜线和上限 24。"""
+    if getattr(image, "shape", None) != (42, 123, 3) or image.dtype != np.uint8:
+        return None
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    # 当前值用深色字，右侧的“/24”用浅灰字。
+    mask = cv2.inRange(gray, 0, 175)
+    mask[:, :52] = cv2.inRange(gray[:, :52], 0, 140)
+    labels, boxes = _components(mask)
+    if len(boxes) not in (4, 5):
+        return None
+    digits = []
+    centers = (21, 41, 62, 82, 102)[-len(boxes) :]
+    for (x, y, w, h, label), center in zip(boxes, centers):
+        if not (7 <= y <= 11 and 25 <= h <= 27 and 10 <= w <= 21):
+            return None
+        if abs(x + w / 2 - center) > 3:
+            return None
+        ink = _component_ink(labels, x, y, w, h, label)
+        if center == 62:
+            if not (
+                ink[:5, -5:].any()
+                and ink[-5:, :5].any()
+                and cv2.countNonZero(ink) < 100
+            ):
+                return None
+            digits.append("/")
+            continue
+        digit = _match_digit(ink, 0.12, 0.04)
+        if digit is None:
+            return None
+        digits.append(digit)
+    match = re.fullmatch(r"([0-9]|1[0-9]|2[0-4])/24", "".join(digits))
+    return int(match[1]) if match else None
