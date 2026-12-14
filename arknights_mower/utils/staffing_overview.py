@@ -30,6 +30,7 @@ _FACILITIES = {
     "贸易站": ("trade", None),
     "发电站": ("power", None),
     "办公室": ("contact", 187),
+    "回收站": ("recycle", None),
     "训练室": ("train", None),
     "加工站": ("factory", None),
     "宿舍": ("dormitory", 150),
@@ -44,8 +45,8 @@ _TRADE_LABELS = {v.strategy_name: k for k, v in TRADE_PRODUCTS.items()}
 
 
 def _slot_tops(title):
-    # 办公室和加工站没有“房间运行信息”，干员名单紧跟在设施名称下方。
-    top = 553 if title in ("办公室", "加工站") else 751
+    # 这几间设施没有“房间运行信息”，干员名单紧跟在设施名称下方。
+    top = 553 if title in ("会客室", "办公室", "训练室", "加工站") else 751
     return range(top, top + 5 * 48, 48)
 
 
@@ -61,6 +62,46 @@ class OverviewReading:
     slots: tuple[Slot, ...]
     captured_at: datetime
     product: str | None
+
+
+def single_production_slot(img, title, y):
+    if title.startswith("发电站"):
+        return True
+    if not title.startswith(("制造站", "贸易站")):
+        return False
+    # 一级设施只有第一格亮起。排班人数不能证明实际容量。
+    level = img[y + 25 : y + 48]
+    first = level[:, 810:818].mean(axis=(0, 1))
+    return bool(
+        max(abs(first - _COLORS[title[:-1]])) < 32 and level[:, 825:852].max() < 120
+    )
+
+
+def training_idle_on_map(img):
+    """在基建地图上同帧核对训练室名称和紧下方的“空闲中”。"""
+    try:
+        title = _facility_templates()["训练室"]
+        idle = loadres("training_idle", gray=True)
+    except (KeyError, OSError, cv2.error):
+        return False
+    if idle is None or idle.shape != (40, 100) or not np.ptp(idle):
+        return False
+    gray = cv2.cvtColor(img[300:1020], cv2.COLOR_RGB2GRAY)
+    name = cv2.resize(title, None, fx=0.94, fy=0.94)
+    _, score, _, (x, y) = cv2.minMaxLoc(
+        cv2.matchTemplate(gray, name, cv2.TM_CCOEFF_NORMED)
+    )
+    if score < 0.88 or y + 68 > len(gray):
+        return False
+    crop = gray[y + 32 : y + 68, max(0, x - 8) : x + 80]
+    # 地图横向移动后，文字栅格化的宽度可能相差一个像素。
+    return any(
+        cv2.matchTemplate(
+            crop, cv2.resize(idle, (width, 25)), cv2.TM_CCOEFF_NORMED
+        ).max()
+        >= 0.76
+        for width in (64, 65)
+    )
 
 
 def work_titles(img, rooms):
@@ -133,7 +174,9 @@ def _facility_templates():
             continue
         if template is None:
             continue
-        if end:
+        if key == "recycle":
+            template = template[9:50, 63:]
+        elif end:
             template = template[18:59, 73:end]
         if (
             template.shape[0] == 41
@@ -308,7 +351,7 @@ def dorm_names(img):
     return names
 
 
-def _slot(row, dorm):
+def _slot(row, dorm, *, allow_blank=False):
     mood_field = row[:, 239:362]
     name_field = row[:, 40:239]
     if name_field.min() > 105 and mood_field.min() > 105:
@@ -323,7 +366,7 @@ def _slot(row, dorm):
         and ink[:16].sum() < 10
     )
     if blank:
-        return Slot(name, mood) if mood == (24 if dorm else 0) else None
+        return Slot(name, mood) if allow_blank or mood == (24 if dorm else 0) else None
     # 有数字时比横线占用的宽度大。保留小时首位的完整笔画。
     seconds = read_overview_timer(row[:, 400:565])
     if not seconds or dorm and mood == 24:
@@ -348,7 +391,11 @@ def read_overview(
     slots = []
     candidates = {}
     for i, top in enumerate(_slot_tops(title)):
-        slot = _slot(img[top : top + 42], dorm)
+        slot = _slot(
+            img[top : top + 42],
+            dorm,
+            allow_blank=title in ("加工站", "训练室", "回收站"),
+        )
         if slot is None:
             return None
         if slot.name:
@@ -356,6 +403,10 @@ def read_overview(
                 return None
             candidates[i + 1] = {slot.name} | _longer_names(slot.name)
         slots.append(slot)
+    if title == "回收站" and length == 2 and not slots[1].name:
+        # 一级回收站也会列出五行。第二岗无人时用设施等级的第二格核实岗位已开放。
+        if img[y + 26 : y + 48, 809:818].min(axis=2).mean() < 220:
+            return None
     product = None
     if title.startswith(("制造站", "贸易站")):
         # 作战记录等级和源石碎片配方须进房核实。

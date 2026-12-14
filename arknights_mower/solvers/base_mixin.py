@@ -565,11 +565,15 @@ class BaseMixin:
 
     def clear_agent_selection(self, room=None):
         """取消暂选，确认可见卡片的旧蓝框消失后才继续选人。"""
-        if room in ("factory", "contact", "train") or (
-            room
-            and room.startswith("room")
-            and len(self.op_data.plan.get(room, ())) == 1
-        ):
+        overview = getattr(self, "_overview", None)
+        single = room in ("factory", "contact", "train")
+        if room and room.startswith("room"):
+            single = (
+                overview.single_production_slot
+                if overview and overview.room == room
+                else len(self.op_data.plan.get(room, ())) == 1
+            )
+        if single:
             # 加工站、办公室及训练室协助位没有清空按钮，逐卡取消实读蓝框。
             self.require_agent_selection_page()
             before_sort = getattr(self.recog, "_img", None)

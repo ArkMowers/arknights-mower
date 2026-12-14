@@ -4206,19 +4206,26 @@ class TestClueProductCompleteWait(unittest.TestCase):
             events.append("wait_product_complete")
             return True
 
+        def read_inventory():
+            self.assertEqual(ui.scene, Scene.CLUE_GIVE_AWAY)
+            events.append("read_inventory")
+            return 0, 10
+
+        solver._read_clue_gift_capacity = read_inventory
         solver.wait_product_complete = MagicMock(side_effect=mock_wait_product)
 
         with patch.object(base_schedule, "save_exception") as save_exception:
             solver.clue_new()
 
-        # 验证在 message_board 与 party_time 阶段均调用了 wait_product_complete
         save_exception.assert_not_called()
-        self.assertEqual(len(wait_calls), 2)
+        self.assertEqual(len(wait_calls), 3)
         self.assertEqual(
             events,
             [
                 "wait_product_complete",
                 "open_message_board",
+                "wait_product_complete",
+                "read_inventory",
                 "wait_product_complete",
                 "read_party_time",
             ],
@@ -4246,6 +4253,7 @@ class TestClueProductCompleteWait(unittest.TestCase):
         solver.set_detected_party_time = MagicMock()
         solver.read_party_time = MagicMock(return_value=None)
         solver._read_placed_clue_numbers = MagicMock(return_value=frozenset())
+        solver._read_clue_gift_capacity = MagicMock(return_value=(0, 10))
         solver._give_one_placed_clue = MagicMock()
         solver._open_clue_message_board = MagicMock(return_value=False)
         solver._clue_credit_enabled = MagicMock(return_value=False)

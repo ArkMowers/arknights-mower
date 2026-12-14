@@ -14,6 +14,7 @@ from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     defer_dorm_before_priority_task,
+    estimate_task_duration,
     logger,
     protect_priority_tasks,
     scheduling,
@@ -123,6 +124,99 @@ def test_work_and_mixed_dorm_budget_boundaries(kind, plan, seconds, admitted):
     assert (tasks[0] is work) == admitted
     assert work.time == (NOW if admitted else critical.time + timedelta(seconds=1))
     assert work.plan == plan
+
+
+@pytest.fixture
+def overview_data(monkeypatch):
+    from arknights_mower.utils.operators import Operators
+    from arknights_mower.utils.plan import Plan, PlanConfig
+
+    monkeypatch.setattr(config.conf, "test_mood_calculation", True)
+    rooms = room_fixtures.TestSchedulingRoomPlans().make_op_data(
+        {"contact": ["A"], "dormitory_1": ["B"]}, targets=("C", "D")
+    )
+    data = Operators(
+        {"default_plan": Plan(rooms.plan, PlanConfig("", "", "")), "backup_plans": []}
+    )
+    data.operators = rooms.operators
+    data.overview_rooms.update(data.plan)
+    return data
+
+
+@pytest.mark.parametrize("kind", CRITICAL_TYPES)
+@pytest.mark.parametrize(
+    "room,seconds,admitted",
+    [
+        ("contact", 59, False),
+        ("contact", 60, True),
+        ("dormitory_1", 120, False),
+        ("dormitory_1", 121, True),
+    ],
+)
+def test_overview_keeps_priority_margin(overview_data, kind, room, seconds, admitted):
+    work = task(TaskTypes.SHIFT_ON, plan={room: ["C"]})
+    critical = task(kind, seconds)
+    tasks = [work, critical]
+    scheduling(tasks, time_now=NOW, op_data=overview_data)
+    assert (tasks[0] is work) == admitted
+    assert critical.time == NOW + timedelta(seconds=seconds)
+
+
+def test_overview_budget_requires_a_successful_read_for_each_room(overview_data):
+    work = task(TaskTypes.SHIFT_OFF, plan={"contact": ["C"], "dormitory_1": ["D"]})
+    overview_data.overview_rooms.clear()
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=115)
+    overview_data.overview_rooms.add("contact")
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=105)
+
+
+def test_overview_mixed_plan_keeps_slow_samples_and_overrides(overview_data):
+    work = task(TaskTypes.SHIFT_OFF, plan={"contact": ["C"], "dormitory_1": ["D"]})
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=95)
+    assert estimate_task_duration(work, 0.75, overview_data) == timedelta(seconds=105)
+    work.plan["contact"] = ["A"]
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=75)
+    work.plan["contact"] = ["C"]
+    operation_timing._work_durations["contact"] = [80]
+    operation_timing._dorm_durations[("dormitory_1", False)] = [70]
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=220)
+
+
+@pytest.mark.parametrize(
+    "kind", [TaskTypes.RUN_ORDER, TaskTypes.SWAP_SUPPORT, TaskTypes.WORKSHOP]
+)
+def test_overview_keeps_special_room_budgets(overview_data, kind):
+    work = task(kind, plan={"contact": ["C"], "dormitory_1": ["D"]})
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=115)
+
+
+@pytest.mark.parametrize(
+    "flag", ["strict_mood_limit", "emergency_staffing", "emergency_takeover"]
+)
+def test_overview_keeps_protected_budgets(overview_data, flag):
+    work = task(TaskTypes.SHIFT_OFF, plan={"contact": ["C"], "dormitory_1": ["D"]})
+    setattr(work, flag, True)
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=115)
+
+
+def test_overview_retry_keeps_room_budget_at_dispatch(overview_data):
+    from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+
+    solver = object.__new__(BaseSchedulerSolver)
+    solver.op_data = overview_data
+    work = solver.task = task(
+        TaskTypes.SHIFT_ON, plan={"contact": ["C"], "train": ["D"]}
+    )
+    assert solver._arrangement_room_budget("contact", work.plan) == timedelta(
+        seconds=60
+    )
+    assert solver._arrangement_room_budget("train", work.plan) == timedelta(seconds=70)
+    work.arrangement_retry_room = "contact"
+    assert solver._arrangement_room_budget("contact", work.plan) == timedelta(
+        seconds=70
+    )
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=100)
+    assert set(work.plan) == {"contact", "train"}
 
 
 @pytest.mark.parametrize("kind", CRITICAL_TYPES)

@@ -8,7 +8,7 @@ from arknights_mower.solvers.base_mixin import (
     agent_card_selected,
 )
 from arknights_mower.utils import config, segment
-from arknights_mower.utils.character_recognize import operator_list
+from arknights_mower.utils.character_recognize import operator_list, operator_list_train
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
 from arknights_mower.utils.selection_order import selection_slot
@@ -21,8 +21,14 @@ from arknights_mower.utils.staffing_overview import (
     overview_tab,
     read_overview,
     selected,
+    single_production_slot,
+    training_idle_on_map,
     work_titles,
 )
+
+
+class OverviewFallbackDeferred(Exception):
+    """总览复核失败，剩余时间不足以在关键任务前进房。"""
 
 
 def staffing_batch(function):
@@ -57,9 +63,14 @@ class StaffingOverview:
     def __init__(self, solver):
         self.solver = solver
         self.room = None
+        self.pending_plan = None
+        self.single_production_slot = False
         self.titles = {
             "central": "控制中枢",
             "contact": "办公室",
+            "meeting": "会客室",
+            "recycle": "回收站",
+            "train": "训练室",
             "factory": "加工站",
             **{f"dormitory_{i}": f"宿舍{i}" for i in range(1, 5)},
         }
@@ -137,11 +148,15 @@ class StaffingOverview:
             solver.tap(button, interval=0.5)
         new_dorm = room.startswith("dormitory_") and self.room != room
         self.room = room
+        self.single_production_slot = False
         self.title = self.titles[room]
         self.tab = "rest" if room.startswith("dormitory_") else "work"
         if not self._open_tab():
             logger.debug("进驻总览未确认 %s 所在页签", room)
-        elif self.locate(new_dorm=new_dorm) is not None:
+        elif (y := self.locate(new_dorm=new_dorm)) is not None:
+            self.single_production_slot = single_production_slot(
+                solver.recog.img, self.title, y
+            )
             return True
         else:
             logger.debug("进驻总览未确认 %s 的位置或选中状态", room)
@@ -245,30 +260,72 @@ class StaffingOverview:
             rows = self._after_scroll(rows)
         return None
 
+    def open_card_scan(self, room):
+        try:
+            if not self.enter(room):
+                return False
+            self.solver._open_room_selection(room)
+            return True
+        except (RecognizeError, AgentSelectionNotReady) as error:
+            logger.debug("进驻总览未核实心情扫描的选人页：%s", error)
+            self.leave()
+            return False
+
+    def training_idle(self):
+        solver = self.solver
+        self.leave()
+        if solver.scene() != Scene.INFRA_MAIN:
+            return False
+        if training_idle_on_map(solver.recog.img):
+            return True
+        # 查看左侧生产设施后，训练室可能仍在屏外。
+        central = solver.find("control_central")
+        if central and central[0][0] > 1100:
+            solver.swipe_noinertia((1450, 540), (-800, 0), interval=0.5)
+            return solver.scene() == Scene.INFRA_MAIN and training_idle_on_map(
+                solver.recog.img
+            )
+        return False
+
     def _selection_names(self):
         solver = self.solver
-        try:
-            solver._open_room_selection(self.room)
-        except (RecognizeError, AgentSelectionNotReady) as error:
-            logger.debug("进驻总览未核实选人页：%s", error)
-            return None
-
-        img = solver.recog.img
         names = {}
-        try:
-            for name, scope in operator_list(img):
-                state = agent_card_selected(img, scope)
-                if state is None:
-                    return None
-                if state:
-                    number = selection_slot(img, scope)
+        # 训练室逐岗选人，单岗选人页没有进驻序号。
+        for index in (0, 1) if self.room == "train" else (None,):
+            try:
+                if index is None:
+                    solver._open_room_selection(self.room)
+                else:
+                    solver._open_room_selection(self.room, training_slot=index)
+            except (RecognizeError, AgentSelectionNotReady) as error:
+                logger.debug("进驻总览未核实选人页：%s", error)
+                return None
+
+            img = solver.recog.img
+            reader = operator_list_train if index == 1 else operator_list
+            try:
+                for name, scope in reader(img):
+                    state = agent_card_selected(img, scope, train=index == 1)
+                    if state is None:
+                        return None
+                    if not state:
+                        continue
+                    if index is not None:
+                        number = index + 1
+                    elif (
+                        self.room in ("contact", "factory")
+                        or self.single_production_slot
+                    ):
+                        number = 1
+                    else:
+                        number = selection_slot(img, scope)
                     if not name or number is None or number in names:
                         return None
                     names[number] = name
-        finally:
-            solver.back(interval=0.5)
-        if self._wait_selected() is None:
-            return None
+            finally:
+                solver.back(interval=0.5)
+            if self._wait_selected() is None:
+                return None
         # 已选干员可能都在屏外，左栏的查看详情提示也不能证明名单为空。
         return names or None
 
@@ -316,6 +373,7 @@ class StaffingOverview:
                     selection_names=self._selection_names,
                 )
                 if reading is not None:
+                    solver.op_data.overview_rooms.add(self.room)
                     return reading
                 if attempt or not needs_name_refresh(img, self.title):
                     break
@@ -326,14 +384,73 @@ class StaffingOverview:
         room = self.room
         logger.debug("进驻总览未核实 %s 的完整读数，进入房间复核", room)
         self.leave()
-        solver.enter_room(room)
+        self.enter_detail(room)
         return None
 
+    def enter_detail(self, room):
+        solver = self.solver
+        solver.op_data.overview_rooms.discard(room)
+        # 退出总览也消耗时间。提交前按进房路径重新核算，提交后的核对必须完成。
+        plan, self.pending_plan = self.pending_plan, None
+        if plan is not None and solver._defer_overview_fallback(room, plan):
+            raise OverviewFallbackDeferred
+        solver.enter_room(room)
 
-def enter_staffing_room(solver, room, *, allow_overview=True):
+
+def _idle_training_roster(solver):
+    # 总览看不到技能专精等级，只能沿用可靠且未受保护的空闲记录。
+    state = getattr(solver, "train_room_state", None)
+    if (
+        not state
+        or state.state != "empty"
+        or not state.slots_reliable
+        or not state.slots_read
+        or state.read_failed
+        or state.protected
+        or state.amiya_form_waiting
+        or solver._protected_training_slots()
+        or not solver._training_observation_matches(state)
+    ):
+        return None
+    return state.support_slot, state.train_slot
+
+
+def enter_staffing_room(
+    solver, room, *, allow_overview=True, training_plan=None, pending_plan=None
+):
     session = getattr(solver, "_overview", None)
     if session is not None:
-        if allow_overview and session.enter(room):
+        # 总览已定位但选人失败，仍须按直接进房的时间判断能否重试。
+        if (
+            not allow_overview
+            and session.room == room
+            and session.pending_plan is not None
+        ):
+            session.leave()
+            session.enter_detail(room)
             return
+        session.pending_plan = (
+            pending_plan if allow_overview and room != "train" else None
+        )
+        expected = None
+        if allow_overview and room == "train":
+            if training_plan is None:
+                allow_overview = False
+            elif config.conf.mastery_enabled:
+                expected = _idle_training_roster(solver)
+                allow_overview = expected is not None and session.training_idle()
+            elif len(training_plan) > 1 and training_plan[1] != "Current":
+                allow_overview = session.training_idle()
+        if allow_overview and session.enter(room):
+            if expected is None:
+                return
+            reading = session.read(2, False)
+            if reading is None:  # read 已进入房间，调用方继续核实专精状态。
+                return
+            if tuple(slot.name for slot in reading.slots) == expected:
+                return
         session.leave()
+        if allow_overview and room != "train":
+            session.enter_detail(room)
+            return
     solver.enter_room(room)

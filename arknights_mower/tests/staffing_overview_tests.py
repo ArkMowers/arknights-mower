@@ -136,6 +136,133 @@ def test_leave_overview_before_training(staff):
     assert s._overview.room is None
 
 
+@pytest.mark.parametrize("kind", [TaskTypes.RUN_ORDER, TaskTypes.SWAP_SUPPORT])
+@pytest.mark.parametrize("failed", ["locate", "read"])
+def test_overview_failure_yields_before_full_room_entry(
+    staff, monkeypatch, kind, failed
+):
+    from arknights_mower.utils import operation_timing
+
+    s = staff
+    config.conf.enable_mastery = True
+    room = "contact"
+    monkeypatch.setattr(operation_timing, "_work_durations", {})
+    s.op_data.plan[room] = [Room("陈", "", [])]
+    s.task.plan = {room: ["陈"]}
+    s.task.time = datetime.now()
+    priority = SchedulerTask(
+        task_type=kind, time=s.task.time + timedelta(seconds=65), meta_data="room_1_1"
+    )
+    s.tasks.append(priority)
+    session = s._overview
+    s.op_data.overview_rooms.add(room)
+    show(s, frame("training"))
+    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=60)
+    assert not s._defer_arrangement_for_priority_task(room, s.task.plan)
+
+    if failed == "locate":
+        session.enter = Mock(return_value=False)
+        assert s._arrange_room({}, room, s.task.plan) is False
+    else:
+        from arknights_mower.solvers.staffing_overview import OverviewFallbackDeferred
+
+        session.room = room
+        session.locate = Mock(return_value=None)
+        session.pending_plan = s.task.plan
+        with pytest.raises(OverviewFallbackDeferred):
+            session.read(1, False)
+    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=70)
+    assert s.tasks == [priority, s.task]
+    assert s.task.plan == {room: ["陈"]}
+    assert s.task.execution_retained
+    s.enter_room.assert_not_called()
+    s.choose_agent.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", [TaskTypes.RUN_ORDER, TaskTypes.SWAP_SUPPORT])
+@pytest.mark.parametrize("failure", ["open", "choose", "confirm"])
+def test_overview_selection_retry_checks_room_time_before_submission(
+    staff, monkeypatch, kind, failure
+):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.utils import operation_timing
+    from arknights_mower.utils.csleep import MowerExit
+    from arknights_mower.utils.recognize import RecognizeError
+
+    s = staff
+    config.conf.enable_mastery = True
+    room = "contact"
+    monkeypatch.setattr(operation_timing, "_work_durations", {})
+    monkeypatch.setattr(base_schedule, "save_exception", Mock())
+    s.op_data.plan[room] = [Room("陈", "", [])]
+    s.task.plan = {room: ["陈"]}
+    s.task.time = datetime.now()
+    priority = SchedulerTask(
+        task_type=kind, time=s.task.time + timedelta(seconds=65), meta_data="room_1_1"
+    )
+    s.tasks.append(priority)
+    s.op_data.overview_rooms.add(room)
+    s._overview.room = room
+    s._overview.enter = Mock(return_value=True)
+    show(s, frame("training"))
+    s.get_agent_from_room = Mock(return_value=[{"agent": "絮雨"}])
+    s._open_room_selection = Mock()
+    s.find = Mock(
+        side_effect=lambda key, **kwargs: (
+            True if key == "confirm_blue" and s._open_room_selection.called else None
+        )
+    )
+    s.record_selection_failure = Mock()
+    s.enter_room.side_effect = MowerExit()
+    action = {
+        "open": s._open_room_selection,
+        "choose": s.choose_agent,
+        "confirm": s.tap_confirm,
+    }[failure]
+    action.side_effect = RecognizeError("未核实选人页或确认结果")
+    if failure == "confirm":
+        with pytest.raises(MowerExit):
+            s._arrange_room({}, room, s.task.plan)
+        s.enter_room.assert_called_once_with(room)
+    else:
+        assert s._arrange_room({}, room, s.task.plan) is False
+        assert s.tasks == [priority, s.task]
+        assert room not in s.op_data.overview_rooms
+        s.enter_room.assert_not_called()
+        s.tap_confirm.assert_not_called()
+    action.assert_called_once()
+    assert s.task.plan == {room: ["陈"]}
+
+
+@pytest.mark.parametrize("submitted,seconds", [(False, 90), (True, 30)])
+def test_fallback_with_enough_time_or_after_submission_enters_room(
+    staff, submitted, seconds, monkeypatch
+):
+    from arknights_mower.utils import operation_timing
+
+    monkeypatch.setattr(operation_timing, "_work_durations", {})
+    s = staff
+    room = "contact"
+    s.op_data.plan[room] = [Room("陈", "", [])]
+    s.task.plan = {room: ["陈"]}
+    s.op_data.overview_rooms.add(room)
+    s.tasks.append(
+        SchedulerTask(
+            task_type=TaskTypes.RUN_ORDER,
+            time=datetime.now() + timedelta(seconds=seconds),
+            meta_data="room_1_1",
+        )
+    )
+    session = s._overview
+    session.pending_plan = None if submitted else s.task.plan
+    session.room = room
+    session.locate = Mock(return_value=None)
+    show(s, frame("training"))
+    assert session.read(1, False) is None
+    s.enter_room.assert_called_once_with(room)
+    assert room not in s.op_data.overview_rooms
+
+
 def test_product_fallback_before_writing_roster(staff):
     s = staff
     show(s, frame("records"))
@@ -645,8 +772,8 @@ def test_initial_cards_refine_only_observed_overview_residents(
     beds = [(bed.name, bed.time) for bed in data.all_dorms()]
     s._overview = None
     s.recog = SimpleNamespace(img={0: 21.4, 1: None, 2: 24, 3: 14.6}, w=1920, h=1080)
-    s.find = Mock(return_value=True)
-    s.tap = Mock()
+    s.find = Mock(side_effect=lambda key: key == "confirm_blue")
+    s.clear_agent_selection = Mock()
     s.agent_station_filter = Mock(return_value="宿舍锁定")
     s.back_to_infrastructure = Mock()
     s.wait_for_agent_page = Mock(
@@ -719,8 +846,8 @@ def test_all_cards_require_idle_evidence_before_filling_beds(staff, card):
         x, y = scope[0]
         image[y - 375 : y - 320, x : x + 120] = 110
     show(s, image)
-    s.find = Mock(return_value=True)
-    s.tap = Mock()
+    s.find = Mock(side_effect=lambda key: key == "confirm_blue")
+    s.clear_agent_selection = Mock()
     s.agent_station_filter = Mock(return_value="宿舍锁定")
     s.back_to_infrastructure = Mock()
     s.wait_for_agent_page = Mock(return_value=[("陈", scope)])
@@ -759,8 +886,8 @@ def test_first_green_card_preserves_occupancy(staff, monkeypatch, case):
         data.operators["陈"].current_room = "room_1_3"
         data.mood_model.observe("陈", 24, datetime.now())
     show(s, frame("dorm"))
-    s.find = Mock(return_value=True)
-    s.tap = Mock()
+    s.find = Mock(side_effect=lambda key: key == "confirm_blue")
+    s.clear_agent_selection = Mock()
     s.agent_station_filter = Mock(return_value="宿舍锁定")
     s.back_to_infrastructure = Mock()
     s.wait_for_agent_page = Mock(return_value=[("砾", None)])
@@ -1014,11 +1141,13 @@ def test_short_name_requires_independent_selection(short, full):
 
 
 @pytest.mark.parametrize(
-    "case", ["long", "no_number", "no_border", "other_room", "wrong_return"]
+    "case", ["long", "single", "no_number", "no_border", "other_room", "wrong_return"]
 )
 def test_selection_verifies_resident_without_changing_roster(staff, case):
     s = staff
     image = short_name_frame("艾雅法拉")
+    if case == "single":
+        image[432:490, 825:852] = 52
     show(s, image)
     session = s._overview
     session.room = "room_1_1"
@@ -1026,7 +1155,7 @@ def test_selection_verifies_resident_without_changing_roster(staff, case):
     assert session.enter(session.room)
     # 选人页只保留房间标题、姓名条、边框和进驻序号。
     page = frame("selected_name")
-    if case == "no_number":
+    if case in ("single", "no_number"):
         page[158:246, 746:820] = 0
     if case == "no_border":
         page[113:122, 609:834] = 0
@@ -1051,7 +1180,7 @@ def test_selection_verifies_resident_without_changing_roster(staff, case):
     s.tap.assert_called_once()
     s.choose_agent.assert_not_called()
     s.tap_confirm.assert_not_called()
-    if case == "long":
+    if case in ("long", "single"):
         s.back.assert_called_once()
         assert result.captured_at == SAMPLED
         assert result.slots[0].name == "纯烬艾雅法拉"
@@ -1164,6 +1293,7 @@ def test_short_detail_panel_keeps_the_first_resident(staff, title, panel, expect
     staff._overview.room = "central"
     enter_staffing_room(staff, "contact" if title == "办公室" else "factory")
     assert staff._overview.read(1, False).slots == (expected,)
+    assert staff._overview.room in staff.op_data.overview_rooms
     staff.enter_room.assert_not_called()
     assert not screen.needs_name_refresh(image, title)
     image[553:595, 40:239] = 200
@@ -1333,7 +1463,9 @@ def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, resu
         cards = list(zip(names, range(1, 6))) if result != "unreadable" else []
         monkeypatch.setattr(staffing_overview, "operator_list", lambda img: cards)
         monkeypatch.setattr(
-            staffing_overview, "agent_card_selected", lambda img, i: result != "no_blue"
+            staffing_overview,
+            "agent_card_selected",
+            lambda img, i, **kwargs: result != "no_blue",
         )
         monkeypatch.setattr(staffing_overview, "selection_slot", lambda img, i: i)
     staff.scene.return_value = Scene.INFRA_ARRANGE_ORDER
@@ -1484,3 +1616,262 @@ def test_missing_templates_never_confirm_a_vacancy_or_product(monkeypatch):
         )
         is None
     )
+
+
+def right_room(room):
+    # 每间只保留总览的左栏文字、设施名称、等级和选人页标题。
+    index = ("meeting", "recycle", "factory", "train").index(room)
+    samples = frame("right_panels")
+    panel = samples[299 * index : 299 * (index + 1)]
+    image = frame("training")
+    image[120:, 630:850] = 210
+    image[490:691, 630:850] = 50
+    image[490:691, 636:645] = 255
+    image[500:552, 630:850] = panel[:52, 257:477]
+    image[454:509, 40:247] = panel[:55, 40:247]
+    top = 751 if room == "recycle" else 553
+    image[top : top + 240, :565] = panel[59:]
+    page = np.zeros_like(image)
+    page[134:202, 40:220] = samples[-272:].reshape(4, 68, 565, 3)[index, :, 40:220]
+    return image, page
+
+
+def idle_map():
+    image = np.zeros((1080, 1920, 3), np.uint8)
+    image[711:845, 1772:] = frame("right_panels")[-272:-138, 280:428]
+    return image
+
+
+@pytest.mark.parametrize(
+    "room, names, moods",
+    [
+        ("meeting", ["信仰搅拌机", "跃跃"], [19, 19]),
+        ("recycle", ["国度", "旅骨"], [20, 17]),
+        ("factory", ["特克诺"], [24]),
+        ("train", ["桃金娘", "褐果"], [24, 24]),
+    ],
+)
+def test_right_room_observation(staff, room, names, moods):
+    s = staff
+    image, page = right_room(room)
+    show(s, image)
+    s._overview.room = "central"
+    assert s._overview.enter(room)
+    assert screen.selection_matches(page, s._overview.title)
+    del s.get_agent_from_room
+    s.leifeng_mode = False
+    s.clue_count = 6
+    s.read_screen = Mock(side_effect=AssertionError("总览不能读房内线索数"))
+    s.defer_backup_plan_until_mood_read = True
+    result = s.get_agent_from_room(room, force_mood=True)
+    assert s.op_data.get_current_room(room, True) == names
+    assert [r["mood"] for r in result] == moods
+    assert all("time" not in r for r in result)
+    if room == "recycle":
+        assert set(s._initial_overview_moods) == set(names)
+    assert s.clue_count == 6
+    s.enter_room.assert_not_called()
+    s.turn_on_room_detail.assert_not_called()
+
+
+def test_empty_second_recycling_slot_requires_unlocked_position():
+    image, _ = right_room("recycle")
+    image[799:841, :565] = image[847:889, :565]
+    assert (
+        screen.read_overview(image, SAMPLED, "回收站", 490, 2).slots[1] == screen.Slot()
+    )
+    image[500:552, 805:850] = 50
+    assert screen.read_overview(image, SAMPLED, "回收站", 490, 2) is None
+    assert (
+        screen.read_overview(image, SAMPLED, "回收站", 490, 1).slots[0].name == "国度"
+    )
+
+
+def test_blank_clock_does_not_replace_unknown_digits():
+    image, _ = right_room("factory")
+    image[553:595, 430:565] = 200
+    assert screen.read_overview(image, SAMPLED, "加工站", 490, 1) is None
+    image, _ = right_room("meeting")
+    factory, _ = right_room("factory")
+    image[553:595, 430:565] = factory[553:595, 430:565]
+    assert screen.read_overview(image, SAMPLED, "会客室", 490, 2) is None
+
+
+@pytest.mark.parametrize("missing", ["title", "idle", "protected", "changed", "none"])
+def test_training_uses_only_confirmed_idle_roster(staff, missing):
+    from arknights_mower.solvers.mastery_reader import RoomState
+    from arknights_mower.utils.operators import Operator
+
+    s = staff
+    image = idle_map()
+    if missing == "title":
+        image[722:766, 1772:] = 0
+    if missing == "idle":
+        image[766:840, 1772:] = 0
+    show(s, image)
+    config.conf.enable_crafting = config.conf.enable_mastery = True
+    s.train_room_state = RoomState(
+        "empty",
+        support_slot="桃金娘",
+        train_slot="褐果",
+        slots_read=True,
+        slots_reliable=True,
+        protected=missing == "protected",
+    )
+    s._train_mastery_active = Mock(return_value=False)
+    for index, name in enumerate(("桃金娘", "褐果")):
+        s.op_data.add(Operator(name, ""))
+        op = s.op_data.operators[name]
+        op._current_room, op.current_index = "train", index
+    target, _ = right_room("train")
+    if missing == "changed":
+        target[553:595, 40:239] = right_room("factory")[0][553:595, 40:239]
+    s.find = Mock(
+        side_effect=lambda key: (180, 180) if key == "infra_overview" else None
+    )
+    s.tap = Mock(side_effect=lambda *a, **kw: show(s, target))
+    enter_staffing_room(s, "train", training_plan=["Current", "余"])
+    if missing == "none":
+        assert s._overview.room == "train"
+        s.enter_room.assert_not_called()
+    else:
+        assert s._overview.room is None
+        s.enter_room.assert_called_once_with("train")
+    s.tap_confirm.assert_not_called()
+
+
+@pytest.mark.parametrize("slot", [0, 1])
+def test_training_shift_selects_and_verifies_each_physical_slot(staff, slot):
+    from arknights_mower.tests.training_selection_identity_tests import selection_frame
+
+    s = staff
+    del s.get_agent_from_room
+    before, page = right_room("train")
+    after = before.copy()
+    top = 553 + 48 * slot
+    after[top : top + 42, 40:239] = right_room("factory")[0][553:595, 40:239]
+    selection = selection_frame("trainee_open" if slot else "support_open")
+    if not slot:
+        selection[134:202, 40:220] = page[134:202, 40:220]
+    show(s, idle_map())
+    targets = ["Current", "Current"]
+    targets[slot] = "特克诺"
+    s.task.plan = {"train": targets}
+    s.choose_train_ope = Mock()
+    s.scene.side_effect = lambda: (
+        Scene.INFRA_MAIN
+        if s.recog.img is start
+        else Scene.INFRA_ARRANGE_ORDER
+        if s.recog.img is selection
+        else Scene.INFRA_ARRANGE
+    )
+    start = s.recog.img
+
+    def tap(point, **kwargs):
+        if point == (180, 180):
+            show(s, before)
+        else:
+            assert point == (1188 if slot else 1020, 585)
+            show(s, selection)
+
+    s.tap = Mock(side_effect=tap)
+    s.find.side_effect = lambda key, **kwargs: (
+        (180, 180) if key == "infra_overview" else s.recog.find(key, **kwargs)
+    )
+    s.tap_confirm.side_effect = lambda *args, **kw: show(s, after)
+    s.agent_arrange_room({}, "train", s.task.plan)
+    assert (s.choose_agent.call_count, s.choose_train_ope.call_count) == (
+        1 - slot,
+        slot,
+    )
+    s.tap_confirm.assert_called_once_with("train", training_slot=slot)
+    assert s.op_data.get_current_room("train", True) == (
+        ["桃金娘", "特克诺"] if slot else ["特克诺", "褐果"]
+    )
+    s.enter_room.assert_not_called()
+    s.turn_on_room_detail.assert_not_called()
+
+
+def test_training_submission_still_requires_fresh_occupant(staff):
+    from arknights_mower.solvers.base_schedule import TrainingSubmissionUnconfirmed
+
+    s = staff
+    del s.get_agent_from_room
+    show(s, right_room("train")[0])
+    s._overview.room = "train"
+    assert s._overview.enter("train")
+    s.selection_transition_timing = Mock(return_value=(0.05, 2))
+    with pytest.raises(TrainingSubmissionUnconfirmed):
+        s.get_agent_from_room("train", submitted_training_slot=(1, "余"))
+    assert s.op_data.get_current_room("train", True) == ["", ""]
+    s.tap_confirm.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "case", ["ok", "wrong_room", "timeout", "expired", "cancel", "device"]
+)
+def test_card_scan_opens_overview_and_clears_the_selected_room(
+    staff, monkeypatch, case
+):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_mixin import AgentSelectionNotReady
+    from arknights_mower.utils.csleep import MowerExit
+    from arknights_mower.utils.device.recovery import DeviceRecoveryError
+
+    s = staff
+    before, page = right_room("factory")
+    wrong = right_room("meeting")[1]
+    show(s, idle_map())
+    now = 0
+    monkeypatch.setattr(base_schedule, "monotonic", lambda: now)
+    s.scene.side_effect = lambda: (
+        Scene.INFRA_ARRANGE_ORDER
+        if s.recog.img is page or s.recog.img is wrong
+        else Scene.INFRA_MAIN
+    )
+    s.find.side_effect = lambda key, **kw: {
+        "infra_overview": (181, 186),
+        "confirm_blue": True,
+    }.get(key)
+
+    def tap(point, **kw):
+        nonlocal now
+        if point == (181, 186):
+            show(s, before)
+            return
+        if case == "expired":
+            now = 46
+        if case == "timeout":
+            raise AgentSelectionNotReady()
+        if case == "cancel":
+            raise MowerExit()
+        if case == "device":
+            raise DeviceRecoveryError()
+        show(s, page if case == "ok" else wrong)
+
+    s.tap = Mock(side_effect=tap)
+    cleared = []
+    s.clear_agent_selection = Mock(
+        side_effect=lambda room: cleared.append((room, s.recog.img is page))
+    )
+    s.agent_station_filter = Mock(return_value="全部")
+    s.wait_for_agent_page = Mock(return_value=[])
+    s.back_to_infrastructure = Mock(side_effect=lambda: show(s, idle_map()))
+    s.enter_room.side_effect = lambda *a, **kw: show(s, page)
+    if case in ("cancel", "device"):
+        with pytest.raises(MowerExit if case == "cancel" else DeviceRecoveryError):
+            s._scan_card_moods(initial=True, workshop=True)
+    else:
+        s._scan_card_moods(initial=True, workshop=True)
+    assert [call.args[0] for call in s.tap.call_args_list] == [(181, 186), (1020, 585)]
+    if case in ("wrong_room", "timeout"):
+        s.enter_room.assert_called_once_with("factory", max_attempts=1)
+    else:
+        s.enter_room.assert_not_called()
+    if case in ("ok", "wrong_room", "timeout"):
+        assert cleared == [("factory", True)]
+        s.wait_for_agent_page.assert_called()
+    else:
+        assert not cleared
+        s.wait_for_agent_page.assert_not_called()
+    s.tap_confirm.assert_not_called()

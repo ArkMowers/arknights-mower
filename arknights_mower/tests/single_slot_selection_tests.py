@@ -221,9 +221,10 @@ def test_single_slot_retry_cancels_actual_card_before_selecting_target(
     assert events == expected_events
 
 
+@pytest.mark.parametrize("overview", [False, True])
 @pytest.mark.parametrize("already_clear", [False, True])
 def test_single_slot_clear_uses_captured_card_and_observes_feedback(
-    monkeypatch, selection_module, already_clear
+    monkeypatch, selection_module, already_clear, overview
 ):
     from arknights_mower.utils.character_recognize import operator_list
 
@@ -239,6 +240,8 @@ def test_single_slot_clear_uses_captured_card_and_observes_feedback(
     monkeypatch.setattr(config, "conf", config.Conf(performance_mode="high"))
     solver = selection_module.BaseMixin()
     solver.op_data = SimpleNamespace(plan={ROOM: [object()]})
+    if overview:
+        solver._overview = SimpleNamespace(room=ROOM, single_production_slot=True)
     solver.recog = SimpleNamespace(
         w=1920,
         h=1080,
@@ -597,15 +600,17 @@ def test_right_side_single_selection_clear_without_static_staff(
     assert solver.recog.img is cleared_image
 
 
-def test_recycling_selection_keeps_clear_button(selection_module):
+@pytest.mark.parametrize("room", ["recycle", ROOM])
+def test_multislot_selection_keeps_clear_button(selection_module, room):
     solver = selection_module.BaseMixin()
-    solver.op_data = SimpleNamespace(plan={"recycle": [object(), object()]})
+    solver._overview = SimpleNamespace(room=room, single_production_slot=False)
+    solver.op_data = SimpleNamespace(plan={room: [object(), object()]})
     solver.recog = SimpleNamespace(w=1920, h=1080)
     solver.tap = Mock()
     solver.switch_arrange_order = Mock()
     solver.wait_for_cleared_selection = Mock()
 
-    solver.clear_agent_selection("recycle")
+    solver.clear_agent_selection(room)
 
     solver.tap.assert_called_once()
     assert solver.tap.call_args.args == ((729.6, 1026.0),)
