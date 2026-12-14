@@ -26,7 +26,13 @@ FIXTURES = Path(__file__).parent / "fixtures" / "overview"
 
 
 def frame(name):
-    return cv2.cvtColor(cv2.imread(str(FIXTURES / f"{name}.webp")), cv2.COLOR_BGR2RGB)
+    image = cv2.cvtColor(cv2.imread(str(FIXTURES / f"{name}.webp")), cv2.COLOR_BGR2RGB)
+    # 原始脱敏图遮掉了岗位头像，只补回核对短名所需的灰度区域。
+    samples = {"records": (487, 0), "gold": (132, 78), "trade": (767, 156)}
+    if name in samples:
+        y, offset = samples[name]
+        image[y + 44 : y + 122, 1140:1238] = frame("slot_samples")[offset : offset + 78]
+    return image
 
 
 def show(solver, image):
@@ -50,8 +56,7 @@ def test_selected_facility(name, title, agents, product):
     tab = screen.overview_tab(image)
     assert tab == ("rest" if name == "dorm" else "work")
     y = screen.cards(image, tab)[title]
-    # 杰西卡、调香师也可能出现在滚动长名中，用相同的第二帧确认静止。
-    result = screen.read_overview(image, SAMPLED, title, y, 5, previous=image.copy())
+    result = screen.read_overview(image, SAMPLED, title, y, 5)
     assert result.product == product
     assert [slot.name for slot in result.slots] == agents + [""] * (5 - len(agents))
     assert [slot.mood for slot in result.slots if slot.name] == [
@@ -391,6 +396,8 @@ def test_dorm_switch_accepts_other_five_residents(staff):
     target = dorm_one(occupied=True)
     target[751:895, 40:239] = frame("records")[751:895, 40:239]
     target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    target[226:304, 1140:1238] = frame("slot_samples")[:78]
+    target[226:304, 1644:1742] = frame("slot_samples")[78:156]
     s.tap = Mock(side_effect=lambda *a, **kw: show(s, target))
     enter_staffing_room(s, "dormitory_1")
     rows = s.get_agent_from_room("dormitory_1", force_mood=True)
@@ -873,13 +880,11 @@ def test_short_name_matching_long_suffix_needs_new_evidence(staff, second):
     s.recog.update.side_effect = refresh
     result = session.read(3, False)
     s.recog.update.assert_called_once()
-    if second == "shifted":
+    if second != "scrolling":
         assert result is None
         s.enter_room.assert_called_once_with("room_1_1")
     else:
-        assert result.slots[0].name == (
-            "艾雅法拉" if second == "still" else "纯烬艾雅法拉"
-        )
+        assert result.slots[0].name == "纯烬艾雅法拉"
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -910,3 +915,59 @@ def test_dorm_switch_rejects_long_name_and_its_short_suffix(staff, reverse):
     enter_staffing_room(s, "dormitory_1")
     s.enter_room.assert_called_once_with("dormitory_1")
     assert s.op_data.get_current_room("dormitory_1", True) == old
+
+
+@pytest.mark.parametrize("offset", [90, 91, 92])
+def test_unrelated_short_name_cannot_bypass_dorm_switch(staff, offset):
+    from arknights_mower.utils.character_recognize import OP_SELECT
+
+    s = staff
+    source = frame("dorm")
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    template = OP_SELECT["寒芒克洛丝"]
+    x, y, w, h = cv2.boundingRect(template)
+    for image, left in [(source, 0), (target, offset)]:
+        field = image[751:793, 40:239]
+        field[:] = 199
+        text = template[y : y + h, x + left : x + w][:, :141]
+        field[10 : 10 + h, 5 : 5 + text.shape[1]][text > 0] = 51
+    assert screen.dorm_names(source) == {
+        "寒芒克洛丝",
+        "松果",
+        "罗比菈塔",
+        "泡普卡",
+        "远山",
+    }
+    s._overview.room = "dormitory_2"
+    show(s, source)
+    s.tap = Mock(side_effect=lambda *a, **kw: show(s, target))
+    s.enter_room.side_effect = RuntimeError("改为进房核对")
+    old = s.op_data.get_current_room("dormitory_1", True)
+    with pytest.raises(RuntimeError, match="改为进房核对"):
+        enter_staffing_room(s, "dormitory_1")
+        s.get_agent_from_room("dormitory_1", force_mood=True)
+    assert s.op_data.get_current_room("dormitory_1", True) == old
+
+
+@pytest.mark.parametrize("case", ["covered", "other_slot", "missing", "flat"])
+def test_short_name_needs_its_own_avatar(monkeypatch, case):
+    from arknights_mower.utils import resource_pkg
+
+    image = frame("records")
+    if case == "covered":
+        image[531:609, 1140:1238] = 0
+    elif case == "other_slot":
+        image[531:609, 1140:1238] = frame("slot_samples")[78:156]
+    elif case == "flat":
+        from arknights_mower.utils import image as image_utils
+
+        monkeypatch.setattr(
+            image_utils, "loadimg", lambda *a, **kw: np.zeros((96, 96), dtype=np.uint8)
+        )
+    else:
+        monkeypatch.setattr(
+            resource_pkg, "resource_ui_path", lambda _: FIXTURES / "missing.webp"
+        )
+    assert screen.read_overview(image, SAMPLED, "制造站1", 487, 3) is None

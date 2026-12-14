@@ -178,7 +178,6 @@ class StaffingOverview:
             )
             if reading is None and needs_name_refresh(img):
                 # 姓名消失或与长名片段重合时只补一帧，重新核对房间和整份名单。
-                previous = img
                 solver.recog.update()
                 img = solver.recog.img
                 if cards(img, self.tab).get(self.title) == y:
@@ -188,7 +187,6 @@ class StaffingOverview:
                         self.title,
                         y,
                         length,
-                        previous=previous,
                     )
             if reading is not None and not (
                 need_product

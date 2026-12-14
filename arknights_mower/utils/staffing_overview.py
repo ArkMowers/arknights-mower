@@ -15,6 +15,7 @@ from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
 _COLORS = {"制造站": (255, 204, 0), "贸易站": (51, 204, 255), "发电站": (204, 255, 102)}
 _TRADE_LABELS = {v.strategy_name: k for k, v in TRADE_PRODUCTS.items()}
 _SLOT_TOPS = tuple(751 + 48 * index for index in range(5))
+_LONG_NAME_WIDTH = 130
 
 
 @dataclass(frozen=True)
@@ -112,14 +113,23 @@ def _resident_name(field):
     _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
     left, top, width, height = cv2.boundingRect(ink)
     # 四个汉字约 122 像素。完整短名沿用原来的整字段匹配。
-    if width < 130:
+    if width < _LONG_NAME_WIDTH:
         # 静止姓名从左侧留白后开始。贴边、偏移或缺笔的片段不能按短名读取。
         if not 0 < left <= 7 or left + width >= ink.shape[1]:
             return ""
         name = match_operator_name(field, dark_text=True)
-        if not name or abs(cv2.boundingRect(OP_SELECT[name])[2] - width) > 4:
+        if not name:
             return ""
-        return name
+        # 长名残片也可能命中无关短名，例如“洛丝”误读成“洛洛”。核对完整笔画。
+        template = OP_SELECT[name]
+        x, y, w, h = cv2.boundingRect(template)
+        if abs(w - width) > 4 or abs(h - height) > 2:
+            return ""
+        sample = cv2.resize(ink[top : top + height, left : left + width], (w, h))
+        score = cv2.matchTemplate(
+            template[y : y + h, x : x + w], sample, cv2.TM_CCORR_NORMED
+        )
+        return name if score[0, 0] >= 0.8 else ""
     if not 18 <= height <= 33 or top == 0 or top + height >= len(ink):
         return ""
     # 滚动窗口两端可能截断笔画。模板按可见字高缩放，保留一像素高度误差。
@@ -158,8 +168,37 @@ def _longer_names(name):
     return {
         other
         for other, template in OP_SELECT.items()
-        if name != other and name in other and cv2.boundingRect(template)[2] > 141
+        if name != other
+        and name in other
+        and cv2.boundingRect(template)[2] >= _LONG_NAME_WIDTH
     }
+
+
+def _avatar_matches(img, y, index, name):
+    """只核实有歧义的短名。头像资源缺失、换装或遮挡时由房间复核。"""
+    from arknights_mower.utils.image import loadimg
+    from arknights_mower.utils.path import get_internal_path
+    from arknights_mower.utils.resource_pkg import resource_ui_path
+
+    asset = f"avatar/{name}.webp"
+    path = resource_ui_path(asset)
+    if path is None:
+        path = get_internal_path("ui/public") / asset
+        if not path.is_file():
+            path = get_internal_path("ui/dist") / asset
+    try:
+        avatar = loadimg(str(path), gray=True)
+        if avatar is None:
+            return False
+        # 避开头像边框、心情图标和下方的工作状态文字。
+        sample = cv2.resize(avatar, (150, 150))[25:95, 32:118]
+        x = 946 + 168 * index
+        slot = cv2.cvtColor(img[y + 44 : y + 122, x + 26 : x + 124], cv2.COLOR_RGB2GRAY)
+        if np.ptp(sample) == 0 or np.ptp(slot) == 0:
+            return False
+        return cv2.matchTemplate(slot, sample, cv2.TM_CCOEFF_NORMED).max() >= 0.82
+    except (OSError, cv2.error, ValueError):
+        return False
 
 
 def needs_name_refresh(img):
@@ -230,7 +269,7 @@ def _slot(row, dorm):
     return Slot(name, mood, seconds) if seconds else None
 
 
-def read_overview(img, captured_at, title, y, length, *, previous=None):
+def read_overview(img, captured_at, title, y, length):
     dorm = title.startswith("宿舍")
     if not isinstance(captured_at, datetime) or not selected(img, title, y):
         return None
@@ -242,14 +281,9 @@ def read_overview(img, captured_at, title, y, length, *, previous=None):
             return None
         if dorm and not _bed_matches(img, y, i, bool(slot.name)):
             return None
-        if _longer_names(slot.name):
-            if previous is None:
-                return None
-            # 只比较两帧的姓名笔画位置。时间与心情一律取本帧。
-            before = previous[top : top + 42, 45:186, 0] < 140
-            current = img[top : top + 42, 45:186, 0] < 140
-            if np.count_nonzero(before != current) > 0.05 * np.count_nonzero(current):
-                return None
+        # 动画停顿时两帧也可能完全一样，不能用重复的姓名像素确认身份。
+        if _longer_names(slot.name) and not _avatar_matches(img, y, i, slot.name):
+            return None
         if slot.name:
             if i >= length:
                 return None
