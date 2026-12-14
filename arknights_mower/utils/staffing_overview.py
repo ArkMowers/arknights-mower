@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 
+import cv2
 import numpy as np
 
 from arknights_mower.utils import rapidocr
@@ -13,6 +14,7 @@ from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
 
 _COLORS = {"制造站": (255, 204, 0), "贸易站": (51, 204, 255), "发电站": (204, 255, 102)}
 _TRADE_LABELS = {v.strategy_name: k for k, v in TRADE_PRODUCTS.items()}
+_SLOT_TOPS = tuple(751 + 48 * index for index in range(5))
 
 
 @dataclass(frozen=True)
@@ -102,16 +104,61 @@ def selection_matches(img, title):
     return _text(img[134:202, 40:280]) == title
 
 
+def _resident_name(field):
+    """总览只显示 141 像素宽的姓名。长名按可见字形在完整模板中横向定位。"""
+    from arknights_mower.utils.character_recognize import OP_SELECT, match_operator_name
+
+    gray = cv2.cvtColor(field[:, 5:146], cv2.COLOR_RGB2GRAY)
+    _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+    _, top, width, height = cv2.boundingRect(ink)
+    # 四个汉字约 122 像素。完整短名沿用原来的整字段匹配。
+    if width < 130:
+        return match_operator_name(field, dark_text=True)
+    if not 18 <= height <= 33 or top == 0 or top + height >= len(ink):
+        return ""
+    # 滚动窗口两端可能截断笔画。模板按可见字高缩放，保留一像素高度误差。
+    sample = ink[top : top + height, 2:-2]
+    best = runner_up = 0
+    result = ""
+    for name, template in OP_SELECT.items():
+        x, y, w, h = cv2.boundingRect(template)
+        if not h:
+            continue
+        score = 0
+        for target in (height - 1, height, height + 1):
+            scale = target / h
+            if w * scale < sample.shape[1] - 2:
+                continue
+            scaled = cv2.resize(
+                template[y : y + h, x : x + w], None, fx=scale, fy=scale
+            )
+            padded = cv2.copyMakeBorder(scaled, 2, 2, 5, 5, cv2.BORDER_CONSTANT)
+            score = max(
+                score, cv2.matchTemplate(padded, sample, cv2.TM_CCORR_NORMED).max()
+            )
+        if score > best:
+            result, runner_up, best = name, best, score
+        else:
+            runner_up = max(runner_up, score)
+    return result if best >= 0.80 and best - runner_up >= 0.08 else ""
+
+
+def faded_name(img):
+    """姓名消失时心情数字仍为深色，空位的“未进驻”为浅色。"""
+    return any(
+        img[y : y + 42, 40:239].min() > 105 and img[y : y + 42, 239:362].min() <= 105
+        for y in _SLOT_TOPS
+    )
+
+
 def dorm_names(img):
     """切换宿舍前后，两个房间不应同时出现同一名住客。"""
-    from arknights_mower.utils.character_recognize import match_operator_name
-
     names = set()
-    for i in range(5):
-        field = img[751 + 48 * i : 793 + 48 * i, 40:239]
-        if field.min() > 105:
+    for y in _SLOT_TOPS:
+        field = img[y : y + 42, 40:239]
+        if field.min() > 105 and img[y : y + 42, 239:362].min() > 105:
             continue
-        name = match_operator_name(field, dark_text=True)
+        name = _resident_name(field)
         if not name:
             return None
         names.add(name)
@@ -134,14 +181,12 @@ def _bed_matches(img, y, index, occupied):
 
 
 def _slot(row, dorm):
-    from arknights_mower.utils.character_recognize import match_operator_name
-
     value = _text(row[:, 239:362])
     name_field = row[:, 40:239]
     if value == "未进驻" and name_field.min() > 105:
         return Slot()
     match = re.fullmatch(r"([0-9]|1[0-9]|2[0-4])/24", value)
-    if not match or not (name := match_operator_name(name_field, dark_text=True)):
+    if not match or not (name := _resident_name(name_field)):
         return None
     mood = int(match[1])
     clock = row[:, 430:565]
@@ -167,8 +212,8 @@ def read_overview(img, captured_at, title, y, length):
         return None
     slots = []
     names = set()
-    for i in range(5):
-        slot = _slot(img[751 + 48 * i : 793 + 48 * i], dorm)
+    for i, top in enumerate(_SLOT_TOPS):
+        slot = _slot(img[top : top + 42], dorm)
         if slot is None or slot.name in names:
             return None
         if dorm and not _bed_matches(img, y, i, bool(slot.name)):

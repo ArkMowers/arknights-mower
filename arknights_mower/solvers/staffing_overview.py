@@ -8,6 +8,7 @@ from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.staffing_overview import (
     cards,
     dorm_names,
+    faded_name,
     overview_tab,
     read_overview,
     selected,
@@ -171,9 +172,18 @@ class StaffingOverview:
         solver = self.solver
         y = self.locate()
         if y is not None:
+            img = solver.recog.img
             reading = read_overview(
-                solver.recog.img, solver.recog.capture_started_at, self.title, y, length
+                img, solver.recog.capture_started_at, self.title, y, length
             )
+            if reading is None and faded_name(img):
+                # 滚动重置时姓名可能完全消失。只补一帧，重新核对房间和整份名单。
+                solver.recog.update()
+                img = solver.recog.img
+                if cards(img, self.tab).get(self.title) == y:
+                    reading = read_overview(
+                        img, solver.recog.capture_started_at, self.title, y, length
+                    )
             if reading is not None and not (
                 need_product
                 and self.title.startswith(("贸易站", "制造站"))

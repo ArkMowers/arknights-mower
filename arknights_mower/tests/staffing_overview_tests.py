@@ -721,3 +721,107 @@ def test_free_bed_selection_confirms_idle_before_clicking(staff, monkeypatch, sl
     assert s.op_data.unverified_idle == {"砾"}
     s._select_named_card.assert_called_once()
     assert s._select_named_card.call_args.args[0] == "结城理"
+
+
+def scrolling_row(index):
+    # 模拟器同一岗位的开头、中段、末尾、淡出和消失帧。
+    rows = frame("scrolling_names")
+    return rows[index * 42 : (index + 1) * 42]
+
+
+@pytest.mark.parametrize("index", range(4))
+def test_scrolling_name_matches_the_same_operator_in_both_lists(index):
+    image = frame("orundum")
+    image[751:793, 40:565] = scrolling_row(index)
+    y = screen.cards(image, "work")["贸易站1"]
+    result = screen.read_overview(image, SAMPLED, "贸易站1", y, 3)
+    assert result.slots[0].name == "纯烬艾雅法拉"
+    assert result.slots[0].mood == 23
+    assert result.slots[0].seconds > 0
+    assert screen.dorm_names(image) == {"纯烬艾雅法拉"}
+
+
+@pytest.mark.parametrize("second", ["clear", "changed", "invisible"])
+def test_invisible_name_is_not_a_vacancy_and_refresh_rechecks_room(staff, second):
+    image = frame("orundum")
+    image[751:793, 40:565] = scrolling_row(4)
+    assert screen.dorm_names(image) is None
+    s = staff
+    show(s, image)
+    session = s._overview
+    session.room = "room_1_1"
+    session.titles[session.room] = "贸易站1"
+    assert session.enter(session.room)
+    later = SAMPLED + timedelta(seconds=1)
+
+    def refresh():
+        updated = frame("gold") if second == "changed" else frame("orundum")
+        updated[751:793, 40:565] = scrolling_row(4 if second == "invisible" else 2)
+        show(s, updated)
+        s.recog.capture_started_at = later
+
+    s.recog.update.side_effect = refresh
+    result = session.read(3, False)
+    s.recog.update.assert_called_once()
+    if second != "clear":
+        assert result is None
+        s.enter_room.assert_called_once_with("room_1_1")
+    else:
+        assert result.captured_at == later
+        assert result.slots[0].name == "纯烬艾雅法拉"
+        s.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "name,height",
+    [
+        ("泰拉大陆调查团", 29),
+        ("凯尔希·思衡托", 29),
+        ("维娜·维多利亚", 29),
+        ("Miss.Christine", 23),
+        ("CONFESS-47", 23),
+        ("缄默德克萨斯", 29),
+        ("德克萨斯", 29),
+        ("艾雅法拉", 29),
+    ],
+)
+def test_name_window_handles_different_font_sizes_and_full_suffixes(name, height):
+    from arknights_mower.utils.character_recognize import OP_SELECT
+
+    template = OP_SELECT[name]
+    x, y, w, h = cv2.boundingRect(template)
+    text = cv2.resize(
+        template[y : y + h, x : x + w], None, fx=height / h, fy=height / h
+    )
+    end = max(0, text.shape[1] - 141)
+    for left in {0, end // 2, end}:
+        field = np.full((42, 199, 3), 200, dtype=np.uint8)
+        visible = text[:, left : left + 141]
+        field[10 : 10 + height, 5 : 5 + visible.shape[1]][visible > 128] = 51
+        assert screen._resident_name(field) == name
+
+
+def test_indistinguishable_scrolling_names_require_room_readback(monkeypatch):
+    from arknights_mower.utils import character_recognize
+
+    template = character_recognize.OP_SELECT["纯烬艾雅法拉"]
+    # 两份模板只有滚出窗口的首字不同。
+    other = template.copy()
+    other[:, :30] = np.flip(other[:, :30], axis=1)
+    monkeypatch.setattr(character_recognize, "OP_SELECT", {"甲": template, "乙": other})
+    assert screen._resident_name(scrolling_row(2)[:, :199]) == ""
+
+
+def test_scrolling_does_not_count_as_a_dorm_change(staff):
+    s = staff
+    source = frame("dorm")
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    source[751:793, 40:239] = scrolling_row(0)[:, :199]
+    target[751:793, 40:239] = scrolling_row(2)[:, :199]
+    show(s, source)
+    s._overview.room = "dormitory_2"
+    s.tap = Mock(side_effect=lambda *a, **kw: show(s, target))
+    enter_staffing_room(s, "dormitory_1")
+    s.enter_room.assert_called_once_with("dormitory_1")
