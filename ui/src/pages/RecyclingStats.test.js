@@ -145,6 +145,39 @@ describe('回收站理论收益换算', () => {
   })
 })
 
+it('默认查询全时段，清空日期后回到全时段第一页，导出沿用当前范围', async ({ onTestFinished }) => {
+  const link = { click: vi.fn(), remove: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => link, body: { appendChild: vi.fn() } })
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:report', revokeObjectURL: vi.fn() })
+  onTestFinished(() => vi.unstubAllGlobals())
+  const html = await render(undefined, {
+    async act(page, axios) {
+      expect(axios.get.mock.lastCall[1].params).toEqual({ page: 1 })
+      const checkExport = async (params, period) => {
+        axios.get.mockResolvedValueOnce({ data: new Blob() })
+        await page.exportExcel()
+        expect(axios.get).toHaveBeenLastCalledWith(
+          expect.stringContaining('/report/recycling_history/export'),
+          { params, responseType: 'blob' }
+        )
+        expect(link.download).toBe(`回收站材料统计-${period}.xlsx`)
+      }
+      page.range.value = [new Date(2026, 9, 1).getTime(), new Date(2026, 9, 2).getTime()]
+      page.changeRange()
+      await vi.advanceTimersByTimeAsync(0)
+      await checkExport({ startDate: '2026-10-01', endDate: '2026-10-02' }, '2026-10-01-2026-10-02')
+      page.page.value = 2
+      page.range.value = null
+      page.changeRange()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(axios.get.mock.lastCall[1].params).toEqual({ page: 1 })
+      await checkExport({}, '全时段')
+      expect(link.click).toHaveBeenCalledTimes(2)
+    }
+  })
+  expect(html).toContain('次收取 · 全时段')
+})
+
 describe('材料品质悬浮明细', () => {
   function tooltip(page, index, percent) {
     const option = page.chart.value
@@ -438,7 +471,7 @@ describe('回收站上传状态与手动重试', () => {
       }
     })
     expect(html).toContain('回收站统计读取失败')
-    expect(html).toContain('第 1 页')
+    expect(html).toContain('全时段的第 1 页')
     expect(html).toContain('已上传')
     expect(html).not.toContain('正在读取回收站统计')
   })
