@@ -41,6 +41,9 @@ def staffing_batch(function):
         ):
             return function(solver, *args, **kwargs)
         previous = getattr(solver, "_overview", None)
+        if isinstance(previous, StaffingOverview):
+            # 初始化的设施巡检与选人页扫描共用一次总览，只有外层负责退出。
+            return function(solver, *args, **kwargs)
         session = StaffingOverview(solver)
         solver._overview = session
         try:
@@ -209,15 +212,39 @@ class StaffingOverview:
             if tab == self.tab:
                 return True
             if tab:
-                self.solver.tap(
-                    (1700 if self.tab == "rest" else 1450, 55), interval=0.4
-                )
-                return any(
-                    overview_tab(frame) == self.tab
-                    for frame in self._transition_frames()
-                )
+                return self._switch_tab(img, tab)
         # 慢截图可能用尽切页预算。回到进房流程前重新确认当前页面。
         self.solver.recog.update()
+        return False
+
+    def _switch_tab(self, img, tab):
+        button = (1700 if self.tab == "rest" else 1450, 55)
+        before = cards(img, tab)
+        self.solver.tap(button, interval=0.4)
+        for frame in self._transition_frames():
+            if overview_tab(frame) == self.tab:
+                return True
+            rows = cards(frame, tab)
+            # 打开总览后列表仍可能自动滚动，期间的点击会被忽略。
+            if any(
+                abs(rows[key] - before[key]) > 1 for key in rows.keys() & before.keys()
+            ):
+                break
+        else:
+            return False
+        # 旧页的同一张卡片确实移动且列表停稳，才允许补点一次。
+        self.solver.recog.update()
+        for frame in self._transition_frames(scrolling=True):
+            if overview_tab(frame) == self.tab:
+                return True
+            current = cards(frame, tab)
+            if current and current == rows:
+                self.solver.tap(button, interval=0.4)
+                return any(
+                    overview_tab(fresh) == self.tab
+                    for fresh in self._transition_frames()
+                )
+            rows = current
         return False
 
     def _after_scroll(self, previous):
@@ -301,7 +328,7 @@ class StaffingOverview:
 
     def open_card_scan(self, room):
         try:
-            if not self.enter(room):
+            if self.room != room and not self.enter(room):
                 return False
             self.solver._open_room_selection(room)
             return True
@@ -395,7 +422,7 @@ class StaffingOverview:
                 return y
         return None
 
-    def read(self, length, need_product, *, allow_record_category=False):
+    def read(self, length, need_product):
         solver = self.solver
         y = self.locate()
         if y is not None:
@@ -408,7 +435,6 @@ class StaffingOverview:
                     y,
                     length,
                     need_product=need_product,
-                    allow_record_category=allow_record_category,
                     selection_names=self._selection_names,
                 )
                 if reading is not None:

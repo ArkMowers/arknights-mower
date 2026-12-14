@@ -253,11 +253,8 @@ def selected(img, title, y):
     return detail_title(img) == expected
 
 
-def selection_matches(img, title):
-    return (
-        title in FACILITY_ORDER
-        and _facility_title(img[134:202, 40:220], "selection") == title
-    )
+def selection_title(img):
+    return _facility_title(img[134:202, 40:220], "selection")
 
 
 def _resident_name(field):
@@ -390,7 +387,6 @@ def read_overview(
     length,
     *,
     need_product=False,
-    allow_record_category=False,
     selection_names=None,
 ):
     dorm = title.startswith("宿舍")
@@ -417,23 +413,14 @@ def read_overview(
             return None
     product = None
     if title.startswith(("制造站", "贸易站")):
-        # 作战记录等级和源石碎片配方须进房核实。
+        # 排班表只支持中级作战记录。源石碎片有两种配方，不能按类别推断。
         labels = ("贵金属", "作战记录") if title.startswith("制造站") else _TRADE_LABELS
         label = _label(img[y + 61 : y + 105, 656:789], labels)
-        if title.startswith("制造站") and label == "贵金属":
-            product = "gold"
-        elif title.startswith("贸易站"):
+        if title.startswith("制造站"):
+            product = {"贵金属": "gold", "作战记录": "exp3"}.get(label)
+        else:
             product = _TRADE_LABELS.get(label)
-        if (
-            need_product
-            and candidates
-            and not product
-            and not (
-                allow_record_category
-                and title.startswith("制造站")
-                and label == "作战记录"
-            )
-        ):
+        if need_product and candidates and not product:
             return None
     # 长名停在短名片段时先核对同岗头像。换装或遮挡导致匹配不明时整间只进一次选人页。
     if any(len(names) > 1 for names in candidates.values()):
