@@ -111,7 +111,10 @@ from arknights_mower.utils.calculated_mood import (
     finish_mood_calculation,
     log_mood_calculation,
 )
-from arknights_mower.utils.character_recognize import estimate_agent_mood
+from arknights_mower.utils.character_recognize import (
+    estimate_agent_mood,
+    idle_card_confirmed,
+)
 from arknights_mower.utils.crash_recovery import is_memory_error
 from arknights_mower.utils.csleep import MowerExit, csleep
 from arknights_mower.utils.datetime import (
@@ -6285,6 +6288,7 @@ class BaseSchedulerSolver(
         scan_names = set(agent_list)
         station_scope = "全部"
         protected_cards = set()
+        refine = None
         if not workshop and not mastery:
             stationed = {
                 name for name, op in self.op_data.operators.items() if op.current_room
@@ -6353,7 +6357,16 @@ class BaseSchedulerSolver(
                     if name:
                         observed_names.add(name)
                     mood = estimate_agent_mood(self.recog.img, scope)
-                    if name and name not in protected_cards:
+                    # “全部”还会显示未巡检设施的驻员，位置缓存为空不能证明空闲。
+                    if (
+                        name
+                        and name not in protected_cards
+                        and (
+                            refine is None
+                            or name in refine
+                            or idle_card_confirmed(self.recog.img, scope)
+                        )
+                    ):
                         if mood is None:
                             unreadable_names.add(name)
                             if first_observation:
@@ -21709,7 +21722,7 @@ class BaseSchedulerSolver(
                 )
                 if charge_transition:
                     record_kwargs["preserve_depletion_rate"] = True
-                if overview is not None and not retain_dorm_time and update_time:
+                if overview is not None and update_time:
                     # 整数心情跨档不能证明实际消耗了一整点。
                     record_kwargs["learn_work_rate"] = False
                 record_kwargs.update(recovery_context)

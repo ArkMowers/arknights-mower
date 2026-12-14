@@ -135,16 +135,21 @@ def test_agent_action_schema_adds_fiammetta_fields_to_legacy_table():
         )
         """
     )
+    connection.execute("INSERT INTO agent_action (name, mood) VALUES ('夕', 15.5)")
     record._tables_created = False
 
     record._ensure_tables(connection)
+    assert connection.execute(
+        "SELECT mood, mood_is_coarse FROM agent_action"
+    ).fetchone() == (15.5, 0)
 
     columns = [row[1] for row in connection.execute("PRAGMA table_info(agent_action)")]
-    assert columns[-4:] == [
+    assert columns[-5:] == [
         "related_operator",
         "mood_event",
         "context_key",
         "current_index",
+        "mood_is_coarse",
     ]
     connection.close()
     record._tables_created = False

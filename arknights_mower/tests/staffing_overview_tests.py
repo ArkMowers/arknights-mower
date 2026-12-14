@@ -558,3 +558,48 @@ def test_initial_cards_refine_only_observed_overview_residents(
         assert data.mood_model.moods[op.name] == pytest.approx(op.mood, abs=0.05)
     s.wait_for_agent_page.assert_called_once()
     s.back_to_infrastructure.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "card", ["working", "idle", "unreadable", "second_row_working", "second_row_idle"]
+)
+def test_all_cards_require_idle_evidence_before_filling_beds(staff, card):
+    from arknights_mower.utils.character_recognize import operator_list
+    from arknights_mower.utils.scheduler_task import try_add_release_dorm
+
+    s = staff
+    data = s.op_data
+    assert not data.operators["陈"].current_room
+    s.defer_backup_plan_until_mood_read = True
+    s._initial_overview_moods = {}
+    image = cv2.cvtColor(
+        cv2.imread(str(FIXTURES.parent / "selection/dorm4_mood_20261123.jpg")),
+        cv2.COLOR_BGR2RGB,
+    )
+    cards = dict(operator_list(image))
+    scope = cards[
+        {
+            "working": "砾",
+            "second_row_working": "森蚺",
+            "second_row_idle": "虎狼丸",
+        }.get(card, "结城理")
+    ]
+    if card == "unreadable":
+        x, y = scope[0]
+        image[y - 375 : y - 320, x : x + 120] = 110
+    show(s, image)
+    s.find = Mock(return_value=True)
+    s.tap = Mock()
+    s.agent_station_filter = Mock(return_value="宿舍锁定")
+    s.back_to_infrastructure = Mock()
+    s.wait_for_agent_page = Mock(return_value=[("陈", scope)])
+    s.swipe_agent_page = Mock(return_value=(1, None))
+    s.same_agent_page = Mock(return_value=True)
+    s._read_initial_card_mood()
+    s.agent_station_filter.assert_any_call("全部")
+    tasks = []
+    try_add_release_dorm({}, None, data, tasks)
+    planned = {name for task in tasks for row in task.plan.values() for name in row}
+    assert ("陈" in planned) is card.endswith("idle")
+    assert ("陈" in data.dorm_mood_estimates) is card.endswith("idle")
+    assert ("陈" in data.mood_model.moods) is card.endswith("idle")
