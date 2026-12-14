@@ -771,9 +771,66 @@ def test_matching_wrong_landscape_size_does_not_restart(
         env.clock.sleep(30)
     assert not env.simulator.actions
     assert result.error.code == "frame_size_mismatch"
+    assert not env.session.adb.actions
     assert f"{width}×{height}" in result.error.message
     output = gzip_frame(rgba_frame(modern=True))
     assert env.control.recover().ok
+    assert not env.simulator.actions
+
+
+@capture_backends
+@pytest.mark.parametrize("missing", ["once", "persistent"])
+def test_unreadable_display_does_not_turn_landscape_into_restart(ui_session, missing):
+    env = ui_session
+    adb = env.session.adb
+    adb.frame = (1280, 720)
+    adb.size = "Physical size: 1280x720"
+    assert env.control.recover().error.code == "frame_size_mismatch"
+
+    def display_size(*args):
+        if missing == "persistent":
+            return ""
+        if adb.display_size.call_count == 1:
+            raise TimeoutError("wm size")
+        return adb.size
+
+    adb.display_size = Mock(side_effect=display_size)
+    for _ in range(3):
+        env.clock.sleep(30)
+        result = env.control.recover()
+        assert not result.ok
+        assert not env.simulator.actions
+    assert adb.display_size.call_count > 3
+    assert env.session.last.code == (
+        "frame_size_mismatch" if missing == "once" else "frame_unconfirmed"
+    )
+
+
+@capture_backends
+@pytest.mark.parametrize("previous", ["disconnect", "size"])
+def test_one_corrupt_frame_after_non_failure_does_not_restart(
+    ui_session, monkeypatch, previous
+):
+    from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
+    from arknights_mower.tests.screenshot_fixtures import gzip_frame, rgba_frame
+
+    env = ui_session
+    if previous == "disconnect":
+        use_adb_sockets(env, monkeypatch, lambda: CaptureSocket(b""))
+    else:
+        env.session.adb.frame = (1280, 720)
+        env.session.adb.size = "Physical size: 1280x720"
+    assert not env.control.recover().ok
+    env.clock.sleep(30)
+    shots = Mock(
+        side_effect=[
+            CaptureSocket(b"bad frame"),
+            CaptureSocket(gzip_frame(rgba_frame(modern=True))),
+        ]
+    )
+    use_adb_sockets(env, monkeypatch, shots)
+    assert env.control.recover().ok
+    assert shots.call_count == 2
     assert not env.simulator.actions
 
 
@@ -879,6 +936,45 @@ def expire_before_first_stop(env, monkeypatch):
     env.clock.sleep(30)
 
     return probe, frame
+
+
+@droidcast_session
+@pytest.mark.parametrize("stage", ["reset", "eof", "persistent", "changed"])
+def test_disconnect_before_pending_stop_retries_in_same_budget(
+    ui_session, monkeypatch, stage
+):
+    from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
+    from arknights_mower.tests.screenshot_fixtures import gzip_frame, rgba_frame
+
+    env = ui_session
+    expire_before_first_stop(env, monkeypatch)
+    interrupted = CaptureSocket(b"")
+    if stage == "reset":
+        interrupted.recv = Mock(
+            side_effect=[b"OKAY", b"OKAY", ConnectionResetError("read")]
+        )
+    if stage == "changed":
+        env.simulator.serial = "USB-C"
+        env.session.adb.rows = [("USB-C", "device")]
+    shots = Mock(
+        side_effect=[interrupted, CaptureSocket(gzip_frame(rgba_frame(modern=True)))]
+    )
+    if stage == "persistent":
+        shots.side_effect = lambda: CaptureSocket(b"")
+    use_adb_sockets(env, monkeypatch, shots)
+    begin = env.clock.now
+    result = env.control.recover()
+    assert not env.simulator.actions
+    if stage == "persistent":
+        assert not result.ok and shots.call_count > 1
+        assert env.clock.now - begin == env.session.policy.timeout
+        return
+    if stage == "changed":
+        assert not result.ok and shots.call_count == 1
+        return
+    assert result.ok and result.serial == "USB-A"
+    assert shots.call_count == 2
+    assert env.clock.now - begin < env.session.policy.timeout
 
 
 @droidcast_session

@@ -38,11 +38,9 @@ from arknights_mower.utils.log import logger
 
 # The decoded frame the 1920x1080 templates require.
 REQUIRED_DISPLAY_SIZE = [1920, 1080]
-# Only frame_failed can confirm a restart. Keep checking transient errors and
-# configured display sizes within the original recovery budget.
-FRAME_WAIT_CODES = frozenset(
-    {"frame_failed", "frame_unconfirmed", "frame_size_mismatch"}
-)
+# 普通截图的准备时间会缩短首字节等待。只有标准 ADB 复核失败才能确认故障。
+FRAME_PROBE_CODES = frozenset({"frame_failed", "frame_wait_limited"})
+FRAME_WAIT_CODES = FRAME_PROBE_CODES | {"frame_unconfirmed", "frame_size_mismatch"}
 RETRYABLE_WAIT_CODES = FRAME_WAIT_CODES | {"manager_timeout"}
 # The one failure that only says the transaction ran out of time; a verdict with
 # an observed reason is more useful and replaces it wherever one exists.
@@ -75,7 +73,11 @@ class ReadinessResult:
     mumu_created_timestamp: str = ""
 
     def confirms_frame_failure(self, previous: "ReadinessResult") -> bool:
-        return self.code == "frame_failed" and self.same_endpoint(previous)
+        return (
+            previous.code in FRAME_PROBE_CODES
+            and self.code == "frame_failed"
+            and self.same_endpoint(previous)
+        )
 
     def same_endpoint(self, other: "ReadinessResult") -> bool:
         return (
@@ -217,6 +219,7 @@ class DeviceSession:
         self._launched_at: float | None = None
         self._startup_wait = 30.0
         self._boot_pending = False
+        self._pending_stop: InstanceUnresponsiveError | None = None
         self._shutdown = Event()
 
     @property
@@ -285,6 +288,7 @@ class DeviceSession:
         if (
             not self.can_restart_instance()
             or not self.policy.attempts
+            or previous.code not in FRAME_PROBE_CODES
             or previous.instance_state not in {"running", "starting"}
             or not previous.serial
             or failure.binding != self._restart_binding()
@@ -420,7 +424,7 @@ class DeviceSession:
                 action = self._restart_action(failure, observed, deadline)
                 if action != "retry":
                     break
-                # 管理器超时后，重试必须同时复核原实例和画面。
+                # 上次观察未能确认故障，重试时重新核对原实例和画面。
                 observed = None
                 self.clock.sleep(
                     min(self.policy.poll_interval, self._remaining(deadline))
@@ -462,6 +466,11 @@ class DeviceSession:
                 isinstance(failure, CaptureUnresponsiveError)
                 and not failure.start_requested
             ):
+                if observed.code in {
+                    "frame_unconfirmed",
+                    "frame_wait_limited",
+                } and observed.same_endpoint(failure.observation):
+                    return "retry"
                 if not observed.confirms_frame_failure(failure.observation):
                     raise SessionFailure(
                         observed,
@@ -511,7 +520,7 @@ class DeviceSession:
                 )
         return "retry" if self._startup_protected() else "restart"
 
-    def _restart_instance(self, deadline, *, stop, failure=None):
+    def _restart_instance(self, deadline, *, stop, failure):
         """一次关停及配对启动共用一次恢复动作和同一截止时间。"""
 
         def restart(timeout):
@@ -520,12 +529,11 @@ class DeviceSession:
                     raise SessionFailure(
                         self.last, "当前实例不允许自动关停或仍在启动保护期内。"
                     )
-                if failure is not None:
-                    failure.stop_requested = True
-                    failure.start_requested = False
-                logger.warning(
-                    "%s，正在关闭已绑定的模拟器实例", failure or "设备无响应"
-                )
+                self.record_restart_failure(failure)
+                failure.stop_requested = True
+                failure.start_requested = False
+                self._pending_stop = failure
+                logger.warning("%s，正在关闭已绑定的模拟器实例", failure)
                 if not self.simulator.stop(self.profile, timeout):
                     return False
             if not self._await_stopped(deadline):
@@ -535,8 +543,7 @@ class DeviceSession:
                     "已取消本次自动重启。",
                 )
             timeout = self._remaining(deadline)
-            if failure is not None:
-                failure.start_requested = True
+            failure.start_requested = True
             logger.info("模拟器已完全退出，正在重新启动原实例")
             return self._launch(timeout)
 
@@ -600,6 +607,7 @@ class DeviceSession:
         ):
             self._launched_at = None
             self._boot_pending = False
+            self._pending_stop = None
         self._startup_wait = max(0, startup_wait)
         if policy is not None:
             self.policy = policy
@@ -772,9 +780,15 @@ class DeviceSession:
         if not created:
             return profile
         if not self.profile.mumu_created_timestamp:
+            previous_binding = self._restart_binding()
             self.profile = self.profile.model_copy(
                 update={"mumu_created_timestamp": created}
             )
+            if (
+                self._pending_stop
+                and self._pending_stop.restart_binding == previous_binding
+            ):
+                self._pending_stop.restart_binding = self._restart_binding()
             propagate = getattr(self.adb, "bind", None)
             if propagate is not None:
                 propagate(self.profile)
@@ -1039,7 +1053,9 @@ class DeviceSession:
                     message=str(exc),
                 )
                 raise SessionFailure(self.last, str(exc)) from exc
-            if isinstance(exc, (IncompleteFrameProbe, *ADB_DISCONNECT_ERRORS)):
+            if isinstance(exc, IncompleteFrameProbe):
+                return False, "frame_wait_limited", str(exc)
+            if isinstance(exc, ADB_DISCONNECT_ERRORS):
                 return False, "frame_unconfirmed", str(exc)
             if isinstance(exc, FrameSizeMismatch):
                 return self._frame_size_failure(exc.dimensions, str(exc))
@@ -1056,13 +1072,18 @@ class DeviceSession:
 
     def _frame_size_failure(self, size, message):
         # Android 可能按竖屏报告设置。仅将设置换算为横屏，保留截图实际方向。
-        if (
-            self._display_size
-            and isinstance(size, (list, tuple))
-            and list(size) == sorted(self._display_size, reverse=True)
-            and size[0] > size[1]
-        ):
-            width, height = size
+        if not isinstance(size, (list, tuple)) or len(size) != 2:
+            return False, "frame_failed", message
+        width, height = size
+        if not isinstance(width, int) or not isinstance(height, int) or width <= height:
+            return False, "frame_failed", message
+        if not self._display_size:
+            return (
+                False,
+                "frame_unconfirmed",
+                f"当前横屏尺寸为 {width}×{height}，暂时无法读取显示设置。",
+            )
+        if [width, height] == sorted(self._display_size, reverse=True):
             return (
                 False,
                 "frame_size_mismatch",
@@ -1141,8 +1162,18 @@ class DeviceSession:
             )
             self._check_observation(observation)
         if observation.state == "ready":
+            self._pending_stop = None
             return observation
-        if observation.code in FRAME_WAIT_CODES and observation.serial:
+        if self._pending_stop is not None:
+            return self.restart(
+                self._pending_stop,
+                deadline=deadline,
+                frame_probe=frame_probe,
+                prepare_target=prepare_target,
+            )
+        if observation.code == "frame_size_mismatch":
+            logger.warning(observation.message)
+        elif observation.code in FRAME_WAIT_CODES and observation.serial:
             # 本轮先重连原端点，下一轮恢复时用标准 ADB 截图复核。
             logger.warning(
                 "设备已连接但未获取到有效画面，先重连设备："
@@ -1183,26 +1214,8 @@ class DeviceSession:
             else self.policy.attempts
         )
         for _ in range(local_actions):
-            # Only an unknown transport skips endpoint recovery; a target that is
-            # reachable but not showing the required canvas still reconnects.
-            if (
-                observation.serial
-                or (
-                    self.profile.preset_id == "windows.nox"
-                    and observation.instance_state == "starting"
-                )
-            ) and observation.code not in {"transport_probe_failed", "manager_timeout"}:
-                self._action(
-                    lambda timeout: self.adb.recover(
-                        self.adb_path, observation.serial, timeout
-                    ),
-                    deadline,
-                    required=False,
-                )
-            else:
-                # Waiting is also an attempt; it cannot create an unbounded
-                # sequence when no endpoint is available yet.
-                self._action(lambda timeout: True, deadline)
+            if observation.code != "frame_size_mismatch":
+                self._reconnect_endpoint(observation, deadline)
             observation = self._wait_local(
                 deadline, frame_probe=frame_probe, prepare_target=prepare_target
             )
@@ -1219,7 +1232,9 @@ class DeviceSession:
         if observation.code in FRAME_WAIT_CODES:
             raise FrameRecoveryExhausted(observation, self._restart_binding())
         if restartable and observation.instance_state in {"running", "starting"}:
-            self._restart_instance(deadline, stop=True)
+            self._restart_instance(
+                deadline, stop=True, failure=InstanceUnresponsiveError("设备无响应")
+            )
             return self._wait_ready(
                 deadline,
                 connect=True,
@@ -1231,6 +1246,26 @@ class DeviceSession:
             "设备未能就绪："
             f"{_one_line(observation.message) or observation.code or '恢复次数预算已耗尽'}",
         )
+
+    def _reconnect_endpoint(self, observation, deadline):
+        nox_starting = (
+            self.profile.preset_id == "windows.nox"
+            and observation.instance_state == "starting"
+        )
+        if (observation.serial or nox_starting) and observation.code not in {
+            "transport_probe_failed",
+            "manager_timeout",
+        }:
+            self._action(
+                lambda timeout: self.adb.recover(
+                    self.adb_path, observation.serial, timeout
+                ),
+                deadline,
+                required=False,
+            )
+        else:
+            # 尚无明确端点时只等待，仍计入本轮重试次数。
+            self._action(lambda timeout: True, deadline)
 
     def _start_stopped(self, observation, deadline, frame_probe, prepare_target):
         if (
@@ -1282,6 +1317,7 @@ class DeviceSession:
 
     def _launch(self, timeout):
         # Record issuance even if the manager's acknowledgement is uncertain.
+        self._pending_stop = None
         self._launched_at = self.clock.monotonic()
         self._boot_pending = True
         return self.simulator.start(self.profile, timeout)

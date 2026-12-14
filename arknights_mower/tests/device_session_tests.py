@@ -365,6 +365,8 @@ class DeviceSessionTests(unittest.TestCase):
             ),
             # The frame itself still gates readiness.
             ("Physical size: 1280x720", (1280, 720), "booting", "frame_size_mismatch"),
+            ("", (1280, 720), "booting", "frame_unconfirmed"),
+            ("", (1080, 1920), "booting", "frame_failed"),
             ("Physical size: 1920x1080", (1280, 720), "booting", "frame_failed"),
             ("Physical size: 1920x1080", (720, 1280), "booting", "frame_failed"),
             ("Physical size: 1920x1080", None, "booting", "frame_failed"),
@@ -378,6 +380,28 @@ class DeviceSessionTests(unittest.TestCase):
         self.adb.size = "Physical size: 1920x1080"
         self.adb.frame = (1920, 1080)
         self.assertEqual(self.control.readiness().state, "ready")
+
+    def test_disconnect_during_display_checks_still_reconnects(self):
+        self.simulator.state, self.simulator.serial = "running", "USB-A"
+        self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"
+        self.adb.size = "Physical size: 1280x720"
+
+        states = []
+
+        def frame(*args):
+            if self.adb.frame_size.call_count == 2:
+                self.adb.rows = [("USB-A", "offline")]
+            return (1920, 1080) if states else (1280, 720)
+
+        def reconnect():
+            states.append(self.adb.rows[0])
+            self.adb.rows = [("USB-A", "device")]
+
+        self.adb.frame_size = Mock(side_effect=frame)
+        self.adb.on_recover = reconnect
+        self.assertTrue(self.control.start().ok)
+        self.assertEqual(states, [("USB-A", "offline")])
+        self.assertEqual(self.simulator.actions, [])
 
     def test_reduced_adapter_without_display_probes_is_not_ready(self):
         class OnlyTransport:
@@ -902,6 +926,34 @@ class DeviceSessionTests(unittest.TestCase):
         self.assertEqual(simulator.actions, ["stop"])
         self.assertLessEqual(self.clock.now, 10)
         self.assertIn("实例关停未在 5 秒内确认", str(result.error.message))
+
+    def test_transport_recovery_waits_for_lost_stop_acknowledgement(self):
+        self.conf.device.preset_id = "windows.mumu12"
+        self.simulator.state, self.simulator.serial = "running", "USB-A"
+        self.adb.rows = [("USB-A", "offline")]
+
+        def lost_ack(profile, timeout):
+            self.simulator.actions.append("stop")
+            raise TimeoutError("lost stop acknowledgement")
+
+        def launched():
+            self.simulator.state = "running"
+            self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"
+
+        self.simulator.stop = lost_ack
+        self.simulator.on_start = launched
+        self.assertFalse(self.control.start().ok)
+        # 管理器在下一轮才补全同一实例的创建时间。
+        self.simulator.inspect = lambda profile, timeout: InstanceObservation(
+            self.simulator.state, self.simulator.serial, "1700000000"
+        )
+        for _ in range(2):
+            self.clock.sleep(30)
+            self.assertFalse(self.control.recover().ok)
+            self.assertEqual(self.simulator.actions, ["stop"])
+        self.simulator.state = "stopped"
+        self.assertTrue(self.control.recover().ok)
+        self.assertEqual(self.simulator.actions, ["stop", "start"])
 
     def test_incompatible_shared_server_never_becomes_an_emulator_restart(self):
         from arknights_mower.utils.device.adb_client.server import SharedADBError
