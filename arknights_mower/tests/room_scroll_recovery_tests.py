@@ -187,7 +187,7 @@ def five_slot_room():
             Mock()
         )
         s.op_data = Mock()
-        s.op_data.mood_model.apply_dorm_readings.return_value = nullcontext()
+        s.op_data.mood_model.apply_room_readings.return_value = nullcontext()
         s.op_data.plan = {"central": [None] * 5}
         s.op_data.mood_calculation_enabled = False
         s.op_data.room_observations = {}

@@ -2492,41 +2492,7 @@ def plan_metadata(
     ]
     observed_operators = op_data.operators
     op_data = op_data.project_arrangements(task.plan for task in pending_arrangements)
-    _time = datetime.max
-    min_resting_time = datetime.max
-    _plan = {}
-    _type = []
-    mood_now = now if getattr(op_data, "mood_calculation_enabled", False) else None
-    # 第一个心情低的且小于3 则只休息半小时
-    total_agent = sorted(
-        (
-            v
-            for v in op_data.operators.values()
-            if v.is_high()
-            and v.name not in excluded_names
-            and (not v.multi_group or v.shift_group)
-            and (not v.group or op_data.is_group_shift_anchor(v))
-            and not v.room.startswith("dorm")
-            and not v.is_resting()
-            and not op_data.is_standby(v.name)
-        ),
-        key=lambda x: (
-            (x.current_mood(mood_now) if mood_now is not None else x.current_mood())
-            - x.lower_limit
-        ),
-    )
-
-    # 工作心情预测与本轮休息等待窗口分别计算，重算不能重启等待。
-    for agent in total_agent:
-        exhausted = (
-            agent.predict_exhaust(mood_now)
-            if mood_now is not None
-            else agent.predict_exhaust()
-        )
-        min_resting_time = min(min_resting_time, exhausted)
-
     return_windows = {}
-    now = mood_now or now
 
     def previous_return_time(name):
         previous = previous_returns.get(name)
@@ -2590,7 +2556,6 @@ def plan_metadata(
             if previous_return_time(bed.name) is not None
         ) + timedelta(minutes=8)
 
-    logger.debug(f"预测最低休息时间为: {min_resting_time}")
     grouped_dorms = defaultdict(list)
     free_rooms = []
     # 固定宿舍恢复位始终参与回班计时；动态床位只处理当前排班仍为 Free 的位置。

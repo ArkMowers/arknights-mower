@@ -1248,6 +1248,99 @@ def test_facility_level_uses_startup_snapshot_during_live_plan_edit(
     assert projected.mood_model.rooms["dormitory_1"]["level"] == 2
 
 
+@pytest.mark.parametrize("bottom", [False, True])
+def test_work_room_commits_one_verified_roster(
+    solver, five_slot_room, monkeypatch, bottom
+):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.utils.plan import Room
+
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    reader, _, _, names, _ = five_slot_room(bottom)
+    solver.op_data.plan["central"] = [Room(n, "", []) for n in names]
+    data = reader.op_data = enable(solver, monkeypatch)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW + timedelta(seconds=10)
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    monkeypatch.setattr(calculated_mood, "datetime", Clock)
+    save = MagicMock()
+    monkeypatch.setattr("arknights_mower.solvers.record.save_agent_action", save)
+    read = reader.read_accurate_mood
+
+    def fail_last(image):
+        if read(image) == 15:
+            raise RuntimeError("末岗读取中断")
+        return read(image)
+
+    reader.read_accurate_mood = fail_last
+    with pytest.raises(RuntimeError, match="末岗读取中断"):
+        reader.get_agent_from_room("central")
+    assert data.get_current_room("central", True) == [""] * 5
+    assert data.mood_model.rooms["central"]["roster"] == []
+    save.assert_not_called()
+
+    reader.read_accurate_mood = read
+    calls = []
+    rates = calculated_mood.shared_rates
+
+    def record(payload):
+        calls.append(payload["rooms"]["central"]["roster"].copy())
+        return rates(payload)
+
+    monkeypatch.setattr(calculated_mood, "shared_rates", record)
+    reader.get_agent_from_room("central")
+    model = data.mood_model
+    assert data.get_current_room("central") == model.rooms["central"]["roster"] == names
+    assert {model.observed[n] for n in names} == {Clock.now()}
+    assert all(model.observed[n] == data.operators[n].time_stamp for n in names)
+    assert [model.moods[n] for n in names] == [11, 12, 13, 14, 15]
+    assert all(roster == [] for roster in calls)
+    data.calculated_mood_rates(model.at)
+    assert calls[-1] == names
+
+
+def test_candidate_batch_shares_snapshot_until_next_observation(solver, monkeypatch):
+    data = enable(solver, monkeypatch)
+    data.plan["room_1_1"][0].facility = ""
+    names = [*data.operators, "未观测"]
+    now = NOW + timedelta(minutes=1)
+    expected = {name: data.calculated_mood(name, now) for name in names}
+    assert expected["伊内丝"] is expected["未观测"] is None
+    snapshot = MagicMock(wraps=data.mood_model.snapshot)
+    monkeypatch.setattr(data.mood_model, "snapshot", snapshot)
+    assert data.calculated_moods(iter(names), now) == expected
+    snapshot.assert_called_once_with(now)
+    data.mood_model.observe("银灰", 6, now)
+    assert data.calculated_moods(names, now)["银灰"] == 6
+
+
+def test_unregistered_candidates_use_one_snapshot_per_scan(solver, monkeypatch):
+    from arknights_mower.utils import dorm_candidates
+
+    data = enable(solver, monkeypatch)
+    names = ["桃金娘", "香草", "芬"]
+    monkeypatch.setattr(
+        dorm_candidates, "unregistered_idle_candidates", lambda *_: names
+    )
+    data.mood_model.observe("桃金娘", 24, NOW)
+    data.mood_model.observe("香草", 12, NOW)
+    batch = MagicMock(wraps=data.calculated_moods)
+    monkeypatch.setattr(data, "calculated_moods", batch)
+    first = dorm_candidates.dorm_candidates(data, now=NOW)
+    batch.assert_called_once_with(names, NOW)
+    assert "桃金娘" not in first.unknown
+    assert "香草" in first.estimated_recovering
+    assert "芬" in first.unknown
+    data.mood_model.observe("香草", 24, NOW)
+    second = dorm_candidates.dorm_candidates(data, now=NOW)
+    assert "香草" not in second.unknown
+    assert batch.call_count == 2
+
+
 def test_shift_rate_batch_uses_the_mood_query_clock_and_only_observed_operators(
     solver, monkeypatch
 ):
