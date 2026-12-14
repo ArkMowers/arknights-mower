@@ -44,6 +44,7 @@ def solver(op_data, monkeypatch):
     instance.turn_on_room_detail = MagicMock()
     instance.find = MagicMock(return_value=True)
     instance.tap = MagicMock()
+    instance.clear_agent_selection = MagicMock()
     instance.agent_arrange_room = MagicMock(
         side_effect=AssertionError("no trial admission")
     )
@@ -77,7 +78,10 @@ def test_startup_scans_cards_without_selection_or_occupancy_changes(solver, task
         solver.enter_room.call_args.args[0]
     )
     solver.swipe_left.assert_called_once_with(1, "ALL")
-    solver.tap.assert_called_once_with((1920 * 0.38, 1080 * 0.95), interval=0.5)
+    solver.clear_agent_selection.assert_called_once_with(
+        solver.enter_room.call_args.args[0]
+    )
+    solver.tap.assert_not_called()
     solver.switch_arrange_order.assert_called_once_with(
         "心情", solver.enter_room.call_args.args[0], True, refresh=False
     )

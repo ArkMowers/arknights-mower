@@ -6244,6 +6244,7 @@ class BaseSchedulerSolver(
             self._missing_workshop_mood_scan_attempt = observation()
             return True
 
+    @staffing_batch
     @fixed_selection_profile
     def _scan_card_moods(
         self, *, missing_calculated=(), initial=False, workshop=False, mastery=False
@@ -6370,20 +6371,24 @@ class BaseSchedulerSolver(
                 protected = protected_cards
         finish_mood_calculation()
         try:
-            self.enter_room(room, max_attempts=1)
-            self.turn_on_room_detail(room)
-            for _ in range(4):
-                if self.find("confirm_blue") is not None:
-                    break
-                if monotonic() >= deadline:
-                    incomplete_reason = "进入选人页超过 45 秒上限"
-                    return
-                self.tap((self.recog.w * 0.82, self.recog.h * 0.2))
+            session = getattr(self, "_overview", None)
+            if session and session.enter(room):
+                self._open_room_selection(room)
             else:
-                raise AgentSelectionNotReady("未进入卡牌观测页，继续正常巡检")
+                self.enter_room(room, max_attempts=1)
+                self.turn_on_room_detail(room)
+                for _ in range(4):
+                    if self.find("confirm_blue") is not None:
+                        break
+                    if monotonic() >= deadline:
+                        incomplete_reason = "进入选人页超过 45 秒上限"
+                        return
+                    self.tap((self.recog.w * 0.82, self.recog.h * 0.2))
+                else:
+                    raise AgentSelectionNotReady("未进入卡牌观测页，继续正常巡检")
             # 清除选人页暂选，避免原住客置顶的绿色卡片截断心情升序扫描。
             # 返回基建时取消此页，实际驻员不变。
-            self.tap((self.recog.w * 0.38, self.recog.h * 0.95), interval=0.5)
+            self.clear_agent_selection(room)
             self.swipe_left(1, "ALL")
             station_filter = self.agent_station_filter()
             self.agent_station_filter(station_scope)
@@ -17944,8 +17949,12 @@ class BaseSchedulerSolver(
             elif scene == Scene.INFRA_MAIN:
                 target = None
                 self.enter_room("train")
-            elif scene == Scene.INFRA_DETAILS:
-                if not (self.find("room_detail") or self.find("arrange_check_in_on")):
+            elif scene == Scene.INFRA_DETAILS or (
+                active_overview(self, "train") and overview_tab(self.recog.img)
+            ):
+                if not active_overview(self, "train") and not (
+                    self.find("room_detail") or self.find("arrange_check_in_on")
+                ):
                     self._open_check_in_detail()
                     continue
                 remaining = retry_at - monotonic()
@@ -17979,12 +17988,15 @@ class BaseSchedulerSolver(
                 idx, _ = target
                 retry_at = monotonic() + 10
                 clicks += 1
-                self.tap((self.recog.w * 0.82, self.recog.h * 0.18 * (idx + 1)))
+                if active_overview(self, "train"):
+                    self._open_room_selection("train", training_slot=idx)
+                else:
+                    self.tap((self.recog.w * 0.82, self.recog.h * 0.18 * (idx + 1)))
             elif scene == Scene.TRAIN_FINISH:
                 self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=0.5)
             elif scene == Scene.TRAIN_MAIN:
                 self._open_check_in_detail()
-            elif scene == Scene.INFRA_ARRANGE_ORDER:
+            elif scene in (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT):
                 if target is None:
                     self.back()
                     continue
@@ -20893,27 +20905,40 @@ class BaseSchedulerSolver(
         require_mood_sample = strict_observation and force_mood
         calculated_mood = getattr(self.op_data, "mood_calculation_enabled", False)
         force_mood = force_mood or calculated_mood
+        length = _room_roster_size(self.op_data, room)
+        overview = None
         training_observation = None
         if room == "train":
-            training_observation = BaseSchedulerSolver._observe_training_room(
-                self, read_time_index or [], departing_plan, force_mood
-            )
+
+            def read_training():
+                nonlocal overview
+                if session := active_overview(self, room):
+                    overview = session.read(length, False)
+                    if overview:
+                        return None
+                return BaseSchedulerSolver._observe_training_room(
+                    self, read_time_index or [], departing_plan, force_mood
+                )
+
+            training_observation = read_training()
             if submitted_training_slot is not None:
                 index, target = submitted_training_slot
                 interval, attempts = self.selection_transition_timing()
                 deadline = monotonic() + (attempts - 1) * interval
                 for attempt in range(attempts):
                     if BaseSchedulerSolver._training_slot_matches(
-                        index, target, training_observation[index]["agent"]
+                        index,
+                        target,
+                        overview.slots[index].name
+                        if overview
+                        else training_observation[index]["agent"],
                     ):
                         break
                     remaining = deadline - monotonic()
                     if attempt + 1 == attempts or remaining <= 0:
                         raise TrainingSubmissionUnconfirmed(index, target)
                     self.sleep(min(interval, remaining))
-                    training_observation = BaseSchedulerSolver._observe_training_room(
-                        self, read_time_index or [], departing_plan, force_mood
-                    )
+                    training_observation = read_training()
         # 只观察真实读房；初始化试住和肥鸭临时换位不产生新的休息周期。
         released_support = None
         if self._can_refresh_idle_dorm_search():
@@ -20952,7 +20977,11 @@ class BaseSchedulerSolver(
                 "is_high": target.is_high(),
                 "agent_group": target.group,
             }
-        if room == "meeting" and not self.leifeng_mode:
+        if (
+            room == "meeting"
+            and not active_overview(self, room)
+            and not self.leifeng_mode
+        ):
             self.sleep(0.5)
             self.recog.update()
             clue_res = self.read_screen(
@@ -20964,14 +20993,12 @@ class BaseSchedulerSolver(
                     f"当前拥有线索数量为{self.clue_count}", extra={"log_group": "clue"}
                 )
         after_roster = {}
-        length = _room_roster_size(self.op_data, room)
         refresh = (
             facility_observation is not None
             or observed_facilities is None
             or room not in observed_facilities
         )
-        overview = None
-        if session := active_overview(self, room):
+        if room != "train" and (session := active_overview(self, room)):
             capture_product = (
                 refresh
                 and room.startswith("room_")
@@ -21406,7 +21433,11 @@ class BaseSchedulerSolver(
             if (
                 initial_overview is not None
                 and update_time
-                and overview.slots[index].seconds
+                and (
+                    overview.slots[index].seconds
+                    or room in ("factory", "recycle")
+                    and 0 < mood < 24
+                )
             ):
                 initial_overview[name] = (room, index, agent.time_stamp)
             if working_time is not None:
@@ -21893,6 +21924,11 @@ class BaseSchedulerSolver(
                 i in read_time_index
                 and _name != ""
                 and room != "recycle"
+                and not (
+                    overview
+                    and room in ("factory", "train")
+                    and overview.slots[i].seconds is None
+                )
                 and (_mood >= 0 or unconfirmed_full_mood)
                 and (
                     not full_work_mood
@@ -22036,7 +22072,7 @@ class BaseSchedulerSolver(
             self.op_data.refresh_idle_dorm_search(
                 reason="专精协助位干员已释放", names=[released_support.name]
             )
-        if training_observation is not None:
+        if room == "train":
             self.last_train_mood_read = datetime.now()
         return result
 
@@ -22962,14 +22998,14 @@ class BaseSchedulerSolver(
             slots - len(targets)
         )
 
-    def _open_room_selection(self, room):
+    def _open_room_selection(self, room, *, training_slot=None):
         profile = self.performance_profile
         for _ in range(2):
             if overview := active_overview(self, room):
                 y = overview.locate()
                 if y is None or self.find("connecting"):
                     raise RecognizeError("打开选人页前未核实进驻总览中的目标房间")
-                point = (1020, y + 95)
+                point = (1188 if training_slot == 1 else 1020, y + 95)
             else:
                 self._require_room_list()
                 if self.find("connecting") or self.detect_room() != room:
@@ -22986,13 +23022,20 @@ class BaseSchedulerSolver(
                     raise RecognizeError("打开选人页时出现确认弹窗，返回房间重试")
                 if (
                     not self.find("connecting")
-                    and self.find("confirm_blue")
+                    and self.find(
+                        "confirm_train" if training_slot == 1 else "confirm_blue"
+                    )
                     and self.scene()
                     in (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
                 ):
-                    self.require_agent_selection_page()
-                    if overview and not selection_matches(
-                        self.recog.img, overview.title
+                    if training_slot is not None:
+                        self._require_training_selection(training_slot)
+                    else:
+                        self.require_agent_selection_page()
+                    if (
+                        overview
+                        and training_slot != 1
+                        and not selection_matches(self.recog.img, overview.title)
                     ):
                         raise RecognizeError("选人页房间与进驻总览不符，返回房间复核")
                     return
@@ -23396,9 +23439,11 @@ class BaseSchedulerSolver(
                             and self.task.type != TaskTypes.SWITCH_PRODUCT
                             and self._is_ordinary_facility_arrangement(self.task)
                         ),
+                        **({"training_plan": plan[room]} if room == "train" else {}),
                     )
                     if room == "train":
                         self.task.training_skipped_slots = set()
+                    if room == "train" and not active_overview(self, room):
                         # 实读房态决定可换岗位；自动专精开启时顺路核对专精记录。
                         from arknights_mower.solvers.mastery_reader import (
                             _compute_protected,
@@ -23512,7 +23557,8 @@ class BaseSchedulerSolver(
                     self._suppress_dispatchable_arrangement(self.task, plan)
                     self._prepare_group_shift_execution_targets(self.task)
                     if room not in plan:
-                        self.back()
+                        if not active_overview(self, room):
+                            self.back()
                         return new_plan
                 observation_context = (
                     {"expected_agents": plan[room]} if room.startswith("dorm") else {}

@@ -1151,7 +1151,7 @@ def test_initial_cards_seed_multiple_pages_without_overwriting_actual_room_mood(
     for method in (
         "enter_room",
         "turn_on_room_detail",
-        "tap",
+        "clear_agent_selection",
         "swipe_left",
         "switch_arrange_order",
         "agent_station_filter",

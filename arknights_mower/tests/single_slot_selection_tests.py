@@ -546,9 +546,9 @@ def test_single_slot_reads_fresh_blue_border_without_number(
     assert solver.wait_for_next_observation.call_count >= 1
 
 
-@pytest.mark.parametrize("room", ["factory", "contact", "train"])
+@pytest.mark.parametrize("room", ["factory", "contact", "train", "room_3_1"])
 @pytest.mark.parametrize("plan_count", [None, 0, 1, 2])
-def test_right_side_single_selection_clear_without_static_staff(
+def test_single_selection_clear_without_static_staff(
     monkeypatch, selection_module, room, plan_count
 ):
     """各房间调用复用加工站蓝框与坐标；取消反馈用贸易站样本模拟。"""
@@ -564,6 +564,8 @@ def test_right_side_single_selection_clear_without_static_staff(
     monkeypatch.setattr(config, "conf", config.Conf(performance_mode="high"))
     solver = selection_module.BaseMixin()
     plan = {} if plan_count is None else {room: [object()] * plan_count}
+    if room == "room_3_1":
+        solver._overview = SimpleNamespace(room=room, single_production_slot=True)
     solver.op_data = SimpleNamespace(plan=plan)
     solver.recog = SimpleNamespace(w=1920, h=1080, img=selected_image)
     solver.find = Mock(return_value=False)
