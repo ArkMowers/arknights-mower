@@ -18,7 +18,7 @@ from arknights_mower.utils.device.manager_io import (
     MAX_OUTPUT,
     ManagerCommandRejected,
     run_command,
-    with_shutdown_callback,
+    with_spawn_callback,
 )
 from arknights_mower.utils.path import resolve_config_path
 
@@ -321,7 +321,7 @@ class MuMuProController:
             raise InstanceBindingError(
                 "mumu_pro_action_timeout", "MuMu Pro 实例操作时间预算已耗尽。"
             )
-        run = with_shutdown_callback(self._run, on_request)
+        run = with_spawn_callback(self._run, on_request)
         try:
             result = run(
                 [str(path), "open" if starting else "close", profile.instance_id],

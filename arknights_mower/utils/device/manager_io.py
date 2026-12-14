@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from contextlib import ExitStack, suppress
+from functools import partial
 
 from arknights_mower.utils.path import temporary_root
 
@@ -55,31 +56,9 @@ def _read_output(stream, limit):
     return stream.read(limit)
 
 
-def signed_exit_code(code: int) -> int:
-    """Windows 会把管理器的负数退出码表示为无符号整数。"""
-    return code - (1 << 32) if code > 0x7FFFFFFF else code
-
-
-def with_shutdown_callback(run, on_request):
-    """进程创建后记录关停请求，区分管理器拒绝和回执丢失。"""
-    if on_request is None:
-        return run
-
-    def shutdown(argv, **options):
-        try:
-            result = run(argv, on_spawn=on_request, **options)
-            result.check_returncode()
-            return result
-        except subprocess.CalledProcessError as exc:
-            if exc.returncode < 0:
-                # 进程被信号终止，无法确认命令是否生效。
-                raise
-            raise ManagerCommandRejected(
-                f"模拟器关闭命令被拒绝（退出码 {signed_exit_code(exc.returncode)}），"
-                "请检查模拟器管理器后重试。"
-            ) from exc
-
-    return shutdown
+def with_spawn_callback(run, on_spawn):
+    """只在命令进程创建成功后通知调用方。"""
+    return run if on_spawn is None else partial(run, on_spawn=on_spawn)
 
 
 def run_command(

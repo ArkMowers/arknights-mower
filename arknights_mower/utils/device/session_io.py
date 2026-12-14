@@ -25,8 +25,7 @@ from arknights_mower.utils.device.manager_io import (
     ManagerCommandRejected,
     run_command,
     run_manager_command,
-    signed_exit_code,
-    with_shutdown_callback,
+    with_spawn_callback,
 )
 from arknights_mower.utils.device.mumu12ipc.paths import resolve_mumu_paths
 from arknights_mower.utils.device.mumu_discovery import parse_mumu_instances
@@ -83,7 +82,7 @@ class _CommandWindow:
         bound = self._command_timeout if timeout is None else timeout
         if bound is not None:
             remaining = min(remaining, bound)
-        run = with_shutdown_callback(self._run, on_request)
+        run = with_spawn_callback(self._run, on_request)
         result = run(
             argv,
             stdout=subprocess.PIPE,
@@ -373,7 +372,14 @@ def _numeric_index(profile):
         raise ValueError("模拟器实例编号必须为非负整数")
 
 
+def _signed_exit_code(code: int) -> int:
+    """A negative vendor code reaches Python as an unsigned 32-bit value."""
+    return code - (1 << 32) if code > 0x7FFFFFFF else code
+
+
 class _InstanceManager:
+    shutdown_rejection_codes: frozenset[int] = frozenset()
+
     def __init__(self, profile, window):
         self.profile = profile
         self.window = window
@@ -401,14 +407,21 @@ class _InstanceManager:
         try:
             return self.window.run(argv, on_request=on_request)
         except subprocess.CalledProcessError as exc:
-            code = signed_exit_code(exc.returncode)
-            raise RuntimeError(
+            code = _signed_exit_code(exc.returncode)
+            if on_request is not None and code not in self.shutdown_rejection_codes:
+                raise RuntimeError(
+                    f"模拟器关闭命令退出（退出码 {code}），等待确认实例退出。"
+                ) from exc
+            raise ManagerCommandRejected(
                 f"模拟器{operation}命令被拒绝（退出码 {code}），"
                 "请检查模拟器管理器后重试。"
             ) from exc
 
 
 class _MuMuManager(_InstanceManager):
+    # 仅采用 MuMu 恢复回放中的拒绝码。Windows 也会用退出码报告进程异常。
+    shutdown_rejection_codes = frozenset({7, 8, -506})
+
     def locate_manager(self, profile):
         _numeric_index(profile)
         return resolve_mumu_paths(profile.installation_path, profile.manager_path)[1]

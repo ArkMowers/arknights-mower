@@ -940,7 +940,7 @@ class MuMuRestartReplayTests(unittest.TestCase):
         )
 
     def test_rejected_shutdown_rechecks_original_binding_and_can_retry(self):
-        for rejection in ("exit", "code"):
+        for rejection in (7, 8, -506 % 2**32, "code"):
             with self.subTest(rejection=rejection):
                 vendor = MuMuManagerReplay(self.clock)
                 requests = []
@@ -950,8 +950,8 @@ class MuMuRestartReplayTests(unittest.TestCase):
                         requests.append(argv)
                         if len(requests) == 1:
                             options["on_spawn"]()
-                            if rejection == "exit":
-                                raise subprocess.CalledProcessError(8, argv)
+                            if rejection != "code":
+                                raise subprocess.CalledProcessError(rejection, argv)
                             return subprocess.CompletedProcess(
                                 argv, 0, b'{"code":1}', b""
                             )
@@ -974,6 +974,33 @@ class MuMuRestartReplayTests(unittest.TestCase):
                     vendor.calls,
                     [("shutdown_player", "running"), ("launch_player", "stopped")],
                 )
+
+    def test_unknown_exit_does_not_authorize_another_shutdown(self):
+        for status in (-9, 99, 0xC0000005, 0x80000003):
+            with self.subTest(status=status):
+                vendor = MuMuManagerReplay(self.clock)
+
+                def run(argv, **options):
+                    if argv[-1] == "shutdown_player":
+                        options["on_spawn"]()
+                        vendor.calls.append((argv[-1], vendor.state()))
+                        return subprocess.CompletedProcess(argv, status, b"", b"")
+                    return vendor(argv, **options)
+
+                session = DeviceSession(
+                    RestartedTransportADB(vendor),
+                    ProductionSimulator(run=run, monotonic=self.clock.monotonic),
+                    clock=self.clock,
+                    policy=RecoveryPolicy(timeout=60, local_wait=1, shutdown_wait=2),
+                )
+                session.bind(self.profile)
+                for _ in range(2):
+                    with self.assertRaises(SessionFailure):
+                        session.ensure_ready()
+                self.assertEqual(vendor.calls, [("shutdown_player", "running")])
+                vendor.process = False
+                self.assertEqual(session.ensure_ready().state, "ready")
+                self.assertEqual(vendor.calls[-1], ("launch_player", "stopped"))
 
     def test_only_a_dispatched_shutdown_requires_exit_confirmation(self):
         from arknights_mower.utils.device.manager_io import run_manager_command

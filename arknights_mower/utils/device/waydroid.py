@@ -22,7 +22,7 @@ from arknights_mower.utils.device.endpoint_identity import (
 from arknights_mower.utils.device.manager_io import (
     MAX_OUTPUT,
     run_manager_command,
-    with_shutdown_callback,
+    with_spawn_callback,
 )
 from arknights_mower.utils.device.preflight import PreflightError
 from arknights_mower.utils.device.session import InstanceObservation
@@ -127,7 +127,7 @@ class WaydroidController:
         return remaining
 
     def _command(self, argv, deadline, *, on_request=None):
-        run = with_shutdown_callback(self.run, on_request)
+        run = with_spawn_callback(self.run, on_request)
         try:
             result = run(
                 argv,

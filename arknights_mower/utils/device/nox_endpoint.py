@@ -16,7 +16,7 @@ from arknights_mower.utils.device.endpoint_identity import (
 from arknights_mower.utils.device.io_budget import io_timeout
 from arknights_mower.utils.device.manager_io import (
     run_manager_command,
-    with_shutdown_callback,
+    with_spawn_callback,
 )
 from arknights_mower.utils.device.nox_discovery import (
     VBOX_NS,
@@ -84,7 +84,7 @@ class _NoxObservation:
             output = run_endpoint_command(
                 argv,
                 timeout=self.remaining(),
-                run=with_shutdown_callback(self.reader.run, on_request),
+                run=with_spawn_callback(self.reader.run, on_request),
                 probe=self.reader.probe,
                 monotonic=self.reader.monotonic,
                 adb=adb,
