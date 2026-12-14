@@ -12,7 +12,10 @@ import numpy as np
 from arknights_mower.utils import rapidocr
 from arknights_mower.utils.image import loadres
 from arknights_mower.utils.log import logger
-from arknights_mower.utils.manufacture_digits import read_facility_digit
+from arknights_mower.utils.manufacture_digits import (
+    read_facility_digit,
+    read_overview_timer,
+)
 from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
 from arknights_mower.utils.overview_avatars import (
     LONG_NAME_WIDTH,
@@ -40,7 +43,12 @@ FACILITY_ORDER = {
     for digit in _NUMBERS.get(name, ("",))
 }
 _TRADE_LABELS = {v.strategy_name: k for k, v in TRADE_PRODUCTS.items()}
-_SLOT_TOPS = tuple(751 + 48 * index for index in range(5))
+
+
+def _slot_tops(title):
+    # 办公室和加工站没有“房间运行信息”，干员名单紧跟在设施名称下方。
+    top = 553 if title in ("办公室", "加工站") else 751
+    return range(top, top + 5 * 48, 48)
 
 
 @dataclass(frozen=True)
@@ -251,8 +259,8 @@ def _longer_names(name):
     return longer_names(name, OP_SELECT) if name else set()
 
 
-def needs_name_refresh(img):
-    for y in _SLOT_TOPS:
+def needs_name_refresh(img, title):
+    for y in _slot_tops(title):
         # 姓名消失时心情数字仍为深色，空位的“未进驻”为浅色。
         if img[y : y + 42, 239:362].min() > 105:
             continue
@@ -265,7 +273,7 @@ def needs_name_refresh(img):
 def dorm_names(img):
     """切换宿舍前后，两个房间不应同时出现同一名住客。"""
     names = set()
-    for y in _SLOT_TOPS:
+    for y in _slot_tops("宿舍"):
         field = img[y : y + 42, 40:239]
         if field.min() > 105 and img[y : y + 42, 239:362].min() > 105:
             continue
@@ -281,7 +289,8 @@ def dorm_names(img):
 def _bed_matches(img, y, index, occupied):
     # 卡片下缘的心情图标伸出头像，空床只有居中的白色加号。
     x = 946 + 168 * index
-    badge = img[y + 174 : y + 189, x : x + 32].min(axis=2)
+    # 列表到底时“干员休整”的白色图标会伸入末床下方，只取心情图标上半段。
+    badge = img[y + 174 : y + 183, x : x + 32].min(axis=2)
     if occupied:
         return (badge > 210).mean() > 0.25
     horizontal = img[y + 101 : y + 108, x + 48 : x + 102].min(axis=2)
@@ -302,8 +311,7 @@ def _slot(row, dorm):
     if not match or not (name := _resident_name(name_field)):
         return None
     mood = int(match[1])
-    clock = row[:, 430:565]
-    ink = clock.mean(axis=2) < 155
+    ink = row[:, 430:565].mean(axis=2) < 155
     # --:--:-- 的六条横线。不能把无法识别的数字当作已满或已经耗尽。
     blank = (
         all(ink[19:24, x : x + 14].mean() > 0.35 for x in (12, 29, 52, 69, 92, 109))
@@ -311,12 +319,11 @@ def _slot(row, dorm):
     )
     if blank:
         return Slot(name, mood) if mood == (24 if dorm else 0) else None
-    timer = re.fullmatch(r"([0-9]{2}):([0-5][0-9]):([0-5][0-9])", _text(clock))
-    if not timer or dorm and mood == 24:
+    # 有数字时比横线占用的宽度大。保留小时首位的完整笔画。
+    seconds = read_overview_timer(row[:, 400:565])
+    if not seconds or dorm and mood == 24:
         return None
-    h, m, s = map(int, timer.groups())
-    seconds = h * 3600 + m * 60 + s
-    return Slot(name, mood, seconds) if seconds else None
+    return Slot(name, mood, seconds)
 
 
 def read_overview(
@@ -327,7 +334,7 @@ def read_overview(
         return None
     slots = []
     candidates = {}
-    for i, top in enumerate(_SLOT_TOPS):
+    for i, top in enumerate(_slot_tops(title)):
         slot = _slot(img[top : top + 42], dorm)
         if slot is None:
             return None

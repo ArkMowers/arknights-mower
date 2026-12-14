@@ -1,6 +1,7 @@
 """在一次读心情或换班中复用进驻总览，离开总览前清除房间定位。"""
 
 from functools import wraps
+from time import monotonic
 
 from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
@@ -61,6 +62,27 @@ class StaffingOverview:
             **{f"dormitory_{i}": f"宿舍{i}" for i in range(1, 5)},
         }
 
+    def _transition_frames(self):
+        """一次操作只发一次输入，首帧未就绪时按性能档位继续观察。"""
+        solver = self.solver
+        profile = solver.performance_profile
+        deadline = monotonic() + profile.transition_timeout
+        for attempt in range(profile.transition_attempts):
+            started = monotonic()
+            if started >= deadline:
+                break
+            img = solver.recog.img
+            captured = monotonic()
+            if captured >= deadline:
+                break
+            yield img
+            remaining = deadline - monotonic()
+            if remaining <= 0 or attempt + 1 == profile.transition_attempts:
+                break
+            solver.wait_for_next_observation(
+                captured - started, min(profile.poll_interval, remaining)
+            )
+
     def leave(self):
         if self.room is None:
             return
@@ -68,6 +90,9 @@ class StaffingOverview:
         solver = self.solver
         if overview_tab(solver.recog.img):
             solver.back(0.4)
+            for _ in self._transition_frames():
+                if solver.scene() == Scene.INFRA_MAIN:
+                    return
         if solver.scene() != Scene.INFRA_MAIN:
             solver.back_to_infrastructure()
 
@@ -106,28 +131,71 @@ class StaffingOverview:
         self.room = room
         self.title = self.titles[room]
         self.tab = "rest" if room.startswith("dormitory_") else "work"
-        tab = overview_tab(solver.recog.img)
-        if tab and tab != self.tab:
-            solver.tap((1700 if self.tab == "rest" else 1450, 55), interval=0.4)
-        if self.locate(new_dorm=new_dorm) is not None:
+        if self._open_tab() and self.locate(new_dorm=new_dorm) is not None:
             return True
         self.leave()
         return False
 
+    def _open_tab(self):
+        # 地图可能在点击总览后仍可见，不能在这张旧图上直接进房。
+        for img in self._transition_frames():
+            tab = overview_tab(img)
+            if tab == self.tab:
+                return True
+            if tab:
+                self.solver.tap(
+                    (1700 if self.tab == "rest" else 1450, 55), interval=0.4
+                )
+                return any(
+                    overview_tab(frame) == self.tab
+                    for frame in self._transition_frames()
+                )
+        # 慢截图可能用尽切页预算。回到进房流程前重新确认当前页面。
+        self.solver.recog.update()
+        return False
+
+    def _after_scroll(self, previous):
+        # 抬手后可能仍在滚动。用同一张卡片的连续位置核实停稳，避免点到“添加队列”。
+        last = None
+        was_selected = False
+        for img in self._transition_frames():
+            rows = cards(img, self.tab)
+            if not rows or rows == previous:
+                last = None
+                continue
+            highlighted = self.title in rows and selected(
+                img, self.title, rows[self.title]
+            )
+            if last and last.keys() == rows.keys():
+                # 只拖动了列表，不能同时发生目标房间的选中状态变化。
+                if highlighted != was_selected:
+                    return {}
+                if all(abs(rows[key] - last[key]) <= 1 for key in rows):
+                    return rows
+            was_selected = highlighted
+            last = rows
+        return {}
+
+    def _wait_selected(self, before=None):
+        for img in self._transition_frames():
+            y = cards(img, self.tab).get(self.title)
+            if y is None or not selected(img, self.title, y):
+                continue
+            if before:
+                after = dorm_names(img)
+                if after is None or not before.isdisjoint(after):
+                    continue
+            return y
+        return None
+
     def locate(self, *, new_dorm=False):
         solver = self.solver
         visited = set()
+        rows = cards(solver.recog.img, self.tab)
         for _ in range(10):
             img = solver.recog.img
-            rows = cards(img, self.tab)
             if self.title in rows:
                 y = rows[self.title]
-                if visited:
-                    # 拖动后先确认房间不再移动，避免标题下方的“添加队列”滑到点击位置。
-                    solver.recog.update()
-                    img = solver.recog.img
-                    if cards(img, self.tab).get(self.title) != y:
-                        return None
                 if selected(img, self.title, y):
                     # 左栏只写“宿舍”。初次定位不能凭已亮起的白框认领现有名单。
                     return None if new_dorm else y
@@ -135,15 +203,7 @@ class StaffingOverview:
                 if before is None:
                     return None
                 solver.tap((720, y + 36), interval=0.4)
-                img = solver.recog.img
-                y = cards(img, self.tab).get(self.title)
-                if y is None or not selected(img, self.title, y):
-                    return None
-                if before:
-                    after = dorm_names(img)
-                    if after is None or not before.isdisjoint(after):
-                        return None
-                return y
+                return self._wait_selected(before)
             order = tuple(
                 FACILITY_ORDER[name] for name in rows if name in FACILITY_ORDER
             )
@@ -157,6 +217,7 @@ class StaffingOverview:
                 solver.swipe_noinertia((1250, 820), (0, -460), interval=0.35)
             else:
                 return None
+            rows = self._after_scroll(rows)
         return None
 
     def _selection_names(self):
@@ -181,9 +242,7 @@ class StaffingOverview:
                     names[number] = name
         finally:
             solver.back(interval=0.5)
-        img = solver.recog.img
-        y = cards(img, self.tab).get(self.title)
-        if y is None or not selected(img, self.title, y):
+        if self._wait_selected() is None:
             return None
         return names
 
@@ -204,7 +263,7 @@ class StaffingOverview:
                 )
                 if reading is not None:
                     return reading
-                if attempt or not needs_name_refresh(img):
+                if attempt or not needs_name_refresh(img, self.title):
                     break
                 # 姓名淡出时只补一帧，重新核对房间和整份名单。
                 solver.recog.update()
