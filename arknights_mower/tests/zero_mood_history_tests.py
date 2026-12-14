@@ -572,3 +572,34 @@ def test_missing_source_uses_only_nearest_prior_facility(
         [0] if keep_zero[destination == "dormitory_1"] else []
     )
     assert database.read_bytes() == original
+
+
+@pytest.mark.parametrize("coarse", [{0, 1, 2, 3, 4}, {2}, set()])
+def test_overview_history_breaks_rate_segments_without_losing_curve(
+    history_reader, coarse
+):
+    from arknights_mower.utils.emergency_recovery import history_rate, mood_context
+    from arknights_mower.utils.staffing_overview import OverviewReading, Slot
+
+    solver, target, clock = history_reader
+    config.conf.test_mood_calculation = True
+    data = solver.op_data
+    clock.current -= timedelta(hours=3)
+    for i in range(5):
+        mood = 20 - i
+        clock.current += timedelta(minutes=30)
+        if i in coarse:
+            solver._overview = MagicMock(room="central")
+            solver._overview.read.return_value = OverviewReading(
+                (Slot(target.name, mood, 36000),), clock.now(), None
+            )
+        else:
+            solver._overview = None
+            solver.read_accurate_mood.return_value = mood
+        solver.get_agent_from_room("central", force_mood=True)
+    rows = record.emergency_mood_history(target.name, clock.now())
+    assert len(rows) == 5
+    assert [p["y"] for p in curve_points("selected", target)] == [20, 19, 18, 17, 16]
+    assert history_rate(rows, "central", mood_context(data, "central")) == (
+        None if coarse else 2
+    )

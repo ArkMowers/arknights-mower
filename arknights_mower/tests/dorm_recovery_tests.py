@@ -1804,3 +1804,36 @@ def test_cold_dorm_reads_fixed_bed_deadline_for_its_actual_cover(
         bed = data.get_dorm_by_name(name)[1]
         assert bed.name == name and bed.time == deadline
     reader.read_time.assert_not_called()
+
+
+def test_overview_recovery_opens_selection_for_both_rosters(solver):
+    solver._overview = MagicMock(room=ROOM)
+    solver._tap_dorm_remove_button = MagicMock()
+    selecting = False
+
+    def open_selection(room):
+        nonlocal selecting
+        assert room == ROOM
+        selecting = True
+
+    confirm = solver.tap_confirm.side_effect
+
+    def submit(room, plan):
+        nonlocal selecting
+        assert selecting
+        selecting = False
+        confirm(room, plan)
+
+    solver._open_room_selection = MagicMock(side_effect=open_selection)
+    solver.find.side_effect = lambda key, **kw: (
+        True if key == "confirm_blue" and selecting else None
+    )
+    solver.tap_confirm.side_effect = submit
+    arrange(solver)
+    assert solver.confirms == [["杜林", "琴柳", "黑角", "银灰", ""], FINAL]
+    assert solver._open_room_selection.call_count == 2
+    solver._tap_dorm_remove_button.assert_not_called()
+    solver._remove_trailing_dorm_recipient.assert_not_called()
+    solver.enter_room.assert_not_called()
+    solver.turn_on_room_detail.assert_not_called()
+    assert not solver.task.plan

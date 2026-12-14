@@ -24,6 +24,7 @@ from arknights_mower.utils.matcher import Matcher, resource_template_features
 from arknights_mower.utils.operation_timing import timed_step
 from arknights_mower.utils.scene import Scene, SceneComment
 from arknights_mower.utils.scene_recovery import claim_scene_restart
+from arknights_mower.utils.staffing_overview import overview_tab
 from arknights_mower.utils.vector import va
 
 
@@ -374,7 +375,9 @@ class Recognizer:
             self.scene = Scene.CLUE_MESSAGE_BOARD
         elif self.find("clue"):
             self.scene = Scene.INFRA_CONFIDENTIAL
-        elif self.find("infra_overview_in"):
+        elif overview_tab(getattr(self, "_img", None)) or self.find(
+            "infra_overview_in"
+        ):
             self.scene = Scene.INFRA_ARRANGE
         elif self.find("arrange_confirm"):
             self.scene = Scene.INFRA_ARRANGE_CONFIRM

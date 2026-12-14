@@ -132,6 +132,7 @@ def _ensure_tables(conn):
         for name, column_type in (
             ("context_key", "TEXT"),
             ("current_index", "INTEGER"),
+            ("mood_is_coarse", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if name not in agent_action_columns:
                 conn.execute(
@@ -190,6 +191,7 @@ def save_agent_action(
     current_time=None,
     context_key=None,
     current_index=None,
+    mood_is_coarse=False,
 ):
     """写入一条心情历史；允许充能事件指定成对的展示时间。"""
     current_time = current_time or datetime.now()
@@ -199,8 +201,9 @@ def save_agent_action(
                 """
                 INSERT INTO agent_action (
                     name, agent_current_room, current_room, is_high,
-                    agent_group, mood, current_time, related_operator, mood_event, context_key, current_index
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    agent_group, mood, current_time, related_operator, mood_event, context_key,
+                    current_index, mood_is_coarse
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
@@ -214,6 +217,7 @@ def save_agent_action(
                     mood_event,
                     context_key,
                     current_index,
+                    int(mood_is_coarse),
                 ),
             )
             connection.commit()
@@ -242,6 +246,7 @@ def save_action_to_sqlite_decorator(func):
         *,
         group_transitions=None,
         sampled_at=None,
+        learn_work_rate=True,
     ):
         agent = self.operators[name]  # 干员
 
@@ -256,6 +261,8 @@ def save_action_to_sqlite_decorator(func):
         )
         if sampled_at is not None:
             recovery_context["sampled_at"] = sampled_at
+        if not learn_work_rate:
+            recovery_context["learn_work_rate"] = False
         result = func(
             self,
             name,
@@ -282,6 +289,7 @@ def save_action_to_sqlite_decorator(func):
             or ("crafting" if current_room == "factory" else None),
             current_time=recorded_at or sampled_at,
             context_key=mood_context(self, current_room),
+            mood_is_coarse=not learn_work_rate,
             current_index=current_index,
         )
 
@@ -379,7 +387,9 @@ def emergency_mood_history(name, now=None):
     """返回最近两周最多二百条实测记录；旧记录的环境保持未知。"""
     now = now or datetime.now()
     rows = _fetchall(
-        'SELECT mood, "current_time", agent_current_room, current_room, mood_event, '
+        # 保留粗读这一行，让测速在此中断，换岗周期仍按原事件计算。
+        'SELECT CASE WHEN mood_is_coarse = 0 THEN mood END, "current_time", '
+        "agent_current_room, current_room, mood_event, "
         "context_key, current_index FROM agent_action WHERE name = ? "
         'AND "current_time" >= ? AND "current_time" <= ? '
         'ORDER BY "current_time" DESC, rowid DESC LIMIT 200',
