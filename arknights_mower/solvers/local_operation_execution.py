@@ -219,7 +219,14 @@ def run_local_operation(scheduler, one_time=False, *, manual=False):
                         excluded_stages=attempted_stages,
                         attempted_growth=attempted_growth,
                         initial_plan=initial_plan,
+                        skipped_annihilation=(
+                            skipped_stages == attempted_stages == {"Annihilation"}
+                            and not attempted_growth
+                            and not executed_any
+                        ),
                     )
+                    if plan.limit_fallback and not initial_plan.limit_fallback:
+                        initial_plan = plan
                     if not plan.stages:
                         break
                     stage = plan.stages[0]

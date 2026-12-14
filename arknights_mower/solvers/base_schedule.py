@@ -1093,6 +1093,7 @@ class StagePlan:
     growth: "ChipFarmingTarget | None" = None
     limit_fallback: bool = False
     fallback_source: tuple[str | None, int] | None = None
+    after_annihilation: tuple[str, ...] = ()
 
     def limit_rules(self, stage, saved_rules=None):
         if self.limit_fallback:
@@ -27145,7 +27146,7 @@ class BaseSchedulerSolver(
             )
 
     def apply_maa_stage_inventory_rules(
-        self, stages, *, allow_limit_fallback=True
+        self, stages, *, fallback_order=None
     ) -> StagePlan:
         conf = config.conf
         original = list(stages)
@@ -27168,7 +27169,7 @@ class BaseSchedulerSolver(
             limit_rules=conf.maa_stage_limit_rules,
             ratio_rules=conf.maa_stage_ratio_rules,
             inventory=inventory,
-            allow_limit_fallback=allow_limit_fallback,
+            fallback_order=fallback_order,
         )
         if selection["limit_fallback"]:
             logger.info(
@@ -27297,6 +27298,7 @@ class BaseSchedulerSolver(
         attempted_growth=(),
         *,
         initial_plan: StagePlan | None = None,
+        skipped_annihilation=False,
     ) -> StagePlan:
         from arknights_mower.utils.config_backup import backup_lock
         from arknights_mower.utils.growth_farming import active_chip_farming_target
@@ -27332,17 +27334,29 @@ class BaseSchedulerSolver(
             and stage.strip() not in excluded
         ]
         source = (settings.key if settings else None, weekday)
+        fallback_order = None if initial_plan is None and not excluded else ()
         if initial_plan is not None and initial_plan.fallback_source == source:
             if not stages:
                 return StagePlan([])
-            remaining = [stage for stage in initial_plan.stages if stage in stages]
-            if remaining:
-                return replace(initial_plan, stages=remaining)
+            if initial_plan.limit_fallback:
+                remaining = [stage for stage in initial_plan.stages if stage in stages]
+                if remaining:
+                    return replace(initial_plan, stages=remaining)
+            elif skipped_annihilation:
+                fallback_order = initial_plan.after_annihilation
         selection = self.apply_maa_stage_inventory_rules(
-            stages, allow_limit_fallback=initial_plan is None and not excluded
+            stages, fallback_order=fallback_order
         )
         if selection.limit_fallback:
             return replace(selection, fallback_source=source)
+        if initial_plan is None and selection.stages == ["Annihilation"]:
+            return replace(
+                selection,
+                fallback_source=source,
+                after_annihilation=tuple(
+                    stage for stage in stages if stage != "Annihilation"
+                ),
+            )
         return selection
 
     def mower_stage_ap_cost(self, stage_id: str) -> int | None:
