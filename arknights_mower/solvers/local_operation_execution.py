@@ -98,7 +98,8 @@ def run_local_operation(scheduler, one_time=False, *, manual=False):
                     reason="plan_checked",
                 )
                 return False if manual else None
-            stages, _ = scheduler.mower_stage_plan()
+            initial_plan = scheduler.mower_stage_plan()
+            stages = initial_plan.stages
             logger.debug(
                 f"local operation plan: {stages}",
                 extra={"log_group": "local-operation"},
@@ -214,13 +215,15 @@ def run_local_operation(scheduler, one_time=False, *, manual=False):
                 attempted_stages = set()
                 attempted_growth = set()
                 while True:
-                    stages, growth = scheduler.mower_stage_plan(
+                    plan = scheduler.mower_stage_plan(
                         excluded_stages=attempted_stages,
                         attempted_growth=attempted_growth,
+                        initial_plan=initial_plan,
                     )
-                    if not stages:
+                    if not plan.stages:
                         break
-                    stage = stages[0]
+                    stage = plan.stages[0]
+                    growth = plan.growth
                     growth_rule = growth.rules.get(stage) if growth else None
                     if growth_rule:
                         attempted_growth.add((growth.char_id, stage))
@@ -313,7 +316,7 @@ def run_local_operation(scheduler, one_time=False, *, manual=False):
                         target_total_runs=target_total_runs,
                         mode=mode,
                         threshold=None if threshold_control_failed else threshold,
-                        inventory_limit_rules=[growth_rule] if growth_rule else None,
+                        inventory_limit_rules=plan.limit_rules(stage),
                     )
                     simulated_current_ap = stage_run_result["simulated_current_ap"]
                     executed_any = executed_any or stage_run_result["executed_any"]
@@ -327,9 +330,10 @@ def run_local_operation(scheduler, one_time=False, *, manual=False):
 
                 # A skipped Annihilation stage gets no follow-up from this
                 # dispatch; the next dispatch checks it again.
-                remaining_stages, _ = scheduler.mower_stage_plan(
-                    excluded_stages=skipped_stages
-                )
+                remaining_stages = scheduler.mower_stage_plan(
+                    excluded_stages=skipped_stages,
+                    initial_plan=initial_plan,
+                ).stages
                 if not remaining_stages:
                     scheduler.clear_local_operation_followups()
                 if (

@@ -173,6 +173,9 @@ export function previewInventorySelection(
   }
 
   let kept = [...annihilation, ...(priority.length ? priority : fallback)]
+  if (!kept.length && limitSkipped.length) {
+    return { stages: original, limitSkipped: [], limitFallback: true, ratioDecisions: [] }
+  }
   const ratioDecisions = []
   const claimedStages = new Set()
   for (const rule of ratioRules) {

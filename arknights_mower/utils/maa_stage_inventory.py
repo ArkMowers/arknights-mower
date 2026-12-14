@@ -460,8 +460,10 @@ def select_stages_by_inventory(
     limit_rules: Iterable = (),
     ratio_rules: Iterable = (),
     inventory: dict | None = None,
+    *,
+    allow_limit_fallback: bool = True,
 ) -> dict:
-    """剿灭与有效库存规则关卡优先，无库存规则关卡仅作后备。"""
+    """整份计划因上限被筛空时按原顺序刷取，作战中重选时仍遵守上限。"""
     original = list(stages)
     limit_rules = list(limit_rules or [])
     ratio_rules = list(ratio_rules or [])
@@ -491,6 +493,14 @@ def select_stages_by_inventory(
             fallback.append(stage)
 
     kept = annihilation + (priority if priority else fallback)
+    if allow_limit_fallback and not kept and limit_skipped:
+        return {
+            "stages": original,
+            "limit_skipped": [],
+            "limit_fallback": True,
+            "ratio_decisions": [],
+        }
+
     selected, ratio_decisions = _apply_ratio_rules(kept, ratio_rules, inventory)
     return {
         "stages": selected,

@@ -159,11 +159,11 @@ def test_local_reselection_excludes_attempted_stage_before_ratio_choice(
         "load_inventory_snapshot",
         lambda: ({"30012": 0, "4001": 5}, None),
     )
-    assert scheduler.mower_stage_plan() == (["1-7"], None)
-    assert scheduler.mower_stage_plan(excluded_stages={"1-7"}) == (["CE-6"], None)
+    assert scheduler.mower_stage_plan().stages == ["1-7"]
+    assert scheduler.mower_stage_plan(excluded_stages={"1-7"}).stages == ["CE-6"]
 
 
-def test_initially_full_plan_clears_old_followup_and_continues_daily_tasks(
+def test_empty_plan_clears_old_followup_and_continues_daily_tasks(
     scheduler, monkeypatch
 ):
     followup = SimpleNamespace(
@@ -172,7 +172,7 @@ def test_initially_full_plan_clears_old_followup_and_continues_daily_tasks(
     )
     scheduler.tasks.append(followup)
     scheduler.local_operation_followup_time = followup.time
-    scheduler.mower_stage_plan = MagicMock(return_value=([], None))
+    scheduler.mower_stage_plan = MagicMock(return_value=base_schedule.StagePlan([]))
     monkeypatch.setattr(base_schedule.config, "conf", SimpleNamespace(maa_gap=4))
     player = MagicMock()
     monkeypatch.setattr(local_operation_execution, "PlayerInfoClient", player)
@@ -186,3 +186,50 @@ def test_initially_full_plan_clears_old_followup_and_continues_daily_tasks(
     player.assert_not_called()
     mission.return_value.run.assert_called_once()
     scheduler.device.exit.assert_not_called()
+
+
+def test_initially_capped_plan_runs_in_order_without_batch_limits(
+    scheduler, monkeypatch
+):
+    stages = ["DS-8", "DS-7", "DS-6"]
+    conf = SimpleNamespace(
+        maa_gap=4,
+        maa_stage_inventory_enable=True,
+        maa_stage_limit_rules=[
+            {"stage": stage, "items": [{"item_id": item, "limit": limit}]}
+            for stage, item, limit in zip(
+                stages, ("31093", "31013", "30053"), (250, 250, 200)
+            )
+        ],
+        maa_stage_ratio_rules=[],
+        maa_weekly_plan=[SimpleNamespace(stage=stages.copy(), sanity_threshold=0)],
+    )
+    monkeypatch.setattr(base_schedule.config, "conf", conf)
+    stock = {"31093": 251, "31013": 259, "30053": 207}
+    load = MagicMock(return_value=(stock, None))
+    monkeypatch.setattr(maa_stage_inventory, "load_inventory_snapshot", load)
+    player = MagicMock()
+    player.return_value.get_first_available_snapshot.return_value = None
+    monkeypatch.setattr(local_operation_execution, "PlayerInfoClient", player)
+    monkeypatch.setattr(local_operation_execution, "MissionSolver", MagicMock())
+    scheduler.mower_stage_ap_cost = MagicMock(return_value=21)
+    scheduler.run_local_operation_stage = MagicMock(
+        return_value={
+            "simulated_current_ap": None,
+            "executed_any": True,
+            "should_break": False,
+        }
+    )
+    scheduler.mower_plan_solver()
+    assert [
+        (call.kwargs["stage"], call.kwargs["inventory_limit_rules"])
+        for call in scheduler.run_local_operation_stage.call_args_list
+    ] == [(stage, []) for stage in stages]
+    assert conf.maa_stage_inventory_enable
+    assert conf.maa_weekly_plan[0].stage == stages
+    load.assert_called_once_with()
+
+    stock["31013"] = 249
+    next_plan = scheduler.mower_stage_plan()
+    assert next_plan.stages == ["DS-7"]
+    assert not next_plan.limit_fallback

@@ -180,6 +180,7 @@ function memberScore(member) {
 }
 
 function selectedRatioMember(rule) {
+  if (previewResult.value.limitFallback) return null
   const excludedStages = new Set(
     (rule.members || [])
       .map((member) => member.stage)
@@ -360,11 +361,13 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
             <ul class="inventory-rules">
               <li>只对当前方案中已选的关卡生效，切换方案时同步切换；物品上限优先于比例。</li>
               <li>使用本地库存选关，MAA 掉落回调自动更新库存。</li>
-              <li>剿灭优先；有效上限或比例绑定关卡仍需刷取时，只执行剿灭和这些关卡。</li>
+              <li>
+                剿灭和上次作战不参与绑定。剿灭优先，有效上限或比例绑定关卡仍需刷取时，只执行剿灭和这些关卡。
+              </li>
               <li>已选库存关卡全部达到上限后，才执行无有效库存规则的后备关卡（含上次作战）。</li>
               <li>MAA 保持自动连战，整组结算达标后停止该关；数量可能超过上限一组的掉落量。</li>
               <li>上限填 0 表示该物品不限上限；比例填 0 表示该关卡不参与比例关系计算。</li>
-              <li>全部关卡达标且无后备关卡时停止刷取，继续其他任务；剿灭和上次作战不参与绑定。</li>
+              <li>选关后没有剩余关卡时，本轮忽略库存上限和比例，按原计划顺序刷取。</li>
             </ul>
           </template>
         </TaskField>
@@ -440,7 +443,13 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
               class="rule-status"
               :class="limitEvaluation(rule).reached ? 'rule-status--error' : 'rule-status--success'"
             >
-              {{ limitEvaluation(rule).reached ? '已达上限，将跳过' : '未达上限' }}
+              {{
+                !limitEvaluation(rule).reached
+                  ? '未达上限'
+                  : previewResult.limitFallback
+                    ? '已达上限'
+                    : '已达上限，将跳过'
+              }}
             </span>
             <span v-else-if="maa_stage_inventory_enable" class="rule-status"> 未设置有效上限 </span>
             <n-button
@@ -713,12 +722,8 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
                 </n-tag>
               </n-space>
             </div>
-            <n-alert
-              v-if="!previewResult.stages.length && previewResult.limitSkipped.length"
-              type="info"
-              :closable="false"
-            >
-              全部已选关卡均已达到上限，本轮不刷取，继续其他任务。
+            <n-alert v-if="previewResult.limitFallback" type="info" :closable="false">
+              所有关卡均已达到库存上限，本轮按原计划顺序刷取。
             </n-alert>
             <div v-else-if="previewResult.limitSkipped.length" class="preview-line">
               <n-text depth="3">达到上限</n-text>

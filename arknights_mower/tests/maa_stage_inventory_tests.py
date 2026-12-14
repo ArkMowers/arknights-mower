@@ -114,6 +114,8 @@ class MaaStageInventoryTests(unittest.TestCase):
                 ["Annihilation", "1-7"],
             ),
             (["1-7", "PR-A-1"], {"3231": 5}, ["1-7"]),
+            (["PR-A-1", "Annihilation"], {"3231": 5}, ["Annihilation"]),
+            ([], {}, []),
             (["1-7", "Annihilation"], {}, ["Annihilation", "1-7"]),
             (["", "PR-A-1"], {}, ["PR-A-1"]),
             (["", "PR-A-1"], {"3231": 5}, [""]),
@@ -240,18 +242,26 @@ class MaaStageInventoryTests(unittest.TestCase):
         )
         self.assertEqual(result["stages"], ["1-7"])
 
-    def test_all_limits_reached_without_fallback_stops_fighting(self):
+    def test_all_limits_reached_restores_plan_without_ratio_selection(self):
         result = select_stages_by_inventory(
             ["1-7", "CE-6"],
             limit_rules=[
                 {"stage": "1-7", "items": [{"item_id": "30012", "limit": 10}]},
                 {"stage": "CE-6", "items": [{"item_id": "4001", "limit": 10}]},
             ],
-            inventory={"30012": 10, "4001": 10},
+            ratio_rules=[
+                {
+                    "members": [
+                        {"stage": "1-7", "item_id": "30012", "ratio": 1},
+                        {"stage": "CE-6", "item_id": "4001", "ratio": 5},
+                    ]
+                }
+            ],
+            inventory={"30012": 10, "4001": 12},
         )
-        self.assertFalse(result["limit_fallback"])
-        self.assertEqual(result["stages"], [])
-        self.assertEqual(result["limit_skipped"], ["1-7", "CE-6"])
+        self.assertTrue(result["limit_fallback"])
+        self.assertEqual(result["stages"], ["1-7", "CE-6"])
+        self.assertEqual(result["limit_skipped"], [])
         self.assertEqual(result["ratio_decisions"], [])
 
     def test_ratio_selects_lowest_inventory_per_weight(self):
