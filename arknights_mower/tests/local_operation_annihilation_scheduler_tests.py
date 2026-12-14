@@ -10,7 +10,11 @@ import pytest
 
 sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
 
-from arknights_mower.solvers import base_schedule, local_operation_execution  # noqa: E402
+from arknights_mower.solvers import (  # noqa: E402
+    base_schedule,
+    local_operation,
+    local_operation_execution,
+)
 from arknights_mower.utils import maa_stage_inventory  # noqa: E402
 
 
@@ -131,6 +135,12 @@ def test_only_prebattle_annihilation_skip_allows_capped_stages(
     local, monkeypatch, played
 ):
     local.plan("Annihilation", "DS-8", "DS-7")
+    # 保留完整的四小时理智恢复窗口，避免临近换日时因理智不足跳过 DS-7。
+    monkeypatch.setattr(
+        local_operation,
+        "get_next_server_day_local",
+        lambda: (600, datetime.now() + timedelta(hours=10)),
+    )
     conf = base_schedule.config.conf
     conf.maa_stage_limit_rules = [
         {"stage": stage, "items": [{"item_id": item, "limit": 250}]}
