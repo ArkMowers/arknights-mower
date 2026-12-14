@@ -476,6 +476,7 @@ Res = Literal[
     "room/product_exp3",
     "room/product_gold",
     "room/resident_timer_glyphs",
+    "room/selection_no_operator",
     "room/station_filter_glyphs",
     "room/strategy_lmd",
     "room/strategy_locked",

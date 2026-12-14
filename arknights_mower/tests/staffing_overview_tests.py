@@ -1299,7 +1299,7 @@ def test_overview_deadline_excludes_new_and_late_frames(
 
 
 @pytest.mark.parametrize(
-    "result", ["updated", "stale", "empty", "unreadable", "immediate"]
+    "result", ["updated", "stale", "empty", "unreadable", "immediate", "offscreen"]
 )
 def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, result):
     from unittest.mock import call
@@ -1319,11 +1319,21 @@ def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, resu
     stale[420:621, 946:] = 0
     page = np.zeros_like(stale)
     page[134:202, 40:220] = title_samples()[9, :, :180]
+    if result == "empty":
+        page[433:471, 138:439] = screen.loadres("room/selection_no_operator")
+    elif result == "offscreen":
+        # 横滑后已选卡全部在屏外，左侧仍显示干员详情。
+        visible = cv2.imread(
+            str(FIXTURES.parent / "selection/dorm_right_edge_20261010.png")
+        )
+        page[202:960, :570] = cv2.cvtColor(visible[202:960, :570], cv2.COLOR_BGR2RGB)
     names = ["伊桑", "松果", "罗比菈塔", "泡普卡", "远山"]
     cards = list(zip(names, range(1, 6))) if result != "unreadable" else []
     monkeypatch.setattr(staffing_overview, "operator_list", lambda img: cards)
     monkeypatch.setattr(
-        staffing_overview, "agent_card_selected", lambda img, i: result != "empty"
+        staffing_overview,
+        "agent_card_selected",
+        lambda img, i: result not in ("empty", "offscreen"),
     )
     monkeypatch.setattr(staffing_overview, "selection_slot", lambda img, i: i)
     staff.scene.return_value = Scene.INFRA_ARRANGE_ORDER
@@ -1339,7 +1349,7 @@ def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, resu
         staff, frame("dorm") if result == "updated" else stale
     )
     staff.enter_room.side_effect = RuntimeError("进房复核")
-    if result in ("stale", "unreadable"):
+    if result in ("stale", "unreadable", "offscreen"):
         with pytest.raises(RuntimeError, match="进房复核"):
             enter_staffing_room(staff, room)
             staff.get_agent_from_room(room, force_mood=True)

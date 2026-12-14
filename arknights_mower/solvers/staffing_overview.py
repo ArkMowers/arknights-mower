@@ -17,6 +17,7 @@ from arknights_mower.utils.staffing_overview import (
     cards,
     detail_title,
     dorm_names,
+    empty_selection_prompt,
     needs_name_refresh,
     overview_tab,
     read_overview,
@@ -268,7 +269,9 @@ class StaffingOverview:
                     if not name or number is None or number in names:
                         return None
                     names[number] = name
-            if not names and any(not name for name, _ in page):
+            if not names and (
+                any(not name for name, _ in page) or not empty_selection_prompt(img)
+            ):
                 return None
         finally:
             solver.back(interval=0.5)
