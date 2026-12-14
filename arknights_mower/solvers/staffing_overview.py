@@ -69,14 +69,18 @@ class StaffingOverview:
         deadline = monotonic() + profile.transition_timeout
         for attempt in range(profile.transition_attempts):
             started = monotonic()
+            if started >= deadline:
+                break
             img = solver.recog.img
-            capture_time = monotonic() - started
+            captured = monotonic()
+            if captured >= deadline:
+                break
             yield img
             remaining = deadline - monotonic()
             if remaining <= 0 or attempt + 1 == profile.transition_attempts:
                 break
             solver.wait_for_next_observation(
-                capture_time, min(profile.poll_interval, remaining)
+                captured - started, min(profile.poll_interval, remaining)
             )
 
     def leave(self):

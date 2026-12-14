@@ -1267,3 +1267,36 @@ def test_expired_map_capture_cannot_supply_room_coordinates(staff, monkeypatch):
     assert [call[0] for call in actions.mock_calls] == ["back", "room"]
     staff.tap.assert_called_once()
     staff.sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("late_capture", [False, True])
+def test_overview_deadline_excludes_new_and_late_frames(
+    staff, monkeypatch, late_capture
+):
+    from arknights_mower.solvers import staffing_overview
+    from arknights_mower.utils.performance import PERFORMANCE_PRESETS
+
+    staff._selection_profile_snapshot = PERFORMANCE_PRESETS["medium"]
+    staff._overview.tab = "work"
+    clock = [0.0]
+    starts = []
+    monkeypatch.setattr(staffing_overview, "monotonic", lambda: clock[0])
+    base = np.zeros((1080, 1920, 3), np.uint8)
+
+    def capture():
+        starts.append(clock[0])
+        if clock[0] >= (2.0 if late_capture else 2.5):
+            clock[0] += 10
+            show(staff, frame("work"))
+        else:
+            show(staff, base)
+
+    def sleep(interval):
+        clock[0] += interval
+        staff.recog.update()
+
+    staff.recog.start = capture
+    staff.recog.update.side_effect = staff.recog.clear
+    staff.sleep.side_effect = sleep
+    assert not staff._overview._open_tab()
+    assert starts == [0.0, 0.5, 1.0, 1.5, 2.0]
