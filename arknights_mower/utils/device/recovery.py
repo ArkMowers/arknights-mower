@@ -4,7 +4,7 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, TypeVar
 
 from arknights_mower.utils import config
-from arknights_mower.utils.csleep import MowerExit, csleep
+from arknights_mower.utils.csleep import MowerExit, check_cancelled, csleep
 from arknights_mower.utils.device.io_budget import io_timeout
 from arknights_mower.utils.log import logger
 
@@ -70,8 +70,29 @@ def input_reconciliation_scope(mode):
         _input_reconciliation.reset(token)
 
 
+_NOTIFY_AFTER_FAILED_CYCLES = 3
+
+
+def _notify_recovery_failure():
+    try:
+        from arknights_mower.utils.email import send_message
+
+        send_message(
+            f"设备连续 {_NOTIFY_AFTER_FAILED_CYCLES} 轮恢复失败，任务正在等待设备就绪。"
+            "Mower 会继续自动重试。\n"
+            "请手动检查模拟器或设备的运行状态和连接，具体原因见运行日志。",
+            subject="设备恢复失败，请手动检查",
+            level="ERROR",
+        )
+    except (MowerExit, MemoryError):
+        raise
+    except Exception:
+        logger.exception("准备设备恢复失败邮件通知时出错")
+
+
 def wait_for_recovery(recover_once, *, retry_errors, cooldown=30.0):
     """Retain run intent while each recovery cycle has its own finite budget."""
+    failed_cycles = 0
     while not config.stop_mower.is_set():
         io_timeout(0)
         try:
@@ -83,6 +104,13 @@ def wait_for_recovery(recover_once, *, retry_errors, cooldown=30.0):
         except retry_errors as exc:
             delay = io_timeout(max(1.0, cooldown))
             logger.warning("设备恢复暂停，%.0f 秒后重新检查所选目标：%s", delay, exc)
+            failed_cycles += 1
+            if (
+                failed_cycles == _NOTIFY_AFTER_FAILED_CYCLES
+                and not config.stop_mower.is_set()
+            ):
+                check_cancelled()
+                _notify_recovery_failure()
             csleep(delay)
     raise MowerExit
 

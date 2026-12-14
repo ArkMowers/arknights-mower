@@ -81,6 +81,55 @@ def test_recovery_cycles_wait_before_a_new_finite_attempt(monkeypatch, cancellat
     assert sleep.call_args_list == [call(30), call(30)]
 
 
+def test_recovery_notifies_once_on_third_failure_until_ready(task_main, monkeypatch):
+    device = object()
+    ready = SimpleNamespace(unwrap=lambda: device)
+    failures = [DeviceRecoveryError("budget") for _ in range(9)]
+    recover = Mock(side_effect=[*failures[:6], ready, *failures[6:], ready])
+    control = SimpleNamespace(shutdown_requested=False, recover=recover)
+    monkeypatch.setattr(task_main, "device_control", control)
+    notified_at = []
+    notify = Mock(side_effect=lambda *a, **kw: notified_at.append(recover.call_count))
+    monkeypatch.setattr("arknights_mower.utils.email.send_message", notify)
+
+    for _ in range(2):
+        assert task_main._resume_device_dispatch(failure=OSError("offline")) is device
+
+    assert notified_at == [3, 10]
+    assert all(item.kwargs["level"] == "ERROR" for item in notify.call_args_list)
+    assert recovery.csleep.call_args_list == [call(30)] * 9
+
+
+def test_stop_during_third_failed_cycle_suppresses_notification(
+    monkeypatch, cancellation
+):
+    notify = Mock()
+    monkeypatch.setattr("arknights_mower.utils.email.send_message", notify)
+    monkeypatch.setattr(recovery, "csleep", Mock())
+
+    def recover():
+        if recovery.csleep.call_count == 2:
+            cancellation.set()
+        raise DeviceRecoveryError("offline")
+
+    with pytest.raises(MowerExit):
+        recovery.wait_for_recovery(recover, retry_errors=(DeviceRecoveryError,))
+    notify.assert_not_called()
+
+
+def test_notification_failure_does_not_interrupt_recovery(monkeypatch, cancellation):
+    notify = Mock(side_effect=RuntimeError("mail unavailable"))
+    monkeypatch.setattr("arknights_mower.utils.email.send_message", notify)
+    monkeypatch.setattr(recovery, "csleep", Mock())
+    recover = Mock(side_effect=[DeviceRecoveryError] * 4 + ["ready"])
+
+    assert (
+        recovery.wait_for_recovery(recover, retry_errors=(DeviceRecoveryError,))
+        == "ready"
+    )
+    notify.assert_called_once()
+
+
 def test_cancellation_during_cooldown_never_opens_another_budget(
     monkeypatch, cancellation
 ):
