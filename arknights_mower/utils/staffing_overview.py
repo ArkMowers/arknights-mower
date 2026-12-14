@@ -1,0 +1,156 @@
+"""进驻总览的设施编号、选中房间和同帧驻员读数。"""
+
+import re
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime
+
+import numpy as np
+
+from arknights_mower.utils import rapidocr
+from arknights_mower.utils.log import logger
+from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
+
+_COLORS = {"制造站": (255, 204, 0), "贸易站": (51, 204, 255), "发电站": (204, 255, 102)}
+_TRADE_LABELS = {v.strategy_name: k for k, v in TRADE_PRODUCTS.items()}
+
+
+@dataclass(frozen=True)
+class Slot:
+    name: str = ""
+    mood: int | None = None
+    seconds: int | None = None
+
+
+@dataclass(frozen=True)
+class OverviewReading:
+    slots: tuple[Slot, ...]
+    captured_at: datetime
+    product: str | None
+
+
+def work_titles(img, rooms):
+    """按地图从上到下、从左到右编号。未看到前一间的色条时不能推断后面的编号。"""
+    counts = Counter()
+    titles = {}
+    for room in sorted(key for key in rooms if key.startswith("room_")):
+        x, y = map(int, rooms[room][0])
+        if x < 0 or x + 30 > 1920 or y < 0 or y + 100 > 1080:
+            break
+        strip = img[y + 28 : y + 100, x + 10 : x + 23].astype(int)
+        for name, color in _COLORS.items():
+            if (np.abs(strip - color).max(axis=2) < 32).mean() > 0.8:
+                counts[name] += 1
+                titles[room] = name + str(counts[name])
+                break
+        else:
+            break
+    return titles
+
+
+def overview_tab(img):
+    if not isinstance(img, np.ndarray) or img.shape != (1080, 1920, 3):
+        return None
+    # 两个页签底色互斥，另核对左栏分隔线，排除选人页和确认弹窗。
+    if (np.abs(img[200:900, 600, 0].astype(int) - 120) < 22).mean() <= 0.9:
+        return None
+    work, rest = img[55, 1520].astype(int), img[50, 1800].astype(int)
+    if max(abs(work - (0, 136, 171))) < 25 and max(abs(rest - 74)) < 25:
+        return "work"
+    if max(abs(rest - (1, 110, 102))) < 25 and max(abs(work - 74)) < 25:
+        return "rest"
+    return None
+
+
+def _text(crop, threshold=0.9):
+    try:
+        if rapidocr.engine is None:
+            rapidocr.initialize_ocr()
+        result = rapidocr.engine(crop, use_det=False, use_cls=False, use_rec=True)[0]
+    except (RuntimeError, ValueError, OSError) as error:
+        logger.debug("进驻总览文字识别失败：%s", error)
+        return ""
+    if not result or result[0][1] < threshold:
+        return ""
+    return result[0][0].strip()
+
+
+def cards(img, tab):
+    if overview_tab(img) != tab:
+        return {}
+    dark = img[:, 651:660].mean(axis=(1, 2)) < 110
+    edges = np.flatnonzero(np.diff(np.r_[False, dark, False]))
+    rows = {}
+    for y, end in edges.reshape(-1, 2):
+        if y < 120 or not 198 <= end - y <= 204 or end >= 1080:
+            continue
+        title = _text(img[y + 10 : y + 62, 656 : 770 if tab == "rest" else 802], 0.86)
+        if title:
+            if title in rows:
+                return {}
+            rows[title] = int(y)
+    return rows
+
+
+def selected(img, title, y):
+    return img[y + 20 : y + 180, 636:645].mean() > 250 and _text(
+        img[454:509, 40:247]
+    ) == ("宿舍" if title.startswith("宿舍") else title)
+
+
+def selection_matches(img, title):
+    return _text(img[134:202, 40:280]) == title
+
+
+def _slot(row, dorm):
+    from arknights_mower.utils.character_recognize import match_operator_name
+
+    value = _text(row[:, 239:362])
+    name_field = row[:, 40:239]
+    if value == "未进驻" and name_field.min() > 105:
+        return Slot()
+    match = re.fullmatch(r"([0-9]|1[0-9]|2[0-4])/24", value)
+    if not match or not (name := match_operator_name(name_field, dark_text=True)):
+        return None
+    mood = int(match[1])
+    clock = row[:, 430:565]
+    ink = clock.mean(axis=2) < 155
+    # --:--:-- 的六条横线。不能把无法识别的数字当作已满或已经耗尽。
+    blank = (
+        all(ink[19:24, x : x + 14].mean() > 0.35 for x in (12, 29, 52, 69, 92, 109))
+        and ink[:16].sum() < 10
+    )
+    if blank:
+        return Slot(name, mood) if mood == (24 if dorm else 0) else None
+    timer = re.fullmatch(r"([0-9]{2}):([0-5][0-9]):([0-5][0-9])", _text(clock))
+    if not timer or dorm and mood == 24:
+        return None
+    h, m, s = map(int, timer.groups())
+    seconds = h * 3600 + m * 60 + s
+    return Slot(name, mood, seconds) if seconds else None
+
+
+def read_overview(img, captured_at, title, y, length):
+    dorm = title.startswith("宿舍")
+    if not isinstance(captured_at, datetime) or not selected(img, title, y):
+        return None
+    slots = []
+    names = set()
+    for i in range(5):
+        slot = _slot(img[751 + 48 * i : 793 + 48 * i], dorm)
+        if slot is None or slot.name in names:
+            return None
+        if slot.name:
+            if i >= length:
+                return None
+            names.add(slot.name)
+        slots.append(slot)
+    product = None
+    if title.startswith(("制造站", "贸易站")):
+        # 作战记录等级和源石碎片配方须进房核实。
+        label = _text(img[y + 61 : y + 105, 656:789])
+        if title.startswith("制造站") and label == "贵金属":
+            product = "gold"
+        elif title.startswith("贸易站"):
+            product = _TRADE_LABELS.get(label)
+    return OverviewReading(tuple(slots[:length]), captured_at, product)

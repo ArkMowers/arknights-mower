@@ -1,0 +1,183 @@
+"""在一次读心情或换班中复用进驻总览，离开总览前清除房间定位。"""
+
+from functools import wraps
+
+from arknights_mower.utils import segment
+from arknights_mower.utils.log import logger
+from arknights_mower.utils.recognize import Recognizer, Scene
+from arknights_mower.utils.staffing_overview import (
+    cards,
+    overview_tab,
+    read_overview,
+    selected,
+    work_titles,
+)
+
+_ORDER = (
+    "控制中枢",
+    "会客室",
+    "制造站",
+    "贸易站",
+    "发电站",
+    "办公室",
+    "训练室",
+    "加工站",
+    "宿舍",
+)
+
+
+def _order(title):
+    for i, prefix in enumerate(_ORDER):
+        if title.startswith(prefix):
+            return i, title
+    return None
+
+
+def staffing_batch(function):
+    @wraps(function)
+    def run(solver, *args, **kwargs):
+        if not isinstance(getattr(solver, "recog", None), Recognizer):
+            return function(solver, *args, **kwargs)
+        previous = getattr(solver, "_overview", None)
+        session = StaffingOverview(solver)
+        solver._overview = session
+        try:
+            result = function(solver, *args, **kwargs)
+            session.leave()
+            return result
+        finally:
+            solver._overview = previous
+
+    return run
+
+
+def active_overview(solver, room):
+    session = getattr(solver, "_overview", None)
+    if session and session.room == room:
+        return session
+    return None
+
+
+class StaffingOverview:
+    def __init__(self, solver):
+        self.solver = solver
+        self.room = None
+        self.titles = {
+            "central": "控制中枢",
+            "contact": "办公室",
+            **{f"dormitory_{i}": f"宿舍{i}" for i in range(1, 5)},
+        }
+
+    def leave(self):
+        if self.room is None:
+            return
+        self.room = None
+        solver = self.solver
+        if overview_tab(solver.recog.img):
+            solver.back(0.4)
+        if solver.scene() != Scene.INFRA_MAIN:
+            solver.back_to_infrastructure()
+
+    def _map_work_rooms(self):
+        solver = self.solver
+        for attempt in range(2):
+            if solver.scene() != Scene.INFRA_MAIN or not (
+                pos := solver.find("control_central")
+            ):
+                return
+            rooms = segment.base(solver.recog.img, pos)
+            left = int(rooms["room_2_1"][0][0])
+            if left < 0 and not attempt:
+                solver.swipe_noinertia(
+                    (750, 540), (min(900, 60 - left), 0), interval=0.5
+                )
+                continue
+            self.titles.update(work_titles(solver.recog.img, rooms))
+            return
+
+    def enter(self, room):
+        solver = self.solver
+        if room.startswith("room_") and room not in self.titles:
+            self.leave()
+            self._map_work_rooms()
+        if room not in self.titles:
+            self.leave()
+            return False
+        if self.room is None:
+            if solver.scene() != Scene.INFRA_MAIN or not (
+                button := solver.find("infra_overview")
+            ):
+                return False
+            solver.tap(button, interval=0.5)
+        self.room = room
+        self.title = self.titles[room]
+        self.tab = "rest" if room.startswith("dormitory_") else "work"
+        tab = overview_tab(solver.recog.img)
+        if tab and tab != self.tab:
+            solver.tap((1700 if self.tab == "rest" else 1450, 55), interval=0.4)
+        if self.locate() is not None:
+            return True
+        self.leave()
+        return False
+
+    def locate(self):
+        solver = self.solver
+        visited = set()
+        for _ in range(10):
+            img = solver.recog.img
+            rows = cards(img, self.tab)
+            if self.title in rows:
+                y = rows[self.title]
+                if visited:
+                    # 拖动后先确认房间不再移动，避免标题下方的“添加队列”滑到点击位置。
+                    solver.recog.update()
+                    img = solver.recog.img
+                    if cards(img, self.tab).get(self.title) != y:
+                        return None
+                if not selected(img, self.title, y):
+                    solver.tap((720, y + 36), interval=0.4)
+                    img = solver.recog.img
+                    y = cards(img, self.tab).get(self.title)
+                if y is not None and selected(img, self.title, y):
+                    return y
+                return None
+            order = tuple(index for name in rows if (index := _order(name)) is not None)
+            if not order or order in visited:
+                return None
+            visited.add(order)
+            if _order(self.title) < min(order):
+                solver.swipe_noinertia((1250, 350), (0, 460), interval=0.35)
+            elif _order(self.title) > max(order):
+                solver.swipe_noinertia((1250, 820), (0, -460), interval=0.35)
+            else:
+                return None
+        return None
+
+    def read(self, length, need_product):
+        solver = self.solver
+        y = self.locate()
+        if y is not None:
+            reading = read_overview(
+                solver.recog.img, solver.recog.capture_started_at, self.title, y, length
+            )
+            if reading is not None and not (
+                need_product
+                and self.title.startswith(("贸易站", "制造站"))
+                and not reading.product
+                and any(slot.name for slot in reading.slots)
+            ):
+                return reading
+        room = self.room
+        logger.debug("进驻总览未核实 %s 的完整读数，进入房间复核", room)
+        self.leave()
+        solver.enter_room(room)
+        return None
+
+
+def enter_staffing_room(solver, room, *, allow_overview=True):
+    session = getattr(solver, "_overview", None)
+    if session is not None:
+        if allow_overview and session.enter(room):
+            return
+        session.leave()
+    solver.enter_room(room)

@@ -180,7 +180,8 @@ def observed_recovery_recipient(observed, stages):
             return None
         if mood == 24 and seconds is None:
             continue
-        interior_bar = _BAR_ERROR < mood < 24 - _BAR_ERROR
+        error = row.get("mood_error", _BAR_ERROR)
+        interior_bar = error < mood < 24 - error
         if seconds is None:
             if not interior_bar:
                 if sole_source:
@@ -191,14 +192,14 @@ def observed_recovery_recipient(observed, stages):
             continue
         if type(seconds) is not int or seconds <= 0:
             return None
-        if seconds == 1 and mood < 24 - _BAR_ERROR:
+        if seconds == 1 and mood < 24 - error:
             return None
         unfinished.append(name)
         if interior_bar:
             missing = 24 - mood
             intervals[name] = (
-                (missing - _BAR_ERROR) * 3600 / (seconds + 1),
-                (missing + _BAR_ERROR) * 3600 / (seconds - 1),
+                (missing - error) * 3600 / (seconds + 1),
+                (missing + error) * 3600 / (seconds - 1),
             )
 
     candidates = [name for name in unfinished if sources - {name}]
