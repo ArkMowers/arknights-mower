@@ -6282,12 +6282,31 @@ class BaseSchedulerSolver(
         incomplete_reason = "未观测到满心情卡牌"
         unreadable_names = set()
         station_filter = None
-        idle_only = not workshop and not mastery
         scan_names = set(agent_list)
-        if idle_only:
-            scan_names.difference_update(
+        station_scope = "全部"
+        protected_cards = set()
+        if not workshop and not mastery:
+            stationed = {
                 name for name, op in self.op_data.operators.items() if op.current_room
+            }
+            # 绿色笑脸后的满值推断只适用于未进驻干员。
+            scan_names.difference_update(stationed)
+            overview = (
+                getattr(self, "_initial_overview_moods", None) if initial else None
             )
+            if overview is None:
+                station_scope = "未进驻"
+            else:
+                self._initial_overview_moods = None
+                refine = {
+                    name
+                    for name, sample in overview.items()
+                    if name in stationed
+                    and (op := self.op_data.operators[name]).current_room != "train"
+                    and sample == (op.current_room, op.current_index, op.time_stamp)
+                }
+                protected_cards = (protected | stationed) - refine
+                protected = protected_cards
         finish_mood_calculation()
         try:
             self.enter_room(room, max_attempts=1)
@@ -6306,7 +6325,7 @@ class BaseSchedulerSolver(
             self.tap((self.recog.w * 0.38, self.recog.h * 0.95), interval=0.5)
             self.swipe_left(1, "ALL")
             station_filter = self.agent_station_filter()
-            self.agent_station_filter("未进驻" if idle_only else "全部")
+            self.agent_station_filter(station_scope)
             self.switch_arrange_order("心情", room, True, refresh=False)
             previous = None
             observation = None
@@ -6334,7 +6353,7 @@ class BaseSchedulerSolver(
                     if name:
                         observed_names.add(name)
                     mood = estimate_agent_mood(self.recog.img, scope)
-                    if name:
+                    if name and name not in protected_cards:
                         if mood is None:
                             unreadable_names.add(name)
                             if first_observation:
@@ -21250,6 +21269,13 @@ class BaseSchedulerSolver(
                 )
             return deadline
 
+        initial_overview = None
+        if overview is not None and self._initial_mood_read_pending():
+            # 空表也表示本次初始化使用过进驻总览。只细化仍在原岗位的同一次读数。
+            initial_overview = getattr(self, "_initial_overview_moods", None)
+            if initial_overview is None:
+                self._initial_overview_moods = initial_overview = {}
+
         # 实时心情计算只接收核对后的宿舍名单，读房期间先保留各床位的写入。
         batch_dorm = retain_dorm_time and calculated_mood
         dorm_writes = []
@@ -21276,6 +21302,12 @@ class BaseSchedulerSolver(
             name, mood, _, index, update_time = args
             agent = self.op_data.operators[name]
             high_no_time = self.op_data.update_detail(*args, **kwargs)
+            if (
+                initial_overview is not None
+                and update_time
+                and overview.slots[index].seconds
+            ):
+                initial_overview[name] = (room, index, agent.time_stamp)
             if working_time is not None:
                 agent.exhaust_time = working_time
                 row["time"] = working_time

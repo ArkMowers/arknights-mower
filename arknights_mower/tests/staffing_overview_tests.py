@@ -457,3 +457,85 @@ def test_overview_inputs_invalidate_frame_with_real_solver_methods(monkeypatch):
         assert s.recog.scene == Scene.UNDEFINED
         assert s.recog.img is new
     assert s.device.screencap.call_count == 4
+
+
+@pytest.mark.parametrize("calculated", [False, True])
+@pytest.mark.parametrize("case", ["running", "full", "moved", "reread"])
+def test_initial_cards_refine_only_observed_overview_residents(
+    staff, monkeypatch, calculated, case
+):
+    from types import SimpleNamespace
+    from unittest.mock import call
+
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
+
+    s = staff
+    config.conf.test_mood_calculation = calculated
+    s.defer_backup_plan_until_mood_read = True
+    room = "dormitory_2"
+    show(s, frame("dorm"))
+    s.recog.capture_started_at = datetime.now() - timedelta(seconds=10)
+    s._overview.room = room
+    assert s._overview.enter(room)
+    text = screen._text
+
+    def timer(crop, *args):
+        if not crop.any():
+            return "21/24" if crop.shape[1] == 123 else "01:02:03"
+        return text(crop, *args)
+
+    monkeypatch.setattr(screen, "_text", timer)
+    if case != "full":
+        for i in range(2, 5):
+            s.recog.img[751 + i * 48 : 793 + i * 48, 239:565] = 0
+    rows = s.get_agent_from_room(room, [2, 3, 4], force_mood=True)
+    names = [row["agent"] for row in rows]
+    data = s.op_data
+    s._initial_mood_room_observations = set(names)
+    op = data.operators[names[2]]
+    if case == "moved":
+        op.current_index = 1
+    elif case == "reread":
+        op.time_stamp += timedelta(seconds=1)
+    measured = (op.mood, op.time_stamp, op.current_room, op.current_index)
+    beds = [(bed.name, bed.time) for bed in data.all_dorms()]
+    s._overview = None
+    s.recog = SimpleNamespace(img={0: 21.4, 1: None, 2: 24, 3: 14.6}, w=1920, h=1080)
+    s.find = Mock(return_value=True)
+    s.tap = Mock()
+    s.agent_station_filter = Mock(return_value="宿舍锁定")
+    s.back_to_infrastructure = Mock()
+    s.wait_for_agent_page = Mock(
+        return_value=[("黑角", 3), (names[2], 0), (names[3], 1), ("陈", 2)]
+    )
+    monkeypatch.setattr(base_schedule, "agent_card_selected", lambda *_: False)
+    monkeypatch.setattr(
+        base_schedule, "estimate_agent_mood", lambda img, scope: img[scope]
+    )
+
+    s._read_initial_card_mood()
+
+    assert s.agent_station_filter.call_args_list == [
+        call(),
+        call("全部"),
+        call("宿舍锁定"),
+    ]
+    assert (op.mood, op.time_stamp, op.current_room, op.current_index) == measured
+    assert [(bed.name, bed.time) for bed in data.all_dorms()] == beds
+    assert "黑角" not in data.dorm_mood_estimates
+    for name in names[3:]:
+        assert name not in data.dorm_mood_estimates
+    if case == "running":
+        assert data.dorm_mood_estimates[op.name][0] == 21.4
+        if calculated:
+            assert data.mood_model.moods[op.name] == pytest.approx(21.4)
+            assert all(data.mood_model.moods[name] < 22 for name in names[3:])
+        else:
+            assert dorm_candidate_mood(data, op.name) == 21.4
+    else:
+        assert op.name not in data.dorm_mood_estimates
+        if calculated:
+            assert data.mood_model.moods[op.name] == pytest.approx(op.mood, abs=0.05)
+    s.wait_for_agent_page.assert_called_once()
+    s.back_to_infrastructure.assert_called_once()
