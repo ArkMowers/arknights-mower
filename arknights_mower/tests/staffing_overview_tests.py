@@ -18,7 +18,7 @@ from arknights_mower.tests.dorm_arrangement_observation_tests import (
 from arknights_mower.utils import config, segment
 from arknights_mower.utils import staffing_overview as screen
 from arknights_mower.utils.plan import Room
-from arknights_mower.utils.recognize import Recognizer, Scene
+from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 SAMPLED = datetime(2026, 12, 14, 10)
@@ -539,6 +539,141 @@ def test_only_calculated_batches_try_overview(staff, calculated, action):
     assert (call("infra_overview") in s.find.call_args_list) is calculated
     s.enter_room.assert_called_once_with("central")
     assert s._overview is None
+
+
+@pytest.fixture
+def work_layout(staff):
+    facilities = (
+        ("贸易站", "制造站", "发电站"),
+        ("制造站", "制造站", "发电站"),
+        ("贸易站", "制造站", "制造站"),
+    )
+    for floor, row in enumerate(facilities, 1):
+        for position, facility in enumerate(row, 1):
+            room = f"room_{floor}_{position}"
+            staff.op_data.plan[room] = [Room("Free", "", [], facility=facility)]
+    return staff
+
+
+def test_mood_scan_follows_overview_after_startup_checks(work_layout, monkeypatch):
+    from arknights_mower.solvers import mastery_reader
+
+    s = work_layout
+    config.conf.enable_mastery = True
+    s.op_data.run_order_rooms = {"room_1_1": {}}
+    s.defer_backup_plan_until_mood_read = True
+    s._yield_initial_mood_to_priority_task = Mock(return_value=False)
+    s._read_room_mood = Mock()
+    s.last_train_mood_read = None
+    direct, overview = [], []
+    s.enter_room.side_effect = lambda room, **kw: direct.append(room)
+    state = mastery_reader.RoomState("empty", slots_read=True)
+    monkeypatch.setattr(
+        mastery_reader, "read_room_state", Mock(return_value=(state, []))
+    )
+    monkeypatch.setattr(mastery_reader, "reconcile_short", Mock())
+
+    def enter(session, room):
+        assert direct == ["room_1_1", "train", "room_3_1"]
+        session.room = room
+        overview.append(session.titles[room])
+        return True
+
+    monkeypatch.setattr(StaffingOverview, "enter", enter)
+    monkeypatch.setattr(
+        StaffingOverview, "leave", lambda session: setattr(session, "room", None)
+    )
+    map_rooms = Mock()
+    monkeypatch.setattr(StaffingOverview, "_map_work_rooms", map_rooms)
+    assert s._read_agent_mood() is None
+    map_rooms.assert_not_called()
+    assert overview == [
+        "控制中枢",
+        "会客室",
+        "制造站1",
+        "制造站2",
+        "制造站3",
+        "制造站4",
+        "制造站5",
+        "发电站1",
+        "发电站2",
+        "办公室",
+        "回收站",
+        "加工站",
+        "宿舍1",
+        "宿舍2",
+        "宿舍3",
+        "宿舍4",
+    ]
+    assert s._read_room_mood.call_count == 18
+
+
+def test_partial_scan_keeps_numbers_of_skipped_facilities(work_layout):
+    session = work_layout._overview
+    session._map_work_rooms = Mock()
+    pending = ["dormitory_2", "room_2_3", "contact", "room_3_1", "room_3_3", "room_2_1"]
+    order = session.read_order(pending, set())
+    assert [session.titles[r] for r in order] == [
+        "制造站2",
+        "制造站5",
+        "贸易站2",
+        "发电站2",
+        "办公室",
+        "宿舍2",
+    ]
+    session._map_work_rooms.assert_not_called()
+
+
+def test_numbering_uses_plan_even_for_empty_rosters_and_stale_observations(work_layout):
+    s = work_layout
+    s.op_data.facility_states = {
+        "room_1_1": {"facility": "manufacture"},
+        "room_1_2": {"facility": "trade"},
+    }
+    s.op_data.plan["room_1_2"] = []
+    s.source_plan = {
+        "default": "plan1",
+        "plan1": {"room_1_2": {"name": "制造站", "plans": []}},
+    }
+    s._overview._map_work_rooms = Mock()
+    s._overview.read_order(["room_3_3"], set())
+    assert s._overview.titles["room_1_1"] == "贸易站1"
+    assert s._overview.titles["room_1_2"] == "制造站1"
+    assert s._overview.titles["room_2_1"] == "制造站2"
+    assert s._overview.titles["room_3_3"] == "制造站5"
+    s._overview._map_work_rooms.assert_not_called()
+
+
+def test_map_only_fills_gaps_in_plan():
+    image = np.zeros((1080, 1920, 3), np.uint8)
+    rooms = segment.base(image, ((1453, 141), (1713, 301)))
+    x, y = rooms["room_1_2"][0]
+    image[y : y + 120, x : x + 30] = (255, 204, 0)
+    planned = {"room_1_1": "制造站", "room_1_2": "", "room_1_3": "制造站"}
+    assert screen.work_titles(image, rooms, planned=planned) == {
+        "room_1_1": "制造站1",
+        "room_1_2": "制造站2",
+        "room_1_3": "制造站3",
+    }
+
+
+def test_unbuilt_rooms_do_not_take_a_number(work_layout):
+    s = work_layout
+    s.op_data.facility_levels = {"room_1_2": 0}
+    s._overview.read_order(["room_3_3"], set())
+    assert "room_1_2" not in s._overview.titles
+    assert s._overview.titles["room_3_3"] == "制造站4"
+
+
+@pytest.mark.parametrize("error", [None, RecognizeError("未识别地图")])
+def test_missing_work_type_checks_map_once_before_reading(staff, error):
+    session = staff._overview
+    session._map_work_rooms = Mock(side_effect=error)
+    order = session.read_order(["room_3_1", "central", "room_3_2"], set())
+    assert order[0] == "central"
+    assert not session.enter("room_3_1")
+    assert not session.enter("room_3_2")
+    session._map_work_rooms.assert_called_once()
 
 
 def test_batch_reuses_overview_then_exits_to_map(staff):

@@ -3,6 +3,7 @@
 from functools import wraps
 from time import monotonic
 
+from arknights_mower.data import base_room_list
 from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     agent_card_selected,
@@ -64,6 +65,7 @@ class StaffingOverview:
         self.solver = solver
         self.room = None
         self.pending_plan = None
+        self.work_map_checked = False
         self.single_production_slot = False
         self.titles = {
             "central": "控制中枢",
@@ -115,7 +117,45 @@ class StaffingOverview:
         if solver.scene() != Scene.INFRA_MAIN:
             solver.back_to_infrastructure()
 
-    def _map_work_rooms(self):
+    def _prepare_work_titles(self, rooms):
+        levels = getattr(self.solver.op_data, "facility_levels", {})
+        needed = {
+            room for room in rooms if room.startswith("room_") and levels.get(room) != 0
+        }
+        if self.work_map_checked or needed <= self.titles.keys():
+            return
+        # 空排班没有岗位对象，仍可从本次启动的排班表取得设施类型。
+        source = getattr(self.solver, "source_plan", {})
+        primary = source.get(source.get("default", "plan1"), {})
+        planned = {}
+        for room in base_room_list:
+            if not room.startswith("room_") or levels.get(room) == 0:
+                continue
+            slots = self.solver.op_data.plan.get(room)
+            name = getattr(slots[0], "facility", "") if slots else ""
+            planned[room] = name or primary.get(room, {}).get("name", "")
+        self.titles.update(work_titles(planned=planned))
+        if not needed <= self.titles.keys():
+            # 布局不全时在打开总览前补查一次，避免逐间返回地图。
+            self.leave()
+            self.work_map_checked = True
+            try:
+                self._map_work_rooms(planned)
+            except RecognizeError as exc:
+                logger.debug("未能从基建地图补全进驻总览编号：%s", exc)
+
+    def read_order(self, rooms, direct_rooms):
+        """先完成专项进房，再按工作区、休息区的卡片顺序逐间读取。"""
+        self._prepare_work_titles(set(rooms) - direct_rooms)
+        return sorted(
+            rooms,
+            key=lambda room: (
+                room not in direct_rooms,
+                FACILITY_ORDER.get(self.titles.get(room), (len(FACILITY_ORDER), "")),
+            ),
+        )
+
+    def _map_work_rooms(self, planned):
         solver = self.solver
         for attempt in range(2):
             if solver.scene() != Scene.INFRA_MAIN or not (
@@ -129,14 +169,13 @@ class StaffingOverview:
                     (750, 540), (min(900, 60 - left), 0), interval=0.5
                 )
                 continue
-            self.titles.update(work_titles(solver.recog.img, rooms))
+            self.titles.update(work_titles(solver.recog.img, rooms, planned=planned))
             return
 
     def enter(self, room):
         solver = self.solver
         if room.startswith("room_") and room not in self.titles:
-            self.leave()
-            self._map_work_rooms()
+            self._prepare_work_titles([room])
         if room not in self.titles:
             self.leave()
             return False

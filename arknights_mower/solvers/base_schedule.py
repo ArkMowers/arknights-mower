@@ -5688,13 +5688,22 @@ class BaseSchedulerSolver(
             key=lambda room: (room not in initial_trade_rooms, room),
         )
         routed_visits = set()
+        direct_startup = getattr(self, "_emergency_startup_pending", False) and (
+            config.conf.automatic_rescue_enable or self._emergency_active()
+        )
         for room_index in range(len(ordered_rooms)):
             if room_index == priority_count:
                 # 优先设施实读或复用近期结果后，统一检查是否该先执行临近任务。
                 if initial_observation and self._yield_initial_mood_to_priority_task():
                     return False
-                if not getattr(self, "_emergency_startup_pending", False):
-                    ordinary_rooms = ordered_rooms[room_index:]
+                ordinary_rooms = ordered_rooms[room_index:]
+                session = getattr(self, "_overview", None)
+                if session and not direct_startup:
+                    ordered_rooms[room_index:] = session.read_order(
+                        ordinary_rooms, initial_trade_rooms
+                    )
+                    routed_visits = set(ordinary_rooms)
+                elif not getattr(self, "_emergency_startup_pending", False):
                     skipped = {
                         room
                         for room in ordinary_rooms
@@ -5774,13 +5783,7 @@ class BaseSchedulerSolver(
                             self,
                             room,
                             allow_overview=room not in initial_trade_rooms
-                            and not (
-                                getattr(self, "_emergency_startup_pending", False)
-                                and (
-                                    config.conf.automatic_rescue_enable
-                                    or self._emergency_active()
-                                )
-                            ),
+                            and not direct_startup,
                         )
                     room_entered = True
                     if room == "train":
