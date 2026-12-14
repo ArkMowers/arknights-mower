@@ -233,3 +233,113 @@ def test_initially_capped_plan_runs_in_order_without_batch_limits(
     next_plan = scheduler.mower_stage_plan()
     assert next_plan.stages == ["DS-7"]
     assert not next_plan.limit_fallback
+
+
+@pytest.mark.parametrize(
+    "updated, expected",
+    [
+        ([], [("1-7", [])]),
+        (["CE-6", "AP-5"], [("1-7", []), ("CE-6", [])]),
+        (["AP-5", "LS-6"], [("1-7", []), ("LS-6", None)]),
+    ],
+)
+def test_fallback_rechecks_edited_plan_before_navigation(
+    scheduler, monkeypatch, updated, expected
+):
+    day = SimpleNamespace(stage=["1-7", "CE-6"], sanity_threshold=0)
+    conf = SimpleNamespace(
+        maa_gap=4,
+        maa_weekly_plan=[day],
+        maa_stage_inventory_enable=True,
+        maa_stage_limit_rules=[
+            {"stage": stage, "items": [{"item_id": item, "limit": 5}]}
+            for stage, item in [("1-7", "30012"), ("CE-6", "4001"), ("AP-5", "4006")]
+        ],
+        maa_stage_ratio_rules=[],
+    )
+    monkeypatch.setattr(base_schedule.config, "conf", conf)
+    monkeypatch.setattr(
+        maa_stage_inventory,
+        "load_inventory_snapshot",
+        lambda: ({"30012": 6, "4001": 6, "4006": 6}, None),
+    )
+    player = MagicMock()
+    player.return_value.get_first_available_snapshot.return_value = None
+    monkeypatch.setattr(local_operation_execution, "PlayerInfoClient", player)
+    monkeypatch.setattr(local_operation_execution, "MissionSolver", MagicMock())
+    scheduler.mower_stage_ap_cost = MagicMock(return_value=6)
+
+    def run_stage(**kwargs):
+        day.stage = updated
+        return {
+            "simulated_current_ap": None,
+            "executed_any": True,
+            "should_break": False,
+        }
+
+    scheduler.run_local_operation_stage = MagicMock(side_effect=run_stage)
+    scheduler.mower_plan_solver()
+
+    assert [
+        (call.kwargs["stage"], call.kwargs["inventory_limit_rules"])
+        for call in scheduler.run_local_operation_stage.call_args_list
+    ] == expected
+
+
+@pytest.mark.parametrize("change", ["expiry", "weekday"])
+def test_fallback_respects_limits_after_plan_or_weekday_change(
+    scheduler, monkeypatch, tmp_path, change
+):
+    from arknights_mower.utils.config import weekly_plan_loader
+
+    manager = object.__new__(weekly_plan_loader.WeeklyPlanManager)
+    monkeypatch.setattr(manager, "WEEKLY_PLANS_FILE", tmp_path / "plans.yml")
+    monkeypatch.setattr(weekly_plan_loader, "get_weekly_plan_manager", lambda: manager)
+    state = {"active_weekly_plan": "活动"}
+    monkeypatch.setattr(manager, "_read_state", state.copy)
+    monkeypatch.setattr(manager, "_write_state", state.update)
+    now = 100
+    monkeypatch.setattr(manager, "_current_server_timestamp", lambda: now)
+    conf = base_schedule.config.conf.model_copy(deep=True)
+    monkeypatch.setattr(base_schedule.config, "conf", conf)
+    rules = {
+        "enabled": True,
+        "limit_rules": [
+            {"stage": stage, "items": [{"item_id": item, "limit": 5}]}
+            for stage, item in [("1-7", "30012"), ("CE-6", "4001")]
+        ],
+        "ratio_rules": [],
+    }
+    manager._write_weekly_plans(
+        {
+            "plans": {
+                "活动": [
+                    {"weekday": "周一", "stage": ["1-7", "CE-6"]},
+                    {"weekday": "周二", "stage": ["CE-6", "LS-6"]},
+                ],
+                "常规": [{"weekday": "周一", "stage": ["CE-6", "LS-6"]}],
+            },
+            "inventory_configs": {"活动": rules, "常规": rules},
+            "activity_fallbacks": {"活动": "常规"},
+            "activity_fallback_switch_times": {"活动": 200},
+        }
+    )
+    assert manager.sync_active_plan_to_config()
+    monkeypatch.delattr(scheduler, "maybe_switch_expired_activity_plan")
+    monkeypatch.setattr(
+        maa_stage_inventory,
+        "load_inventory_snapshot",
+        lambda: ({"30012": 6, "4001": 6}, None),
+    )
+    initial = scheduler.mower_stage_plan()
+    assert initial.limit_fallback
+    if change == "expiry":
+        now = 201
+    else:
+        monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 1)
+    remaining = scheduler.mower_stage_plan(
+        excluded_stages={"1-7"}, initial_plan=initial
+    )
+    assert state["active_weekly_plan"] == ("常规" if change == "expiry" else "活动")
+    assert remaining.stages == ["LS-6"]
+    assert not remaining.limit_fallback

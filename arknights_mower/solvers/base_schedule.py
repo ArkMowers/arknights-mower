@@ -7,7 +7,7 @@ import re
 import threading
 from collections import Counter, defaultdict, deque
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import cache, partial, wraps
 from tempfile import TemporaryDirectory
@@ -1082,10 +1082,17 @@ class GroupShiftBlocked(ProductSwitchDeferred):
 
 
 @dataclass(frozen=True, slots=True)
+class _WeeklyPlanSettings:
+    key: str
+    filter_by_availability: bool | None
+
+
+@dataclass(frozen=True, slots=True)
 class StagePlan:
     stages: list[str]
     growth: "ChipFarmingTarget | None" = None
     limit_fallback: bool = False
+    fallback_source: tuple[str | None, int] | None = None
 
     def limit_rules(self, stage, saved_rules=None):
         if self.limit_fallback:
@@ -25917,7 +25924,7 @@ class BaseSchedulerSolver(
             )
 
             with backup_lock:
-                filter_by_availability = self.maybe_switch_expired_activity_plan()
+                settings = self.maybe_switch_expired_activity_plan()
                 conf = config.conf
                 _plan = conf.maa_weekly_plan[get_server_weekday()]
                 use_all_medicine = is_game_date(
@@ -25926,7 +25933,9 @@ class BaseSchedulerSolver(
             logger.info(
                 f"现在服务器是{_plan.weekday}", extra={"log_group": "maa-integration"}
             )
-            growth = active_chip_farming_target(_plan.weekday, filter_by_availability)
+            growth = active_chip_farming_target(
+                _plan.weekday, settings.filter_by_availability if settings else None
+            )
             if growth and growth.rules:
                 stages = (
                     ["Annihilation"] if "Annihilation" in _plan.stage else []
@@ -26042,8 +26051,8 @@ class BaseSchedulerSolver(
                 [key for key in daily if params[key]],
             )
 
-    def maybe_switch_expired_activity_plan(self):
-        """Apply any due plan switch and read the selected plan's growth setting."""
+    def maybe_switch_expired_activity_plan(self) -> _WeeklyPlanSettings | None:
+        """Read the active plan and its growth setting after any due switch."""
         try:
             from arknights_mower.utils.config.weekly_plan_loader import (
                 get_weekly_plan_manager,
@@ -26053,8 +26062,9 @@ class BaseSchedulerSolver(
             with backup_lock:
                 manager = get_weekly_plan_manager()
                 manager.maybe_switch_expired_activity_plan()
-                return manager.get_growth_chip_farming().get(
-                    manager.get_active_plan_key()
+                key = manager.get_active_plan_key()
+                return _WeeklyPlanSettings(
+                    key, manager.get_growth_chip_farming().get(key)
                 )
         except Exception:
             logger.exception(
@@ -27291,22 +27301,15 @@ class BaseSchedulerSolver(
         from arknights_mower.utils.config_backup import backup_lock
         from arknights_mower.utils.growth_farming import active_chip_farming_target
 
-        if initial_plan is not None and initial_plan.limit_fallback:
-            return StagePlan(
-                [
-                    stage
-                    for stage in initial_plan.stages
-                    if stage not in excluded_stages
-                ],
-                limit_fallback=True,
-            )
-
         with backup_lock:
-            filter_by_availability = self.maybe_switch_expired_activity_plan()
-            plan = config.conf.maa_weekly_plan[get_server_weekday()]
+            settings = self.maybe_switch_expired_activity_plan()
+            weekday = get_server_weekday()
+            plan = config.conf.maa_weekly_plan[weekday]
         growth = None
-        if type(filter_by_availability) is bool:
-            growth = active_chip_farming_target(plan.weekday, filter_by_availability)
+        if settings and type(settings.filter_by_availability) is bool:
+            growth = active_chip_farming_target(
+                plan.weekday, settings.filter_by_availability
+            )
         if growth and growth.rules:
             stages = [
                 stage
@@ -27328,9 +27331,19 @@ class BaseSchedulerSolver(
             and stage.strip()
             and stage.strip() not in excluded
         ]
-        return self.apply_maa_stage_inventory_rules(
+        source = (settings.key if settings else None, weekday)
+        if initial_plan is not None and initial_plan.fallback_source == source:
+            if not stages:
+                return StagePlan([])
+            remaining = [stage for stage in initial_plan.stages if stage in stages]
+            if remaining:
+                return replace(initial_plan, stages=remaining)
+        selection = self.apply_maa_stage_inventory_rules(
             stages, allow_limit_fallback=initial_plan is None and not excluded
         )
+        if selection.limit_fallback:
+            return replace(selection, fallback_source=source)
+        return selection
 
     def mower_stage_ap_cost(self, stage_id: str) -> int | None:
         stage_meta = next(
