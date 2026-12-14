@@ -28,6 +28,10 @@ class RecoveryDeadlineExpired(SessionFailure):
     """本轮设备恢复时间已用尽。"""
 
 
+class InstanceStartupDeadlineExpired(TimeoutError):
+    """本次启动与检测时间已用尽。"""
+
+
 class DeviceStartupCleanupError(DeviceRecoveryError):
     """Carry the unfinished device through a failed constructor."""
 

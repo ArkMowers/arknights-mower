@@ -20,7 +20,11 @@ from arknights_mower.utils.device.adb_client.server import (
     run_adb,
 )
 from arknights_mower.utils.device.capture_time import CaptureRequest
-from arknights_mower.utils.device.io_budget import budget_sleep, io_timeout
+from arknights_mower.utils.device.io_budget import (
+    CaptureBudgetExpired,
+    budget_sleep,
+    io_timeout,
+)
 from arknights_mower.utils.device.manager_io import run_command
 from arknights_mower.utils.device.recovery import (
     DeviceRecoveryError,
@@ -36,6 +40,7 @@ APK = Path(__rootdir__) / "vendor/droidcast/DroidCast-debug-1.3.0.apk"
 COMMAND_TIMEOUT = 10
 INSTALL_TIMEOUT = 60
 START_TIMEOUT = 10
+HTTP_READ_TIMEOUT = 3
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
 # Ownership is claimed when the mapping is created, so the steady state only
 # needs a bounded tripwire. Reading the mapping costs one ADB subprocess
@@ -43,6 +48,14 @@ MAX_IMAGE_BYTES = 16 * 1024 * 1024
 # capture hot path. A change is refused on the next read at the latest, so it
 # can stay unseen for at most this many frames.
 MAPPING_CHECK_FRAMES = 20
+
+
+def _response_body_socket(stream):
+    # urllib3 wraps http.client's response. Its reader still owns the socket
+    # when Connection: close has already detached it from the HTTP connection.
+    response = getattr(stream, "_fp", None)
+    reader = getattr(response, "fp", None)
+    return getattr(getattr(reader, "raw", None), "_sock", None)
 
 
 class DroidCastError(RuntimeError):
@@ -251,6 +264,8 @@ class DroidCastSession:
             try:
                 self.close()
             except Exception as cleanup_error:
+                if isinstance(exc, (Exception, CaptureBudgetExpired)):
+                    raise cleanup_error from exc
                 exc.add_note(f"DroidCast 清理失败：{cleanup_error}")
             if not isinstance(exc, Exception) or isinstance(
                 exc, (DroidCastError, MowerExit, DeviceRecoveryError)
@@ -337,7 +352,8 @@ class DroidCastSession:
 
         import cv2
 
-        deadline = time.monotonic() + io_timeout(START_TIMEOUT)
+        timeout = io_timeout(START_TIMEOUT)
+        deadline = time.monotonic() + timeout
         self._verify_owned_mapping()
 
         def remaining_for_request():
@@ -366,7 +382,7 @@ class DroidCastSession:
                 request = CaptureRequest().start()
                 response = self.http.get(
                     f"http://127.0.0.1:{self.port}/screenshot",
-                    timeout=(min(2, remaining), min(3, remaining)),
+                    timeout=(min(2, remaining), min(HTTP_READ_TIMEOUT, remaining)),
                     stream=True,
                     allow_redirects=False,
                 )
@@ -375,12 +391,19 @@ class DroidCastSession:
                         "http_failed", f"DroidCast HTTP 状态码 {response.status_code}"
                     )
                 phase = "body"
+                stream = response.raw
+                body_socket = _response_body_socket(stream)
                 while True:
                     if self._interrupted.is_set():
                         raise DroidCastError("closed", "DroidCast 会话正在关闭")
-                    if time.monotonic() >= deadline:
+                    remaining = io_timeout(
+                        min(HTTP_READ_TIMEOUT, deadline - time.monotonic())
+                    )
+                    if remaining <= 0:
                         raise TimeoutError("DroidCast HTTP 读取超过限定时间")
-                    chunk = response.raw.read1(65536)
+                    if body_socket is not None and not stream.closed:
+                        body_socket.settimeout(remaining)
+                    chunk = stream.read1(65536)
                     if not chunk:
                         break
                     data.extend(chunk)

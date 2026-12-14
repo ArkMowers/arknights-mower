@@ -215,6 +215,20 @@ it.each([0, 12])('shows the configured level farming limit of %i matches', async
   expect(store.garrison.match_limit).toBe(match_limit)
 })
 
+it.each([
+  [undefined, 60],
+  [180, 180]
+])('shows the Garrison transition timeout %s as %i seconds', async (saved, expected) => {
+  const html = await renderLongTasks(
+    true,
+    { garrison: { mode: 'medals', target_wins: 3, transition_timeout_seconds: saved } },
+    LongTaskParameters,
+    { taskType: 'garrison' }
+  )
+  expect(html).toContain('aria-label="卫戍协议过场等待上限（秒）"')
+  expect(html).toContain(`value="${expected}"`)
+})
+
 it('shows the former daily windows for all seven days until the first weekly edit', async () => {
   const html = await renderLongTasks(true, {
     maa_rg_sleep_max: '08:05',

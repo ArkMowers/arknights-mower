@@ -54,6 +54,8 @@ def run_garrison(scheduler):
         return False
 
     settings = conf.garrison.model_copy()
+    timeout_field = {"transition_timeout_seconds"}
+    match_settings = settings.model_dump(exclude=timeout_field)
     deadline_reason = "执行时段结束"
 
     def deadline():
@@ -63,7 +65,7 @@ def run_garrison(scheduler):
         if active != "garrison":
             deadline_reason = "执行时段结束" if now >= limit else "执行时段变更或停用"
             return now
-        if config.conf.garrison != settings:
+        if config.conf.garrison.model_dump(exclude=timeout_field) != match_settings:
             deadline_reason = "卫戍协议设置变更"
             return now
         window_end = min(limit, cutoff)
@@ -90,15 +92,17 @@ def run_garrison(scheduler):
         record.save_garrison_progress,
         target_wins=settings.target_wins,
         match_limit=settings.match_limit if settings.mode == "matches" else None,
+        transition_timeout_seconds=settings.transition_timeout_seconds,
         deadline=deadline,
     )
     logger.debug(
-        "卫戍协议派发诊断：开始=%s，时段来源=%s，时段上限=%s，实际截止=%s，截止依据=%s",
+        "卫戍协议派发诊断：开始=%s，时段来源=%s，时段上限=%s，实际截止=%s，截止依据=%s，过场等待上限=%d 秒",
         dispatched_at,
         "旧每日时段" if conf.maa_long_task_weekly_windows is None else "周计划",
         limit,
         actual_end,
         deadline_reason,
+        settings.transition_timeout_seconds,
     )
     logger.info("开始卫戍协议个人极速模拟")
     try:

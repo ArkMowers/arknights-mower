@@ -145,6 +145,21 @@ watch(
         "
       />
     </n-form-item>
+    <n-form-item label="过场等待上限（秒）">
+      <n-input-number
+        :value="garrison.transition_timeout_seconds ?? 60"
+        :min="10"
+        :max="600"
+        :precision="0"
+        aria-label="卫戍协议过场等待上限（秒）"
+        @update:value="
+          (value) => {
+            if (value !== null) garrison.transition_timeout_seconds = value
+          }
+        "
+      />
+      <template #feedback>下次运行卫戍协议时生效，等待仍受基建任务截止时间约束。</template>
+    </n-form-item>
     <n-p>
       开局前可在游戏的「选配助战」里借用自己缺少的干员。商店优先购买的前六名依次为塔露拉、史尔特尔、耀骑士临光、逻各斯、克莱门莎、锏。
     </n-p>

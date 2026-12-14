@@ -25,7 +25,10 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
 )
 from arknights_mower.utils.device.genymotion import genymotion_repair
-from arknights_mower.utils.device.io_budget import device_io_budget
+from arknights_mower.utils.device.io_budget import (
+    DeviceIOBudgetExhausted,
+    device_io_budget,
+)
 from arknights_mower.utils.device.preparation import (
     PreparationError,
     PreparationSession,
@@ -34,6 +37,7 @@ from arknights_mower.utils.device.recovery import (
     CaptureUnresponsiveError,
     DeviceRecoveryError,
     DeviceStartupCleanupError,
+    InstanceStartupDeadlineExpired,
     InstanceUnresponsiveError,
     UIUnresponsiveError,
 )
@@ -722,7 +726,9 @@ class DeviceControl(Generic[D]):
                 raise MowerExit("设备会话正在关闭")
             timeout = deadline - clock.monotonic()
             if timeout <= 0:
-                raise TimeoutError("实例启动与检测时间预算已耗尽，请检查实例后重试。")
+                raise InstanceStartupDeadlineExpired(
+                    "实例启动与检测时间预算已耗尽，请检查实例后重试。"
+                )
             return timeout
 
         with device_io_budget(remaining):
@@ -1469,7 +1475,9 @@ class DeviceControl(Generic[D]):
         if failure is not None:
             raise failure
         if ready.state != "ready":
-            raise ScreenshotUnavailable("目标设备不再就绪，不能降级到标准 ADB 截图")
+            raise ScreenshotUnavailable(
+                ready.message or "目标设备不再就绪，不能降级到标准 ADB 截图"
+            )
         return frame
 
     def _execute(
@@ -1493,6 +1501,8 @@ class DeviceControl(Generic[D]):
         self._executing = True
         try:
             value = operation(self._device)
+        except DeviceIOBudgetExhausted:
+            raise
         except Exception as exc:
             if isinstance(exc, DeviceRecoveryError):
                 if (

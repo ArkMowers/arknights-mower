@@ -6,6 +6,7 @@ import logging
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from subprocess import TimeoutExpired
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -20,7 +21,12 @@ from arknights_mower.solvers.garrison.vision import (
     Text,
     classify,
 )
+from arknights_mower.tests import device_screenshot_backend_tests as screenshot_tests
 from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.device.adb_client.server import SharedADBHandshakeTimeout
+from arknights_mower.utils.device.droidcast import DroidCastError
+from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 FIXTURES = Path(__file__).parent / "fixtures" / "garrison"
@@ -202,19 +208,206 @@ def test_slow_match_entry_waits_for_the_first_playable_frame(
 
 
 @pytest.mark.parametrize(
-    ("budget", "error"), [(12, solver.GarrisonYield), (70, model.GarrisonError)]
+    ("budget", "timeout", "error"),
+    [
+        (12, 60, solver.GarrisonYield),
+        (70, 60, model.GarrisonError),
+        (100, 180, solver.GarrisonYield),
+        (200, 180, model.GarrisonError),
+    ],
 )
-def test_reconnect_loading_ends_at_deadline_or_timeout(monkeypatch, budget, error):
+def test_reconnect_loading_ends_at_deadline_or_timeout(
+    monkeypatch, budget, timeout, error
+):
     progress = {"match": {"round": 3}}
-    worker = solver.GarrisonSolver(Mock(), Mock(), progress, Mock())
+    worker = solver.GarrisonSolver(
+        Mock(), Mock(), progress, Mock(), transition_timeout_seconds=timeout
+    )
     loading = Frame(None, [], "unknown", False)
     replay_unchanged_lobby(monkeypatch, worker, loading)
     worker._end = budget
     with pytest.raises(error):
         worker.start_or_resume(frame("left"))
-    assert min(budget, 60) <= solver.time.monotonic() < min(budget, 60) + 1
+    assert min(budget, timeout) <= solver.time.monotonic() < min(budget, timeout) + 1
     assert progress == {"match": {"round": 3}}
     worker.device.tap.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("task_seconds", "error", "message"),
+    [
+        (60, model.GarrisonError, "操作后没有观察到预期画面，保留当前对局"),
+        (6, solver.GarrisonYield, solver.GarrisonYield.DEADLINE),
+        (10, solver.GarrisonYield, solver.GarrisonYield.DEADLINE),
+    ],
+)
+@pytest.mark.parametrize(
+    "capture_error",
+    [TimeoutError("截图未返回"), TimeoutExpired("截图命令", 1)],
+)
+def test_slow_reconnect_capture_uses_earlier_deadline(
+    monkeypatch, task_seconds, error, message, capture_error
+):
+    start = datetime(2026, 12, 9)
+    loading = Frame(None, [], "unknown", False)
+    progress = {"match": {"round": 3}}
+    worker = solver.GarrisonSolver(
+        Mock(),
+        Mock(),
+        progress,
+        Mock(),
+        transition_timeout_seconds=10,
+        deadline=lambda: start + timedelta(seconds=task_seconds),
+    )
+    replay_unchanged_lobby(monkeypatch, worker, loading)
+    monkeypatch.setattr(
+        solver,
+        "datetime",
+        Mock(now=lambda: start + timedelta(seconds=solver.time.monotonic())),
+    )
+    worker.click = Mock()
+    budgets = []
+
+    def capture():
+        worker.sleep(io_timeout(2))
+        seconds = io_timeout(19)
+        budgets.append(seconds)
+        worker.sleep(seconds)
+        if seconds < 19:
+            raise capture_error
+        return loading
+
+    worker.capture.side_effect = capture
+    with pytest.raises(error, match=message), device_io_budget(worker.remaining):
+        worker.start_or_resume(frame("left"))
+
+    assert io_timeout(21) == 21
+    assert budgets == [min(task_seconds, 10) - 2]
+    assert solver.time.monotonic() == min(task_seconds, 10)
+    assert progress == {"match": {"round": 3}}
+    worker.click.assert_called_once()
+
+
+def test_early_capture_timeout_keeps_the_device_error():
+    worker = solver.GarrisonSolver(Mock(), Mock(), {}, Mock())
+    failure = TimeoutError("截图后端提前超时")
+    worker.capture = Mock(side_effect=failure)
+
+    with pytest.raises(TimeoutError) as error:
+        worker.wait(bool, 10)
+
+    assert error.value is failure
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "adb",
+        "droidcast",
+        "adb_read",
+        "degraded_handshake",
+        "degraded_devices",
+        "degraded_mumu",
+    ],
+)
+def test_transition_capture_deadline_keeps_device_available(monkeypatch, backend):
+    device = screenshot_tests.ScreenshotBackendTests()
+    device.setUp()
+    clock = device.session.clock
+    degraded = backend.startswith("degraded")
+    if degraded:
+        device.conf.device.screenshot_backend = "droidcast"
+        assert device.control.capture().ok
+        assert device.control._screenshot.degraded
+    rebuilds = device.handle.rebuilds
+    recover = Mock(wraps=device.control.recover)
+    monkeypatch.setattr(device.control, "recover", recover)
+    progress = {"match": {"round": 3}}
+    worker = solver.GarrisonSolver(Mock(), Mock(), progress, Mock())
+    worker.sleep = clock.sleep
+    monkeypatch.setattr(solver, "time", SimpleNamespace(monotonic=clock.monotonic))
+    black = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    captures = []
+    readiness_at = []
+
+    def capture():
+        captures.append(clock.now)
+        if len(captures) == 1:
+            clock.sleep(9 if backend == "droidcast" or degraded else 8)
+        elif len(captures) == 2 and not degraded:
+            if backend == "adb_read":
+                clock.sleep(io_timeout(3))
+                raise TimeoutError("ADB 截图读取超时")
+            try:
+                screenshot_tests.time_out_shared_adb_handshake(
+                    3, clock.monotonic, clock.sleep
+                )
+            except SharedADBHandshakeTimeout as error:
+                if backend == "droidcast":
+                    raise DroidCastError("forward_failed", str(error)) from error
+                raise
+        return black
+
+    if degraded:
+        mumu = backend == "degraded_mumu"
+        original_probe = device.simulator.inspect if mumu else device.adb.devices
+        time_out = {
+            "degraded_mumu": screenshot_tests.time_out_mumu_port_query,
+            "degraded_devices": screenshot_tests.time_out_adb_devices,
+            "degraded_handshake": screenshot_tests.time_out_shared_adb_handshake,
+        }[backend]
+
+        def read_ready(target, timeout):
+            if 9 <= clock.now < 10:
+                readiness_at.append(clock.now)
+                time_out(timeout, clock.monotonic, clock.sleep)
+            return original_probe(target, timeout)
+
+        if mumu:
+            device.simulator.inspect = read_ready
+        else:
+            device.adb.devices = read_ready
+        device.handle.standard_frame = capture
+    else:
+        device.handle.capture_frame = capture
+    with pytest.raises(model.GarrisonError, match="保留当前对局"):
+        worker.wait(
+            lambda frame: False, 10, read=lambda: device.control.capture().unwrap()
+        )
+
+    assert clock.now == 10
+    assert progress == {"match": {"round": 3}}
+    assert device.session.last.state == "ready"
+    result = device.control.capture()
+    assert result.ok and result.value is black
+    if degraded:
+        assert captures == [0, 10]
+        assert readiness_at == [9.2]
+    else:
+        assert captures == [0, 9.2 if backend == "droidcast" else 8.2, 10]
+    assert device.handle.rebuilds == rebuilds
+    recover.assert_not_called()
+
+
+@pytest.mark.parametrize("cleanup_failed", [False, True])
+def test_capture_failure_at_timeout_keeps_the_device_error(monkeypatch, cleanup_failed):
+    worker = solver.GarrisonSolver(Mock(), Mock(), {}, Mock())
+    replay_unchanged_lobby(monkeypatch, worker, Frame(None, [], "unknown", False))
+    failure = DeviceRecoveryError(
+        "截图资源清理失败" if cleanup_failed else "截图设备断开"
+    )
+    failure.cleanup_failed = cleanup_failed
+
+    def capture():
+        worker.sleep(io_timeout(21))
+        raise failure
+
+    worker.capture.side_effect = capture
+    with pytest.raises(DeviceRecoveryError) as error:
+        worker.wait(bool, 10)
+
+    assert error.value is failure
+    assert solver.time.monotonic() == 10
 
 
 def test_slow_event_entry_reaches_lobby(monkeypatch):
@@ -473,12 +666,22 @@ def test_stop_and_legacy_failed_match_resume_without_reset(
         runner.config.stop_maa.clear()
 
 
-@pytest.mark.parametrize("interrupted", [False, True])
-def test_squad_intro_can_outlast_unknown_screen_timeout(monkeypatch, interrupted):
+@pytest.mark.parametrize(
+    ("intro_seconds", "timeout", "interrupted"),
+    [(23, 60, False), (23, 60, True), (75, 180, False)],
+)
+def test_squad_intro_can_outlast_unknown_screen_timeout(
+    monkeypatch, intro_seconds, timeout, interrupted
+):
     now = 0
     monkeypatch.setattr(solver.time, "monotonic", lambda: now)
     s = solver.GarrisonSolver(
-        Mock(), Mock(), {"match": {"phase": "starting"}}, Mock(), match_limit=1
+        Mock(),
+        Mock(),
+        {"match": {"phase": "starting"}},
+        Mock(),
+        match_limit=1,
+        transition_timeout_seconds=timeout,
     )
     s._quick_confirmed = True
     outcome = Frame(None, [Text("返回主页", 0, 0, 20, 20)], "result", False)
@@ -486,9 +689,9 @@ def test_squad_intro_can_outlast_unknown_screen_timeout(monkeypatch, interrupted
     def capture():
         if interrupted and now >= 7:
             raise solver.GarrisonYield
-        if now < 23:
+        if now < intro_seconds:
             return Frame(None, [], "unknown", False)
-        return frame("prep") if now == 23 else outcome
+        return frame("prep") if now == intro_seconds else outcome
 
     def advance(seconds):
         nonlocal now
@@ -1315,7 +1518,11 @@ def test_dispatch_records_window_and_handoff_reason_at_debug(
     conf = Conf(
         maa_rg_enable=1,
         maa_long_task_type="garrison",
-        garrison={"mode": "matches", "match_limit": 1 if end_reason is None else 2},
+        garrison={
+            "mode": "matches",
+            "match_limit": 1 if end_reason is None else 2,
+            "transition_timeout_seconds": 180,
+        },
         maa_long_task_weekly_windows=None
         if legacy
         else [{"start": "21:50", "end": "7:00", "weekdays": list(range(7))}],
@@ -1337,6 +1544,10 @@ def test_dispatch_records_window_and_handoff_reason_at_debug(
 
     def enter(worker):
         nonlocal now
+        assert worker.transition_timeout_seconds == 180
+        conf.garrison.transition_timeout_seconds = 95
+        assert worker.remaining() > 0
+        assert worker.transition_timeout_seconds == 180
         if settles_match:
             now = window_end - timedelta(minutes=10)
             worker.capture = Mock(return_value=frame("lobby"))
@@ -1371,6 +1582,7 @@ def test_dispatch_records_window_and_handoff_reason_at_debug(
     assert dispatch[0].levelno == logging.DEBUG
     assert source in dispatch[0].getMessage()
     assert str(task_end if legacy else window_end) in dispatch[0].getMessage()
+    assert "过场等待上限=180 秒" in dispatch[0].getMessage()
     if end_reason is None:
         assert handoff == []
     else:

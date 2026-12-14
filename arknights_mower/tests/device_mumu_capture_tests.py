@@ -10,13 +10,17 @@ from datetime import datetime
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
 import numpy as np
 
 from arknights_mower.tests.device_mumu_frame_tests import NativeRenderer
 from arknights_mower.utils.device import capture_time
-from arknights_mower.utils.device.io_budget import device_io_budget
+from arknights_mower.utils.device.io_budget import (
+    CaptureBudgetExpired,
+    capture_io_budget,
+    device_io_budget,
+)
 from arknights_mower.utils.device.mumu12ipc.capture import (
     MuMuCaptureSession,
     _capture_worker,
@@ -75,6 +79,44 @@ class MuMuCaptureSessionTests(unittest.TestCase):
             self.session.capture_frame()
         self.connection.send.assert_called_once_with("capture")
 
+    def test_observation_timeout_discards_pending_frame_before_next_capture(self):
+        def write_frame(command):
+            buffer = self.context.Process.call_args.kwargs["args"][3]
+            buffer[0] = self.connection.send.call_count * 20
+
+        self.connection.send.side_effect = write_frame
+        self.connection.poll.return_value = False
+        with (
+            self.assertRaises(CaptureBudgetExpired),
+            capture_io_budget(lambda: 1.25 - self.now),
+        ):
+            self.session.capture_frame()
+        self.assertEqual(self.now, 1.25)
+        self.connection.send.assert_called_once_with("capture")
+
+        start = datetime(2026, 12, 9, 9)
+        next_request = datetime(2026, 12, 9, 9, 0, 2)
+        self.connection.poll.return_value = True
+        self.connection.recv.side_effect = [("ok", start), ("ok", next_request)]
+
+        @capture_time.with_capture_time
+        def capture():
+            rgb = self.session.capture_frame()
+            return None, rgb, None
+
+        current = capture()
+        self.assertEqual(current.requested_at, next_request)
+        self.assertEqual(current[1][0, 0, 0], 40)
+        self.assertEqual(
+            [
+                entry
+                for entry in self.connection.mock_calls
+                if entry[0] in {"recv", "send"}
+            ],
+            [call.send("capture"), call.recv(), call.send("capture"), call.recv()],
+        )
+        self.process.start.assert_called_once_with()
+
     def test_successive_frames_reuse_worker_and_preserve_previous_pixels(self):
         self.connection.poll.return_value = True
         self.connection.recv.return_value = ("ok", datetime(2026, 11, 23, 9))
@@ -115,8 +157,8 @@ class MuMuCaptureSessionTests(unittest.TestCase):
         self.process.kill.assert_called_once_with()
         self.process.close.assert_not_called()
         self.connection.close.assert_called_once_with()
-        for call in self.process.join.call_args_list:
-            self.assertLessEqual(call.kwargs["timeout"], 1)
+        for join_call in self.process.join.call_args_list:
+            self.assertLessEqual(join_call.kwargs["timeout"], 1)
 
     def test_native_failure_keeps_return_code_dimensions_and_selected_session(self):
         self.connection.poll.return_value = True

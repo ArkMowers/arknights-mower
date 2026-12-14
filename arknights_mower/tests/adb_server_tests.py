@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 from arknights_mower.utils.device.adb_client.server import (
+    SharedADBBudgetExpired,
     SharedADBError,
     SharedADBHandshakeTimeout,
     guard_adb,
@@ -77,7 +78,7 @@ class SharedADBTests(unittest.TestCase):
             )
 
         runner = Mock(side_effect=run)
-        with self.assertRaises(SharedADBError):
+        with self.assertRaises(SharedADBBudgetExpired):
             run_adb(
                 ["adb", "devices"],
                 timeout=5,
