@@ -76,11 +76,14 @@ class _NoxObservation:
             raise TimeoutError("夜神实例复核超时。")
         return io_timeout(min(3, available))
 
-    def command(self, argv, *, adb=False):
+    def command(self, argv, *, adb=False, on_request=None):
+        timeout = self.remaining()
+        if on_request is not None:
+            on_request()
         try:
             output = run_endpoint_command(
                 argv,
-                timeout=self.remaining(),
+                timeout=timeout,
                 run=self.reader.run,
                 probe=self.reader.probe,
                 monotonic=self.reader.monotonic,

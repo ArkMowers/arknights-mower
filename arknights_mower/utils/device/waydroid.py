@@ -122,11 +122,14 @@ class WaydroidController:
             )
         return remaining
 
-    def _command(self, argv, deadline):
+    def _command(self, argv, deadline, *, on_request=None):
         try:
+            timeout = min(self._remaining(deadline), COMMAND_TIMEOUT)
+            if on_request is not None:
+                on_request()
             result = self.run(
                 argv,
-                timeout=min(self._remaining(deadline), COMMAND_TIMEOUT),
+                timeout=timeout,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=True,
@@ -417,7 +420,7 @@ class WaydroidController:
             )
         return succeeded
 
-    def stop(self, profile, timeout):
+    def stop(self, profile, timeout, *, on_request=None):
         deadline = self.monotonic() + max(timeout, 0)
         manager, environment = self._bound(profile, deadline)
         if environment.state == "stopped":
@@ -433,6 +436,6 @@ class WaydroidController:
                 "不能从当前用户会话重启该 Waydroid 环境，请以绑定用户在原数据目录下启动 mower。",
                 [],
             )
-        self._command([manager, "session", "stop"], deadline)
+        self._command([manager, "session", "stop"], deadline, on_request=on_request)
         _, stopped = self._bound(profile, deadline)
         return stopped.state == "stopped"

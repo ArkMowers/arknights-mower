@@ -70,10 +70,10 @@ def ui_session(request):
 
     stop, start = simulator.stop, simulator.start
 
-    def stopping(profile, timeout):
+    def stopping(profile, timeout, *, on_request=None):
         assert handle.closed
         events.append("stop")
-        return stop(profile, timeout)
+        return stop(profile, timeout, on_request=on_request)
 
     def starting(profile, timeout):
         assert simulator.state == "stopped"
@@ -399,7 +399,8 @@ def test_lost_stop_acknowledgement_does_not_repeat_stop_across_recovery_budgets(
     env = ui_session
     fail_ui(env)
 
-    def uncertain_stop(profile, timeout):
+    def uncertain_stop(profile, timeout, *, on_request):
+        on_request()
         env.simulator.actions.append("stop")
         raise OSError("lost stop acknowledgement")
 
@@ -417,7 +418,8 @@ def test_start_waits_for_confirmed_stop_and_does_not_reissue_stop(ui_session):
     env = ui_session
     fail_ui(env)
 
-    def slow_stop(profile, timeout):
+    def slow_stop(profile, timeout, *, on_request):
+        on_request()
         env.simulator.actions.append("stop")
         env.simulator.state = "starting"
         return True
@@ -596,7 +598,8 @@ def test_stop_confirmation_cannot_outlive_the_parent_budget(ui_session):
     env = ui_session
     fail_ui(env)
 
-    def slow_stop(profile, timeout):
+    def slow_stop(profile, timeout, *, on_request):
+        on_request()
         env.simulator.actions.append("stop")
         env.simulator.state = "starting"
         return True
@@ -630,7 +633,8 @@ def test_cancellation_during_stop_confirmation_never_starts(ui_session):
     env = ui_session
     fail_ui(env)
 
-    def slow_stop(profile, timeout):
+    def slow_stop(profile, timeout, *, on_request):
+        on_request()
         env.simulator.actions.append("stop")
         env.simulator.state = "starting"
         return True

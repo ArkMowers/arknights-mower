@@ -253,9 +253,9 @@ class StartBoundTests(unittest.TestCase):
         stopped_at = []
         stop = self.simulator.stop
 
-        def record_stop(profile, timeout):
+        def record_stop(profile, timeout, *, on_request=None):
             stopped_at.append(self.clock.now)
-            return stop(profile, timeout)
+            return stop(profile, timeout, on_request=on_request)
 
         with patch.object(self.simulator, "stop", side_effect=record_stop):
             ready = self.start()

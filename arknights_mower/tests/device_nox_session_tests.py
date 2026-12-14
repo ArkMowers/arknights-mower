@@ -538,9 +538,20 @@ class NoxSessionTests(unittest.TestCase):
 
     def test_explicit_lifecycle_stop_uses_bound_vm_name_and_rechecks_topology(self):
         fixture = self.fixture
-        self.assertTrue(fixture.simulator.stop(fixture.configuration.device, 6))
+        requested = Mock()
+        self.assertTrue(
+            fixture.simulator.stop(
+                fixture.configuration.device, 6, on_request=requested
+            )
+        )
+        requested.assert_called_once_with()
         self.assertEqual(fixture.lifecycle, [("quit", "Nox_2")])
         fixture.listing = b""
+        with self.assertRaises(ValueError):
+            fixture.simulator.stop(
+                fixture.configuration.device, 6, on_request=requested
+            )
+        requested.assert_called_once_with()
         with self.assertRaises(ValueError):
             fixture.simulator.start(fixture.configuration.device, 6)
         self.assertEqual(fixture.lifecycle, [("quit", "Nox_2")])

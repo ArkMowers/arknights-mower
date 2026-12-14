@@ -269,7 +269,7 @@ class WaydroidTests(unittest.TestCase):
         self.assertEqual(self.launches, [])
         self.waydroid.uid = lambda: 1001
         with self.assertRaisesRegex(ValueError, "当前用户会话"):
-            self.waydroid.stop(self.conf.device, 5)
+            self.waydroid.stop(self.conf.device, 5, on_request=self.fail)
         self.assertFalse(any("stop" in argv for argv in self.commands))
 
     def test_ambiguous_and_missing_ip_never_fall_back_to_any_online_device(self):

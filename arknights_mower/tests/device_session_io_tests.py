@@ -16,6 +16,7 @@ from arknights_mower.utils.device.session import (
     DeviceSession,
     InstanceObservation,
     RecoveryPolicy,
+    SessionFailure,
 )
 from arknights_mower.utils.device.session_io import (
     QUERY_TIMEOUT,
@@ -507,11 +508,13 @@ class SimulatorStopBindingTests(unittest.TestCase):
                         argv, 0, self.information(profile), b""
                     )
 
+                requested = Mock()
                 with self.assertRaises(TimeoutError):
                     ProductionSimulator(run=run, monotonic=clock.monotonic).stop(
-                        profile, 3
+                        profile, 3, on_request=requested
                     )
 
+                requested.assert_not_called()
                 self.assertEqual(calls, [self.commands(profile)[0]])
 
     def test_query_failure_never_issues_stop(self):
@@ -933,6 +936,55 @@ class MuMuRestartReplayTests(unittest.TestCase):
                 attempts=3, timeout=60, local_wait=2, poll_interval=1
             ),
         )
+
+    def test_only_a_dispatched_shutdown_survives_a_timeout(self):
+        for stage in ("query", "dispatch"):
+            with self.subTest(stage=stage):
+                vendor = MuMuManagerReplay(self.clock)
+                stopping = False
+                timed_out = False
+
+                def run(argv, **options):
+                    nonlocal timed_out
+                    if (
+                        stopping
+                        and not timed_out
+                        and (
+                            (stage == "query" and argv[1] == "info")
+                            or (stage == "dispatch" and argv[-1] == "shutdown_player")
+                        )
+                    ):
+                        timed_out = True
+                        if stage == "dispatch":
+                            vendor(argv, **options)
+                        raise subprocess.TimeoutExpired(argv, options["timeout"])
+                    return vendor(argv, **options)
+
+                simulator = ProductionSimulator(run=run, monotonic=self.clock.monotonic)
+                stop = simulator.stop
+
+                def request(*args, **kwargs):
+                    nonlocal stopping
+                    stopping = True
+                    return stop(*args, **kwargs)
+
+                simulator.stop = request
+                session = DeviceSession(
+                    RestartedTransportADB(vendor),
+                    simulator,
+                    clock=self.clock,
+                    policy=RecoveryPolicy(timeout=60, local_wait=1),
+                )
+                session.bind(self.profile)
+                with self.assertRaises(SessionFailure):
+                    session.ensure_ready()
+                self.assertTrue(timed_out)
+                self.assertEqual(len(vendor.calls), int(stage == "dispatch"))
+                self.assertEqual(session.ensure_ready().state, "ready")
+                self.assertEqual(
+                    vendor.calls,
+                    [("shutdown_player", "running"), ("launch_player", "stopped")],
+                )
 
     def test_paired_launch_waits_for_the_manager_to_report_the_instance_stopped(self):
         self.session.bind(self.profile)

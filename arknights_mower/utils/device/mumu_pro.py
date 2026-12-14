@@ -299,10 +299,10 @@ class MuMuProController:
     def start(self, profile, timeout):
         return self._act(profile, timeout, starting=True)
 
-    def stop(self, profile, timeout):
-        return self._act(profile, timeout, starting=False)
+    def stop(self, profile, timeout, *, on_request=None):
+        return self._act(profile, timeout, starting=False, on_request=on_request)
 
-    def _act(self, profile, timeout, *, starting):
+    def _act(self, profile, timeout, *, starting, on_request=None):
         deadline = self._monotonic() + timeout
         path = self._manager(profile)
         instance = self._verified_instance(profile, path, deadline - self._monotonic())
@@ -316,6 +316,8 @@ class MuMuProController:
             raise InstanceBindingError(
                 "mumu_pro_action_timeout", "MuMu Pro 实例操作时间预算已耗尽。"
             )
+        if on_request is not None:
+            on_request()
         try:
             result = self._run(
                 [str(path), "open" if starting else "close", profile.instance_id],

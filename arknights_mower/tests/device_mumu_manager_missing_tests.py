@@ -66,9 +66,9 @@ class SpySimulator:
         self.lifecycle.append("start")
         return self.inner.start(profile_, timeout)
 
-    def stop(self, profile_, timeout):
+    def stop(self, profile_, timeout, *, on_request=None):
         self.lifecycle.append("stop")
-        return self.inner.stop(profile_, timeout)
+        return self.inner.stop(profile_, timeout, on_request=on_request)
 
 
 class ManagerPathTests(unittest.TestCase):

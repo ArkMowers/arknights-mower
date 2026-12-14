@@ -98,7 +98,9 @@ class Simulator:
         self.on_start()
         return True
 
-    def stop(self, profile, timeout):
+    def stop(self, profile, timeout, *, on_request=None):
+        if on_request is not None:
+            on_request()
         self.actions.append("stop")
         self.state = "stopped"
         return True
@@ -140,9 +142,9 @@ class StartupProtectionTests(unittest.TestCase):
             events.append(("start", clock.now))
             return start(profile, timeout)
 
-        def shutdown(profile, timeout):
+        def shutdown(profile, timeout, *, on_request=None):
             events.append(("stop", clock.now))
-            return stop(profile, timeout)
+            return stop(profile, timeout, on_request=on_request)
 
         def ready():
             simulator.state, simulator.serial = "running", "USB-A"
@@ -295,9 +297,9 @@ class StartupProtectionTests(unittest.TestCase):
         stops = []
         stop = simulator.stop
 
-        def shutdown(profile, timeout):
+        def shutdown(profile, timeout, *, on_request=None):
             stops.append(clock.now)
-            return stop(profile, timeout)
+            return stop(profile, timeout, on_request=on_request)
 
         def started():
             simulator.state, simulator.serial = "running", "USB-A"
@@ -894,7 +896,9 @@ class DeviceSessionTests(unittest.TestCase):
         class NeverStops(Simulator):
             """The manager acknowledged the stop but never reports it done."""
 
-            def stop(self, profile, timeout):
+            def stop(self, profile, timeout, *, on_request=None):
+                if on_request is not None:
+                    on_request()
                 self.actions.append("stop")
                 self.state = "starting"
                 return True
@@ -932,7 +936,8 @@ class DeviceSessionTests(unittest.TestCase):
         self.simulator.state, self.simulator.serial = "running", "USB-A"
         self.adb.rows = [("USB-A", "offline")]
 
-        def lost_ack(profile, timeout):
+        def lost_ack(profile, timeout, *, on_request):
+            on_request()
             self.simulator.actions.append("stop")
             raise TimeoutError("lost stop acknowledgement")
 

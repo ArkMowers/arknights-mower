@@ -1061,7 +1061,8 @@ def test_first_restart_recheck_never_reissues_uncertain_stop(
     env = ui_session
     probe, _ = expire_before_first_stop(env, monkeypatch)
 
-    def uncertain_stop(profile, timeout):
+    def uncertain_stop(profile, timeout, *, on_request):
+        on_request()
         env.simulator.actions.append("stop")
         raise error("lost stop acknowledgement")
 

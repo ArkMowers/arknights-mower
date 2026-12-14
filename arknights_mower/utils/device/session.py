@@ -2,6 +2,7 @@
 
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Event
 from typing import Literal, Protocol
@@ -149,7 +150,13 @@ class Simulator(Protocol):
         self, profile: DeviceProfile, timeout: float
     ) -> InstanceObservation: ...
     def start(self, profile: DeviceProfile, timeout: float) -> bool: ...
-    def stop(self, profile: DeviceProfile, timeout: float) -> bool: ...
+    def stop(
+        self,
+        profile: DeviceProfile,
+        timeout: float,
+        *,
+        on_request: Callable[[], None] | None = None,
+    ) -> bool: ...
 
 
 PRESET_NAMES = {
@@ -523,18 +530,21 @@ class DeviceSession:
     def _restart_instance(self, deadline, *, stop, failure):
         """一次关停及配对启动共用一次恢复动作和同一截止时间。"""
 
+        def stopping():
+            # 适配器完成只读核验后才会发出关停命令，回执丢失也不能重发。
+            self.record_restart_failure(failure)
+            failure.stop_requested = True
+            failure.start_requested = False
+            self._pending_stop = failure
+            logger.warning("%s，正在关闭已绑定的模拟器实例", failure)
+
         def restart(timeout):
             if stop:
                 if not self.can_restart_instance() or self._startup_protected():
                     raise SessionFailure(
                         self.last, "当前实例不允许自动关停或仍在启动保护期内。"
                     )
-                self.record_restart_failure(failure)
-                failure.stop_requested = True
-                failure.start_requested = False
-                self._pending_stop = failure
-                logger.warning("%s，正在关闭已绑定的模拟器实例", failure)
-                if not self.simulator.stop(self.profile, timeout):
+                if not self.simulator.stop(self.profile, timeout, on_request=stopping):
                     return False
             if not self._await_stopped(deadline):
                 raise SessionFailure(
