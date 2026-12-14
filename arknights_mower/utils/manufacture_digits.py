@@ -169,15 +169,15 @@ def _match_adjusted_clock(labels, boxes):
 
 
 def read_overview_timer(image) -> int | None:
-    """进驻总览的倒计时右对齐，须同时读到六个数字和两个完整冒号。"""
+    """进驻总览的倒计时右对齐，小时为两位或三位，须读到两个完整冒号。"""
     if getattr(image, "shape", None) != (42, 165, 3) or image.dtype != np.uint8:
         return None
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
     labels, boxes = _components(cv2.inRange(gray, 0, 140))
-    if len(boxes) != 10:
+    if len(boxes) not in (10, 11):
         return None
     # 每个冒号的上下两点可能相差一列，不能根据横坐标判断上下顺序。
-    for start, center in ((2, 63), (6, 111)):
+    for start, center in ((-8, 63), (-4, 111)):
         dots = sorted(boxes[start : start + 2], key=lambda box: box[1])
         for (x, y, w, h, _), top in zip(dots, (17, 32)):
             if not (2 <= w <= 5 and 2 <= h <= 5 and abs(y - top) <= 3):
@@ -185,8 +185,9 @@ def read_overview_timer(image) -> int | None:
             if abs(x + w / 2 - center) > 5:
                 return None
     digits = []
-    for index, center in zip((0, 1, 4, 5, 8, 9), (31, 51, 77, 98, 124, 145)):
-        x, y, w, h, label = boxes[index]
+    numbers = boxes[:-8] + boxes[-6:-4] + boxes[-2:]
+    centers = (11, 31, 51, 77, 98, 124, 145)[-len(numbers) :]
+    for (x, y, w, h, label), center in zip(numbers, centers):
         if not (6 <= y <= 11 and 25 <= h <= 27 and 10 <= w <= 21):
             return None
         if abs(x + w / 2 - center) > 5:
@@ -196,9 +197,9 @@ def read_overview_timer(image) -> int | None:
             return None
         digits.append(digit)
     clock = "".join(digits)
-    if clock[2] > "5" or clock[4] > "5":
+    if clock[-4] > "5" or clock[-2] > "5":
         return None
-    return int(clock[:2]) * 3600 + int(clock[2:4]) * 60 + int(clock[4:])
+    return int(clock[:-4]) * 3600 + int(clock[-4:-2]) * 60 + int(clock[-2:])
 
 
 def read_overview_mood(image) -> int | None:

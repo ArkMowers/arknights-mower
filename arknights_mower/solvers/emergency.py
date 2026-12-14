@@ -451,13 +451,10 @@ class EmergencyRecoveryMixin:
             self._initial_mood_refresh_rooms = {
                 room for room in self.op_data.plan if room in base_room_list
             }
-        observed = self._read_agent_mood()
-        if observed is False or not self._emergency_operation_fits(45):
+        if not self._read_startup_moods(emergency=True):
             self._emergency_startup_pending = True
             self._emergency_defer_read()
             return
-        self._initial_card_scan_required = True
-        self._read_initial_card_mood()
         if self._queue_initial_fia():
             return
         self.defer_backup_plan_until_mood_read = False

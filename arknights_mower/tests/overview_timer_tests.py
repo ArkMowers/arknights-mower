@@ -47,3 +47,12 @@ def test_overview_does_not_infer_missing_or_invalid_time(rows, damage):
         start = 70 if damage == "minutes" else 116
         clock[:, start : start + 18] = clock[:, 90:108]
     assert screen._slot(row, False) is None
+
+
+def test_three_digit_hours_keep_the_hundreds_digit(rows):
+    row = rows[5].copy()
+    # 将 19:02:55 的第一位复制到百位，模拟低消耗岗位的超长倒计时。
+    row[:, 400:420] = row[:, 420:440]
+    assert screen._slot(row, False).seconds == 119 * 3600 + 2 * 60 + 55
+    row[15:22, 463:469] = 200
+    assert screen._slot(row, False) is None

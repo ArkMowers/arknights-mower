@@ -281,7 +281,7 @@ from arknights_mower.utils.selection_order import (
 from arknights_mower.utils.simulator import restart_simulator
 from arknights_mower.utils.skland_log import redact_signing_text
 from arknights_mower.utils.solver import ObservationTimeout
-from arknights_mower.utils.staffing_overview import overview_tab, selection_matches
+from arknights_mower.utils.staffing_overview import overview_tab, selection_title
 from arknights_mower.utils.station_filter import station_filter_shows_all
 from arknights_mower.utils.task_presentation import (
     backup_changes,
@@ -5407,13 +5407,11 @@ class BaseSchedulerSolver(
                     # 才进房复核；缓存清零后 time_stamp 为空，会自然触发全量读取。
                     if getattr(self, "defer_backup_plan_until_mood_read", False):
                         # 首次读取不生成主表纠错；副表确定后才按最终排班规划。
-                        if self._read_agent_mood() is False:
+                        if not self._read_startup_moods():
                             # 跑单或训练换人进入临近窗口时，保留初始化门闸，
                             # 先让高优先级任务执行，下一轮继续剩余房间观测。
                             self.skip(["planned", "todo_task", "collect_notification"])
                             return True
-                        self._initial_card_scan_required = True
-                        self._read_initial_card_mood()
                         self.defer_backup_plan_until_mood_read = False
                         if self._queue_initial_fia():
                             self.skip()
@@ -5554,6 +5552,17 @@ class BaseSchedulerSolver(
                 return translation_func(parts)
 
         return room
+
+    @staffing_batch
+    def _read_startup_moods(self, *, emergency=False):
+        """从最后一间已确认的设施打开选人页，保留优先任务的让行点。"""
+        if self._read_agent_mood() is False:
+            return False
+        if emergency and not self._emergency_operation_fits(45):
+            return False
+        self._initial_card_scan_required = True
+        self._read_initial_card_mood()
+        return True
 
     @staffing_batch
     def _read_agent_mood(self, *, rooms=None):
@@ -6283,6 +6292,11 @@ class BaseSchedulerSolver(
                 None,
             )
         )
+        session = getattr(self, "_overview", None)
+        if initial and not workshop and not mastery and session and session.room:
+            # 选人页按“全部”扫描，与驻员所在设施无关。训练室的两个选人页各有限制。
+            if session.room != "train":
+                room = session.room
         if room is None or getattr(self.op_data, "facility_levels", {}).get(room) == 0:
             if initial:
                 logger.warning("初始化选人页心情扫描未执行：没有可进入的普通设施")
@@ -6367,7 +6381,6 @@ class BaseSchedulerSolver(
                 protected = protected_cards
         finish_mood_calculation()
         try:
-            session = getattr(self, "_overview", None)
             if not session or not session.open_card_scan(room):
                 if session and (
                     monotonic() >= deadline or (not initial and not can_continue())
@@ -21012,28 +21025,11 @@ class BaseSchedulerSolver(
                 and room.startswith("room_")
                 and (calculated_mood or self._product_switching_enabled())
             )
-            # 未开启产物切换时，作战记录类别与排班一致即可读驻员，不据此确认等级。
-            overview = session.read(
-                length,
-                capture_product,
-                allow_record_category=(
-                    capture_product
-                    and not self._product_switching_enabled()
-                    and self.op_data.products.get(room) == "exp3"
-                    and self.op_data.facility_product(room) == "exp3"
-                ),
-            )
+            overview = session.read(length, capture_product)
             if overview and capture_product:
                 facility = FACILITY_TYPE_IDS[session.title[:-1]]
                 occupied = any(slot.name for slot in overview.slots)
-                # 只有类别时保留原配方的采集时间。
-                if not (
-                    facility == "manufacture"
-                    and occupied
-                    and not overview.product
-                    and self.op_data.facility_type(room) == facility
-                ):
-                    self.op_data.update_facility_state(room, facility)
+                self.op_data.update_facility_state(room, facility)
                 if facility != "manufacture":
                     getattr(self, "_routine_drone_pauses", {}).pop(room, None)
                 observed = facility == "power"
@@ -21047,9 +21043,7 @@ class BaseSchedulerSolver(
                             facility_observation_scope,
                         )
                     elif facility_observation is not None:
-                        if occupied:
-                            summary = "产物为作战记录，等级未确认"
-                        elif facility == "trade":
+                        if facility == "trade":
                             summary = "无人进驻，跳过订单读取"
                         else:
                             summary = "无人进驻，跳过产物读取"
@@ -23022,6 +23016,7 @@ class BaseSchedulerSolver(
                     raise RecognizeError("打开选人页前未确认目标房间，返回房间重试")
                 point = (self.recog.w * 0.82, self.recog.h * 0.2)
             deadline = monotonic() + profile.transition_timeout
+            title_pending = False
             self.tap(point, interval=0)
             if profile.low_frame_rate:
                 self.sleep(min(1.0, profile.screenshot_interval / 1000))
@@ -23042,15 +23037,19 @@ class BaseSchedulerSolver(
                         self._require_training_selection(training_slot)
                     else:
                         self.require_agent_selection_page()
-                    if (
-                        overview
-                        and training_slot != 1
-                        and not selection_matches(self.recog.img, overview.title)
-                    ):
+                    if not overview or training_slot == 1:
+                        return
+                    # 确认按钮可能先于左侧标题到位。已进入选人页后只取新帧，不再点头像。
+                    title = selection_title(self.recog.img)
+                    if title == overview.title:
+                        return
+                    if title:
                         raise RecognizeError("选人页房间与进驻总览不符，返回房间复核")
-                    return
+                    title_pending = True
                 remaining = deadline - monotonic()
                 if remaining <= 0:
+                    if title_pending:
+                        raise RecognizeError("选人页房间标题未就绪，返回房间复核")
                     break
                 self.sleep(min(profile.poll_interval, remaining))
         raise RecognizeError("未确认进入干员选人页，返回房间重试")

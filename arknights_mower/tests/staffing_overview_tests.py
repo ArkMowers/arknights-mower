@@ -38,7 +38,7 @@ def show(solver, image):
 @pytest.mark.parametrize(
     ("name", "title", "agents", "product"),
     [
-        ("records", "制造站1", ["砾", "杰西卡", "白面鸮"], None),
+        ("records", "制造站1", ["砾", "杰西卡", "白面鸮"], "exp3"),
         ("gold", "制造站2", ["香草", "调香师"], "gold"),
         ("trade", "贸易站2", ["慕斯", "夜刀"], "lmd"),
         ("orundum", "贸易站1", [], "orundum"),
@@ -263,9 +263,12 @@ def test_fallback_with_enough_time_or_after_submission_enters_room(
     assert room not in s.op_data.overview_rooms
 
 
-def test_product_fallback_before_writing_roster(staff):
+def test_unknown_product_fallback_before_writing_roster(staff):
     s = staff
-    show(s, frame("records"))
+    image = frame("records")
+    y = screen.cards(image, "work")["制造站1"]
+    image[y + 61 : y + 105, 656:789] = 0
+    show(s, image)
     s._overview.room = "room_1_2"
     s._overview.titles["room_1_2"] = "制造站1"
     assert s._overview.enter("room_1_2")
@@ -448,9 +451,7 @@ def test_facility_names_and_numbers_do_not_use_ocr(monkeypatch):
         img[y + 10 : y + 62, 656:816] = sample[:52, :160]
     assert screen.cards(img, "work") == {"发电站1": 132, "发电站2": 431, "办公室": 669}
     img[134:202, 40:220] = samples[9, :, :180]
-    assert screen.selection_matches(img, "宿舍2")
-    assert not screen.selection_matches(img, "宿舍3")
-    assert not screen.selection_matches(img, "制造站2")
+    assert screen.selection_title(img) == "宿舍2"
 
 
 def test_missing_facility_name_does_not_leave_a_number_to_click(monkeypatch):
@@ -493,6 +494,42 @@ def test_integer_mood_cannot_distinguish_close_recovery_rates():
         observed_recovery_recipient([dict(row, mood_error=1) for row in rows], stages)
         is None
     )
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_selection_waits_for_sliding_title_without_repeating_tap(
+    staff, monkeypatch, timeout
+):
+    from arknights_mower.solvers import base_schedule
+
+    s = staff
+    before, page = right_room("meeting")
+    show(s, before)
+    s._overview.room = "meeting"
+    assert s._overview.enter("meeting")
+    moving = np.roll(page, -32, axis=1)
+    assert not screen.selection_title(moving)
+    now = 0
+    monkeypatch.setattr(base_schedule, "monotonic", lambda: now)
+    s.scene.return_value = Scene.INFRA_ARRANGE_ORDER
+    s.find.side_effect = lambda key, **kw: key == "confirm_blue"
+    s.tap = Mock(side_effect=lambda *a, **kw: show(s, moving))
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+        if not timeout:
+            show(s, page)
+
+    s.sleep.side_effect = advance
+    if timeout:
+        with pytest.raises(RecognizeError, match="标题未就绪"):
+            s._open_room_selection("meeting")
+    else:
+        s._open_room_selection("meeting")
+        assert screen.selection_title(s.recog.img) == "会客室"
+    s.tap.assert_called_once()
+    s.tap_confirm.assert_not_called()
 
 
 def test_selection_title_must_match_room_number(staff):
@@ -1456,6 +1493,17 @@ def test_delayed_overview_and_tab_do_not_send_map_or_repeated_taps(staff):
     assert staff._overview.read(5, False).slots[0].name == "伊桑"
 
 
+def test_moving_list_finishes_before_retrying_ignored_tab_tap(staff):
+    s = staff
+    show(s, frame("work"))
+    s._overview.tab = "rest"
+    frames = iter([frame("records"), frame("dorm")])
+    s.tap = Mock(side_effect=lambda *a, **kw: show(s, next(frames)))
+    s.recog.update.side_effect = lambda: show(s, frame("records"))
+    assert s._overview._open_tab()
+    assert [call.args[0] for call in s.tap.call_args_list] == [(1700, 55)] * 2
+
+
 def test_tab_timeout_releases_overview_without_repeat_input(staff, monkeypatch):
     from arknights_mower.solvers import staffing_overview
 
@@ -1694,7 +1742,9 @@ def test_slow_tab_capture_uses_recent_screenshot_cost(staff, monkeypatch):
 @pytest.mark.parametrize(
     "switching,product", [(False, "exp3"), (True, "exp3"), (False, "gold")]
 )
-def test_record_category_never_confirms_a_recipe(staff, switching, product):
+def test_record_category_confirms_medium_record_from_overview(
+    staff, switching, product
+):
     del staff.get_agent_from_room
     room = "room_1_2"
     config.conf.product_switching.enable = switching
@@ -1707,31 +1757,16 @@ def test_record_category_never_confirms_a_recipe(staff, switching, product):
         return_value={1: "砾", 2: "杰西卡", 3: "白面鸮"}
     )
     assert staff._overview.enter(room)
-    staff.enter_room.side_effect = RuntimeError("进房确认等级")
     observed = set()
     observation = {}
-    if switching or product != "exp3":
-        with pytest.raises(RuntimeError, match="进房确认等级"):
-            staff.get_agent_from_room(
-                room, observed_facilities=observed, facility_observation=observation
-            )
-        assert not staff.op_data.facility_states
-    else:
-        rows = staff.get_agent_from_room(
-            room, observed_facilities=observed, facility_observation=observation
-        )
-        assert [row["agent"] for row in rows] == ["砾", "杰西卡", "白面鸮"]
-        assert observation["state_summary"] == "产物为作战记录，等级未确认"
-        assert staff.op_data.facility_states[room]["product"] is None
-        staff.op_data.update_facility_state(
-            room, "manufacture", "exp3", updated_at="2026-12-14T10:00:00"
-        )
-        staff.get_agent_from_room(room, observed_facilities=observed)
-        assert (
-            staff.op_data.facility_states[room]["updated_at"] == "2026-12-14T10:00:00"
-        )
-        staff.enter_room.assert_not_called()
-    assert not observed
+    rows = staff.get_agent_from_room(
+        room, observed_facilities=observed, facility_observation=observation
+    )
+    assert [row["agent"] for row in rows] == ["砾", "杰西卡", "白面鸮"]
+    assert observation["state_summary"] == "产物为中级作战记录"
+    assert staff.op_data.facility_states[room]["product"] == "exp3"
+    staff.enter_room.assert_not_called()
+    assert observed == {room}
 
 
 def test_missing_templates_never_confirm_a_vacancy_or_product(monkeypatch):
@@ -1747,7 +1782,6 @@ def test_missing_templates_never_confirm_a_vacancy_or_product(monkeypatch):
             487,
             3,
             need_product=True,
-            allow_record_category=True,
         )
         is None
     )
@@ -1792,7 +1826,7 @@ def test_right_room_observation(staff, room, names, moods):
     show(s, image)
     s._overview.room = "central"
     assert s._overview.enter(room)
-    assert screen.selection_matches(page, s._overview.title)
+    assert screen.selection_title(page) == s._overview.title
     del s.get_agent_from_room
     s.leifeng_mode = False
     s.clue_count = 6
@@ -2010,3 +2044,39 @@ def test_card_scan_opens_overview_and_clears_the_selected_room(
         assert not cleared
         s.wait_for_agent_page.assert_not_called()
     s.tap_confirm.assert_not_called()
+
+
+@pytest.mark.parametrize("emergency", [False, True])
+def test_startup_card_scan_stays_in_last_dorm(staff, emergency):
+    s = staff
+    s._overview = None
+    room = "dormitory_2"
+    s._initial_mood_refresh_rooms = {room}
+    s.op_data.plan[room] = [Room("Free", "", [])] * 5
+    s._initial_overview_moods = {}
+    s._emergency_operation_fits = Mock(return_value=True)
+    s._read_room_mood = Mock()
+    show(s, idle_map())
+    page = np.zeros_like(s.recog.img)
+    page[134:202, 40:220] = title_samples()[9, :, :180]
+    s.scene.side_effect = lambda: (
+        Scene.INFRA_ARRANGE_ORDER if s.recog.img is page else Scene.INFRA_MAIN
+    )
+    s.find.side_effect = lambda key, **kw: {
+        "infra_overview": (181, 186),
+        "confirm_blue": True,
+    }.get(key)
+    taps = {(181, 186): frame("dorm"), (1020, 515): page}
+    s.tap = Mock(side_effect=lambda point, **kw: show(s, taps[point]))
+    s.clear_agent_selection = Mock()
+    s.agent_station_filter = Mock(return_value="全部")
+    s.wait_for_agent_page = Mock(return_value=[])
+    s.back_to_infrastructure = Mock(side_effect=lambda: show(s, idle_map()))
+    assert s._read_startup_moods(emergency=emergency)
+    assert [call.args[0] for call in s.tap.call_args_list] == list(taps)
+    s.clear_agent_selection.assert_called_once_with(room)
+    s.agent_station_filter.assert_any_call("全部")
+    s.switch_arrange_order.assert_called_once_with("心情", room, True, refresh=False)
+    s.enter_room.assert_not_called()
+    s.tap_confirm.assert_not_called()
+    assert s._overview is None
