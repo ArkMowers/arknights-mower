@@ -1298,25 +1298,65 @@ def test_overview_deadline_excludes_new_and_late_frames(
     assert starts == [0.0, 0.5, 1.0, 1.5, 2.0]
 
 
-@pytest.mark.parametrize("still_empty", [False, True])
-def test_dorm_white_border_can_move_before_an_empty_list_refreshes(staff, still_empty):
+@pytest.mark.parametrize(
+    "result", ["updated", "stale", "empty", "unreadable", "immediate"]
+)
+def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, result):
+    from unittest.mock import call
+
+    from arknights_mower.solvers import staffing_overview
+
+    room = "dormitory_2"
     source = dorm_one(occupied=False)
     source[751:988, :565] = frame("orundum")[751:988, :565]
     show(staff, source)
     staff._overview.room = "dormitory_1"
+    old = staff.op_data.get_current_room(room, True)
+    assert any(old)
     stale = frame("dorm")
     stale[751:988, :565] = source[751:988, :565]
-    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, stale))
-    staff.recog.update.side_effect = lambda: show(
-        staff, stale if still_empty else frame("dorm")
+    # 只有目标白框可用，右侧床位全部遮住。
+    stale[420:621, 946:] = 0
+    page = np.zeros_like(stale)
+    page[134:202, 40:220] = title_samples()[9, :, :180]
+    names = ["伊桑", "松果", "罗比菈塔", "泡普卡", "远山"]
+    cards = list(zip(names, range(1, 6))) if result != "unreadable" else []
+    monkeypatch.setattr(staffing_overview, "operator_list", lambda img: cards)
+    monkeypatch.setattr(
+        staffing_overview, "agent_card_selected", lambda img, i: result != "empty"
     )
-    enter_staffing_room(staff, "dormitory_2")
-    assert staff._overview.read(5, False).slots[0].name == (
-        "" if still_empty else "伊桑"
+    monkeypatch.setattr(staffing_overview, "selection_slot", lambda img, i: i)
+    staff.scene.return_value = Scene.INFRA_ARRANGE_ORDER
+    staff.find.side_effect = lambda key, **kw: key == "confirm_blue"
+    staff.back_to_infrastructure = Mock()
+    staff.tap = Mock(
+        side_effect=lambda point, **kw: show(staff, page if point[0] == 1020 else stale)
     )
-    staff.tap.assert_called_once()
-    staff.recog.update.assert_called_once()
-    staff.enter_room.assert_not_called()
+    staff.recog.update.side_effect = lambda: (
+        show(staff, frame("dorm")) if result == "immediate" else None
+    )
+    staff.back.side_effect = lambda *a, **kw: show(
+        staff, frame("dorm") if result == "updated" else stale
+    )
+    staff.enter_room.side_effect = RuntimeError("进房复核")
+    if result in ("stale", "unreadable"):
+        with pytest.raises(RuntimeError, match="进房复核"):
+            enter_staffing_room(staff, room)
+            staff.get_agent_from_room(room, force_mood=True)
+        assert staff.op_data.get_current_room(room, True) == old
+    else:
+        enter_staffing_room(staff, room)
+        rows = staff.get_agent_from_room(room, force_mood=True)
+        assert [row["agent"] for row in rows] == (
+            [""] * 5 if result == "empty" else names
+        )
+        staff.enter_room.assert_not_called()
+    taps = [call((720, 456), interval=0.4)]
+    if result != "immediate":
+        taps.append(call((1020, 515), interval=0))
+    assert staff.tap.call_args_list == taps
+    staff.choose_agent.assert_not_called()
+    staff.tap_confirm.assert_not_called()
 
 
 def test_already_selected_dorm_confirms_white_border_on_fresh_frame(staff):

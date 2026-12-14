@@ -200,8 +200,10 @@ class StaffingOverview:
                 if after is None or not before.isdisjoint(after):
                     empty = False
                     continue
-                # 上一间全空时没有姓名可比。白框切换后再确认一次空名单。
-                if not before and not after and not empty:
+                # 连续空名单也可能来自上一间。白框已切换后从总览打开选人页核对。
+                if not before and not after:
+                    if empty:
+                        return self._verify_dorm_switch()
                     empty = True
                     continue
             return y
@@ -218,7 +220,7 @@ class StaffingOverview:
                 if selected(img, self.title, y):
                     if new_dorm:
                         solver.recog.update()
-                        return self._wait_selected()
+                        return self._wait_selected(set())
                     return y
                 before = None
                 if self.tab == "rest" and detail_title(img) == "宿舍":
@@ -254,7 +256,10 @@ class StaffingOverview:
         img = solver.recog.img
         names = {}
         try:
-            for name, scope in operator_list(img):
+            page = operator_list(img)
+            if not page:
+                return None
+            for name, scope in page:
                 state = agent_card_selected(img, scope)
                 if state is None:
                     return None
@@ -263,11 +268,40 @@ class StaffingOverview:
                     if not name or number is None or number in names:
                         return None
                     names[number] = name
+            if not names and any(not name for name, _ in page):
+                return None
         finally:
             solver.back(interval=0.5)
         if self._wait_selected() is None:
             return None
         return names
+
+    def _verify_dorm_switch(self):
+        names = self._selection_names()
+        if names is None:
+            return None
+        # 选人页核对房号和选中顺序。回到总览后仍按左栏实读，不用旧空名单更新床位。
+        for img in self._transition_frames():
+            y = cards(img, self.tab).get(self.title)
+            if y is None:
+                continue
+            reading = read_overview(
+                img,
+                self.solver.recog.capture_started_at,
+                self.title,
+                y,
+                5,
+                selection_names=lambda: names,
+            )
+            if (
+                reading is not None
+                and {
+                    i: slot.name for i, slot in enumerate(reading.slots, 1) if slot.name
+                }
+                == names
+            ):
+                return y
+        return None
 
     def read(self, length, need_product, *, allow_record_category=False):
         solver = self.solver
