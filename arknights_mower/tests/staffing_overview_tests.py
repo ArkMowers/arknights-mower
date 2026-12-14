@@ -50,7 +50,8 @@ def test_selected_facility(name, title, agents, product):
     tab = screen.overview_tab(image)
     assert tab == ("rest" if name == "dorm" else "work")
     y = screen.cards(image, tab)[title]
-    result = screen.read_overview(image, SAMPLED, title, y, 5)
+    # 杰西卡、调香师也可能出现在滚动长名中，用相同的第二帧确认静止。
+    result = screen.read_overview(image, SAMPLED, title, y, 5, previous=image.copy())
     assert result.product == product
     assert [slot.name for slot in result.slots] == agents + [""] * (5 - len(agents))
     assert [slot.mood for slot in result.slots if slot.name] == [
@@ -797,7 +798,8 @@ def test_name_window_handles_different_font_sizes_and_full_suffixes(name, height
     for left in {0, end // 2, end}:
         field = np.full((42, 199, 3), 200, dtype=np.uint8)
         visible = text[:, left : left + 141]
-        field[10 : 10 + height, 5 : 5 + visible.shape[1]][visible > 128] = 51
+        x0 = 5 if end else 7
+        field[10 : 10 + height, x0 : x0 + visible.shape[1]][visible > 128] = 51
         assert screen._resident_name(field) == name
 
 
@@ -825,3 +827,86 @@ def test_scrolling_does_not_count_as_a_dorm_change(staff):
     s.tap = Mock(side_effect=lambda *a, **kw: show(s, target))
     enter_staffing_room(s, "dormitory_1")
     s.enter_room.assert_called_once_with("dormitory_1")
+
+
+@pytest.mark.parametrize("index,shift", [(1, -33), (1, 45), (2, -21), (2, -16)])
+def test_cropped_scroll_cannot_supply_a_short_name(index, shift):
+    image = frame("orundum")
+    row = scrolling_row(index)
+    view = row[:, 5:146].copy()
+    row[:, 5:146] = 199
+    start, offset = max(0, shift), max(0, -shift)
+    row[:, 5 + start : 146 - offset] = view[:, offset : 141 - start]
+    image[751:793, 40:565] = row
+    y = screen.cards(image, "work")["贸易站1"]
+    assert screen.read_overview(image, SAMPLED, "贸易站1", y, 3) is None
+    possibles = screen.dorm_names(image)
+    assert possibles is None or "纯烬艾雅法拉" in possibles
+
+
+@pytest.mark.parametrize("second", ["still", "scrolling", "shifted"])
+def test_short_name_matching_long_suffix_needs_new_evidence(staff, second):
+    from arknights_mower.utils.character_recognize import OP_SELECT
+
+    s = staff
+    image = frame("orundum")
+    image[751:793, 40:565] = scrolling_row(2)
+    field = image[751:793, 40:239]
+    field[:] = 199
+    template = OP_SELECT["艾雅法拉"]
+    x, y, w, h = cv2.boundingRect(template)
+    field[10 : 10 + h, 7 : 7 + w][template[y : y + h, x : x + w] > 0] = 51
+    show(s, image)
+    session = s._overview
+    session.room = "room_1_1"
+    session.titles[session.room] = "贸易站1"
+    assert session.enter(session.room)
+
+    def refresh():
+        updated = image.copy()
+        if second == "scrolling":
+            updated[751:793, 40:565] = scrolling_row(1)
+        elif second == "shifted":
+            updated[751:793, 40:239] = np.roll(field, 1, axis=1)
+        show(s, updated)
+
+    s.recog.update.side_effect = refresh
+    result = session.read(3, False)
+    s.recog.update.assert_called_once()
+    if second == "shifted":
+        assert result is None
+        s.enter_room.assert_called_once_with("room_1_1")
+    else:
+        assert result.slots[0].name == (
+            "艾雅法拉" if second == "still" else "纯烬艾雅法拉"
+        )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_dorm_switch_rejects_long_name_and_its_short_suffix(staff, reverse):
+    from arknights_mower.utils.character_recognize import OP_SELECT
+
+    s = staff
+    source = frame("dorm")
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    names = ["寒芒克洛丝", "克洛丝"]
+    if reverse:
+        names.reverse()
+    for image, name in zip((source, target), names):
+        field = image[751:793, 40:239]
+        field[:] = 199
+        template = OP_SELECT[name]
+        x, y, w, h = cv2.boundingRect(template)
+        text = template[y : y + h, x : x + w][:, :141]
+        start = 5 if w > 141 else 7
+        field[10 : 10 + h, start : start + text.shape[1]][text > 0] = 51
+        assert screen._resident_name(field) == name
+    show(s, source)
+    s._overview.room = "dormitory_2"
+    s.tap = Mock(side_effect=lambda *a, **kw: show(s, target))
+    old = s.op_data.get_current_room("dormitory_1", True)
+    enter_staffing_room(s, "dormitory_1")
+    s.enter_room.assert_called_once_with("dormitory_1")
+    assert s.op_data.get_current_room("dormitory_1", True) == old

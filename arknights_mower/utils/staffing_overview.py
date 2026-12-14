@@ -110,10 +110,16 @@ def _resident_name(field):
 
     gray = cv2.cvtColor(field[:, 5:146], cv2.COLOR_RGB2GRAY)
     _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
-    _, top, width, height = cv2.boundingRect(ink)
+    left, top, width, height = cv2.boundingRect(ink)
     # 四个汉字约 122 像素。完整短名沿用原来的整字段匹配。
     if width < 130:
-        return match_operator_name(field, dark_text=True)
+        # 静止姓名从左侧留白后开始。贴边、偏移或缺笔的片段不能按短名读取。
+        if not 0 < left <= 7 or left + width >= ink.shape[1]:
+            return ""
+        name = match_operator_name(field, dark_text=True)
+        if not name or abs(cv2.boundingRect(OP_SELECT[name])[2] - width) > 4:
+            return ""
+        return name
     if not 18 <= height <= 33 or top == 0 or top + height >= len(ink):
         return ""
     # 滚动窗口两端可能截断笔画。模板按可见字高缩放，保留一像素高度误差。
@@ -143,12 +149,28 @@ def _resident_name(field):
     return result if best >= 0.80 and best - runner_up >= 0.08 else ""
 
 
-def faded_name(img):
-    """姓名消失时心情数字仍为深色，空位的“未进驻”为浅色。"""
-    return any(
-        img[y : y + 42, 40:239].min() > 105 and img[y : y + 42, 239:362].min() <= 105
-        for y in _SLOT_TOPS
-    )
+def _longer_names(name):
+    """返回可能滚动到当前片段的长名，按实际模板宽度判断。"""
+    from arknights_mower.utils.character_recognize import OP_SELECT
+
+    if not name:
+        return set()
+    return {
+        other
+        for other, template in OP_SELECT.items()
+        if name != other and name in other and cv2.boundingRect(template)[2] > 141
+    }
+
+
+def needs_name_refresh(img):
+    for y in _SLOT_TOPS:
+        # 姓名消失时心情数字仍为深色，空位的“未进驻”为浅色。
+        if img[y : y + 42, 239:362].min() > 105:
+            continue
+        field = img[y : y + 42, 40:239]
+        if field.min() > 105 or _longer_names(_resident_name(field)):
+            return True
+    return False
 
 
 def dorm_names(img):
@@ -162,6 +184,8 @@ def dorm_names(img):
         if not name:
             return None
         names.add(name)
+        # 仅用于排除宿舍切换前后的重叠。不能凭长名滚成短名判定名单已刷新。
+        names.update(_longer_names(name))
     return names
 
 
@@ -206,7 +230,7 @@ def _slot(row, dorm):
     return Slot(name, mood, seconds) if seconds else None
 
 
-def read_overview(img, captured_at, title, y, length):
+def read_overview(img, captured_at, title, y, length, *, previous=None):
     dorm = title.startswith("宿舍")
     if not isinstance(captured_at, datetime) or not selected(img, title, y):
         return None
@@ -218,6 +242,14 @@ def read_overview(img, captured_at, title, y, length):
             return None
         if dorm and not _bed_matches(img, y, i, bool(slot.name)):
             return None
+        if _longer_names(slot.name):
+            if previous is None:
+                return None
+            # 只比较两帧的姓名笔画位置。时间与心情一律取本帧。
+            before = previous[top : top + 42, 45:186, 0] < 140
+            current = img[top : top + 42, 45:186, 0] < 140
+            if np.count_nonzero(before != current) > 0.05 * np.count_nonzero(current):
+                return None
         if slot.name:
             if i >= length:
                 return None
