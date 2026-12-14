@@ -394,7 +394,13 @@ class DeviceControl(Generic[D]):
             if self._session is None:
                 raise RuntimeError("未配置设备会话适配器")
             if not self.active:
-                self._session.bind(self._read_configuration().device)
+                configuration = self._read_configuration()
+                self._session.bind(
+                    configuration.device,
+                    startup_wait=getattr(
+                        getattr(configuration, "simulator", None), "wait_time", 30
+                    ),
+                )
             return self._session.observe()
 
     def settings_status(self) -> dict:
@@ -1848,7 +1854,13 @@ class DeviceControl(Generic[D]):
                     probe = getattr(self._device, "_probe_ui_responsive", None)
                     if not callable(probe):
                         raise DeviceRecoveryError("重建后的设备缺少界面输入响应检查")
-                    probe()
+                    try:
+                        probe()
+                    except UIUnresponsiveError as exc:
+                        # 新实例上的输入探测再次确认失去响应，保留这次故障供下一轮恢复。
+                        self._session.record_restart_failure(exc)
+                        self._restart_failure = exc
+                        raise
                 self._restart_failure = None
             if self._adb_recovery is not None:
                 self._bound_adb_generation = self._adb_recovery.generation

@@ -446,6 +446,37 @@ def test_lost_start_acknowledgement_never_replays_start_or_stop(ui_session):
     assert env.simulator.actions == ["stop", "start"]
 
 
+def test_ui_failure_during_startup_rechecks_input_before_stopping(ui_session):
+    env = ui_session
+    env.session._launched_at = env.clock.now
+    fail_ui(env)
+    env.handle.probe_error = UIUnresponsiveError()
+    assert not env.control.recover().ok
+    assert env.simulator.actions == []
+    env.clock.sleep(29)
+    assert not env.control.recover().ok
+    assert env.simulator.actions == []
+    env.clock.sleep(1)
+    env.handle.probe_error = None
+    assert env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+
+
+def test_confirmed_ui_failure_after_restart_can_retry_once_protection_ends(ui_session):
+    env = ui_session
+    fail_ui(env)
+    env.handle.probe_error = UIUnresponsiveError()
+    assert not env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.clock.sleep(29)
+    assert not env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.clock.sleep(1)
+    env.handle.probe_error = None
+    assert env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"] * 2
+
+
 def test_restart_marker_is_released_only_by_a_real_successful_ui_probe(ui_session):
     env = ui_session
     fail_ui(env)
@@ -455,6 +486,10 @@ def test_restart_marker_is_released_only_by_a_real_successful_ui_probe(ui_sessio
     assert env.simulator.actions == ["stop", "start"]
     env.handle.probe_error = None
     assert env.control.recover().ok
+    fail_ui(env)
+    assert env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.clock.sleep(30)
     fail_ui(env)
     assert env.control.recover().ok
     assert env.simulator.actions == ["stop", "start", "stop", "start"]

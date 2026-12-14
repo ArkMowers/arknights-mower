@@ -15,8 +15,7 @@ from arknights_mower.utils.device.io_budget import device_io_budget
 from arknights_mower.utils.device.screenshot import (
     MAX_COMPRESSED_BYTES,
     MAX_RAW_BYTES,
-    FrameOutputTimeout,
-    FrameWaitLimited,
+    ADBRequestError,
     capture_adb_frame,
     decode_adb_frame,
 )
@@ -186,7 +185,7 @@ class ADBCaptureTests(unittest.TestCase):
                     all(0 < timeout <= 10 for timeout in connection.timeouts)
                 )
 
-    def test_only_full_budget_wait_for_first_screencap_byte_confirms_timeout(self):
+    def test_only_accepted_screencap_timeouts_are_capture_failures(self):
         class Stall(CaptureSocket):
             def recv(self, size):
                 nonlocal now
@@ -196,12 +195,12 @@ class ADBCaptureTests(unittest.TestCase):
                 return super().recv(size)
 
         for setup, budget, elapsed, sockets, expected in (
-            (0, 30, 10, [CaptureSocket(b"27"), Stall(b"")], FrameOutputTimeout),
-            (0, 30, 2, [CaptureSocket(b"27"), Stall(b"")], FrameWaitLimited),
-            (6, 30, 4, [CaptureSocket(b"27"), Stall(b"")], FrameWaitLimited),
-            (8.5, 30, 1.5, [CaptureSocket(b"27"), Stall(b"")], FrameWaitLimited),
-            (0, 2, 2, [CaptureSocket(b"27"), Stall(b"")], FrameWaitLimited),
-            (0, 30, 10, [Stall(b"")], TimeoutError),
+            (0, 30, 10, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
+            (0, 30, 2, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
+            (6, 30, 4, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
+            (8.5, 30, 1.5, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
+            (0, 2, 2, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
+            (0, 30, 10, [Stall(b"")], ADBRequestError),
             (0, 30, 10, [CaptureSocket(b"27"), Stall(b"partial")], TimeoutError),
         ):
             now = 0
@@ -225,7 +224,7 @@ class ADBCaptureTests(unittest.TestCase):
                     "arknights_mower.utils.device.screenshot.socket.create_connection",
                     connect,
                 ),
-                self.assertRaises(TimeoutError) as error,
+                self.assertRaises(expected) as error,
             ):
                 capture_adb_frame("chosen-adb", "chosen-serial")
             self.assertIs(type(error.exception), expected)
@@ -239,7 +238,7 @@ class ADBCaptureTests(unittest.TestCase):
                     "arknights_mower.utils.device.screenshot.socket.create_connection",
                     side_effect=[connection],
                 ),
-                self.assertRaises(ValueError),
+                self.assertRaises(ADBRequestError),
             ):
                 capture_adb_frame("chosen-adb", "chosen-serial")
             self.assertTrue(connection.closed)
@@ -308,7 +307,7 @@ class ADBCaptureTests(unittest.TestCase):
                 "arknights_mower.utils.device.screenshot.socket.create_connection",
                 side_effect=[connection],
             ),
-            self.assertRaisesRegex(TimeoutError, "超时"),
+            self.assertRaisesRegex(ADBRequestError, "超时"),
         ):
             capture_adb_frame("chosen-adb", "chosen-serial")
         self.assertTrue(connection.closed)

@@ -257,6 +257,61 @@ class StartupProtectionTests(unittest.TestCase):
         self.assertTrue(control.start().ok)
         self.assertEqual(events[-2:], [("stop", 10), ("start", 10)])
 
+    def test_android_boot_in_progress_gets_startup_protection(self):
+        clock, adb, simulator = Clock(), ADB(), Simulator()
+        simulator.state, simulator.serial = "running", "USB-A"
+        adb.rows = [("USB-A", "device")]
+        adb.boot_completed = lambda *args: "1" if clock.now >= 22 else "0"
+        conf = Conf(
+            simulator={"wait_time": 45},
+            device={"preset_id": "windows.mumu12", "instance_id": "0"},
+        )
+        session = DeviceSession(adb, simulator, clock=clock)
+        control = DeviceControl(
+            lambda: conf, Adapter(), session=session, preflight=Preflight()
+        )
+        self.addCleanup(control.close)
+        assert control.start().ok
+        assert clock.now == 22
+        assert simulator.actions == []
+
+    def test_observed_start_is_protected_across_recovery_cycles(self):
+        clock, adb, simulator = Clock(), ADB(), Simulator()
+        simulator.state = "starting"
+        conf = Conf(
+            simulator={"wait_time": 45},
+            device={
+                "preset_id": "macos.mumu_pro",
+                "instance_id": "0",
+                "topology_fingerprint": "original",
+                "recovery_timeout": 20,
+            },
+        )
+        session = DeviceSession(adb, simulator, clock=clock)
+        control = DeviceControl(
+            lambda: conf, Adapter(), session=session, preflight=Preflight()
+        )
+        self.addCleanup(control.close)
+        stops = []
+        stop = simulator.stop
+
+        def shutdown(profile, timeout):
+            stops.append(clock.now)
+            return stop(profile, timeout)
+
+        def started():
+            simulator.state, simulator.serial = "running", "USB-A"
+            adb.rows, adb.boot = [("USB-A", "device")], "1"
+
+        simulator.stop, simulator.on_start = shutdown, started
+        assert not control.start().ok
+        assert not control.recover().ok
+        assert clock.now == 40
+        assert not stops
+        assert control.recover().ok
+        assert stops == [50]
+        assert simulator.actions == ["stop", "start"]
+
     def test_elapsed_startup_protection_does_not_add_another_wait(self):
         control, clock, adb, conf, events = self.start_instance()
         clock.now = 40
@@ -473,6 +528,7 @@ class DeviceSessionTests(unittest.TestCase):
         self.assertEqual(self.simulator.actions, [])
 
     def test_local_failure_allows_one_restart_and_verifies_new_endpoint(self):
+        self.conf.device.preset_id = "windows.mumu12"
         self.simulator.state, self.simulator.serial = "running", "USB-A"
         self.adb.rows = [("USB-A", "offline")]
 
@@ -565,6 +621,7 @@ class DeviceSessionTests(unittest.TestCase):
         self.assertEqual(self.simulator.actions, ["start"])
 
     def test_failed_final_validation_cannot_restart_twice(self):
+        self.conf.device.preset_id = "windows.mumu12"
         self.simulator.state, self.simulator.serial = "running", "USB-A"
         self.adb.rows = [("USB-A", "offline")]
         result = self.control.start()
@@ -611,6 +668,7 @@ class DeviceSessionTests(unittest.TestCase):
         self.assertEqual(self.simulator.actions, [])
 
     def test_failed_local_command_can_escalate_but_cannot_claim_success(self):
+        self.conf.device.preset_id = "windows.mumu12"
         self.simulator.state, self.simulator.serial = "running", "USB-A"
         self.adb.rows = [("USB-A", "offline")]
         self.adb.recover = lambda *args: False
@@ -623,6 +681,7 @@ class DeviceSessionTests(unittest.TestCase):
         self.assertEqual(self.simulator.actions, ["stop", "start"])
 
     def test_changed_instance_state_does_not_stop_an_already_stopped_instance(self):
+        self.conf.device.preset_id = "windows.mumu12"
         self.simulator.state, self.simulator.serial = "running", "USB-A"
 
         def disconnected():
@@ -814,6 +873,7 @@ class DeviceSessionTests(unittest.TestCase):
                 self.state = "starting"
                 return True
 
+        self.conf.device.preset_id = "windows.mumu12"
         self.simulator.state, self.simulator.serial = "running", "USB-A"
         self.adb.rows = [("USB-A", "offline")]
         simulator = NeverStops()

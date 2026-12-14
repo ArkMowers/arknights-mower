@@ -6,12 +6,14 @@ import struct
 import sys
 import time
 import zlib
+from contextlib import contextmanager
 
 import numpy as np
 
 from arknights_mower.utils.device.adb_client.server import ADB_SERVER_ADDRESS, guard_adb
 from arknights_mower.utils.device.capture_time import CaptureRequest
 from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
 
 WIDTH, HEIGHT = 1920, 1080
 MAX_RAW_BYTES = 16 + WIDTH * HEIGHT * 4
@@ -20,12 +22,8 @@ CAPTURE_TIMEOUT = 10
 SCREENCAP_COMMAND = "screencap 2>/dev/null | gzip -1"
 
 
-class FrameOutputTimeout(TimeoutError):
-    """ADB 已受理截图命令，但等待首字节满 10 秒仍无输出。"""
-
-
-class FrameWaitLimited(TimeoutError):
-    """截图命令未返回首字节，但剩余时间不足以确认完整超时。"""
+class ADBRequestError(ConnectionError):
+    """ADB 未受理截图命令，不能据此判断模拟器画面。"""
 
 
 class ADBCaptureSession:
@@ -105,11 +103,22 @@ def decode_adb_frame(compressed: bytes, *, header_size: int) -> np.ndarray:
     return rgb
 
 
+@contextmanager
+def _before_capture():
+    """截图命令受理前的连接、SDK 和协议错误不能作为截图失败的依据。"""
+    try:
+        yield
+    except (ADBRequestError, DeviceRecoveryError, PermissionError):
+        raise
+    except (OSError, ValueError) as exc:
+        raise ADBRequestError(str(exc)) from exc
+
+
 def _adb_output(serial, command, limit, remaining, *, on_request=None):
     """One selected transport, one command, capped reads and no socket retries."""
-    with socket.create_connection(
-        ADB_SERVER_ADDRESS, timeout=remaining()
-    ) as connection:
+    with _before_capture():
+        sock = socket.create_connection(ADB_SERVER_ADDRESS, timeout=remaining())
+    with sock as connection:
 
         def receive(length):
             output = bytearray()
@@ -143,26 +152,13 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
             if status != b"OKAY":
                 raise ConnectionError("ADB 截图协议响应状态无效")
 
-        request(f"host:transport:{serial}")
-        request(f"exec:{command}", on_request)
-        accepted_at = time.monotonic()
+        with _before_capture():
+            request(f"host:transport:{serial}")
+            request(f"exec:{command}", on_request)
         output = bytearray()
         while True:
-            timeout = remaining()
-            connection.settimeout(timeout)
-            try:
-                data = connection.recv(min(65536, limit + 1 - len(output)))
-            except TimeoutError as exc:
-                if command == SCREENCAP_COMMAND and not output:
-                    if (
-                        timeout < CAPTURE_TIMEOUT
-                        or time.monotonic() < accepted_at + CAPTURE_TIMEOUT
-                    ):
-                        raise FrameWaitLimited("ADB 截图首字节等待不足 10 秒") from exc
-                    raise FrameOutputTimeout(
-                        "ADB 截图命令已受理，等待图像数据超时"
-                    ) from exc
-                raise
+            connection.settimeout(remaining())
+            data = connection.recv(min(65536, limit + 1 - len(output)))
             remaining()
             if not data:
                 return bytes(output)
@@ -172,7 +168,7 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
 
 
 def capture_adb_frame(
-    adb_path: str, serial: str, *, confirm_timeout=False
+    adb_path: str, serial: str, *, recovery_probe=False
 ) -> np.ndarray:
     """Capture the pinned target within one deadline and fixed memory bounds.
 
@@ -181,16 +177,16 @@ def capture_adb_frame(
     Android 8.1 (SDK 27); Android 8.0 still writes the legacy three words.
     The existing shared server is only observed, never started or restarted.
     """
-    return _capture_adb_frame(adb_path, serial, confirm_timeout=confirm_timeout)[0]
+    return _capture_adb_frame(adb_path, serial, recovery_probe=recovery_probe)[0]
 
 
-def _capture_adb_frame(adb_path, serial, *, header_size=None, confirm_timeout=False):
+def _capture_adb_frame(adb_path, serial, *, header_size=None, recovery_probe=False):
     if not serial.strip():
         raise ValueError("ADB 截图必须明确指定设备 serial")
-    # Only the DroidCast recovery probe reserves time for setup and a full
-    # first-byte wait. All reads and decoding share the original deadline.
+    # Recovery probes allow setup time for every backend. Individual socket
+    # operations still share the caller's deadline and the 10-second cap.
     capture_timeout = io_timeout(
-        2 * CAPTURE_TIMEOUT if confirm_timeout else CAPTURE_TIMEOUT
+        2 * CAPTURE_TIMEOUT if recovery_probe else CAPTURE_TIMEOUT
     )
     deadline = time.monotonic() + capture_timeout
 
@@ -204,10 +200,13 @@ def _capture_adb_frame(adb_path, serial, *, header_size=None, confirm_timeout=Fa
 
     guard_adb(adb_path, timeout=remaining())
     if header_size is None:
-        sdk_output = _adb_output(serial, "getprop ro.build.version.sdk", 64, remaining)
-        if re.fullmatch(rb"[1-9][0-9]{0,3}\s*", sdk_output) is None:
-            raise ValueError("ADB 无法确认 Android SDK 版本，不能验证截图帧头")
-        header_size = 16 if int(sdk_output) >= 27 else 12
+        with _before_capture():
+            sdk_output = _adb_output(
+                serial, "getprop ro.build.version.sdk", 64, remaining
+            )
+            if re.fullmatch(rb"[1-9][0-9]{0,3}\s*", sdk_output) is None:
+                raise ValueError("ADB 无法确认 Android SDK 版本，不能验证截图帧头")
+            header_size = 16 if int(sdk_output) >= 27 else 12
     capture = CaptureRequest()
     compressed = _adb_output(
         serial,

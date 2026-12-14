@@ -9,7 +9,7 @@ import pytest
 
 from arknights_mower.tests.device_ui_recovery_tests import ui_session as ui_session
 from arknights_mower.utils.device.preflight import PreflightError, PreflightResult
-from arknights_mower.utils.device.screenshot import FrameOutputTimeout, FrameWaitLimited
+from arknights_mower.utils.device.screenshot import ADBRequestError
 from arknights_mower.utils.device.session import FrameRecoveryExhausted, RecoveryPolicy
 
 
@@ -24,9 +24,7 @@ from arknights_mower.utils.device.session import FrameRecoveryExhausted, Recover
     ],
     indirect=True,
 )
-@pytest.mark.parametrize(
-    "failure", [FrameOutputTimeout, TimeoutError, ValueError, "portrait"]
-)
+@pytest.mark.parametrize("failure", [TimeoutError, ValueError, "portrait"])
 def test_droidcast_runtime_recovers_bound_instance_once(
     ui_session, monkeypatch, failure
 ):
@@ -74,15 +72,13 @@ def stall_capture(env):
     env.handle.capture_frame = Mock(
         side_effect=[RuntimeError("HTTP 500"), frame, frame]
     )
-    env.session.adb.standard_frame_size = Mock(
-        side_effect=FrameOutputTimeout("no frame")
-    )
+    env.session.adb.standard_frame_size = Mock(side_effect=TimeoutError("no frame"))
     return frame, env.session.adb.standard_frame_size
 
 
 def ready_after_restart(adb_path, serial, timeout):
     if serial == "USB-A":
-        raise FrameOutputTimeout("no frame")
+        raise TimeoutError("no frame")
     return (1920, 1080)
 
 
@@ -103,6 +99,29 @@ def test_portrait_capture_restarts_only_after_reconnects_fail(ui_session):
     assert result.ok, result.error
     assert result.serial == "USB-B"
     assert env.events == ["close", "stop", "start", "rebind"]
+
+
+@droidcast_session
+def test_repeat_restart_uses_launch_wait_not_full_recovery_timeout(ui_session):
+    env = ui_session
+    env.session.policy = RecoveryPolicy(timeout=180, local_wait=1)
+    _, standard = stall_capture(env)
+    assert not env.control.capture().ok
+
+    def failed_launch(profile, timeout):
+        env.simulator.actions.append("start")
+        env.simulator.state = "running"
+        raise TimeoutError("launch acknowledgement lost")
+
+    start = env.simulator.start
+    env.simulator.start = failed_launch
+    assert not env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.simulator.start = start
+    env.clock.sleep(30)
+    standard.side_effect = ready_after_restart
+    assert env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"] * 2
 
 
 @droidcast_session
@@ -503,7 +522,7 @@ def timed_capture(env, monkeypatch, *, budget, setup=0):
         (39, 0, None, [10, 10, 10, 9]),
     ],
 )
-def test_short_first_byte_wait_alone_cannot_restart(
+def test_exhausted_recovery_deadline_cannot_authorize_shutdown(
     ui_session, monkeypatch, budget, setup, frame_delay, first_waits
 ):
     env = ui_session
@@ -532,56 +551,79 @@ def test_short_first_byte_wait_alone_cannot_restart(
         assert env.simulator.actions == ["stop", "start"]
 
 
-@droidcast_session
-@pytest.mark.parametrize("case", ["short_only", "partial_output", "changed_serial"])
-def test_last_probe_distinguishes_partial_output_from_a_short_wait(
-    ui_session, monkeypatch, case
-):
+@pytest.mark.parametrize(
+    "ui_session",
+    [{"screenshot_backend": "adb_gzip"}, {"screenshot_backend": "droidcast"}],
+    indirect=True,
+)
+@pytest.mark.parametrize("stage", ["transport", "sdk", "request", "output"])
+def test_restart_requires_accepted_adb_capture(ui_session, stage, monkeypatch):
+    from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
+    from arknights_mower.utils.device import screenshot
+    from arknights_mower.utils.device.session_io import ProductionSessionADB
+
     env = ui_session
-    env.session.policy = RecoveryPolicy(
-        timeout=9 if case == "short_only" else 35, local_wait=1
-    )
-    probes = []
+    env.session.policy = RecoveryPolicy(timeout=60, local_wait=1)
+    adb = ProductionSessionADB(monotonic=env.clock.monotonic)
+    adb.bind(env.session.profile)
+    waits, requests = [], []
 
-    def standard(adb, serial, timeout):
-        probes.append((serial, timeout))
-        env.clock.sleep(min(timeout, 10))
-        if timeout >= 10:
-            raise FrameOutputTimeout("no output")
-        if case == "partial_output":
-            raise TimeoutError("partial output")
-        raise FrameWaitLimited("short")
+    class Socket(CaptureSocket):
+        def sendall(self, data):
+            super().sendall(data)
+            if b"host:transport" in data and stage == "transport":
+                self.output = bytearray(b"FAIL000edevice offline")
+            if b"getprop" in data:
+                env.clock.sleep(0.2)
+                self.output.extend(b"invalid" if stage == "sdk" else b"27")
+            if b"screencap" in data:
+                requests.append(data)
+                if stage == "request":
+                    self.output = bytearray(b"FAIL0011Permission denied")
 
-    def reconnect():
-        if case == "changed_serial" and env.clock.now >= 30:
-            env.simulator.serial = "USB-C"
-            env.session.adb.rows = [("USB-C", "device")]
+        def recv(self, size):
+            if not self.output and b"screencap" in self.sent[-1]:
+                waits.append(round(self.timeouts[-1], 2))
+                env.clock.sleep(self.timeouts[-1])
+                raise TimeoutError("no output")
+            return super().recv(size)
 
-    env.session.adb.on_recover = reconnect
-    monkeypatch.setattr(env.session.adb, "standard_frame_size", standard)
+    monkeypatch.setattr(screenshot, "time", env.clock)
+    monkeypatch.setattr(screenshot, "guard_adb", Mock())
     monkeypatch.setattr(
-        env.handle,
-        "capture_frame",
-        Mock(side_effect=RuntimeError("HTTP 500")),
-        raising=False,
+        screenshot.socket, "create_connection", lambda *a, **kw: Socket(b"")
     )
-    result = env.control.capture()
-    assert not result.ok
-    assert probes[-1][1] < 10
-    if case == "changed_serial":
-        assert probes[-1][0] == "USB-C"
-    assert env.control._restart_failure is None
+    env.handle.capture_frame = Mock(
+        return_value=np.zeros((1080, 1920, 3), dtype=np.uint8)
+    )
+    if stage == "output" and env.session.profile.screenshot_backend == "adb_gzip":
+        # 普通截图包含 SDK 查询时间，持续无输出也必须进入下一轮复核。
+        env.session.adb.frame_size = adb.frame_size
+    else:
+        env.session.adb.frame = (1080, 1920)
+    assert not env.control.recover().ok
     assert not env.simulator.actions
-    if case == "partial_output":
-        assert isinstance(result.error.cause, FrameRecoveryExhausted)
-        env.session.adb.standard_frame_size = ready_after_restart
-        env.handle.capture_frame = Mock(
-            return_value=np.zeros((1080, 1920, 3), dtype=np.uint8)
+    env.session.adb.standard_frame_size = lambda path, serial, timeout: (
+        adb.standard_frame_size(path, serial, timeout)
+        if serial == "USB-A"
+        else (1920, 1080)
+    )
+    env.session.adb.frame_size = env.session.adb.standard_frame_size
+    recovered = env.control.recover()
+    assert bool(requests) == (stage in {"request", "output"})
+    if stage == "output":
+        assert waits == (
+            [9.8] * 4 + [10]
+            if env.conf.device.screenshot_backend == "adb_gzip"
+            else [10]
         )
-        assert env.control.recover().ok
+        assert recovered.ok, recovered.error
         assert env.simulator.actions == ["stop", "start"]
     else:
-        assert not isinstance(result.error.cause, FrameRecoveryExhausted)
+        assert not recovered.ok
+        assert not env.control.recover().ok
+        assert not env.simulator.actions
+        assert not env.events
 
 
 @droidcast_session
@@ -685,7 +727,7 @@ def test_unused_first_restart_requires_fresh_frame_evidence(
 
 
 @droidcast_session
-@pytest.mark.parametrize("outcome", ["short_wait", "partial", "changed_endpoint"])
+@pytest.mark.parametrize("outcome", ["rejected", "partial", "changed_endpoint"])
 def test_recheck_before_first_stop_requires_current_capture_failure(
     ui_session, monkeypatch, outcome
 ):
@@ -696,11 +738,11 @@ def test_recheck_before_first_stop_requires_current_capture_failure(
         if outcome == "changed_endpoint":
             patch.setattr(env.simulator, "serial", "USB-C")
             patch.setattr(env.session.adb, "rows", [("USB-C", "device")])
-            error = FrameOutputTimeout("no output")
+            error = TimeoutError("no output")
         elif outcome == "partial":
             error = TimeoutError("partial output")
         else:
-            error = FrameWaitLimited("short wait")
+            error = ADBRequestError("request rejected")
         patch.setattr(env.session.adb, "standard_frame_size", Mock(side_effect=error))
         assert not env.control.recover().ok
     assert env.control._restart_failure is failure

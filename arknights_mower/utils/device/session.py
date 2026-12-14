@@ -25,7 +25,7 @@ from arknights_mower.utils.device.recovery import (
     RecoveryDeadlineExpired,
     SessionFailure,
 )
-from arknights_mower.utils.device.screenshot import FrameOutputTimeout, FrameWaitLimited
+from arknights_mower.utils.device.screenshot import ADBRequestError
 from arknights_mower.utils.device.screenshot_backend import BLOCKING_BACKEND_CODES
 from arknights_mower.utils.log import logger
 
@@ -33,9 +33,7 @@ from arknights_mower.utils.log import logger
 REQUIRED_DISPLAY_SIZE = [1920, 1080]
 # A missing canvas or a timed-out read-only manager query can resolve inside
 # the same deadline. Invalid instance identity remains terminal.
-FRAME_FAILURE_CODES = frozenset({"frame_failed", "frame_output_timeout"})
-FRAME_WAIT_CODES = FRAME_FAILURE_CODES | {"frame_wait_limited"}
-RETRYABLE_WAIT_CODES = FRAME_WAIT_CODES | {"manager_timeout"}
+RETRYABLE_WAIT_CODES = frozenset({"frame_failed", "manager_timeout"})
 # The one failure that only says the transaction ran out of time; a verdict with
 # an observed reason is more useful and replaces it wherever one exists.
 BUDGET_EXHAUSTED = "设备恢复时间预算已耗尽"
@@ -67,7 +65,7 @@ class ReadinessResult:
     mumu_created_timestamp: str = ""
 
     def confirms_frame_failure(self, previous: "ReadinessResult") -> bool:
-        return self.code in FRAME_FAILURE_CODES and self.same_endpoint(previous)
+        return self.code == "frame_failed" and self.same_endpoint(previous)
 
     def same_endpoint(self, other: "ReadinessResult") -> bool:
         return (
@@ -208,6 +206,7 @@ class DeviceSession:
         self._deadline: float | None = None
         self._launched_at: float | None = None
         self._startup_wait = 30.0
+        self._boot_pending = False
         self._shutdown = Event()
 
     @property
@@ -276,13 +275,10 @@ class DeviceSession:
         if (
             not self.can_restart_instance()
             or not self.policy.attempts
-            or previous.instance_state != "running"
+            or previous.instance_state not in {"running", "starting"}
             or not previous.serial
             or failure.binding != self._restart_binding()
-            or (
-                self._launched_at is not None
-                and self.clock.monotonic() < self._launched_at + self._startup_wait
-            )
+            or self._startup_protected()
         ):
             return None
         observed = self.observe(
@@ -292,6 +288,7 @@ class DeviceSession:
         )
         self._check_observation(observed)
         if observed.confirms_frame_failure(previous):
+            self._remaining(deadline)
             return observed
         return None
 
@@ -390,19 +387,22 @@ class DeviceSession:
         if failure.stop_requested and not failure.start_requested:
             # 关停回执不确定时只确认退出，不能重发关停。
             action = "start"
-        elif failure.start_requested and not self._capture_restart_due(failure):
-            action = "wait"
         else:
             # 清理期间若有新的观察，关停前必须重新取图。
             observed = frame_observation if frame_observation is self.last else None
             while True:
-                if isinstance(failure, CaptureUnresponsiveError):
-                    if observed is None:
-                        observed = self.observe(
-                            deadline,
-                            frame_probe=frame_probe,
-                            prepare_target=prepare_target,
-                        )
+                if self._startup_protected():
+                    observed = self._wait_for_startup(
+                        deadline, frame_probe, prepare_target
+                    )
+                elif observed is None and (
+                    failure.start_requested
+                    or isinstance(failure, CaptureUnresponsiveError)
+                ):
+                    observed = self.observe(
+                        deadline, frame_probe=frame_probe, prepare_target=prepare_target
+                    )
+                if observed is not None:
                     self._check_observation(observed)
                     if observed.state == "ready":
                         return observed
@@ -417,17 +417,7 @@ class DeviceSession:
                 )
 
         if action in {"start", "restart"}:
-
-            def restart_once(timeout):
-                if action == "restart":
-                    failure.stop_requested = True
-                    failure.start_requested = False
-                    logger.warning("%s，正在关闭已绑定的模拟器实例", failure)
-                    if not self.simulator.stop(self.profile, timeout):
-                        return False
-                return self._restart_after_stop(failure, deadline)
-
-            self._action(restart_once, deadline)
+            self._restart_instance(deadline, stop=action == "restart", failure=failure)
 
         return self._wait_ready(
             deadline,
@@ -436,12 +426,19 @@ class DeviceSession:
             prepare_target=prepare_target,
         )
 
-    def _capture_restart_due(self, failure):
+    def _startup_protected(self):
         return (
-            isinstance(failure, CaptureUnresponsiveError)
-            and self._launched_at is not None
-            and self.clock.monotonic() - self._launched_at
-            >= max(self._startup_wait, self.policy.timeout)
+            self._launched_at is not None
+            and self.clock.monotonic() < self._launched_at + self._startup_wait
+        )
+
+    def _wait_for_startup(self, deadline, frame_probe, prepare_target):
+        logger.info("模拟器仍在启动保护时间内，等待设备就绪后再判断是否重启")
+        return self._wait_local(
+            deadline,
+            until=self._launched_at + self._startup_wait,
+            frame_probe=frame_probe,
+            prepare_target=prepare_target,
         )
 
     def _restart_action(
@@ -451,15 +448,20 @@ class DeviceSession:
         if observed is not None and observed.code == "manager_timeout":
             return "retry"
         if observed is not None and observed.instance_state != "stopped":
-            if failure.start_requested:
-                if observed.instance_state not in {"starting", "running"} or (
-                    observed.code and observed.code not in FRAME_FAILURE_CODES
-                ):
-                    return "wait"
-            elif not observed.confirms_frame_failure(failure.observation):
-                raise SessionFailure(
-                    observed, observed.message or "尚未确认原端点持续无法返回有效截图。"
-                )
+            if (
+                isinstance(failure, CaptureUnresponsiveError)
+                and not failure.start_requested
+            ):
+                if not observed.confirms_frame_failure(failure.observation):
+                    raise SessionFailure(
+                        observed,
+                        observed.message or "尚未确认原端点持续无法返回有效截图。",
+                    )
+            elif observed.instance_state not in {
+                "starting",
+                "running",
+            } or observed.code not in {"", "frame_failed"}:
+                return "wait"
 
         try:
             with device_io_budget(lambda: self._remaining(deadline)):
@@ -497,20 +499,38 @@ class DeviceSession:
                 raise SessionFailure(
                     observed, "原实例状态或端点已改变，已取消本次关停。"
                 )
-        return "restart"
+        return "retry" if self._startup_protected() else "restart"
 
-    def _restart_after_stop(self, failure, deadline):
-        if not self._await_stopped(deadline):
-            raise SessionFailure(
-                self.last,
-                f"实例关停未在 {self.policy.shutdown_wait:g} 秒内确认，"
-                "已取消本次自动重启。",
-            )
-        timeout = self._remaining(deadline)
-        failure.stop_requested = True
-        failure.start_requested = True
-        logger.info("模拟器已完全退出，正在重新启动原实例")
-        return self._launch(timeout)
+    def _restart_instance(self, deadline, *, stop, failure=None):
+        """一次关停及配对启动共用一次恢复动作和同一截止时间。"""
+
+        def restart(timeout):
+            if stop:
+                if not self.can_restart_instance() or self._startup_protected():
+                    raise SessionFailure(
+                        self.last, "当前实例不允许自动关停或仍在启动保护期内。"
+                    )
+                if failure is not None:
+                    failure.stop_requested = True
+                    failure.start_requested = False
+                logger.warning(
+                    "%s，正在关闭已绑定的模拟器实例", failure or "设备无响应"
+                )
+                if not self.simulator.stop(self.profile, timeout):
+                    return False
+            if not self._await_stopped(deadline):
+                raise SessionFailure(
+                    self.last,
+                    f"实例关停未在 {self.policy.shutdown_wait:g} 秒内确认，"
+                    "已取消本次自动重启。",
+                )
+            timeout = self._remaining(deadline)
+            if failure is not None:
+                failure.start_requested = True
+            logger.info("模拟器已完全退出，正在重新启动原实例")
+            return self._launch(timeout)
+
+        self._action(restart, deadline, label="重启实例" if stop else "启动实例")
 
     def resolve_adb(self, deadline: float) -> str:
         """Resolve the bound transport once within the caller's Recovery Budget."""
@@ -569,6 +589,7 @@ class DeviceSession:
             )
         ):
             self._launched_at = None
+            self._boot_pending = False
         self._startup_wait = max(0, startup_wait)
         if policy is not None:
             self.policy = policy
@@ -676,7 +697,7 @@ class DeviceSession:
                 return f"设备已连接（{observation.serial}）"
             return "设备已连接就绪"
         if state == "booting":
-            if code in FRAME_WAIT_CODES:
+            if code == "frame_failed":
                 return "设备已连接，正在等待有效画面..."
             return "模拟器正在启动中，等待系统就绪..."
         if state == "offline":
@@ -752,13 +773,26 @@ class DeviceSession:
     def inspect_instance(self, profile, timeout):
         try:
             instance = self.simulator.inspect(profile, timeout)
+        except InstanceEndpointPending:
+            self._observe_startup()
+            raise
         except (TimeoutError, subprocess.TimeoutExpired) as exc:
             self.pin_mumu_creation_time(
                 profile, getattr(exc, "mumu_created_timestamp", "")
             )
             raise
         self.pin_mumu_creation_time(profile, instance.mumu_created_timestamp)
+        if instance.state == "starting":
+            self._observe_startup()
+        elif instance.state == "stopped":
+            self._boot_pending = False
         return instance
+
+    def _observe_startup(self):
+        # 接手外部启动的实例时，从首次确认启动中计时。重复查询不延长保护。
+        if not self._boot_pending:
+            self._launched_at = self.clock.monotonic()
+            self._boot_pending = True
 
     def _observe(
         self, deadline: float | None = None, *, frame_probe=None, prepare_target=None
@@ -872,7 +906,11 @@ class DeviceSession:
                     self.adb_path, serial, self._remaining(deadline)
                 )
                 state = "ready" if boot.strip() == "1" else "booting"
-                if state == "ready":
+                if state == "booting":
+                    self._observe_startup()
+                elif state == "ready":
+                    if instance.state == "running":
+                        self._boot_pending = False
                     if prepare_target is not None:
                         with device_io_budget(lambda: self._remaining(deadline)):
                             prepare_target(self.adb_path, serial)
@@ -976,8 +1014,10 @@ class DeviceSession:
                 raise
             if isinstance(exc, ManagerQueryTimeout):
                 return False, "manager_timeout", str(exc)
+            if isinstance(exc, (ADBRequestError, PermissionError)):
+                return False, "capture_blocked", str(exc)
             if (
-                isinstance(exc, (InstanceBindingError, PermissionError))
+                isinstance(exc, InstanceBindingError)
                 or getattr(exc, "cleanup_failed", False)
                 or getattr(exc, "code", None) in BLOCKING_BACKEND_CODES
             ):
@@ -989,10 +1029,6 @@ class DeviceSession:
                     message=str(exc),
                 )
                 raise SessionFailure(self.last, str(exc)) from exc
-            if isinstance(exc, FrameWaitLimited):
-                return False, "frame_wait_limited", str(exc)
-            if isinstance(exc, FrameOutputTimeout):
-                return False, "frame_output_timeout", str(exc)
             return False, "frame_failed", str(exc) or "无法取得有效首帧。"
         created = ""
         if isinstance(size, FrameObservation):
@@ -1023,7 +1059,7 @@ class DeviceSession:
             if (
                 isinstance(exc, RecoveryDeadlineExpired)
                 and exc.observation is not initial
-                and exc.observation.code in FRAME_FAILURE_CODES
+                and exc.observation.code == "frame_failed"
             ):
                 raise FrameRecoveryExhausted(
                     exc.observation, self._restart_binding()
@@ -1078,16 +1114,7 @@ class DeviceSession:
             self._check_observation(observation)
         if observation.state == "ready":
             return observation
-        if (
-            self.profile.preset_id == "macos.mumu_pro"
-            and not self.profile.topology_fingerprint
-            and observation.instance_state == "stopped"
-        ):
-            raise SessionFailure(
-                observation,
-                "MuMu Pro 实例尚未启动，请在模拟器中手动启动后重试。",
-            )
-        if observation.code in FRAME_WAIT_CODES and observation.serial:
+        if observation.code == "frame_failed" and observation.serial:
             # 本轮先重连原端点，下一轮恢复时用标准 ADB 截图复核。
             logger.warning(
                 "设备已连接但未获取到有效画面，先重连设备："
@@ -1112,33 +1139,15 @@ class DeviceSession:
                 prepare_target=prepare_target,
             )
         if observation.instance_state == "stopped":
-            # One state change reads as one sentence: the launch completes the
-            # observation instead of a counter-heavy retry line following it.
-            logger.info(
-                f"{self._format_human_observation(observation)}，正在启动模拟器..."
+            return self._start_stopped(
+                observation, deadline, frame_probe, prepare_target
             )
-            self._action(
-                self._launch,
-                deadline,
-                starting=True,
-            )
-            return self._wait_ready(
-                deadline,
-                connect=True,
-                frame_probe=frame_probe,
-                prepare_target=prepare_target,
-            )
-        # Reserve one action for a complete restart only when the manager has
-        # positively identified this running/starting instance. A canvas that
-        # is not there yet never justifies one.
-        frame_only = observation.code in FRAME_WAIT_CODES and bool(observation.serial)
+
+        # 连接故障预留关停、启动和重连所需的动作。截图故障留到下一轮复核。
         restartable = (
             observation.instance_state in {"running", "starting"}
-            and (
-                self.profile.preset_id != "macos.mumu_pro"
-                or bool(self.profile.topology_fingerprint)
-            )
-            and not frame_only
+            and self.can_restart_instance()
+            and observation.code != "frame_failed"
         )
         local_actions = (
             max(1, self.policy.attempts - 2)
@@ -1171,78 +1180,45 @@ class DeviceSession:
             )
             if observation.state == "ready":
                 return observation
-        if restartable and self._launched_at is not None:
-            protected_until = self._launched_at + self._startup_wait
-            if self.clock.monotonic() < protected_until:
-                logger.info("模拟器仍在启动保护时间内，等待设备就绪后再判断是否重启")
-                observation = self._wait_local(
-                    deadline,
-                    until=protected_until,
-                    frame_probe=frame_probe,
-                    prepare_target=prepare_target,
-                )
-                if observation.state == "ready":
-                    return observation
+        if restartable and self._startup_protected():
+            observation = self._wait_for_startup(deadline, frame_probe, prepare_target)
+            if observation.state == "ready":
+                return observation
         if observation.instance_state == "stopped":
-            if (
-                self.profile.preset_id == "macos.mumu_pro"
-                and not self.profile.topology_fingerprint
-            ):
-                raise SessionFailure(
-                    observation,
-                    "MuMu Pro 实例尚未启动，请在模拟器中手动启动后重试。",
-                )
-            logger.info(
-                f"{self._format_human_observation(observation)}，正在启动模拟器..."
+            return self._start_stopped(
+                observation, deadline, frame_probe, prepare_target
             )
-            self._action(
-                self._launch,
-                deadline,
-                starting=True,
-            )
-            return self._wait_ready(
-                deadline,
-                connect=True,
-                frame_probe=frame_probe,
-                prepare_target=prepare_target,
-            )
-        frame_only = observation.code in FRAME_WAIT_CODES and bool(observation.serial)
-        if (
-            restartable
-            and observation.instance_state in {"running", "starting"}
-            and not frame_only
-        ):
-            # A stop and its paired start form ONE complete restart. Each
-            # command still receives only the remaining transaction time.
-            def restart(timeout):
-                logger.info("检测到设备无响应，正在尝试关闭模拟器...")
-                if not self.simulator.stop(self.profile, timeout):
-                    return False
-                # The manager reports the shutdown before the instance is gone:
-                # a launch issued inside that window is rejected, so only the
-                # confirmed stopped state authorizes the paired start.
-                if not self._await_stopped(deadline):
-                    raise SessionFailure(
-                        self.last,
-                        f"实例关停未在 {self.policy.shutdown_wait:g} 秒内确认，"
-                        "已取消本次自动重启。",
-                    )
-                logger.info("模拟器已完全退出，正在重新启动模拟器...")
-                return self._launch(self._remaining(deadline))
-
-            self._action(restart, deadline)
-            return self._wait_ready(
-                deadline,
-                connect=True,
-                frame_probe=frame_probe,
-                prepare_target=prepare_target,
-            )
-        if observation.code in FRAME_FAILURE_CODES:
+        if observation.code == "frame_failed":
             raise FrameRecoveryExhausted(observation, self._restart_binding())
+        if restartable and observation.instance_state in {"running", "starting"}:
+            self._restart_instance(deadline, stop=True)
+            return self._wait_ready(
+                deadline,
+                connect=True,
+                frame_probe=frame_probe,
+                prepare_target=prepare_target,
+            )
         raise SessionFailure(
             observation,
             "设备未能就绪："
             f"{_one_line(observation.message) or observation.code or '恢复次数预算已耗尽'}",
+        )
+
+    def _start_stopped(self, observation, deadline, frame_probe, prepare_target):
+        if (
+            self.profile.preset_id == "macos.mumu_pro"
+            and not self.profile.topology_fingerprint
+        ):
+            raise SessionFailure(
+                observation, "MuMu Pro 实例尚未启动，请在模拟器中手动启动后重试。"
+            )
+        logger.info(f"{self._format_human_observation(observation)}，正在启动模拟器...")
+        self._action(self._launch, deadline, label="启动实例")
+        return self._wait_ready(
+            deadline,
+            connect=True,
+            frame_probe=frame_probe,
+            prepare_target=prepare_target,
         )
 
     def _await_stopped(self, deadline) -> bool:
@@ -1279,6 +1255,7 @@ class DeviceSession:
     def _launch(self, timeout):
         # Record issuance even if the manager's acknowledgement is uncertain.
         self._launched_at = self.clock.monotonic()
+        self._boot_pending = True
         return self.simulator.start(self.profile, timeout)
 
     def _wait_local(
@@ -1288,16 +1265,9 @@ class DeviceSession:
             until = self.clock.monotonic() + self.policy.local_wait
         until = min(deadline, until)
         while True:
-            previous = self.last
             observation = self.observe(
                 deadline, frame_probe=frame_probe, prepare_target=prepare_target
             )
-            if (
-                observation.code == "frame_wait_limited"
-                and previous.code in FRAME_FAILURE_CODES
-                and observation.same_endpoint(previous)
-            ):
-                raise FrameRecoveryExhausted(previous, self._restart_binding())
             self._check_observation(observation)
             if observation.state == "ready" or (
                 observation.code != "manager_timeout"
@@ -1319,17 +1289,14 @@ class DeviceSession:
         ):
             raise SessionFailure(observation, observation.message or observation.code)
 
-    def _action(self, operation, deadline, *, required=True, starting=False):
+    def _action(self, operation, deadline, *, required=True, label="重连设备"):
         self._remaining(deadline)
         if self.actions >= self.policy.attempts:
             raise SessionFailure(self.last, "设备恢复次数预算已耗尽")
         self.actions += 1
         # Attempt counters and budgets are diagnostics. The user-visible flow
         # names each state change once, never per retry.
-        logger.debug(
-            f"设备恢复动作 {self.actions}/{self.policy.attempts}："
-            f"{'启动实例' if starting else '重连设备'}"
-        )
+        logger.debug(f"设备恢复动作 {self.actions}/{self.policy.attempts}：{label}")
         try:
             with device_io_budget(lambda: self._remaining(deadline)):
                 succeeded = operation(self._remaining(deadline))
@@ -1413,7 +1380,7 @@ class DeviceSession:
             except RecoveryDeadlineExpired as exc:
                 # The reason the target never became ready is the verdict the
                 # user has to act on; a bare budget message hides it.
-                if exc.observation.code in FRAME_FAILURE_CODES:
+                if exc.observation.code == "frame_failed":
                     raise
                 raise self._not_ready_failure(exc) from exc
 
