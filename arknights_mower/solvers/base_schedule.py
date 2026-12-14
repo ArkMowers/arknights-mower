@@ -22055,6 +22055,13 @@ class BaseSchedulerSolver(
         ):
             # 旧排班可能缺少类型。即使未启用产物刷新，也要跳过空制造站的定期加速。
             self.op_data.update_facility_state(room, "manufacture")
+        if (
+            calculated_mood
+            and overview is not None
+            and self.op_data.mood_model.at is not None
+            and overview.captured_at < self.op_data.mood_model.at
+        ):
+            raise RecognizeError(f"房间 {room} 的总览截图早于心情演算时刻，重新读房")
         batch = (
             self.op_data.mood_model.apply_room_readings(
                 self.op_data, first_sample or datetime.now()
