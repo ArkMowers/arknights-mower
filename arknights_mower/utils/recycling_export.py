@@ -82,7 +82,11 @@ def write_recycling_workbook(start_date, end_date, summary, records):
     quantity = sum(item["count"] for item in materials)
     source = comparison["source"]
     overview = [
-        ("日期范围", f"{start_date} 至 {end_date}", "包含起止日期，全部收取记录"),
+        (
+            "日期范围",
+            f"{start_date} 至 {end_date}" if start_date is not None else "全时段",
+            "包含起止日期，全部收取记录" if start_date is not None else "全部收取记录",
+        ),
         (
             "时间口径",
             datetime.now().astimezone().strftime("%Z / UTC%z"),

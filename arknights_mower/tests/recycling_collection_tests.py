@@ -6,6 +6,7 @@ import sys
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -1087,6 +1088,33 @@ def workbook_rows(workbook, sheet):
         for row in root.findall("s:sheetData/s:row", namespace)
     ]
     return root, namespace, rows
+
+
+def test_history_and_export_default_to_all_collections(db, monkeypatch):
+    import server
+
+    monkeypatch.setattr(server.app, "token", "recycling-test", raising=False)
+    client = server.app.test_client()
+    headers = {"token": "recycling-test"}
+    route = "/report/recycling_history"
+    record.save_recycling_collection(
+        "old", datetime(2026, 8, 1).timestamp(), [], {"装置": 2}
+    )
+    record.save_recycling_collection("new", at(10), [], {"装置": 1})
+
+    report = client.get(route + "?page=2&pageSize=1", headers=headers).json
+    assert report["total"] == 2
+    assert report["materials"][0]["count"] == 3
+    assert [row["id"] for row in report["records"]] == ["old"]
+    with client.get(route + "/export", headers=headers) as response:
+        assert response.status_code == 200
+        workbook = BytesIO(response.data)
+        _, _, overview = workbook_rows(workbook, 1)
+        metrics = {row[0]: row[1] for row in overview[1:]}
+        assert metrics["日期范围"] == "全时段"
+        assert metrics["已识别材料总数"] == "3"
+        _, _, details = workbook_rows(workbook, 2)
+        assert [row[-1] for row in details[1:]] == ["new", "old"]
 
 
 def test_excel_exports_all_selected_details_and_preserves_unknowns(db):

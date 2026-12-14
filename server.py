@@ -4448,16 +4448,24 @@ def get_order_candles():
         return {"error": "订单价格记录读取失败，请检查数据库后重试"}, 503
 
 
+def _recycling_history_dates():
+    if "startDate" not in request.args and "endDate" not in request.args:
+        return None, None
+    today = datetime.datetime.now().date()
+    return (
+        request.args.get("startDate", str(today - datetime.timedelta(days=29))),
+        request.args.get("endDate", str(today)),
+    )
+
+
 @app.route("/report/recycling_history")
 @require_token
 def get_recycling_history():
     from arknights_mower.solvers import record
 
-    today = datetime.datetime.now().date()
     try:
         return record.get_recycling_history(
-            request.args.get("startDate", str(today - datetime.timedelta(days=29))),
-            request.args.get("endDate", str(today)),
+            *_recycling_history_dates(),
             int(request.args.get("page", 1)),
             int(request.args.get("pageSize", 50)),
         )
@@ -4557,9 +4565,8 @@ def import_recycling_values():
 def export_recycling_history():
     from arknights_mower.solvers import record
 
-    today = datetime.datetime.now().date()
-    start = request.args.get("startDate", str(today - datetime.timedelta(days=29)))
-    end = request.args.get("endDate", str(today))
+    start, end = _recycling_history_dates()
+    period = f"{start}-{end}" if start is not None else "全时段"
     try:
         workbook = record.export_recycling_history(start, end)
     except (ValueError, OverflowError) as exc:
@@ -4569,7 +4576,7 @@ def export_recycling_history():
             workbook,
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             as_attachment=True,
-            download_name=f"回收站材料统计-{start}-{end}.xlsx",
+            download_name=f"回收站材料统计-{period}.xlsx",
             max_age=0,
         )
         response.call_on_close(workbook.close)

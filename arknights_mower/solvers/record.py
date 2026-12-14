@@ -1367,6 +1367,8 @@ def update_recycling_operators(event_id, operators):
 
 
 def _recycling_date_bounds(start_date, end_date):
+    if start_date is None and end_date is None:
+        return float("-inf"), float("inf")
     start = datetime.strptime(start_date, "%Y-%m-%d")
     end = datetime.strptime(end_date, "%Y-%m-%d")
     if end < start:
