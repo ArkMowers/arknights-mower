@@ -93,6 +93,20 @@ class TaskTypes(Enum):
         return obj
 
 
+ORDINARY_ARRANGEMENT_TYPES = frozenset(
+    {
+        TaskTypes.SHIFT_ON,
+        TaskTypes.SHIFT_OFF,
+        TaskTypes.EXHAUST_OFF,
+        TaskTypes.SELF_CORRECTION,
+        TaskTypes.RE_ORDER,
+        TaskTypes.FILL_DORM,
+        TaskTypes.RELEASE_DORM,
+        TaskTypes.NOT_SPECIFIC,
+    }
+)
+
+
 MANUAL_TASK_TYPES = frozenset(
     {
         TaskTypes.DAILY,
@@ -1040,7 +1054,22 @@ def _static_room_task(task):
     )
 
 
-def estimate_dorm_task_minutes(task, room, op_data=None, execution_time=0.75):
+def _uses_overview_budget(task, room, op_data):
+    # 训练室需另查岗位和训练状态，重试也可能直接进房。
+    return (
+        room != "train"
+        and task.type in ORDINARY_ARRANGEMENT_TYPES
+        and not getattr(task, "strict_mood_limit", False)
+        and not getattr(task, "emergency_staffing", False)
+        and not getattr(task, "emergency_takeover", False)
+        and not getattr(task, "run_order_restore_pending", False)
+        and getattr(task, "arrangement_retry_room", None) != room
+        and room not in getattr(task, "arrangement_failures", ())
+        and getattr(op_data, "mood_calculation_enabled", False) is True
+    )
+
+
+def estimate_dorm_task_minutes(task, room, op_data=None, execution_time=None):
     single_recovery = False
     if (
         isinstance(op_data, Operators)
@@ -1073,7 +1102,12 @@ def estimate_dorm_task_minutes(task, room, op_data=None, execution_time=0.75):
             )
             is not None
         )
-    return estimate_dorm_minutes(room, execution_time, single_recovery=single_recovery)
+    return estimate_dorm_minutes(
+        room,
+        0.75 if execution_time is None else execution_time,
+        single_recovery=single_recovery,
+        overview=execution_time is None and _uses_overview_budget(task, room, op_data),
+    )
 
 
 def estimate_task_duration(task, execution_time=None, op_data=None):
@@ -1124,7 +1158,15 @@ def estimate_task_duration(task, execution_time=None, op_data=None):
                     for index, name in enumerate(names)
                 )
             )
-        seconds += 15 if unchanged else estimate_work_minutes(room) * 60
+        if unchanged:
+            seconds += 15
+        else:
+            seconds += (
+                estimate_work_minutes(
+                    room, overview=_uses_overview_budget(task, room, op_data)
+                )
+                * 60
+            )
     return product_duration + timedelta(seconds=seconds)
 
 

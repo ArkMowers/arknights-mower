@@ -244,6 +244,7 @@ from arknights_mower.utils.scene_recovery import (
 from arknights_mower.utils.scheduler_task import (
     MAINTENANCE_TASK_TYPES,
     MANUAL_TASK_TYPES,
+    ORDINARY_ARRANGEMENT_TYPES,
     SchedulerTask,
     TaskScope,
     TaskTypes,
@@ -1678,16 +1679,6 @@ class BaseSchedulerSolver(
 
     def _observe_failed_arrangement_confirmation(self):
         """确认失败后只补一次完整实读，任务阶段仍由原执行流程处理。"""
-        ordinary = {
-            TaskTypes.SHIFT_ON,
-            TaskTypes.SHIFT_OFF,
-            TaskTypes.EXHAUST_OFF,
-            TaskTypes.SELF_CORRECTION,
-            TaskTypes.RE_ORDER,
-            TaskTypes.FILL_DORM,
-            TaskTypes.RELEASE_DORM,
-            TaskTypes.NOT_SPECIFIC,
-        }
 
         def failures_for(task):
             active = getattr(task, "execution_failure", None)
@@ -1699,7 +1690,7 @@ class BaseSchedulerSolver(
             (task, failure, training_slot)
             for task in self.tasks
             if (
-                task.type in ordinary
+                task.type in ORDINARY_ARRANGEMENT_TYPES
                 or task.type == TaskTypes.RUN_ORDER
                 and getattr(task, "run_order_restore_pending", False)
                 and not task.meta_data
@@ -1726,6 +1717,7 @@ class BaseSchedulerSolver(
                 observation = SchedulerTask(
                     task_type=task.type, task_plan={room: task.plan[room]}
                 )
+                observation.arrangement_retry_room = room
                 budget = estimate_task_duration(observation, op_data=self.op_data)
                 budget += timedelta(seconds=60 if room.startswith("dorm") else 15)
                 if any(
@@ -8207,9 +8199,10 @@ class BaseSchedulerSolver(
             scheduling(self.tasks, op_data=self.op_data)
 
     def _arrangement_room_budget(self, room, plan):
-        operation = SchedulerTask(
-            time=datetime.now(), task_plan={room: plan[room]}, task_type=self.task.type
-        )
+        # 逐房复核保留直接进房重试等状态，只计算当前房间的换班。
+        operation = copy.copy(self.task)
+        operation.plan = {room: plan[room]}
+        operation.pending_product_targets = {}
         margin = timedelta(seconds=60 if room.startswith("dormitory_") else 15)
         return estimate_task_duration(operation, op_data=self.op_data) + margin
 

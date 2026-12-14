@@ -317,6 +317,21 @@ def test_retention_change_still_completes_pending_roster_restoration(solver):
     assert ROOM not in solver.task.dorm_recovery_restore
 
 
+def test_overview_preserves_full_single_recovery_budget(solver, monkeypatch):
+    from arknights_mower.utils import operation_timing
+    from arknights_mower.utils.scheduler_task import estimate_task_duration
+
+    monkeypatch.setattr(operation_timing, "_dorm_durations", {})
+    monkeypatch.setattr(config.conf, "test_mood_calculation", True)
+    assert estimate_task_duration(solver.task, op_data=solver.op_data) == timedelta(
+        seconds=85
+    )
+    solver.task.dorm_recovery_restore = [ROOM]
+    assert estimate_task_duration(solver.task, op_data=solver.op_data) == timedelta(
+        seconds=60
+    )
+
+
 def test_admission_uses_full_recovery_budget_then_remaining_arrangement(
     solver, monkeypatch
 ):
