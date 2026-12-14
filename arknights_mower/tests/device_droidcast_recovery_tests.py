@@ -67,6 +67,13 @@ droidcast_session = pytest.mark.parametrize(
 )
 
 
+capture_backends = pytest.mark.parametrize(
+    "ui_session",
+    [{"screenshot_backend": "adb_gzip"}, {"screenshot_backend": "droidcast"}],
+    indirect=True,
+)
+
+
 def stall_capture(env):
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     env.handle.capture_frame = Mock(
@@ -551,11 +558,7 @@ def test_exhausted_recovery_deadline_cannot_authorize_shutdown(
         assert env.simulator.actions == ["stop", "start"]
 
 
-@pytest.mark.parametrize(
-    "ui_session",
-    [{"screenshot_backend": "adb_gzip"}, {"screenshot_backend": "droidcast"}],
-    indirect=True,
-)
+@capture_backends
 @pytest.mark.parametrize(
     "stage", ["transport", "sdk", "request", "output", "short", "partial"]
 )
@@ -669,19 +672,18 @@ def use_adb_sockets(env, monkeypatch, frame_socket):
     )
 
 
+@capture_backends
 @pytest.mark.parametrize(
-    "ui_session",
-    [{"screenshot_backend": "adb_gzip"}, {"screenshot_backend": "droidcast"}],
-    indirect=True,
+    "stage", ["send", "read", "request_eof", "confirm", "confirm_eof", "persistent"]
 )
-@pytest.mark.parametrize("stage", ["send", "read", "confirm", "persistent"])
 def test_capture_disconnect_retries_without_stopping(ui_session, stage, monkeypatch):
     from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
     from arknights_mower.tests.screenshot_fixtures import gzip_frame, rgba_frame
 
     env = ui_session
     adb = env.session.adb
-    if stage == "confirm":
+    confirming = stage in {"confirm", "confirm_eof"}
+    if confirming:
         adb.frame = (1080, 1920)
         assert not env.control.recover().ok
         adb.actions.clear()
@@ -690,7 +692,9 @@ def test_capture_disconnect_retries_without_stopping(ui_session, stage, monkeypa
         sock = CaptureSocket(b"")
         if stage == "send":
             sock.sendall = Mock(side_effect=[None, ConnectionResetError("send")])
-        else:
+        elif stage == "request_eof":
+            sock.output = bytearray(b"OKAYOK")
+        elif stage in {"read", "confirm", "persistent"}:
             sock.recv = Mock(
                 side_effect=[b"OKAY", b"OKAY", ConnectionResetError("read")]
             )
@@ -710,15 +714,16 @@ def test_capture_disconnect_retries_without_stopping(ui_session, stage, monkeypa
     else:
         assert result.ok, result.error
         assert sockets.call_count == 2
-        assert adb.actions == ([] if stage == "confirm" else ["USB-A"])
+        assert adb.actions == ([] if confirming else ["USB-A"])
     assert not env.simulator.actions
 
 
-@droidcast_session
+@capture_backends
 @pytest.mark.parametrize(
     ("display", "width", "height"),
     [
         ("Physical size: 1920x1080\nOverride size: 1280x720", 1280, 720),
+        ("Physical size: 1440x2560\nOverride size: 720x1280", 1280, 720),
         ("Physical size: 2560x1440", 2560, 1440),
     ],
 )
@@ -746,6 +751,38 @@ def test_matching_wrong_landscape_size_does_not_restart(
     output = gzip_frame(rgba_frame(modern=True))
     assert env.control.recover().ok
     assert not env.simulator.actions
+
+
+@capture_backends
+@pytest.mark.parametrize("damage", ["gzip", "pixels", "trailing"])
+def test_corrupted_landscape_frame_is_not_a_display_setting(
+    ui_session, monkeypatch, damage
+):
+    import struct
+
+    from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
+    from arknights_mower.tests.screenshot_fixtures import gzip_frame, rgba_frame
+
+    env = ui_session
+    env.session.adb.size = "Physical size: 1280x720"
+    raw = struct.pack("<IIII", 1280, 720, 1, 1) + bytes(1280 * 720 * 4)
+    if damage == "gzip":
+        broken = gzip_frame(raw)[:-8]
+    elif damage == "pixels":
+        broken = gzip_frame(raw[:-4])
+    else:
+        broken = gzip_frame(raw) + b"trailing"
+    valid = gzip_frame(rgba_frame(modern=True))
+    use_adb_sockets(
+        env,
+        monkeypatch,
+        lambda: CaptureSocket(valid if env.simulator.serial == "USB-B" else broken),
+    )
+    first = env.control.recover()
+    assert not first.ok and first.error.code == "frame_failed"
+    assert not env.simulator.actions
+    assert env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
 
 
 @droidcast_session

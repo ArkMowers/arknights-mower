@@ -245,7 +245,13 @@ class ADBCaptureTests(unittest.TestCase):
             self.assertTrue(connection.closed)
 
     def test_capture_rejects_native_failure_and_truncated_handshake(self):
-        for response in (b"FAIL0007offline", b"OK", b"FAILffff", b"WHAT"):
+        for response, error in (
+            (b"FAIL0007offline", ADBRequestError),
+            (b"OK", ConnectionAbortedError),
+            (b"OKAYFAIL0007off", ADBRequestError),
+            (b"FAILffff", ADBRequestError),
+            (b"WHAT", ADBRequestError),
+        ):
             connection = CaptureSocket(b"")
             connection.output = bytearray(response)
             with (
@@ -254,7 +260,7 @@ class ADBCaptureTests(unittest.TestCase):
                     "arknights_mower.utils.device.screenshot.socket.create_connection",
                     return_value=connection,
                 ),
-                self.assertRaises(ConnectionError),
+                self.assertRaises(error),
             ):
                 capture_adb_frame("chosen-adb", "chosen-serial")
             self.assertTrue(connection.closed)

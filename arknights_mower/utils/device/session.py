@@ -1055,12 +1055,12 @@ class DeviceSession:
         return True, "", ""
 
     def _frame_size_failure(self, size, message):
-        # 显示设置和实际横屏画面一致时，重启无法纠正配置。竖屏仍可能是唤醒后未旋转。
+        # Android 可能按竖屏报告设置。仅将设置换算为横屏，保留截图实际方向。
         if (
             self._display_size
-            and self._display_size[0] > self._display_size[1]
             and isinstance(size, (list, tuple))
-            and list(size) == self._display_size
+            and list(size) == sorted(self._display_size, reverse=True)
+            and size[0] > size[1]
         ):
             width, height = size
             return (

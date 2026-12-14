@@ -75,27 +75,28 @@ def decode_adb_frame(compressed: bytes, *, header_size: int) -> np.ndarray:
         raw = decoder.decompress(compressed, MAX_RAW_BYTES + 1)
     except zlib.error as exc:
         raise ValueError("ADB gzip 帧无法解压") from exc
-    # Larger displays can hit the decompression cap. Keep the header dimensions
-    # for comparison with wm size without expanding the rest of the frame.
-    if len(raw) < 12:
+    if len(raw) < header_size:
         raise ValueError("ADB 截图帧头被截断")
     width, height, pixel_format = struct.unpack_from("<III", raw)
+    channels = {1: 4, 2: 4, 3: 3, 4: 2, 5: 4}.get(pixel_format)
+    if channels is None:
+        raise ValueError(f"ADB 截图像素格式不支持：{pixel_format}")
+    if header_size == 16 and struct.unpack_from("<I", raw, 12)[0] not in (0, 1, 2):
+        raise ValueError("ADB 截图颜色空间无效")
+    expected = header_size + width * height * channels
+    if len(raw) <= MAX_RAW_BYTES:
+        if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+            raise ValueError("ADB gzip 帧被截断或包含多余数据")
+        if len(raw) != expected:
+            raise ValueError("ADB 截图像素长度与帧头不一致")
+    elif expected <= MAX_RAW_BYTES:
+        raise ValueError("ADB gzip 解压帧超过字节上限")
+    # A larger display can exhaust the cap. Use its header for diagnosis only.
     if (width, height) != (WIDTH, HEIGHT):
         raise FrameSizeMismatch(
             f"ADB 实际帧尺寸错误：{width}×{height}，需要 1920×1080",
             dimensions=(width, height),
         )
-    if len(raw) > MAX_RAW_BYTES:
-        raise ValueError("ADB gzip 解压帧超过字节上限")
-    if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
-        raise ValueError("ADB gzip 帧被截断或包含多余数据")
-    channels = {1: 4, 2: 4, 3: 3, 4: 2, 5: 4}.get(pixel_format)
-    if channels is None:
-        raise ValueError(f"ADB 截图像素格式不支持：{pixel_format}")
-    if len(raw) != header_size + width * height * channels:
-        raise ValueError("ADB 截图像素长度与帧头不一致")
-    if header_size == 16 and struct.unpack_from("<I", raw, 12)[0] not in (0, 1, 2):
-        raise ValueError("ADB 截图颜色空间无效")
     pixels = np.frombuffer(raw, np.uint8, offset=header_size).reshape(
         height, width, channels
     )
@@ -141,14 +142,14 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
         sock = socket.create_connection(ADB_SERVER_ADDRESS, timeout=remaining())
     with sock as connection:
 
-        def receive(length):
+        def receive(length, *, eof_error=ADBRequestError):
             output = bytearray()
             while len(output) < length:
                 connection.settimeout(remaining())
                 data = connection.recv(length - len(output))
                 remaining()
                 if not data:
-                    raise ConnectionError("ADB 截图协议响应被截断")
+                    raise eof_error("ADB 截图协议响应被截断")
                 output.extend(data)
             return bytes(output)
 
@@ -160,7 +161,7 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
             if before_send is not None:
                 before_send()
             connection.sendall(f"{len(payload):04x}".encode() + payload)
-            status = receive(4)
+            status = receive(4, eof_error=ConnectionAbortedError)
             if status == b"FAIL":
                 length = receive(4)
                 if re.fullmatch(rb"[0-9a-fA-F]{4}", length) is None:
@@ -192,6 +193,8 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
                 raise
             remaining()
             if not data:
+                if not output and command == SCREENCAP_COMMAND:
+                    raise ConnectionAbortedError("ADB 在返回截图数据前关闭了连接")
                 return bytes(output)
             output.extend(data)
             if len(output) > limit:
