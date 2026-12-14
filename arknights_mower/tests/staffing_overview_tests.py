@@ -337,6 +337,8 @@ def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch):
         page[134:202, 40:220] = title_samples()[9, :, :180]
         show(s, page)
 
+    sampled = []
+
     def read(length, need_product):
         assert screen.overview_tab(s.recog.img) == "rest"
         slots = [screen.Slot(n, 24) for n in occupants]
@@ -344,7 +346,8 @@ def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch):
             seconds = 238 if occupants == charge else 187
             slots[occupants.index("菲亚梅塔")] = screen.Slot("菲亚梅塔", 23, seconds)
         slots.extend([screen.Slot()] * (length - len(slots)))
-        return screen.OverviewReading(tuple(slots), SAMPLED, None)
+        sampled.append(datetime.now())
+        return screen.OverviewReading(tuple(slots), sampled[-1], None)
 
     def confirm(name, previous):
         assert name == room
@@ -366,8 +369,8 @@ def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch):
     fia = s.op_data.operators["菲亚梅塔"]
     assert fia.dorm_recovery_observation == (
         (room, 1),
-        SAMPLED,
-        SAMPLED + timedelta(seconds=238),
+        sampled[-1],
+        sampled[-1] + timedelta(seconds=238),
     )
     assert op.mood == 24 and op.depletion_rate == 1.5
     s.task = SchedulerTask(task_type=TaskTypes.FIAMMETTA, task_plan=restore)
@@ -376,8 +379,8 @@ def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch):
     assert occupants == original
     assert fia.dorm_recovery_observation == (
         (room, 2),
-        SAMPLED,
-        SAMPLED + timedelta(seconds=187),
+        sampled[-1],
+        sampled[-1] + timedelta(seconds=187),
     )
     assert s.op_data.get_current_room(room) == original
     assert s.require_agent_selection_page.call_count == 2
