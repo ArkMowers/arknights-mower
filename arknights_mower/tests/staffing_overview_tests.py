@@ -179,6 +179,61 @@ def test_overview_failure_yields_before_full_room_entry(
     s.choose_agent.assert_not_called()
 
 
+@pytest.mark.parametrize("kind", [TaskTypes.RUN_ORDER, TaskTypes.SWAP_SUPPORT])
+@pytest.mark.parametrize("failure", ["open", "choose", "confirm"])
+def test_overview_selection_retry_checks_room_time_before_submission(
+    staff, monkeypatch, kind, failure
+):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.utils import operation_timing
+    from arknights_mower.utils.csleep import MowerExit
+    from arknights_mower.utils.recognize import RecognizeError
+
+    s = staff
+    config.conf.enable_mastery = True
+    room = "contact"
+    monkeypatch.setattr(operation_timing, "_work_durations", {})
+    monkeypatch.setattr(base_schedule, "save_exception", Mock())
+    s.op_data.plan[room] = [Room("陈", "", [])]
+    s.task.plan = {room: ["陈"]}
+    s.task.time = datetime.now()
+    priority = SchedulerTask(
+        task_type=kind, time=s.task.time + timedelta(seconds=65), meta_data="room_1_1"
+    )
+    s.tasks.append(priority)
+    s.op_data.overview_rooms.add(room)
+    s._overview.room = room
+    s._overview.enter = Mock(return_value=True)
+    show(s, frame("training"))
+    s.get_agent_from_room = Mock(return_value=[{"agent": "絮雨"}])
+    s._open_room_selection = Mock()
+    s.find = Mock(
+        side_effect=lambda key, **kwargs: (
+            True if key == "confirm_blue" and s._open_room_selection.called else None
+        )
+    )
+    s.record_selection_failure = Mock()
+    s.enter_room.side_effect = MowerExit()
+    action = {
+        "open": s._open_room_selection,
+        "choose": s.choose_agent,
+        "confirm": s.tap_confirm,
+    }[failure]
+    action.side_effect = RecognizeError("未核实选人页或确认结果")
+    if failure == "confirm":
+        with pytest.raises(MowerExit):
+            s._arrange_room({}, room, s.task.plan)
+        s.enter_room.assert_called_once_with(room)
+    else:
+        assert s._arrange_room({}, room, s.task.plan) is False
+        assert s.tasks == [priority, s.task]
+        assert room not in s.op_data.overview_rooms
+        s.enter_room.assert_not_called()
+        s.tap_confirm.assert_not_called()
+    action.assert_called_once()
+    assert s.task.plan == {room: ["陈"]}
+
+
 @pytest.mark.parametrize("submitted,seconds", [(False, 90), (True, 30)])
 def test_fallback_with_enough_time_or_after_submission_enters_room(
     staff, submitted, seconds, monkeypatch

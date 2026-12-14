@@ -420,6 +420,15 @@ def enter_staffing_room(
 ):
     session = getattr(solver, "_overview", None)
     if session is not None:
+        # 总览已定位但选人失败，仍须按直接进房的时间判断能否重试。
+        if (
+            not allow_overview
+            and session.room == room
+            and session.pending_plan is not None
+        ):
+            session.leave()
+            session.enter_detail(room)
+            return
         session.pending_plan = (
             pending_plan if allow_overview and room != "train" else None
         )

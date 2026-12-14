@@ -22894,6 +22894,8 @@ class BaseSchedulerSolver(
                 expected = retained + [""] * (len(agents) - len(retained))
                 padding_estimates = self.op_data.dorm_mood_estimates.copy()
                 self._retain_dorm_recovery_plan(room)
+                if overview:
+                    overview.pending_plan = None
                 self.tap_confirm(room, {})
                 # 临时名单确认也属于计划内离宿，不覆盖原任务的最终阵容。
                 observed = self.get_agent_from_room(
@@ -23849,8 +23851,6 @@ class BaseSchedulerSolver(
                             self.refresh_run_order_time(room)
                 self._update_facility_arrangement_log(room, plan[room])
                 checked = True
-                if session := active_overview(self, room):
-                    session.pending_plan = None
                 confirmation_pending = True
                 dorm_mood_candidates = None
                 if room.startswith("dorm"):
@@ -24252,6 +24252,8 @@ class BaseSchedulerSolver(
                         if selection_changed:
                             confirmation_pending = True
                             self._prepare_run_order_confirmation(room, plan[room])
+                            if session := active_overview(self, room):
+                                session.pending_plan = None
                             self.tap_confirm(room, new_plan)
                     if room.startswith("dorm") and not fia_arrangement:
                         # 放弃暂选不改变同住加成，保留现有恢复计时。
