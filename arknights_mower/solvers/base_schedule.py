@@ -6372,9 +6372,12 @@ class BaseSchedulerSolver(
         finish_mood_calculation()
         try:
             session = getattr(self, "_overview", None)
-            if session and session.enter(room):
-                self._open_room_selection(room)
-            else:
+            if not session or not session.open_card_scan(room):
+                if session and (
+                    monotonic() >= deadline or (not initial and not can_continue())
+                ):
+                    incomplete_reason = "达到扫描时间上限或临近任务"
+                    return
                 self.enter_room(room, max_attempts=1)
                 self.turn_on_room_detail(room)
                 for _ in range(4):
@@ -6476,6 +6479,7 @@ class BaseSchedulerSolver(
         except (
             MowerExit,
             DeviceRecoveryError,
+            SharedADBError,
             ConnectionError,
             ConnectionAbortedError,
         ):

@@ -255,27 +255,19 @@ class StaffingOverview:
             rows = self._after_scroll(rows)
         return None
 
-    def can_arrange_training(self, agents):
-        solver = self.solver
-        # 仅换协助位时不操作训练位。变更训练位前必须看到游戏明确显示空闲。
-        if not config.conf.mastery_enabled and (
-            len(agents) < 2 or agents[1] == "Current"
-        ):
-            return True
-        if config.conf.mastery_enabled:
-            state = getattr(solver, "train_room_state", None)
-            if (
-                not state
-                or state.state != "empty"
-                or not state.slots_reliable
-                or not state.slots_read
-                or state.read_failed
-                or state.protected
-                or state.amiya_form_waiting
-                or solver._protected_training_slots()
-                or not solver._training_observation_matches(state)
-            ):
+    def open_card_scan(self, room):
+        try:
+            if not self.enter(room):
                 return False
+            self.solver._open_room_selection(room)
+            return True
+        except (RecognizeError, AgentSelectionNotReady) as error:
+            logger.debug("进驻总览未核实心情扫描的选人页：%s", error)
+            self.leave()
+            return False
+
+    def training_idle(self):
+        solver = self.solver
         self.leave()
         if solver.scene() != Scene.INFRA_MAIN:
             return False
@@ -390,25 +382,43 @@ class StaffingOverview:
         return None
 
 
+def _idle_training_roster(solver):
+    # 总览看不到技能专精等级，只能沿用可靠且未受保护的空闲记录。
+    state = getattr(solver, "train_room_state", None)
+    if (
+        not state
+        or state.state != "empty"
+        or not state.slots_reliable
+        or not state.slots_read
+        or state.read_failed
+        or state.protected
+        or state.amiya_form_waiting
+        or solver._protected_training_slots()
+        or not solver._training_observation_matches(state)
+    ):
+        return None
+    return state.support_slot, state.train_slot
+
+
 def enter_staffing_room(solver, room, *, allow_overview=True, training_plan=None):
     session = getattr(solver, "_overview", None)
     if session is not None:
+        expected = None
         if allow_overview and room == "train":
-            allow_overview = training_plan is not None and session.can_arrange_training(
-                training_plan
-            )
+            if training_plan is None:
+                allow_overview = False
+            elif config.conf.mastery_enabled:
+                expected = _idle_training_roster(solver)
+                allow_overview = expected is not None and session.training_idle()
+            elif len(training_plan) > 1 and training_plan[1] != "Current":
+                allow_overview = session.training_idle()
         if allow_overview and session.enter(room):
-            if room != "train" or not config.conf.mastery_enabled:
+            if expected is None:
                 return
-            # 总览看不到技能专精等级。仅在两岗仍与空闲时的实读一致时沿用保护结论。
-            state = solver.train_room_state
             reading = session.read(2, False)
             if reading is None:  # read 已进入房间，调用方继续核实专精状态。
                 return
-            if tuple(slot.name for slot in reading.slots) == (
-                state.support_slot,
-                state.train_slot,
-            ):
+            if tuple(slot.name for slot in reading.slots) == expected:
                 return
         session.leave()
     solver.enter_room(room)

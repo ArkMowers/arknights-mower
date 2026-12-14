@@ -1679,27 +1679,71 @@ def test_training_submission_still_requires_fresh_occupant(staff):
     s.tap_confirm.assert_not_called()
 
 
-def test_card_scan_opens_overview_and_clears_the_selected_room(staff):
+@pytest.mark.parametrize(
+    "case", ["ok", "wrong_room", "timeout", "expired", "cancel", "device"]
+)
+def test_card_scan_opens_overview_and_clears_the_selected_room(
+    staff, monkeypatch, case
+):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_mixin import AgentSelectionNotReady
+    from arknights_mower.utils.csleep import MowerExit
+    from arknights_mower.utils.device.recovery import DeviceRecoveryError
+
     s = staff
     before, page = right_room("factory")
+    wrong = right_room("meeting")[1]
     show(s, idle_map())
+    now = 0
+    monkeypatch.setattr(base_schedule, "monotonic", lambda: now)
     s.scene.side_effect = lambda: (
-        Scene.INFRA_ARRANGE_ORDER if s.recog.img is page else Scene.INFRA_MAIN
+        Scene.INFRA_ARRANGE_ORDER
+        if s.recog.img is page or s.recog.img is wrong
+        else Scene.INFRA_MAIN
     )
     s.find.side_effect = lambda key, **kw: {
         "infra_overview": (181, 186),
         "confirm_blue": True,
     }.get(key)
-    s.tap = Mock(
-        side_effect=lambda point, **kw: show(s, before if point == (181, 186) else page)
+
+    def tap(point, **kw):
+        nonlocal now
+        if point == (181, 186):
+            show(s, before)
+            return
+        if case == "expired":
+            now = 46
+        if case == "timeout":
+            raise AgentSelectionNotReady()
+        if case == "cancel":
+            raise MowerExit()
+        if case == "device":
+            raise DeviceRecoveryError()
+        show(s, page if case == "ok" else wrong)
+
+    s.tap = Mock(side_effect=tap)
+    cleared = []
+    s.clear_agent_selection = Mock(
+        side_effect=lambda room: cleared.append((room, s.recog.img is page))
     )
-    s.clear_agent_selection = Mock()
     s.agent_station_filter = Mock(return_value="全部")
     s.wait_for_agent_page = Mock(return_value=[])
     s.back_to_infrastructure = Mock(side_effect=lambda: show(s, idle_map()))
-    s._scan_card_moods(initial=True, workshop=True)
+    s.enter_room.side_effect = lambda *a, **kw: show(s, page)
+    if case in ("cancel", "device"):
+        with pytest.raises(MowerExit if case == "cancel" else DeviceRecoveryError):
+            s._scan_card_moods(initial=True, workshop=True)
+    else:
+        s._scan_card_moods(initial=True, workshop=True)
     assert [call.args[0] for call in s.tap.call_args_list] == [(181, 186), (1020, 585)]
-    s.clear_agent_selection.assert_called_once_with("factory")
-    s.wait_for_agent_page.assert_called()
-    s.enter_room.assert_not_called()
+    if case in ("wrong_room", "timeout"):
+        s.enter_room.assert_called_once_with("factory", max_attempts=1)
+    else:
+        s.enter_room.assert_not_called()
+    if case in ("ok", "wrong_room", "timeout"):
+        assert cleared == [("factory", True)]
+        s.wait_for_agent_page.assert_called()
+    else:
+        assert not cleared
+        s.wait_for_agent_page.assert_not_called()
     s.tap_confirm.assert_not_called()
