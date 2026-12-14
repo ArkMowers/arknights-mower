@@ -66,6 +66,19 @@ def _component_ink(labels, x, y, w, h, label):
     return cv2.inRange(labels[y : y + h, x : x + w], int(label), int(label))
 
 
+def read_facility_digit(ink):
+    """进驻总览和选人页的设施编号只有一位，不能从裁切或粘连的字形推断。"""
+    labels, boxes = _components(ink)
+    if len(boxes) != 1:
+        return None
+    x, y, w, h, label = boxes[0]
+    if not (10 <= w <= 24 and 24 <= h <= 31):
+        return None
+    if x == 0 or y == 0 or x + w == ink.shape[1] or y + h == ink.shape[0]:
+        return None
+    return _match_digit(_component_ink(labels, x, y, w, h, label), 0.12, 0.05)
+
+
 def read_manufacture_quantity(image) -> tuple[int | None, bool]:
     """返回模板读数及两位数字的布局是否完整。"""
     if getattr(image, "shape", None) != (80, 135, 3) or image.dtype != np.uint8:

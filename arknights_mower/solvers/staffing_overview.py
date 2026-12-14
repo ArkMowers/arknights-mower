@@ -12,6 +12,7 @@ from arknights_mower.utils.log import logger
 from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
 from arknights_mower.utils.selection_order import selection_slot
 from arknights_mower.utils.staffing_overview import (
+    FACILITY_ORDER,
     cards,
     dorm_names,
     needs_name_refresh,
@@ -20,25 +21,6 @@ from arknights_mower.utils.staffing_overview import (
     selected,
     work_titles,
 )
-
-_ORDER = (
-    "控制中枢",
-    "会客室",
-    "制造站",
-    "贸易站",
-    "发电站",
-    "办公室",
-    "训练室",
-    "加工站",
-    "宿舍",
-)
-
-
-def _order(title):
-    for i, prefix in enumerate(_ORDER):
-        if title.startswith(prefix):
-            return i, title
-    return None
 
 
 def staffing_batch(function):
@@ -162,13 +144,16 @@ class StaffingOverview:
                     if after is None or not before.isdisjoint(after):
                         return None
                 return y
-            order = tuple(index for name in rows if (index := _order(name)) is not None)
-            if not order or order in visited:
+            order = tuple(
+                FACILITY_ORDER[name] for name in rows if name in FACILITY_ORDER
+            )
+            target = FACILITY_ORDER.get(self.title)
+            if target is None or not order or order in visited:
                 return None
             visited.add(order)
-            if _order(self.title) < min(order):
+            if target < min(order):
                 solver.swipe_noinertia((1250, 350), (0, 460), interval=0.35)
-            elif _order(self.title) > max(order):
+            elif target > max(order):
                 solver.swipe_noinertia((1250, 820), (0, -460), interval=0.35)
             else:
                 return None

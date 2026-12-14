@@ -221,6 +221,113 @@ def test_arrange_from_overview_and_read_back_empty_station(staff):
     assert not s.task.plan
 
 
+def title_samples():
+    # 总览卡片只保留标题。最后两行是制造站左栏和宿舍选人页。
+    return frame("facility_titles").reshape(-1, 68, 207, 3)
+
+
+def dorm_overview():
+    img = frame("dorm")
+    img[120:, 636:645] = 190
+    img[454:509, 40:247] = 190
+    img[751:988, :565] = 190
+    # 休息区文字边缘的压缩偏色。第四张卡片下缘尚未进入画面。
+    img[50, 1800] = (29, 94, 86)
+    for y, sample in zip((659, 897), title_samples()[:2]):
+        img[y : y + 201, 651:660] = 64
+        img[y + 10 : y + 62, 656:816] = sample[:52, :160]
+    return img
+
+
+@pytest.mark.parametrize("number", [3, 4])
+def test_dorm_three_does_not_block_scrolling_to_four(staff, number):
+    s = staff
+    img = dorm_overview()
+    assert screen.cards(img, "rest") == {"宿舍1": 182, "宿舍2": 420, "宿舍3": 659}
+    show(s, img)
+    s._overview.room = "dormitory_1"
+
+    def scroll(*args, **kwargs):
+        moved = img.copy()
+        moved[120:1040, 636:] = img[160:, 636:]
+        moved[1040:, 636:] = 190
+        moved[1040:1058, 651:660] = 64
+        show(s, moved)
+
+    def tap(point, **kwargs):
+        updated = s.recog.img.copy()
+        y = point[1] - 36
+        updated[y + 20 : y + 180, 636:645] = 255
+        updated[454:509, 40:247] = frame("dorm")[454:509, 40:247]
+        show(s, updated)
+
+    s.swipe_noinertia = Mock(side_effect=scroll)
+    s.tap = Mock(side_effect=tap)
+    enter_staffing_room(s, f"dormitory_{number}")
+    if number == 4:
+        s.swipe_noinertia.assert_called_once_with((1250, 820), (0, -460), interval=0.35)
+        s.recog.update.assert_called_once()
+    else:
+        s.swipe_noinertia.assert_not_called()
+    s.tap.assert_called_once_with((720, 695 if number == 3 else 893), interval=0.4)
+    s.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "bad", ["missing", "clipped", "duplicate", "out_of_range", "missing_templates"]
+)
+def test_unverified_dorm_number_is_not_a_navigation_target(monkeypatch, bad):
+    from arknights_mower.utils import manufacture_digits
+
+    img = dorm_overview()
+    number = img[669:721, 735:770]
+    if bad == "missing":
+        number[:] = 64
+    elif bad == "clipped":
+        number[:25] = 64
+    elif bad == "duplicate":
+        number[:] = img[430:482, 735:770]
+    elif bad == "out_of_range":
+        number[:, :29] = title_samples()[4, :52, 117:146]
+    else:
+        monkeypatch.setattr(manufacture_digits, "_digit_templates", lambda: None)
+    rows = screen.cards(img, "rest")
+    if bad in ("duplicate", "missing_templates"):
+        assert not rows
+    else:
+        assert rows == {"宿舍1": 182, "宿舍2": 420}
+
+
+def test_facility_names_and_numbers_do_not_use_ocr(monkeypatch):
+    monkeypatch.setattr(
+        screen, "_text", Mock(side_effect=AssertionError("设施标题调用了 OCR"))
+    )
+    samples = title_samples()
+    img = frame("gold")
+    for y, sample in zip((132, 431, 669), samples[2:5]):
+        img[y + 10 : y + 62, 656:816] = sample[:52, :160]
+    assert screen.cards(img, "work") == {"制造站3": 132, "制造站4": 431, "制造站5": 669}
+    assert not screen.selected(img, "制造站3", 132)
+    img[454:509, 40:247] = samples[8, :55]
+    assert screen.selected(img, "制造站3", 132)
+    for y, sample in zip((132, 431, 669), samples[5:8]):
+        img[y + 10 : y + 62, 656:816] = sample[:52, :160]
+    assert screen.cards(img, "work") == {"发电站1": 132, "发电站2": 431, "办公室": 669}
+    img[134:202, 40:220] = samples[9, :, :180]
+    assert screen.selection_matches(img, "宿舍2")
+    assert not screen.selection_matches(img, "宿舍3")
+    assert not screen.selection_matches(img, "制造站2")
+
+
+def test_missing_facility_name_does_not_leave_a_number_to_click(monkeypatch):
+    img = dorm_overview()
+    img[669:721, 656:735] = 64
+    assert screen.cards(img, "rest") == {"宿舍1": 182, "宿舍2": 420}
+    monkeypatch.setattr(screen, "_facility_templates", lambda: {})
+    assert not screen.cards(img, "rest")
+    assert not screen.selected(frame("gold"), "制造站2", 132)
+
+
 def test_moving_card_cannot_open_queue(staff):
     s = staff
     room = "room_2_2"
