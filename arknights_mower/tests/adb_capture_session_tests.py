@@ -149,7 +149,7 @@ def test_lifecycle_boundaries_query_sdk_again(transport, reset):
 def test_invalid_sdk_never_enters_frame_read_or_publishes_a_cache(transport):
     device = make_device()
     transport.sdk = b"unknown"
-    with pytest.raises(ValueError, match="SDK"):
+    with pytest.raises(screenshot.ADBRequestError, match="SDK"):
         device.capture_frame()
     assert len(transport.calls) == 1
     transport.sdk = b"27"

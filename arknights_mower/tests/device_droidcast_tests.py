@@ -757,7 +757,7 @@ class DroidCastTests(unittest.TestCase):
 
         stop, start = self.simulator.stop, self.simulator.start
 
-        def stopping(profile, timeout):
+        def stopping(profile, timeout, *, on_request=None):
             self.assertFalse(helper._remote_cleanup_pending)
             self.assertIsNone(helper.port)
             self.assertEqual(self.android.remote, {456: "foreign-process"})
@@ -767,7 +767,7 @@ class DroidCastTests(unittest.TestCase):
             self.assertEqual(self.http.closed, 1)
             self.assertEqual(session.remaining(), 4)
             events.append("stop")
-            return stop(profile, timeout)
+            return stop(profile, timeout, on_request=on_request)
 
         def starting(profile, timeout):
             events.append("start")

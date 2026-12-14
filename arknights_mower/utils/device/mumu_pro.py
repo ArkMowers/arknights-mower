@@ -14,7 +14,11 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     run_endpoint_command,
 )
-from arknights_mower.utils.device.manager_io import MAX_OUTPUT, run_command
+from arknights_mower.utils.device.manager_io import (
+    MAX_OUTPUT,
+    run_command,
+    with_spawn_callback,
+)
 from arknights_mower.utils.path import resolve_config_path
 
 MUMU_PRO_PRESET = "macos.mumu_pro"
@@ -299,10 +303,10 @@ class MuMuProController:
     def start(self, profile, timeout):
         return self._act(profile, timeout, starting=True)
 
-    def stop(self, profile, timeout):
-        return self._act(profile, timeout, starting=False)
+    def stop(self, profile, timeout, *, on_request=None):
+        return self._act(profile, timeout, starting=False, on_request=on_request)
 
-    def _act(self, profile, timeout, *, starting):
+    def _act(self, profile, timeout, *, starting, on_request=None):
         deadline = self._monotonic() + timeout
         path = self._manager(profile)
         instance = self._verified_instance(profile, path, deadline - self._monotonic())
@@ -316,8 +320,9 @@ class MuMuProController:
             raise InstanceBindingError(
                 "mumu_pro_action_timeout", "MuMu Pro 实例操作时间预算已耗尽。"
             )
+        run = with_spawn_callback(self._run, on_request)
         try:
-            result = self._run(
+            result = run(
                 [str(path), "open" if starting else "close", profile.instance_id],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

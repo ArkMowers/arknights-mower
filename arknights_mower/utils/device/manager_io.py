@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from contextlib import ExitStack, suppress
+from functools import partial
 
 from arknights_mower.utils.path import temporary_root
 
@@ -51,6 +52,11 @@ def _read_output(stream, limit):
     return stream.read(limit)
 
 
+def with_spawn_callback(run, on_spawn):
+    """只在命令进程创建成功后通知调用方。"""
+    return run if on_spawn is None else partial(run, on_spawn=on_spawn)
+
+
 def run_command(
     argv,
     *,
@@ -65,6 +71,7 @@ def run_command(
     errors=None,
     max_output=MAX_COMMAND_OUTPUT,
     before_spawn=None,
+    on_spawn=None,
     own_process_tree=False,
     **kwargs,
 ):
@@ -138,6 +145,8 @@ def run_command(
         try:
             if windows_job is not None:
                 windows_job.start(process)
+            if on_spawn is not None:
+                on_spawn()
             if process.stdin is not None:
                 # No input is accepted, so the reader sees the same EOF a
                 # subprocess.run() call produced by closing its stdin pipe.
@@ -215,7 +224,7 @@ def run_command(
     return result
 
 
-def run_manager_command(argv, *, timeout, **kwargs):
+def run_manager_command(argv, *, timeout, on_spawn=None, **kwargs):
     """Retain the manager's checked, merged binary output and 1 MiB limit.
 
     The merged channel and the return-code check are this function's own
@@ -235,6 +244,7 @@ def run_manager_command(argv, *, timeout, **kwargs):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             max_output=MAX_OUTPUT,
+            on_spawn=on_spawn,
             creationflags=kwargs.get("creationflags", 0),
             env=kwargs.get("env"),
         )

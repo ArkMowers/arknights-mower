@@ -101,6 +101,8 @@ class NoxTransport:
     def run(self, argv, **kwargs):
         self.calls.append((argv, kwargs))
         if argv[0] == str(self.player):
+            if kwargs.get("on_spawn"):
+                kwargs["on_spawn"]()
             if argv[1:] != ["-clone:Nox_2", "-quit"]:
                 raise AssertionError(argv)
             self.lifecycle.append(("quit", "Nox_2"))
@@ -495,7 +497,7 @@ class NoxSessionTests(unittest.TestCase):
 
         fixture = self.fixture
         for size, code in (
-            ("Physical size: 1280x720", "frame_failed"),
+            ("Physical size: 1280x720", "frame_size_mismatch"),
             ("Physical size: 1920x1080", "frame_failed"),
         ):
             fixture.io.size = size
@@ -538,9 +540,20 @@ class NoxSessionTests(unittest.TestCase):
 
     def test_explicit_lifecycle_stop_uses_bound_vm_name_and_rechecks_topology(self):
         fixture = self.fixture
-        self.assertTrue(fixture.simulator.stop(fixture.configuration.device, 6))
+        requested = Mock()
+        self.assertTrue(
+            fixture.simulator.stop(
+                fixture.configuration.device, 6, on_request=requested
+            )
+        )
+        requested.assert_called_once_with()
         self.assertEqual(fixture.lifecycle, [("quit", "Nox_2")])
         fixture.listing = b""
+        with self.assertRaises(ValueError):
+            fixture.simulator.stop(
+                fixture.configuration.device, 6, on_request=requested
+            )
+        requested.assert_called_once_with()
         with self.assertRaises(ValueError):
             fixture.simulator.start(fixture.configuration.device, 6)
         self.assertEqual(fixture.lifecycle, [("quit", "Nox_2")])

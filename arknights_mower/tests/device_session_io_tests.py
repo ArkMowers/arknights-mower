@@ -16,6 +16,7 @@ from arknights_mower.utils.device.session import (
     DeviceSession,
     InstanceObservation,
     RecoveryPolicy,
+    SessionFailure,
 )
 from arknights_mower.utils.device.session_io import (
     QUERY_TIMEOUT,
@@ -278,7 +279,7 @@ class DisplayProbeTests(unittest.TestCase):
             self.assertEqual(
                 adapter.standard_frame_size("chosen-adb", "USB-A", 2), (1920, 1080)
             )
-        capture.assert_called_once_with("chosen-adb", "USB-A", confirm_timeout=True)
+        capture.assert_called_once_with("chosen-adb", "USB-A", recovery_probe=True)
 
     def test_standard_probe_rejects_completion_after_its_deadline(self):
         now = [0]
@@ -507,11 +508,13 @@ class SimulatorStopBindingTests(unittest.TestCase):
                         argv, 0, self.information(profile), b""
                     )
 
+                requested = Mock()
                 with self.assertRaises(TimeoutError):
                     ProductionSimulator(run=run, monotonic=clock.monotonic).stop(
-                        profile, 3
+                        profile, 3, on_request=requested
                     )
 
+                requested.assert_not_called()
                 self.assertEqual(calls, [self.commands(profile)[0]])
 
     def test_query_failure_never_issues_stop(self):
@@ -884,6 +887,8 @@ class MuMuManagerReplay:
         action = argv[-1]
         if argv[1] == "info":
             return subprocess.CompletedProcess(argv, 0, self.info(), b"")
+        if kwargs.get("on_spawn"):
+            kwargs["on_spawn"]()
         self.calls.append((action, self.state()))
         if action == "shutdown_player":
             self.stopping_at = self._clock.now
@@ -933,6 +938,59 @@ class MuMuRestartReplayTests(unittest.TestCase):
                 attempts=3, timeout=60, local_wait=2, poll_interval=1
             ),
         )
+
+    def test_only_a_dispatched_shutdown_requires_exit_confirmation(self):
+        from arknights_mower.utils.device.manager_io import run_manager_command
+
+        for stage in ("query", "spawn", "dispatch"):
+            with self.subTest(stage=stage):
+                vendor = MuMuManagerReplay(self.clock)
+                stopping = False
+                failed = False
+
+                def run(argv, **options):
+                    nonlocal failed
+                    query = argv[1] == "info"
+                    if stopping and not failed and query == (stage == "query"):
+                        failed = True
+                        if stage == "spawn":
+                            missing = Path(argv[0]).with_name("missing-manager.exe")
+                            return run_manager_command([str(missing)], **options)
+                        if stage == "dispatch":
+                            vendor(argv, **options)
+                        raise subprocess.TimeoutExpired(argv, options["timeout"])
+                    return vendor(argv, **options)
+
+                simulator = ProductionSimulator(run=run, monotonic=self.clock.monotonic)
+                stop = simulator.stop
+
+                def request(*args, **kwargs):
+                    nonlocal stopping
+                    stopping = True
+                    return stop(*args, **kwargs)
+
+                simulator.stop = request
+                session = DeviceSession(
+                    RestartedTransportADB(vendor),
+                    simulator,
+                    clock=self.clock,
+                    policy=RecoveryPolicy(timeout=60, local_wait=1),
+                )
+                session.bind(self.profile)
+                with self.assertRaises(SessionFailure) as failure:
+                    session.ensure_ready()
+                self.assertTrue(failed)
+                if stage == "spawn":
+                    self.assertIsInstance(
+                        failure.exception.__cause__, FileNotFoundError
+                    )
+                self.assertEqual(len(vendor.calls), int(stage == "dispatch"))
+                self.assertEqual(session._pending_stop is not None, stage == "dispatch")
+                self.assertEqual(session.ensure_ready().state, "ready")
+                self.assertEqual(
+                    vendor.calls,
+                    [("shutdown_player", "running"), ("launch_player", "stopped")],
+                )
 
     def test_paired_launch_waits_for_the_manager_to_report_the_instance_stopped(self):
         self.session.bind(self.profile)

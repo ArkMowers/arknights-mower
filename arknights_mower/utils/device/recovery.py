@@ -52,10 +52,10 @@ class UIUnresponsiveError(InstanceUnresponsiveError):
 
 
 class CaptureUnresponsiveError(InstanceUnresponsiveError):
-    """运行中的原实例连续两轮无法返回标准 ADB 截图。"""
+    """原实例在重连耗尽后仍未返回标准画面帧。"""
 
     def __init__(self, observation: "ReadinessResult"):
-        super().__init__("运行中的设备连续两轮未返回标准 ADB 截图")
+        super().__init__("重连后仍未取得有效截图")
         self.observation = observation
         self.droidcast_error = None
 
