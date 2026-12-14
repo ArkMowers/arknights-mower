@@ -1,3 +1,5 @@
+{% extends "recruit_base.html" %}
+{% block results %}
     <table border="1" cellpadding="6" cellspacing="0" style="width: 100%; border-collapse: collapse;">
       <tr>
         <th>标签选择</th>
@@ -8,8 +10,9 @@
       <tr>
         <td>{{ result['tag'] }}</td>
         <td>
-          {% for agent in result['result'] %} {{ agent.name }} {% endfor %}
+          {% for agent in result['result'] %} {{ agent_name(agent.name) }} {% endfor %}
         </td>
       </tr>
       {% endfor %}
     </table>
+{% endblock %}

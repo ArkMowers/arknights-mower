@@ -1,3 +1,5 @@
+{% extends "recruit_base.html" %}
+{% block results %}
     <table border="1" cellpadding="6" cellspacing="0" style="width: 100%; border-collapse: collapse; text-align: center;">
       {% if recruit_results|length > 0 %}
       <tr>
@@ -13,7 +15,7 @@
           {% if value.tags|length > 0 %} {% for tag in value.tags %}{{ tag }}{%
           endfor %} {% else %} 未选择 {% endif %}
         </td>
-        <td>{% for agent in value.result %} {{ agent.name }} {% endfor %}</td>
+        <td>{% for agent in value.result %} {{ agent_name(agent.name) }} {% endfor %}</td>
       </tr>
       {% endfor %} {% endif %} {% if recruit_get_agent|length > 0 %}
       <tr>
@@ -22,7 +24,7 @@
       {% for pos,value in recruit_get_agent.items() %}
       <tr>
         <td>{{ pos }}</td>
-        <td colspan="2">{{ value }}</td>
+        <td colspan="2">{{ agent_name(value) }}</td>
       </tr>
       {% endfor %} {% endif %}
 
@@ -33,3 +35,4 @@
         {% endif %}
       </tr>
     </table>
+{% endblock %}

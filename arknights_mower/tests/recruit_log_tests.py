@@ -38,6 +38,7 @@ def debug_lines(caplog):
 @pytest.fixture
 def solver(caplog, monkeypatch):
     caplog.set_level(logging.DEBUG, logger=LOGGER)
+    monkeypatch.setattr(recruit.config.conf, "mail_enable", False)
     monkeypatch.setattr(recruit.config.conf, "recruitment_permit", 5)
     recog = Mock()
     recog.img = np.zeros((1080, 1920, 3), dtype=np.uint8)
@@ -379,6 +380,7 @@ def test_obtained_result_is_reported_once_and_run_keeps_summary_private(
     template.render.assert_called_once_with(
         recruit_results={2: selected},
         recruit_get_agent={1: "炎熔"},
+        unowned_names=set(),
         permit_count=None,
         title_text="公招汇总",
     )
@@ -476,6 +478,7 @@ def test_all_rare_combinations_are_visible_before_equivalent_results_collapse(
     solver.recruit_cal.assert_called_once()
     template.render.assert_called_once_with(
         recruit_results=candidates[5][-1:] if same_results else candidates[5],
+        unowned_names=set(),
         title_text="稀有tag通知",
     )
     notify.assert_called_once()

@@ -47,7 +47,16 @@ DEBUG records distinguish acquired results, confirmed arrangements, tag coordina
 
 When the solver starts collecting a finished recruitment or opens the tags for an eligible empty slot, it records that slot and binds subsequent observations to the same operation. Advancing ends the slot check. A failure or stop closes any open check with the corresponding state. Ending the slot check is distinct from starting a new recruitment. The [running log presentation](web-access.md#running-log-presentation) uses that association to present a summary and retain the complete source lines for copying. Confirmed starts say 开始招募，选择标签 followed by the chosen combination; empty choices retain the explicit 不选标签 wording. Historical start messages using 标签 remain readable.
 
+<a id="recruitment-email-ownership"></a>
+### Cached ownership in recruitment emails
+
+Rare-tag and summary emails highlight candidates absent from the last valid local Skland roster. The summary applies the same marker to operators collected from completed slots. The footnote refers to ownership at the last synchronization, so a newly collected operator can still carry the marker.
+
+[`RecruitSolver`](../../arknights_mower/solvers/recruit.py) compares recruitment pool IDs with the shared roster without refreshing or modifying it. Only names in the recruitment pool qualify. A missing, unreadable, empty or invalid roster leaves all names unmarked. The marker has no effect on tag selection or notification eligibility.
+
 ## 4. Verification
+
+[Email tests](../../arknights_mower/tests/email_notification_template_tests.py) inspect the HTML of both notifications with temporary roster files and offline delivery. They cover mixed ownership, fully owned results, unavailable rosters and the random three-star placeholder.
 
 [Support robot tests](../../arknights_mower/tests/recruit_robot_tests.py) cover the default-off switch, saved configuration, both support robot preservation modes, valid and invalid cached potential, unavailable caches, mixed candidate pools, higher rarities and missing robot tags. Offline scene transitions verify tag selection, adjustment to 3 hours 50 minutes, starting below the permit threshold and refusing to start without a permit. Cache files use temporary directories; device input and notifications use substitutes.
 
