@@ -26,6 +26,10 @@ class ADBRequestError(ConnectionError):
     """ADB 未受理截图命令，不能据此判断模拟器画面。"""
 
 
+class IncompleteFrameProbe(TimeoutError):
+    """等待首字节的时间不足，无法确认截图故障。"""
+
+
 class ADBCaptureSession:
     """Reuse a verified header layout only for this bound capture session."""
 
@@ -155,10 +159,20 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
         with _before_capture():
             request(f"host:transport:{serial}")
             request(f"exec:{command}", on_request)
+        accepted_at = time.monotonic()
         output = bytearray()
         while True:
-            connection.settimeout(remaining())
-            data = connection.recv(min(65536, limit + 1 - len(output)))
+            try:
+                connection.settimeout(remaining())
+                data = connection.recv(min(65536, limit + 1 - len(output)))
+            except TimeoutError as exc:
+                if (
+                    not output
+                    and command == SCREENCAP_COMMAND
+                    and time.monotonic() - accepted_at < CAPTURE_TIMEOUT
+                ):
+                    raise IncompleteFrameProbe("ADB 截图未等满首字节超时时间") from exc
+                raise
             remaining()
             if not data:
                 return bytes(output)

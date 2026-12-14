@@ -556,7 +556,9 @@ def test_exhausted_recovery_deadline_cannot_authorize_shutdown(
     [{"screenshot_backend": "adb_gzip"}, {"screenshot_backend": "droidcast"}],
     indirect=True,
 )
-@pytest.mark.parametrize("stage", ["transport", "sdk", "request", "output"])
+@pytest.mark.parametrize(
+    "stage", ["transport", "sdk", "request", "output", "short", "partial"]
+)
 def test_restart_requires_accepted_adb_capture(ui_session, stage, monkeypatch):
     from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
     from arknights_mower.utils.device import screenshot
@@ -567,6 +569,7 @@ def test_restart_requires_accepted_adb_capture(ui_session, stage, monkeypatch):
     adb = ProductionSessionADB(monotonic=env.clock.monotonic)
     adb.bind(env.session.profile)
     waits, requests = [], []
+    slow_setup = stage in {"short", "partial"}
 
     class Socket(CaptureSocket):
         def sendall(self, data):
@@ -574,10 +577,14 @@ def test_restart_requires_accepted_adb_capture(ui_session, stage, monkeypatch):
             if b"host:transport" in data and stage == "transport":
                 self.output = bytearray(b"FAIL000edevice offline")
             if b"getprop" in data:
-                env.clock.sleep(0.2)
+                env.clock.sleep(9 if slow_setup else 0.2)
                 self.output.extend(b"invalid" if stage == "sdk" else b"27")
             if b"screencap" in data:
                 requests.append(data)
+                if slow_setup:
+                    env.clock.sleep(9)
+                if stage == "partial":
+                    self.output.extend(b"partial")
                 if stage == "request":
                     self.output = bytearray(b"FAIL0011Permission denied")
 
@@ -610,8 +617,20 @@ def test_restart_requires_accepted_adb_capture(ui_session, stage, monkeypatch):
     )
     env.session.adb.frame_size = env.session.adb.standard_frame_size
     recovered = env.control.recover()
-    assert bool(requests) == (stage in {"request", "output"})
-    if stage == "output":
+    assert bool(requests) == (stage in {"request", "output", "short", "partial"})
+    if slow_setup:
+        assert waits[0] == 2
+        if stage == "partial":
+            assert recovered.ok
+            assert env.simulator.actions == ["stop", "start"]
+        else:
+            assert not recovered.ok
+            assert not env.simulator.actions
+            slow_setup = False
+            assert env.control.recover().ok
+            assert waits[-1] == 10
+            assert env.simulator.actions == ["stop", "start"]
+    elif stage == "output":
         assert waits == (
             [9.8] * 4 + [10]
             if env.conf.device.screenshot_backend == "adb_gzip"

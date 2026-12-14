@@ -16,6 +16,7 @@ from arknights_mower.utils.device.screenshot import (
     MAX_COMPRESSED_BYTES,
     MAX_RAW_BYTES,
     ADBRequestError,
+    IncompleteFrameProbe,
     capture_adb_frame,
     decode_adb_frame,
 )
@@ -185,7 +186,7 @@ class ADBCaptureTests(unittest.TestCase):
                     all(0 < timeout <= 10 for timeout in connection.timeouts)
                 )
 
-    def test_only_accepted_screencap_timeouts_are_capture_failures(self):
+    def test_only_full_first_byte_wait_confirms_no_output(self):
         class Stall(CaptureSocket):
             def recv(self, size):
                 nonlocal now
@@ -196,10 +197,10 @@ class ADBCaptureTests(unittest.TestCase):
 
         for setup, budget, elapsed, sockets, expected in (
             (0, 30, 10, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
-            (0, 30, 2, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
-            (6, 30, 4, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
-            (8.5, 30, 1.5, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
-            (0, 2, 2, [CaptureSocket(b"27"), Stall(b"")], TimeoutError),
+            (0, 30, 2, [CaptureSocket(b"27"), Stall(b"")], IncompleteFrameProbe),
+            (6, 30, 4, [CaptureSocket(b"27"), Stall(b"")], IncompleteFrameProbe),
+            (8.5, 30, 1.5, [CaptureSocket(b"27"), Stall(b"")], IncompleteFrameProbe),
+            (0, 2, 2, [CaptureSocket(b"27"), Stall(b"")], IncompleteFrameProbe),
             (0, 30, 10, [Stall(b"")], ADBRequestError),
             (0, 30, 10, [CaptureSocket(b"27"), Stall(b"partial")], TimeoutError),
         ):

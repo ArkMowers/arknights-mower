@@ -25,15 +25,18 @@ from arknights_mower.utils.device.recovery import (
     RecoveryDeadlineExpired,
     SessionFailure,
 )
-from arknights_mower.utils.device.screenshot import ADBRequestError
+from arknights_mower.utils.device.screenshot import (
+    ADBRequestError,
+    IncompleteFrameProbe,
+)
 from arknights_mower.utils.device.screenshot_backend import BLOCKING_BACKEND_CODES
 from arknights_mower.utils.log import logger
 
 # The decoded frame the 1920x1080 templates require.
 REQUIRED_DISPLAY_SIZE = [1920, 1080]
-# A missing canvas or a timed-out read-only manager query can resolve inside
-# the same deadline. Invalid instance identity remains terminal.
-RETRYABLE_WAIT_CODES = frozenset({"frame_failed", "manager_timeout"})
+# A short probe can be retried. Only frame_failed confirms a capture failure.
+FRAME_WAIT_CODES = frozenset({"frame_failed", "frame_unconfirmed"})
+RETRYABLE_WAIT_CODES = FRAME_WAIT_CODES | {"manager_timeout"}
 # The one failure that only says the transaction ran out of time; a verdict with
 # an observed reason is more useful and replaces it wherever one exists.
 BUDGET_EXHAUSTED = "设备恢复时间预算已耗尽"
@@ -697,7 +700,7 @@ class DeviceSession:
                 return f"设备已连接（{observation.serial}）"
             return "设备已连接就绪"
         if state == "booting":
-            if code == "frame_failed":
+            if code in FRAME_WAIT_CODES:
                 return "设备已连接，正在等待有效画面..."
             return "模拟器正在启动中，等待系统就绪..."
         if state == "offline":
@@ -1014,6 +1017,8 @@ class DeviceSession:
                 raise
             if isinstance(exc, ManagerQueryTimeout):
                 return False, "manager_timeout", str(exc)
+            if isinstance(exc, IncompleteFrameProbe):
+                return False, "frame_unconfirmed", str(exc)
             if isinstance(exc, (ADBRequestError, PermissionError)):
                 return False, "capture_blocked", str(exc)
             if (
@@ -1059,7 +1064,7 @@ class DeviceSession:
             if (
                 isinstance(exc, RecoveryDeadlineExpired)
                 and exc.observation is not initial
-                and exc.observation.code == "frame_failed"
+                and exc.observation.code in FRAME_WAIT_CODES
             ):
                 raise FrameRecoveryExhausted(
                     exc.observation, self._restart_binding()
@@ -1114,7 +1119,7 @@ class DeviceSession:
             self._check_observation(observation)
         if observation.state == "ready":
             return observation
-        if observation.code == "frame_failed" and observation.serial:
+        if observation.code in FRAME_WAIT_CODES and observation.serial:
             # 本轮先重连原端点，下一轮恢复时用标准 ADB 截图复核。
             logger.warning(
                 "设备已连接但未获取到有效画面，先重连设备："
@@ -1147,7 +1152,7 @@ class DeviceSession:
         restartable = (
             observation.instance_state in {"running", "starting"}
             and self.can_restart_instance()
-            and observation.code != "frame_failed"
+            and observation.code not in FRAME_WAIT_CODES
         )
         local_actions = (
             max(1, self.policy.attempts - 2)
@@ -1188,7 +1193,7 @@ class DeviceSession:
             return self._start_stopped(
                 observation, deadline, frame_probe, prepare_target
             )
-        if observation.code == "frame_failed":
+        if observation.code in FRAME_WAIT_CODES:
             raise FrameRecoveryExhausted(observation, self._restart_binding())
         if restartable and observation.instance_state in {"running", "starting"}:
             self._restart_instance(deadline, stop=True)
@@ -1380,7 +1385,7 @@ class DeviceSession:
             except RecoveryDeadlineExpired as exc:
                 # The reason the target never became ready is the verdict the
                 # user has to act on; a bare budget message hides it.
-                if exc.observation.code == "frame_failed":
+                if exc.observation.code in FRAME_WAIT_CODES:
                     raise
                 raise self._not_ready_failure(exc) from exc
 
