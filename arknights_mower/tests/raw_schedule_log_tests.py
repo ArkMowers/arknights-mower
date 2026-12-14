@@ -370,7 +370,7 @@ def test_inventory_stage_selection_preserves_result_order_and_readable_candidate
     instance = object.__new__(base.BaseSchedulerSolver)
     original = ["1-7", "PR-A-1", "PR-B-1", "Annihilation"]
 
-    assert instance.apply_maa_stage_inventory_rules(original) == [
+    assert instance.apply_maa_stage_inventory_rules(original).stages == [
         "Annihilation",
         "PR-B-1",
     ]
@@ -429,8 +429,8 @@ def test_stage_limit_log_names_only_materials_that_reached_the_real_rule(
     before = deepcopy(stock)
     instance = object.__new__(base.BaseSchedulerSolver)
 
-    assert instance.apply_maa_stage_inventory_rules(["1-7"]) == (
-        [] if expected is not None else ["1-7"]
+    assert instance.apply_maa_stage_inventory_rules(["1-7", "CE-6"]).stages == (
+        ["CE-6"] if expected is not None else ["1-7"]
     )
 
     if expected is None:
@@ -475,7 +475,9 @@ def test_stage_limit_log_distinguishes_limit_materials_and_main_activity_drops(
     )
     instance = object.__new__(base.BaseSchedulerSolver)
 
-    assert instance.apply_maa_stage_inventory_rules(["TEST-ACT"]) == []
+    assert instance.apply_maa_stage_inventory_rules(["TEST-ACT", "CE-6"]).stages == [
+        "CE-6"
+    ]
 
     result = info(caplog, "本轮跳过TEST-ACT")[0]
     assert result.getMessage() == "固源岩库存已达到设定上限，本轮跳过TEST-ACT"
@@ -511,7 +513,9 @@ def test_stage_limit_log_keeps_each_stage_and_uses_unknown_material_fallback(
     )
     instance = object.__new__(base.BaseSchedulerSolver)
 
-    assert instance.apply_maa_stage_inventory_rules(["1-7", "UNKNOWN-STAGE"]) == []
+    assert instance.apply_maa_stage_inventory_rules(
+        ["1-7", "UNKNOWN-STAGE", "CE-6"]
+    ).stages == ["CE-6"]
 
     skipped = info(caplog, "本轮跳过")
     assert [record.getMessage() for record in skipped] == [
@@ -524,7 +528,7 @@ def test_stage_limit_log_keeps_each_stage_and_uses_unknown_material_fallback(
     ]
 
 
-def test_empty_inventory_selection_has_an_explicit_empty_result(caplog, monkeypatch):
+def test_full_inventory_logs_original_plan_without_skips(caplog, monkeypatch):
     capture(caplog, monkeypatch)
     monkeypatch.setattr(
         config,
@@ -542,11 +546,12 @@ def test_empty_inventory_selection_has_an_explicit_empty_result(caplog, monkeypa
     )
     instance = object.__new__(base.BaseSchedulerSolver)
 
-    assert instance.apply_maa_stage_inventory_rules(["1-7"]) == []
-
-    result = info(caplog, "当前没有待刷关卡")[0]
-    assert result.getMessage() == "当前没有待刷关卡"
-    assert result.log_event == {"type": "stage-inventory-plan", "stages": []}
+    plan = instance.apply_maa_stage_inventory_rules(["1-7"])
+    assert plan.stages == ["1-7"] and plan.limit_fallback
+    assert not info(caplog, "本轮跳过")
+    assert info(caplog, "所有关卡均已达到库存上限，本轮按原计划顺序刷取")
+    result = info(caplog, "接下来计划依次刷取1-7")[0]
+    assert [stage["code"] for stage in result.log_event["stages"]] == ["1-7"]
 
 
 def test_confirmed_workshop_delta_keeps_every_signed_change(

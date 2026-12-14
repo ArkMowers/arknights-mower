@@ -57,7 +57,7 @@ def test_ratio_info_is_one_line_and_keeps_complete_candidate_counts_at_debug(
     original = ["PR-A-1", "PR-B-1", "Annihilation"]
     before = deepcopy((original, rule, stock))
 
-    assert solver.apply_maa_stage_inventory_rules(original) == [
+    assert solver.apply_maa_stage_inventory_rules(original).stages == [
         "Annihilation",
         "PR-B-1",
     ]
@@ -101,7 +101,7 @@ def test_unequal_ratios_keep_candidate_order_and_decimal_precision(choosing, cap
     before = deepcopy((rule, stock))
     original = ["PR-B-1", "Annihilation", "PR-A-1"]
 
-    assert solver.apply_maa_stage_inventory_rules(original) == [
+    assert solver.apply_maa_stage_inventory_rules(original).stages == [
         "Annihilation",
         "PR-B-1",
     ]
@@ -141,7 +141,7 @@ def test_activity_main_drop_is_not_inferred_from_the_ratio_binding(
         ],
     )
 
-    assert solver.apply_maa_stage_inventory_rules(["PR-A-1", "TEST-ACT"]) == [
+    assert solver.apply_maa_stage_inventory_rules(["PR-A-1", "TEST-ACT"]).stages == [
         "TEST-ACT"
     ]
 

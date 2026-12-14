@@ -355,25 +355,34 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
         refresh.assert_not_called()
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda self: None)
-    def test_all_stages_at_cap_do_not_append_fight_or_stop_other_tasks(self):
+    def test_all_stages_at_cap_submit_original_order_without_drop_targets(self):
         solver = BaseSchedulerSolver()
         solver.MAA = MagicMock()
         solver.stages = []
         conf = _conf()
-        conf.maa_weekly_plan[0].stage = ["1-7"]
+        conf.maa_stage_limit_rules.append(
+            {"stage": "CE-6", "items": [{"item_id": "4001", "limit": 5}]}
+        )
         with (
             patch.object(solver, "maybe_switch_expired_activity_plan"),
             patch.object(base_schedule.config, "conf", conf),
             patch.object(base_schedule, "get_server_weekday", return_value=0),
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
-                return_value=({"30012": 10}, None),
+                return_value=({"30012": 11, "4001": 5}, None),
             ),
         ):
             solver.append_maa_task("Fight")
-        solver.MAA.append_task.assert_not_called()
-        solver.MAA.stop.assert_not_called()
-        self.assertEqual(solver.stages, [])
+            solver.refresh_maa_inventory_targets()
+        sent = solver.MAA.append_task.call_args_list
+        self.assertEqual([c.args[1]["stage"] for c in sent], ["1-7", "CE-6"])
+        self.assertTrue(
+            all(c.args[0] == "Fight" and "drops" not in c.args[1] for c in sent)
+        )
+        self.assertEqual(solver.maa_inventory_tasks, {})
+        solver.MAA.set_task_params.assert_not_called()
+        self.assertTrue(conf.maa_stage_inventory_enable)
+        self.assertEqual(len(conf.maa_stage_limit_rules), 2)
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda self: None)
     def test_enabled_selection_without_rules_prioritizes_annihilation_without_refresh(
@@ -386,7 +395,9 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
             patch.object(base_schedule.config, "conf", conf),
             patch.object(base_schedule, "cultivateDepotSolver") as refresh_solver,
         ):
-            stages = solver.apply_maa_stage_inventory_rules(["1-7", "Annihilation"])
+            stages = solver.apply_maa_stage_inventory_rules(
+                ["1-7", "Annihilation"]
+            ).stages
         self.assertEqual(stages, ["Annihilation", "1-7"])
         refresh_solver.assert_not_called()
 
@@ -421,7 +432,7 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
                     ),
                 ):
                     solver.append_maa_task("Fight")
-                    local_stages, _ = solver.mower_stage_plan()
+                    local_stages = solver.mower_stage_plan().stages
                 sent = [
                     call.args[1]["stage"]
                     for call in solver.MAA.append_task.call_args_list
@@ -472,7 +483,7 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
                 return_value=({"30012": 10, "4001": 0}, "2026-09-04 12:00:00"),
             ),
         ):
-            stages, _ = solver.mower_stage_plan()
+            stages = solver.mower_stage_plan().stages
 
         auto_switch.assert_called_once_with()
         self.assertEqual(stages, ["CE-6"])
@@ -485,7 +496,7 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
             patch.object(base_schedule.config, "conf", _conf(enabled=False)),
             patch.object(base_schedule, "cultivateDepotSolver") as refresh_solver,
         ):
-            stages = solver.apply_maa_stage_inventory_rules(["1-7", "CE-6"])
+            stages = solver.apply_maa_stage_inventory_rules(["1-7", "CE-6"]).stages
 
         self.assertEqual(stages, ["1-7", "CE-6"])
         refresh_solver.assert_not_called()

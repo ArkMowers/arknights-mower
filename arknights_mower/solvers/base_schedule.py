@@ -7,12 +7,12 @@ import re
 import threading
 from collections import Counter, defaultdict, deque
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import cache, partial, wraps
 from tempfile import TemporaryDirectory
 from time import monotonic, perf_counter
-from typing import Literal, Optional
+from typing import TYPE_CHECKING, Literal, Optional
 from uuid import uuid4
 
 import cv2
@@ -290,6 +290,9 @@ from arknights_mower.utils.workshop_ui import (
     OPEN_FORMULA,
     scale_point,
 )
+
+if TYPE_CHECKING:
+    from arknights_mower.utils.growth_farming import ChipFarmingTarget
 
 _backup_timing_runtime = threading.local()
 _LONG_IDLE_SECONDS = 300
@@ -1076,6 +1079,28 @@ class GroupShiftBlocked(ProductSwitchDeferred):
             else "替班可用"
         )
         super().__init__(f"绑组依赖未解除，挂起换班，等待{waiting}")
+
+
+@dataclass(frozen=True, slots=True)
+class _WeeklyPlanSettings:
+    key: str
+    filter_by_availability: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class StagePlan:
+    stages: list[str]
+    growth: "ChipFarmingTarget | None" = None
+    limit_fallback: bool = False
+    fallback_source: tuple[str | None, int] | None = None
+    after_annihilation: tuple[str, ...] = ()
+
+    def limit_rules(self, stage, saved_rules=None):
+        if self.limit_fallback:
+            return []
+        if self.growth:
+            return [self.growth.rules[stage]] if stage in self.growth.rules else []
+        return saved_rules
 
 
 @dataclass(slots=True)
@@ -25900,7 +25925,7 @@ class BaseSchedulerSolver(
             )
 
             with backup_lock:
-                filter_by_availability = self.maybe_switch_expired_activity_plan()
+                settings = self.maybe_switch_expired_activity_plan()
                 conf = config.conf
                 _plan = conf.maa_weekly_plan[get_server_weekday()]
                 use_all_medicine = is_game_date(
@@ -25909,28 +25934,27 @@ class BaseSchedulerSolver(
             logger.info(
                 f"现在服务器是{_plan.weekday}", extra={"log_group": "maa-integration"}
             )
-            growth = active_chip_farming_target(_plan.weekday, filter_by_availability)
-            growth_rules = growth.rules if growth else {}
-            stages = (
-                (["Annihilation"] if "Annihilation" in _plan.stage else [])
-                + list(growth_rules)
-                if growth_rules
-                else self.apply_maa_stage_inventory_rules(_plan.stage)
+            growth = active_chip_farming_target(
+                _plan.weekday, settings.filter_by_availability if settings else None
             )
+            if growth and growth.rules:
+                stages = (
+                    ["Annihilation"] if "Annihilation" in _plan.stage else []
+                ) + list(growth.rules)
+                plan = StagePlan(stages, growth=growth)
+            else:
+                plan = self.apply_maa_stage_inventory_rules(_plan.stage)
 
-            inventory, _ = load_inventory_snapshot()
             saved_rules = (
                 copy.deepcopy(conf.maa_stage_limit_rules)
                 if conf.maa_stage_inventory_enable
                 else []
             )
+            inventory = {} if plan.limit_fallback else load_inventory_snapshot()[0]
             if not hasattr(self, "maa_inventory_tasks"):
                 self.maa_inventory_tasks = {}
-            for stage in stages:
-                if growth_rules:
-                    rules = [growth_rules[stage]] if stage in growth_rules else []
-                else:
-                    rules = saved_rules
+            for stage in plan.stages:
+                rules = plan.limit_rules(stage, saved_rules)
                 targets = maa_fight_drop_targets(stage, rules, inventory)
                 if targets["reached"]:
                     continue
@@ -26028,8 +26052,8 @@ class BaseSchedulerSolver(
                 [key for key in daily if params[key]],
             )
 
-    def maybe_switch_expired_activity_plan(self):
-        """Apply any due plan switch and read the selected plan's growth setting."""
+    def maybe_switch_expired_activity_plan(self) -> _WeeklyPlanSettings | None:
+        """Read the active plan and its growth setting after any due switch."""
         try:
             from arknights_mower.utils.config.weekly_plan_loader import (
                 get_weekly_plan_manager,
@@ -26039,8 +26063,9 @@ class BaseSchedulerSolver(
             with backup_lock:
                 manager = get_weekly_plan_manager()
                 manager.maybe_switch_expired_activity_plan()
-                return manager.get_growth_chip_farming().get(
-                    manager.get_active_plan_key()
+                key = manager.get_active_plan_key()
+                return _WeeklyPlanSettings(
+                    key, manager.get_growth_chip_farming().get(key)
                 )
         except Exception:
             logger.exception(
@@ -27120,11 +27145,13 @@ class BaseSchedulerSolver(
                 extra={"log_group": "recruitment"},
             )
 
-    def apply_maa_stage_inventory_rules(self, stages) -> list[str]:
+    def apply_maa_stage_inventory_rules(
+        self, stages, *, fallback_order=None
+    ) -> StagePlan:
         conf = config.conf
         original = list(stages)
         if not conf.maa_stage_inventory_enable:
-            return original
+            return StagePlan(original)
 
         from arknights_mower.utils.maa_stage_inventory import (
             default_materials_for_stage,
@@ -27134,7 +27161,7 @@ class BaseSchedulerSolver(
         )
 
         if not conf.maa_stage_limit_rules and not conf.maa_stage_ratio_rules:
-            return select_stages_by_inventory(original)["stages"]
+            return StagePlan(select_stages_by_inventory(original)["stages"])
 
         inventory, updated_at = load_inventory_snapshot()
         selection = select_stages_by_inventory(
@@ -27142,7 +27169,13 @@ class BaseSchedulerSolver(
             limit_rules=conf.maa_stage_limit_rules,
             ratio_rules=conf.maa_stage_ratio_rules,
             inventory=inventory,
+            fallback_order=fallback_order,
         )
+        if selection["limit_fallback"]:
+            logger.info(
+                "所有关卡均已达到库存上限，本轮按原计划顺序刷取",
+                extra={"log_group": "weekly-plan-editor"},
+            )
         for stage in selection["limit_skipped"]:
             materials = reached_stage_limit_materials(
                 stage, conf.maa_stage_limit_rules, inventory
@@ -27217,7 +27250,9 @@ class BaseSchedulerSolver(
             extra={"log_group": "weekly-plan-editor"},
         )
         self._log_stage_inventory_plan(selection["stages"])
-        return selection["stages"]
+        return StagePlan(
+            selection["stages"], limit_fallback=selection["limit_fallback"]
+        )
 
     @staticmethod
     def _log_stage_inventory_plan(stages):
@@ -27257,16 +27292,26 @@ class BaseSchedulerSolver(
             },
         )
 
-    def mower_stage_plan(self, excluded_stages=(), attempted_growth=()):
+    def mower_stage_plan(
+        self,
+        excluded_stages=(),
+        attempted_growth=(),
+        *,
+        initial_plan: StagePlan | None = None,
+        skipped_annihilation=False,
+    ) -> StagePlan:
         from arknights_mower.utils.config_backup import backup_lock
         from arknights_mower.utils.growth_farming import active_chip_farming_target
 
         with backup_lock:
-            filter_by_availability = self.maybe_switch_expired_activity_plan()
-            plan = config.conf.maa_weekly_plan[get_server_weekday()]
+            settings = self.maybe_switch_expired_activity_plan()
+            weekday = get_server_weekday()
+            plan = config.conf.maa_weekly_plan[weekday]
         growth = None
-        if type(filter_by_availability) is bool:
-            growth = active_chip_farming_target(plan.weekday, filter_by_availability)
+        if settings and type(settings.filter_by_availability) is bool:
+            growth = active_chip_farming_target(
+                plan.weekday, settings.filter_by_availability
+            )
         if growth and growth.rules:
             stages = [
                 stage
@@ -27279,7 +27324,7 @@ class BaseSchedulerSolver(
                     and "Annihilation" not in excluded_stages
                 ):
                     stages.insert(0, "Annihilation")
-                return stages, growth
+                return StagePlan(stages, growth=growth)
         excluded = set(excluded_stages) | {stage for _, stage in attempted_growth}
         stages = [
             stage.strip()
@@ -27288,7 +27333,31 @@ class BaseSchedulerSolver(
             and stage.strip()
             and stage.strip() not in excluded
         ]
-        return self.apply_maa_stage_inventory_rules(stages), None
+        source = (settings.key if settings else None, weekday)
+        fallback_order = None if initial_plan is None and not excluded else ()
+        if initial_plan is not None and initial_plan.fallback_source == source:
+            if not stages:
+                return StagePlan([])
+            if initial_plan.limit_fallback:
+                remaining = [stage for stage in initial_plan.stages if stage in stages]
+                if remaining:
+                    return replace(initial_plan, stages=remaining)
+            elif skipped_annihilation:
+                fallback_order = initial_plan.after_annihilation
+        selection = self.apply_maa_stage_inventory_rules(
+            stages, fallback_order=fallback_order
+        )
+        if selection.limit_fallback:
+            return replace(selection, fallback_source=source)
+        if initial_plan is None and selection.stages == ["Annihilation"]:
+            return replace(
+                selection,
+                fallback_source=source,
+                after_annihilation=tuple(
+                    stage for stage in stages if stage != "Annihilation"
+                ),
+            )
+        return selection
 
     def mower_stage_ap_cost(self, stage_id: str) -> int | None:
         stage_meta = next(

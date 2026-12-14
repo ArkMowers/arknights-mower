@@ -8,7 +8,11 @@
 
 The reader accepts standard 1920×1080 RGB frames and the ordinary settlement bottom row. It matches bundled depot icons, checks every visible slot, and accepts only complete integer quantities. Unknown icons, clipped rows, abbreviated quantities and ambiguous readings return an unconfirmed result. Successful settlements contribute recognized quantities after two consecutive matching observations within three attempts. The displayed quantity is the batch total and is never multiplied by repeat count. A receipt is committed before dismissing settlement; repeated settlement handling in the same batch does not add it again. A fresh batch resets receipt ownership only after its previous settlement is dismissed. Unknown stock remains unknown. Uncertain recognition leaves inventory unchanged and ends the current grinding dispatch so other tasks can continue.
 
-Active native and MAA battles hold cloud rebases until confirmed receipts are consumed. Local deltas retain stale-cloud protection after the hold ends. Before each batch, the shared stage-limit evaluator checks enabled AND/OR limits. A reached cap ends that stage; the scheduler reselects pending stages using updated stock and continues daily tasks when all selected stages are capped. Completed batches may exceed a cap.
+Active native and MAA battles hold cloud rebases until confirmed receipts are consumed. Local deltas retain stale-cloud protection after the hold ends. The shared stage-limit evaluator checks enabled AND/OR limits before each batch unless the stage qualifies for the [whole-plan fallback](maa-integration.md#inventory-stage-priority). A reached cap ends that stage. Once a battle has started, reaching a cap cannot trigger a whole-plan fallback during reselection. Completed batches may exceed a cap.
+
+If only Annihilation survives the initial selection and a [full weekly reward](#full-annihilation-reward) or [locked Proxy Command](#locked-annihilation-proxy) prevents battle, Mower rechecks the remaining stages once. If inventory caps exclude all of them, the original material stages still selected can run in their original order without caps.
+
+Before choosing the next stage, Mower applies any due activity switch and reads the current daily plan. The fallback applies only to unattempted stages from the initial selection that remain in the same weekly plan on the same game weekday. These stages retain their original order. Added stages and stages in a different plan or weekday follow the current inventory rules.
 
 ## 3. Subsystem Invariants
 
