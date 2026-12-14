@@ -429,6 +429,7 @@ class Operators:
         self.idle_dorm_release_observations = None
         self.idle_dorm_search_stopped_at = None
         self.dorm_mood_estimates = {}
+        self.unverified_idle = set()
         self.recall_recovery_rates = {}
         self.emergency_reserved_agents = set()
         self.emergency_dorm_agents = set()
@@ -2186,6 +2187,8 @@ class Operators:
 
         返回: index 如果需要读取时间 None"""
         agent = self.operators[name]
+        if current_room:
+            self.unverified_idle.discard(name)
         position_changed = (agent.current_room, agent.current_index) != (
             current_room,
             current_index,

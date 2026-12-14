@@ -5742,8 +5742,13 @@ class BaseSchedulerSolver(
                         enter_staffing_room(
                             self,
                             room,
-                            allow_overview=not getattr(
-                                self, "_emergency_startup_pending", False
+                            # 普通实时心情初始化也会暂停派单，只有救急启动需要逐房实读。
+                            allow_overview=not (
+                                getattr(self, "_emergency_startup_pending", False)
+                                and (
+                                    config.conf.automatic_rescue_enable
+                                    or self._emergency_active()
+                                )
                             ),
                         )
                     room_entered = True
@@ -6293,7 +6298,7 @@ class BaseSchedulerSolver(
             stationed = {
                 name for name, op in self.op_data.operators.items() if op.current_room
             }
-            # 绿色笑脸后的满值推断只适用于未进驻干员。
+            # 已知驻员保留房间读数，首张绿色笑脸只为其余未见姓名推断心情。
             scan_names.difference_update(stationed)
             overview = (
                 getattr(self, "_initial_overview_moods", None) if initial else None
@@ -6302,6 +6307,20 @@ class BaseSchedulerSolver(
                 station_scope = "未进驻"
             else:
                 self._initial_overview_moods = None
+                # 位置缓存不含漏读房间的驻员。满心情推断和旧心情都不能证明空闲。
+                verified = getattr(self, "_initial_verified_rooms", set())
+                self.op_data.unverified_idle.clear()
+                if any(
+                    room not in verified
+                    and not room.startswith("gaming_")
+                    and self.op_data.facility_levels.get(room) != 0
+                    and not (
+                        room == "recycle"
+                        and getattr(self, "_recycle_unavailable", False)
+                    )
+                    for room in base_room_list
+                ):
+                    self.op_data.unverified_idle.update(scan_names)
                 refine = {
                     name
                     for name, sample in overview.items()
@@ -6357,16 +6376,14 @@ class BaseSchedulerSolver(
                     if name:
                         observed_names.add(name)
                     mood = estimate_agent_mood(self.recog.img, scope)
-                    # “全部”还会显示未巡检设施的驻员，位置缓存为空不能证明空闲。
-                    if (
-                        name
-                        and name not in protected_cards
-                        and (
-                            refine is None
-                            or name in refine
-                            or idle_card_confirmed(self.recog.img, scope)
-                        )
-                    ):
+                    accept = name and name not in protected_cards
+                    if accept and refine is not None and name not in refine:
+                        accept = idle_card_confirmed(self.recog.img, scope)
+                        if not accept:
+                            self.op_data.unverified_idle.add(name)
+                    if accept:
+                        if station_scope == "未进驻" or refine is not None:
+                            self.op_data.unverified_idle.discard(name)
                         if mood is None:
                             unreadable_names.add(name)
                             if first_observation:
@@ -18836,12 +18853,12 @@ class BaseSchedulerSolver(
         self.switch_arrange_order("心情", room, True, refresh=False)
         self.swipe_left(1, "ALL")
         _, page = self.scan_agent([], full_scan=True)
-        self.observe_agent_moods(
-            page, candidates, self.op_data.dorm_mood_estimates, False
+        eligible = self.observe_agent_moods(
+            page, candidates, self.op_data.dorm_mood_estimates, False, verify_idle=True
         )
         observed = []
         for name, _ in page:
-            if name not in candidates or name in observed:
+            if name not in eligible or name in observed:
                 continue
             mood = dorm_candidate_mood(self.op_data, name)
             if mood is None or mood >= getattr(
@@ -20049,6 +20066,7 @@ class BaseSchedulerSolver(
                     observation=observation,
                     mood_estimates=estimates,
                     require_full_mood=True,
+                    verify_idle=True,
                     mood_check=self._allow_dorm_filler_mood,
                 )
                 padding_selected.extend(chosen)
@@ -20191,6 +20209,7 @@ class BaseSchedulerSolver(
                     observation=observation,
                     mood_estimates=estimates,
                     skip_full_mood=screening,
+                    verify_idle=is_dorm,
                     mood_check=allow_free_card if is_dorm else None,
                 )
                 observation = None
@@ -22097,6 +22116,11 @@ class BaseSchedulerSolver(
         observations = getattr(self.op_data, "room_observations", {})
         observations[room] = observations.get(room, 0) + 1
         self.op_data.room_observations = observations
+        if getattr(self, "defer_backup_plan_until_mood_read", False):
+            self._initial_verified_rooms = getattr(
+                self, "_initial_verified_rooms", set()
+            )
+            self._initial_verified_rooms.add(room)
         self._observe_rescue_staffing_log(room, observed)
 
     def refresh_current_room(self, room, current_index=None):

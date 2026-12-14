@@ -12,6 +12,7 @@ from arknights_mower.data import agent_branch, agent_profession, workshop_formul
 from arknights_mower.utils import config, rapidocr, segment
 from arknights_mower.utils.character_recognize import (
     estimate_agent_mood,
+    idle_card_confirmed,
     operator_list,
     operator_list_train,
 )
@@ -1169,6 +1170,7 @@ class BaseMixin:
         mood_check=None,
         exclude_sidebar=False,
         target_slots=None,
+        verify_idle=False,
     ):
         if not self.low_frame_rate_mode:
             return self._scan_agent_fast(
@@ -1183,6 +1185,7 @@ class BaseMixin:
                 observation=observation,
                 require_full_mood=require_full_mood,
                 mood_check=mood_check,
+                verify_idle=verify_idle,
                 exclude_sidebar=exclude_sidebar,
                 target_slots=target_slots,
             )
@@ -1202,6 +1205,7 @@ class BaseMixin:
                 train=train,
                 require_full=require_full_mood,
                 mood_check=mood_check,
+                verify_idle=verify_idle,
             )
             target = next(
                 (
@@ -1245,6 +1249,7 @@ class BaseMixin:
         mood_check=None,
         exclude_sidebar=False,
         target_slots=None,
+        verify_idle=False,
     ):
         """普通设备沿用单帧批量选人及缩小扫描区域的识别重试。"""
         try:
@@ -1283,6 +1288,7 @@ class BaseMixin:
                 skip_full_mood,
                 require_full_mood=require_full_mood,
                 mood_check=mood_check,
+                verify_idle=verify_idle,
                 exclude_sidebar=exclude_sidebar,
                 target_slots=target_slots,
             )
@@ -1309,6 +1315,7 @@ class BaseMixin:
             train=train,
             require_full=require_full_mood,
             mood_check=mood_check,
+            verify_idle=verify_idle,
         )
         selected = []
         for name, scope in self._cards_in_slot_order(ret, target_slots):
@@ -1337,6 +1344,7 @@ class BaseMixin:
         train=False,
         require_full=False,
         mood_check=None,
+        verify_idle=False,
     ):
         """复用识别帧记录候选预估，不刷新截图或修改干员实读数据。"""
         eligible = set(candidates)
@@ -1371,9 +1379,15 @@ class BaseMixin:
                 return eligible
             estimates = {}
         now = datetime.now()
+        pending = getattr(self.op_data, "unverified_idle", ()) if verify_idle else ()
         for name, scope in page:
             if name not in eligible:
                 continue
+            if name in pending:
+                if not idle_card_confirmed(self.recog.img, scope):
+                    eligible.discard(name)
+                    continue
+                pending.discard(name)
             mood = estimate_agent_mood(self.recog.img, scope)
             if mood_check is not None and mood_check(name, mood) is False:
                 eligible.discard(name)

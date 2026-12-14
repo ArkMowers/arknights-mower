@@ -561,7 +561,15 @@ def test_initial_cards_refine_only_observed_overview_residents(
 
 
 @pytest.mark.parametrize(
-    "card", ["working", "idle", "unreadable", "second_row_working", "second_row_idle"]
+    "card",
+    [
+        "working",
+        "cached",
+        "idle",
+        "unreadable",
+        "second_row_working",
+        "second_row_idle",
+    ],
 )
 def test_all_cards_require_idle_evidence_before_filling_beds(staff, card):
     from arknights_mower.utils.character_recognize import operator_list
@@ -580,10 +588,13 @@ def test_all_cards_require_idle_evidence_before_filling_beds(staff, card):
     scope = cards[
         {
             "working": "砾",
+            "cached": "砾",
             "second_row_working": "森蚺",
             "second_row_idle": "虎狼丸",
         }.get(card, "结城理")
     ]
+    if card == "cached":
+        data.mood_model.observe("陈", 6.5, datetime.now())
     if card == "unreadable":
         x, y = scope[0]
         image[y - 375 : y - 320, x : x + 120] = 110
@@ -602,4 +613,111 @@ def test_all_cards_require_idle_evidence_before_filling_beds(staff, card):
     planned = {name for task in tasks for row in task.plan.values() for name in row}
     assert ("陈" in planned) is card.endswith("idle")
     assert ("陈" in data.dorm_mood_estimates) is card.endswith("idle")
-    assert ("陈" in data.mood_model.moods) is card.endswith("idle")
+    assert ("陈" in data.mood_model.moods) is (
+        card.endswith("idle") or card == "cached"
+    )
+
+
+@pytest.mark.parametrize("case", ["incomplete", "complete", "stationed", "idle_filter"])
+def test_first_green_card_preserves_occupancy(staff, monkeypatch, case):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.utils.scheduler_task import try_add_release_dorm
+
+    s = staff
+    data = s.op_data
+    assert not data.operators["陈"].current_room
+    s.defer_backup_plan_until_mood_read = True
+    overview = case != "idle_filter"
+    if overview:
+        s._initial_overview_moods = {}
+    if case == "complete":
+        for room in base_schedule.base_room_list:
+            if not room.startswith("gaming_"):
+                row = data.get_current_room(room, True) if room in data.plan else [""]
+                s._reconcile_room_observation(room, [{"agent": name} for name in row])
+    if case == "stationed":
+        data.operators["陈"].current_room = "room_1_3"
+        data.mood_model.observe("陈", 24, datetime.now())
+    show(s, frame("dorm"))
+    s.find = Mock(return_value=True)
+    s.tap = Mock()
+    s.agent_station_filter = Mock(return_value="宿舍锁定")
+    s.back_to_infrastructure = Mock()
+    s.wait_for_agent_page = Mock(return_value=[("砾", None)])
+    monkeypatch.setattr(base_schedule, "agent_card_selected", lambda *_: False)
+    monkeypatch.setattr(base_schedule, "estimate_agent_mood", lambda *_: 24)
+
+    s._read_initial_card_mood()
+
+    s.agent_station_filter.assert_any_call("全部" if overview else "未进驻")
+    s.wait_for_agent_page.assert_called_once()
+    tasks = []
+    reserved = set(base_schedule.agent_list) - {"陈"}
+    try_add_release_dorm({}, None, data, tasks, reserved_names=reserved)
+    planned = {name for task in tasks for row in task.plan.values() for name in row}
+    if case == "stationed":
+        assert "陈" not in data.dorm_mood_estimates
+        assert "陈" not in planned
+        assert data.operators["陈"].current_room == "room_1_3"
+        return
+    assert data.dorm_mood_estimates["陈"][0] == 24
+    assert data.mood_model.moods["陈"] == 24
+    if case == "incomplete":
+        assert "Free" in planned
+        assert "陈" not in planned
+    else:
+        assert "陈" in planned
+
+
+@pytest.mark.parametrize("rescue", ["off", "enabled", "resuming"])
+def test_startup_dispatch_gate_allows_ordinary_overview(staff, rescue):
+    from unittest.mock import call
+
+    from arknights_mower.utils.csleep import MowerExit
+
+    s = staff
+    config.conf.automatic_rescue_enable = rescue == "enabled"
+    s.emergency_state = {"phase": "recovering"} if rescue == "resuming" else None
+    s._overview = None
+    s._emergency_startup_pending = True
+    s.defer_backup_plan_until_mood_read = True
+    s._initial_mood_refresh_rooms = {"central"}
+    s._emergency_operation_fits = Mock(return_value=True)
+    s._yield_initial_mood_to_priority_task = Mock(return_value=False)
+    s.enter_room.side_effect = MowerExit()
+    with pytest.raises(MowerExit):
+        s._read_agent_mood(rooms={"central"})
+    assert (call("infra_overview") in s.find.call_args_list) is (rescue == "off")
+    s.enter_room.assert_called_once_with("central")
+
+
+@pytest.mark.parametrize("slow", [True, False])
+def test_free_bed_selection_confirms_idle_before_clicking(staff, monkeypatch, slow):
+    from arknights_mower.solvers import base_mixin
+
+    s = staff
+    show(
+        s,
+        cv2.cvtColor(
+            cv2.imread(str(FIXTURES.parent / "selection/dorm4_mood_20261123.jpg")),
+            cv2.COLOR_BGR2RGB,
+        ),
+    )
+    names = ["砾", "结城理"]
+    s.op_data.unverified_idle.update(names)
+    page = base_mixin.operator_list(s.recog.img)
+    s.wait_for_agent_page = Mock(return_value=page)
+    s.check_agent_page = Mock(return_value=True)
+    s._select_named_card = Mock()
+    monkeypatch.setattr(type(s), "low_frame_rate_mode", slow)
+    chosen, _ = base_mixin.BaseMixin.scan_agent(
+        s,
+        names,
+        max_agent_count=1,
+        mood_estimates=s.op_data.dorm_mood_estimates,
+        verify_idle=True,
+    )
+    assert chosen == ["结城理"]
+    assert s.op_data.unverified_idle == {"砾"}
+    s._select_named_card.assert_called_once()
+    assert s._select_named_card.call_args.args[0] == "结城理"

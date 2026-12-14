@@ -688,6 +688,7 @@ def emergency_dorm_plan(
             name
             for name in [*candidates.recovering, *candidates.unknown]
             if name in data.operators
+            and name not in getattr(data, "unverified_idle", ())
             and (mood := dorm_candidate_mood(data, name)) is not None
             and mood < 24
         }
