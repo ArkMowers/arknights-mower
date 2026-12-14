@@ -208,10 +208,13 @@ def _resident_name(field):
         if abs(w - width) > 4 or abs(h - height) > 2:
             return ""
         sample = cv2.resize(ink[top : top + height, left : left + width], (w, h))
-        score = cv2.matchTemplate(
-            template[y : y + h, x : x + w], sample, cv2.TM_CCORR_NORMED
+        # 字模四周留一像素，样本再多留一像素，平移核对时两边的笔画都计入分数。
+        glyph = cv2.copyMakeBorder(
+            template[y : y + h, x : x + w], 1, 1, 1, 1, cv2.BORDER_CONSTANT
         )
-        return name if score[0, 0] >= 0.8 else ""
+        sample = cv2.copyMakeBorder(sample, 2, 2, 2, 2, cv2.BORDER_CONSTANT)
+        scores = cv2.matchTemplate(sample, glyph, cv2.TM_CCORR_NORMED)
+        return name if scores.max() >= 0.8 else ""
     if not 18 <= height <= 33 or top == 0 or top + height >= len(ink):
         return ""
     # 滚动窗口两端可能截断笔画。模板按可见字高缩放，保留一像素高度误差。
