@@ -719,27 +719,51 @@ def test_capture_disconnect_retries_without_stopping(ui_session, stage, monkeypa
 
 
 @capture_backends
+@pytest.mark.parametrize("detail", [[], [b"0007", b"off"]])
+def test_adb_rejection_survives_disconnect(ui_session, monkeypatch, detail):
+    from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
+
+    def rejected():
+        sock = CaptureSocket(b"")
+        sock.recv = Mock(
+            side_effect=[b"OKAY", b"FAIL", *detail, ConnectionResetError()]
+        )
+        return sock
+
+    use_adb_sockets(ui_session, monkeypatch, rejected)
+    result = ui_session.control.recover()
+    assert not result.ok
+    assert not ui_session.session.adb.actions
+    assert ui_session.session.last.code == "capture_blocked"
+    assert not ui_session.simulator.actions
+
+
+@capture_backends
 @pytest.mark.parametrize(
-    ("display", "width", "height"),
+    ("display", "width", "height", "noisy"),
     [
-        ("Physical size: 1920x1080\nOverride size: 1280x720", 1280, 720),
-        ("Physical size: 1440x2560\nOverride size: 720x1280", 1280, 720),
-        ("Physical size: 2560x1440", 2560, 1440),
+        ("Physical size: 1920x1080\nOverride size: 1280x720", 1280, 720, False),
+        ("Physical size: 1440x2560\nOverride size: 720x1280", 1280, 720, False),
+        ("Physical size: 2560x1440", 2560, 1440, False),
+        ("Physical size: 1440x2560", 2560, 1440, False),
+        ("Physical size: 1440x2560", 2560, 1440, True),
     ],
 )
 def test_matching_wrong_landscape_size_does_not_restart(
-    ui_session, monkeypatch, display, width, height
+    ui_session, monkeypatch, display, width, height, noisy
 ):
     import struct
 
     from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
     from arknights_mower.tests.screenshot_fixtures import gzip_frame, rgba_frame
+    from arknights_mower.utils.device.screenshot import MAX_COMPRESSED_BYTES
 
     env = ui_session
     env.session.adb.size = display
-    output = gzip_frame(
-        struct.pack("<IIII", width, height, 1, 1) + bytes(width * height * 4)
-    )
+    size = width * height * 4
+    pixels = np.random.default_rng(0).bytes(size) if noisy else bytes(size)
+    output = gzip_frame(struct.pack("<IIII", width, height, 1, 1) + pixels)
+    assert (len(output) > MAX_COMPRESSED_BYTES) == noisy
     use_adb_sockets(env, monkeypatch, lambda: CaptureSocket(output))
     for _ in range(4):
         result = env.control.recover()

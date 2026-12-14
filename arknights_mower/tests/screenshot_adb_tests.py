@@ -281,20 +281,23 @@ class ADBCaptureTests(unittest.TestCase):
         self.assertTrue(all(connection.closed for connection in connections))
 
     def test_capture_stops_reading_at_byte_limit_and_closes_socket(self):
-        connections = [
-            CaptureSocket(b"27"),
-            CaptureSocket(b"x" * (MAX_COMPRESSED_BYTES + 2)),
-        ]
-        with (
-            patch(
-                "arknights_mower.utils.device.screenshot.socket.create_connection",
-                side_effect=connections,
-            ),
-            self.assertRaisesRegex(ValueError, "字节上限"),
-        ):
-            capture_adb_frame("chosen-adb", "chosen-serial")
-        self.assertTrue(all(connection.closed for connection in connections))
-        self.assertEqual(bytes(connections[1].output), b"x")
+        for prefix in (b"", gzip_frame(rgba_frame(modern=True))):
+            payload = prefix.ljust(MAX_COMPRESSED_BYTES + 2, b"x")
+            connections = [
+                CaptureSocket(b"27"),
+                CaptureSocket(payload),
+            ]
+            with (
+                self.subTest(has_valid_prefix=bool(prefix)),
+                patch(
+                    "arknights_mower.utils.device.screenshot.socket.create_connection",
+                    side_effect=connections,
+                ),
+                self.assertRaisesRegex(ValueError, "字节上限"),
+            ):
+                capture_adb_frame("chosen-adb", "chosen-serial")
+            self.assertTrue(all(connection.closed for connection in connections))
+            self.assertEqual(bytes(connections[1].output), b"x")
 
     def test_slow_trickle_cannot_reset_the_shared_execution_read_deadline(self):
         now = [0]
