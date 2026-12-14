@@ -7,7 +7,7 @@ from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     agent_card_selected,
 )
-from arknights_mower.utils import segment
+from arknights_mower.utils import config, segment
 from arknights_mower.utils.character_recognize import operator_list
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
@@ -15,6 +15,7 @@ from arknights_mower.utils.selection_order import selection_slot
 from arknights_mower.utils.staffing_overview import (
     FACILITY_ORDER,
     cards,
+    detail_title,
     dorm_names,
     needs_name_refresh,
     overview_tab,
@@ -59,14 +60,21 @@ class StaffingOverview:
         self.titles = {
             "central": "控制中枢",
             "contact": "办公室",
+            "factory": "加工站",
             **{f"dormitory_{i}": f"宿舍{i}" for i in range(1, 5)},
         }
 
-    def _transition_frames(self):
+    def _transition_frames(self, *, scrolling=False):
         """一次操作只发一次输入，首帧未就绪时按性能档位继续观察。"""
         solver = self.solver
         profile = solver.performance_profile
-        deadline = monotonic() + profile.transition_timeout
+        # 滚动停稳要比对两帧。多实例取图慢时，给首帧和复核帧预留取图时间。
+        # 开始观察前固定截止时间，取图和识别都不能反复续期。
+        capture = (config.screenshot_avg or 0) / 1000
+        allowance = profile.transition_timeout if scrolling else 0
+        if not scrolling and capture > profile.screenshot_interval / 1000:
+            allowance = min(profile.transition_timeout, 2 * capture)
+        deadline = monotonic() + profile.transition_timeout + allowance
         for attempt in range(profile.transition_attempts):
             started = monotonic()
             if started >= deadline:
@@ -131,8 +139,12 @@ class StaffingOverview:
         self.room = room
         self.title = self.titles[room]
         self.tab = "rest" if room.startswith("dormitory_") else "work"
-        if self._open_tab() and self.locate(new_dorm=new_dorm) is not None:
+        if not self._open_tab():
+            logger.debug("进驻总览未确认 %s 所在页签", room)
+        elif self.locate(new_dorm=new_dorm) is not None:
             return True
+        else:
+            logger.debug("进驻总览未确认 %s 的位置或选中状态", room)
         self.leave()
         return False
 
@@ -158,7 +170,7 @@ class StaffingOverview:
         # 抬手后可能仍在滚动。用同一张卡片的连续位置核实停稳，避免点到“添加队列”。
         last = None
         was_selected = False
-        for img in self._transition_frames():
+        for img in self._transition_frames(scrolling=True):
             rows = cards(img, self.tab)
             if not rows or rows == previous:
                 last = None
@@ -177,13 +189,20 @@ class StaffingOverview:
         return {}
 
     def _wait_selected(self, before=None):
+        empty = False
         for img in self._transition_frames():
             y = cards(img, self.tab).get(self.title)
             if y is None or not selected(img, self.title, y):
+                empty = False
                 continue
-            if before:
+            if before is not None:
                 after = dorm_names(img)
                 if after is None or not before.isdisjoint(after):
+                    empty = False
+                    continue
+                # 上一间全空时没有姓名可比。白框切换后再确认一次空名单。
+                if not before and not after and not empty:
+                    empty = True
                     continue
             return y
         return None
@@ -197,11 +216,15 @@ class StaffingOverview:
             if self.title in rows:
                 y = rows[self.title]
                 if selected(img, self.title, y):
-                    # 左栏只写“宿舍”。初次定位不能凭已亮起的白框认领现有名单。
-                    return None if new_dorm else y
-                before = dorm_names(img) if self.tab == "rest" else set()
-                if before is None:
-                    return None
+                    if new_dorm:
+                        solver.recog.update()
+                        return self._wait_selected()
+                    return y
+                before = None
+                if self.tab == "rest" and detail_title(img) == "宿舍":
+                    before = dorm_names(img)
+                    if before is None:
+                        return None
                 solver.tap((720, y + 36), interval=0.4)
                 return self._wait_selected(before)
             order = tuple(
@@ -246,7 +269,7 @@ class StaffingOverview:
             return None
         return names
 
-    def read(self, length, need_product):
+    def read(self, length, need_product, *, allow_record_category=False):
         solver = self.solver
         y = self.locate()
         if y is not None:
@@ -259,6 +282,7 @@ class StaffingOverview:
                     y,
                     length,
                     need_product=need_product,
+                    allow_record_category=allow_record_category,
                     selection_names=self._selection_names,
                 )
                 if reading is not None:

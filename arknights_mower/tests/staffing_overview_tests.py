@@ -45,7 +45,12 @@ def show(solver, image):
         ("dorm", "宿舍2", ["伊桑", "松果", "罗比菈塔", "泡普卡", "远山"], None),
     ],
 )
-def test_selected_facility(name, title, agents, product):
+def test_selected_facility(name, title, agents, product, monkeypatch):
+    from arknights_mower.utils import rapidocr
+
+    monkeypatch.setattr(
+        rapidocr, "engine", Mock(side_effect=AssertionError("总览调用了 OCR"))
+    )
     image = frame(name)
     tab = screen.overview_tab(image)
     assert tab == ("rest" if name == "dorm" else "work")
@@ -143,21 +148,21 @@ def test_product_fallback_before_writing_roster(staff):
     assert not s.op_data.facility_states
 
 
+def mock_overview_mood(monkeypatch, mood, seconds):
+    read = screen.read_overview_mood
+    monkeypatch.setattr(
+        screen, "read_overview_mood", lambda crop: read(crop) if crop.any() else mood
+    )
+    monkeypatch.setattr(screen, "read_overview_timer", lambda _: seconds)
+
+
 def test_dorm_reading_uses_capture_time_for_recovery(staff, monkeypatch):
     s = staff
     room = "dormitory_2"
     show(s, frame("dorm"))
     s._overview.room = room
     assert s._overview.enter(room)
-    text = screen._text
-
-    def timer(crop, *args):
-        if crop.shape[:2] == (42, 123) and crop.min() == 0:
-            return "21/24"
-        return text(crop, *args)
-
-    monkeypatch.setattr(screen, "_text", timer)
-    monkeypatch.setattr(screen, "read_overview_timer", lambda _: 3723)
+    mock_overview_mood(monkeypatch, 21, 3723)
     s.recog.img[847:889, 239:565] = 0
     rows = s.get_agent_from_room(room, [2], force_mood=True, read_dorm_evidence=True)
     assert rows[2]["agent"] == "罗比菈塔"
@@ -299,8 +304,10 @@ def test_unverified_dorm_number_is_not_a_navigation_target(monkeypatch, bad):
 
 
 def test_facility_names_and_numbers_do_not_use_ocr(monkeypatch):
+    from arknights_mower.utils import rapidocr
+
     monkeypatch.setattr(
-        screen, "_text", Mock(side_effect=AssertionError("设施标题调用了 OCR"))
+        rapidocr, "engine", Mock(side_effect=AssertionError("总览调用了 OCR"))
     )
     samples = title_samples()
     img = frame("gold")
@@ -484,15 +491,19 @@ def test_dorm_switch_rejects_old_residents_before_writing(staff, occupied):
     assert s._overview.room is None
 
 
-def test_dorm_card_and_empty_slots_must_agree():
+def test_dorm_white_border_identifies_the_room_and_left_panel_identifies_beds():
     image = dorm_one(occupied=False)
-    assert screen.read_overview(image, SAMPLED, "宿舍1", 182, 5) is None
+    assert screen.read_overview(image, SAMPLED, "宿舍2", 420, 5) is None
+    # 列表底部的按钮可以遮住右栏床位，左栏姓名和心情仍完整可读。
+    image[182:383, 946:] = 0
+    result = screen.read_overview(image, SAMPLED, "宿舍1", 182, 5)
+    assert result.slots[-1] == screen.Slot("远山", 24)
     image[751:988, :565] = frame("orundum")[751:988, :565]
     assert all(
         not slot.name
         for slot in screen.read_overview(image, SAMPLED, "宿舍1", 182, 5).slots
     )
-    image[182:383, 946:1096] = image[420:621, 946:1096]
+    image[943:985, :565] = 190
     assert screen.read_overview(image, SAMPLED, "宿舍1", 182, 5) is None
 
 
@@ -555,15 +566,7 @@ def test_overview_mood_cannot_end_or_start_work_rate_sample(staff, monkeypatch):
     op.recall_work_rate = (0.8, start)
     s.recog.capture_started_at = start + timedelta(minutes=30)
     s.recog.img[751:793, 239:565] = 0
-    original = screen._text
-
-    def read(crop, *args):
-        if not crop.any():
-            return "18/24"
-        return original(crop, *args)
-
-    monkeypatch.setattr(screen, "_text", read)
-    monkeypatch.setattr(screen, "read_overview_timer", lambda _: 9 * 3600)
+    mock_overview_mood(monkeypatch, 18, 9 * 3600)
     rows = s.get_agent_from_room(room, read_time_index=[0], force_mood=True)
     assert rows[0]["time"] == s.recog.capture_started_at + timedelta(hours=9)
     assert op.mood == 18
@@ -625,15 +628,7 @@ def test_initial_cards_refine_only_observed_overview_residents(
     s.recog.capture_started_at = datetime.now() - timedelta(seconds=10)
     s._overview.room = room
     assert s._overview.enter(room)
-    text = screen._text
-
-    def timer(crop, *args):
-        if not crop.any():
-            return "21/24"
-        return text(crop, *args)
-
-    monkeypatch.setattr(screen, "_text", timer)
-    monkeypatch.setattr(screen, "read_overview_timer", lambda _: 3723)
+    mock_overview_mood(monkeypatch, 21, 3723)
     if case != "full":
         for i in range(2, 5):
             s.recog.img[751 + i * 48 : 793 + i * 48, 239:565] = 0
@@ -855,6 +850,13 @@ def test_short_name_keeps_dorm_reading_after_pixel_alignment():
     assert screen.dorm_names(image) == {"伊桑", "闪灵", "罗比菈塔", "泡普卡", "远山"}
     reading = screen.read_overview(image, SAMPLED, "宿舍2", 420, 5)
     assert reading.slots[1] == screen.Slot("闪灵", 24)
+
+
+def test_faded_name_on_shaded_background_keeps_ambiguity_checks():
+    name = screen._resident_name(frame("faded_name"))
+    assert name == "斯卡蒂"
+    assert "浊心斯卡蒂" in screen._longer_names(name)
+    assert not screen._resident_name(scrolling_row(4)[:, :199])
 
 
 def test_pixel_alignment_does_not_accept_a_name_at_the_scroll_edge():
@@ -1150,7 +1152,7 @@ def test_unrelated_short_name_cannot_bypass_dorm_switch(staff, offset):
         ("加工站", "workshop_roster", screen.Slot("莱恩哈特", 0)),
     ],
 )
-def test_short_detail_panel_keeps_the_first_resident(title, panel, expected):
+def test_short_detail_panel_keeps_the_first_resident(staff, title, panel, expected):
     image = frame("training")
     y = screen.cards(image, "work")["加工站"]
     if title == "办公室":
@@ -1158,21 +1160,15 @@ def test_short_detail_panel_keeps_the_first_resident(title, panel, expected):
     image[y + 20 : y + 180, 636:645] = 255
     image[454:787, 40:565] = frame(panel)
     assert screen.cards(image, "work")[title] == y
-    assert screen.read_overview(image, SAMPLED, title, y, 1).slots == (expected,)
+    show(staff, image)
+    staff._overview.room = "central"
+    enter_staffing_room(staff, "contact" if title == "办公室" else "factory")
+    assert staff._overview.read(1, False).slots == (expected,)
+    staff.enter_room.assert_not_called()
     assert not screen.needs_name_refresh(image, title)
     image[553:595, 40:239] = 200
     assert screen.needs_name_refresh(image, title)
     assert screen.read_overview(image, SAMPLED, title, y, 1) is None
-
-
-def test_rest_button_cannot_fill_or_hide_the_last_bed():
-    image = frame("dorm")
-    image[789:990, 1618:1768] = frame("covered_bed")
-    assert screen._bed_matches(image, 789, 4, False)
-    assert not screen._bed_matches(image, 789, 4, True)
-    # 加号被遮住时，不能只凭图标缺失判定空床。
-    image[870:918, 1666:1720] = 140
-    assert not screen._bed_matches(image, 789, 4, False)
 
 
 def test_delayed_overview_and_tab_do_not_send_map_or_repeated_taps(staff):
@@ -1300,3 +1296,143 @@ def test_overview_deadline_excludes_new_and_late_frames(
     staff.sleep.side_effect = sleep
     assert not staff._overview._open_tab()
     assert starts == [0.0, 0.5, 1.0, 1.5, 2.0]
+
+
+@pytest.mark.parametrize("still_empty", [False, True])
+def test_dorm_white_border_can_move_before_an_empty_list_refreshes(staff, still_empty):
+    source = dorm_one(occupied=False)
+    source[751:988, :565] = frame("orundum")[751:988, :565]
+    show(staff, source)
+    staff._overview.room = "dormitory_1"
+    stale = frame("dorm")
+    stale[751:988, :565] = source[751:988, :565]
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, stale))
+    staff.recog.update.side_effect = lambda: show(
+        staff, stale if still_empty else frame("dorm")
+    )
+    enter_staffing_room(staff, "dormitory_2")
+    assert staff._overview.read(5, False).slots[0].name == (
+        "" if still_empty else "伊桑"
+    )
+    staff.tap.assert_called_once()
+    staff.recog.update.assert_called_once()
+    staff.enter_room.assert_not_called()
+
+
+def test_already_selected_dorm_confirms_white_border_on_fresh_frame(staff):
+    show(staff, frame("dorm"))
+    staff._overview.room = "central"
+    staff.tap = Mock()
+    staff.recog.update.side_effect = lambda: show(staff, frame("dorm"))
+    enter_staffing_room(staff, "dormitory_2")
+    staff.recog.update.assert_called_once()
+    staff.tap.assert_not_called()
+    staff.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_scroll_deadline_allows_two_slow_frames_but_never_renews(
+    staff, monkeypatch, late
+):
+    from arknights_mower.solvers import staffing_overview
+    from arknights_mower.utils.performance import PERFORMANCE_PRESETS
+
+    staff._selection_profile_snapshot = PERFORMANCE_PRESETS["xhigh"]
+    session = staff._overview
+    session.title, session.tab = "办公室", "work"
+    clock = [0.0]
+    monkeypatch.setattr(staffing_overview, "monotonic", lambda: clock[0])
+    times = iter([1.7, 3.5 if late else 1.5])
+
+    def capture():
+        clock[0] += next(times)
+        show(staff, frame("gold"))
+
+    staff.recog.start = capture
+    staff.recog.update.side_effect = staff.recog.clear
+    rows = session._after_scroll(screen.cards(frame("work"), "work"))
+    assert rows == ({} if late else screen.cards(frame("gold"), "work"))
+    staff.recog.update.assert_called_once()
+
+
+def test_slow_tab_capture_uses_recent_screenshot_cost(staff, monkeypatch):
+    from arknights_mower.solvers import staffing_overview
+    from arknights_mower.utils.performance import PERFORMANCE_PRESETS
+
+    staff._selection_profile_snapshot = PERFORMANCE_PRESETS["xhigh"]
+    staff._overview.tab = "rest"
+    show(staff, frame("work"))
+    clock = [0.0]
+    monkeypatch.setattr(config, "screenshot_avg", 820)
+    monkeypatch.setattr(staffing_overview, "monotonic", lambda: clock[0])
+
+    def capture():
+        clock[0] += 2.8
+        show(staff, dorm_overview())
+
+    staff.recog.start = capture
+    staff.tap = Mock(side_effect=lambda *a, **kw: staff.recog.clear())
+    assert staff._overview._open_tab()
+    staff.tap.assert_called_once_with((1700, 55), interval=0.4)
+
+
+@pytest.mark.parametrize(
+    "switching,product", [(False, "exp3"), (True, "exp3"), (False, "gold")]
+)
+def test_record_category_never_confirms_a_recipe(staff, switching, product):
+    del staff.get_agent_from_room
+    room = "room_1_2"
+    config.conf.product_switching.enable = switching
+    staff.op_data.products[room] = product
+    staff.op_data.global_plan["default_plan"].products[room] = product
+    show(staff, frame("records"))
+    staff._overview.room = room
+    staff._overview.titles[room] = "制造站1"
+    staff._overview._selection_names = Mock(
+        return_value={1: "砾", 2: "杰西卡", 3: "白面鸮"}
+    )
+    assert staff._overview.enter(room)
+    staff.enter_room.side_effect = RuntimeError("进房确认等级")
+    observed = set()
+    observation = {}
+    if switching or product != "exp3":
+        with pytest.raises(RuntimeError, match="进房确认等级"):
+            staff.get_agent_from_room(
+                room, observed_facilities=observed, facility_observation=observation
+            )
+        assert not staff.op_data.facility_states
+    else:
+        rows = staff.get_agent_from_room(
+            room, observed_facilities=observed, facility_observation=observation
+        )
+        assert [row["agent"] for row in rows] == ["砾", "杰西卡", "白面鸮"]
+        assert observation["state_summary"] == "产物为作战记录，等级未确认"
+        assert staff.op_data.facility_states[room]["product"] is None
+        staff.op_data.update_facility_state(
+            room, "manufacture", "exp3", updated_at="2026-12-14T10:00:00"
+        )
+        staff.get_agent_from_room(room, observed_facilities=observed)
+        assert (
+            staff.op_data.facility_states[room]["updated_at"] == "2026-12-14T10:00:00"
+        )
+        staff.enter_room.assert_not_called()
+    assert not observed
+
+
+def test_missing_templates_never_confirm_a_vacancy_or_product(monkeypatch):
+    monkeypatch.setattr(screen, "_label_templates", lambda: {})
+    image = frame("orundum")
+    assert screen._slot(image[751:793], False) is None
+    image = frame("records")
+    assert (
+        screen.read_overview(
+            image,
+            SAMPLED,
+            "制造站1",
+            487,
+            3,
+            need_product=True,
+            allow_record_category=True,
+        )
+        is None
+    )

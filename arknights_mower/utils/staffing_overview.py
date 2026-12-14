@@ -1,6 +1,5 @@
 """进驻总览的设施编号、选中房间和同帧驻员读数。"""
 
-import re
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -9,11 +8,10 @@ from functools import cache
 import cv2
 import numpy as np
 
-from arknights_mower.utils import rapidocr
 from arknights_mower.utils.image import loadres
-from arknights_mower.utils.log import logger
 from arknights_mower.utils.manufacture_digits import (
     read_facility_digit,
+    read_overview_mood,
     read_overview_timer,
 )
 from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
@@ -100,17 +98,29 @@ def overview_tab(img):
     return None
 
 
-def _text(crop, threshold=0.9):
+@cache
+def _label_templates():
+    labels = ("贵金属", "作战记录", "龙门商法", "开采协力", "未进驻")
     try:
-        if rapidocr.engine is None:
-            rapidocr.initialize_ocr()
-        result = rapidocr.engine(crop, use_det=False, use_cls=False, use_rec=True)[0]
-    except (RuntimeError, ValueError, OSError) as error:
-        logger.debug("进驻总览文字识别失败：%s", error)
-        return ""
-    if not result or result[0][1] < threshold:
-        return ""
-    return result[0][0].strip()
+        atlas = loadres("room/overview_labels", gray=True)
+    except (OSError, cv2.error):
+        return {}
+    if atlas is None or atlas.shape != (len(labels) * 33, 120):
+        return {}
+    return dict(zip(labels, np.vsplit(atlas, len(labels)), strict=True))
+
+
+def _label(crop, candidates):
+    gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+    templates = _label_templates()
+    matches = [
+        name
+        for name in candidates
+        if (template := templates.get(name)) is not None
+        and np.ptp(template)
+        and cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED).max() >= 0.85
+    ]
+    return matches[0] if len(matches) == 1 else ""
 
 
 @cache
@@ -181,11 +191,15 @@ def cards(img, tab):
     return rows
 
 
+def detail_title(img):
+    return _facility_title(img[454:509, 40:247], "detail")
+
+
 def selected(img, title, y):
     if title not in FACILITY_ORDER or img[y + 20 : y + 180, 636:645].mean() <= 250:
         return False
     expected = "宿舍" if title.startswith("宿舍") else title
-    return _facility_title(img[454:509, 40:247], "detail") == expected
+    return detail_title(img) == expected
 
 
 def selection_matches(img, title):
@@ -199,7 +213,15 @@ def _resident_name(field):
     """总览只显示 141 像素宽的姓名。长名按可见字形在完整模板中横向定位。"""
     from arknights_mower.utils.character_recognize import OP_SELECT, match_operator_name
 
-    gray = cv2.cvtColor(field[:, 5:146], cv2.COLOR_RGB2GRAY)
+    gray = cv2.cvtColor(field, cv2.COLOR_RGB2GRAY)
+    if gray.min() > 105:
+        # 姓名淡出时左侧阴影可能比笔画还深。先去掉渐变背景，不能放大空白处的噪点。
+        strokes = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((7, 7), np.uint8))
+        if strokes.max() < 20:
+            return ""
+        gray = 255 - cv2.normalize(strokes, None, 0, 255, cv2.NORM_MINMAX)
+        field = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+    gray = gray[:, 5:146]
     _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
     left, top, width, height = cv2.boundingRect(ink)
     # 四个汉字约 122 像素。完整短名沿用原来的整字段匹配。
@@ -286,31 +308,14 @@ def dorm_names(img):
     return names
 
 
-def _bed_matches(img, y, index, occupied):
-    # 卡片下缘的心情图标伸出头像，空床只有居中的白色加号。
-    x = 946 + 168 * index
-    # 列表到底时“干员休整”的白色图标会伸入末床下方，只取心情图标上半段。
-    badge = img[y + 174 : y + 183, x : x + 32].min(axis=2)
-    if occupied:
-        return (badge > 210).mean() > 0.25
-    horizontal = img[y + 101 : y + 108, x + 48 : x + 102].min(axis=2)
-    vertical = img[y + 81 : y + 128, x + 70 : x + 80].min(axis=2)
-    return (
-        (badge > 210).mean() < 0.1
-        and (horizontal > 220).mean() > 0.55
-        and (vertical > 220).mean() > 0.45
-    )
-
-
 def _slot(row, dorm):
-    value = _text(row[:, 239:362])
+    mood_field = row[:, 239:362]
     name_field = row[:, 40:239]
-    if value == "未进驻" and name_field.min() > 105:
-        return Slot()
-    match = re.fullmatch(r"([0-9]|1[0-9]|2[0-4])/24", value)
-    if not match or not (name := _resident_name(name_field)):
+    if name_field.min() > 105 and mood_field.min() > 105:
+        return Slot() if _label(mood_field, ("未进驻",)) else None
+    mood = read_overview_mood(mood_field)
+    if mood is None or not (name := _resident_name(name_field)):
         return None
-    mood = int(match[1])
     ink = row[:, 430:565].mean(axis=2) < 155
     # --:--:-- 的六条横线。不能把无法识别的数字当作已满或已经耗尽。
     blank = (
@@ -327,7 +332,15 @@ def _slot(row, dorm):
 
 
 def read_overview(
-    img, captured_at, title, y, length, *, need_product=False, selection_names=None
+    img,
+    captured_at,
+    title,
+    y,
+    length,
+    *,
+    need_product=False,
+    allow_record_category=False,
+    selection_names=None,
 ):
     dorm = title.startswith("宿舍")
     if not isinstance(captured_at, datetime) or not selected(img, title, y):
@@ -338,8 +351,6 @@ def read_overview(
         slot = _slot(img[top : top + 42], dorm)
         if slot is None:
             return None
-        if dorm and not _bed_matches(img, y, i, bool(slot.name)):
-            return None
         if slot.name:
             if i >= length:
                 return None
@@ -348,12 +359,22 @@ def read_overview(
     product = None
     if title.startswith(("制造站", "贸易站")):
         # 作战记录等级和源石碎片配方须进房核实。
-        label = _text(img[y + 61 : y + 105, 656:789])
+        labels = ("贵金属", "作战记录") if title.startswith("制造站") else _TRADE_LABELS
+        label = _label(img[y + 61 : y + 105, 656:789], labels)
         if title.startswith("制造站") and label == "贵金属":
             product = "gold"
         elif title.startswith("贸易站"):
             product = _TRADE_LABELS.get(label)
-        if need_product and candidates and not product:
+        if (
+            need_product
+            and candidates
+            and not product
+            and not (
+                allow_record_category
+                and title.startswith("制造站")
+                and label == "作战记录"
+            )
+        ):
             return None
     # 长名停在短名片段时先核对同岗头像。换装或遮挡导致匹配不明时整间只进一次选人页。
     if any(len(names) > 1 for names in candidates.values()):

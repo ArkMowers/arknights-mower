@@ -5680,7 +5680,20 @@ class BaseSchedulerSolver(
         if "train" in need_read and facility_levels.get("train") != 0:
             priority_rooms.append("train")
         priority_count = len(priority_rooms)
-        ordered_rooms = priority_rooms + sorted(need_read - set(priority_rooms))
+        # 保留跑单和训练室后的让行点，再进其余计划贸易站，最后打开总览。
+        initial_trade_rooms = set()
+        if initial_calculation:
+            initial_trade_rooms = run_order_rooms | {
+                room
+                for room, slots in self.op_data.plan.items()
+                if room.startswith("room_")
+                and slots
+                and getattr(slots[0], "facility", "") == "贸易站"
+            }
+        ordered_rooms = priority_rooms + sorted(
+            need_read - set(priority_rooms),
+            key=lambda room: (room not in initial_trade_rooms, room),
+        )
         routed_visits = set()
         for room_index in range(len(ordered_rooms)):
             if room_index == priority_count:
@@ -5700,7 +5713,7 @@ class BaseSchedulerSolver(
                     route, routed_visits = _mood_map_route(
                         ordinary_rooms,
                         skipped=skipped,
-                        fixed=set(restoration_observations),
+                        fixed=set(restoration_observations) | initial_trade_rooms,
                     )
                     ordered_rooms[room_index:] = route
             room = ordered_rooms[room_index]
@@ -5767,8 +5780,8 @@ class BaseSchedulerSolver(
                         enter_staffing_room(
                             self,
                             room,
-                            # 普通实时心情初始化也会暂停派单，只有救急启动需要逐房实读。
-                            allow_overview=not (
+                            allow_overview=room not in initial_trade_rooms
+                            and not (
                                 getattr(self, "_emergency_startup_pending", False)
                                 and (
                                     config.conf.automatic_rescue_enable
@@ -20964,15 +20977,33 @@ class BaseSchedulerSolver(
                 and room.startswith("room_")
                 and (calculated_mood or self._product_switching_enabled())
             )
-            overview = session.read(length, capture_product)
+            # 未开启产物切换时，作战记录类别与排班一致即可读驻员，不据此确认等级。
+            overview = session.read(
+                length,
+                capture_product,
+                allow_record_category=(
+                    capture_product
+                    and not self._product_switching_enabled()
+                    and self.op_data.products.get(room) == "exp3"
+                    and self.op_data.facility_product(room) == "exp3"
+                ),
+            )
             if overview and capture_product:
                 facility = FACILITY_TYPE_IDS[session.title[:-1]]
-                self.op_data.update_facility_state(room, facility)
+                occupied = any(slot.name for slot in overview.slots)
+                # 只有类别时保留原配方的采集时间。
+                if not (
+                    facility == "manufacture"
+                    and occupied
+                    and not overview.product
+                    and self.op_data.facility_type(room) == facility
+                ):
+                    self.op_data.update_facility_state(room, facility)
                 if facility != "manufacture":
                     getattr(self, "_routine_drone_pauses", {}).pop(room, None)
                 observed = facility == "power"
                 if not observed:
-                    if any(slot.name for slot in overview.slots):
+                    if occupied and overview.product:
                         observed = self._read_room_facility_product(
                             room,
                             facility,
@@ -20981,13 +21012,17 @@ class BaseSchedulerSolver(
                             facility_observation_scope,
                         )
                     elif facility_observation is not None:
+                        if occupied:
+                            summary = "产物为作战记录，等级未确认"
+                        elif facility == "trade":
+                            summary = "无人进驻，跳过订单读取"
+                        else:
+                            summary = "无人进驻，跳过产物读取"
                         self._start_facility_observation(
                             room,
                             facility_observation,
                             facility_observation_scope,
-                            "无人进驻，跳过订单读取"
-                            if facility == "trade"
-                            else "无人进驻，跳过产物读取",
+                            summary,
                         )
                 if observed and observed_facilities is not None:
                     observed_facilities.add(room)
