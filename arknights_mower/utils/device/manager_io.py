@@ -19,6 +19,10 @@ MAX_COMMAND_OUTPUT = 32 * 1024 * 1024
 COMMAND_CLEANUP_TIMEOUT = 1
 
 
+class ManagerCommandRejected(RuntimeError):
+    """管理器已明确拒绝实例操作。"""
+
+
 class CommandOutputLimit(subprocess.SubprocessError, ValueError):
     """A captured command exceeded its byte budget.
 

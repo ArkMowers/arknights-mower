@@ -224,7 +224,7 @@ def test_dispatch_recovery_retries_preflight_without_restarting_again(
     assert not first.ok and first.error.code == "frame_failed"
     assert env.control._device is env.handle
     assert env.control._restart_failure is failure
-    assert failure.stop_requested and failure.start_requested
+    assert env.session.restart_state.phase == "starting"
     assert env.simulator.actions == ["stop", "start"]
     env.control._check_profile = check
     task = SimpleNamespace(time=datetime(2026, 10, 20, 12, 30))
@@ -340,7 +340,7 @@ def test_cleanup_reconnect_rejects_unconfirmed_original_target(
     assert env.control._device is env.handle
     assert env.control._cleanup_device is env.handle
     assert env.control._restart_failure is failure
-    assert not failure.stop_requested
+    assert env.session.restart_state.phase == "checking"
 
 
 def test_cleanup_retry_observes_transport_despite_rejected_reconnect_ack(ui_session):

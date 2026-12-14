@@ -109,26 +109,45 @@ def test_portrait_capture_restarts_only_after_reconnects_fail(ui_session):
 
 
 @droidcast_session
-def test_repeat_restart_uses_launch_wait_not_full_recovery_timeout(ui_session):
+@pytest.mark.parametrize("next_frame", ["failed", "ready", "portrait"])
+def test_repeat_restart_uses_launch_wait_not_full_recovery_timeout(
+    ui_session, next_frame
+):
     env = ui_session
     env.session.policy = RecoveryPolicy(timeout=180, local_wait=1)
     _, standard = stall_capture(env)
     assert not env.control.capture().ok
 
-    def failed_launch(profile, timeout):
+    def lost_reply(profile, timeout):
         env.simulator.actions.append("start")
         env.simulator.state = "running"
         raise TimeoutError("launch acknowledgement lost")
 
     start = env.simulator.start
-    env.simulator.start = failed_launch
+    env.simulator.start = lost_reply
     assert not env.control.recover().ok
     assert env.simulator.actions == ["stop", "start"]
     env.simulator.start = start
     env.clock.sleep(30)
-    standard.side_effect = ready_after_restart
-    assert env.control.recover().ok
-    assert env.simulator.actions == ["stop", "start"] * 2
+    begin = env.clock.now
+    standard.reset_mock()
+
+    def probe(path, serial, timeout):
+        if next_frame == "failed":
+            return ready_after_restart(path, serial, timeout)
+        if standard.call_count == 1:
+            raise ConnectionResetError("reset")
+        if next_frame == "portrait" and serial == "USB-A":
+            return (1080, 1920)
+        return (1920, 1080)
+
+    standard.side_effect = probe
+    result = env.control.recover()
+    assert result.ok, result.error
+    assert env.clock.now - begin < env.session.policy.timeout
+    assert env.simulator.actions == ["stop", "start"] * (
+        1 if next_frame == "ready" else 2
+    )
 
 
 @droidcast_session
@@ -518,6 +537,34 @@ def timed_capture(env, monkeypatch, *, budget, setup=0):
 
 
 @droidcast_session
+def test_ready_standard_frame_still_checks_distinct_probe(ui_session):
+    env = ui_session
+    _, standard = stall_capture(env)
+    assert not env.control.capture().ok
+    standard.side_effect = None
+    standard.return_value = (1920, 1080)
+    selected = Mock(side_effect=PermissionError("capture denied"))
+    assert not env.control.recover(frame_probe=selected).ok
+    selected.assert_called_once()
+    assert not env.simulator.actions
+
+
+@capture_backends
+def test_successful_standard_probe_is_enough_for_same_endpoint(ui_session, monkeypatch):
+    env = ui_session
+    probe, _ = timed_capture(env, monkeypatch, budget=10)
+    env.session.adb.frame_size = env.session.adb.standard_frame_size
+    assert not env.control.recover().ok
+    env.clock.sleep(30)
+    probe.frame_delay = 7
+    result = env.control.recover()
+    assert result.ok, result.error
+    assert probe.waits == [10, 7]
+    assert not env.simulator.actions
+    assert not env.session.adb.actions
+
+
+@droidcast_session
 @pytest.mark.parametrize(
     ("budget", "setup", "frame_delay", "first_waits"),
     [
@@ -801,6 +848,7 @@ def test_unreadable_display_does_not_turn_landscape_into_restart(ui_session, mis
         assert not result.ok
         assert not env.simulator.actions
     assert adb.display_size.call_count > 3
+    assert not adb.actions
     assert env.session.last.code == (
         "frame_size_mismatch" if missing == "once" else "frame_unconfirmed"
     )
@@ -904,7 +952,7 @@ def test_manager_timeout_invalidates_first_stop(
     assert env.clock.now <= 90
     if not actions and frame_delay is None:
         assert not recovered.ok
-        assert not env.control._restart_failure.stop_requested
+        assert env.session.restart_state.phase == "checking"
         probe.frame_delay = 1
         recovered = env.control.recover()
         assert not env.simulator.actions
@@ -931,7 +979,7 @@ def expire_before_first_stop(env, monkeypatch):
     assert probe.waits == [10] * 4
     assert not env.simulator.actions
     failure = env.control._restart_failure
-    assert failure is not None and not failure.stop_requested
+    assert failure is not None and env.session.restart_state.phase == "checking"
     monkeypatch.setattr(env.simulator, "inspect", inspect)
     env.clock.sleep(30)
 
@@ -1050,7 +1098,7 @@ def test_endpoint_changed_before_first_stop_requires_new_observation(
     assert not env.control.recover().ok
     assert probe.waits == [10] * 5
     assert not env.simulator.actions
-    assert not env.control._restart_failure.stop_requested
+    assert env.session.restart_state.phase == "checking"
 
 
 @droidcast_session
@@ -1103,7 +1151,7 @@ def test_repeat_stop_requires_current_observation(ui_session, monkeypatch, event
     recovered = env.control.recover()
     if event != "manager_timeout":
         assert not recovered.ok
-        assert env.control._restart_failure.start_requested
+        assert env.session.restart_state.phase == "starting"
         recovered = env.control.recover()
     assert recovered.ok, recovered.error
     assert env.simulator.actions == ["stop", "start"]

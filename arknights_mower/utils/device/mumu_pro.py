@@ -16,6 +16,7 @@ from arknights_mower.utils.device.endpoint_identity import (
 )
 from arknights_mower.utils.device.manager_io import (
     MAX_OUTPUT,
+    ManagerCommandRejected,
     run_command,
     with_spawn_callback,
 )
@@ -334,11 +335,12 @@ class MuMuProController:
             if len(output) + len(error) > MAX_OUTPUT or error.strip():
                 raise ValueError("MuMu Pro 操作输出异常")
             document = json.loads(output)
-            if (
-                not isinstance(document, dict)
-                or type(document.get("errcode")) is not int
-                or document["errcode"] != 0
-            ):
+            code = document.get("errcode") if isinstance(document, dict) else None
+            if on_request is not None and type(code) is int and code != 0:
+                raise ManagerCommandRejected(
+                    f"MuMu Pro 关闭命令被拒绝（错误码 {code}）"
+                )
+            if type(code) is not int or code != 0:
                 raise ValueError("MuMu Pro 管理工具未确认操作成功")
             return True
         except (ValueError, OSError, subprocess.SubprocessError) as exc:

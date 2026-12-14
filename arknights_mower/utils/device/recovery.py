@@ -37,13 +37,7 @@ class DeviceStartupCleanupError(DeviceRecoveryError):
 
 
 class InstanceUnresponsiveError(DeviceRecoveryError):
-    """同一次故障保留原实例及已发出的重启动作。"""
-
-    def __init__(self, message):
-        super().__init__(message)
-        self.restart_binding = None
-        self.stop_requested = False
-        self.start_requested = False
+    """原实例的界面或截图持续无响应。"""
 
 
 class UIUnresponsiveError(InstanceUnresponsiveError):

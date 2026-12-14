@@ -255,6 +255,30 @@ class MuMuProDiscoveryTests(unittest.TestCase):
         requested.assert_called_once_with()
         self.assertEqual(self.run.call_args.args[0][1:], ["close", "1"])
 
+    def test_shutdown_distinguishes_rejection_from_unreadable_reply(self):
+        from arknights_mower.utils.device.manager_io import ManagerCommandRejected
+
+        profile = self.selected_profile()
+        query = self.run.side_effect
+        for reply, expected in (
+            (b'{"errcode":1}', ManagerCommandRejected),
+            (b'{"errcode":false}', InstanceBindingError),
+            (b"invalid", InstanceBindingError),
+        ):
+            with self.subTest(reply=reply):
+
+                def run(argv, **options):
+                    if argv[1] == "info":
+                        return query(argv, **options)
+                    options["on_spawn"]()
+                    return subprocess.CompletedProcess(argv, 0, reply, b"")
+
+                self.run.side_effect = run
+                requested = Mock()
+                with self.assertRaises(expected):
+                    self.controller.stop(profile, 8, on_request=requested)
+                requested.assert_called_once_with()
+
     def test_lifecycle_verifies_and_operates_only_selected_instance(self):
         profile = self.selected_profile()
         self.rows[1]["state"] = "stopped"
