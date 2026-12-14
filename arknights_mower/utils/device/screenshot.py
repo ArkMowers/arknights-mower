@@ -14,12 +14,19 @@ from arknights_mower.utils.device.adb_client.server import ADB_SERVER_ADDRESS, g
 from arknights_mower.utils.device.capture_time import CaptureRequest
 from arknights_mower.utils.device.io_budget import io_timeout
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
+from arknights_mower.utils.device.screenshot_backend import FrameSizeMismatch
 
 WIDTH, HEIGHT = 1920, 1080
 MAX_RAW_BYTES = 16 + WIDTH * HEIGHT * 4
 MAX_COMPRESSED_BYTES = MAX_RAW_BYTES + 64 * 1024
 CAPTURE_TIMEOUT = 10
 SCREENCAP_COMMAND = "screencap 2>/dev/null | gzip -1"
+ADB_DISCONNECT_ERRORS = (
+    ConnectionResetError,
+    ConnectionAbortedError,
+    ConnectionRefusedError,
+    BrokenPipeError,
+)
 
 
 class ADBRequestError(ConnectionError):
@@ -68,15 +75,20 @@ def decode_adb_frame(compressed: bytes, *, header_size: int) -> np.ndarray:
         raw = decoder.decompress(compressed, MAX_RAW_BYTES + 1)
     except zlib.error as exc:
         raise ValueError("ADB gzip 帧无法解压") from exc
-    if len(raw) > MAX_RAW_BYTES:
-        raise ValueError("ADB gzip 解压帧超过字节上限")
-    if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
-        raise ValueError("ADB gzip 帧被截断或包含多余数据")
+    # Larger displays can hit the decompression cap. Keep the header dimensions
+    # for comparison with wm size without expanding the rest of the frame.
     if len(raw) < 12:
         raise ValueError("ADB 截图帧头被截断")
     width, height, pixel_format = struct.unpack_from("<III", raw)
     if (width, height) != (WIDTH, HEIGHT):
-        raise ValueError(f"ADB 实际帧尺寸错误：{width}×{height}，需要 1920×1080")
+        raise FrameSizeMismatch(
+            f"ADB 实际帧尺寸错误：{width}×{height}，需要 1920×1080",
+            dimensions=(width, height),
+        )
+    if len(raw) > MAX_RAW_BYTES:
+        raise ValueError("ADB gzip 解压帧超过字节上限")
+    if not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+        raise ValueError("ADB gzip 帧被截断或包含多余数据")
     channels = {1: 4, 2: 4, 3: 3, 4: 2, 5: 4}.get(pixel_format)
     if channels is None:
         raise ValueError(f"ADB 截图像素格式不支持：{pixel_format}")
@@ -112,7 +124,12 @@ def _before_capture():
     """截图命令受理前的连接、SDK 和协议错误不能作为截图失败的依据。"""
     try:
         yield
-    except (ADBRequestError, DeviceRecoveryError, PermissionError):
+    except (
+        ADBRequestError,
+        DeviceRecoveryError,
+        PermissionError,
+        *ADB_DISCONNECT_ERRORS,
+    ):
         raise
     except (OSError, ValueError) as exc:
         raise ADBRequestError(str(exc)) from exc

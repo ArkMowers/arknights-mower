@@ -495,7 +495,7 @@ class NoxSessionTests(unittest.TestCase):
 
         fixture = self.fixture
         for size, code in (
-            ("Physical size: 1280x720", "frame_failed"),
+            ("Physical size: 1280x720", "frame_size_mismatch"),
             ("Physical size: 1920x1080", "frame_failed"),
         ):
             fixture.io.size = size

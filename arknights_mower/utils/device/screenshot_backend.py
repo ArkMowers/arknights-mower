@@ -57,7 +57,9 @@ def screenshot_alternatives(profile, host):
 
 
 class FrameSizeMismatch(ValueError):
-    pass
+    def __init__(self, message, *, dimensions=None):
+        super().__init__(message)
+        self.dimensions = dimensions
 
 
 def validate_frame(frame):
@@ -71,7 +73,8 @@ def validate_frame(frame):
         raise ValueError("截图后端未返回有效的 uint8 RGB 实际帧")
     if frame.shape != (1080, 1920, 3):
         raise FrameSizeMismatch(
-            f"截图实际帧尺寸为 {frame.shape[1]}×{frame.shape[0]}，必须为横屏 1920×1080"
+            f"截图实际帧尺寸为 {frame.shape[1]}×{frame.shape[0]}，必须为横屏 1920×1080",
+            dimensions=(frame.shape[1], frame.shape[0]),
         )
     # A successful, correctly sized black frame is legitimate. Pixel color alone
     # says nothing about capture health or whether the game is loading.

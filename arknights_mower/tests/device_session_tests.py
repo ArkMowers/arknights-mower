@@ -364,6 +364,8 @@ class DeviceSessionTests(unittest.TestCase):
                 "",
             ),
             # The frame itself still gates readiness.
+            ("Physical size: 1280x720", (1280, 720), "booting", "frame_size_mismatch"),
+            ("Physical size: 1920x1080", (1280, 720), "booting", "frame_failed"),
             ("Physical size: 1920x1080", (720, 1280), "booting", "frame_failed"),
             ("Physical size: 1920x1080", None, "booting", "frame_failed"),
             ("Physical size: 1080x1920", (1080, 1920), "booting", "frame_failed"),

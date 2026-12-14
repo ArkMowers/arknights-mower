@@ -26,16 +26,23 @@ from arknights_mower.utils.device.recovery import (
     SessionFailure,
 )
 from arknights_mower.utils.device.screenshot import (
+    ADB_DISCONNECT_ERRORS,
     ADBRequestError,
     IncompleteFrameProbe,
 )
-from arknights_mower.utils.device.screenshot_backend import BLOCKING_BACKEND_CODES
+from arknights_mower.utils.device.screenshot_backend import (
+    BLOCKING_BACKEND_CODES,
+    FrameSizeMismatch,
+)
 from arknights_mower.utils.log import logger
 
 # The decoded frame the 1920x1080 templates require.
 REQUIRED_DISPLAY_SIZE = [1920, 1080]
-# A short probe can be retried. Only frame_failed confirms a capture failure.
-FRAME_WAIT_CODES = frozenset({"frame_failed", "frame_unconfirmed"})
+# Only frame_failed can confirm a restart. Keep checking transient errors and
+# configured display sizes within the original recovery budget.
+FRAME_WAIT_CODES = frozenset(
+    {"frame_failed", "frame_unconfirmed", "frame_size_mismatch"}
+)
 RETRYABLE_WAIT_CODES = FRAME_WAIT_CODES | {"manager_timeout"}
 # The one failure that only says the transaction ran out of time; a verdict with
 # an observed reason is more useful and replaces it wherever one exists.
@@ -1017,8 +1024,6 @@ class DeviceSession:
                 raise
             if isinstance(exc, ManagerQueryTimeout):
                 return False, "manager_timeout", str(exc)
-            if isinstance(exc, IncompleteFrameProbe):
-                return False, "frame_unconfirmed", str(exc)
             if isinstance(exc, (ADBRequestError, PermissionError)):
                 return False, "capture_blocked", str(exc)
             if (
@@ -1034,18 +1039,36 @@ class DeviceSession:
                     message=str(exc),
                 )
                 raise SessionFailure(self.last, str(exc)) from exc
+            if isinstance(exc, (IncompleteFrameProbe, *ADB_DISCONNECT_ERRORS)):
+                return False, "frame_unconfirmed", str(exc)
+            if isinstance(exc, FrameSizeMismatch):
+                return self._frame_size_failure(exc.dimensions, str(exc))
             return False, "frame_failed", str(exc) or "无法取得有效首帧。"
         created = ""
         if isinstance(size, FrameObservation):
             created, size = size.mumu_created_timestamp, size.dimensions
         if not isinstance(size, (list, tuple)) or list(size) != REQUIRED_DISPLAY_SIZE:
-            return (
-                False,
-                "frame_failed",
-                "截图实际帧不是横屏 1920×1080，请修正显示设置后重试。",
+            return self._frame_size_failure(
+                size, "截图实际帧不是横屏 1920×1080，请修正显示设置后重试。"
             )
         self.pin_mumu_creation_time(self.profile, created)
         return True, "", ""
+
+    def _frame_size_failure(self, size, message):
+        # 显示设置和实际横屏画面一致时，重启无法纠正配置。竖屏仍可能是唤醒后未旋转。
+        if (
+            self._display_size
+            and self._display_size[0] > self._display_size[1]
+            and isinstance(size, (list, tuple))
+            and list(size) == self._display_size
+        ):
+            width, height = size
+            return (
+                False,
+                "frame_size_mismatch",
+                f"当前横屏尺寸为 {width}×{height}，请将显示设置改为 1920×1080。",
+            )
+        return False, "frame_failed", message
 
     def ensure_ready(
         self, *, deadline: float | None = None, frame_probe=None, prepare_target=None
