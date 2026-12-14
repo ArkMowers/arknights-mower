@@ -290,8 +290,17 @@ def test_batch_reuses_overview_then_exits_to_map(staff):
     }.get(key)
 
     def tap(point, **kwargs):
-        state = {button: "work", (720, 815): "records", (1700, 55): "dorm"}[point]
-        show(s, frame(state))
+        state = {
+            button: "work",
+            (720, 815): "records",
+            (1700, 55): "dorm",
+            (720, 456): "dorm",
+        }[point]
+        image = frame(state)
+        if point == (1700, 55):
+            image[440:600, 636:645] = 210
+            image[751:988, :565] = 190
+        show(s, image)
 
     s.tap = Mock(side_effect=tap)
 
@@ -304,6 +313,147 @@ def test_batch_reuses_overview_then_exits_to_map(staff):
 
     visit(s)
     s.enter_room.assert_not_called()
-    assert s.tap.call_count == 3
+    assert s.tap.call_count == 4
     s.back.assert_called_once()
     assert s._overview is None
+
+
+def dorm_one(*, occupied):
+    image = frame("dorm")
+    image[202:362, 636:645] = 255
+    image[440:600, 636:645] = 210
+    if occupied:
+        image[182:383, 946:] = image[420:621, 946:]
+    return image
+
+
+@pytest.mark.parametrize("occupied", [True, False])
+def test_dorm_switch_rejects_old_residents_before_writing(staff, occupied):
+    s = staff
+    room = "dormitory_1"
+    show(s, frame("dorm"))
+    s._overview.room = "dormitory_2"
+    old = s.op_data.get_current_room(room, True)
+    s.tap = Mock(side_effect=lambda *a, **kw: show(s, dorm_one(occupied=occupied)))
+    s.enter_room.side_effect = RuntimeError("改为进房核对")
+    with pytest.raises(RuntimeError, match="改为进房核对"):
+        enter_staffing_room(s, room)
+        s.get_agent_from_room(room, force_mood=True)
+    s.tap.assert_called_once_with((720, 218), interval=0.4)
+    s.enter_room.assert_called_once_with(room)
+    assert s.op_data.get_current_room(room, True) == old
+    assert s._overview.room is None
+
+
+def test_dorm_card_and_empty_slots_must_agree():
+    image = dorm_one(occupied=False)
+    assert screen.read_overview(image, SAMPLED, "宿舍1", 182, 5) is None
+    image[751:988, :565] = frame("orundum")[751:988, :565]
+    assert all(
+        not slot.name
+        for slot in screen.read_overview(image, SAMPLED, "宿舍1", 182, 5).slots
+    )
+    image[182:383, 946:1096] = image[420:621, 946:1096]
+    assert screen.read_overview(image, SAMPLED, "宿舍1", 182, 5) is None
+
+
+def test_dorm_switch_accepts_other_five_residents(staff):
+    s = staff
+    show(s, frame("dorm"))
+    s._overview.room = "dormitory_2"
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    s.tap = Mock(side_effect=lambda *a, **kw: show(s, target))
+    enter_staffing_room(s, "dormitory_1")
+    rows = s.get_agent_from_room("dormitory_1", force_mood=True)
+    assert [r["agent"] for r in rows] == ["砾", "杰西卡", "白面鸮", "香草", "调香师"]
+    s.enter_room.assert_not_called()
+
+
+def test_empty_manufacture_without_facility_in_plan_skips_routine_drone(staff):
+    s = staff
+    room = "room_3_2"
+    config.conf.product_switching.enable = False
+    s.op_data.config.drone_room = room
+    assert not s.op_data.mood_calculation_enabled
+    assert s._work_room_facility(room) is None
+    image = frame("gold")
+    image[751:988, :565] = frame("orundum")[751:988, :565]
+    s._overview.room = room
+    s._overview.titles[room] = "制造站2"
+    show(s, image)
+    assert s._overview.enter(room)
+    s.get_agent_from_room(room)
+    assert s._confirmed_empty_manufacture_room(room)
+    assert s.op_data.facility_product(room) is None
+    s.refresh_facility_state.assert_not_called()
+
+
+def test_overview_mood_cannot_end_or_start_work_rate_sample(staff, monkeypatch):
+    s = staff
+    room = "room_3_2"
+    s.op_data.plan[room].append(Room("芬", "", []))
+    s._overview.room = room
+    s._overview.titles[room] = "制造站2"
+    show(s, frame("gold"))
+    assert s._overview.enter(room)
+    s.get_agent_from_room(room, force_mood=True)
+    op = s.op_data.operators["香草"]
+    start = datetime.now() - timedelta(minutes=30)
+    op.mood, op.time_stamp, op.work_rate_sample_eligible = 19, start, True
+    op.depletion_rate = 0.8
+    op.recall_work_rate = (0.8, start)
+    s.recog.capture_started_at = start + timedelta(minutes=30)
+    s.recog.img[751:793, 239:565] = 0
+    original = screen._text
+
+    def read(crop, *args):
+        if not crop.any():
+            return "18/24" if crop.shape[1] == 123 else "09:00:00"
+        return original(crop, *args)
+
+    monkeypatch.setattr(screen, "_text", read)
+    rows = s.get_agent_from_room(room, read_time_index=[0], force_mood=True)
+    assert rows[0]["time"] == s.recog.capture_started_at + timedelta(hours=9)
+    assert op.mood == 18
+    assert op.depletion_rate == 0.8
+    assert op.recall_work_rate == (0.8, start)
+    assert not op.work_rate_sample_eligible
+    later = op.time_stamp + timedelta(hours=1)
+    s.op_data.update_detail(op.name, 16, room, 0, True, sampled_at=later)
+    assert op.depletion_rate == 0.8
+    assert op.recall_work_rate == (0.8, start)
+    s.op_data.update_detail(
+        op.name, 15, room, 0, True, sampled_at=later + timedelta(hours=1)
+    )
+    assert op.depletion_rate == 1
+    assert op.recall_work_rate[0] == 1
+
+
+def test_overview_inputs_invalidate_frame_with_real_solver_methods(monkeypatch):
+    from arknights_mower.utils import solver
+
+    monkeypatch.setattr(solver, "csleep", lambda _: None)
+    s = object.__new__(solver.BaseSolver)
+    s.device = Mock()
+    s.recog = Recognizer(s.device)
+    s.recog.check_current_focus = Mock()
+    for action in (
+        lambda: s.tap((720, 456), interval=0.4),
+        lambda: s.swipe_noinertia((1250, 820), (0, -460), interval=0.35),
+        lambda: s.swipe_noinertia((750, 540), (360, 0), interval=0.5),
+        lambda: s.back(0.4),
+    ):
+        show(s, frame("work"))
+        s.recog.scene = Scene.INFRA_ARRANGE
+        new = frame("dorm")
+        s.device.screencap.return_value = (
+            None,
+            new,
+            cv2.cvtColor(new, cv2.COLOR_RGB2GRAY),
+        )
+        action()
+        assert s.recog.scene == Scene.UNDEFINED
+        assert s.recog.img is new
+    assert s.device.screencap.call_count == 4

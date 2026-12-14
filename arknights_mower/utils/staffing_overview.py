@@ -102,6 +102,37 @@ def selection_matches(img, title):
     return _text(img[134:202, 40:280]) == title
 
 
+def dorm_names(img):
+    """切换宿舍前后，两个房间不应同时出现同一名住客。"""
+    from arknights_mower.utils.character_recognize import match_operator_name
+
+    names = set()
+    for i in range(5):
+        field = img[751 + 48 * i : 793 + 48 * i, 40:239]
+        if field.min() > 105:
+            continue
+        name = match_operator_name(field, dark_text=True)
+        if not name:
+            return None
+        names.add(name)
+    return names
+
+
+def _bed_matches(img, y, index, occupied):
+    # 卡片下缘的心情图标伸出头像，空床只有居中的白色加号。
+    x = 946 + 168 * index
+    badge = img[y + 174 : y + 189, x : x + 32].min(axis=2)
+    if occupied:
+        return (badge > 210).mean() > 0.25
+    horizontal = img[y + 101 : y + 108, x + 48 : x + 102].min(axis=2)
+    vertical = img[y + 81 : y + 128, x + 70 : x + 80].min(axis=2)
+    return (
+        (badge > 210).mean() < 0.1
+        and (horizontal > 220).mean() > 0.55
+        and (vertical > 220).mean() > 0.45
+    )
+
+
 def _slot(row, dorm):
     from arknights_mower.utils.character_recognize import match_operator_name
 
@@ -139,6 +170,8 @@ def read_overview(img, captured_at, title, y, length):
     for i in range(5):
         slot = _slot(img[751 + 48 * i : 793 + 48 * i], dorm)
         if slot is None or slot.name in names:
+            return None
+        if dorm and not _bed_matches(img, y, i, bool(slot.name)):
             return None
         if slot.name:
             if i >= length:

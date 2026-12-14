@@ -242,6 +242,7 @@ def save_action_to_sqlite_decorator(func):
         *,
         group_transitions=None,
         sampled_at=None,
+        learn_work_rate=True,
     ):
         agent = self.operators[name]  # 干员
 
@@ -256,6 +257,8 @@ def save_action_to_sqlite_decorator(func):
         )
         if sampled_at is not None:
             recovery_context["sampled_at"] = sampled_at
+        if not learn_work_rate:
+            recovery_context["learn_work_rate"] = False
         result = func(
             self,
             name,

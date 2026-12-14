@@ -21677,6 +21677,9 @@ class BaseSchedulerSolver(
                 )
                 if charge_transition:
                     record_kwargs["preserve_depletion_rate"] = True
+                if overview is not None and not retain_dorm_time and update_time:
+                    # 整数心情跨档不能证明实际消耗了一整点。
+                    record_kwargs["learn_work_rate"] = False
                 record_kwargs.update(recovery_context)
                 if batch_dorm:
                     sampled_at = overview.captured_at if overview else datetime.now()
@@ -21858,12 +21861,17 @@ class BaseSchedulerSolver(
             empty_roster
             and room.startswith("room_")
             and room == self.drone_room
-            and isinstance(counted_rgb, np.ndarray)
             and self._work_room_facility(room) is None
-            and self.detect_room() == room
-            and self.detect_room_type() == "制造站"
+            and (
+                (overview is not None and session.title.startswith("制造站"))
+                or (
+                    isinstance(counted_rgb, np.ndarray)
+                    and self.detect_room() == room
+                    and self.detect_room_type() == "制造站"
+                )
+            )
         ):
-            # 旧排班可能未标注设施类型，直接核对刚读完的房间标题。
+            # 旧排班可能缺少类型。即使未启用产物刷新，也要跳过空制造站的定期加速。
             self.op_data.update_facility_state(room, "manufacture")
         batch = (
             self.op_data.mood_model.apply_dorm_readings(
@@ -23246,6 +23254,7 @@ class BaseSchedulerSolver(
                         allow_overview=(
                             not choose_error
                             and not restoring_order
+                            and self.task is not None
                             and self.task.type != TaskTypes.SWITCH_PRODUCT
                             and self._is_ordinary_facility_arrangement(self.task)
                         ),

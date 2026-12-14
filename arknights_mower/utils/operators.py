@@ -2171,6 +2171,7 @@ class Operators:
         *,
         group_transitions=None,
         sampled_at=None,
+        learn_work_rate=True,
     ):
         """更新对象的详细信息，并记录到SQLite数据库
         参数:
@@ -2181,6 +2182,7 @@ class Operators:
         update_time(bool, 可选): 是否更新时间戳，默认为
         False 是否刷新时间
         preserve_depletion_rate(bool): 临时充能换位保留工作消耗速度，仍更新心情采样。
+        learn_work_rate(bool): 此次心情能否作为工作消耗速度观测的起点或终点。
 
         返回: index 如果需要读取时间 None"""
         agent = self.operators[name]
@@ -2209,17 +2211,19 @@ class Operators:
             from arknights_mower.utils.recall_estimates import observe_work_rate
 
             reading_time = sampled_at or datetime.now()
-            learned_rate = observe_work_rate(
-                agent,
-                mood,
-                current_room,
-                current_index,
-                reading_time,
-                preserve=preserve_depletion_rate or mood == 0,
-            )
+            learned_rate = None
+            if learn_work_rate:
+                learned_rate = observe_work_rate(
+                    agent,
+                    mood,
+                    current_room,
+                    current_index,
+                    reading_time,
+                    preserve=preserve_depletion_rate or mood == 0,
+                )
             agent.mood_is_prediction = False
             agent.work_rate_sample_eligible = (
-                not preserve_depletion_rate and 0 < mood < 24
+                learn_work_rate and not preserve_depletion_rate and 0 < mood < 24
             )
             if learned_rate is not None:
                 agent.depletion_rate = learned_rate

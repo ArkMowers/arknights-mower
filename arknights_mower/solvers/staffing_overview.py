@@ -7,6 +7,7 @@ from arknights_mower.utils.log import logger
 from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.staffing_overview import (
     cards,
+    dorm_names,
     overview_tab,
     read_overview,
     selected,
@@ -109,18 +110,19 @@ class StaffingOverview:
             ):
                 return False
             solver.tap(button, interval=0.5)
+        new_dorm = room.startswith("dormitory_") and self.room != room
         self.room = room
         self.title = self.titles[room]
         self.tab = "rest" if room.startswith("dormitory_") else "work"
         tab = overview_tab(solver.recog.img)
         if tab and tab != self.tab:
             solver.tap((1700 if self.tab == "rest" else 1450, 55), interval=0.4)
-        if self.locate() is not None:
+        if self.locate(new_dorm=new_dorm) is not None:
             return True
         self.leave()
         return False
 
-    def locate(self):
+    def locate(self, *, new_dorm=False):
         solver = self.solver
         visited = set()
         for _ in range(10):
@@ -134,13 +136,22 @@ class StaffingOverview:
                     img = solver.recog.img
                     if cards(img, self.tab).get(self.title) != y:
                         return None
-                if not selected(img, self.title, y):
-                    solver.tap((720, y + 36), interval=0.4)
-                    img = solver.recog.img
-                    y = cards(img, self.tab).get(self.title)
-                if y is not None and selected(img, self.title, y):
-                    return y
-                return None
+                if selected(img, self.title, y):
+                    # 左栏只写“宿舍”。初次定位不能凭已亮起的白框认领现有名单。
+                    return None if new_dorm else y
+                before = dorm_names(img) if self.tab == "rest" else set()
+                if before is None:
+                    return None
+                solver.tap((720, y + 36), interval=0.4)
+                img = solver.recog.img
+                y = cards(img, self.tab).get(self.title)
+                if y is None or not selected(img, self.title, y):
+                    return None
+                if before:
+                    after = dorm_names(img)
+                    if after is None or not before.isdisjoint(after):
+                        return None
+                return y
             order = tuple(index for name in rows if (index := _order(name)) is not None)
             if not order or order in visited:
                 return None
