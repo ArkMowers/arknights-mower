@@ -104,22 +104,30 @@ def training_idle_on_map(img):
     )
 
 
-def work_titles(img, rooms):
-    """按地图从上到下、从左到右编号。未看到前一间的色条时不能推断后面的编号。"""
+def _map_work_type(img, position):
+    x, y = map(int, position[0])
+    if x < 0 or x + 30 > 1920 or y < 0 or y + 100 > 1080:
+        return None
+    strip = img[y + 28 : y + 100, x + 10 : x + 23].astype(int)
+    for name, color in _COLORS.items():
+        if (np.abs(strip - color).max(axis=2) < 32).mean() > 0.8:
+            return name
+    return None
+
+
+def work_titles(img=None, rooms=None, *, planned=None):
+    """按排班表从 B101 到 B303 分类型编号，地图只补缺失的类型。"""
+    if planned is None:
+        planned = {room: "" for room in rooms if room.startswith("room_")}
     counts = Counter()
     titles = {}
-    for room in sorted(key for key in rooms if key.startswith("room_")):
-        x, y = map(int, rooms[room][0])
-        if x < 0 or x + 30 > 1920 or y < 0 or y + 100 > 1080:
+    for room, name in sorted(planned.items()):
+        if name not in _COLORS and img is not None and room in rooms:
+            name = _map_work_type(img, rooms[room])
+        if name not in _COLORS:
             break
-        strip = img[y + 28 : y + 100, x + 10 : x + 23].astype(int)
-        for name, color in _COLORS.items():
-            if (np.abs(strip - color).max(axis=2) < 32).mean() > 0.8:
-                counts[name] += 1
-                titles[room] = name + str(counts[name])
-                break
-        else:
-            break
+        counts[name] += 1
+        titles[room] = name + str(counts[name])
     return titles
 
 
