@@ -841,6 +841,21 @@ def test_free_bed_selection_confirms_idle_before_clicking(staff, monkeypatch, sl
     assert s._select_named_card.call_args.args[0] == "结城理"
 
 
+def test_short_name_keeps_dorm_reading_after_pixel_alignment():
+    image = frame("dorm")
+    # 总览实图中“闪灵”占 59 × 28 像素，缩放到选人页字模大小后笔画偏移一行。
+    image[799:841, 40:239] = frame("shining_name")
+    assert screen.dorm_names(image) == {"伊桑", "闪灵", "罗比菈塔", "泡普卡", "远山"}
+    reading = screen.read_overview(image, SAMPLED, "宿舍2", 420, 5)
+    assert reading.slots[1] == screen.Slot("闪灵", 24)
+
+
+def test_pixel_alignment_does_not_accept_a_name_at_the_scroll_edge():
+    field = frame("shining_name")
+    field[:, 5:146] = field[:, 7:148].copy()
+    assert screen._resident_name(field) == ""
+
+
 def scrolling_row(index):
     # 模拟器同一岗位的开头、中段、末尾、淡出和消失帧。
     rows = frame("scrolling_names")
