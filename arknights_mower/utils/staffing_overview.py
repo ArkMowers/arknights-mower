@@ -209,18 +209,6 @@ def selection_matches(img, title):
     )
 
 
-def empty_selection_prompt(img):
-    """已选卡可能在屏外，空名单还须看到左栏的“点击干员以查看详情”。"""
-    try:
-        prompt = loadres("room/selection_no_operator", gray=True)
-    except (OSError, cv2.error):
-        return False
-    if prompt is None or prompt.shape != (38, 301) or not np.ptp(prompt):
-        return False
-    field = cv2.cvtColor(img[424:480, 126:450], cv2.COLOR_RGB2GRAY)
-    return cv2.matchTemplate(field, prompt, cv2.TM_CCOEFF_NORMED).max() >= 0.85
-
-
 def _resident_name(field):
     """总览只显示 141 像素宽的姓名。长名按可见字形在完整模板中横向定位。"""
     from arknights_mower.utils.character_recognize import OP_SELECT, match_operator_name

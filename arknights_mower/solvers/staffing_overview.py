@@ -17,7 +17,6 @@ from arknights_mower.utils.staffing_overview import (
     cards,
     detail_title,
     dorm_names,
-    empty_selection_prompt,
     needs_name_refresh,
     overview_tab,
     read_overview,
@@ -257,10 +256,7 @@ class StaffingOverview:
         img = solver.recog.img
         names = {}
         try:
-            page = operator_list(img)
-            if not page:
-                return None
-            for name, scope in page:
+            for name, scope in operator_list(img):
                 state = agent_card_selected(img, scope)
                 if state is None:
                     return None
@@ -269,19 +265,16 @@ class StaffingOverview:
                     if not name or number is None or number in names:
                         return None
                     names[number] = name
-            if not names and (
-                any(not name for name, _ in page) or not empty_selection_prompt(img)
-            ):
-                return None
         finally:
             solver.back(interval=0.5)
         if self._wait_selected() is None:
             return None
-        return names
+        # 已选干员可能都在屏外，左栏的查看详情提示也不能证明名单为空。
+        return names or None
 
     def _verify_dorm_switch(self):
         names = self._selection_names()
-        if names is None:
+        if not names:
             return None
         # 选人页核对房号和选中顺序。回到总览后仍按左栏实读，不用旧空名单更新床位。
         for img in self._transition_frames():

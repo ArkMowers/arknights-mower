@@ -1299,7 +1299,7 @@ def test_overview_deadline_excludes_new_and_late_frames(
 
 
 @pytest.mark.parametrize(
-    "result", ["updated", "stale", "empty", "unreadable", "immediate", "offscreen"]
+    "result", ["updated", "stale", "no_blue", "unreadable", "immediate", "offscreen"]
 )
 def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, result):
     from unittest.mock import call
@@ -1319,23 +1319,23 @@ def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, resu
     stale[420:621, 946:] = 0
     page = np.zeros_like(stale)
     page[134:202, 40:220] = title_samples()[9, :, :180]
-    if result == "empty":
-        page[433:471, 138:439] = screen.loadres("room/selection_no_operator")
-    elif result == "offscreen":
-        # 横滑后已选卡全部在屏外，左侧仍显示干员详情。
-        visible = cv2.imread(
-            str(FIXTURES.parent / "selection/dorm_right_edge_20261010.png")
-        )
-        page[202:960, :570] = cv2.cvtColor(visible[202:960, :570], cv2.COLOR_BGR2RGB)
     names = ["伊桑", "松果", "罗比菈塔", "泡普卡", "远山"]
-    cards = list(zip(names, range(1, 6))) if result != "unreadable" else []
-    monkeypatch.setattr(staffing_overview, "operator_list", lambda img: cards)
-    monkeypatch.setattr(
-        staffing_overview,
-        "agent_card_selected",
-        lambda img, i: result not in ("empty", "offscreen"),
-    )
-    monkeypatch.setattr(staffing_overview, "selection_slot", lambda img, i: i)
+    if result == "offscreen":
+        # 列表末尾的可见卡都没有蓝框，左侧也显示“点击干员以查看详情”。
+        tail = cv2.imread(str(FIXTURES.parent / "selection/tail_held_20261010.jpg"))
+        page[202:] = cv2.cvtColor(tail[202:], cv2.COLOR_BGR2RGB)
+        cards = staffing_overview.operator_list(page)
+        assert cards and all(
+            name and staffing_overview.agent_card_selected(page, scope) is False
+            for name, scope in cards
+        )
+    else:
+        cards = list(zip(names, range(1, 6))) if result != "unreadable" else []
+        monkeypatch.setattr(staffing_overview, "operator_list", lambda img: cards)
+        monkeypatch.setattr(
+            staffing_overview, "agent_card_selected", lambda img, i: result != "no_blue"
+        )
+        monkeypatch.setattr(staffing_overview, "selection_slot", lambda img, i: i)
     staff.scene.return_value = Scene.INFRA_ARRANGE_ORDER
     staff.find.side_effect = lambda key, **kw: key == "confirm_blue"
     staff.back_to_infrastructure = Mock()
@@ -1349,7 +1349,7 @@ def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, resu
         staff, frame("dorm") if result == "updated" else stale
     )
     staff.enter_room.side_effect = RuntimeError("进房复核")
-    if result in ("stale", "unreadable", "offscreen"):
+    if result in ("stale", "unreadable", "no_blue", "offscreen"):
         with pytest.raises(RuntimeError, match="进房复核"):
             enter_staffing_room(staff, room)
             staff.get_agent_from_room(room, force_mood=True)
@@ -1357,9 +1357,7 @@ def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, resu
     else:
         enter_staffing_room(staff, room)
         rows = staff.get_agent_from_room(room, force_mood=True)
-        assert [row["agent"] for row in rows] == (
-            [""] * 5 if result == "empty" else names
-        )
+        assert [row["agent"] for row in rows] == names
         staff.enter_room.assert_not_called()
     taps = [call((720, 456), interval=0.4)]
     if result != "immediate":
