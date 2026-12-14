@@ -699,3 +699,45 @@ def test_dorm_card_skips_new_full_runner_and_selects_next_candidate(
     assert chosen == ["红"]
     instance.tap.assert_called_once()
     assert instance.tap.call_args.args == (page[1][1],)
+
+
+@pytest.mark.parametrize("padding", [False, True])
+@pytest.mark.parametrize("cached", [False, True])
+def test_unverified_idle_card_does_not_end_mood_search(solver, padding, cached):
+    from arknights_mower.utils.csleep import MowerExit
+
+    instance, _ = solver
+    data = instance.op_data
+    data.operators["红"].time_stamp = None
+    data.unverified_idle.add("红")
+    if cached:
+        data.dorm_mood_estimates["红"] = (6 if padding else 24, datetime.now(), False)
+    scan = instance.scan_agent.side_effect
+
+    def screen(names, **kwargs):
+        if not (kwargs.get("skip_full_mood") or kwargs.get("require_full_mood")):
+            return scan(names, **kwargs)
+        assert "红" in names
+        page = [("红", None)]
+        assert not BaseMixin.observe_agent_moods(
+            instance,
+            page,
+            ["红"],
+            kwargs["mood_estimates"],
+            kwargs.get("skip_full_mood", False),
+            require_full=padding,
+            verify_idle=kwargs["verify_idle"],
+        )
+        return [], page
+
+    instance.scan_agent.side_effect = screen
+    instance.swipe_agent_page.side_effect = MowerExit()
+    with pytest.raises(MowerExit):
+        instance.choose_agent(
+            instance.task.plan[ROOM],
+            ROOM,
+            recovery_padding=padding,
+            dorm_mood_candidates=None if padding else ["红", "空爆"],
+        )
+    instance.swipe_agent_page.assert_called_once()
+    assert not data.idle_dorm_search_exhausted

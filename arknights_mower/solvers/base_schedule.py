@@ -20042,6 +20042,8 @@ class BaseSchedulerSolver(
                     )
                 raise
 
+        # 未核实空闲的卡片不会更新预估，旧值不能作为当前页的停搜依据。
+        pending_idle = getattr(self.op_data, "unverified_idle", ())
         if free_num and recovery_padding:
             from arknights_mower.utils.dorm_skills import is_single_recovery_manager
 
@@ -20079,6 +20081,7 @@ class BaseSchedulerSolver(
                 # 降序页面出现合格黄脸后，后续没有满心情者可补足垫位。
                 if page_index == max_swipe or any(
                     name in candidates
+                    and name not in pending_idle
                     and (estimate := estimates.get(name)) is not None
                     and estimate[0] < 24
                     for name, _ in page
@@ -20214,7 +20217,13 @@ class BaseSchedulerSolver(
                 )
                 observation = None
                 if screening and not selected_name:
-                    visible = [name for name, _ in ret if name in candidates]
+                    visible = [
+                        name
+                        for name, _ in ret
+                        if name in candidates
+                        and name not in pending_idle
+                        and name not in rejected
+                    ]
                     # 心情升序的首个合格候选已是满条，其后的候选不必逐个试住。
                     if (
                         visible
