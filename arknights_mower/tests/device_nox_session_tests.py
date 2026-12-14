@@ -101,6 +101,8 @@ class NoxTransport:
     def run(self, argv, **kwargs):
         self.calls.append((argv, kwargs))
         if argv[0] == str(self.player):
+            if kwargs.get("on_spawn"):
+                kwargs["on_spawn"]()
             if argv[1:] != ["-clone:Nox_2", "-quit"]:
                 raise AssertionError(argv)
             self.lifecycle.append(("quit", "Nox_2"))

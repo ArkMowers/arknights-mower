@@ -887,6 +887,8 @@ class MuMuManagerReplay:
         action = argv[-1]
         if argv[1] == "info":
             return subprocess.CompletedProcess(argv, 0, self.info(), b"")
+        if kwargs.get("on_spawn"):
+            kwargs["on_spawn"]()
         self.calls.append((action, self.state()))
         if action == "shutdown_player":
             self.stopping_at = self._clock.now
@@ -937,24 +939,23 @@ class MuMuRestartReplayTests(unittest.TestCase):
             ),
         )
 
-    def test_only_a_dispatched_shutdown_survives_a_timeout(self):
-        for stage in ("query", "dispatch"):
+    def test_only_a_dispatched_shutdown_requires_exit_confirmation(self):
+        from arknights_mower.utils.device.manager_io import run_manager_command
+
+        for stage in ("query", "spawn", "dispatch"):
             with self.subTest(stage=stage):
                 vendor = MuMuManagerReplay(self.clock)
                 stopping = False
-                timed_out = False
+                failed = False
 
                 def run(argv, **options):
-                    nonlocal timed_out
-                    if (
-                        stopping
-                        and not timed_out
-                        and (
-                            (stage == "query" and argv[1] == "info")
-                            or (stage == "dispatch" and argv[-1] == "shutdown_player")
-                        )
-                    ):
-                        timed_out = True
+                    nonlocal failed
+                    query = argv[1] == "info"
+                    if stopping and not failed and query == (stage == "query"):
+                        failed = True
+                        if stage == "spawn":
+                            missing = Path(argv[0]).with_name("missing-manager.exe")
+                            return run_manager_command([str(missing)], **options)
                         if stage == "dispatch":
                             vendor(argv, **options)
                         raise subprocess.TimeoutExpired(argv, options["timeout"])
@@ -976,10 +977,15 @@ class MuMuRestartReplayTests(unittest.TestCase):
                     policy=RecoveryPolicy(timeout=60, local_wait=1),
                 )
                 session.bind(self.profile)
-                with self.assertRaises(SessionFailure):
+                with self.assertRaises(SessionFailure) as failure:
                     session.ensure_ready()
-                self.assertTrue(timed_out)
+                self.assertTrue(failed)
+                if stage == "spawn":
+                    self.assertIsInstance(
+                        failure.exception.__cause__, FileNotFoundError
+                    )
                 self.assertEqual(len(vendor.calls), int(stage == "dispatch"))
+                self.assertEqual(session._pending_stop is not None, stage == "dispatch")
                 self.assertEqual(session.ensure_ready().state, "ready")
                 self.assertEqual(
                     vendor.calls,

@@ -14,7 +14,10 @@ from arknights_mower.utils.device.endpoint_identity import (
     run_endpoint_command,
 )
 from arknights_mower.utils.device.io_budget import io_timeout
-from arknights_mower.utils.device.manager_io import run_manager_command
+from arknights_mower.utils.device.manager_io import (
+    run_manager_command,
+    with_spawn_callback,
+)
 from arknights_mower.utils.device.nox_discovery import (
     VBOX_NS,
     nox_inventory,
@@ -77,14 +80,11 @@ class _NoxObservation:
         return io_timeout(min(3, available))
 
     def command(self, argv, *, adb=False, on_request=None):
-        timeout = self.remaining()
-        if on_request is not None:
-            on_request()
         try:
             output = run_endpoint_command(
                 argv,
-                timeout=timeout,
-                run=self.reader.run,
+                timeout=self.remaining(),
+                run=with_spawn_callback(self.reader.run, on_request),
                 probe=self.reader.probe,
                 monotonic=self.reader.monotonic,
                 adb=adb,

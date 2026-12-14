@@ -46,6 +46,8 @@ class WaydroidTests(unittest.TestCase):
         def run(argv, **kwargs):
             self.commands.append(argv)
             if argv[1:] == ["session", "stop"]:
+                if kwargs.get("on_spawn"):
+                    kwargs["on_spawn"]()
                 self.output = self.fixtures["stopped"]["status"]
                 self.metadata = {}
                 return subprocess.CompletedProcess(argv, 0, b"", b"")

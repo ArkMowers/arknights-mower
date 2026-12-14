@@ -19,7 +19,11 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     InstanceEndpointPending,
 )
-from arknights_mower.utils.device.manager_io import MAX_OUTPUT, run_manager_command
+from arknights_mower.utils.device.manager_io import (
+    MAX_OUTPUT,
+    run_manager_command,
+    with_spawn_callback,
+)
 from arknights_mower.utils.device.preflight import PreflightError
 from arknights_mower.utils.device.session import InstanceObservation
 from arknights_mower.utils.path import resolve_config_path
@@ -123,13 +127,11 @@ class WaydroidController:
         return remaining
 
     def _command(self, argv, deadline, *, on_request=None):
+        run = with_spawn_callback(self.run, on_request)
         try:
-            timeout = min(self._remaining(deadline), COMMAND_TIMEOUT)
-            if on_request is not None:
-                on_request()
-            result = self.run(
+            result = run(
                 argv,
-                timeout=timeout,
+                timeout=min(self._remaining(deadline), COMMAND_TIMEOUT),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=True,

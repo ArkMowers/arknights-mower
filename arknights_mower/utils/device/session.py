@@ -531,7 +531,7 @@ class DeviceSession:
         """一次关停及配对启动共用一次恢复动作和同一截止时间。"""
 
         def stopping():
-            # 适配器完成只读核验后才会发出关停命令，回执丢失也不能重发。
+            # 关停进程已创建，回执丢失也不能重发。
             self.record_restart_failure(failure)
             failure.stop_requested = True
             failure.start_requested = False

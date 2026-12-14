@@ -792,6 +792,8 @@ def test_ui_restart_retains_permission_when_first_creation_time_is_added(
     def run(argv, **kwargs):
         if argv[1] == "api":
             starting = argv[-1] == "launch_player"
+            if not starting:
+                kwargs["on_spawn"]()
             state["running"] = starting
             state["launches" if starting else "shutdowns"] += 1
             if creation_phase == "stop_confirmation":

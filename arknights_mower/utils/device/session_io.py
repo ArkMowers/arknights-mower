@@ -21,7 +21,11 @@ from arknights_mower.utils.device.endpoint_identity import (
 from arknights_mower.utils.device.genymotion import GenymotionController
 from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
 from arknights_mower.utils.device.ldplayer_endpoint import LDPlayerEndpointResolver
-from arknights_mower.utils.device.manager_io import run_command, run_manager_command
+from arknights_mower.utils.device.manager_io import (
+    run_command,
+    run_manager_command,
+    with_spawn_callback,
+)
 from arknights_mower.utils.device.mumu12ipc.paths import resolve_mumu_paths
 from arknights_mower.utils.device.mumu_discovery import parse_mumu_instances
 from arknights_mower.utils.device.mumu_info import validate_mumu_manual_serial
@@ -77,9 +81,8 @@ class _CommandWindow:
         bound = self._command_timeout if timeout is None else timeout
         if bound is not None:
             remaining = min(remaining, bound)
-        if on_request is not None:
-            on_request()
-        result = self._run(
+        run = with_spawn_callback(self._run, on_request)
+        result = run(
             argv,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

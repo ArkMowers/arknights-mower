@@ -242,7 +242,14 @@ class MuMuProDiscoveryTests(unittest.TestCase):
         with self.assertRaises(InstanceBindingError):
             self.controller.stop(profile, 8, on_request=requested)
         requested.assert_not_called()
-        self.run.side_effect = [query([self.manager, "info", "1"]), timeout]
+
+        def lost_reply(argv, **options):
+            if argv[1] == "info":
+                return query(argv, **options)
+            options["on_spawn"]()
+            raise timeout
+
+        self.run.side_effect = lost_reply
         with self.assertRaises(InstanceBindingError):
             self.controller.stop(profile, 8, on_request=requested)
         requested.assert_called_once_with()
