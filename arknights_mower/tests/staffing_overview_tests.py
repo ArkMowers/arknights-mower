@@ -26,13 +26,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "overview"
 
 
 def frame(name):
-    image = cv2.cvtColor(cv2.imread(str(FIXTURES / f"{name}.webp")), cv2.COLOR_BGR2RGB)
-    # 原始脱敏图遮掉了岗位头像，只补回核对短名所需的灰度区域。
-    samples = {"records": (487, 0), "gold": (132, 78), "trade": (767, 156)}
-    if name in samples:
-        y, offset = samples[name]
-        image[y + 44 : y + 122, 1140:1238] = frame("slot_samples")[offset : offset + 78]
-    return image
+    return cv2.cvtColor(cv2.imread(str(FIXTURES / f"{name}.webp")), cv2.COLOR_BGR2RGB)
 
 
 def show(solver, image):
@@ -56,7 +50,9 @@ def test_selected_facility(name, title, agents, product):
     tab = screen.overview_tab(image)
     assert tab == ("rest" if name == "dorm" else "work")
     y = screen.cards(image, tab)[title]
-    result = screen.read_overview(image, SAMPLED, title, y, 5)
+    verify = Mock(return_value=dict(enumerate(agents, 1)))
+    result = screen.read_overview(image, SAMPLED, title, y, 5, selection_names=verify)
+    assert verify.call_count == int(name in ("records", "gold", "trade"))
     assert result.product == product
     assert [slot.name for slot in result.slots] == agents + [""] * (5 - len(agents))
     assert [slot.mood for slot in result.slots if slot.name] == [
@@ -173,7 +169,7 @@ def test_dorm_reading_uses_capture_time_for_recovery(staff, monkeypatch):
     s.read_operator_time.assert_not_called()
 
 
-def test_arrange_via_avatar_and_read_back_empty_station(staff):
+def test_arrange_from_overview_and_read_back_empty_station(staff):
     s = staff
     room = "room_3_2"
     config.conf.product_switching.enable = True
@@ -186,6 +182,7 @@ def test_arrange_via_avatar_and_read_back_empty_station(staff):
     after = before.copy()
     after[751:988, :565] = frame("orundum")[751:988, :565]
     show(s, before)
+    s._overview._selection_names = Mock(return_value={1: "香草", 2: "调香师"})
     del s.get_agent_from_room
     s._overview.enter(room)
     s.get_agent_from_room(room, force_mood=True)
@@ -339,6 +336,9 @@ def test_batch_reuses_overview_then_exits_to_map(staff):
     @staffing_batch
     def visit(solver):
         enter_staffing_room(solver, "room_1_2")
+        solver._overview._selection_names = Mock(
+            return_value={1: "砾", 2: "杰西卡", 3: "白面鸮"}
+        )
         assert solver._overview.read(3, False).slots[0].name == "砾"
         enter_staffing_room(solver, "dormitory_2")
         assert solver._overview.read(5, False).slots[0].name == "伊桑"
@@ -396,11 +396,13 @@ def test_dorm_switch_accepts_other_five_residents(staff):
     target = dorm_one(occupied=True)
     target[751:895, 40:239] = frame("records")[751:895, 40:239]
     target[895:985, 40:239] = frame("gold")[751:841, 40:239]
-    target[226:304, 1140:1238] = frame("slot_samples")[:78]
-    target[226:304, 1644:1742] = frame("slot_samples")[78:156]
+    s._overview._selection_names = Mock(
+        return_value={1: "砾", 2: "杰西卡", 3: "白面鸮", 4: "香草", 5: "调香师"}
+    )
     s.tap = Mock(side_effect=lambda *a, **kw: show(s, target))
     enter_staffing_room(s, "dormitory_1")
     rows = s.get_agent_from_room("dormitory_1", force_mood=True)
+    s._overview._selection_names.assert_called_once()
     assert [r["agent"] for r in rows] == ["砾", "杰西卡", "白面鸮", "香草", "调香师"]
     s.enter_room.assert_not_called()
 
@@ -431,6 +433,7 @@ def test_overview_mood_cannot_end_or_start_work_rate_sample(staff, monkeypatch):
     s._overview.room = room
     s._overview.titles[room] = "制造站2"
     show(s, frame("gold"))
+    s._overview._selection_names = Mock(return_value={1: "香草", 2: "调香师"})
     assert s._overview.enter(room)
     s.get_agent_from_room(room, force_mood=True)
     op = s.op_data.operators["香草"]
@@ -851,40 +854,100 @@ def test_cropped_scroll_cannot_supply_a_short_name(index, shift):
     assert possibles is None or "纯烬艾雅法拉" in possibles
 
 
-@pytest.mark.parametrize("second", ["still", "scrolling", "shifted"])
-def test_short_name_matching_long_suffix_needs_new_evidence(staff, second):
+def short_name_frame(name):
     from arknights_mower.utils.character_recognize import OP_SELECT
 
-    s = staff
     image = frame("orundum")
     image[751:793, 40:565] = scrolling_row(2)
     field = image[751:793, 40:239]
     field[:] = 199
-    template = OP_SELECT["艾雅法拉"]
+    template = OP_SELECT[name]
     x, y, w, h = cv2.boundingRect(template)
     field[10 : 10 + h, 7 : 7 + w][template[y : y + h, x : x + w] > 0] = 51
+    assert screen._resident_name(field) == name
+    return image
+
+
+@pytest.mark.parametrize(
+    "short,full", [("凯尔希", "凯尔希·思衡托"), ("艾雅法拉", "纯烬艾雅法拉")]
+)
+def test_short_name_requires_independent_selection(short, full):
+    image = short_name_frame(short)
+    y = screen.cards(image, "work")["贸易站1"]
+    for name in (short, full):
+        result = screen.read_overview(
+            image, SAMPLED, "贸易站1", y, 3, selection_names=lambda: {1: name}
+        )
+        assert result.slots[0].name == name
+    assert screen.read_overview(image, SAMPLED, "贸易站1", y, 3) is None
+
+
+@pytest.mark.parametrize(
+    "case", ["long", "no_number", "no_border", "other_room", "wrong_return"]
+)
+def test_selection_verifies_resident_without_changing_roster(staff, case):
+    s = staff
+    image = short_name_frame("艾雅法拉")
     show(s, image)
     session = s._overview
     session.room = "room_1_1"
     session.titles[session.room] = "贸易站1"
     assert session.enter(session.room)
+    # 选人页只保留房间标题、姓名条、边框和进驻序号。
+    page = frame("selected_name")
+    if case == "no_number":
+        page[158:246, 746:820] = 0
+    if case == "no_border":
+        page[113:122, 609:834] = 0
+        page[528:536, 609:834] = 0
+        page[113:536, 609:617] = 0
+        page[113:536, 826:834] = 0
+    if case == "other_room":
+        page[134:202, 40:280] = frame("selection")
 
-    def refresh():
-        updated = image.copy()
-        if second == "scrolling":
-            updated[751:793, 40:565] = scrolling_row(1)
-        elif second == "shifted":
-            updated[751:793, 40:239] = np.roll(field, 1, axis=1)
-        show(s, updated)
+    def tap(*args, **kwargs):
+        show(s, page)
+        s.recog.capture_started_at = SAMPLED + timedelta(seconds=1)
 
-    s.recog.update.side_effect = refresh
+    s.tap = Mock(side_effect=tap)
+    s.back_to_infrastructure = Mock()
+    s.back.side_effect = lambda *a, **kw: show(
+        s, frame("gold") if case == "wrong_return" else image
+    )
+    s.scene.return_value = Scene.INFRA_ARRANGE_ORDER
+    s.find.side_effect = lambda key, **kw: key == "confirm_blue"
     result = session.read(3, False)
-    s.recog.update.assert_called_once()
-    if second != "scrolling":
+    s.tap.assert_called_once()
+    s.choose_agent.assert_not_called()
+    s.tap_confirm.assert_not_called()
+    if case == "long":
+        s.back.assert_called_once()
+        assert result.captured_at == SAMPLED
+        assert result.slots[0].name == "纯烬艾雅法拉"
+        assert result.slots[0].mood == 23
+        assert result.slots[0].seconds > 0
+        s.enter_room.assert_not_called()
+    else:
         assert result is None
         s.enter_room.assert_called_once_with("room_1_1")
-    else:
-        assert result.slots[0].name == "纯烬艾雅法拉"
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        {2: "调香师"},
+        {1: "调香师", 2: "香草"},
+        {1: "砾", 2: "调香师"},
+        {1: "香草", 2: "调香师", 3: "砾"},
+    ],
+)
+def test_selection_must_agree_with_entire_roster(names):
+    assert (
+        screen.read_overview(
+            frame("gold"), SAMPLED, "制造站2", 132, 3, selection_names=lambda: names
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -949,25 +1012,3 @@ def test_unrelated_short_name_cannot_bypass_dorm_switch(staff, offset):
         enter_staffing_room(s, "dormitory_1")
         s.get_agent_from_room("dormitory_1", force_mood=True)
     assert s.op_data.get_current_room("dormitory_1", True) == old
-
-
-@pytest.mark.parametrize("case", ["covered", "other_slot", "missing", "flat"])
-def test_short_name_needs_its_own_avatar(monkeypatch, case):
-    from arknights_mower.utils import resource_pkg
-
-    image = frame("records")
-    if case == "covered":
-        image[531:609, 1140:1238] = 0
-    elif case == "other_slot":
-        image[531:609, 1140:1238] = frame("slot_samples")[78:156]
-    elif case == "flat":
-        from arknights_mower.utils import image as image_utils
-
-        monkeypatch.setattr(
-            image_utils, "loadimg", lambda *a, **kw: np.zeros((96, 96), dtype=np.uint8)
-        )
-    else:
-        monkeypatch.setattr(
-            resource_pkg, "resource_ui_path", lambda _: FIXTURES / "missing.webp"
-        )
-    assert screen.read_overview(image, SAMPLED, "制造站1", 487, 3) is None

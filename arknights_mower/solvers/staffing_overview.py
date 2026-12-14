@@ -2,9 +2,15 @@
 
 from functools import wraps
 
+from arknights_mower.solvers.base_mixin import (
+    AgentSelectionNotReady,
+    agent_card_selected,
+)
 from arknights_mower.utils import segment
+from arknights_mower.utils.character_recognize import operator_list
 from arknights_mower.utils.log import logger
-from arknights_mower.utils.recognize import Recognizer, Scene
+from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
+from arknights_mower.utils.selection_order import selection_slot
 from arknights_mower.utils.staffing_overview import (
     cards,
     dorm_names,
@@ -168,33 +174,57 @@ class StaffingOverview:
                 return None
         return None
 
+    def _selection_names(self):
+        solver = self.solver
+        try:
+            solver._open_room_selection(self.room)
+        except (RecognizeError, AgentSelectionNotReady) as error:
+            logger.debug("进驻总览未核实选人页：%s", error)
+            return None
+
+        img = solver.recog.img
+        names = {}
+        try:
+            for name, scope in operator_list(img):
+                state = agent_card_selected(img, scope)
+                if state is None:
+                    return None
+                if state:
+                    number = selection_slot(img, scope)
+                    if not name or number is None or number in names:
+                        return None
+                    names[number] = name
+        finally:
+            solver.back(interval=0.5)
+        img = solver.recog.img
+        y = cards(img, self.tab).get(self.title)
+        if y is None or not selected(img, self.title, y):
+            return None
+        return names
+
     def read(self, length, need_product):
         solver = self.solver
         y = self.locate()
         if y is not None:
-            img = solver.recog.img
-            reading = read_overview(
-                img, solver.recog.capture_started_at, self.title, y, length
-            )
-            if reading is None and needs_name_refresh(img):
-                # 姓名消失或与长名片段重合时只补一帧，重新核对房间和整份名单。
-                solver.recog.update()
+            for attempt in range(2):
                 img = solver.recog.img
-                if cards(img, self.tab).get(self.title) == y:
-                    reading = read_overview(
-                        img,
-                        solver.recog.capture_started_at,
-                        self.title,
-                        y,
-                        length,
-                    )
-            if reading is not None and not (
-                need_product
-                and self.title.startswith(("贸易站", "制造站"))
-                and not reading.product
-                and any(slot.name for slot in reading.slots)
-            ):
-                return reading
+                reading = read_overview(
+                    img,
+                    solver.recog.capture_started_at,
+                    self.title,
+                    y,
+                    length,
+                    need_product=need_product,
+                    selection_names=self._selection_names,
+                )
+                if reading is not None:
+                    return reading
+                if attempt or not needs_name_refresh(img):
+                    break
+                # 姓名淡出时只补一帧，重新核对房间和整份名单。
+                solver.recog.update()
+                if cards(solver.recog.img, self.tab).get(self.title) != y:
+                    break
         room = self.room
         logger.debug("进驻总览未核实 %s 的完整读数，进入房间复核", room)
         self.leave()

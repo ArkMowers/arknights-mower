@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 import cv2
@@ -102,7 +102,7 @@ def selected(img, title, y):
 
 
 def selection_matches(img, title):
-    return _text(img[134:202, 40:280]) == title
+    return _text(img[134:202, 40:220]) == title
 
 
 def _resident_name(field):
@@ -174,40 +174,13 @@ def _longer_names(name):
     }
 
 
-def _avatar_matches(img, y, index, name):
-    """只核实有歧义的短名。头像资源缺失、换装或遮挡时由房间复核。"""
-    from arknights_mower.utils.image import loadimg
-    from arknights_mower.utils.path import get_internal_path
-    from arknights_mower.utils.resource_pkg import resource_ui_path
-
-    asset = f"avatar/{name}.webp"
-    path = resource_ui_path(asset)
-    if path is None:
-        path = get_internal_path("ui/public") / asset
-        if not path.is_file():
-            path = get_internal_path("ui/dist") / asset
-    try:
-        avatar = loadimg(str(path), gray=True)
-        if avatar is None:
-            return False
-        # 避开头像边框、心情图标和下方的工作状态文字。
-        sample = cv2.resize(avatar, (150, 150))[25:95, 32:118]
-        x = 946 + 168 * index
-        slot = cv2.cvtColor(img[y + 44 : y + 122, x + 26 : x + 124], cv2.COLOR_RGB2GRAY)
-        if np.ptp(sample) == 0 or np.ptp(slot) == 0:
-            return False
-        return cv2.matchTemplate(slot, sample, cv2.TM_CCOEFF_NORMED).max() >= 0.82
-    except (OSError, cv2.error, ValueError):
-        return False
-
-
 def needs_name_refresh(img):
     for y in _SLOT_TOPS:
         # 姓名消失时心情数字仍为深色，空位的“未进驻”为浅色。
         if img[y : y + 42, 239:362].min() > 105:
             continue
         field = img[y : y + 42, 40:239]
-        if field.min() > 105 or _longer_names(_resident_name(field)):
+        if field.min() > 105:
             return True
     return False
 
@@ -269,25 +242,24 @@ def _slot(row, dorm):
     return Slot(name, mood, seconds) if seconds else None
 
 
-def read_overview(img, captured_at, title, y, length):
+def read_overview(
+    img, captured_at, title, y, length, *, need_product=False, selection_names=None
+):
     dorm = title.startswith("宿舍")
     if not isinstance(captured_at, datetime) or not selected(img, title, y):
         return None
     slots = []
-    names = set()
+    candidates = {}
     for i, top in enumerate(_SLOT_TOPS):
         slot = _slot(img[top : top + 42], dorm)
-        if slot is None or slot.name in names:
+        if slot is None:
             return None
         if dorm and not _bed_matches(img, y, i, bool(slot.name)):
-            return None
-        # 动画停顿时两帧也可能完全一样，不能用重复的姓名像素确认身份。
-        if _longer_names(slot.name) and not _avatar_matches(img, y, i, slot.name):
             return None
         if slot.name:
             if i >= length:
                 return None
-            names.add(slot.name)
+            candidates[i + 1] = {slot.name} | _longer_names(slot.name)
         slots.append(slot)
     product = None
     if title.startswith(("制造站", "贸易站")):
@@ -297,4 +269,17 @@ def read_overview(img, captured_at, title, y, length):
             product = "gold"
         elif title.startswith("贸易站"):
             product = _TRADE_LABELS.get(label)
+        if need_product and candidates and not product:
+            return None
+    # 滚动停顿时连续截图也可能只看到短名。按进驻序号核对整间房的已选干员。
+    if any(len(names) > 1 for names in candidates.values()):
+        confirmed = selection_names() if selection_names else None
+        if not confirmed or confirmed.keys() != candidates.keys():
+            return None
+        for number, name in confirmed.items():
+            if name not in candidates[number]:
+                return None
+            slots[number - 1] = replace(slots[number - 1], name=name)
+    if len({slot.name for slot in slots if slot.name}) != len(candidates):
+        return None
     return OverviewReading(tuple(slots[:length]), captured_at, product)
