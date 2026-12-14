@@ -22,9 +22,11 @@ from arknights_mower.utils.device.genymotion import GenymotionController
 from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
 from arknights_mower.utils.device.ldplayer_endpoint import LDPlayerEndpointResolver
 from arknights_mower.utils.device.manager_io import (
+    ManagerCommandRejected,
     run_command,
     run_manager_command,
-    with_spawn_callback,
+    signed_exit_code,
+    with_shutdown_callback,
 )
 from arknights_mower.utils.device.mumu12ipc.paths import resolve_mumu_paths
 from arknights_mower.utils.device.mumu_discovery import parse_mumu_instances
@@ -81,7 +83,7 @@ class _CommandWindow:
         bound = self._command_timeout if timeout is None else timeout
         if bound is not None:
             remaining = min(remaining, bound)
-        run = with_spawn_callback(self._run, on_request)
+        run = with_shutdown_callback(self._run, on_request)
         result = run(
             argv,
             stdout=subprocess.PIPE,
@@ -349,9 +351,7 @@ class ProductionSessionADB:
         )
 
 
-def _manager_succeeded(output, instance_id):
-    if re.search(r"\b(error|failed|failure|invalid|not found)\b", output, re.I):
-        return False
+def _manager_succeeded(output, instance_id, *, stopping):
     if output.startswith("{"):
         result = json.loads(output)
         if instance_id in result:
@@ -360,18 +360,17 @@ def _manager_succeeded(output, instance_id):
             return False
         for key in ("code", "err_code", "error_code", "result_code"):
             if key in result and result[key] != 0:
+                if stopping and type(result[key]) is int:
+                    raise ManagerCommandRejected(
+                        f"模拟器关闭命令被拒绝（错误码 {result[key]}）"
+                    )
                 return False
-    return True
+    return not re.search(r"\b(error|failed|failure|invalid|not found)\b", output, re.I)
 
 
 def _numeric_index(profile):
     if not profile.instance_id.isdecimal():
         raise ValueError("模拟器实例编号必须为非负整数")
-
-
-def _signed_exit_code(code: int) -> int:
-    """A negative vendor code reaches Python as an unsigned 32-bit value."""
-    return code - (1 << 32) if code > 0x7FFFFFFF else code
 
 
 class _InstanceManager:
@@ -402,7 +401,7 @@ class _InstanceManager:
         try:
             return self.window.run(argv, on_request=on_request)
         except subprocess.CalledProcessError as exc:
-            code = _signed_exit_code(exc.returncode)
+            code = signed_exit_code(exc.returncode)
             raise RuntimeError(
                 f"模拟器{operation}命令被拒绝（退出码 {code}），"
                 "请检查模拟器管理器后重试。"
@@ -430,7 +429,9 @@ class _MuMuManager(_InstanceManager):
             "启动" if start else "关闭",
             on_request=on_request,
         )
-        return _manager_succeeded(output, self.profile.instance_id)
+        return _manager_succeeded(
+            output, self.profile.instance_id, stopping=on_request is not None
+        )
 
     def inspect(self, *, require_endpoint=True):
         profile = self.profile
@@ -514,7 +515,9 @@ class _LDPlayerManager(_InstanceManager):
             "启动" if start else "关闭",
             on_request=on_request,
         )
-        return _manager_succeeded(output, self.profile.instance_id)
+        return _manager_succeeded(
+            output, self.profile.instance_id, stopping=on_request is not None
+        )
 
     def inspect(self):
         return self.endpoint_resolver.inspect(
@@ -545,7 +548,9 @@ class _NoxManager(_InstanceManager):
             argv = [str(player), f"-clone:{self.profile.instance_id}", "-quit"]
         output = current.command(argv, on_request=on_request)
         return _manager_succeeded(
-            output.decode("utf-8", "replace"), self.profile.instance_id
+            output.decode("utf-8", "replace"),
+            self.profile.instance_id,
+            stopping=on_request is not None,
         )
 
     def inspect(self):

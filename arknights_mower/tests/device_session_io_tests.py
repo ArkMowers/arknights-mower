@@ -939,10 +939,46 @@ class MuMuRestartReplayTests(unittest.TestCase):
             ),
         )
 
+    def test_rejected_shutdown_rechecks_original_binding_and_can_retry(self):
+        for rejection in ("exit", "code"):
+            with self.subTest(rejection=rejection):
+                vendor = MuMuManagerReplay(self.clock)
+                requests = []
+
+                def run(argv, **options):
+                    if argv[-1] == "shutdown_player":
+                        requests.append(argv)
+                        if len(requests) == 1:
+                            options["on_spawn"]()
+                            if rejection == "exit":
+                                raise subprocess.CalledProcessError(8, argv)
+                            return subprocess.CompletedProcess(
+                                argv, 0, b'{"code":1}', b""
+                            )
+                    return vendor(argv, **options)
+
+                session = DeviceSession(
+                    RestartedTransportADB(vendor),
+                    ProductionSimulator(run=run, monotonic=self.clock.monotonic),
+                    clock=self.clock,
+                    policy=RecoveryPolicy(timeout=60, local_wait=1),
+                )
+                session.bind(self.profile)
+                with self.assertRaises(SessionFailure):
+                    session.ensure_ready()
+                self.assertEqual(len(requests), 1)
+                self.clock.sleep(30)
+                self.assertEqual(session.ensure_ready().state, "ready")
+                self.assertEqual(requests, [requests[0]] * 2)
+                self.assertEqual(
+                    vendor.calls,
+                    [("shutdown_player", "running"), ("launch_player", "stopped")],
+                )
+
     def test_only_a_dispatched_shutdown_requires_exit_confirmation(self):
         from arknights_mower.utils.device.manager_io import run_manager_command
 
-        for stage in ("query", "spawn", "dispatch"):
+        for stage in ("query", "spawn", "dispatch", "malformed", "signal"):
             with self.subTest(stage=stage):
                 vendor = MuMuManagerReplay(self.clock)
                 stopping = False
@@ -956,8 +992,14 @@ class MuMuRestartReplayTests(unittest.TestCase):
                         if stage == "spawn":
                             missing = Path(argv[0]).with_name("missing-manager.exe")
                             return run_manager_command([str(missing)], **options)
-                        if stage == "dispatch":
+                        if stage != "query":
                             vendor(argv, **options)
+                        if stage == "malformed":
+                            return subprocess.CompletedProcess(
+                                argv, 0, b'{"code":', b""
+                            )
+                        if stage == "signal":
+                            raise subprocess.CalledProcessError(-9, argv)
                         raise subprocess.TimeoutExpired(argv, options["timeout"])
                     return vendor(argv, **options)
 
@@ -984,8 +1026,9 @@ class MuMuRestartReplayTests(unittest.TestCase):
                     self.assertIsInstance(
                         failure.exception.__cause__, FileNotFoundError
                     )
-                self.assertEqual(len(vendor.calls), int(stage == "dispatch"))
-                self.assertEqual(session._pending_stop is not None, stage == "dispatch")
+                dispatched = stage not in {"query", "spawn"}
+                self.assertEqual(len(vendor.calls), int(dispatched))
+                self.assertEqual(session.restart_state is not None, dispatched)
                 self.assertEqual(session.ensure_ready().state, "ready")
                 self.assertEqual(
                     vendor.calls,
