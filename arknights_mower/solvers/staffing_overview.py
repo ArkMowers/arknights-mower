@@ -37,7 +37,10 @@ def _order(title):
 def staffing_batch(function):
     @wraps(function)
     def run(solver, *args, **kwargs):
-        if not isinstance(getattr(solver, "recog", None), Recognizer):
+        # 经验速率需要同一岗位的连续精读，不能用总览的整数心情替代。
+        if not isinstance(getattr(solver, "recog", None), Recognizer) or not getattr(
+            solver.op_data, "mood_calculation_enabled", False
+        ):
             return function(solver, *args, **kwargs)
         previous = getattr(solver, "_overview", None)
         session = StaffingOverview(solver)

@@ -107,6 +107,7 @@ def test_work_room_numbers_stop_at_first_unknown_strip():
 @pytest.fixture
 def staff(incident):
     s, _, _ = incident
+    config.conf.test_mood_calculation = True
     s.recog = Recognizer(None)
     s.recog.update = Mock()
     s._overview = StaffingOverview(s)
@@ -271,6 +272,31 @@ def test_selection_title_must_match_room_number(staff):
     s.tap_confirm.assert_not_called()
 
 
+@pytest.mark.parametrize("calculated", [False, True])
+@pytest.mark.parametrize("action", ["read", "arrange"])
+def test_only_calculated_batches_try_overview(staff, calculated, action):
+    from unittest.mock import call
+
+    from arknights_mower.utils.csleep import MowerExit
+
+    s = staff
+    s._overview = None
+    config.conf.test_mood_calculation = calculated
+    config.conf.product_switching.enable = True
+    s._initial_mood_refresh_rooms = {"central"}
+    s.enter_room.side_effect = MowerExit()
+    s.task.plan = {"central": ["歌蕾蒂娅"]}
+    # 模拟总览入口不可见，两种模式都应进入房间。
+    with pytest.raises(MowerExit):
+        if action == "read":
+            s._read_agent_mood(rooms={"central"})
+        else:
+            s.agent_arrange(s.task.plan)
+    assert (call("infra_overview") in s.find.call_args_list) is calculated
+    s.enter_room.assert_called_once_with("central")
+    assert s._overview is None
+
+
 def test_batch_reuses_overview_then_exits_to_map(staff):
     from arknights_mower.solvers.staffing_overview import staffing_batch
 
@@ -376,7 +402,7 @@ def test_empty_manufacture_without_facility_in_plan_skips_routine_drone(staff):
     room = "room_3_2"
     config.conf.product_switching.enable = False
     s.op_data.config.drone_room = room
-    assert not s.op_data.mood_calculation_enabled
+    assert s.op_data.mood_calculation_enabled
     assert s._work_room_facility(room) is None
     image = frame("gold")
     image[751:988, :565] = frame("orundum")[751:988, :565]
@@ -459,19 +485,16 @@ def test_overview_inputs_invalidate_frame_with_real_solver_methods(monkeypatch):
     assert s.device.screencap.call_count == 4
 
 
-@pytest.mark.parametrize("calculated", [False, True])
 @pytest.mark.parametrize("case", ["running", "full", "moved", "reread"])
 def test_initial_cards_refine_only_observed_overview_residents(
-    staff, monkeypatch, calculated, case
+    staff, monkeypatch, case
 ):
     from types import SimpleNamespace
     from unittest.mock import call
 
     from arknights_mower.solvers import base_schedule
-    from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
 
     s = staff
-    config.conf.test_mood_calculation = calculated
     s.defer_backup_plan_until_mood_read = True
     room = "dormitory_2"
     show(s, frame("dorm"))
@@ -528,14 +551,10 @@ def test_initial_cards_refine_only_observed_overview_residents(
         assert name not in data.dorm_mood_estimates
     if case == "running":
         assert data.dorm_mood_estimates[op.name][0] == 21.4
-        if calculated:
-            assert data.mood_model.moods[op.name] == pytest.approx(21.4)
-            assert all(data.mood_model.moods[name] < 22 for name in names[3:])
-        else:
-            assert dorm_candidate_mood(data, op.name) == 21.4
+        assert data.mood_model.moods[op.name] == pytest.approx(21.4)
+        assert all(data.mood_model.moods[name] < 22 for name in names[3:])
     else:
         assert op.name not in data.dorm_mood_estimates
-        if calculated:
-            assert data.mood_model.moods[op.name] == pytest.approx(op.mood, abs=0.05)
+        assert data.mood_model.moods[op.name] == pytest.approx(op.mood, abs=0.05)
     s.wait_for_agent_page.assert_called_once()
     s.back_to_infrastructure.assert_called_once()
