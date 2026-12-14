@@ -11,11 +11,15 @@ import numpy as np
 from arknights_mower.utils import rapidocr
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
+from arknights_mower.utils.overview_avatars import (
+    LONG_NAME_WIDTH,
+    avatar_name,
+    longer_names,
+)
 
 _COLORS = {"制造站": (255, 204, 0), "贸易站": (51, 204, 255), "发电站": (204, 255, 102)}
 _TRADE_LABELS = {v.strategy_name: k for k, v in TRADE_PRODUCTS.items()}
 _SLOT_TOPS = tuple(751 + 48 * index for index in range(5))
-_LONG_NAME_WIDTH = 130
 
 
 @dataclass(frozen=True)
@@ -113,7 +117,7 @@ def _resident_name(field):
     _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
     left, top, width, height = cv2.boundingRect(ink)
     # 四个汉字约 122 像素。完整短名沿用原来的整字段匹配。
-    if width < _LONG_NAME_WIDTH:
+    if width < LONG_NAME_WIDTH:
         # 静止姓名从左侧留白后开始。贴边、偏移或缺笔的片段不能按短名读取。
         if not 0 < left <= 7 or left + width >= ink.shape[1]:
             return ""
@@ -163,15 +167,7 @@ def _longer_names(name):
     """返回可能滚动到当前片段的长名，按实际模板宽度判断。"""
     from arknights_mower.utils.character_recognize import OP_SELECT
 
-    if not name:
-        return set()
-    return {
-        other
-        for other, template in OP_SELECT.items()
-        if name != other
-        and name in other
-        and cv2.boundingRect(template)[2] >= _LONG_NAME_WIDTH
-    }
+    return longer_names(name, OP_SELECT) if name else set()
 
 
 def needs_name_refresh(img):
@@ -271,9 +267,17 @@ def read_overview(
             product = _TRADE_LABELS.get(label)
         if need_product and candidates and not product:
             return None
-    # 滚动停顿时连续截图也可能只看到短名。按进驻序号核对整间房的已选干员。
+    # 长名停在短名片段时先核对同岗头像。换装或遮挡导致匹配不明时整间只进一次选人页。
     if any(len(names) > 1 for names in candidates.values()):
-        confirmed = selection_names() if selection_names else None
+        confirmed = {}
+        for number, names in candidates.items():
+            name = slots[number - 1].name
+            if len(names) > 1:
+                name = avatar_name(img, y, number - 1, names)
+            if not name or name in confirmed.values():
+                confirmed = selection_names() if selection_names else None
+                break
+            confirmed[number] = name
         if not confirmed or confirmed.keys() != candidates.keys():
             return None
         for number, name in confirmed.items():
