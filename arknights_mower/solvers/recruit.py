@@ -19,7 +19,10 @@ from arknights_mower.utils.email import recruit_rarity, recruit_template, send_m
 from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.image import cmatch, cropimg, loadres, thres2
 from arknights_mower.utils.log import log_parent_context, logger
-from arknights_mower.utils.mastery_recommendation import get_cultivate_snapshot
+from arknights_mower.utils.mastery_recommendation import (
+    get_cultivate_characters,
+    get_cultivate_snapshot,
+)
 from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.resource_pkg import (
     register_resource_reload,
@@ -67,6 +70,17 @@ job_list = [
     "recruit/riic_res/WARRIOR",
 ]
 result_professions = {resource.rsplit("/", 1)[1] for resource in job_list}
+
+
+def _unowned_recruit_names() -> set[str]:
+    owned = get_cultivate_characters() if config.conf.mail_enable else None
+    if not owned:
+        return set()
+    return {
+        agent["name"]
+        for char_id, agent in recruit_agent.items()
+        if char_id not in owned
+    }
 
 
 class RecruitSolver(SceneGraphSolver):
@@ -129,6 +143,7 @@ class RecruitSolver(SceneGraphSolver):
                 recruit_template.render(
                     recruit_results=recruit_results,
                     recruit_get_agent=self.result_agent,
+                    unowned_names=_unowned_recruit_names(),
                     permit_count=self.ticket_number,
                     title_text="公招汇总",
                 ),
@@ -589,6 +604,7 @@ class RecruitSolver(SceneGraphSolver):
             send_message(
                 recruit_rarity.render(
                     recruit_results=recruit_cal_result,
+                    unowned_names=_unowned_recruit_names(),
                     title_text="稀有tag通知",
                 ),
                 "公招出现稀有标签",
