@@ -4,12 +4,15 @@ import re
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import cache
 
 import cv2
 import numpy as np
 
 from arknights_mower.utils import rapidocr
+from arknights_mower.utils.image import loadres
 from arknights_mower.utils.log import logger
+from arknights_mower.utils.manufacture_digits import read_facility_digit
 from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
 from arknights_mower.utils.overview_avatars import (
     LONG_NAME_WIDTH,
@@ -18,6 +21,24 @@ from arknights_mower.utils.overview_avatars import (
 )
 
 _COLORS = {"制造站": (255, 204, 0), "贸易站": (51, 204, 255), "发电站": (204, 255, 102)}
+# 按进驻总览的设施顺序排列。带图标的房间字模只取名称，宿舍还要去掉楼层前缀 B。
+_FACILITIES = {
+    "控制中枢": ("central", 224),
+    "会客室": ("meeting", 187),
+    "制造站": ("manufacture", None),
+    "贸易站": ("trade", None),
+    "发电站": ("power", None),
+    "办公室": ("contact", 187),
+    "训练室": ("train", None),
+    "加工站": ("factory", None),
+    "宿舍": ("dormitory", 150),
+}
+_NUMBERS = {**dict.fromkeys(_COLORS, "123456789"), "宿舍": "1234"}
+FACILITY_ORDER = {
+    name + digit: (index, digit)
+    for index, name in enumerate(_FACILITIES)
+    for digit in _NUMBERS.get(name, ("",))
+}
 _TRADE_LABELS = {v.strategy_name: k for k, v in TRADE_PRODUCTS.items()}
 _SLOT_TOPS = tuple(751 + 48 * index for index in range(5))
 
@@ -61,7 +82,9 @@ def overview_tab(img):
     # 两个页签底色互斥，另核对左栏分隔线，排除选人页和确认弹窗。
     if (np.abs(img[200:900, 600, 0].astype(int) - 120) < 22).mean() <= 0.9:
         return None
-    work, rest = img[55, 1520].astype(int), img[50, 1800].astype(int)
+    # 取页签文字下方的底色，避免压缩后文字边缘的单个像素偏色。
+    work = img[83:91, 1500:1550].mean(axis=(0, 1))
+    rest = img[83:91, 1750:1800].mean(axis=(0, 1))
     if max(abs(work - (0, 136, 171))) < 25 and max(abs(rest - 74)) < 25:
         return "work"
     if max(abs(rest - (1, 110, 102))) < 25 and max(abs(work - 74)) < 25:
@@ -82,8 +105,59 @@ def _text(crop, threshold=0.9):
     return result[0][0].strip()
 
 
+@cache
+def _facility_templates():
+    templates = {}
+    for name, (key, end) in _FACILITIES.items():
+        try:
+            template = loadres(f"room/{key}", gray=True)
+        except (OSError, cv2.error):
+            continue
+        if template is None:
+            continue
+        if end:
+            template = template[18:59, 73:end]
+        if (
+            template.shape[0] == 41
+            and 77 <= template.shape[1] <= 151
+            and np.ptp(template)
+        ):
+            templates[name] = template
+    return templates
+
+
+def _facility_title(crop, panel):
+    """右栏白字，左栏和选人页黑字略小。编号始终从原图单独读取。"""
+    gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+    card = panel in ("work", "rest")
+    if card:
+        field = gray
+    else:
+        scale = 1.04 if panel == "selection" else 1.02
+        field = cv2.resize(255 - gray, None, fx=scale, fy=scale)
+    matches = [
+        name
+        for name, template in _facility_templates().items()
+        if (not card or (name == "宿舍") == (panel == "rest"))
+        and cv2.matchTemplate(field, template, cv2.TM_CCOEFF_NORMED).max() >= 0.85
+    ]
+    if len(matches) != 1:
+        return ""
+    name = matches[0]
+    if name not in _NUMBERS or (panel == "detail" and name == "宿舍"):
+        return name
+    if card:
+        number = gray[:, 79:114] if name == "宿舍" else gray[:, 117:146]
+        ink = cv2.inRange(number, 151, 255)
+    else:
+        start = 79 if name == "宿舍" else 115
+        ink = cv2.inRange(gray[:, start : start + 35], 0, 119)
+    digit = read_facility_digit(ink)
+    return name + digit if digit and digit in _NUMBERS[name] else ""
+
+
 def cards(img, tab):
-    if overview_tab(img) != tab:
+    if tab not in ("work", "rest") or overview_tab(img) != tab:
         return {}
     dark = img[:, 651:660].mean(axis=(1, 2)) < 110
     edges = np.flatnonzero(np.diff(np.r_[False, dark, False]))
@@ -91,7 +165,7 @@ def cards(img, tab):
     for y, end in edges.reshape(-1, 2):
         if y < 120 or not 198 <= end - y <= 204 or end >= 1080:
             continue
-        title = _text(img[y + 10 : y + 62, 656 : 770 if tab == "rest" else 802], 0.86)
+        title = _facility_title(img[y + 10 : y + 62, 656:816], tab)
         if title:
             if title in rows:
                 return {}
@@ -100,13 +174,17 @@ def cards(img, tab):
 
 
 def selected(img, title, y):
-    return img[y + 20 : y + 180, 636:645].mean() > 250 and _text(
-        img[454:509, 40:247]
-    ) == ("宿舍" if title.startswith("宿舍") else title)
+    if title not in FACILITY_ORDER or img[y + 20 : y + 180, 636:645].mean() <= 250:
+        return False
+    expected = "宿舍" if title.startswith("宿舍") else title
+    return _facility_title(img[454:509, 40:247], "detail") == expected
 
 
 def selection_matches(img, title):
-    return _text(img[134:202, 40:220]) == title
+    return (
+        title in FACILITY_ORDER
+        and _facility_title(img[134:202, 40:220], "selection") == title
+    )
 
 
 def _resident_name(field):
