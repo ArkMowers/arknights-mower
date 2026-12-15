@@ -1,5 +1,6 @@
 """在一次读心情或换班中复用进驻总览，离开总览前清除房间定位。"""
 
+from datetime import datetime
 from functools import wraps
 from time import monotonic
 
@@ -425,6 +426,16 @@ class StaffingOverview:
     def read(self, length, need_product):
         solver = self.solver
         y = self.locate()
+        model = getattr(solver.op_data, "mood_model", None)
+        if (
+            y is not None
+            and isinstance(getattr(model, "at", None), datetime)
+            and isinstance(solver.recog.capture_started_at, datetime)
+            and solver.recog.capture_started_at < model.at
+        ):
+            # 已选中的设施可能复用上一轮截图。旧帧不能校准已经推进的心情。
+            solver.recog.update()
+            y = self.locate()
         if y is not None:
             for attempt in range(2):
                 img = solver.recog.img

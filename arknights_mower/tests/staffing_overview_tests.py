@@ -1843,6 +1843,44 @@ def test_right_room_observation(staff, room, names, moods):
     s.turn_on_room_detail.assert_not_called()
 
 
+@pytest.mark.parametrize("fresh", [True, False])
+def test_overview_rechecks_frame_older_than_mood_model(staff, fresh):
+    s = staff
+    room = "meeting"
+    image, _ = right_room(room)
+    show(s, image)
+    s._overview.room = "central"
+    assert s._overview.enter(room)
+    del s.get_agent_from_room
+    model = s.op_data.mood_model
+    names = ["信仰搅拌机", "跃跃"]
+    for name in names:
+        model.observe(name, 3, SAMPLED)
+    model.advance(SAMPLED + timedelta(seconds=1))
+    later = SAMPLED + timedelta(seconds=2)
+
+    def refresh():
+        if fresh:
+            show(s, image)
+            s.recog.capture_started_at = later
+
+    s.recog.update.side_effect = refresh
+    if fresh:
+        rows = s.get_agent_from_room(room, force_mood=True)
+        assert [r["agent"] for r in rows] == names
+        for name in names:
+            assert model.observed[name] == s.op_data.operators[name].time_stamp == later
+            assert model.moods[name] == s.op_data.operators[name].mood == 19
+    else:
+        with pytest.raises(RecognizeError, match="总览截图早于"):
+            s.get_agent_from_room(room, force_mood=True)
+        assert room not in s.op_data.room_observations
+        assert all(model.observed[name] == SAMPLED for name in names)
+        assert all(s.op_data.operators[name].current_room != room for name in names)
+    s.recog.update.assert_called_once_with()
+    s.enter_room.assert_not_called()
+
+
 def test_empty_second_recycling_slot_requires_unlocked_position():
     image, _ = right_room("recycle")
     image[799:841, :565] = image[847:889, :565]

@@ -8582,7 +8582,8 @@ class BaseSchedulerSolver(
             if (v.is_high() or (v.current_room == "" and v.room == ""))
             and not v.room.startswith("dorm")
         )
-        self.total_agent.sort(key=lambda x: x.current_mood(), reverse=False)
+        if not getattr(self.op_data, "mood_calculation_enabled", False):
+            self.total_agent.sort(key=lambda x: x.current_mood())
         # 目前有换班的计划后面改
         logger.debug("主班恢复候选：%d 名干员", len(self.total_agent))
         new_plan = {}
@@ -8677,14 +8678,21 @@ class BaseSchedulerSolver(
         now = getattr(self.op_data, "_projection_now", None) or datetime.now()
         # 沿用原下班顺序：只比较距心情下限的余量。显式名单、高低优和
         # 候补均属于宿舍分床规则，不能让仍有心情的组抢走红脸组的替班。
-        moods = {
-            op.name: dorm_candidate_mood(self.op_data, op.name, now)
-            for op in self.total_agent
-        }
+        calculated = getattr(self.op_data, "mood_calculation_enabled", False)
+        if calculated:
+            moods = self.op_data.calculated_moods(
+                (op.name for op in self.total_agent), now
+            )
+        else:
+            moods = {
+                op.name: dorm_candidate_mood(self.op_data, op.name, now)
+                for op in self.total_agent
+            }
         self.total_agent.sort(
             key=lambda op: (
                 moods[op.name] is None,
                 (moods[op.name] or 0) - op.lower_limit,
+                moods[op.name] if calculated else None,
             )
         )
         shift_candidates = [
@@ -21406,14 +21414,14 @@ class BaseSchedulerSolver(
             if initial_overview is None:
                 self._initial_overview_moods = initial_overview = {}
 
-        # 实时心情计算只接收核对后的宿舍名单，读房期间先保留各床位的写入。
+        # 核实整间名单后一起更新模型，避免按换人途中的临时阵容计算技能。
         batch_dorm = retain_dorm_time and calculated_mood
-        dorm_writes = []
+        room_writes = []
         first_sample = None
 
         def apply_reading(function, *args, **kwargs):
-            if batch_dorm:
-                dorm_writes.append(partial(function, *args, **kwargs))
+            if calculated_mood:
+                room_writes.append(partial(function, *args, **kwargs))
                 return None
             return function(*args, **kwargs)
 
@@ -21671,7 +21679,7 @@ class BaseSchedulerSolver(
                 else:
                     _mood = (
                         agent.current_mood(datetime.now())
-                        if batch_dorm
+                        if calculated_mood
                         else agent.current_mood()
                     )
                     if unconfirmed_full_mood and _mood == 24:
@@ -21847,11 +21855,14 @@ class BaseSchedulerSolver(
                     # 整数心情跨档不能证明实际消耗了一整点。
                     record_kwargs["learn_work_rate"] = False
                 record_kwargs.update(recovery_context)
-                if batch_dorm:
+                if calculated_mood:
+                    # 工作间按本次读房统一采样；进房读宿舍时保留各床位的采样时刻。
                     sampled_at = overview.captured_at if overview else datetime.now()
                     first_sample = first_sample or sampled_at
                     if update_time:
-                        record_kwargs["sampled_at"] = sampled_at
+                        record_kwargs["sampled_at"] = (
+                            sampled_at if batch_dorm else first_sample
+                        )
                 high_no_time = apply_reading(
                     update_operator,
                     update_args,
@@ -22044,15 +22055,22 @@ class BaseSchedulerSolver(
         ):
             # 旧排班可能缺少类型。即使未启用产物刷新，也要跳过空制造站的定期加速。
             self.op_data.update_facility_state(room, "manufacture")
+        if (
+            calculated_mood
+            and overview is not None
+            and self.op_data.mood_model.at is not None
+            and overview.captured_at < self.op_data.mood_model.at
+        ):
+            raise RecognizeError(f"房间 {room} 的总览截图早于心情演算时刻，重新读房")
         batch = (
-            self.op_data.mood_model.apply_dorm_readings(
+            self.op_data.mood_model.apply_room_readings(
                 self.op_data, first_sample or datetime.now()
             )
-            if batch_dorm
+            if calculated_mood
             else nullcontext()
         )
         with batch:
-            for write in dorm_writes:
+            for write in room_writes:
                 write()
             self._reconcile_room_observation(
                 room, result, expected_agents=expected_agents, **recovery_context

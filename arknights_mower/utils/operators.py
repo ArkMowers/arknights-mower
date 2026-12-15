@@ -1018,6 +1018,14 @@ class Operators:
         model = sync_model(self, projection, advance_clock=False)
         return model.snapshot(now or projection)
 
+    def calculated_moods(self, names, now):
+        """同一批候选共用快照，未知速率沿用单人查询的宿舍例外。"""
+        moods, rates = self._calculated_mood_snapshot(now)
+        return {
+            name: self.mood_model.value_from_snapshot(name, moods, rates)
+            for name in names
+        }
+
     def calculated_mood_rates(self, now=None):
         moods, rates = self._calculated_mood_snapshot(now)
         return {name: rates[name] for name in moods if name in rates}
@@ -1095,20 +1103,17 @@ class Operators:
         )
         return limits if planned else None
 
-    def rest_mood_complete(self, name):
+    def rest_mood_complete(self, name, now=None):
         from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
 
         op = self.operators.get(name)
-        mood = dorm_candidate_mood(self, name)
-        return (
-            self.has_rest_mood_limit(name)
-            and op is not None
-            and mood is not None
-            and (
-                mood >= op.upper_limit
-                or not op.current_room
-                and getattr(op, "rest_mood_release_limit", None) == op.upper_limit
-            )
+        if op is None or not self.has_rest_mood_limit(name):
+            return False
+        mood = dorm_candidate_mood(self, name, now)
+        return mood is not None and (
+            mood >= op.upper_limit
+            or not op.current_room
+            and getattr(op, "rest_mood_release_limit", None) == op.upper_limit
         )
 
     def is_free_room_excluded(self, name):

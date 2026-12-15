@@ -476,7 +476,7 @@ def dorm_candidates(
             and not (include_standby and op_data.is_standby(name))
             or op.current_room
             and not (name in current_residents and op.current_room.startswith("dorm"))
-            or op_data.rest_mood_complete(name)
+            or op_data.rest_mood_complete(name, now)
             or resting_tier(op_data, name, now, replacement_names=replacement_names)
             == RestingTier.EXCLUDED
         ):
@@ -508,11 +508,14 @@ def dorm_candidates(
         op_data, recovering, replacement_names=replacement_names
     )
 
-    unknown.extend(
+    unregistered = [
         name
         for name in unregistered_idle_candidates(op_data, excluded)
         if not trade_order_dorm_entry_blocked(op_data, name, now)
-    )
+    ]
+    if unregistered and getattr(op_data, "mood_calculation_enabled", False):
+        moods.update(op_data.calculated_moods(unregistered, now))
+    unknown.extend(unregistered)
 
     def estimate_key(name):
         if name not in estimate_keys:

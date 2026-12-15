@@ -165,7 +165,7 @@ def room_reader(frame):
         s._reconcile_room_observation = Mock()
         s.detect_room = Mock(return_value=room)
         s.op_data = Mock()
-        s.op_data.mood_model.apply_dorm_readings.return_value = nullcontext()
+        s.op_data.mood_model.apply_room_readings.return_value = nullcontext()
         s.op_data.plan = {
             room: [SimpleNamespace(agent="Current")] * (planned or len(expected))
         }
