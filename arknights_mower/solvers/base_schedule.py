@@ -15634,7 +15634,51 @@ class BaseSchedulerSolver(
             facility_observation_scope,
         )
 
+    def _reuse_startup_trade_product(self, room):
+        """初始化只复用同站未执行跑单的实测订单类型，保留切单前的实读。"""
+        session = getattr(self, "_overview", None)
+        if not session or not self._initial_mood_read_pending():
+            return None
+        if getattr(self, "_emergency_startup_pending", False) and (
+            config.conf.automatic_rescue_enable or self._emergency_active()
+        ):
+            return None
+        state = self.op_data.facility_states.get(room, {})
+        product = state.get("product")
+        if state.get("facility") != "trade" or product not in TRADE_PRODUCTS:
+            return None
+        if self._product_switching_enabled():
+            target = self.op_data.products.get(room)
+            if target in TRADE_PRODUCTS and target != product:
+                return None
+            if any(
+                room in (getattr(task, "pending_product_targets", None) or {})
+                or task.type == TaskTypes.SWITCH_PRODUCT
+                and task.meta_data.partition(",")[0] == room
+                for task in self.tasks
+            ):
+                return None
+        order = self.find_next_task(
+            task_type=TaskTypes.RUN_ORDER, meta_data=room, scope=TaskScope.REPLAN
+        )
+        if (
+            order is None
+            or order.meta_data != room
+            or getattr(order, "run_order_restore_pending", False)
+            or getattr(order, "run_order_original_roster", None)
+            or getattr(order, "emergency_original_roster", None)
+            or getattr(order, "maintenance_replacement_run", False)
+            or not session.defer_trade_check(room, product)
+        ):
+            return None
+        return product
+
     def _read_room_trade_strategy(self, room, panel, observation, observation_scope):
+        if observation and (cached := self._reuse_startup_trade_product(room)):
+            observation["state_summary"] = (
+                f"沿用上次识别的订单类型{TRADE_PRODUCTS[cached].strategy_name}"
+            )
+            return True
         trade_level = None
         if panel:
             planned_level = getattr(self.op_data, "facility_levels", {}).get(room)

@@ -12,11 +12,13 @@ from arknights_mower.solvers.base_mixin import (
 from arknights_mower.utils import config, segment
 from arknights_mower.utils.character_recognize import operator_list, operator_list_train
 from arknights_mower.utils.log import logger
+from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
 from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
 from arknights_mower.utils.selection_order import selection_slot
 from arknights_mower.utils.staffing_overview import (
     FACILITY_ORDER,
     OverviewReading,
+    card_product,
     cards,
     detail_title,
     dorm_names,
@@ -75,6 +77,7 @@ class StaffingOverview:
         self.room = None
         self.pending_plan = None
         self.work_map_checked = False
+        self.trade_checks = {}
         self.single_production_slot = False
         self.titles = {
             "central": "控制中枢",
@@ -308,12 +311,44 @@ class StaffingOverview:
             return y
         return None
 
+    def defer_trade_check(self, room, product):
+        """仅在后续导航已经拍到该卡片时核对，不额外查地图或滑动。"""
+        self._prepare_work_titles([room], allow_map=False)
+        title = self.titles.get(room, "")
+        if not title.startswith("贸易站"):
+            return False
+        self.trade_checks[title] = (room, product)
+        return True
+
+    def _check_visible_trades(self, img, rows):
+        for title in self.trade_checks.keys() & rows.keys():
+            product = card_product(img, title, rows[title])
+            if not product:
+                continue
+            room, cached = self.trade_checks.pop(title)
+            state = self.solver.op_data.facility_states.get(room, {})
+            if state.get("facility") != "trade" or state.get("product") != cached:
+                continue
+            if product == cached:
+                logger.debug("进驻总览核对 %s 订单类型一致", room)
+                continue
+            self.solver.op_data.update_facility_state(room, "trade", product)
+            self.solver._invalidate_order_estimates({room})
+            self.solver.op_data.refresh_run_order_rooms()
+            logger.info(
+                "进驻总览确认 %s 的订单类型已变为%s，原跑单时间失效",
+                self.solver.translate_room(room),
+                TRADE_PRODUCTS[product].strategy_name,
+            )
+
     def locate(self, *, new_dorm=False):
         solver = self.solver
         visited = set()
         rows = cards(solver.recog.img, self.tab)
         for _ in range(10):
             img = solver.recog.img
+            if self.trade_checks and self.tab == "work":
+                self._check_visible_trades(img, rows)
             if self.title in rows:
                 y = rows[self.title]
                 if selected(img, self.title, y):

@@ -43,6 +43,8 @@ FACILITY_ORDER = {
     for index, name in enumerate(_FACILITIES)
     for digit in _NUMBERS.get(name, ("",))
 }
+# 排班表只支持中级作战记录。源石碎片有两种配方，不能按类别推断。
+_MANUFACTURE_LABELS = {"贵金属": "gold", "作战记录": "exp3"}
 _TRADE_LABELS = {v.strategy_name: k for k, v in TRADE_PRODUCTS.items()}
 
 
@@ -411,6 +413,18 @@ def _slot(row, dorm):
     return Slot(name, mood, seconds)
 
 
+def card_product(img, title, y):
+    """从已定位的设施卡片读取产物或订单类型，无需选中该卡片。"""
+    if title.startswith("贸易站"):
+        products = _TRADE_LABELS
+    elif title.startswith("制造站"):
+        products = _MANUFACTURE_LABELS
+    else:
+        return None
+    label = _label(img[y + 61 : y + 105, 656:789], products)
+    return products.get(label)
+
+
 def read_overview(
     img,
     captured_at,
@@ -439,17 +453,14 @@ def read_overview(
         # 一级回收站也会列出五行。第二岗无人时用设施等级的第二格核实岗位已开放。
         if img[y + 26 : y + 48, 809:818].min(axis=2).mean() < 220:
             return None
-    product = None
-    if title.startswith(("制造站", "贸易站")):
-        # 排班表只支持中级作战记录。源石碎片有两种配方，不能按类别推断。
-        labels = ("贵金属", "作战记录") if title.startswith("制造站") else _TRADE_LABELS
-        label = _label(img[y + 61 : y + 105, 656:789], labels)
-        if title.startswith("制造站"):
-            product = {"贵金属": "gold", "作战记录": "exp3"}.get(label)
-        else:
-            product = _TRADE_LABELS.get(label)
-        if need_product and candidates and not product:
-            return None
+    product = card_product(img, title, y)
+    if (
+        need_product
+        and candidates
+        and not product
+        and title.startswith(("制造站", "贸易站"))
+    ):
+        return None
     # 长名停在短名片段时先核对同岗头像。换装或遮挡导致匹配不明时整间只进一次选人页。
     if any(len(names) > 1 for names in candidates.values()):
         confirmed = {}
