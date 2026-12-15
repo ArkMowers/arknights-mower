@@ -454,6 +454,29 @@ def test_depot_paging_rechecks_labels_after_fractional_movement(
     assert swipes == [702, 234, -702, -702, -234]
 
 
+@pytest.mark.parametrize("distance", [574, 340.625])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_depot_paging_recognizes_background_connected_outside_overlap(
+    distance, reverse
+):
+    image = cv2.imread(str(FIXTURES / "depot_basic_lmd_20261031.jpg"))
+    frame = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    frame[323:418, -50:] = 70
+    shifted = shift_depot_frame(frame, distance)
+    edge = frame.shape[1] - round(distance)
+    # Only a thin extension of the bright background falls inside the overlap.
+    shifted[330:370, edge : edge + 40] = 245
+    shifted[342:358, edge - 3 : edge] = 245
+
+    before, after = (shifted, frame) if reverse else (frame, shifted)
+    direction = 1 if reverse else -1
+    assert module.depotREC._depot_motion(before, after, direction) == round(distance)
+
+    # Break the connection outside the overlap. The same visible stroke now counts.
+    shifted[330:370, edge] = 70
+    assert module.depotREC._depot_motion(before, after, direction) is None
+
+
 def test_depot_paging_rejects_changed_thin_strokes_after_fractional_movement():
     image = cv2.imread(str(FIXTURES / "depot_basic_lmd_20261031.jpg"))
     frame = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)

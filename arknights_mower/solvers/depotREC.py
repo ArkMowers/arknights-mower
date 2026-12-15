@@ -169,34 +169,41 @@ def _same_depot_icon_positions(before, after):
     return matched
 
 
-def _same_depot_labels(before, after, *, edge_margin=0, unwarped_before=None):
+def _same_depot_labels(before, after, *, offset=0, unwarped_before=None):
     def label_bands(frame):
         return np.concatenate([frame[y + 39 : y + 134] for y in _DEPOT_ITEM_ROWS])
 
-    def strokes(labels):
+    def strokes(band, overlap):
         # 提取数量和有效期的浅色笔画，滤掉大面积背景亮度变化。
+        labels = band[:, overlap]
         contrast = cv2.morphologyEx(labels, cv2.MORPH_TOPHAT, np.ones((7, 7), np.uint8))
-        bright = cv2.inRange(labels, 195, 255)
-        mask = bright & cv2.inRange(contrast, 40, 255)
-        if edge_margin:
-            # 去除连到大片亮背景的边缘像素，保留面积较小的细长横笔。
+        bright = cv2.inRange(band, 195, 255)
+        mask = bright[:, overlap] & cv2.inRange(contrast, 40, 255)
+        if offset:
+            # 在完整标签带上计算面积，避免重叠区边界把亮背景切成小块。
             _, components, stats, _ = cv2.connectedComponentsWithStats(bright)
+            components = components[:, overlap]
             small = (stats[:, cv2.CC_STAT_AREA] <= _DEPOT_EDGE_MAX_STROKE_AREA).astype(
                 np.uint8
             ) * 255
+            edge_margin = _DEPOT_LABEL_EDGE_MARGIN
             for edge in (slice(0, edge_margin), slice(-edge_margin, None)):
                 mask[:, edge] &= small[components[:, edge]]
         return mask
 
     first = label_bands(before)
     second = label_bands(after)
-    changed = cv2.inRange(cv2.absdiff(first, second), 50, 255)
+    first_overlap = slice(offset, None)
+    second_overlap = slice(None, second.shape[1] - offset)
+    changed = cv2.inRange(
+        cv2.absdiff(first[:, first_overlap], second[:, second_overlap]), 50, 255
+    )
     if not cv2.countNonZero(changed):
         return True
-    evidence = strokes(first) | strokes(second)
+    evidence = strokes(first, first_overlap) | strokes(second, second_overlap)
     if unwarped_before is not None:
         # 插值可能压暗细笔画，原帧中的笔画位置仍需参与差异检查。
-        evidence |= strokes(label_bands(unwarped_before))
+        evidence |= strokes(label_bands(unwarped_before), first_overlap)
     changed &= evidence
     local_change = cv2.boxFilter(changed // 255, cv2.CV_16U, (16, 16), normalize=False)
     return local_change.max() < 24
@@ -614,11 +621,7 @@ class depotREC(SceneGraphSolver):
             # 确认零位移时，复核两帧同位置的图标，包括投票阶段没有匹配的区域。
             if candidate == 0 and not _same_depot_icon_positions(before, after):
                 return False
-            return _same_depot_labels(
-                before[:, candidate:],
-                after[:, : width - candidate],
-                edge_margin=_DEPOT_LABEL_EDGE_MARGIN if candidate else 0,
-            )
+            return _same_depot_labels(before, after, offset=candidate)
 
         matched = [
             candidate for candidate, _ in candidates if confirms_offset(candidate)
@@ -652,19 +655,18 @@ class depotREC(SceneGraphSolver):
                     return None
                 if not candidate or not correction:
                     continue
-                displacement = candidate - correction
                 aligned = cv2.warpAffine(
                     before,
-                    np.float32([[1, 0, displacement], [0, 1, 0]]),
-                    (width - candidate, before.shape[0]),
+                    np.float32([[1, 0, -correction], [0, 1, 0]]),
+                    (width, before.shape[0]),
                     flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                     borderMode=cv2.BORDER_REPLICATE,
                 )
                 if _same_depot_labels(
                     aligned,
-                    after[:, : width - candidate],
-                    edge_margin=_DEPOT_LABEL_EDGE_MARGIN,
-                    unwarped_before=before[:, candidate:],
+                    after,
+                    offset=candidate,
+                    unwarped_before=before,
                 ):
                     if candidate not in preferred:
                         return None
