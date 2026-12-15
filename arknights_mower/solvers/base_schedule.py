@@ -2560,6 +2560,7 @@ class BaseSchedulerSolver(
         if config.maintenance_recheck.is_set():
             return
         dispatched_task = self.task
+        self.refresh_connecting = False
         try:
             with run_order_network_scope(self):
                 return super().run()
@@ -2665,6 +2666,13 @@ class BaseSchedulerSolver(
 
     def scene(self) -> int:
         scene = super().scene()
+        if (
+            scene == Scene.INDEX
+            and getattr(getattr(self, "task", None), "type", None)
+            == TaskTypes.RUN_ORDER
+        ):
+            # 本次跑单从登录页进入基建时已经过首页。
+            self.refresh_connecting = True
         if reminder := getattr(self, "_monthly_card_reminder", None):
             reminder.observe(scene, self.recog)
         return scene
@@ -4974,13 +4982,14 @@ class BaseSchedulerSolver(
                         and self.task.meta_data
                         and not self.refresh_connecting
                         and config.conf.run_order_buffer_time > 0
-                        and datetime.now() + timedelta(seconds=45)
-                        < self.task.time
+                        # 首页往返之外，还要在确认时刻前完成进站、校时和选人。
+                        and datetime.now()
                         + timedelta(
-                            seconds=run_order_entry_seconds(self.task, config.conf)
+                            seconds=45,
+                            minutes=estimate_work_minutes(self.task.meta_data),
                         )
+                        < self._run_order_confirm_at()
                     ):
-                        # 有45秒冗余时间才返回基地主界面
                         logger.info("跑单前返回主界面以保持登录状态")
                         self.back_to_index()
                         self.refresh_connecting = True
@@ -17516,19 +17525,8 @@ class BaseSchedulerSolver(
             and len(new_plan) == 1
             and config.conf.run_order_buffer_time > 0
         ):
-            # 等待结束后仍须读取确认页；为当前截图后端的实测耗时预留时间。
-            capture_seconds = (config.screenshot_avg or 0) / 1000
             wait_confirm = round(
-                (
-                    (
-                        getattr(self.task, "run_order_calibrated_time", self.task.time)
-                        - datetime.now()
-                    ).total_seconds()
-                    + run_order_entry_seconds(self.task, config.conf)
-                    - run_order_buffer_seconds(self.task, config.conf)
-                    - capture_seconds
-                ),
-                1,
+                (self._run_order_confirm_at() - datetime.now()).total_seconds(), 1
             )
             if wait_confirm > 0:
                 logger.info(f"等待跑单 {str(wait_confirm)} 秒")
@@ -17766,13 +17764,25 @@ class BaseSchedulerSolver(
                 return False
             self.sleep(min(poll_interval, remaining))
 
+    def _run_order_confirm_at(self):
+        task = self.task
+        start = getattr(task, "run_order_calibrated_time", task.time)
+        return start + timedelta(
+            seconds=run_order_entry_seconds(task, config.conf)
+            - run_order_buffer_seconds(task, config.conf)
+        )
+
     def _wait_for_run_order_selection(self, room, seconds):
         ready_at = monotonic() + seconds
         profile = self.performance_profile
+        observation = min(
+            profile.transition_timeout, (config.screenshot_avg or 0) / 1000
+        )
         selection = (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
         transition = (Scene.CONNECTING, Scene.LOADING, Scene.UNKNOWN, Scene.UNDEFINED)
         deadline = None
         while True:
+            started = monotonic()
             scene = self.scene()
             if (
                 scene in selection
@@ -17793,7 +17803,13 @@ class BaseSchedulerSolver(
                             )
                     deadline = None
                     continue
-                remaining = ready_at - monotonic()
+                # 截图均值不含前台检查、截图间隔和页面识别。按本轮正常
+                # 观察耗时提前开始末次核对，网络恢复不计入这项预算。
+                now = monotonic()
+                observation = min(
+                    profile.transition_timeout, max(observation, now - started)
+                )
+                remaining = ready_at - now - observation
                 if remaining <= 0:
                     return
                 self.sleep(min(3, remaining))
@@ -24790,11 +24806,7 @@ class BaseSchedulerSolver(
             return True
         if conf.run_order_buffer_time <= 0:
             return False
-        start = getattr(task, "run_order_calibrated_time", task.time)
-        confirm_at = start + timedelta(
-            seconds=run_order_entry_seconds(task, conf)
-            - run_order_buffer_seconds(task, conf)
-        )
+        confirm_at = self._run_order_confirm_at()
         preparation = timedelta(
             minutes=estimate_dorm_minutes(room) + estimate_work_minutes(task.meta_data)
         )
