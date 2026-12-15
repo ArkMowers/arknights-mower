@@ -1144,7 +1144,7 @@ def estimate_dorm_task_minutes(task, room, op_data=None, execution_time=None):
         )
     return estimate_dorm_minutes(
         room,
-        0.75 if execution_time is None else execution_time,
+        0 if execution_time is None else execution_time,
         single_recovery=single_recovery,
         overview=execution_time is None and _uses_overview_budget(task, room, op_data),
     )
@@ -2661,7 +2661,7 @@ def plan_metadata(
                 due
                 for name in required
                 if not recovery_mood_complete(op_data, op_data.operators[name], now)
-                and observed_recovery_deadline(op_data, name) is None
+                and observed_recovery_deadline(op_data, name, now) is None
                 and (due := previous_return_time(name)) is not None
             ]
             if previous:
@@ -2787,7 +2787,7 @@ def plan_metadata(
             else ([], None)
         )
         if not (
-            op_data.rest_mood_complete(op.name)
+            op_data.rest_mood_complete(op.name, now)
             or not op.group
             and recovery_mood_complete(op_data, op, now)
             or op.independent_rest
@@ -2841,10 +2841,10 @@ def plan_metadata(
                     op_data._can_standby(worker)
                     or not worker.group
                     and recovery_mood_complete(op_data, worker, now)
-                    or op_data.rest_mood_complete(worker.name)
+                    or op_data.rest_mood_complete(worker.name, now)
                     or (
-                        has_resting_mood(worker)
-                        and worker.current_mood() >= worker.upper_limit
+                        has_resting_mood(worker, now)
+                        and worker.current_mood(now) >= worker.upper_limit
                     )
                 )
                 for worker in workers
@@ -2974,7 +2974,7 @@ def plan_mood_limit_releases(
             and op.name not in retained_recovery
             and 0 <= target <= op.upper_limit
             and not (target == op.upper_limit and op_data.has_rest_mood_limit(op.name))
-            and has_resting_mood(op)
+            and has_resting_mood(op, now)
         ):
             due = None
             if getattr(op_data, "mood_calculation_enabled", False):
@@ -3005,7 +3005,7 @@ def plan_mood_limit_releases(
                 result.append(task)
         if not op_data.has_rest_mood_limit(bed.name) or op.name in retained_strict:
             continue
-        complete = op_data.rest_mood_complete(op.name)
+        complete = op_data.rest_mood_complete(op.name, now)
         if complete:
             due = now
         elif getattr(op_data, "mood_calculation_enabled", False):
@@ -3656,23 +3656,12 @@ def try_add_release_dorm(
 ):
     """共用空床与层级接管；不养闲人只控制满心情清退任务创建。"""
     if plan:
-        for names in plan.values():
-            for name in names:
-                if name not in op_data.operators or time is None:
-                    continue
-                from arknights_mower.utils.group_recovery import (
-                    observed_recovery_deadline,
-                )
-
-                _, bed = op_data.get_dorm_by_name(name)
-                due = observed_recovery_deadline(op_data, name)
-                if (
-                    bed is not None
-                    and op_data.is_effective_free_slot(bed)
-                    and due is not None
-                    and due < time
-                ):
-                    add_release_dorm(tasks, op_data, name)
+        if time is None or not op_data.config.free_room:
+            return
+        now = getattr(op_data, "_projection_now", None) or datetime.now()
+        for name in dict.fromkeys(name for row in plan.values() for name in row):
+            if name in op_data.operators:
+                add_release_dorm(tasks, op_data, name, now=now, before=time)
         return
 
     try:
@@ -3884,16 +3873,20 @@ def try_add_release_dorm(
         logger.exception(ex)
 
 
-def add_release_dorm(tasks, op_data, name):
+def add_release_dorm(tasks, op_data, name, *, now=None, before=None):
     if not op_data.config.free_room or op_data.skip_idle_dorm_release(name):
         return
-    _idx, __dorm = op_data.get_dorm_by_name(name)
+    _, bed = op_data.get_dorm_by_name(name)
+    if bed is None or before is not None and not op_data.is_effective_free_slot(bed):
+        return
     from arknights_mower.utils.group_recovery import observed_recovery_deadline
 
-    due = observed_recovery_deadline(op_data, name) if __dorm else None
+    now = now or getattr(op_data, "_projection_now", None) or datetime.now()
+    due = observed_recovery_deadline(op_data, name, now)
     if (
         due is not None
-        and due > datetime.now()
+        and due > now
+        and (before is None or due < before)
         and find_next_task(
             tasks,
             task_type=TaskTypes.RELEASE_DORM,

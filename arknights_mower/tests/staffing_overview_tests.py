@@ -157,7 +157,7 @@ def test_overview_failure_yields_before_full_room_entry(
     session = s._overview
     s.op_data.overview_rooms.add(room)
     show(s, frame("training"))
-    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=60)
+    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=55)
     assert not s._defer_arrangement_for_priority_task(room, s.task.plan)
 
     if failed == "locate":

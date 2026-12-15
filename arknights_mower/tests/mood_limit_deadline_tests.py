@@ -216,17 +216,24 @@ def test_unchanged_release_reuses_advanced_task_and_logs_only_changes(caplog):
     )
     op.upper_limit = 12
     bed = Dormitory(("dormitory_2", 2), "令", now + timedelta(minutes=40))
+    checks = []
+
+    def complete(name, when):
+        checks.append((name, when))
+        return False
+
     data = SimpleNamespace(
         operators={"令": op},
         plan={"dormitory_2": [None] * 5},
         all_dorms=lambda: [bed],
         is_recovery_dorm=lambda *args: True,
         has_rest_mood_limit=lambda name: True,
-        rest_mood_complete=lambda name: False,
+        rest_mood_complete=complete,
         is_free_room_excluded=lambda name: False,
     )
     caplog.set_level(logging.INFO)
-    tasks = plan_mood_limit_releases(data)
+    tasks = plan_mood_limit_releases(data, now=now)
+    assert checks == [("令", now)]
     first = tasks[0]
     for _ in range(3):
         protect_priority_tasks(tasks, time_now=now)

@@ -150,13 +150,14 @@ def covered_recovery_members(op_data):
 
 def off_duty_full_recovery_members(op_data):
     """明确或本轮整组回满要求下，离岗未恢复主班先补床，不依赖恢复期限。"""
+    now = getattr(op_data, "_projection_now", None) or datetime.now()
     required = set()
     forced = forced_work_groups(op_data)
     states = getattr(op_data, "group_shift_state", {})
     for group in list(getattr(op_data, "group_recovery_full_members", {})):
         if states.get(group) is False or group in forced:
             continue
-        members, _ = group_recovery_deadline(op_data, group)
+        members, _ = group_recovery_deadline(op_data, group, now=now)
         required.update(members)
     return {
         name
@@ -166,8 +167,8 @@ def off_duty_full_recovery_members(op_data):
         and not op.workaholic
         and not op.room.startswith("dorm")
         and not op.is_working()
-        and not op_data.rest_mood_complete(name)
-        and (mood := dorm_candidate_mood(op_data, name)) is not None
+        and not op_data.rest_mood_complete(name, now)
+        and (mood := dorm_candidate_mood(op_data, name, now)) is not None
         and mood < op.upper_limit
     }
 
