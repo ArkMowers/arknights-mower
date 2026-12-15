@@ -21,10 +21,11 @@ from yamlcore import CoreDumper, CoreLoader
 from . import manager_common
 from . import update_runtime as runtime
 from .device_compatibility import omit_empty_mumu_binding_fields
-from .manager_tools import ManagerTools
+from .manager_tools import ManagerTools, maintenance_lease
 from .mower_relay import settings as relay_settings
 from .mower_relay.protocol import public_origin, valid_subdomain
 from .path import get_path
+from .resource_update_job import ResourceUpdateJob
 
 
 def instance_directory(space):
@@ -144,6 +145,7 @@ class InstanceController(ManagerTools):
         self._lock = threading.RLock()
         self._operation_depth = 0
         self._maintenance_job = {"status": "idle"}
+        self._resource_update = ResourceUpdateJob(install_guard=maintenance_lease)
         self._maa_check = {}
         self._storage_path = (
             Path(storage_path)

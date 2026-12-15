@@ -1,5 +1,6 @@
 """Track resource download and installation independently of HTTP requests."""
 
+from contextlib import nullcontext
 from threading import RLock, Thread
 from uuid import uuid4
 
@@ -7,7 +8,8 @@ from arknights_mower.utils.log import logger
 
 
 class ResourceUpdateJob:
-    def __init__(self):
+    def __init__(self, *, install_guard=nullcontext):
+        self.install_guard = install_guard
         self.lock = RLock()
         self.thread = None
         self.job = {
@@ -36,31 +38,49 @@ class ResourceUpdateJob:
         with self.lock:
             self.job.update(values)
 
-    def start(self, after_install=None):
+    def start(self, after_install=None, *, package_path=None):
         with self.lock:
             if self.running():
                 raise ValueError("资源更新正在进行中")
             self.job = {
                 "id": uuid4().hex,
                 "status": "running",
-                "phase": "downloading",
-                "message": "正在连接资源下载地址",
+                "phase": "reading" if package_path else "downloading",
+                "message": "正在读取本地资源包"
+                if package_path
+                else "正在连接资源下载地址",
                 "progress": None,
                 "current": 0,
                 "total": 0,
             }
-            self.thread = Thread(target=self.run, args=(after_install,), daemon=True)
-            self.thread.start()
+            self.thread = Thread(
+                target=self.run, args=(after_install, package_path), daemon=True
+            )
+            try:
+                self.thread.start()
+            except Exception as error:
+                self.report(status="error", phase="failed", message=str(error))
+                raise
             return dict(self.job)
 
-    def run(self, after_install):
+    def _install(self, package_path):
         from arknights_mower.utils.resource_pkg import (
             download_resource_pkg,
             install_resource_pkg,
             resource_ota_full_asset,
         )
 
-        try:
+        if package_path is not None:
+            from arknights_mower.utils.resource_ota import MAX_BYTES
+
+            if not package_path.is_file():
+                raise ValueError("请选择本地资源包文件")
+            with package_path.open("rb") as stream:
+                data = stream.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                raise ValueError("资源包超过 512 MiB 限制")
+            installed = install_resource_pkg(data, callback=self.report)
+        else:
             data = download_resource_pkg(callback=self.report)
             if data is None:
                 raise ValueError("资源包下载失败，请检查网络")
@@ -79,8 +99,13 @@ class ResourceUpdateJob:
                 installed = data is not None and install_resource_pkg(
                     data, callback=self.report
                 )
-            if not installed:
-                raise ValueError("资源包安装失败，已保留原版本")
+        if not installed:
+            raise ValueError("资源包安装失败，已保留原版本")
+
+    def run(self, after_install, package_path=None):
+        try:
+            with self.install_guard():
+                self._install(package_path)
             self.report(
                 status="success",
                 phase="done",
