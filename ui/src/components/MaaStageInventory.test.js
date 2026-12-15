@@ -144,15 +144,15 @@ beforeEach(() => {
 })
 
 describe('库存选关生效状态', () => {
-  it('仅在带活动结束时间的规则上标明自动删除', async () => {
+  it('只在一键绑定的规则上标明随过期关卡清理', async () => {
     state.config.maa_stage_ratio_rules.push({
       name: '复刻',
       enabled: true,
-      activity_end_ts: 1798228799,
+      activity_binding: true,
       members: []
     })
     const { html } = await renderInventory()
-    expect(html.match(/>活动结束后自动删除</g)).toHaveLength(1)
+    expect(html.match(/>随过期关卡清理</g)).toHaveLength(1)
   })
 
   it('关闭总开关时按原计划执行，不显示跳过或比例选择决策', async () => {

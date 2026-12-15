@@ -72,11 +72,8 @@ def test_inventory_route_keeps_saved_preload_drops_separate_from_current_binding
     suggestion = response.json["activity_ratio_suggestion"]
     assert [member["stage"] for member in suggestion["members"]] == ["DS-7", "DS-6"]
     suggestions = response.json["activity_ratio_suggestions"]
-    assert response.json["server_ts"] == 199
-    assert suggestion["activity_end_ts"] == 199
     assert suggestions[0] == suggestion
     if rerun:
-        assert suggestions[1]["activity_end_ts"] == 299
         assert [item["name"] for item in suggestions] == [
             "星星不愿入睡",
             "未许之地·复刻",
@@ -381,7 +378,7 @@ class MaaStageInventoryTests(unittest.TestCase):
             {"code": "ACT-7", "materials": [{"id": "OTHER", "name": "另一材料"}]},
         ]
         for entry in selected:
-            entry.update(activity="示例活动", preloaded=False, activity_end_ts=200)
+            entry.update(activity="示例活动", preloaded=False)
         with (
             patch("arknights_mower.utils.maa_stage_inventory.stage_data_full", stages),
             patch(

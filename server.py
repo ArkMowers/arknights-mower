@@ -1870,10 +1870,6 @@ def load_config():
                 active_inventory_config = manager.get_inventory_config(runtime_plan_key)
                 for key, field in inventory_fields.items():
                     req[field] = active_inventory_config[key]
-            elif "maa_stage_ratio_rules" in req:
-                req["maa_stage_ratio_rules"] = manager.get_inventory_config(
-                    runtime_plan_key
-                )["ratio_rules"]
         req["maa_weekly_plan"] = [
             item.model_dump() for item in config.conf.maa_weekly_plan
         ]
@@ -2269,15 +2265,13 @@ def stage_inventory_rules():
     )
 
     inventory, updated_at = load_inventory_snapshot()
-    now = WeeklyPlanManager._current_server_timestamp()
     stages, suggestions = build_stage_options(
         weekly_plan=config.conf.maa_weekly_plan,
         limit_rules=config.conf.maa_stage_limit_rules,
         ratio_rules=config.conf.maa_stage_ratio_rules,
-        now=now,
+        now=WeeklyPlanManager._current_server_timestamp(),
     )
     return {
-        "server_ts": now,
         "stages": stages,
         "items": build_item_options(),
         "inventory": inventory,

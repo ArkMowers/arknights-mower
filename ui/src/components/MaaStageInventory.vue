@@ -229,12 +229,6 @@ async function loadInventoryRuleData() {
     if (!activityRatioSuggestion.value) {
       selectedActivity.value = activitySuggestions.value[0]?.name ?? null
     }
-    const now = response.data.server_ts
-    if (Number.isInteger(now)) {
-      const rules = maa_stage_ratio_rules.value
-      const kept = rules.filter((rule) => !rule.activity_end_ts || rule.activity_end_ts >= now)
-      if (kept.length !== rules.length) maa_stage_ratio_rules.value = kept
-    }
     emit('stage-options', stageOptions.value)
   } catch (error) {
     if (request !== inventoryRequest) return
@@ -339,7 +333,7 @@ function applyActivityRatioSuggestion() {
   const suggestion = {
     name: selected.name,
     enabled: selected.enabled !== false,
-    ...(selected.activity_end_ts ? { activity_end_ts: selected.activity_end_ts } : {}),
+    activity_binding: true,
     members: (selected.members || []).map((member) => ({ ...member }))
   }
   const existingNames = new Set(maa_stage_ratio_rules.value.map((rule) => rule.name))
@@ -601,7 +595,7 @@ watch(
             </n-button>
             <help-text label="一键绑定活动关卡说明">
               为所选活动新建一条比例规则，初始比例为
-              0，活动结束后自动删除。关卡需在周计划中选中，活动开放后才能刷取。
+              0。关卡需在周计划中选中，活动开放后才能刷取。自动切换方案时，若原方案移除了这条规则中的过期关卡，整条规则会一并删除。
             </help-text>
           </div>
         </div>
@@ -628,7 +622,7 @@ watch(
               placeholder="比例规则名称"
               :input-props="{ 'aria-label': '比例规则名称' }"
             />
-            <span v-if="rule.activity_end_ts" class="rule-status">活动结束后自动删除</span>
+            <span v-if="rule.activity_binding" class="rule-status">随过期关卡清理</span>
             <span v-if="rule.enabled === false" class="rule-status">规则未启用</span>
             <span
               v-else-if="maa_stage_inventory_enable && selectedRatioMember(rule)"

@@ -69,6 +69,16 @@ class WeeklyPlanManagerTests(unittest.TestCase):
                 "activity_fallbacks": {"活动": "常规"},
                 "inventory_configs": {"活动": _inventory_config("ACT-1", "30012", 100)},
             }
+            data["inventory_configs"]["活动"]["ratio_rules"] = [
+                {
+                    "name": "改过名字的活动",
+                    "activity_binding": True,
+                    "members": [
+                        {"stage": "ACT-1", "ratio": 2},
+                        {"stage": "ACT-2", "ratio": 1},
+                    ],
+                }
+            ]
             if switch_time:
                 data["activity_fallback_switch_times"] = {"活动": switch_time}
             path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
@@ -83,77 +93,36 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             ):
                 yield path, state, deepcopy(data), config
 
-    def test_binding_cleanup_without_switch_or_resource_window(self):
-        manual = {
-            "name": "手动",
-            "enabled": True,
-            "members": [
-                {"stage": "DS-7", "item_id": "31013", "item_name": "凝胶", "ratio": 1}
-            ],
-        }
-        current = {**manual, "name": "改过名字的活动", "activity_end_ts": 200}
-        rerun = {
-            "name": "复刻",
-            "enabled": True,
-            "members": [
-                {
-                    "stage": "UR-8",
-                    "item_id": "31033",
-                    "item_name": "晶体元件",
-                    "ratio": 2,
-                }
-            ],
-            "activity_end_ts": 300,
-        }
-        with (
-            self.automatic_switch_fixture() as (path, state, data, config),
-            patch.object(
-                WeeklyPlanManager, "_current_server_timestamp", return_value=199
-            ) as clock,
-        ):
-            data.pop("activity_fallbacks")
-            data["inventory_configs"]["常规"] = _inventory_config("1-7", "30012", 20)
-            self.manager._write_weekly_plans(data)
-            for key, rules in data["inventory_configs"].items():
-                rules["ratio_rules"] = [manual, current, rerun]
-                self.assertTrue(self.manager.set_inventory_config(key, rules))
-            self.assertTrue(self.manager.sync_active_plan_to_config())
-            self.assertIsNone(
-                self.manager.maybe_switch_expired_activity_plan(stages=[])
-            )
-            self.assertEqual(len(config.conf.maa_stage_ratio_rules), 3)
-
-            clock.return_value = 201
-            self.assertIsNone(
-                self.manager.maybe_switch_expired_activity_plan(stages=[])
-            )
-            self.assertEqual(state["active_weekly_plan"], "活动")
-            saved = yaml.safe_load(path.read_text())
-            self.assertEqual(saved["plans"], data["plans"])
-            for key, rules in saved["inventory_configs"].items():
+    def test_extended_activity_keeps_binding_until_cached_stage_is_removed(self):
+        with self.automatic_switch_fixture() as (path, state, original, config):
+            for end, now in [(200, 199), (300, 201)]:
+                self.assertIsNone(
+                    self.manager.maybe_switch_expired_activity_plan(
+                        stages=[_activity_stage("ACT-1", end)], now=now
+                    )
+                )
+                saved = yaml.safe_load(path.read_text())
                 self.assertEqual(
-                    rules,
-                    {**data["inventory_configs"][key], "ratio_rules": [manual, rerun]},
+                    saved["inventory_configs"], original["inventory_configs"]
                 )
-            self.assertEqual(
-                [rule.name for rule in config.conf.maa_stage_ratio_rules],
-                ["手动", "复刻"],
-            )
-            with patch.object(self.manager, "_write_weekly_plans") as write:
-                self.manager.maybe_switch_expired_activity_plan(stages=[])
-                write.assert_not_called()
+                self.assertEqual(saved["plans"], original["plans"])
 
-            self.assertTrue(
-                self.manager.set_inventory_config(
-                    "活动", data["inventory_configs"]["活动"]
+            self.manager.maybe_switch_expired_activity_plan(stages=[], now=300)
+            saved = yaml.safe_load(path.read_text())
+            self.assertEqual(saved["plans"]["活动"][0]["stage"], ["1-7", "NEXT-1"])
+            self.assertEqual(saved["inventory_configs"]["活动"]["ratio_rules"], [])
+
+    def test_no_fallback_or_manual_switch_keeps_activity_binding(self):
+        with self.automatic_switch_fixture() as (path, state, data, config):
+            data.pop("activity_fallbacks")
+            self.manager._write_weekly_plans(data)
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(
+                    stages=[_activity_stage("ACT-1", 200)], now=201
                 )
             )
-            self.assertEqual(yaml.safe_load(path.read_text()), saved)
-            clock.return_value = 301
-            self.manager.maybe_switch_expired_activity_plan(stages=[])
-            self.assertEqual(
-                self.manager.get_inventory_config("活动")["ratio_rules"], [manual]
-            )
+            self.assertTrue(self.manager.set_active_plan("常规"))
+            self.assertEqual(yaml.safe_load(path.read_text()), data)
 
     def test_automatic_switch_cleans_only_expired_source_selections(self):
         with self.automatic_switch_fixture() as (path, state, original, config):
@@ -176,6 +145,7 @@ class WeeklyPlanManagerTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(saved["plans"]["常规"], original["plans"]["常规"])
+            original["inventory_configs"]["活动"]["ratio_rules"] = []
             self.assertEqual(saved["inventory_configs"], original["inventory_configs"])
             self.assertNotIn("活动", saved.get("activity_fallback_end_times", {}))
             self.assertEqual(config.conf.maa_weekly_plan[0].stage, ["ACT-1", "CE-6"])
@@ -214,6 +184,10 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             self.assertEqual(
                 yaml.safe_load(path.read_text())["plans"], original["plans"]
             )
+            self.assertEqual(
+                yaml.safe_load(path.read_text())["inventory_configs"],
+                original["inventory_configs"],
+            )
 
     def test_custom_switch_cleans_expired_event_and_preserves_newer_event(self):
         with self.automatic_switch_fixture(switch_time=201) as (
@@ -222,13 +196,41 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             original,
             config,
         ):
+            inventories = original["inventory_configs"]
+            rules = inventories["活动"]["ratio_rules"]
+            rules.extend(
+                [
+                    {"name": "手动", "members": [{"stage": "ACT-1"}]},
+                    {
+                        "name": "复刻",
+                        "activity_binding": True,
+                        "members": [{"stage": "NEXT-1"}],
+                    },
+                    {
+                        "name": "未选关卡",
+                        "activity_binding": True,
+                        "members": [{"stage": "OTHER-1"}],
+                    },
+                ]
+            )
+            inventories["常规"] = deepcopy(inventories["活动"])
+            inventories["其他"] = None
+            self.manager._write_weekly_plans(original)
             self.manager.maybe_switch_expired_activity_plan(
-                stages=[_activity_stage("ACT-1", 200), _activity_stage("NEXT-1", 300)],
+                stages=[
+                    _activity_stage("ACT-1", 200),
+                    _activity_stage("NEXT-1", 300),
+                    _activity_stage("OTHER-1", 200),
+                ],
                 now=201,
             )
             saved = yaml.safe_load(path.read_text())
             self.assertEqual(saved["plans"]["活动"][0]["stage"], ["1-7", "NEXT-1"])
             self.assertEqual(saved["plans"]["常规"], original["plans"]["常规"])
+            self.assertEqual(state["active_weekly_plan"], "常规")
+            self.assertEqual(len(config.conf.maa_stage_ratio_rules), 4)
+            inventories["活动"]["ratio_rules"] = rules[1:]
+            self.assertEqual(saved["inventory_configs"], inventories)
 
     def test_failed_target_switch_keeps_source_selections(self):
         with self.automatic_switch_fixture() as (path, state, original, config):
@@ -242,6 +244,10 @@ class WeeklyPlanManagerTests(unittest.TestCase):
                 yaml.safe_load(path.read_text())["plans"], original["plans"]
             )
             self.assertEqual(state["active_weekly_plan"], "活动")
+            self.assertEqual(
+                yaml.safe_load(path.read_text())["inventory_configs"],
+                original["inventory_configs"],
+            )
 
     def test_plan_edits_drop_cached_stage_ids_that_are_no_longer_selected(self):
         data = {"activity_stage_end_times": {"活动": {"ACT-1": 200, "REMOVED-1": 100}}}

@@ -601,7 +601,7 @@ class MaaStageRatioRule(ConfModel):
     name: str = ""
     enabled: bool = True
     members: list[MaaStageRatioMember] = []
-    activity_end_ts: int | None = Field(default=None, gt=0)
+    activity_binding: bool | None = None
 
 
 def _unexpired_medicine_date(value: str | None) -> str | None:

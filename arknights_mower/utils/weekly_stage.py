@@ -166,7 +166,6 @@ def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
             {
                 "code": code,
                 "materials": materials,
-                "activity_end_ts": end,
                 "_num": _trailing_number(code),
                 "_target": _drops_target(stage),
             }
@@ -197,7 +196,6 @@ def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
                     "code": code,
                     "materials": entry["materials"],
                     "activity": name,
-                    "activity_end_ts": entry["activity_end_ts"],
                     "preloaded": name not in active,
                 }
             )

@@ -238,7 +238,6 @@ def build_stage_options(
                 {
                     "name": name,
                     "preloaded": group[0]["preloaded"],
-                    "activity_end_ts": max(entry["activity_end_ts"] for entry in group),
                     "enabled": True,
                     "members": members,
                 }

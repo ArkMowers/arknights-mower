@@ -342,7 +342,7 @@ export const useConfigStore = defineStore('config', () => {
     }
     return rawRules.map((rule, index) => ({
       name: String(rule?.name || `比例规则 ${index + 1}`).trim(),
-      ...(rule?.activity_end_ts ? { activity_end_ts: rule.activity_end_ts } : {}),
+      ...(rule?.activity_binding === true ? { activity_binding: true } : {}),
       enabled: rule?.enabled !== false,
       members: (Array.isArray(rule?.members) ? rule.members : [])
         .filter((member) => member && member.stage && (member.item_id || member.item_name))

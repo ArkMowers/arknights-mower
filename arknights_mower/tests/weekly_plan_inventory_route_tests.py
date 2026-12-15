@@ -114,31 +114,28 @@ class WeeklyPlanInventoryRouteTests(unittest.TestCase):
         self.assertTrue(manager.set_active_plan(manager.DEFAULT_PLAN_KEY))
         return manager
 
-    def test_stale_ratio_patch_cannot_restore_an_expired_binding(self):
+    def test_ratio_patch_preserves_activity_binding_and_manual_rule(self):
         manager = self.isolated_weekly_manager()
         rules = [
-            {"name": "当期", "activity_end_ts": 200},
-            {"name": "复刻", "activity_end_ts": 300},
-            {"name": "手动"},
+            {
+                "name": "当期",
+                "activity_binding": True,
+                "members": [{"stage": "DS-7", "ratio": 2}],
+            },
+            {"name": "手动", "members": [{"stage": "DS-7", "ratio": 1}]},
         ]
-        with (
-            patch.object(
-                WeeklyPlanManager, "_current_server_timestamp", return_value=201
-            ),
-            patch(
-                "arknights_mower.utils.workshop_config.save_user_config",
-                return_value={},
-            ) as save,
+        with patch(
+            "arknights_mower.utils.workshop_config.save_user_config", return_value={}
         ):
             response = self.client.patch(
                 "/conf", json={"maa_stage_ratio_rules": rules}, headers=_headers()
             )
-            self.assertEqual(response.status_code, 200)
-            stored = manager.get_inventory_config(manager.DEFAULT_PLAN_KEY)[
-                "ratio_rules"
-            ]
-            self.assertEqual([item["name"] for item in stored], ["复刻", "手动"])
-            self.assertEqual(save.call_args.args[0]["maa_stage_ratio_rules"], stored)
+        self.assertEqual(response.status_code, 200)
+        stored = manager.get_inventory_config(manager.DEFAULT_PLAN_KEY)["ratio_rules"]
+        self.assertEqual([item["name"] for item in stored], ["当期", "手动"])
+        self.assertIs(stored[0]["activity_binding"], True)
+        self.assertNotIn("activity_binding", stored[1])
+        self.assertEqual(stored[0]["members"][0]["ratio"], 2)
 
     def test_create_validates_both_plans_before_saving_or_changing_the_active_key(self):
         manager = self.isolated_weekly_manager()

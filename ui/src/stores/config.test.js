@@ -342,7 +342,7 @@ describe('weekly plan inventory config', () => {
     const activityRule = {
       name: '未许之地·复刻',
       enabled: true,
-      activity_end_ts: 1798228799,
+      activity_binding: true,
       members: [{ stage: 'UR-8', item_id: '31033', item_name: '晶体元件', ratio: 2 }]
     }
     store.maa_stage_ratio_rules = [activityRule]
