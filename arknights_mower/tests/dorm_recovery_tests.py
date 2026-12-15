@@ -1853,3 +1853,12 @@ def test_overview_recovery_opens_selection_for_both_rosters(solver):
     solver.enter_room.assert_not_called()
     solver.turn_on_room_detail.assert_not_called()
     assert not solver.task.plan
+
+
+@pytest.mark.parametrize("temporary", [True, False])
+def test_handoff_skips_padding_only_for_the_displaced_resident(solver, temporary):
+    solver.task.exhaust_support = True
+    solver.task.temporary_recovery_targets = {(ROOM, 3, "银灰" if temporary else "陈")}
+    arrange(solver)
+    assert solver.physical == FINAL
+    assert len(solver.confirms) == (1 if temporary else 2)

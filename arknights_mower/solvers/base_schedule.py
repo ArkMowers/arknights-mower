@@ -3060,23 +3060,34 @@ class BaseSchedulerSolver(
                 == (op.room, op.index)
             )
         }
-        if not recalled:
-            return True
-        urgent = getattr(self.task, "exhaust_support", False) and not getattr(
-            self.task, "ordinary_coordination", False
-        )
-        now = getattr(data, "_projection_now", None) or datetime.now()
-        return recall_can_sustain(
-            data,
-            admitted,
-            recalled,
-            candidates,
-            urgent=urgent,
-            now=now,
-            request_names=request_names,
-            reserved_names=reserved,
-            reserved_slots=slots,
-        )
+        if recalled:
+            urgent = getattr(self.task, "exhaust_support", False) and not getattr(
+                self.task, "ordinary_coordination", False
+            )
+            if not recall_can_sustain(
+                data,
+                admitted,
+                recalled,
+                candidates,
+                urgent=urgent,
+                now=getattr(data, "_projection_now", None) or datetime.now(),
+                request_names=request_names,
+                reserved_names=reserved,
+                reserved_slots=slots,
+            ):
+                return False
+        if now is not None and getattr(self.task, "exhaust_support", False):
+            # 沿用首次提交前的入宿预演。后续明确要换走的住客无需临时清房锁单回。
+            self.task.temporary_recovery_targets = {
+                (room, index, op.name)
+                for room, row in plan.items()
+                if room.startswith("dorm")
+                for index in range(len(row))
+                if (op := supported.get_current_operator(room, index)) is not None
+                and (after := admitted.get_current_operator(room, index)) is not None
+                and after.name != op.name
+            }
+        return True
 
     def _plan_exhaust_support(self, candidates, *, urgent=False, request_names=None):
         from arknights_mower.utils.exhaust_replacement import plan_exhaust_support
@@ -3604,6 +3615,7 @@ class BaseSchedulerSolver(
                 "group_shift_expected",
                 "group_shift_transitions",
                 "coordination_admission_plan",
+                "temporary_recovery_targets",
                 "coordination_commit_pending",
             ):
                 task.__dict__.pop(field, None)
@@ -4741,7 +4753,13 @@ class BaseSchedulerSolver(
         if not self._product_switching_enabled():
             self._discard_product_switches()
         self._initialize_startup_facilities()
-        self._reconcile_initial_staffing()
+        if self._reconcile_initial_staffing() and getattr(self.task, "type", None) in (
+            TaskTypes.RELEASE_DORM,
+            TaskTypes.FILL_DORM,
+        ):
+            # 初始化前选中的清退可能已由主班轮休接管。
+            protect_priority_tasks(self.tasks, op_data=self.op_data)
+            self.task = self.find_next_task(datetime.now())
         self._hold_empty_manufacture_switches()
         if self.task is not None and getattr(self.task, "execution_failure", None):
             self.task = self.find_next_task()
@@ -9651,7 +9669,18 @@ class BaseSchedulerSolver(
             return False
         result = self.agent_get_mood(force=True, read_rooms=False)
         self._initial_staffing_pending = False
-        return result is not None
+        if result is not None:
+            return True
+        # 驻员无须纠错时也要检查主班轮休。已到期的副表和用尽任务自带换班预演。
+        if any(
+            t.time <= datetime.now()
+            and t.type in (TaskTypes.RE_ORDER, TaskTypes.EXHAUST_OFF)
+            for t in task_view(self.tasks, TaskScope.DISPATCH, self.op_data)
+        ):
+            return False
+        previous = {id(t) for t in self.tasks}
+        self._plan_primary_recovery(scan_moods=False)
+        return any(id(t) not in previous for t in self.tasks)
 
     def _initial_mood_read_pending(self):
         return getattr(self, "defer_backup_plan_until_mood_read", False)
@@ -11885,6 +11914,9 @@ class BaseSchedulerSolver(
         if getattr(task, "exhaust_support", False):
             # 先确认前置接岗，再由原用尽任务重算下班；普通轮休不能在此抢床。
             self._prepare_shift_backup(task, now=projection_now)
+            self._skip_vacated_dorm_fills(
+                task.plan, getattr(task, "backup_explicit_slots", ())
+            )
             return
         # 肥鸭、延期切产物和临近关键任务仍由原有调度边界处理。
         probe = SchedulerTask(task_type=TaskTypes.FILL_DORM)
@@ -11979,6 +12011,27 @@ class BaseSchedulerSolver(
                 except (ProductSwitchDeferred, ValueError):
                     pass
         self._converge_shift_cycle(task, projection_now, waiting_shifts)
+
+    def _skip_vacated_dorm_fills(self, plan, explicit_slots):
+        """接岗自动腾出的床留给后续下班，整间只有这些空床时省去补位。"""
+        moving = {
+            name
+            for row in plan.values()
+            for name in row
+            if name not in ("Current", "Free", "")
+        }
+        for room, row in list(plan.items()):
+            if not room.startswith("dorm") or "Free" not in row:
+                continue
+            if all(
+                name == "Current"
+                or name == "Free"
+                and (room, i) not in explicit_slots
+                and (resident := self.op_data.get_current_operator(room, i)) is not None
+                and resident.name in moving
+                for i, name in enumerate(row)
+            ):
+                del plan[room]
 
     def _converge_shift_cycle(
         self, task, projection_now, waiting_shifts, *, required_returns=()
@@ -12455,6 +12508,14 @@ class BaseSchedulerSolver(
                         final.setdefault(room, ["Current"] * size)[index] = (
                             new_name or ("" if old_name in retention_exits else "Free")
                         )
+            if (
+                getattr(task, "initial_staffing", False)
+                or task.type == TaskTypes.RE_ORDER
+            ) and any(
+                queued.type == TaskTypes.EXHAUST_OFF and queued.time <= datetime.now()
+                for queued in pending
+            ):
+                self._skip_vacated_dorm_fills(final, explicit_slots)
             if required_names:
                 declared_explicit = simulation._backup_explicit_slots(
                     [False] * len(conditions), [True] * len(conditions)
@@ -21645,6 +21706,7 @@ class BaseSchedulerSolver(
                         data["measured_mood"] = measured
                         # 总览只显示整数，单回速度区间须容纳整点以内的取整误差。
                         data["mood_error"] = 1
+                        data["room_recovery_rate"] = overview.recovery_rate
                         if slot.seconds:
                             data["recovery_seconds"] = slot.seconds
                             slot_deadline = read_slot_time(i, _name)
@@ -22703,6 +22765,13 @@ class BaseSchedulerSolver(
             continued=continued,
         )
         vip_index = agents.index(target.name)
+        if (
+            room not in pending
+            and getattr(self.task, "exhaust_support", False)
+            and (room, vip_index, target.name)
+            in getattr(self.task, "temporary_recovery_targets", ())
+        ):
+            return False
         # 卡片观测随入住换位失效；本次确认保留选人时的证据供阵容读回使用。
         padding_estimates = self.op_data.dorm_mood_estimates.copy()
         # 一轮下班先替班接岗、再分床；不要为即将被下一条分床任务换走的

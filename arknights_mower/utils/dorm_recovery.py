@@ -91,7 +91,9 @@ _BAR_ERROR_PIXELS = 2
 _BAR_ERROR = _BAR_ERROR_PIXELS * 24 / _BAR_WIDTH
 
 
-def _recipient_from_rates(unfinished, intervals, skill_options):
+def _recipient_from_rates(
+    unfinished, intervals, skill_options, room_rate, single_resident
+):
     """每种可能练度下只比较一对来源和受益者，共同恢复速度须符合所有读数。"""
     from itertools import product
 
@@ -101,26 +103,32 @@ def _recipient_from_rates(unfinished, intervals, skill_options):
         offers = set()
         bounds = {}
         single_share = 0
+        tired_bonus = max(effect.tired_bonus for effect in effects)
         for provider, effect in zip(skill_options, effects, strict=True):
             if provider in intervals:
                 start, end = intervals[provider]
                 # 中枢对精英干员可能额外提供 0.1 点/小时。
                 bounds[provider] = (
-                    start - effect.self_rate - 0.1,
+                    start - effect.self_rate - 0.1 - tired_bonus,
                     end - effect.self_rate,
                 )
             if any(effect.single):
                 for target in unfinished:
                     if target != provider:
                         offers.add((target, effect.single_bonus_for(target)))
-            if len(unfinished) == 1:
+            if single_resident:
                 single_share = max(single_share, effect.shared_recovery)
 
         # 无人能给出单回时，读数仍可能来自自回或单人分摊。
         for target, bonus in offers or {(None, 0)}:
             # 单人分摊与普通单回取最高。二者等值时也无法确认是哪种技能生效。
             effective_bonus = max(single_share, bonus)
-            low, high = 1.6, 6.0
+            # 多人分摊已体现在总览中，三人等分时显示值只有两位小数。
+            low, high = (
+                (room_rate - 0.01, room_rate + 0.01)
+                if room_rate is not None
+                else (1.6, 6.0)
+            )
             for name, (start, end) in bounds.items():
                 extra = effective_bonus if name == target else single_share
                 low = max(low, start - extra)
@@ -148,12 +156,29 @@ def observed_recovery_recipient(observed, stages):
     occupied = {row["agent"]: row for row in observed if row["agent"]}
     if len(occupied) != sum(bool(row["agent"]) for row in observed):
         return None
+    room_rate = None
+    if any("room_recovery_rate" in row for row in occupied.values()):
+        room_rate = next(iter(occupied.values())).get("room_recovery_rate")
+        if (
+            type(room_rate) not in (int, float)
+            or not 1.6 <= room_rate <= 6
+            or any(
+                row.get("room_recovery_rate") != room_rate for row in occupied.values()
+            )
+        ):
+            return None
     skill_options = {
-        name: dorm_skills.dorm_skill_options(name, stages.get(name))
+        name: dorm_skills.dorm_skill_options(
+            name, stages.get(name), overview=room_rate is not None
+        )
         for name in occupied
         if name != "菲亚梅塔"
     }
-    if any(not e.comparable for options in skill_options.values() for e in options):
+    if any(
+        not e.comparable or e.conditional_provider in occupied
+        for options in skill_options.values()
+        for e in options
+    ):
         return None
     sources = {
         name
@@ -195,11 +220,12 @@ def observed_recovery_recipient(observed, stages):
         if seconds == 1 and mood < 24 - error:
             return None
         unfinished.append(name)
-        if interior_bar:
+        # 总览整数即使显示 0 也有倒计时可核对。详情页的空条仍不参与测速。
+        if interior_bar or room_rate is not None and seconds > 1:
             missing = 24 - mood
             intervals[name] = (
-                (missing - error) * 3600 / (seconds + 1),
-                (missing + error) * 3600 / (seconds - 1),
+                max(0, missing - error) * 3600 / (seconds + 1),
+                min(24, missing + error) * 3600 / (seconds - 1),
             )
 
     candidates = [name for name in unfinished if sources - {name}]
@@ -208,9 +234,23 @@ def observed_recovery_recipient(observed, stages):
     sole_unlocked = len(candidates) == 1 and any(
         all(any(e.single) for e in skill_options[n]) for n in sources - {candidates[0]}
     )
-    if not sole_unlocked and len(intervals) < 2:
+    if not sole_unlocked and len(intervals) < (1 if room_rate is not None else 2):
         return None
-    if sharing and len(unfinished) > 1:
+    single_resident = len(unfinished) == 1
+    if sharing and room_rate is not None:
+        # 菲亚梅塔不接受单回，但未满时仍使分摊按多人计算。
+        fia = occupied.get("菲亚梅塔")
+        if fia:
+            mood, seconds = fia.get("measured_mood"), fia.get("recovery_seconds")
+            if type(mood) not in (int, float) or not 0 <= mood <= 24:
+                return None
+            if mood < 24:
+                if type(seconds) is not int or seconds <= 0:
+                    return None
+                single_resident = False
+            elif seconds is not None:
+                return None
+    elif sharing and len(unfinished) > 1:
         # 多人均分时，分摊量在室友的速度差中抵消。唯一可得者不必靠速度区分。
         if not sole_unlocked and (
             len(sharing) != 1 or any(n in sources or n in sharing for n in unfinished)
@@ -221,7 +261,9 @@ def observed_recovery_recipient(observed, stages):
             fia.get("measured_mood") != 24 or fia.get("recovery_seconds") is not None
         ):
             return None
-    return _recipient_from_rates(unfinished, intervals, skill_options)
+    return _recipient_from_rates(
+        unfinished, intervals, skill_options, room_rate, single_resident
+    )
 
 
 def dorm_departures_sampled(observed, remaining):

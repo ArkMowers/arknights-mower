@@ -12,6 +12,7 @@ from arknights_mower.utils.image import loadres
 from arknights_mower.utils.manufacture_digits import (
     read_facility_digit,
     read_overview_mood,
+    read_overview_recovery_rate,
     read_overview_timer,
 )
 from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
@@ -63,6 +64,7 @@ class OverviewReading:
     slots: tuple[Slot, ...]
     captured_at: datetime
     product: str | None
+    recovery_rate: float | None = None
 
 
 def single_production_slot(img, title, y):
@@ -467,4 +469,5 @@ def read_overview(
             slots[number - 1] = replace(slots[number - 1], name=name)
     if len({slot.name for slot in slots if slot.name}) != len(candidates):
         return None
-    return OverviewReading(tuple(slots[:length]), captured_at, product)
+    rate = read_overview_recovery_rate(img[620:662, 370:557]) if dorm else None
+    return OverviewReading(tuple(slots[:length]), captured_at, product, rate)

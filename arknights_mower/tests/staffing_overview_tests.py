@@ -293,11 +293,13 @@ def test_dorm_reading_uses_capture_time_for_recovery(staff, monkeypatch):
     s._overview.room = room
     assert s._overview.enter(room)
     mock_overview_mood(monkeypatch, 21, 3723)
+    s.recog.img[620:662, 370:557] = frame("recovery")[:42]
     s.recog.img[847:889, 239:565] = 0
     rows = s.get_agent_from_room(room, [2], force_mood=True, read_dorm_evidence=True)
     assert rows[2]["agent"] == "罗比菈塔"
     assert rows[2]["measured_mood"] == 21
     assert rows[2]["mood_sampled"]
+    assert rows[2]["room_recovery_rate"] == 2.4
     assert rows[2]["recovery_seconds"] == 3723
     assert rows[2]["time"] == SAMPLED + timedelta(seconds=3723)
     s.scroll_room_operators.assert_not_called()

@@ -608,6 +608,45 @@ def _sort_dispatch_tasks(tasks, now, op_data=None):
         )
     )
 
+    # 只让未开始的普通清退和补床让位。换班后按实际住客重验原任务。
+    last_shift = max(
+        (
+            i
+            for i, task in enumerate(tasks)
+            if task.time <= now
+            and task.plan
+            and not getattr(task, "execution_failure", None)
+            and (
+                getattr(task, "initial_staffing", False)
+                or getattr(task, "exhaust_support", False)
+                or task.type == TaskTypes.RE_ORDER
+                and task.meta_data == "副表内存收敛"
+                or task.type == TaskTypes.SHIFT_OFF
+                and not _is_dorm_only_task(task)
+            )
+        ),
+        default=0,
+    )
+    if last_shift:
+        tasks[: last_shift + 1] = sorted(
+            tasks[: last_shift + 1],
+            key=lambda t: (
+                t.type in (TaskTypes.RELEASE_DORM, TaskTypes.FILL_DORM)
+                and t.time <= now
+                and not t.strict_mood_limit
+                and not t.initial_fia
+                and not _task_has_phase_state(
+                    t,
+                    ignored=(
+                        "release_targets",
+                        "dorm_fill_plan",
+                        "dorm_mood_residents",
+                        "simple_dorm_fill",
+                    ),
+                )
+            ),
+        )
+
 
 def _advance_mood_limit_releases(
     tasks, run_order_delay, execution_time, now, op_data=None

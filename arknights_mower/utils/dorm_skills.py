@@ -57,6 +57,8 @@ class DormSkillEffects(NamedTuple):
     shared_recovery: float = 0
     extra_target: tuple[frozenset[str], float] | None = None
     self_rate: float | None = None
+    tired_bonus: float = 0
+    conditional_provider: str | None = None
 
     @property
     def shares_recovery(self):
@@ -78,9 +80,11 @@ _SINGLE = re.compile(
 _TARGETED = re.compile(
     _SINGLE_TEXT + rf"，如果目标是([^，（）]+)，则恢复效果额外\+({_NUMBER})"
 )
-_GROUP = re.compile(
-    rf"进驻宿舍时，该宿舍内所有干员的?心情每小时恢复\+{_NUMBER}"
-    rf"(?:（同种效果取最高）(?:，同时当前宿舍每级提供1层梦境)?|，同时每个招募位（不包含初始招募位）额外\+{_NUMBER}恢复效果（叠加后的最终值同种效果取最高）)"
+# 全室恢复已计入总览左栏，详情页比较同室速度时也会抵消。
+# 按资源中的技能类型区分纯群回与定向、自回、分摊，不依赖群回描述或数值。
+_ROOM_EFFECT = re.compile(
+    r"bskill_dorm_(?:all[1-4]|all&bd_n1_n2|hireToRecAll[1-3]|powToRecAll[12]"
+    r"|rec_all(?:&lvl?\d|&profession|bd)|unfull2?|sui|p3r|bdnum)"
 )
 _PERCEPTION = re.compile(r"进驻宿舍时，每(?:1个小节|1层梦境)转化为1点感知信息")
 _SHARED = re.compile(
@@ -121,7 +125,7 @@ def _extra_recipients(description, target):
 
 
 @lru_cache(maxsize=None)
-def dorm_skill_options(name, stage):
+def dorm_skill_options(name, stage, *, overview=False):
     """每种可能练度保留一组同时生效的技能。"""
     from arknights_mower.utils.building_skills import _requirement
 
@@ -129,14 +133,17 @@ def dorm_skill_options(name, stage):
     if skills is None:
         return (DormSkillEffects(frozenset(), False, False),)
     if stage is not None:
-        return (_effects_at_stage(skills, stage),)
+        return (_effects_at_stage(skills, stage, overview=overview),)
     dorm_keys = {s["skill_key"] for s in skills if s.get("roomType") == "宿舍"}
     # 高练度的同一技能若换了设施，也会替换原有宿舍技能。
     points = {_requirement(s) for s in skills if s["skill_key"] in dorm_keys} | {(0, 1)}
     if None in points:
         return (DormSkillEffects(frozenset(), False, False),)
     return tuple(
-        dict.fromkeys(_effects_at_stage(skills, point) for point in sorted(points))
+        dict.fromkeys(
+            _effects_at_stage(skills, point, overview=overview)
+            for point in sorted(points)
+        )
     )
 
 
@@ -162,13 +169,14 @@ def dorm_skill_effects(name, stage):
     )
 
 
-def _effects_at_stage(skills, stage):
+def _effects_at_stage(skills, stage, *, overview=False):
     from arknights_mower.utils.building_skills import skill_statuses
 
     single = 0.0
     extra_target = None
     comparable, affects_self = True, False
-    self_rate = shared_recovery = 0.0
+    self_rate = shared_recovery = tired_bonus = 0.0
+    conditional_provider = None
     for skill, status in skill_statuses(skills, stage):
         if skill.get("roomType") != "宿舍" or status in ("locked", "replaced"):
             continue
@@ -189,9 +197,18 @@ def _effects_at_stage(skills, stage):
                 )
         elif match := _SHARED.fullmatch(text):
             shared_recovery = max(shared_recovery, float(match[1]))
+        elif overview and skill.get("skillIcon") == "bskill_dorm_toone1":
+            # 摩根只会增强推进之王对格拉斯哥帮干员的恢复。
+            conditional_provider = "推进之王"
+        elif overview and skill.get("skillIcon") in (
+            "bskill_dorm_all_tired",
+            "bskill_dorm_all_tired2",
+        ):
+            # 刺玫和撷英调香师只对低心情干员额外生效，不能加进全室基准。
+            tired_bonus = 0.1
         elif not (
             _SELF.fullmatch(text)
-            or _GROUP.fullmatch(text)
+            or _ROOM_EFFECT.fullmatch(skill.get("skillIcon", ""))
             or _PERCEPTION.fullmatch(text)
         ):
             # 有定向额外恢复时仍是可能的来源，不能当作技能未解锁。
@@ -212,6 +229,8 @@ def _effects_at_stage(skills, stage):
         shared_recovery,
         extra_target,
         self_rate,
+        tired_bonus,
+        conditional_provider,
     )
 
 
