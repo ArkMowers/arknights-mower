@@ -3770,6 +3770,17 @@ class BaseSchedulerSolver(
                 self.tasks.append(SchedulerTask(time=wake_at))
         return True
 
+    def _initial_fia_uses_backup(self, task):
+        return (
+            getattr(task, "initial_fia", False)
+            and not self._emergency_frozen()
+            and any(
+                room.startswith("dorm")
+                for backup in self.op_data.backup_plans
+                for room in backup.plan
+            )
+        )
+
     def _initial_fia_plan(self):
         """在副表副本上选充能名单，充能地点沿用实读宿舍。"""
         data = self.op_data
@@ -3778,11 +3789,7 @@ class BaseSchedulerSolver(
         fia = data.operators.get("菲亚梅塔")
         if not fia or not fia.current_room.startswith("dorm") or fia.current_index < 0:
             return None, None
-        if not any(
-            room.startswith("dorm")
-            for backup in data.backup_plans
-            for room in backup.plan
-        ):
+        if not self._initial_fia_uses_backup(self.task):
             targets, _ = self.check_fia()
             return targets, fia.current_room
 
@@ -3821,7 +3828,13 @@ class BaseSchedulerSolver(
             fia_plan, fia_room = self.check_fia()
         if fia_room is None or fia_plan is None:
             return
-        self._refresh_fia_candidate_moods(fia_plan)
+        refreshed = self._refresh_fia_candidate_moods(fia_plan)
+        if refreshed and self._initial_fia_uses_backup(self.task):
+            updated, room = self._initial_fia_plan()
+            if not updated or room != fia_room or not set(updated).issubset(fia_plan):
+                logger.info("补读心情后充能名单或宿舍变更，跳过本次充能")
+                return
+            fia_plan = updated
         configured_full = self._fia_targets_all_full(fia_plan)
         fallback = self._emergency_fia_fallback(fia_plan)
         if fallback is not None:
@@ -3988,11 +4001,11 @@ class BaseSchedulerSolver(
         )
 
     def _refresh_fia_candidate_moods(self, names):
-        """挑选充能对象前补读失效缓存，同房候选只进房一次，不触发纠错或切表。"""
+        """补读候选心情，同房只读一次。返回是否进房取得了新观测。"""
         if getattr(self.op_data, "mood_calculation_enabled", False):
             for name in names:
                 self.op_data.calculated_mood(name)
-            return
+            return False
         rooms = {}
         for name in names:
             op = self.op_data.operators[name]
@@ -4010,6 +4023,20 @@ class BaseSchedulerSolver(
             self.enter_room(room)
             self.get_agent_from_room(room, sorted(indexes))
             self.back()
+        return bool(rooms)
+
+    @staticmethod
+    def _unstarted_fia_charge(task, plan):
+        return (
+            task.type == TaskTypes.FIAMMETTA
+            and bool(task.meta_data)
+            and len(plan) == 1
+            and next(iter(plan.values())) == [task.meta_data, "菲亚梅塔"]
+            and not task.retains_execution
+            and not getattr(task, "mood_physical_started", False)
+            and not getattr(task, "fia_charge_confirmed", False)
+            and not getattr(task, "emergency_original_roster", None)
+        )
 
     def _queue_initial_fia(self):
         """初始化实测满心情后优先充能，沿用目标筛选与原班恢复。"""
@@ -4036,17 +4063,26 @@ class BaseSchedulerSolver(
         existing = [task for task in self.tasks if task.type == TaskTypes.FIAMMETTA]
         if any(task.retains_execution for task in existing):
             return False
-        # 未完成的充能或回岗沿用原任务；防呆延期不在初始化时强行重试。
+        # 防呆延期不在初始化时强行重试。
         if any(
             getattr(task, "fia_retry_after", datetime.min) > datetime.now()
             for task in existing
         ):
             return False
         if any(task.plan for task in existing):
-            for task in existing:
-                if task.plan and task.time <= datetime.now():
-                    task.initial_fia = True
-            return any(getattr(task, "initial_fia", False) for task in existing)
+            now = datetime.now()
+            for index, task in enumerate(self.tasks):
+                if task.type != TaskTypes.FIAMMETTA or not task.plan or task.time > now:
+                    continue
+                task.initial_fia = True
+                if self._unstarted_fia_charge(
+                    task, task.plan
+                ) and self._initial_fia_uses_backup(task):
+                    # 重新选人时不能沿用旧目标的回班安排。已开始的充能与归位保留原任务。
+                    self.tasks[index] = SchedulerTask(
+                        time=task.time, task_type=TaskTypes.FIAMMETTA, initial_fia=True
+                    )
+            return any(getattr(task, "initial_fia", False) for task in self.tasks)
         task = existing[0] if existing else SchedulerTask(task_type=TaskTypes.FIAMMETTA)
         task.time = datetime.now()
         task.initial_fia = True
@@ -25212,15 +25248,18 @@ class BaseSchedulerSolver(
     @staffing_batch
     def agent_arrange(self, plan: tp.BasePlan, get_time=False):
         self._profession_search_pages = {}
-        if (
-            self.task.type == TaskTypes.FIAMMETTA
-            and self.task.meta_data
-            and len(plan) == 1
-            and next(iter(plan.values())) == [self.task.meta_data, "菲亚梅塔"]
-            and not self.task.retains_execution
-            and not getattr(self.task, "mood_physical_started", False)
-        ):
-            self._refresh_fia_candidate_moods([self.task.meta_data])
+        if self._unstarted_fia_charge(self.task, plan):
+            refreshed = self._refresh_fia_candidate_moods([self.task.meta_data])
+            if refreshed and self._initial_fia_uses_backup(self.task):
+                targets, room = self._initial_fia_plan()
+                if (
+                    room not in plan
+                    or not targets
+                    or self.op_data.select_fiammetta_target(targets)
+                    != self.task.meta_data
+                ):
+                    logger.info("换人前补读心情后充能目标已变，跳过本次充能")
+                    return True
             if self._fia_targets_all_full([self.task.meta_data]):
                 logger.info("菲亚充能目标已满心情，跳过尚未开始的充能")
                 return True

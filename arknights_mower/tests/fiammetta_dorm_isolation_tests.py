@@ -352,10 +352,7 @@ def test_initial_fia_requires_measured_full_mood_and_targets(
     assert len(solver.tasks) == int(expected)
 
 
-@pytest.mark.parametrize(
-    "placement", ["same", "moved", "removed", "inactive", "restored"]
-)
-def test_initial_charge_uses_backup_targets_in_observed_dorm(solver, placement):
+def _configure_fia_backup(solver, placement="same"):
     targets = ["阿罗玛", "歌蕾蒂娅"]
     slot = Room("菲亚梅塔", "", targets[::-1])
     backup = {ROOM: [slot if placement == "same" else Room("流明", "", [])]}
@@ -397,15 +394,24 @@ def test_initial_charge_uses_backup_targets_in_observed_dorm(solver, placement):
         assert not data.swap_plan([True], refresh=True)
         assert solver.check_fia() == (None, None)
     solver.defer_backup_plan_until_mood_read = True
-    solver._refresh_fia_candidate_moods = MagicMock()
+    solver._refresh_fia_candidate_moods = MagicMock(return_value=False)
+    return data
+
+
+@pytest.mark.parametrize(
+    "placement", ["same", "moved", "removed", "inactive", "restored"]
+)
+def test_initial_charge_uses_backup_targets_in_observed_dorm(solver, placement):
+    data = _configure_fia_backup(solver, placement)
+    original = solver.check_fia()
     assert solver._queue_initial_fia()
     solver.task = solver.tasks.pop()
     if placement in ("inactive", "restored"):
         data.operators["歌蕾蒂娅"].mood = 24
     solver.plan_fia()
 
-    assert data.plan_condition == [restored]
-    assert solver.check_fia() == ((None, None) if restored else (targets, ROOM))
+    assert data.plan_condition == [placement == "restored"]
+    assert solver.check_fia() == original
     if placement == "removed":
         assert not solver.tasks
         solver._refresh_fia_candidate_moods.assert_not_called()
@@ -415,6 +421,62 @@ def test_initial_charge_uses_backup_targets_in_observed_dorm(solver, placement):
         assert solver.tasks[0].initial_fia
         data.operators[target].mood = 24
         assert solver._evaluate_backup_selection().conditions == [False]
+
+
+@pytest.mark.parametrize("stage", ["pending", "started", "confirmed", "restoring"])
+def test_initial_fia_only_replans_unstarted_charge(solver, stage):
+    _configure_fia_backup(solver)
+    cached = SchedulerTask(
+        datetime.now() - timedelta(minutes=1),
+        {ROOM: ["阿罗玛", "菲亚梅塔"]},
+        TaskTypes.FIAMMETTA,
+        "阿罗玛",
+    )
+    cached.fia_return_target = "阿罗玛"
+    if stage == "started":
+        cached.mood_physical_started = True
+    elif stage == "confirmed":
+        cached.fia_charge_confirmed = True
+    elif stage == "restoring":
+        cached.meta_data = ""
+        cached.plan = {ROOM: ["菲亚梅塔", "冰酿"]}
+    solver.tasks.append(cached)
+    assert solver._queue_initial_fia()
+    solver.task = solver.tasks.pop()
+    assert solver.task.initial_fia
+    if stage != "pending":
+        assert solver.task is cached
+        return
+    assert not solver.task.plan and not solver.task.meta_data
+    assert not hasattr(solver.task, "fia_return_target")
+    assert solver.task.time == cached.time
+    solver.plan_fia()
+    assert solver.tasks[0].plan == {ROOM: ["歌蕾蒂娅", "菲亚梅塔"]}
+
+
+@pytest.mark.parametrize("stage", ["selection", "arrangement"])
+def test_initial_charge_rechecks_backup_after_room_read(solver, stage):
+    data = _configure_fia_backup(solver)
+    assert solver._queue_initial_fia()
+    solver.task = solver.tasks.pop()
+    if stage == "arrangement":
+        solver.plan_fia()
+        solver.task = solver.tasks[0]
+        assert solver.task.meta_data == "歌蕾蒂娅"
+
+    def refresh(names):
+        data.operators["歌蕾蒂娅"].mood = 12
+        return True
+
+    solver._refresh_fia_candidate_moods.side_effect = refresh
+    if stage == "selection":
+        solver.plan_fia()
+        assert solver.tasks[0].plan == {ROOM: ["阿罗玛", "菲亚梅塔"]}
+    else:
+        solver.agent_arrange_room = MagicMock(return_value={})
+        assert solver.agent_arrange(solver.task.plan)
+        solver.agent_arrange_room.assert_not_called()
+    assert data.plan_condition == [False]
 
 
 def test_initial_fia_reuses_cached_wakeup_and_marks_charge(solver, monkeypatch):
