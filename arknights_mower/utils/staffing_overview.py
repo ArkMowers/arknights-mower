@@ -402,15 +402,14 @@ def switch_names(img, title):
             # 工作设施有独立标题。只用读出的姓名排除旧名单，完整性由读取时核对。
             continue
         names.add(name)
-        if dorm:
-            # 各层左栏都只显示“宿舍”。旧住客的长名滚成短名时，不能据此判断名单已刷新。
-            names.update(
-                other
-                for other, glyph in OP_SELECT.items()
-                if other != name
-                and name in other
-                and cv2.boundingRect(glyph)[2] >= _LONG_NAME_WIDTH
-            )
+        # 标题和白框可能先于名单更新。长名滚到只剩短名时，仍可能是上一间的干员。
+        names.update(
+            other
+            for other, glyph in OP_SELECT.items()
+            if other != name
+            and name in other
+            and cv2.boundingRect(glyph)[2] >= _LONG_NAME_WIDTH
+        )
     return names
 
 

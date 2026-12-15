@@ -1670,11 +1670,7 @@ def test_duplicate_short_name_rejects_the_entire_reading():
     assert screen.read_overview(image, SAMPLED, "制造站2", 132, 3) is None
 
 
-@pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("updated", [False, True])
-def test_dorm_switch_waits_for_long_name_and_short_suffix(staff, reverse, updated):
-    source = frame("dorm")
-    stale = dorm_one(occupied=True)
+def _single_scrolling_resident(source, stale, reverse):
     long = scrolling_row(2)[:, :199]
     short = short_name_frame("艾雅法拉")[751:793, 40:239]
     if reverse:
@@ -1682,6 +1678,14 @@ def test_dorm_switch_waits_for_long_name_and_short_suffix(staff, reverse, update
     for image, name in ((source, long), (stale, short)):
         image[799:988, :565] = frame("orundum")[799:988, :565]
         image[751:793, 40:239] = name
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("updated", [False, True])
+def test_dorm_switch_waits_for_long_name_and_short_suffix(staff, reverse, updated):
+    source = frame("dorm")
+    stale = dorm_one(occupied=True)
+    _single_scrolling_resident(source, stale, reverse)
     show(staff, source)
     staff._overview.room = "dormitory_2"
     staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, stale))
@@ -1696,7 +1700,10 @@ def test_dorm_switch_waits_for_long_name_and_short_suffix(staff, reverse, update
 
 @pytest.mark.parametrize("mode", ["xhigh", "high", "medium", "low", "auto"])
 @pytest.mark.parametrize("updated", [False, True])
-def test_work_switch_waits_for_residents_after_title_change(staff, mode, updated):
+@pytest.mark.parametrize("scroll", [None, "long_to_short", "short_to_long"])
+def test_work_switch_waits_for_residents_after_title_change(
+    staff, mode, updated, scroll
+):
     config.conf.performance_mode = mode
     target = frame("gold")
     source = target.copy()
@@ -1704,6 +1711,8 @@ def test_work_switch_waits_for_residents_after_title_change(staff, mode, updated
     source[152:312, 636:645] = 210
     stale = target.copy()
     stale[751:988, :565] = source[751:988, :565]
+    if scroll:
+        _single_scrolling_resident(source, stale, reverse=scroll == "short_to_long")
     assert screen.selected(stale, "制造站2", 132)
     show(staff, source)
     session = staff._overview
