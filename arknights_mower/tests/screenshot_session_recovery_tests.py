@@ -240,21 +240,39 @@ class ScreenshotSessionRecoveryTests(unittest.TestCase):
                     if stage != "standard":
                         standard.assert_not_called()
 
-    def test_wrong_size_is_reported_without_recovery_but_not_permanently_latched(self):
-        capture = Mock(
-            side_effect=[np.zeros((720, 1280, 3), dtype=np.uint8), self.frame]
+    def test_droidcast_recovers_full_frame_after_one_rebuild(self):
+        capture = Mock(side_effect=[np.zeros((540, 960, 3), np.uint8), self.frame])
+        result = self.session.capture(
+            capture, self.rebuild, self.recover, self.standard
         )
+        self.assertIs(result, self.frame)
+        self.recover.assert_called_once_with()
+        self.rebuild.assert_called_once_with()
+        self.standard.assert_not_called()
+        self.assertFalse(self.session.degraded)
+        self.assertIsNone(self.session.failure)
+
+    def test_read_only_size_mismatch_does_not_rebuild(self):
+        capture = Mock(return_value=np.zeros((540, 960, 3), np.uint8))
         with self.assertRaises(ScreenshotFailure) as raised:
-            self.session.capture(capture, self.rebuild, self.recover, self.standard)
+            self.session.capture(capture, self.rebuild, self.recover)
         self.assertEqual(raised.exception.code, "frame_size_mismatch")
         self.assertEqual(raised.exception.to_dict()["action"], "fix_size")
-        self.assertIs(
-            self.session.capture(capture, self.rebuild, self.recover, self.standard),
-            self.frame,
-        )
         self.rebuild.assert_not_called()
         self.recover.assert_not_called()
-        self.standard.assert_not_called()
+
+    def test_wrong_size_on_both_captures_does_not_enable_degradation(self):
+        capture = Mock(return_value=np.zeros((540, 960, 3), np.uint8))
+        self.standard.return_value = np.zeros((720, 1280, 3), np.uint8)
+        with self.assertRaises(ScreenshotFailure) as raised:
+            self.session.capture(capture, self.rebuild, self.recover, self.standard)
+        self.rebuild.assert_called_once_with()
+        self.assertEqual(capture.call_count, 2)
+        self.standard.assert_called_once_with()
+        self.assertIn("960×540", str(raised.exception))
+        self.assertIn("1280×720", str(raised.exception))
+        self.assertEqual(raised.exception.code, "frame_size_mismatch")
+        self.assertFalse(self.session.degraded)
 
     def test_wrong_size_fallback_keeps_size_verdict_and_helper_diagnosis(self):
         cause = DroidCastError("http_failed", "helper HTTP failed")

@@ -39,8 +39,10 @@ from arknights_mower.utils.device.recovery import (
 )
 from arknights_mower.utils.device.redroid import redroid_repair
 from arknights_mower.utils.device.screenshot_backend import (
+    FrameSizeMismatch,
     ScreenshotFailure,
     ScreenshotSession,
+    runtime_capture_error,
     validate_frame,
 )
 from arknights_mower.utils.device.session import (
@@ -1907,14 +1909,20 @@ class DeviceControl(Generic[D]):
                 self._bind_restarted_device(profile)
                 validate_frame(self._device.capture_frame())
                 return
-            except (DroidCastError, ScreenshotFailure, PreflightRejected) as exc:
-                if exc.code not in DROIDCAST_RESPONSE_ERRORS or getattr(
-                    exc, "cleanup_failed", False
-                ):
+            except (
+                DroidCastError,
+                FrameSizeMismatch,
+                ScreenshotFailure,
+                PreflightRejected,
+            ) as exc:
+                if getattr(exc, "cleanup_failed", False):
                     raise
-                cause = exc.cause if isinstance(exc, ScreenshotFailure) else exc
+                error = runtime_capture_error(profile.screenshot_backend, exc)
+                if error.code not in DROIDCAST_RESPONSE_ERRORS:
+                    raise
+                cause = error.cause if isinstance(error, ScreenshotFailure) else error
                 failure.droidcast_error = DroidCastError(
-                    exc.code.removeprefix("droidcast_"), str(cause)
+                    error.code.removeprefix("droidcast_"), str(cause)
                 )
                 self._device.close()
 
