@@ -89,7 +89,9 @@ from arknights_mower.solvers.staffing_overview import (
     OverviewFallbackDeferred,
     active_overview,
     enter_staffing_room,
+    idle_training_roster,
     staffing_batch,
+    training_roster_matches,
 )
 from arknights_mower.utils import (
     config,
@@ -21010,6 +21012,7 @@ class BaseSchedulerSolver(
         strict_observation=False,
         expected_agents=None,
         submitted_training_slot=None,
+        training_overview=None,
         observed_facilities: set[str] | None = None,
         facility_observation=None,
         facility_observation_scope: ExitStack | None = None,
@@ -21041,7 +21044,10 @@ class BaseSchedulerSolver(
                     self, read_time_index or [], departing_plan, force_mood
                 )
 
-            training_observation = read_training()
+            if training_overview is not None and submitted_training_slot is None:
+                overview = training_overview
+            else:
+                training_observation = read_training()
             if submitted_training_slot is not None:
                 index, target = submitted_training_slot
                 interval, attempts = self.selection_transition_timing()
@@ -23579,13 +23585,14 @@ class BaseSchedulerSolver(
             selection_attempted = False
             selection_changed = True
             final_observation = None
+            training_overview = None
             entry_intent = None
             read_current_recovery = False
             departure_observed = False
             try:
                 error_count = 0
                 if not skip_enter:
-                    enter_staffing_room(
+                    training_overview = enter_staffing_room(
                         self,
                         room,
                         allow_overview=not choose_error
@@ -23595,6 +23602,10 @@ class BaseSchedulerSolver(
                     )
                     if room == "train":
                         self.task.training_skipped_slots = set()
+                        if training_overview is not None:
+                            final_observation = self.get_agent_from_room(
+                                room, training_overview=training_overview
+                            )
                     if room == "train" and not active_overview(self, room):
                         # 实读房态决定可换岗位；自动专精开启时顺路核对专精记录。
                         from arknights_mower.solvers.mastery_reader import (
@@ -24171,6 +24182,10 @@ class BaseSchedulerSolver(
                 same = final_observation is not None and self._room_matches_arrangement(
                     room, plan[room], final_observation
                 )
+                if training_overview is not None and not same:
+                    raise RecognizeError(
+                        "训练室留任核对结果与排班不符，重新检查专精状态"
+                    )
                 if choose_error and same:
                     confirmed_names = [
                         name
@@ -25172,11 +25187,18 @@ class BaseSchedulerSolver(
             else set()
         )
         self._suppress_dispatchable_arrangement(self.task, plan)
+        # 训练室原位留任只需在总览核对。其他设施调走训练室驻员仍先实读源岗位。
+        keep_training = (
+            "train" in plan
+            and config.conf.mastery_enabled
+            and self._arrangement_overview() is not None
+            and training_roster_matches(self, plan["train"], idle_training_roster(self))
+        )
         if any(
             name in self.op_data.operators
             and self.op_data.operators[name].current_room == "train"
             for room, row in plan.items()
-            if room not in held
+            if room not in held and not (room == "train" and keep_training)
             for name in row
         ) and (
             getattr(self.task, "emergency_staffing", False)

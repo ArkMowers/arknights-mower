@@ -2116,18 +2116,13 @@ def test_blank_clock_does_not_replace_unknown_digits():
     assert reading.slots[0].seconds is None
 
 
-@pytest.mark.parametrize("missing", ["title", "idle", "protected", "changed", "none"])
-def test_training_uses_only_confirmed_idle_roster(staff, missing):
+@pytest.fixture
+def occupied_training(staff):
     from arknights_mower.solvers.mastery_reader import RoomState
     from arknights_mower.utils.operators import Operator
 
     s = staff
-    image = idle_map()
-    if missing == "title":
-        image[722:766, 1772:] = 0
-    if missing == "idle":
-        image[766:840, 1772:] = 0
-    show(s, image)
+    del s.get_agent_from_room
     config.conf.enable_crafting = config.conf.enable_mastery = True
     s.train_room_state = RoomState(
         "empty",
@@ -2135,13 +2130,110 @@ def test_training_uses_only_confirmed_idle_roster(staff, missing):
         train_slot="褐果",
         slots_read=True,
         slots_reliable=True,
-        protected=missing == "protected",
     )
     s._train_mastery_active = Mock(return_value=False)
     for index, name in enumerate(("桃金娘", "褐果")):
         s.op_data.add(Operator(name, ""))
         op = s.op_data.operators[name]
         op._current_room, op.current_index = "train", index
+    s.op_data.operators["褐果"].mood = 3
+    s._overview.room = "contact"
+    show(s, right_room("train")[0])
+    return s
+
+
+@pytest.mark.parametrize("mastery", [True, False])
+@pytest.mark.parametrize(
+    "targets", [["桃金娘", "褐果"], ["Current", "褐果"], ["桃金娘", "Free"]]
+)
+def test_matching_training_slots_reuse_one_overview_read(
+    occupied_training, mastery, targets, monkeypatch
+):
+    from arknights_mower.solvers import mastery_reader
+
+    s = occupied_training
+    config.conf.enable_mastery = mastery
+    s.task.plan = {"train": targets.copy()}
+    s._read_arrangement_order_times = Mock()
+    s.recog.update.side_effect = lambda: setattr(
+        s.recog, "capture_started_at", datetime.now()
+    )
+    s._overview.training_idle = Mock(side_effect=AssertionError("重复检查地图"))
+    s._overview.read = Mock(wraps=s._overview.read)
+    s._overview.leave = Mock()
+    s.choose_train = Mock()
+    monkeypatch.setattr(
+        mastery_reader, "read_room_state", Mock(side_effect=AssertionError("重复进房"))
+    )
+    assert s.agent_arrange(s.task.plan) is not False
+    assert not s.task.plan
+    assert s.op_data.get_current_room("train", True) == ["桃金娘", "褐果"]
+    assert s.op_data.operators["褐果"].mood == 24
+    s._overview.read.assert_called_once_with(2, False)
+    s._overview.leave.assert_called_once_with()  # 整批换班结束才退出。
+    s.enter_room.assert_not_called()
+    s.choose_train.assert_not_called()
+    s.tap_confirm.assert_not_called()
+
+
+def test_moving_training_occupant_to_another_room_still_reads_source(
+    occupied_training, monkeypatch
+):
+    from arknights_mower.solvers import mastery_reader
+    from arknights_mower.utils.csleep import MowerExit
+
+    s = occupied_training
+    s.task.plan = {"train": ["Current", "褐果"], "central": ["桃金娘"]}
+    read = Mock(side_effect=MowerExit())
+    monkeypatch.setattr(mastery_reader, "read_room_state", read)
+    with pytest.raises(MowerExit):
+        s.agent_arrange(s.task.plan)
+    read.assert_called_once_with(s)
+    s.tap_confirm.assert_not_called()
+
+
+@pytest.mark.parametrize("mastery", [True, False])
+def test_training_change_checks_map_before_selection(occupied_training, mastery):
+    s = occupied_training
+    config.conf.enable_mastery = mastery
+    s._overview.training_idle = Mock(return_value=False)
+    s._overview.read = Mock(side_effect=AssertionError("不能以名单代替空闲检查"))
+    enter_staffing_room(s, "train", training_plan=["Current", "余"])
+    s._overview.training_idle.assert_called_once_with()
+    s.enter_room.assert_called_once_with("train")
+    s.tap_confirm.assert_not_called()
+
+
+@pytest.mark.parametrize("changed", ["support", "trainee", "unreadable", "protected"])
+def test_training_overview_never_authorizes_a_change(occupied_training, changed):
+    s = occupied_training
+    image = right_room("train")[0]
+    if changed == "protected":
+        s.train_room_state.protected = True
+    elif changed == "unreadable":
+        image[553:595, 40:239] = 0
+    else:
+        top = 553 if changed == "support" else 601
+        image[top : top + 42, 40:239] = right_room("factory")[0][553:595, 40:239]
+    show(s, image)
+    s._overview.training_idle = Mock(return_value=False)
+    assert enter_staffing_room(s, "train", training_plan=["桃金娘", "褐果"]) is None
+    s.enter_room.assert_called_once_with("train")
+    assert s._overview.room is None
+    s.tap_confirm.assert_not_called()
+
+
+@pytest.mark.parametrize("missing", ["title", "idle", "protected", "changed", "none"])
+def test_training_uses_only_confirmed_idle_roster(occupied_training, missing):
+    s = occupied_training
+    s._overview.room = None
+    image = idle_map()
+    if missing == "title":
+        image[722:766, 1772:] = 0
+    if missing == "idle":
+        image[766:840, 1772:] = 0
+    show(s, image)
+    s.train_room_state.protected = missing == "protected"
     target, _ = right_room("train")
     if missing == "changed":
         target[553:595, 40:239] = right_room("factory")[0][553:595, 40:239]
