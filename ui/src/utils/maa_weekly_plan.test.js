@@ -40,18 +40,19 @@ describe('刷理智周计划双视图同步', () => {
     expect(options.filter((option) => option.value === 'ACT-9')).toHaveLength(1)
   })
 
-  it('列表和表格默认将当期剿灭排在活动关卡之前', () => {
-    const activity = [{ value: 'ACT-9', label: 'ACT-9:材料' }]
-    expect(
-      buildStageOptions(activity)
-        .slice(0, 2)
-        .map((option) => option.value)
-    ).toEqual(['Annihilation', 'ACT-9'])
-    expect(
-      buildTableStageOptions(activity)
-        .slice(0, 2)
-        .map((option) => option.value)
-    ).toEqual(['Annihilation', 'ACT-9'])
+  it('列表和表格在当期剿灭后同时显示开放关卡和预载复刻，保留原关卡代号', () => {
+    const activity = [
+      { value: 'DS-7', label: 'DS-7:凝胶(库存:2)' },
+      { value: 'UR-8', label: 'UR-8（预载）:晶体元件(库存:5)' }
+    ]
+    for (const options of [buildStageOptions(activity), buildTableStageOptions(activity)]) {
+      expect(options.slice(0, 3).map((option) => option.value)).toEqual([
+        'Annihilation',
+        'DS-7',
+        'UR-8'
+      ])
+      expect(options.slice(1, 3)).toEqual(activity)
+    }
   })
 
   it('新活动插入当期剿灭之后，同时保留用户已有拖动顺序', () => {

@@ -93,7 +93,7 @@ class WeeklyPlanInventoryRouteTests(unittest.TestCase):
         )
         self.assertEqual(self.manager.mock_calls, [call.get_plans()])
 
-    def test_create_validates_both_plans_before_saving_or_changing_the_active_key(self):
+    def isolated_weekly_manager(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         plan_path = directory / "weekly_plans.yml"
         state_path = directory / "state.json"
@@ -112,6 +112,38 @@ class WeeklyPlanInventoryRouteTests(unittest.TestCase):
             )
         )
         self.assertTrue(manager.set_active_plan(manager.DEFAULT_PLAN_KEY))
+        return manager
+
+    def test_stale_ratio_patch_cannot_restore_an_expired_binding(self):
+        manager = self.isolated_weekly_manager()
+        rules = [
+            {"name": "当期", "activity_end_ts": 200},
+            {"name": "复刻", "activity_end_ts": 300},
+            {"name": "手动"},
+        ]
+        with (
+            patch.object(
+                WeeklyPlanManager, "_current_server_timestamp", return_value=201
+            ),
+            patch(
+                "arknights_mower.utils.workshop_config.save_user_config",
+                return_value={},
+            ) as save,
+        ):
+            response = self.client.patch(
+                "/conf", json={"maa_stage_ratio_rules": rules}, headers=_headers()
+            )
+            self.assertEqual(response.status_code, 200)
+            stored = manager.get_inventory_config(manager.DEFAULT_PLAN_KEY)[
+                "ratio_rules"
+            ]
+            self.assertEqual([item["name"] for item in stored], ["复刻", "手动"])
+            self.assertEqual(save.call_args.args[0]["maa_stage_ratio_rules"], stored)
+
+    def test_create_validates_both_plans_before_saving_or_changing_the_active_key(self):
+        manager = self.isolated_weekly_manager()
+        plan_path = manager.WEEKLY_PLANS_FILE
+        state_path = app_state.STATE_FILE
         before_plans = plan_path.read_bytes()
         before_state = state_path.read_bytes()
         plan = [{"weekday": "周一", "stage": ["1-7"]}]

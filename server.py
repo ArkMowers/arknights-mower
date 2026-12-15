@@ -1870,6 +1870,10 @@ def load_config():
                 active_inventory_config = manager.get_inventory_config(runtime_plan_key)
                 for key, field in inventory_fields.items():
                     req[field] = active_inventory_config[key]
+            elif "maa_stage_ratio_rules" in req:
+                req["maa_stage_ratio_rules"] = manager.get_inventory_config(
+                    runtime_plan_key
+                )["ratio_rules"]
         req["maa_weekly_plan"] = [
             item.model_dump() for item in config.conf.maa_weekly_plan
         ]
@@ -2145,13 +2149,14 @@ def depot_history():
 @app.route("/stage/latest-activity")
 @require_token
 def stage_latest_activity():
-    """刷理智周计划：最近开启活动（当前资源包 stage_data_full）的选中关。
+    """刷理智周计划的活动材料关，包含资源包中的预载复刻。
 
-    返回 [{value, label, code, materials}]，按代号尾号大到小。材料仅 MATERIAL 常规掉落
+    返回 [{value, label, code, materials}]，按活动分组。材料仅 MATERIAL 常规掉落
     （剔 ACTIVITY_ITEM/COMPLETE）；库存取自 @app/tmp/cultivate.json（{id: count}），
     该材料缺档时按 0 完整显示。
     """
     from arknights_mower.data import key_mapping, stage_data_full
+    from arknights_mower.utils.config.weekly_plan_loader import WeeklyPlanManager
     from arknights_mower.utils.weekly_stage import (
         build_options,
         select_latest_activity_stages,
@@ -2171,7 +2176,9 @@ def stage_latest_activity():
             inventory = {}
 
     selected = select_latest_activity_stages(
-        list(stage_data_full), key_mapping, int(time.time())
+        list(stage_data_full),
+        key_mapping,
+        WeeklyPlanManager._current_server_timestamp(),
     )
     return build_options(selected, inventory)
 
@@ -2254,6 +2261,7 @@ def update_event_rerun_stage():
 @require_token
 def stage_inventory_rules():
     """库存选关配置所需的关卡、默认掉落、物品及库存快照。"""
+    from arknights_mower.utils.config.weekly_plan_loader import WeeklyPlanManager
     from arknights_mower.utils.maa_stage_inventory import (
         build_item_options,
         build_stage_options,
@@ -2261,17 +2269,21 @@ def stage_inventory_rules():
     )
 
     inventory, updated_at = load_inventory_snapshot()
-    stages, activity_ratio_suggestion = build_stage_options(
+    now = WeeklyPlanManager._current_server_timestamp()
+    stages, suggestions = build_stage_options(
         weekly_plan=config.conf.maa_weekly_plan,
         limit_rules=config.conf.maa_stage_limit_rules,
         ratio_rules=config.conf.maa_stage_ratio_rules,
+        now=now,
     )
     return {
+        "server_ts": now,
         "stages": stages,
         "items": build_item_options(),
         "inventory": inventory,
         "inventory_updated_at": updated_at,
-        "activity_ratio_suggestion": activity_ratio_suggestion,
+        "activity_ratio_suggestions": suggestions,
+        "activity_ratio_suggestion": suggestions[0] if suggestions else None,
     }
 
 

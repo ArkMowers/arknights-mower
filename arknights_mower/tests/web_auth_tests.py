@@ -113,6 +113,7 @@ def protected_server(monkeypatch):
         ("GET", "/getwatermark", "json"),
         ("GET", "/facility-state", "json"),
         ("GET", "/stage/latest-activity", "json"),
+        ("HEAD", "/stage/latest-activity", "json"),
         ("GET", "/stage/inventory-rules", "json"),
         ("HEAD", "/stage/inventory-rules", "json"),
         ("GET", "/record/getMoodRatios", "json"),

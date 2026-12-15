@@ -17,8 +17,9 @@ from arknights_mower.utils.maa_stage_inventory import (
 
 
 @pytest.mark.parametrize("history_first", [True, False])
-def test_inventory_route_keeps_saved_preload_drops_separate_from_recommendations(
-    monkeypatch, history_first
+@pytest.mark.parametrize("rerun", [True, False])
+def test_inventory_route_keeps_saved_preload_drops_separate_from_current_binding(
+    monkeypatch, history_first, rerun
 ):
     import server
     from arknights_mower.utils import maa_stage_inventory as inventory
@@ -41,6 +42,9 @@ def test_inventory_route_keeps_saved_preload_drops_separate_from_recommendations
         stage("UR-5", "未许之地", 200, "30012", "30022"),
         stage("UR-6", "未许之地", 200, "30033"),
     ]
+    if rerun:
+        for row in stages[2:]:
+            row["zoneId"] = "act47sre_zone1"
     stages.extend({**row, "endTs": None, "drop": None} for row in stages[2:])
     if history_first:
         stages.reverse()
@@ -53,7 +57,10 @@ def test_inventory_route_keeps_saved_preload_drops_separate_from_recommendations
     monkeypatch.setattr(server, "config", SimpleNamespace(conf=conf))
     monkeypatch.setattr(inventory, "stage_data_full", stages)
     monkeypatch.setattr(inventory, "load_inventory_snapshot", lambda: ({}, None))
-    monkeypatch.setattr(inventory, "time", SimpleNamespace(time=lambda: 199))
+    monkeypatch.setattr(
+        "arknights_mower.utils.config.weekly_plan_loader.WeeklyPlanManager._current_server_timestamp",
+        staticmethod(lambda: 199),
+    )
     response = server.app.test_client().get(
         "/stage/inventory-rules", headers={"token": "inventory-test"}
     )
@@ -61,9 +68,26 @@ def test_inventory_route_keeps_saved_preload_drops_separate_from_recommendations
     options = {row["code"]: row for row in response.json["stages"]}
     for code, item in [("UR-4", "30062"), ("UR-5", "30012"), ("UR-6", "30033")]:
         assert [mat["id"] for mat in options[code]["materials"]] == [item]
-        assert not options[code]["activity"]
+        assert options[code]["activity"] is rerun
     suggestion = response.json["activity_ratio_suggestion"]
     assert [member["stage"] for member in suggestion["members"]] == ["DS-7", "DS-6"]
+    suggestions = response.json["activity_ratio_suggestions"]
+    assert response.json["server_ts"] == 199
+    assert suggestion["activity_end_ts"] == 199
+    assert suggestions[0] == suggestion
+    if rerun:
+        assert suggestions[1]["activity_end_ts"] == 299
+        assert [item["name"] for item in suggestions] == [
+            "星星不愿入睡",
+            "未许之地·复刻",
+        ]
+        assert [member["stage"] for member in suggestions[1]["members"]] == [
+            "UR-6",
+            "UR-5",
+            "UR-4",
+        ]
+    else:
+        assert suggestions == [suggestion]
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -356,6 +380,8 @@ class MaaStageInventoryTests(unittest.TestCase):
             {"code": "ACT-8", "materials": [{"id": "NEW", "name": "新材料"}]},
             {"code": "ACT-7", "materials": [{"id": "OTHER", "name": "另一材料"}]},
         ]
+        for entry in selected:
+            entry.update(activity="示例活动", preloaded=False, activity_end_ts=200)
         with (
             patch("arknights_mower.utils.maa_stage_inventory.stage_data_full", stages),
             patch(
@@ -363,10 +389,10 @@ class MaaStageInventoryTests(unittest.TestCase):
                 return_value=selected,
             ),
         ):
-            options, suggestion = build_stage_options()
+            options, [suggestion] = build_stage_options()
         self.assertEqual(options[0]["materials"], selected[0]["materials"])
         self.assertEqual(options[0]["label"], "ACT-8：新材料")
-        self.assertEqual(suggestion["name"], "当前活动绑定")
+        self.assertEqual(suggestion["name"], "示例活动")
         self.assertEqual(suggestion["members"][0]["item_id"], "NEW")
         self.assertEqual(suggestion["members"][0]["ratio"], 0)
 
@@ -386,7 +412,9 @@ class MaaStageInventoryTests(unittest.TestCase):
         ]
         weekly_plan = [{"weekday": "周一", "stage": ["TL-10"]}]
         with patch("arknights_mower.utils.maa_stage_inventory.stage_data_full", stages):
-            options, suggestion = build_stage_options(weekly_plan=weekly_plan, now=1500)
+            options, [suggestion] = build_stage_options(
+                weekly_plan=weekly_plan, now=1500
+            )
 
         self.assertEqual(
             [option["code"] for option in options if option["activity"]],
@@ -407,6 +435,9 @@ class MaaStageInventoryTests(unittest.TestCase):
                 "id": code,
                 "stageType": "ACTIVITY",
                 "zoneNameSecond": name,
+                "zoneId": "act47sre_zone1"
+                if code.startswith("UR-")
+                else "act56side_zone1",
                 "endTs": {"startTs": start, "endTs": end},
                 "drop": [{"id": item, "type": "MATERIAL", "dropType": "NORMAL"}],
             }
@@ -418,20 +449,30 @@ class MaaStageInventoryTests(unittest.TestCase):
             ]
         ]
         with patch("arknights_mower.utils.maa_stage_inventory.stage_data_full", stages):
-            for now, expected in [
-                (1500, [("DS-7", "31013"), ("DS-6", "30053")]),
-                (2001, [("UR-5", "30012"), ("UR-4", "30062")]),
-            ]:
-                with self.subTest(now=now):
-                    options, suggestion = build_stage_options(now=now)
-                    self.assertEqual(
-                        [opt["value"] for opt in options if opt["activity"]],
-                        [stage for stage, _ in expected],
-                    )
-                    self.assertEqual(
-                        [(m["stage"], m["item_id"]) for m in suggestion["members"]],
-                        expected,
-                    )
+            options, suggestions = build_stage_options(now=1500)
+            self.assertEqual(
+                [opt["value"] for opt in options if opt["activity"]],
+                ["DS-7", "DS-6", "UR-5", "UR-4"],
+            )
+            self.assertEqual(
+                [(item["name"], item["preloaded"]) for item in suggestions],
+                [("星星不愿入睡", False), ("未许之地·复刻", True)],
+            )
+            self.assertEqual(
+                [
+                    [(m["stage"], m["item_id"]) for m in item["members"]]
+                    for item in suggestions
+                ],
+                [
+                    [("DS-7", "31013"), ("DS-6", "30053")],
+                    [("UR-5", "30012"), ("UR-4", "30062")],
+                ],
+            )
+            options, [rerun] = build_stage_options(now=2001)
+            self.assertEqual(
+                [opt["value"] for opt in options if opt["activity"]], ["UR-5", "UR-4"]
+            )
+            self.assertEqual(rerun, {**suggestions[1], "preloaded": False})
 
     def test_limit_is_applied_before_ratio(self):
         result = select_stages_by_inventory(

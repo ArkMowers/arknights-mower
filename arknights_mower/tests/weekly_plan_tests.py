@@ -83,6 +83,78 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             ):
                 yield path, state, deepcopy(data), config
 
+    def test_binding_cleanup_without_switch_or_resource_window(self):
+        manual = {
+            "name": "手动",
+            "enabled": True,
+            "members": [
+                {"stage": "DS-7", "item_id": "31013", "item_name": "凝胶", "ratio": 1}
+            ],
+        }
+        current = {**manual, "name": "改过名字的活动", "activity_end_ts": 200}
+        rerun = {
+            "name": "复刻",
+            "enabled": True,
+            "members": [
+                {
+                    "stage": "UR-8",
+                    "item_id": "31033",
+                    "item_name": "晶体元件",
+                    "ratio": 2,
+                }
+            ],
+            "activity_end_ts": 300,
+        }
+        with (
+            self.automatic_switch_fixture() as (path, state, data, config),
+            patch.object(
+                WeeklyPlanManager, "_current_server_timestamp", return_value=199
+            ) as clock,
+        ):
+            data.pop("activity_fallbacks")
+            data["inventory_configs"]["常规"] = _inventory_config("1-7", "30012", 20)
+            self.manager._write_weekly_plans(data)
+            for key, rules in data["inventory_configs"].items():
+                rules["ratio_rules"] = [manual, current, rerun]
+                self.assertTrue(self.manager.set_inventory_config(key, rules))
+            self.assertTrue(self.manager.sync_active_plan_to_config())
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(stages=[])
+            )
+            self.assertEqual(len(config.conf.maa_stage_ratio_rules), 3)
+
+            clock.return_value = 201
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(stages=[])
+            )
+            self.assertEqual(state["active_weekly_plan"], "活动")
+            saved = yaml.safe_load(path.read_text())
+            self.assertEqual(saved["plans"], data["plans"])
+            for key, rules in saved["inventory_configs"].items():
+                self.assertEqual(
+                    rules,
+                    {**data["inventory_configs"][key], "ratio_rules": [manual, rerun]},
+                )
+            self.assertEqual(
+                [rule.name for rule in config.conf.maa_stage_ratio_rules],
+                ["手动", "复刻"],
+            )
+            with patch.object(self.manager, "_write_weekly_plans") as write:
+                self.manager.maybe_switch_expired_activity_plan(stages=[])
+                write.assert_not_called()
+
+            self.assertTrue(
+                self.manager.set_inventory_config(
+                    "活动", data["inventory_configs"]["活动"]
+                )
+            )
+            self.assertEqual(yaml.safe_load(path.read_text()), saved)
+            clock.return_value = 301
+            self.manager.maybe_switch_expired_activity_plan(stages=[])
+            self.assertEqual(
+                self.manager.get_inventory_config("活动")["ratio_rules"], [manual]
+            )
+
     def test_automatic_switch_cleans_only_expired_source_selections(self):
         with self.automatic_switch_fixture() as (path, state, original, config):
             # NEXT-1 has no time window yet and is preserved.

@@ -34,7 +34,21 @@ class WeeklyPlanManager:
         return {"enabled": False, "limit_rules": [], "ratio_rules": []}
 
     @staticmethod
-    def _normalize_inventory_config(raw_config) -> dict:
+    def _remove_expired_bindings(rules, now):
+        """只有一键绑定的规则带有活动结束时间，手动规则和旧版规则保留。"""
+        kept = []
+        for rule in rules:
+            end = rule.get("activity_end_ts") if isinstance(rule, dict) else None
+            if type(end) is int and 0 < end < now:
+                continue
+            kept.append(rule)
+        if len(kept) == len(rules):
+            return False
+        rules[:] = kept
+        return True
+
+    @classmethod
+    def _normalize_inventory_config(cls, raw_config) -> dict:
         from arknights_mower.utils.config.conf import (
             MaaStageLimitRule,
             MaaStageRatioRule,
@@ -45,14 +59,18 @@ class WeeklyPlanManager:
         ratio_rules = raw_config.get("ratio_rules") or []
         if not isinstance(limit_rules, list) or not isinstance(ratio_rules, list):
             raise ValueError("库存选关规则必须是列表")
+        bindings = [
+            MaaStageRatioRule(**rule).model_dump(exclude_none=True)
+            for rule in ratio_rules
+        ]
+        if bindings:
+            cls._remove_expired_bindings(bindings, cls._current_server_timestamp())
         return {
             "enabled": raw_config.get("enabled") is True,
             "limit_rules": [
                 MaaStageLimitRule(**rule).model_dump() for rule in limit_rules
             ],
-            "ratio_rules": [
-                MaaStageRatioRule(**rule).model_dump() for rule in ratio_rules
-            ],
+            "ratio_rules": bindings,
         }
 
     @classmethod
@@ -478,15 +496,26 @@ class WeeklyPlanManager:
     def maybe_switch_expired_activity_plan(
         self, stages=None, now: int | None = None
     ) -> dict | None:
-        """到达活动默认结束时间或用户设定时间后切换绑定方案。"""
+        """清理各方案已结束的活动绑定，并在达到切换时间时切换方案。"""
+        current_ts = self._current_server_timestamp() if now is None else int(now)
         source = self.get_active_plan_key()
+        data = self._read_weekly_plans()
+        changed = set()
+        for key, inventory in (data.get(self.INVENTORY_CONFIGS_KEY) or {}).items():
+            rules = inventory.get("ratio_rules") or []
+            if self._remove_expired_bindings(rules, current_ts):
+                changed.add(key)
+        if changed:
+            self._write_weekly_plans(data)
+            if source in changed:
+                self.sync_active_plan_to_config(source)
+
         target = self.get_activity_fallbacks().get(source)
         if not source or not target:
             return None
 
         plan_data = self.get_plan(source) or []
         detected_end_ts = self._activity_end_ts_for_plan_data(plan_data, stages)
-        data = self._read_weekly_plans()
         raw_end_times = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
         end_times = dict(raw_end_times) if isinstance(raw_end_times, dict) else {}
         stored_end_ts = end_times.get(source)
@@ -506,7 +535,6 @@ class WeeklyPlanManager:
             self._write_weekly_plans(data)
         custom_switch_ts = self.get_activity_fallback_switch_times().get(source)
         switch_ts = custom_switch_ts or activity_end_ts
-        current_ts = self._current_server_timestamp() if now is None else int(now)
         if switch_ts is None or switch_ts > current_ts:
             return None
         if not self.set_active_plan(target):
