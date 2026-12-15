@@ -352,13 +352,13 @@ class StaffingOverview:
                     return y
                 before = None
                 previous = detail_title(img)
-                if self.tab == "rest" and previous == "宿舍":
+                if (self.tab == "rest" and previous == "宿舍") or (
+                    self.tab == "work" and previous and previous != self.title
+                ):
+                    # 白框和标题可能先于名单切换。复用点击前的截图核对上一间的名单。
                     before = switch_names(img, previous)
                     if before is None:
                         return None
-                elif self.tab == "work" and previous and previous != self.title:
-                    # 白框和标题可能先于名单切换。复用点击前的截图，不为核对额外取图。
-                    before = switch_names(img, previous) or None
                 solver.tap((720, y + 36), interval=0.4)
                 return self._wait_selected(before)
             order = tuple(

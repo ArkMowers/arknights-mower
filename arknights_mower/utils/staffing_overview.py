@@ -389,18 +389,15 @@ def switch_names(img, title):
     """仅用于判断左栏名单是否已随设施切换，不能作为实际驻员。"""
     from arknights_mower.utils.character_recognize import OP_SELECT
 
-    dorm = title.startswith("宿舍")
     names = set()
     for y in _slot_tops(title):
         field = img[y : y + 42, 40:239]
         if field.min() > 105 and img[y : y + 42, 239:362].min() > 105:
             continue
+        # 姓名淡出时不能跳过这个岗位，否则旧名单也可能被当成空房。
         name = _resident_name(field)
         if not name:
-            if dorm:
-                return None
-            # 工作设施有独立标题。只用读出的姓名排除旧名单，完整性由读取时核对。
-            continue
+            return None
         names.add(name)
         # 标题和白框可能先于名单更新。长名滚到只剩短名时，仍可能是上一间的干员。
         names.update(

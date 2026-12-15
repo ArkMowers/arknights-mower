@@ -1698,6 +1698,16 @@ def test_dorm_switch_waits_for_long_name_and_short_suffix(staff, reverse, update
         assert staff._overview.read(5, False).slots[0].name == "伊桑"
 
 
+def _work_switch_frames():
+    target = frame("gold")
+    source = target.copy()
+    source[440:990, :565] = frame("records")[440:990, :565]
+    source[152:312, 636:645] = 210
+    stale = target.copy()
+    stale[751:988, :565] = source[751:988, :565]
+    return source, stale, target
+
+
 @pytest.mark.parametrize("mode", ["xhigh", "high", "medium", "low", "auto"])
 @pytest.mark.parametrize("updated", [False, True])
 @pytest.mark.parametrize("scroll", [None, "long_to_short", "short_to_long"])
@@ -1705,12 +1715,7 @@ def test_work_switch_waits_for_residents_after_title_change(
     staff, mode, updated, scroll
 ):
     config.conf.performance_mode = mode
-    target = frame("gold")
-    source = target.copy()
-    source[440:990, :565] = frame("records")[440:990, :565]
-    source[152:312, 636:645] = 210
-    stale = target.copy()
-    stale[751:988, :565] = source[751:988, :565]
+    source, stale, target = _work_switch_frames()
     if scroll:
         _single_scrolling_resident(source, stale, reverse=scroll == "short_to_long")
     assert screen.selected(stale, "制造站2", 132)
@@ -1726,6 +1731,46 @@ def test_work_switch_waits_for_residents_after_title_change(
     if updated:
         staff.recog.update.assert_called_once()
         assert session.read(2, True).slots[0].name == "香草"
+
+
+def test_work_switch_does_not_drop_unreadable_previous_resident(staff):
+    staff.tap = Mock()
+    source, _, _ = _work_switch_frames()
+    source[751:793, 40:565] = scrolling_row(4)
+    show(staff, source)
+    session = staff._overview
+    session.room = "room_1_2"
+    session.titles["room_2_2"] = "制造站2"
+    assert not session.enter("room_2_2")
+    staff.tap.assert_not_called()
+
+
+@pytest.mark.parametrize("result", ["fresh", "empty", "stale"])
+def test_work_switch_waits_through_faded_name_before_short_suffix(staff, result):
+    source, stale, target = _work_switch_frames()
+    _single_scrolling_resident(source, stale, reverse=False)
+    faded = stale.copy()
+    faded[751:793, 40:565] = scrolling_row(4)
+    assert screen.needs_name_refresh(faded, "制造站2")
+    if result == "empty":
+        target[751:988, :565] = frame("orundum")[751:988, :565]
+    show(staff, source)
+    session = staff._overview
+    session.room = "room_1_2"
+    session.titles["room_2_2"] = "制造站2"
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, faded))
+    frames = iter([stale])
+    last = stale if result == "stale" else target
+    staff.recog.update.side_effect = lambda: show(staff, next(frames, last))
+
+    assert session.enter("room_2_2") is (result != "stale")
+    if result != "stale":
+        slots = session.read(2, True).slots
+        assert [slot.name for slot in slots] == (
+            ["", ""] if result == "empty" else ["香草", "调香师"]
+        )
+        assert staff.recog.update.call_count == 2
+        staff.enter_room.assert_not_called()
 
 
 @pytest.mark.parametrize("offset", [90, 91, 92])
