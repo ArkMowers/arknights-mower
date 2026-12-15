@@ -422,3 +422,44 @@ def test_saved_emergency_countdown_failure_restores_snapshot_before_replanning(w
     solver.get_order_remaining_time.assert_not_called()
     solver.accept_order.assert_not_called()
     assert [c.args[0] for c in solver.choose_agent.call_args_list] == [["鸿雪"]]
+
+
+@pytest.mark.parametrize(
+    "visited, remaining, staffing, should_return",
+    [
+        (True, 195, 45, False),
+        (False, 55, 45, False),
+        (False, 98, 45, False),
+        (False, 99, 45, True),
+        (False, 120, 75, False),
+        (False, 195, 45, True),
+    ],
+)
+def test_grandet_only_visits_home_once_when_staffing_fits(
+    window, monkeypatch, visited, remaining, staffing, should_return
+):
+    solver, clock, order = window
+    config.conf.run_order_delay = 3.25
+    config.conf.run_order_grandet_mode.back_to_index = True
+    config.conf.run_order_grandet_mode.buffer_time = 8
+    order.time = clock.now() - timedelta(seconds=195 - remaining)
+    solver.back_to_index = MagicMock()
+    solver.get_order_remaining_time.side_effect = [remaining, 5]
+    monkeypatch.setattr(base, "estimate_work_minutes", lambda room: staffing / 60)
+    if visited:
+        monkeypatch.setattr(
+            base.SceneGraphSolver, "scene", lambda self: base.Scene.INDEX
+        )
+        assert base.BaseSchedulerSolver.scene(solver) == base.Scene.INDEX
+
+    solver.infra_main()
+    if should_return:
+        solver.back_to_index.assert_called_once()
+        solver.choose_agent.assert_not_called()
+        solver.infra_main()
+
+    assert solver.back_to_index.call_count == int(should_return)
+    solver.accept_order.assert_called_once_with(verify=True)
+    assert order not in solver.tasks
+    assert solver.op_data.get_current_room(ROOM, True) == ["鸿雪"]
+    assert config.conf.run_order_buffer_time == 8
