@@ -385,17 +385,32 @@ def needs_name_refresh(img, title):
     return False
 
 
-def dorm_names(img):
-    """切换宿舍前后，两个房间不应同时出现同一名住客。"""
+def switch_names(img, title):
+    """仅用于判断左栏名单是否已随设施切换，不能作为实际驻员。"""
+    from arknights_mower.utils.character_recognize import OP_SELECT
+
+    dorm = title.startswith("宿舍")
     names = set()
-    for y in _slot_tops("宿舍"):
+    for y in _slot_tops(title):
         field = img[y : y + 42, 40:239]
         if field.min() > 105 and img[y : y + 42, 239:362].min() > 105:
             continue
         name = _resident_name(field)
         if not name:
-            return None
+            if dorm:
+                return None
+            # 工作设施有独立标题。只用读出的姓名排除旧名单，完整性由读取时核对。
+            continue
         names.add(name)
+        if dorm:
+            # 各层左栏都只显示“宿舍”。旧住客的长名滚成短名时，不能据此判断名单已刷新。
+            names.update(
+                other
+                for other, glyph in OP_SELECT.items()
+                if other != name
+                and name in other
+                and cv2.boundingRect(glyph)[2] >= _LONG_NAME_WIDTH
+            )
     return names
 
 

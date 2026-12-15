@@ -1433,7 +1433,13 @@ def test_short_name_keeps_dorm_reading_after_pixel_alignment():
     image = frame("dorm")
     # 总览实图中“闪灵”占 59 × 28 像素，缩放到选人页字模大小后笔画偏移一行。
     image[799:841, 40:239] = frame("shining_name")
-    assert screen.dorm_names(image) == {"伊桑", "闪灵", "罗比菈塔", "泡普卡", "远山"}
+    assert screen.switch_names(image, "宿舍") == {
+        "伊桑",
+        "闪灵",
+        "罗比菈塔",
+        "泡普卡",
+        "远山",
+    }
     reading = screen.read_overview(image, SAMPLED, "宿舍2", 420, 5)
     assert reading.slots[1] == screen.Slot("闪灵", 24)
 
@@ -1468,14 +1474,14 @@ def test_scrolling_name_matches_the_same_operator_in_both_lists(index):
     assert result.slots[0].name == "纯烬艾雅法拉"
     assert result.slots[0].mood == 23
     assert result.slots[0].seconds > 0
-    assert screen.dorm_names(image) == {"纯烬艾雅法拉"}
+    assert screen.switch_names(image, "宿舍") == {"纯烬艾雅法拉"}
 
 
 @pytest.mark.parametrize("second", ["clear", "changed", "invisible"])
 def test_invisible_name_is_not_a_vacancy_and_refresh_rechecks_room(staff, second):
     image = frame("orundum")
     image[751:793, 40:565] = scrolling_row(4)
-    assert screen.dorm_names(image) is None
+    assert screen.switch_names(image, "宿舍") is None
     s = staff
     show(s, image)
     session = s._overview
@@ -1603,7 +1609,7 @@ def test_cropped_scroll_cannot_supply_a_short_name(index, shift):
     image[751:793, 40:565] = row
     y = screen.cards(image, "work")["贸易站1"]
     assert screen.read_overview(image, SAMPLED, "贸易站1", y, 3) is None
-    possibles = screen.dorm_names(image)
+    possibles = screen.switch_names(image, "宿舍")
     assert possibles is None or "纯烬艾雅法拉" in possibles
 
 
@@ -1665,32 +1671,52 @@ def test_duplicate_short_name_rejects_the_entire_reading():
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_dorm_switch_distinguishes_long_name_from_complete_short_suffix(staff, reverse):
-    from arknights_mower.utils.character_recognize import OP_SELECT
-
-    s = staff
+@pytest.mark.parametrize("updated", [False, True])
+def test_dorm_switch_waits_for_long_name_and_short_suffix(staff, reverse, updated):
     source = frame("dorm")
-    target = dorm_one(occupied=True)
-    target[751:895, 40:239] = frame("records")[751:895, 40:239]
-    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
-    names = ["寒芒克洛丝", "克洛丝"]
+    stale = dorm_one(occupied=True)
+    long = scrolling_row(2)[:, :199]
+    short = short_name_frame("艾雅法拉")[751:793, 40:239]
     if reverse:
-        names.reverse()
-    for image, name in zip((source, target), names):
-        field = image[751:793, 40:239]
-        field[:] = 199
-        template = OP_SELECT[name]
-        x, y, w, h = cv2.boundingRect(template)
-        text = template[y : y + h, x : x + w][:, :141]
-        start = 5 if w > 141 else 7
-        field[10 : 10 + h, start : start + text.shape[1]][text > 0] = 51
-        assert screen._resident_name(field) == name
-    show(s, source)
-    s._overview.room = "dormitory_2"
-    s.tap = Mock(side_effect=lambda *a, **kw: show(s, target))
-    enter_staffing_room(s, "dormitory_1")
-    s.enter_room.assert_not_called()
-    assert s._overview.read(5, False).slots[0].name == names[1]
+        long, short = short, long
+    for image, name in ((source, long), (stale, short)):
+        image[799:988, :565] = frame("orundum")[799:988, :565]
+        image[751:793, 40:239] = name
+    show(staff, source)
+    staff._overview.room = "dormitory_2"
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, stale))
+    if updated:
+        staff.recog.update.side_effect = lambda: show(staff, dorm_one(occupied=True))
+    assert staff._overview.enter("dormitory_1") is updated
+    staff.tap.assert_called_once_with((720, 218), interval=0.4)
+    if updated:
+        staff.recog.update.assert_called_once()
+        assert staff._overview.read(5, False).slots[0].name == "伊桑"
+
+
+@pytest.mark.parametrize("mode", ["xhigh", "high", "medium", "low", "auto"])
+@pytest.mark.parametrize("updated", [False, True])
+def test_work_switch_waits_for_residents_after_title_change(staff, mode, updated):
+    config.conf.performance_mode = mode
+    target = frame("gold")
+    source = target.copy()
+    source[440:990, :565] = frame("records")[440:990, :565]
+    source[152:312, 636:645] = 210
+    stale = target.copy()
+    stale[751:988, :565] = source[751:988, :565]
+    assert screen.selected(stale, "制造站2", 132)
+    show(staff, source)
+    session = staff._overview
+    session.room = "room_1_2"
+    session.titles["room_2_2"] = "制造站2"
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, stale))
+    if updated:
+        staff.recog.update.side_effect = lambda: show(staff, target)
+    assert session.enter("room_2_2") is updated
+    staff.tap.assert_called_once_with((720, 168), interval=0.4)
+    if updated:
+        staff.recog.update.assert_called_once()
+        assert session.read(2, True).slots[0].name == "香草"
 
 
 @pytest.mark.parametrize("offset", [90, 91, 92])
@@ -1709,7 +1735,7 @@ def test_unrelated_short_name_cannot_bypass_dorm_switch(staff, offset):
         field[:] = 199
         text = template[y : y + h, x + left : x + w][:, :141]
         field[10 : 10 + h, 5 : 5 + text.shape[1]][text > 0] = 51
-    assert screen.dorm_names(source) == {
+    assert screen.switch_names(source, "宿舍") == {
         "寒芒克洛丝",
         "松果",
         "罗比菈塔",

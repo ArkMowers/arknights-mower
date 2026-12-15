@@ -21,12 +21,12 @@ from arknights_mower.utils.staffing_overview import (
     card_product,
     cards,
     detail_title,
-    dorm_names,
     needs_name_refresh,
     overview_tab,
     read_overview,
     selected,
     single_production_slot,
+    switch_names,
     training_idle_on_map,
     work_titles,
 )
@@ -285,18 +285,19 @@ class StaffingOverview:
     def _wait_selected(self, before=None):
         empty = False
         # 宿舍切换要等名单和白框同步，沿用滚动时两次取图的固定预算。
-        for img in self._transition_frames(scrolling=before is not None):
+        dorm_switch = before is not None and self.tab == "rest"
+        for img in self._transition_frames(scrolling=dorm_switch):
             y = cards(img, self.tab).get(self.title)
             if y is None or not selected(img, self.title, y):
                 empty = False
                 continue
             if before is not None:
-                after = dorm_names(img)
+                after = switch_names(img, self.title)
                 if after is None or not before.isdisjoint(after):
                     empty = False
                     continue
                 # 连续空名单也可能来自上一间。白框已切换后从总览打开选人页核对。
-                if not before and not after:
+                if dorm_switch and not before and not after:
                     if empty:
                         return self._verify_dorm_switch()
                     empty = True
@@ -350,10 +351,14 @@ class StaffingOverview:
                         return self._wait_selected(set())
                     return y
                 before = None
-                if self.tab == "rest" and detail_title(img) == "宿舍":
-                    before = dorm_names(img)
+                previous = detail_title(img)
+                if self.tab == "rest" and previous == "宿舍":
+                    before = switch_names(img, previous)
                     if before is None:
                         return None
+                elif self.tab == "work" and previous and previous != self.title:
+                    # 白框和标题可能先于名单切换。复用点击前的截图，不为核对额外取图。
+                    before = switch_names(img, previous) or None
                 solver.tap((720, y + 36), interval=0.4)
                 return self._wait_selected(before)
             order = tuple(
