@@ -2978,13 +2978,27 @@ def test_exhaust_shift_checks_other_timers_and_mood_range(
     )
 
 
-def test_overview_does_not_estimate_distant_exhaustion(work_layout):
+def test_overview_skips_exhaust_shift_when_fresh_mood_is_above_threshold(work_layout):
     s = work_layout
+    room = "room_1_2"
     op = s.op_data.operators["斯卡蒂"]
-    op.lower_limit = 1
+    op.current_room, op.current_index = room, 0
+    op.lower_limit, op.mood = 1, 2
+    op.group = ""
     s.op_data.exhaust_agent = {op.name}
+    s._sync_run_order_tasks = Mock()
+    s.check_fia = Mock(return_value=(None, None))
     s._overview_exhaust_mood = Mock(side_effect=AssertionError("未接近下限"))
-    reading = screen.OverviewReading(
-        (screen.Slot(op.name, 4, 9000), screen.Slot("砾", 1, 2000)), SAMPLED, "exp3"
+    s._overview.room = room
+    s._overview.enter = Mock(return_value=True)
+    s._overview.title = "制造站1"
+    s._overview.read = Mock(
+        return_value=screen.OverviewReading(
+            (screen.Slot(op.name, 4, 27138),), datetime.now(), "exp3"
+        )
     )
-    assert s._overview_work_moods("room_3_2", reading, [0, 1]) == {}
+    del s.get_agent_from_room
+    s.run_order_solver()
+    assert op.mood == 4
+    assert not any(t.type == TaskTypes.EXHAUST_OFF for t in s.tasks)
+    s.enter_room.assert_not_called()

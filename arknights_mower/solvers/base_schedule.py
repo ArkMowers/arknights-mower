@@ -8544,7 +8544,8 @@ class BaseSchedulerSolver(
                         or observed_room in ("central", "meeting", "contact"),
                     )
                     result = self.get_agent_from_room(observed_room, [observed_index])
-                    if not active_overview(self, observed_room):
+                    overview = active_overview(self, observed_room)
+                    if not overview:
                         self.back()
                     observed = (
                         result[observed_index]
@@ -8558,6 +8559,9 @@ class BaseSchedulerSolver(
                         or not isinstance(observed_time, datetime)
                     ):
                         logger.warning(f"干员 {name} 的用尽时间未核实，跳过本次预约")
+                        continue
+                    if overview and op.mood > op.lower_limit + 2:
+                        # 旧心情只触发读数。总览核实后尚未接近下限，暂不预约。
                         continue
                     _time = datetime.now()
                     margin = (
