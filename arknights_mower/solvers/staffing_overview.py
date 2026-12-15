@@ -230,32 +230,25 @@ class StaffingOverview:
 
     def _switch_tab(self, img, tab):
         button = (1700 if self.tab == "rest" else 1450, 55)
-        before = cards(img, tab)
         self.solver.tap(button, interval=0.4)
-        for frame in self._transition_frames():
-            if overview_tab(frame) == self.tab:
-                return True
-            rows = cards(frame, tab)
-            # 打开总览后列表仍可能自动滚动，期间的点击会被忽略。
-            if any(
-                abs(rows[key] - before[key]) > 1 for key in rows.keys() & before.keys()
-            ):
-                break
-        else:
-            return False
-        # 旧页的同一张卡片确实移动且列表停稳，才允许补点一次。
-        self.solver.recog.update()
+        # 初次打开总览时，即使列表没有滚动，切页点击也可能未生效。
+        # 两张不同的新截图都确认旧页且卡片位置相同，才补点一次。
+        previous = None
         for frame in self._transition_frames(scrolling=True):
-            if overview_tab(frame) == self.tab:
+            current = overview_tab(frame)
+            if current == self.tab:
                 return True
-            current = cards(frame, tab)
-            if current and current == rows:
+            if frame is img:
+                continue
+            img = frame
+            rows = cards(frame, tab) if current == tab else None
+            if rows and rows == previous:
                 self.solver.tap(button, interval=0.4)
                 return any(
                     overview_tab(fresh) == self.tab
                     for fresh in self._transition_frames()
                 )
-            rows = current
+            previous = rows
         return False
 
     def _after_scroll(self, previous, gesture=None):

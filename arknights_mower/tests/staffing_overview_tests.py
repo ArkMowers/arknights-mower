@@ -1826,6 +1826,39 @@ def test_moving_list_finishes_before_retrying_ignored_tab_tap(staff):
     assert [call.args[0] for call in s.tap.call_args_list] == [(1700, 55)] * 2
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+@pytest.mark.parametrize(
+    "old,new,target,x", [("work", "dorm", "rest", 1700), ("dorm", "work", "work", 1450)]
+)
+def test_ignored_tab_tap_retries_once_on_fresh_stationary_frames(
+    staff, accepted, old, new, target, x
+):
+    show(staff, frame(old))
+    staff._overview.tab = target
+    staff.recog.update.side_effect = lambda: show(staff, frame(old))
+
+    def switch(point, **kwargs):
+        assert point == (x, 55)
+        if staff.tap.call_count == 2:
+            assert staff.recog.update.called
+        show(staff, frame(new if accepted and staff.tap.call_count == 2 else old))
+
+    staff.tap = Mock(side_effect=switch)
+    assert staff._overview._open_tab() is accepted
+    assert staff.tap.call_count == 2
+    staff.enter_room.assert_not_called()
+
+
+def test_unconfirmed_tab_cannot_authorize_a_second_tap(staff):
+    show(staff, frame("work"))
+    staff._overview.tab = "rest"
+    frames = iter([np.zeros_like(staff.recog.img), frame("work"), frame("dorm")])
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, frame("work")))
+    staff.recog.update.side_effect = lambda: show(staff, next(frames))
+    assert staff._overview._open_tab()
+    staff.tap.assert_called_once_with((1700, 55), interval=0.4)
+
+
 def test_tab_timeout_releases_overview_without_repeat_input(staff, monkeypatch):
     from arknights_mower.solvers import staffing_overview
 
@@ -2288,19 +2321,24 @@ def test_matching_training_slots_reuse_one_overview_read(
     s.tap_confirm.assert_not_called()
 
 
+@pytest.mark.parametrize("switched", [False, True])
 def test_moving_training_occupant_to_another_room_still_reads_source(
-    occupied_training, monkeypatch
+    occupied_training, monkeypatch, switched
 ):
     from arknights_mower.solvers import mastery_reader
     from arknights_mower.utils.csleep import MowerExit
 
     s = occupied_training
     s.task.plan = {"train": ["Current", "褐果"], "central": ["桃金娘"]}
+    s.task.product_switched_before_arrangement = switched
+    s._overview.room = None
+    s.back_to_infrastructure = Mock()
     read = Mock(side_effect=MowerExit())
     monkeypatch.setattr(mastery_reader, "read_room_state", read)
     with pytest.raises(MowerExit):
         s.agent_arrange(s.task.plan)
     read.assert_called_once_with(s)
+    assert s.back_to_infrastructure.call_count == int(switched)
     s.tap_confirm.assert_not_called()
 
 

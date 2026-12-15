@@ -99,8 +99,9 @@ def test_confirmed_fia_return_survives_metadata_rebuild(charged_return, monkeypa
 
 
 def test_unconfirmed_charge_does_not_force_group_return(charged_return, monkeypatch):
-    solver, _, charge = charged_return
+    solver, original, charge = charged_return
     finish_restoration(solver, charge, monkeypatch, confirmed=False)
+    assert original.time == charge.time + timedelta(hours=4)
     assert not any(getattr(task, "fia_return_target", None) for task in solver.tasks)
 
 
