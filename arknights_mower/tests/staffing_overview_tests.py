@@ -2656,4 +2656,77 @@ def test_ignored_overview_scroll_retries_once_before_leaving(staff, accepted):
     staff.tap = Mock()
     assert staff._overview.enter(room) is accepted
     assert staff.swipe_noinertia.call_count == 2
+    first, retry = staff.swipe_noinertia.call_args_list
+    assert retry.args == first.args
+    assert not first.kwargs.get("retry", False)
+    assert retry.kwargs["retry"]
+    staff.tap.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["xhigh", "high", "medium", "low", "auto"])
+@pytest.mark.parametrize(
+    "source,destination,title,direction",
+    [
+        ("work", "gold", "制造站2", -1),
+        ("gold", "records", "制造站1", 1),
+        ("training", "trade", "贸易站2", 1),
+    ],
+)
+def test_work_scroll_reaches_target_without_skipping_a_card(
+    staff, source, destination, title, direction, mode
+):
+    config.conf.performance_mode = mode
+    show(staff, frame(source))
+    session = staff._overview
+    session.title, session.tab = title, "work"
+    previous = screen.cards(staff.recog.img, "work")
+    target = frame(destination)
+    staff.tap = Mock()
+    staff.swipe_noinertia = Mock(side_effect=lambda *a, **kw: show(staff, target))
+    assert session.locate() == screen.cards(target, "work")[title]
+    staff.tap.assert_not_called()
+    staff.swipe_noinertia.assert_called_once()
+    start, movement = staff.swipe_noinertia.call_args.args
+    assert movement[0] == 0
+    assert 460 < movement[1] * direction <= 720
+    assert all(160 <= y <= 940 for y in (start[1], start[1] + movement[1]))
+    # 相邻设施顶沿最少间隔 238 像素。最靠近屏外的下一张卡应能完整显示。
+    edge = min(previous.values()) if direction > 0 else max(previous.values())
+    adjacent = edge - 238 * direction + movement[1]
+    assert 120 <= adjacent and adjacent + 204 < 1080
+    assert staff.swipe_noinertia.call_args.kwargs["interval"] == 0.35
+
+
+def test_work_scroll_uses_shorter_correction_after_overshoot(staff):
+    show(staff, frame("work"))
+    session = staff._overview
+    session.title, session.tab = "制造站2", "work"
+    # 首次滑过目标，反向时不再跨过一整屏。
+    past = frame("training")
+    pages = iter((past, frame("gold")))
+    staff.swipe_noinertia = Mock(side_effect=lambda *a, **kw: show(staff, next(pages)))
+    staff.tap = Mock()
+    assert session.locate() == 132
+    assert [call.args[1][1] for call in staff.swipe_noinertia.call_args_list] == [
+        -720,
+        460,
+    ]
+    staff.tap.assert_not_called()
+
+
+def test_work_scroll_follows_actual_position_after_short_drag(staff):
+    show(staff, frame("work"))
+    session = staff._overview
+    session.title, session.tab = "贸易站2", "work"
+    # 首次只滑出一部分，制造站 2 顶沿停在 665。第二次应按新位置缩短距离。
+    partial = frame("records")
+    partial[120:1020, 630:] = partial[180:1080, 630:].copy()
+    partial[1020:, 630:] = 190
+    assert screen.cards(partial, "work")["制造站2"] == 665
+    pages = iter((partial, frame("trade")))
+    staff.swipe_noinertia = Mock(side_effect=lambda *a, **kw: show(staff, next(pages)))
+    staff.tap = Mock()
+    assert session.locate() == 767
+    first, second = staff.swipe_noinertia.call_args_list
+    assert first.args[1][1] < second.args[1][1] < -460
     staff.tap.assert_not_called()

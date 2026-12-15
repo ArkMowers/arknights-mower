@@ -262,7 +262,9 @@ class StaffingOverview:
                 unchanged += 1
                 if unchanged == 2:
                     # 两次取图都停在原位置，原预算内只补滑一次。
-                    self.solver.swipe_noinertia(*gesture, interval=0.35)
+                    self.solver.swipe_noinertia(
+                        *gesture, interval=0.35, retry=self.tab == "work"
+                    )
                     gesture = None
             else:
                 gesture = None
@@ -334,9 +336,23 @@ class StaffingOverview:
                 TRADE_PRODUCTS[product].strategy_name,
             )
 
+    def _scroll_gesture(self, rows, toward_top, correcting):
+        # 宿舍列表较短。工作区滑过目标时也用短距离反向查找。
+        if self.tab == "rest" or correcting:
+            return ((1250, 350), (0, 460)) if toward_top else ((1250, 820), (0, -460))
+
+        # 卡片顶沿至少相隔 238 像素。以屏幕上方 40 或底部内侧 40 为边缘卡片
+        # 顶沿的目标位置，给下一张卡片留出显示空间。一次最多滑过 720 像素。
+        extent = 1040 - min(rows.values()) if toward_top else max(rows.values()) + 40
+        distance = max(460, min(720, extent))
+        if toward_top:
+            return (1250, 180), (0, distance)
+        return (1250, 900), (0, -distance)
+
     def locate(self, *, new_dorm=False):
         solver = self.solver
         visited = set()
+        last_direction = None
         rows = cards(solver.recog.img, self.tab)
         for _ in range(10):
             img = solver.recog.img
@@ -363,12 +379,12 @@ class StaffingOverview:
             if target is None or not order or order in visited:
                 return None
             visited.add(order)
-            if target < min(order):
-                gesture = (1250, 350), (0, 460)
-            elif target > max(order):
-                gesture = (1250, 820), (0, -460)
-            else:
+            if min(order) <= target <= max(order):
                 return None
+            toward_top = target < min(order)
+            correcting = last_direction is not None and toward_top != last_direction
+            gesture = self._scroll_gesture(rows, toward_top, correcting)
+            last_direction = toward_top
             solver.swipe_noinertia(*gesture, interval=0.35)
             rows = self._after_scroll(rows, gesture)
         return None
