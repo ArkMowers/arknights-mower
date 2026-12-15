@@ -30,6 +30,10 @@ from arknights_mower.utils.staffing_overview import (
 )
 
 
+class OverviewEntryUnavailable(Exception):
+    """首间未能从总览进入，整批换班尚未提交。"""
+
+
 class OverviewFallbackDeferred(Exception):
     """总览复核失败，剩余时间不足以在关键任务前进房。"""
 
@@ -517,7 +521,13 @@ def training_roster_matches(solver, targets, roster):
 
 
 def enter_staffing_room(
-    solver, room, *, allow_overview=True, training_plan=None, pending_plan=None
+    solver,
+    room,
+    *,
+    allow_overview=True,
+    training_plan=None,
+    pending_plan=None,
+    require_overview=False,
 ) -> OverviewReading | None:
     """仅在训练室无需换人时返回两岗读数，不能用它放行换人。"""
     session = getattr(solver, "_overview", None)
@@ -563,6 +573,10 @@ def enter_staffing_room(
                     return
                 if training_roster_matches(solver, training_plan, actual):
                     return reading
+        elif allow_overview and require_overview:
+            session.leave()
+            session.pending_plan = None
+            raise OverviewEntryUnavailable
         session.leave()
         if allow_overview and room != "train":
             session.enter_detail(room)
