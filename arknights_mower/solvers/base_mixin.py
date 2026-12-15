@@ -1021,7 +1021,7 @@ class BaseMixin:
     def swipe_agent_page(
         self, page, agent, *, full_scan=True, train=False, return_page=False
     ):
-        """保留两列重叠，确认翻页生效；未推进时只做一次短距离复核。"""
+        """根据档位和可见列数翻页，中低档未推进时只补滑一列。"""
         if any(scope is None for _, scope in page):
             self.require_agent_selection_page()
             raise AgentSelectionNotReady("干员卡片位置不明，返回房间重试")
@@ -1054,7 +1054,16 @@ class BaseMixin:
                 if return_page
                 else 1
             )
-        start_x = columns[-2][0] if len(columns) > 2 else columns[-1][0]
+        # 中档读全五列时保留一列重叠，低档和不完整的页面沿用原滑距。
+        if (
+            self.performance_profile.mode == "medium"
+            and len(columns) == 5
+            and len(page) == 10
+            and all(name for name, _ in page)
+        ):
+            start_x = columns[-1][0]
+        else:
+            start_x = columns[-2][0] if len(columns) > 2 else columns[-1][0]
         y = page[0][1][0][1]
         for attempt in range(2):
             # 第二次只移动一列，防止第一次延迟完成时又跨过一整页。
