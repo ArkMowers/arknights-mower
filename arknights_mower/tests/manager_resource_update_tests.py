@@ -36,7 +36,8 @@ class TestManagerResourceUpdate(ResourcePkgTestBase):
 
         entered, release = Event(), Event()
 
-        def download(callback):
+        def download(callback, *, expected_version):
+            self.assertEqual(expected_version, latest)
             callback(progress=35)
             entered.set()
             if not release.wait(5):
@@ -44,7 +45,7 @@ class TestManagerResourceUpdate(ResourcePkgTestBase):
             return resource_zip()
 
         with patch.object(resource_pkg, "download_resource_pkg", download):
-            job = self.api.start_resource_update()
+            job = self.api.start_resource_update(latest)
             try:
                 self.assertTrue(entered.wait(3))
                 snapshot = self.api.get_resource_update_status()
@@ -52,7 +53,7 @@ class TestManagerResourceUpdate(ResourcePkgTestBase):
                 self.assertEqual(snapshot["progress"], 35)
                 self.assertFalse(self.api.request_close())
                 with self.assertRaises(ValueError):
-                    self.api.start_resource_update()
+                    self.api.start_resource_update(latest)
                 with self.assertRaises(ValueError):
                     self.api.start_mower_update("checked", False)
                 with self.assertRaisesRegex(ValueError, "维护操作"):
@@ -91,11 +92,42 @@ class TestManagerResourceUpdate(ResourcePkgTestBase):
             self.assertTrue(self.api.request_close())
         download.assert_not_called()
 
+    def test_online_install_requires_a_version(self):
+        for invalid in (None, "", False, "latest"):
+            with self.assertRaises(ValueError):
+                self.api.start_resource_update(invalid)
+        self.assertEqual(self.api.get_resource_update_status()["status"], "idle")
+
+    def test_changed_release_requires_a_new_check_before_download(self):
+        latest = "v2026.08.23-aaaaaaa"
+        with patch.object(
+            resource_version,
+            "_fetch_remote_version_json",
+            return_value={"res_version": latest},
+        ):
+            checked = self.api.get_resource_version(False)
+        with (
+            patch.object(
+                resource_pkg,
+                "_fetch_resource_update_index",
+                return_value={"version": "v2026.08.24-bbbbbbb"},
+            ),
+            patch.object(resource_pkg, "request_download") as download,
+        ):
+            self.api.start_resource_update(checked["remote_version"])
+            self.api._resource_update.thread.join(5)
+        download.assert_not_called()
+        job = self.api.get_resource_update_status()
+        self.assertEqual(job["status"], "error")
+        self.assertIn("重新检查", job["message"])
+        self.assertEqual(self.installed_version(), "v2026.08.22-0000000")
+
     def test_rejects_other_maintenance_before_downloading(self):
+        latest = "v2026.08.23-aaaaaaa"
         with patch.object(runtime, "active_job", return_value=True):
             with self.assertRaises(ValueError):
-                self.api.start_resource_update()
+                self.api.start_resource_update(latest)
         self.api._maintenance_job = {"status": "running"}
         with self.assertRaises(ValueError):
-            self.api.start_resource_update()
+            self.api.start_resource_update(latest)
         self.assertEqual(self.api.get_resource_update_status()["status"], "idle")

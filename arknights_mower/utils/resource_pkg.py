@@ -364,12 +364,24 @@ def resource_ota_full_asset(data):
         return None
 
 
-def download_resource_pkg(callback=None, *, asset=None, prefer_ota=True):
+class ResourceVersionChangedError(ValueError):
+    """The release no longer matches the version shown before installation."""
+
+
+def _check_expected_version(version, expected_version):
+    if expected_version is not None and version != expected_version:
+        raise ResourceVersionChangedError("资源版本已变化，请重新检查更新")
+
+
+def download_resource_pkg(
+    callback=None, *, asset=None, prefer_ota=True, expected_version=None
+):
     report = callback or (lambda **values: None)
     full = None
     if asset is None and (index := _fetch_resource_update_index()) is not None:
+        version = index.get("version")
+        _check_expected_version(version, expected_version)
         try:
-            version = index.get("version")
             full = _asset_descriptor(index.get("full"), version)
             asset = full
             current = _selection().manifest.get("res_version")
@@ -436,7 +448,12 @@ def download_resource_pkg(callback=None, *, asset=None, prefer_ota=True):
                 current=0,
                 total=full["size"],
             )
-            return download_resource_pkg(callback, asset=full, prefer_ota=False)
+            return download_resource_pkg(
+                callback,
+                asset=full,
+                prefer_ota=False,
+                expected_version=expected_version,
+            )
     return None
 
 
@@ -519,7 +536,7 @@ def _extract_package(data, callback=None):
     return validate_package(_STAGING, __version__)
 
 
-def install_resource_pkg(data, callback=None):
+def install_resource_pkg(data, callback=None, *, expected_version=None):
     """原子发布不可变版本。正在运行的实例保持原版本，到任务边界再加载。"""
     report = callback or (lambda **values: None)
     # Always acquire the process lock before the file lock, also during reload.
@@ -527,6 +544,7 @@ def install_resource_pkg(data, callback=None):
         try:
             with _resource_install_guard():
                 manifest = _extract_package(data, callback)
+                _check_expected_version(manifest.get("res_version"), expected_version)
                 current = select_resource(
                     RESOURCE_OVERLAY, Path(__rootdir__), __version__
                 )
@@ -573,6 +591,8 @@ def install_resource_pkg(data, callback=None):
                     f"资源包已发布到共享持久目录：{target}，运行实例将在任务边界加载"
                 )
                 return True
+        except ResourceVersionChangedError:
+            raise
         except Exception as error:
             logger.exception(f"资源包安装失败，保留原版本：{error}")
             return False

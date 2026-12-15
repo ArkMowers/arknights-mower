@@ -597,6 +597,34 @@ class TestResourceOTA(ResourcePkgTestBase):
         self.assertEqual(download.call_count, 2)
         self.assertEqual(self.installed_version(), BASE)
 
+    def test_checked_version_guards_unindexed_full_and_ota_publication(self):
+        before = (self.overlay / "index.json").read_bytes()
+        for data in (self.new, self.delta):
+            job = ResourceUpdateJob()
+            with patch.object(
+                rp, "request_download", return_value=(self.response(data), "unused")
+            ) as download:
+                job.run(None, expected_version="v2026.08.24-ccccccc")
+            download.assert_called_once()
+            self.assertEqual(job.snapshot()["status"], "error")
+            self.assertIn("重新检查", job.snapshot()["message"])
+            self.assertEqual((self.overlay / "index.json").read_bytes(), before)
+            self.assertEqual(self.installed_version(), BASE)
+
+    def test_checked_version_guards_reconstructed_ota_fallback(self):
+        rp.resource_pkg_path("ui/public/avatar/x.webp").write_bytes(b"FAIL")
+        job = ResourceUpdateJob()
+        with patch.object(
+            rp,
+            "download_resource_pkg",
+            side_effect=[self.delta, resource_zip("v2026.08.25-ccccccc")],
+        ) as download:
+            job.run(None, expected_version=TARGET)
+        self.assertEqual(download.call_count, 2)
+        self.assertEqual(job.snapshot()["status"], "error")
+        self.assertIn("重新检查", job.snapshot()["message"])
+        self.assertEqual(self.installed_version(), BASE)
+
     def test_job_ota_reconstruction_failure_downloads_same_target_full(self):
         rp.resource_pkg_path("ui/public/avatar/x.webp").write_bytes(b"FAIL")
         job = ResourceUpdateJob()

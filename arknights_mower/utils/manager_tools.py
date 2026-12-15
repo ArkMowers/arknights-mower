@@ -139,13 +139,19 @@ class ManagerTools:
     def get_resource_update_status(self):
         return self._resource_update.snapshot()
 
-    def start_resource_update(self):
-        return self._start_resource_update()
+    def start_resource_update(self, expected_version):
+        from .res_version import parse_version
 
-    def _start_resource_update(self, package_path=None):
+        if not isinstance(expected_version, str) or not parse_version(expected_version):
+            raise ValueError("资源版本无效，请重新检查更新")
+        return self._start_resource_update(expected_version=expected_version)
+
+    def _start_resource_update(self, package_path=None, *, expected_version=None):
         with self._lock:
             self._require_maintenance_idle()
-            return self._resource_update.start(package_path=package_path)
+            return self._resource_update.start(
+                package_path=package_path, expected_version=expected_version
+            )
 
     def get_network_settings(self):
         from . import network_settings

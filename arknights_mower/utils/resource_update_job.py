@@ -38,7 +38,7 @@ class ResourceUpdateJob:
         with self.lock:
             self.job.update(values)
 
-    def start(self, after_install=None, *, package_path=None):
+    def start(self, after_install=None, *, package_path=None, expected_version=None):
         with self.lock:
             if self.running():
                 raise ValueError("资源更新正在进行中")
@@ -54,7 +54,9 @@ class ResourceUpdateJob:
                 "total": 0,
             }
             self.thread = Thread(
-                target=self.run, args=(after_install, package_path), daemon=True
+                target=self.run,
+                args=(after_install, package_path, expected_version),
+                daemon=True,
             )
             try:
                 self.thread.start()
@@ -63,7 +65,7 @@ class ResourceUpdateJob:
                 raise
             return dict(self.job)
 
-    def _install(self, package_path):
+    def _install(self, package_path, expected_version):
         from arknights_mower.utils.resource_pkg import (
             download_resource_pkg,
             install_resource_pkg,
@@ -79,33 +81,44 @@ class ResourceUpdateJob:
                 data = stream.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise ValueError("资源包超过 512 MiB 限制")
-            installed = install_resource_pkg(data, callback=self.report)
         else:
-            data = download_resource_pkg(callback=self.report)
+            data = download_resource_pkg(
+                callback=self.report, expected_version=expected_version
+            )
             if data is None:
                 raise ValueError("资源包下载失败，请检查网络")
-            installed = install_resource_pkg(data, callback=self.report)
-            if not installed and (full := resource_ota_full_asset(data)):
-                self.report(
-                    phase="downloading",
-                    message="资源 OTA 校验失败，改用完整资源包",
-                    progress=0,
-                    current=0,
-                    total=full["size"],
-                )
-                data = download_resource_pkg(
-                    callback=self.report, asset=full, prefer_ota=False
-                )
-                installed = data is not None and install_resource_pkg(
-                    data, callback=self.report
-                )
+
+        installed = install_resource_pkg(
+            data, callback=self.report, expected_version=expected_version
+        )
+        if (
+            package_path is None
+            and not installed
+            and (full := resource_ota_full_asset(data))
+        ):
+            self.report(
+                phase="downloading",
+                message="资源 OTA 校验失败，改用完整资源包",
+                progress=0,
+                current=0,
+                total=full["size"],
+            )
+            data = download_resource_pkg(
+                callback=self.report,
+                asset=full,
+                prefer_ota=False,
+                expected_version=expected_version,
+            )
+            installed = data is not None and install_resource_pkg(
+                data, callback=self.report, expected_version=expected_version
+            )
         if not installed:
             raise ValueError("资源包安装失败，已保留原版本")
 
-    def run(self, after_install, package_path=None):
+    def run(self, after_install, package_path=None, expected_version=None):
         try:
             with self.install_guard():
-                self._install(package_path)
+                self._install(package_path, expected_version)
             self.report(
                 status="success",
                 phase="done",

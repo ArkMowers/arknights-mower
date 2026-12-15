@@ -113,7 +113,8 @@ class TestResourceProgressRoutes(unittest.TestCase):
         if self.job.thread:
             self.job.thread.join(5)
 
-    def download(self, callback):
+    def download(self, callback, *, expected_version):
+        self.assertIsNone(expected_version)
         callback(progress=25, phase="downloading", current=25, total=100)
         self.entered.set()
         if not self.release.wait(5):

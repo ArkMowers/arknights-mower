@@ -22,6 +22,7 @@ describe('manager resource updates', () => {
     api = {
       get_resource_version: vi.fn(async (local) => ({
         current_version: 'installed',
+        remote_version: local ? '' : 'v2026.08.23-aaaaaaa',
         update_available: local ? null : true
       })),
       get_resource_update_status: vi.fn(async () => ({ status: 'idle' })),
@@ -48,7 +49,8 @@ describe('manager resource updates', () => {
     const html = await renderToString(app)
     expect(html).toContain('资源更新')
     expect(html).toContain('选择并安装本地资源包')
-    expect(html).toContain('下载并安装')
+    expect(html).toContain('检查更新')
+    expect(html).not.toContain('下载并安装')
   })
   it('reads locally on open and installs only after an available update and an explicit click', async () => {
     await mount()
@@ -60,7 +62,7 @@ describe('manager resource updates', () => {
     expect(view.canInstall.value).toBe(true)
     await view.install()
     await view.install()
-    expect(api.start_resource_update).toHaveBeenCalledTimes(1)
+    expect(api.start_resource_update).toHaveBeenCalledExactlyOnceWith('v2026.08.23-aaaaaaa')
     api.get_resource_update_status
       .mockResolvedValueOnce({ status: 'running', progress: 45 })
       .mockResolvedValue({ status: 'success' })
@@ -73,12 +75,39 @@ describe('manager resource updates', () => {
     expect(view.canInstall.value).toBe(false)
     expect(api.get_resource_update_status).toHaveBeenCalledTimes(3)
   })
+  it('shows the checked version and requires another check after version drift', async () => {
+    await mount()
+    await view.check()
+    async function render() {
+      const app = createSSRApp({ ...ManagerResourceUpdate, setup: () => view }, props)
+      setupCssRenderSsr(app)
+      return renderToString(app)
+    }
+    const checked = await render()
+    expect(checked).toContain('v2026.08.23-aaaaaaa')
+    expect(checked).toContain('下载并安装')
+    expect(checked).not.toContain('自动检查更新')
+    await view.install()
+    api.get_resource_update_status.mockResolvedValueOnce({
+      status: 'error',
+      message: '资源版本已变化，请重新检查更新'
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    const failed = await render()
+    expect(failed).toContain('重新检查更新')
+    expect(failed).not.toContain('下载并安装')
+    await view.install()
+    expect(api.start_resource_update).toHaveBeenCalledTimes(1)
+  })
   it('invalidates the previous check on network errors and blocks unavailable updates', async () => {
     await mount()
     await view.check()
     api.get_resource_version.mockRejectedValueOnce(new Error('offline'))
     await view.check()
     expect(view.error.value).toBe('offline')
+    await view.install()
+    api.get_resource_version.mockResolvedValueOnce({ update_available: true, remote_version: '' })
+    await view.check()
     await view.install()
     api.get_resource_version.mockResolvedValueOnce({ update_available: false })
     await view.check()

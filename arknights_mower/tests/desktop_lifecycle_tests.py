@@ -1164,7 +1164,7 @@ class DesktopStartupTests(unittest.TestCase):
                 finally:
                     completed.set()
 
-            def install(_package_path):
+            def install(_package_path, _expected_version):
                 worker = real_thread(target=requests_during_install)
                 request_threads.append(worker)
                 worker.start()
@@ -1340,7 +1340,7 @@ def test_synchronous_resource_install_allows_http_stop_before_completion(monkeyp
     app.add_url_rule("/stop", view_func=server.stop)
     cancelled = threading.Event()
 
-    def install(_package_path):
+    def install(_package_path, _expected_version):
         entered.set()
         release.wait(3)
 
