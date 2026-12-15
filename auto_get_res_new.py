@@ -27,11 +27,6 @@ from arknights_mower.utils.operator_data import (
     operator_profile,
     write_operator_catalog,
 )
-from arknights_mower.utils.overview_avatars import (
-    AVATAR_DIR,
-    avatar_patch,
-    longer_names,
-)
 from arknights_mower.utils.res_version import (
     content_hash,
     package_file_paths,
@@ -88,46 +83,6 @@ def 提取干员名图片(imgpath, 裁剪区域: int = 1, 模式: int = 1):
     (w, h) = shape[站]
     img = img.crop((x, y, x + w, y + h))
     img.save("./arknights_mower/opname/unknown.png")
-
-
-def write_overview_avatars(
-    templates, characters, resource_root=Path("ArknightsGameResource")
-):
-    """按姓名模板重建歧义候选的头像，每位干员一张纵向排列的灰度图。"""
-    candidates = set()
-    for name in templates:
-        if others := longer_names(name, templates):
-            candidates.update({name} | others)
-    table = resource_root / "gamedata/excel/skin_table.json"
-    skins = json.loads(table.read_text("utf-8"))["charSkins"]
-    variants = {name: set() for name in candidates}
-    for skin in skins.values():
-        char_id, avatar_id = skin["charId"], skin.get("avatarId")
-        name = characters.get(char_id, {}).get("name")
-        if name in candidates and avatar_id and avatar_id != char_id:
-            variants[name].add(avatar_id)
-    public = Path("ui/public")
-    directory = public / AVATAR_DIR
-    directory.mkdir(parents=True, exist_ok=True)
-    for name, ids in sorted(variants.items()):
-        default = public / "avatar" / f"{name}.webp"
-        with Image.open(default) as image:
-            patches = [avatar_patch(np.asarray(image.convert("L")))]
-        for avatar_id in sorted(ids):
-            path = resource_root / "avatar" / f"{avatar_id}.png"
-            if not path.is_file():
-                print(f"进驻总览缺少{name}的头像：{avatar_id}")
-                continue
-            with Image.open(path) as image:
-                gray = np.asarray(
-                    image.convert("L").resize((96, 96), Image.Resampling.LANCZOS)
-                )
-            patches.append(avatar_patch(gray))
-        image = Image.fromarray(np.vstack(patches))
-        image.save(directory / f"{name}.webp", "WEBP", lossless=True)
-    for old in directory.glob("*.webp"):
-        if old.stem not in candidates:
-            old.unlink()
 
 
 class Arknights数据处理器:
@@ -845,8 +800,6 @@ class Arknights数据处理器:
 
         with lzma.open("arknights_mower/models/operator_select.model", "wb") as f:
             pickle.dump(data, f)
-
-        write_overview_avatars(data, self.干员表)
 
     def 训练训练室干员名的模型(self):
         data = {}

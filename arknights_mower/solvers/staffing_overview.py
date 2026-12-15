@@ -10,7 +10,7 @@ from arknights_mower.solvers.base_mixin import (
     agent_card_selected,
 )
 from arknights_mower.utils import config, segment
-from arknights_mower.utils.character_recognize import operator_list, operator_list_train
+from arknights_mower.utils.character_recognize import operator_list
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
 from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
@@ -21,12 +21,13 @@ from arknights_mower.utils.staffing_overview import (
     card_product,
     cards,
     detail_title,
-    dorm_names,
+    empty_room_card,
     needs_name_refresh,
     overview_tab,
     read_overview,
     selected,
     single_production_slot,
+    switch_names,
     training_idle_on_map,
     work_titles,
 )
@@ -287,19 +288,22 @@ class StaffingOverview:
     def _wait_selected(self, before=None):
         empty = False
         # 宿舍切换要等名单和白框同步，沿用滚动时两次取图的固定预算。
-        for img in self._transition_frames(scrolling=before is not None):
+        dorm_switch = before is not None and self.tab == "rest"
+        for img in self._transition_frames(scrolling=dorm_switch):
             y = cards(img, self.tab).get(self.title)
             if y is None or not selected(img, self.title, y):
                 empty = False
                 continue
             if before is not None:
-                after = dorm_names(img)
+                after = switch_names(img, self.title)
                 if after is None or not before.isdisjoint(after):
                     empty = False
                     continue
-                # 连续空名单也可能来自上一间。白框已切换后从总览打开选人页核对。
+                # 连续空名单也可能来自上一间。右侧不能确认空房时沿用原复核流程。
                 if not before and not after:
-                    if empty:
+                    if empty_room_card(img, self.title, y):
+                        return y
+                    if dorm_switch and empty:
                         return self._verify_dorm_switch()
                     empty = True
                     continue
@@ -366,8 +370,12 @@ class StaffingOverview:
                         return self._wait_selected(set())
                     return y
                 before = None
-                if self.tab == "rest" and detail_title(img) == "宿舍":
-                    before = dorm_names(img)
+                previous = detail_title(img)
+                if (self.tab == "rest" and previous == "宿舍") or (
+                    self.tab == "work" and previous and previous != self.title
+                ):
+                    # 白框和标题可能先于名单切换。复用点击前的截图核对上一间的名单。
+                    before = switch_names(img, previous)
                     if before is None:
                         return None
                 solver.tap((720, y + 36), interval=0.4)
@@ -416,50 +424,36 @@ class StaffingOverview:
             )
         return False
 
-    def _selection_names(self):
+    def _selected_dorm_names(self):
         solver = self.solver
-        names = {}
-        # 训练室逐岗选人，单岗选人页没有进驻序号。
-        for index in (0, 1) if self.room == "train" else (None,):
-            try:
-                if index is None:
-                    solver._open_room_selection(self.room)
-                else:
-                    solver._open_room_selection(self.room, training_slot=index)
-            except (RecognizeError, AgentSelectionNotReady) as error:
-                logger.debug("进驻总览未核实选人页：%s", error)
-                return None
+        try:
+            solver._open_room_selection(self.room)
+        except (RecognizeError, AgentSelectionNotReady) as error:
+            logger.debug("进驻总览未核实宿舍选人页：%s", error)
+            return None
 
+        names = {}
+        try:
             img = solver.recog.img
-            reader = operator_list_train if index == 1 else operator_list
-            try:
-                for name, scope in reader(img):
-                    state = agent_card_selected(img, scope, train=index == 1)
-                    if state is None:
-                        return None
-                    if not state:
-                        continue
-                    if index is not None:
-                        number = index + 1
-                    elif (
-                        self.room in ("contact", "factory")
-                        or self.single_production_slot
-                    ):
-                        number = 1
-                    else:
-                        number = selection_slot(img, scope)
-                    if not name or number is None or number in names:
-                        return None
-                    names[number] = name
-            finally:
-                solver.back(interval=0.5)
-            if self._wait_selected() is None:
-                return None
+            for name, scope in operator_list(img):
+                state = agent_card_selected(img, scope)
+                if state is None:
+                    return None
+                if not state:
+                    continue
+                number = selection_slot(img, scope)
+                if not name or number is None or number in names:
+                    return None
+                names[number] = name
+        finally:
+            solver.back(interval=0.5)
         # 已选干员可能都在屏外，左栏的查看详情提示也不能证明名单为空。
+        if self._wait_selected() is None:
+            return None
         return names or None
 
     def _verify_dorm_switch(self):
-        names = self._selection_names()
+        names = self._selected_dorm_names()
         if not names:
             return None
         # 选人页核对房号和选中顺序。回到总览后仍按左栏实读，不用旧空名单更新床位。
@@ -473,7 +467,6 @@ class StaffingOverview:
                 self.title,
                 y,
                 5,
-                selection_names=lambda: names,
             )
             if (
                 reading is not None
@@ -508,7 +501,6 @@ class StaffingOverview:
                     y,
                     length,
                     need_product=need_product,
-                    selection_names=self._selection_names,
                 )
                 if reading is not None:
                     solver.op_data.overview_rooms.add(self.room)
