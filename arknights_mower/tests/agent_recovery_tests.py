@@ -38,6 +38,10 @@ def test_room_recovery_is_bounded_and_user_stop_is_not_retried(monkeypatch, stop
     solver._arrange_room = base_schedule.BaseSchedulerSolver._arrange_room.__get__(
         solver
     )
+    # 没有排班任务时直接进房，不能让替身自动生成可用的总览会话。
+    solver._arrangement_overview = BaseSchedulerSolver._arrangement_overview.__get__(
+        solver
+    )
     solver.task = None
     solver.scene.return_value = Scene.INFRA_MAIN
     attempts = [AgentSelectionNotReady("排序未变化")] * 4
@@ -49,6 +53,7 @@ def test_room_recovery_is_bounded_and_user_stop_is_not_retried(monkeypatch, stop
     error = MowerExit if stopped else AgentSelectionNotReady
     with pytest.raises(error):
         BaseSchedulerSolver.agent_arrange_room(solver, {}, "room_1_1", plan)
+    solver._overview.enter.assert_not_called()
     assert solver.enter_room.call_count == (2 if stopped else 4)
     solver.record_selection_failure.assert_not_called()
     assert plan == {"room_1_1": ["梅尔"]}
