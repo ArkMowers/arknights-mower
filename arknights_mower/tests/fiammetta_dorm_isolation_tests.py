@@ -460,8 +460,13 @@ def test_initial_charge_rechecks_backup_after_room_read(solver, stage):
     assert solver._queue_initial_fia()
     solver.task = solver.tasks.pop()
     if stage == "arrangement":
+        due = solver.task.time + timedelta(hours=2)
+        ordinary = SchedulerTask(due, {"central": ["歌蕾蒂娅"]}, TaskTypes.SHIFT_ON)
+        solver.tasks.append(ordinary)
         solver.plan_fia()
-        solver.task = solver.tasks[0]
+        solver.task = next(
+            task for task in solver.tasks if task.type == TaskTypes.FIAMMETTA
+        )
         assert solver.task.meta_data == "歌蕾蒂娅"
 
     def refresh(names):
@@ -476,6 +481,7 @@ def test_initial_charge_rechecks_backup_after_room_read(solver, stage):
         solver.agent_arrange_room = MagicMock(return_value={})
         assert solver.agent_arrange(solver.task.plan)
         solver.agent_arrange_room.assert_not_called()
+        assert ordinary in solver.tasks and ordinary.time == due
     assert data.plan_condition == [False]
 
 

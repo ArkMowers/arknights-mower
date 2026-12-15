@@ -3864,31 +3864,19 @@ class BaseSchedulerSolver(
             self.tasks[-1].emergency_fia_fallback = fallback is not None
             charge = self.tasks[-1]
             operator = self.op_data.operators[target]
+            # 只记录回班意图，确认充能并恢复原班后再安排提前回班。
             if (
                 not self._emergency_frozen()
                 and operator.is_high()
                 and not operator.room.startswith("dorm")
                 and (operator.is_resting() or not operator.current_room)
+            ) or any(
+                task.type == TaskTypes.SHIFT_ON
+                and any(target in row for row in task.plan.values())
+                for task in task_view(self.tasks, TaskScope.REPLAN)
             ):
                 charge.fia_return_target = target
                 charge.fia_return_time = self.task.time + timedelta(seconds=1)
-            # 充能结束后整组立即上班
-            for task in task_view(self.tasks, TaskScope.REPLAN):
-                if task.type == TaskTypes.SHIFT_ON:
-                    for room, operators in task.plan.items():
-                        if target in operators:
-                            charge.fia_return_target = target
-                            charge.fia_return_time = self.task.time + timedelta(
-                                seconds=1
-                            )
-                            task.time = charge.fia_return_time
-                            self.tasks.sort(
-                                key=lambda task: (
-                                    bool(getattr(task, "execution_failure", None)),
-                                    task.time,
-                                )
-                            )
-                            return
         else:
             logger.info("肥鸭充能干员不足，请添加更多干员！")
             fia_threshold = 0.9 if config.conf.fia_fool else config.conf.fia_threshold
