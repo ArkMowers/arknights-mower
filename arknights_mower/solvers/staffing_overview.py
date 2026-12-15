@@ -296,9 +296,9 @@ class StaffingOverview:
                 if after is None or not before.isdisjoint(after):
                     empty = False
                     continue
-                # 连续空名单也可能来自上一间。白框已切换后从总览打开选人页核对。
-                if dorm_switch and not before and not after:
-                    if empty:
+                # 连续空名单也可能来自上一间。工作设施沿用切换时限，宿舍另查选人页。
+                if not before and not after:
+                    if dorm_switch and empty:
                         return self._verify_dorm_switch()
                     empty = True
                     continue

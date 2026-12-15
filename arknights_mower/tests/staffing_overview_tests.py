@@ -1773,6 +1773,29 @@ def test_work_switch_waits_through_faded_name_before_short_suffix(staff, result)
         staff.enter_room.assert_not_called()
 
 
+@pytest.mark.parametrize("refresh", ["immediate", "late", "never"])
+def test_work_switch_from_empty_waits_for_new_roster(staff, refresh):
+    source, stale, target = _work_switch_frames()
+    source[751:988, :565] = stale[751:988, :565] = frame("orundum")[751:988, :565]
+    assert screen.switch_names(source, "制造站1") == set()
+    assert screen.switch_names(stale, "制造站2") == set()
+    show(staff, source)
+    session = staff._overview
+    session.room = "room_1_2"
+    session.titles["room_2_2"] = "制造站2"
+    first = target if refresh == "immediate" else stale
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, first))
+    if refresh == "late":
+        staff.recog.update.side_effect = lambda: show(staff, target)
+
+    assert session.enter("room_2_2") is (refresh != "never")
+    staff.tap.assert_called_once()
+    if refresh != "never":
+        assert [slot.name for slot in session.read(2, True).slots] == ["香草", "调香师"]
+        assert staff.recog.update.call_count == int(refresh == "late")
+        staff.enter_room.assert_not_called()
+
+
 @pytest.mark.parametrize("offset", [90, 91, 92])
 def test_unrelated_short_name_cannot_bypass_dorm_switch(staff, offset):
     from arknights_mower.utils.character_recognize import OP_SELECT
