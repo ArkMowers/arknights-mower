@@ -1088,6 +1088,8 @@ def test_initial_cards_refine_only_observed_overview_residents(
         "unreadable",
         "second_row_working",
         "second_row_idle",
+        "exhausted_working",
+        "exhausted_idle",
     ],
 )
 def test_all_cards_require_idle_evidence_before_filling_beds(staff, card):
@@ -1110,6 +1112,8 @@ def test_all_cards_require_idle_evidence_before_filling_beds(staff, card):
             "cached": "砾",
             "second_row_working": "森蚺",
             "second_row_idle": "虎狼丸",
+            "exhausted_working": "Lancet-2",
+            "exhausted_idle": "黍",
         }.get(card, "结城理")
     ]
     if card == "cached":
@@ -1210,19 +1214,29 @@ def test_startup_dispatch_gate_allows_ordinary_overview(staff, rescue):
     s.enter_room.assert_called_once_with("central")
 
 
+@pytest.mark.parametrize(
+    "fixture, working, idle",
+    [
+        ("dorm4_mood_20261123.jpg", "砾", "结城理"),
+        ("dorm4_mood_20261123.jpg", "Lancet-2", "黍"),
+        ("dorm4_selected_durin_20261123.jpg", "Lancet-2", "黍"),
+    ],
+)
 @pytest.mark.parametrize("slow", [True, False])
-def test_free_bed_selection_confirms_idle_before_clicking(staff, monkeypatch, slow):
+def test_free_bed_selection_confirms_idle_before_clicking(
+    staff, monkeypatch, slow, fixture, working, idle
+):
     from arknights_mower.solvers import base_mixin
 
     s = staff
     show(
         s,
         cv2.cvtColor(
-            cv2.imread(str(FIXTURES.parent / "selection/dorm4_mood_20261123.jpg")),
+            cv2.imread(str(FIXTURES.parent / "selection" / fixture)),
             cv2.COLOR_BGR2RGB,
         ),
     )
-    names = ["砾", "结城理"]
+    names = [working, idle]
     s.op_data.unverified_idle.update(names)
     page = base_mixin.operator_list(s.recog.img)
     s.wait_for_agent_page = Mock(return_value=page)
@@ -1236,10 +1250,10 @@ def test_free_bed_selection_confirms_idle_before_clicking(staff, monkeypatch, sl
         mood_estimates=s.op_data.dorm_mood_estimates,
         verify_idle=True,
     )
-    assert chosen == ["结城理"]
-    assert s.op_data.unverified_idle == {"砾"}
+    assert chosen == [idle]
+    assert s.op_data.unverified_idle == {working}
     s._select_named_card.assert_called_once()
-    assert s._select_named_card.call_args.args[0] == "结城理"
+    assert s._select_named_card.call_args.args[0] == idle
 
 
 def test_short_name_keeps_dorm_reading_after_pixel_alignment():
