@@ -627,6 +627,25 @@ class CalculatedMood:
                 self.moods.pop(name, None)
         return self
 
+    def _deadline_model(self, name):
+        # 预测期间阵容固定。空闲干员不参与设施技能，查询其本人时保留完整模型。
+        roster = {member for room in self.rooms.values() for member in room["roster"]}
+        if name not in roster:
+            return self
+        model = copy.copy(self)
+        model.moods = {
+            member: self.moods[member] for member in roster if member in self.moods
+        }
+        model.stages = {
+            member: self.stages[member] for member in roster if member in self.stages
+        }
+        model.versions = {
+            member: self.versions[member]
+            for member in roster
+            if member in self.versions
+        }
+        return model
+
     @measure_mood_calculation(MOOD_DEADLINE)
     def deadline(self, name, target, now=None, max_hours=240):
         from arknights_mower.utils.csleep import check_cancelled
@@ -638,9 +657,10 @@ class CalculatedMood:
         if not hasattr(_runtime, "deadline_trajectories"):
             _runtime.deadline_trajectories = OrderedDict()
         cached = _runtime.deadline_trajectories
-        key = self._projection_key(now)
+        model = self._deadline_model(name)
+        key = model._projection_key(now)
         if key not in cached:
-            projected = copy.deepcopy(self)
+            projected = copy.deepcopy(model)
             projected.advance(now)
             if name not in projected.moods:
                 return None
@@ -702,12 +722,12 @@ class CalculatedMood:
             # 后续查询若需要越过此边界，仍从共享轨迹继续求值。
             if target_hours <= boundary_hours:
                 if recovering:
-                    actual = self.value(name, future)
+                    actual = model.value(name, future)
                     if actual is None:
                         return None
                     if actual < target:
                         # 共享边界轨迹可能累计微秒舍入；从同一实际增量继续求解。
-                        corrected = copy.deepcopy(self)
+                        corrected = copy.deepcopy(model)
                         corrected.advance(future)
                         node = self._deadline_node(corrected)
                         shared = False

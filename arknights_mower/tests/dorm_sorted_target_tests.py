@@ -331,3 +331,75 @@ def test_connecting_on_first_sorted_frame_discards_its_card_coordinates(dorm):
         replay(dorm, ["杜林"], "dorm4_skill_durin")
     assert shown
     dorm.device.tap.assert_not_called()
+
+
+@pytest.mark.parametrize("newcomer", [False, True])
+@pytest.mark.parametrize(
+    "case", ["confirmed", "hidden", "uncertain", "wrong_slot", "final_wrong_slot"]
+)
+def test_temporary_dorm_roster_requires_proof_of_every_removal(
+    monkeypatch, newcomer, case
+):
+    from arknights_mower.solvers import base_mixin
+
+    residents = ["冰酿", "闪灵", "爱丽丝", "妮芙", "特米米"]
+    target = residents[:2] + (["伊芙利特"] if newcomer else ["爱丽丝"])
+    solver, selected = selection_solver(monkeypatch, residents=residents)
+    solver.reorder_selected_agents = MagicMock(wraps=solver.reorder_selected_agents)
+    solver.recog.img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    solver.check_agent_page = MagicMock(return_value=True)
+    initial = dict(page(residents))
+    original = base_mixin.operator_list
+    slot = base_mixin.selection_slot
+
+    def cards(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if (
+            case == "hidden"
+            and len(selected) < 5
+            and not solver.switch_arrange_order.called
+        ):
+            return result[:-1]
+        return result
+
+    def border(img, scope, **kwargs):
+        if (
+            case == "uncertain"
+            and len(selected) < 5
+            and not solver.switch_arrange_order.called
+            and scope == initial[residents[-1]]
+        ):
+            return None
+        return any(name in selected and pos == scope for name, pos in cards(img))
+
+    def number(img, scope):
+        if (
+            newcomer
+            and case == "final_wrong_slot"
+            and solver.switch_arrange_order.called
+            and not solver.reorder_selected_agents.called
+            and scope == initial[residents[0]]
+        ):
+            return 3
+        if (
+            case == "wrong_slot"
+            and len(selected) < 5
+            and not solver.switch_arrange_order.called
+            and scope == initial[residents[0]]
+        ):
+            return 3
+        return slot(img, scope)
+
+    monkeypatch.setattr(base_mixin, "operator_list", cards)
+    monkeypatch.setattr(base_mixin, "agent_card_selected", border)
+    monkeypatch.setattr(base_mixin, "selection_slot", number)
+    solver.choose_agent(
+        target.copy(),
+        "dormitory_1",
+        preserve_dorm_occupants=True,
+        recovery_padding=True,
+    )
+    assert selected == target
+    assert solver.reorder_selected_agents.call_count == int(
+        case != "confirmed" and (newcomer or case != "final_wrong_slot")
+    )

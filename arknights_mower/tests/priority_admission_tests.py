@@ -147,10 +147,10 @@ def overview_data(monkeypatch):
 @pytest.mark.parametrize(
     "room,seconds,admitted",
     [
-        ("contact", 59, False),
-        ("contact", 60, True),
-        ("dormitory_1", 120, False),
-        ("dormitory_1", 121, True),
+        ("contact", 54, False),
+        ("contact", 55, True),
+        ("dormitory_1", 105, False),
+        ("dormitory_1", 106, True),
     ],
 )
 def test_overview_keeps_priority_margin(overview_data, kind, room, seconds, admitted):
@@ -167,15 +167,15 @@ def test_overview_budget_requires_a_successful_read_for_each_room(overview_data)
     overview_data.overview_rooms.clear()
     assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=115)
     overview_data.overview_rooms.add("contact")
-    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=105)
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=100)
 
 
 def test_overview_mixed_plan_keeps_slow_samples_and_overrides(overview_data):
     work = task(TaskTypes.SHIFT_OFF, plan={"contact": ["C"], "dormitory_1": ["D"]})
-    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=95)
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=75)
     assert estimate_task_duration(work, 0.75, overview_data) == timedelta(seconds=105)
     work.plan["contact"] = ["A"]
-    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=75)
+    assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=60)
     work.plan["contact"] = ["C"]
     operation_timing._work_durations["contact"] = [80]
     operation_timing._dorm_durations[("dormitory_1", False)] = [70]
@@ -208,7 +208,7 @@ def test_overview_retry_keeps_room_budget_at_dispatch(overview_data):
         TaskTypes.SHIFT_ON, plan={"contact": ["C"], "train": ["D"]}
     )
     assert solver._arrangement_room_budget("contact", work.plan) == timedelta(
-        seconds=60
+        seconds=55
     )
     assert solver._arrangement_room_budget("train", work.plan) == timedelta(seconds=70)
     work.arrangement_retry_room = "contact"

@@ -19503,6 +19503,7 @@ class BaseSchedulerSolver(
             )
         sidebar_covers_cards = False
         dorm_scopes = {}
+        verified_recovery_slots = 0
         if assistant_page is not None:
             sidebar_covers_cards = not assistant_page.full_scan
         elif (
@@ -19618,6 +19619,19 @@ class BaseSchedulerSolver(
                 entry_frame = None
                 self.tap(point, interval=0.2 if self.low_frame_rate_mode else 0)
             agent = [x for x in agents if x not in exists]
+            if (
+                recovery_padding
+                and preserve_dorm_occupants
+                and is_dorm
+                and not choose_error
+                and len(set(current_room)) == len(current_room) == 5
+                and 1 < len(agents) < 5
+                and "Free" not in agents
+                and len(agent) <= 1
+                and set(exists) == set(agents[: len(exists)])
+                and self.verified_recovery_prefix(current_room, agents[: len(exists)])
+            ):
+                verified_recovery_slots = len(exists)
         room_name = self.translate_room(room)
         if agent:
             logger.info(
@@ -20460,7 +20474,7 @@ class BaseSchedulerSolver(
         if room != "train" and not recovery_padding:
             # 单个训练岗位和单回临时阵容不替换房间的完整目标。
             self._update_facility_arrangement_log(room, agents)
-        verified = False
+        verified = 0 < verified_recovery_slots == len(agents)
         if len(agents) == 1 and (
             room in ("factory", "contact")
             or (room == "train" and train_index == 0)
@@ -20599,8 +20613,11 @@ class BaseSchedulerSolver(
             selected_names = (
                 "、".join(f"[[operator:{name}]]" for name in exists) or "无干员"
             )
-            # 未坐满时，排序过渡帧可能尚有已选卡片留在屏外。
-            verified = not agents or (full_room and slot_numbers == target_slots)
+            # 临时阵容只补一名新人时，原五床已在切换排序前核清，仍须核对最终序号。
+            verified = not agents or (
+                (full_room or verified_recovery_slots > 0)
+                and slot_numbers == target_slots
+            )
             pending = "" if verified else "，待排序核对"
             logger.info(
                 f"{facility_label(room, self.op_data)}：选人页当前选中：{selected_names}{pending}",

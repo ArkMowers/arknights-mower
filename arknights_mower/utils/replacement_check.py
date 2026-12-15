@@ -213,6 +213,7 @@ def sync_replacement_checks(solver):
     if pending is not None and pending():
         return
     calculated = getattr(data, "mood_calculation_enabled", False)
+    now = getattr(data, "_projection_now", None) or datetime.now()
     frozen = getattr(solver, "_emergency_frozen", None)
     targets = {}
     concrete_slots = {
@@ -290,7 +291,7 @@ def sync_replacement_checks(solver):
                 previous != snapshot
                 or getattr(task, "replacement_check_deadline", None) is None
             ) and not task.retains_execution:
-                _sync_calculated_deadline(solver, task)
+                _sync_calculated_deadline(solver, task, now)
             else:
                 task.replacement_check_source = snapshot
             continue
@@ -354,7 +355,7 @@ def sync_replacement_checks(solver):
         solver.tasks.append(task)
         if calculated:
             task.meta_data = f"替班下限确认：{target['cover']}"
-            _sync_calculated_deadline(solver, task)
+            _sync_calculated_deadline(solver, task, now)
         else:
             cover = data.operators[target["cover"]]
             observed = cover.working_zero_deadline() if cover.lower_limit == 0 else None
@@ -362,11 +363,10 @@ def sync_replacement_checks(solver):
                 task.time = task.replacement_check_deadline = observed
 
 
-def _sync_calculated_deadline(solver, task):
+def _sync_calculated_deadline(solver, task, now):
     """直接安排模型下限期限，未知输入等待正常观测，不派发额外检查。"""
     data = solver.op_data
     cover = data.operators[task.replacement_check["cover"]]
-    now = datetime.now()
     mood = data.calculated_mood(cover.name, now)
     if not _finite_mood(mood):
         return _retain(solver, task, "替班心情计算尚无有效观测", dependency=True)

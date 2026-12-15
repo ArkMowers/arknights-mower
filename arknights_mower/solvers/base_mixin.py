@@ -527,6 +527,25 @@ class BaseMixin:
                         f"重排时未确认{name}进入第{index + 1}位"
                     )
 
+    def verified_recovery_prefix(self, residents, retained):
+        """切换排序前核对原五床，防止未撤下的卡片移出屏幕。"""
+        scopes, numbers = {}, {}
+        self.wait_for_arranged_agents(
+            retained,
+            ordered=False,
+            visible_only=True,
+            slot_numbers=numbers,
+            card_scopes=scopes,
+        )
+        if numbers != {name: i for i, name in enumerate(retained, 1)}:
+            return False
+        return all(
+            (scope := scopes.get(name)) is not None
+            and scope[1][0] <= 1790
+            and agent_card_selected(self.recog.img, scope) is (name in retained)
+            for name in residents
+        )
+
     def fill_visible_selection_suffix(self, agents, first, *, wait_for_feedback=False):
         """核实保留岗位的序号和剩余目标的未选状态，再按目标顺序补齐。"""
         scopes, numbers = {}, {}

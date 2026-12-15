@@ -56,21 +56,24 @@ _work_durations: dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=8))
 def estimate_work_minutes(room: str, *, overview: bool = False) -> float:
     samples = _work_durations.get(room, ())
     # 总览只缩短起算时间，慢操作和进房复核仍按实际耗时留足余量。
-    return max(35 if overview else 45, max(samples, default=0) * 1.2 + 15) / 60
+    return max(30 if overview else 45, max(samples, default=0) * 1.2 + 15) / 60
 
 
 def estimate_dorm_minutes(
     room: str,
-    default_minutes: float = 0.75,
+    default_minutes: float = 0,
     *,
     single_recovery: bool = False,
     overview: bool = False,
 ) -> float:
     samples = _dorm_durations.get((room, single_recovery), ())
-    ordinary = 50 if overview else 60
+    if single_recovery:
+        minimum = 50 if overview else 75
+    else:
+        minimum = 35 if overview else 60
     return (
         max(
-            75 if single_recovery else ordinary,
+            minimum,
             default_minutes * 60,
             max(samples, default=0) * 1.2 + 15,
         )
