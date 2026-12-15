@@ -638,8 +638,11 @@ def _arrangement_room_order(
     prefer_visible: bool = True,
     allow_open_end=False,
     shift_off=False,
+    overview=None,
 ) -> list[str]:
-    """先补原工作设施并减少拖图，再安排普通下班任务中的交接顺序。"""
+    """总览按卡片顺序换班，直接进房时先补原工作设施并减少拖图。"""
+    if overview is not None:
+        return overview.read_order(plan, set(), allow_map=False)
     work = [room for room in plan if not room.startswith("dormitory_")]
     dependencies = {room: set() for room in work}
     for room in work:
@@ -23226,6 +23229,20 @@ class BaseSchedulerSolver(
             TaskTypes.SWAP_SUPPORT,
         )
 
+    def _arrangement_overview(self):
+        task = self.task
+        if (
+            task is not None
+            and not getattr(task, "run_order_restore_pending", False)
+            and task.type != TaskTypes.SWITCH_PRODUCT
+            and (
+                task.type == TaskTypes.FIAMMETTA
+                or self._is_ordinary_facility_arrangement(task)
+            )
+        ):
+            return getattr(self, "_overview", None)
+        return None
+
     @staticmethod
     def _fiammetta_charge_target(task, room, agents):
         if (
@@ -23571,16 +23588,8 @@ class BaseSchedulerSolver(
                     enter_staffing_room(
                         self,
                         room,
-                        allow_overview=(
-                            not choose_error
-                            and not restoring_order
-                            and self.task is not None
-                            and self.task.type != TaskTypes.SWITCH_PRODUCT
-                            and (
-                                self.task.type == TaskTypes.FIAMMETTA
-                                or self._is_ordinary_facility_arrangement(self.task)
-                            )
-                        ),
+                        allow_overview=not choose_error
+                        and self._arrangement_overview() is not None,
                         pending_plan=plan if not new_plan and not checked else None,
                         **({"training_plan": plan[room]} if room == "train" else {}),
                     )
@@ -25313,6 +25322,7 @@ class BaseSchedulerSolver(
         rooms = _arrangement_room_order(
             plan,
             self.op_data,
+            overview=self._arrangement_overview(),
             prefer_visible=(
                 plan is self.task.plan
                 and self.task.type

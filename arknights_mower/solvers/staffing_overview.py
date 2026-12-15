@@ -121,7 +121,7 @@ class StaffingOverview:
         if solver.scene() != Scene.INFRA_MAIN:
             solver.back_to_infrastructure()
 
-    def _prepare_work_titles(self, rooms):
+    def _prepare_work_titles(self, rooms, *, allow_map=True):
         levels = getattr(self.solver.op_data, "facility_levels", {})
         needed = {
             room for room in rooms if room.startswith("room_") and levels.get(room) != 0
@@ -139,7 +139,7 @@ class StaffingOverview:
             name = getattr(slots[0], "facility", "") if slots else ""
             planned[room] = name or primary.get(room, {}).get("name", "")
         self.titles.update(work_titles(planned=planned))
-        if not needed <= self.titles.keys():
+        if allow_map and not needed <= self.titles.keys():
             # 布局不全时在打开总览前补查一次，避免逐间返回地图。
             self.leave()
             self.work_map_checked = True
@@ -148,13 +148,15 @@ class StaffingOverview:
             except RecognizeError as exc:
                 logger.debug("未能从基建地图补全进驻总览编号：%s", exc)
 
-    def read_order(self, rooms, direct_rooms):
-        """先完成专项进房，再按工作区、休息区的卡片顺序逐间读取。"""
-        self._prepare_work_titles(set(rooms) - direct_rooms)
+    def read_order(self, rooms, direct_rooms, *, allow_map=True):
+        """先完成专项进房，再按工作区、休息区的卡片顺序巡检或换班。"""
+        # 换班要先判断是否给跑单让行，缺失的设施类型留到实际进房时再查。
+        self._prepare_work_titles(set(rooms) - direct_rooms, allow_map=allow_map)
         return sorted(
             rooms,
             key=lambda room: (
                 room not in direct_rooms,
+                room.startswith("dormitory_"),
                 FACILITY_ORDER.get(self.titles.get(room), (len(FACILITY_ORDER), "")),
             ),
         )

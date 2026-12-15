@@ -385,6 +385,53 @@ def four_workplaces(staffed_order):
     return ui, targets, task
 
 
+def test_overview_resumes_in_card_order_after_moving_a_worker_before_refill(
+    four_workplaces, monkeypatch
+):
+    from arknights_mower.solvers.staffing_overview import StaffingOverview
+
+    ui, targets, task = four_workplaces
+    s = ui.solver
+    start = task.time
+    s._overview = StaffingOverview(s)
+    s._overview.titles.update(room_1_1="贸易站1", room_2_2="制造站1")
+    # 逐房操作使用离线房间替身，保留真实的整批调度、确认和让行。
+    monkeypatch.setattr(s._overview, "enter", lambda room: False)
+    ui.occupants["room_1_1"] = ["图耶"]
+    worker = s.op_data.operators["图耶"]
+    worker.current_room, worker.current_index = "room_1_1", 0
+    order = ui.task(
+        time=start,
+        task_type=ui.task_type.RUN_ORDER,
+        task_plan={"room_1_1": ["但书"]},
+        meta_data="room_1_1",
+    )
+    confirm = s.tap_confirm.side_effect
+
+    def interrupt(room, new_plan):
+        confirm(room, new_plan)
+        if room == "room_2_2":
+            ui.occupants["room_1_1"] = [""]
+            s.tasks.append(order)
+
+    s.tap_confirm.side_effect = interrupt
+    for _ in range(2):
+        assert s.agent_arrange(task.plan) is False
+        assert task.time == start and task in s.tasks
+        assert task.plan == {k: v for k, v in targets.items() if k != "room_2_2"}
+        assert ui.occupants["room_1_1"] == [""]
+    s.tasks.remove(order)
+    assert s.agent_arrange(task.plan) is not False
+    assert [r for event, r, _ in ui.events if event == "staffed"] == [
+        "room_2_2",
+        "room_1_1",
+        "contact",
+        "factory",
+    ]
+    assert {room: ui.occupants[room] for room in targets} == targets
+    assert task.time == start and task.plan == {}
+
+
 @pytest.mark.parametrize("retained", [False, True])
 def test_real_arrangement_confirms_the_same_rosters_and_keeps_a_retained_route(
     four_workplaces, retained

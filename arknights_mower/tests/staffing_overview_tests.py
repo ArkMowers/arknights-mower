@@ -747,6 +747,76 @@ def test_mood_scan_follows_overview_after_startup_checks(work_layout, monkeypatc
     assert s._read_room_mood.call_count == 18
 
 
+@pytest.mark.parametrize(
+    "kind", [TaskTypes.SHIFT_ON, TaskTypes.SHIFT_OFF, TaskTypes.RE_ORDER]
+)
+def test_arrangement_follows_overview_even_when_taking_a_later_worker(
+    work_layout, kind
+):
+    s = work_layout
+    s.task.type = kind
+    s.task.ordinary_coordination = True
+    s.task.plan = {
+        "factory": ["陈"],
+        "dormitory_2": ["Current"],
+        "room_1_1": ["Current", "Free"],
+        "room_1_3": ["Current"],
+        "central": ["米格鲁"],  # 当前在制造站4，按总览顺序先调往中枢。
+        "room_3_1": ["Current"],
+        "room_3_2": ["Current"],
+        "meeting": ["Current"],
+        "train": ["Current", "Current"],
+        "room_2_3": ["Current"],
+        "contact": ["Current"],
+        "room_2_2": ["Current"],
+        "recycle": ["Current"],
+        "room_3_3": ["Current"],
+        "room_1_2": ["Current"],
+        "room_2_1": ["Current"],
+        "dormitory_1": ["Current"],
+    }
+    s.agent_arrange_room = Mock(return_value={})
+    s._read_arrangement_order_times = Mock()
+    s._overview._map_work_rooms = Mock()
+
+    s.agent_arrange(s.task.plan)
+
+    assert [call.args[1] for call in s.agent_arrange_room.call_args_list] == [
+        "central",
+        "meeting",
+        "room_1_2",
+        "room_2_1",
+        "room_2_2",
+        "room_3_2",
+        "room_3_3",
+        "room_1_1",
+        "room_3_1",
+        "room_1_3",
+        "room_2_3",
+        "contact",
+        "recycle",
+        "train",
+        "factory",
+        "dormitory_1",
+        "dormitory_2",
+    ]
+    s._overview._map_work_rooms.assert_not_called()
+
+
+def test_incomplete_layout_waits_for_admission_before_checking_map(staff):
+    s = staff
+    s.task.plan = {"dormitory_1": ["Current"], "room_3_1": ["陈"], "meeting": ["芬"]}
+    s._overview._map_work_rooms = Mock()
+    s._defer_arrangement_for_priority_task = Mock(side_effect=[False, True])
+    s.agent_arrange_room = Mock(return_value={})
+
+    assert s.agent_arrange(s.task.plan) is False
+    assert [
+        c.args[0] for c in s._defer_arrangement_for_priority_task.call_args_list
+    ] == ["meeting", "room_3_1"]
+    s._overview._map_work_rooms.assert_not_called()
+
+
 def test_partial_scan_keeps_numbers_of_skipped_facilities(work_layout):
     session = work_layout._overview
     session._map_work_rooms = Mock()
