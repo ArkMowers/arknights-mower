@@ -114,6 +114,134 @@ class WeeklyPlanInventoryRouteTests(unittest.TestCase):
         self.assertTrue(manager.set_active_plan(manager.DEFAULT_PLAN_KEY))
         return manager
 
+    def switch_and_clean_binding(self):
+        manager = self.isolated_weekly_manager()
+        plan = [{"weekday": "周一", "stage": ["DS-7"]}]
+        rules = [
+            {
+                "name": "当期",
+                "activity_binding": True,
+                "members": [{"stage": "DS-7", "ratio": 2}],
+            },
+            {
+                "name": "预载",
+                "activity_binding": True,
+                "members": [{"stage": "UR-8", "ratio": 3}],
+            },
+            {"name": "手动", "members": [{"stage": "1-7", "ratio": 1}]},
+        ]
+        self.assertTrue(
+            manager.create_or_update_plan("活动", plan, {"ratio_rules": rules})
+        )
+        self.assertTrue(manager.set_activity_fallback("活动", manager.DEFAULT_PLAN_KEY))
+        draft = manager.get_inventory_config("活动")
+        stages = [
+            {
+                "id": "DS-7",
+                "stageType": "ACTIVITY",
+                "endTs": {"startTs": 100, "endTs": 200},
+            }
+        ]
+        self.assertIsNotNone(
+            manager.maybe_switch_expired_activity_plan(stages=stages, now=201)
+        )
+        self.assertEqual(manager.get_plan("活动")[0]["stage"], [])
+        self.assertEqual(
+            manager.get_inventory_config("活动")["ratio_rules"],
+            draft["ratio_rules"][1:],
+        )
+        draft["ratio_rules"][-1]["members"][0]["ratio"] = 5
+        return manager, draft
+
+    def test_old_inventory_draft_cannot_restore_binding_after_switch_or_return(self):
+        manager, draft = self.switch_and_clean_binding()
+        payload = {
+            "maa_weekly_plan_active": "活动",
+            "maa_stage_ratio_rules": draft["ratio_rules"],
+        }
+        with patch(
+            "arknights_mower.utils.workshop_config.save_user_config", return_value={}
+        ) as save:
+            for active in (manager.DEFAULT_PLAN_KEY, "活动"):
+                self.assertTrue(manager.set_active_plan(active))
+                before = manager.WEEKLY_PLANS_FILE.read_bytes()
+                response = self.client.patch("/conf", json=payload, headers=_headers())
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.json["error"], "weekly_plan_changed")
+                self.assertEqual(manager.WEEKLY_PLANS_FILE.read_bytes(), before)
+                save.assert_not_called()
+
+            fresh = self.client.get("/weekly-plans", headers=_headers()).json[
+                "inventory_config"
+            ]
+            self.assertEqual(fresh, WeeklyPlanManager().get_inventory_config("活动"))
+            with patch(
+                "arknights_mower.utils.workshop_config.read_user_config",
+                return_value={},
+            ):
+                current = self.client.get("/conf", headers=_headers()).json
+            self.assertEqual(
+                current["maa_stage_binding_revision"], fresh["binding_revision"]
+            )
+            payload["maa_stage_ratio_rules"] = draft["ratio_rules"][1:]
+            payload["maa_stage_binding_revision"] = fresh["binding_revision"]
+            response = self.client.patch("/conf", json=payload, headers=_headers())
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("maa_stage_binding_revision", save.call_args.args[0])
+            self.assertEqual(
+                manager.get_inventory_config("活动")["ratio_rules"],
+                draft["ratio_rules"][1:],
+            )
+
+    def test_stale_plan_save_cannot_overwrite_destination_or_restore_binding(self):
+        manager, draft = self.switch_and_clean_binding()
+        payload = {
+            "source_plan": "活动",
+            "active": "活动",
+            "plan": [{"weekday": "周一", "stage": ["DS-7"]}],
+            "source_inventory_config": draft,
+            "inventory_config": draft,
+        }
+        for active in (manager.DEFAULT_PLAN_KEY, "活动"):
+            self.assertTrue(manager.set_active_plan(active))
+            before = manager.WEEKLY_PLANS_FILE.read_bytes()
+            response = self.client.post(
+                "/weekly-plans/active", json=payload, headers=_headers()
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(manager.get_active_plan_key(), active)
+            self.assertEqual(manager.WEEKLY_PLANS_FILE.read_bytes(), before)
+
+    def test_copy_after_cleanup_uses_source_revision_only_for_source(self):
+        manager, draft = self.switch_and_clean_binding()
+        self.assertTrue(manager.set_active_plan("活动"))
+        payload = {
+            "active": "新方案",
+            "source_plan": "活动",
+            "create_only": True,
+            "plan": manager.get_plan("活动"),
+            "source_inventory_config": draft,
+            "inventory_config": draft,
+        }
+        response = self.client.post(
+            "/weekly-plans/active", json=payload, headers=_headers()
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("新方案", manager.get_plans())
+        fresh = manager.get_inventory_config("活动")
+        payload.update(source_inventory_config=fresh, inventory_config=fresh)
+        response = self.client.post(
+            "/weekly-plans/active", json=payload, headers=_headers()
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json["inventory_config"]["ratio_rules"], fresh["ratio_rules"]
+        )
+        self.assertNotIn("binding_revision", response.json["inventory_config"])
+        self.assertEqual(manager.get_inventory_config("活动"), fresh)
+        self.assertTrue(manager.delete_plan("活动"))
+        self.assertNotIn(manager.BINDING_REVISIONS_KEY, manager._read_weekly_plans())
+
     def test_ratio_patch_preserves_activity_binding_and_manual_rule(self):
         manager = self.isolated_weekly_manager()
         rules = [

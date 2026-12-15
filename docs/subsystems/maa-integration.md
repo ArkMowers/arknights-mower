@@ -167,6 +167,8 @@ For stages already saved in a weekly plan, inventory cap or ratio rule, Mower lo
 
 Without a successful automatic switch or an expired selection, the manager keeps all bindings. Loading or saving a plan and refreshing the activity suggestions also preserve bindings. [Weekly plan tests](../../arknights_mower/tests/weekly_plan_tests.py) cover extended activities, missing resource windows and simultaneous activities.
 
+When cleanup removes a binding, Mower saves a new revision for that plan alongside the remaining rules. The editor sends the revision with ratio edits and identifies the source plan when saving or switching plans. If cleanup has changed the revision, the server rejects the stale draft before writing any part of the request. A plan save also requires the editor’s source plan to remain active. Reload the page and reapply unsaved edits after a conflict. [Route tests](../../arknights_mower/tests/weekly_plan_inventory_route_tests.py) cover delayed saves and switching back to the original plan.
+
 Selected activity end times are cached per plan and stage, retained across resource-window removal, refreshed from current data and pruned when selections change. The existing atomic weekly-plan writer persists cleanup and removes obsolete plan-end metadata. Manual plan selection does not perform expiry cleanup.
 
 Frontend activity options and inventory suggestions reload at the game-day reset and on installed resource-version changes. Resource changes also refresh plan-end metadata. Refreshing plan metadata does not overwrite inventory drafts or selected stages; custom switch times keep precedence.

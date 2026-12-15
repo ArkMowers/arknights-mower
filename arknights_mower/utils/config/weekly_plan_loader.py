@@ -23,6 +23,7 @@ class WeeklyPlanManager:
     ACTIVITY_FALLBACK_SWITCH_TIMES_KEY = "activity_fallback_switch_times"
     ACTIVITY_STAGE_END_TIMES_KEY = "activity_stage_end_times"
     INVENTORY_CONFIGS_KEY = "inventory_configs"
+    BINDING_REVISIONS_KEY = "activity_binding_revisions"
     GROWTH_CHIP_FARMING_KEY = "growth_chip_farming"
 
     def __init__(self):
@@ -239,9 +240,14 @@ class WeeklyPlanManager:
             return self._empty_inventory_config()
         raw_configs = data.get(self.INVENTORY_CONFIGS_KEY) or {}
         try:
-            return self._normalize_inventory_config(raw_configs.get(key))
+            inventory = self._normalize_inventory_config(raw_configs.get(key))
         except (AttributeError, TypeError, ValueError):
-            return self._empty_inventory_config()
+            inventory = self._empty_inventory_config()
+
+        revisions = data.get(self.BINDING_REVISIONS_KEY)
+        if isinstance(revisions, dict) and isinstance(revisions.get(key), str):
+            inventory["binding_revision"] = revisions[key]
+        return inventory
 
     def set_inventory_config(self, key: str, inventory_config) -> bool:
         key = (key or "").strip()
@@ -476,10 +482,10 @@ class WeeklyPlanManager:
             data.pop(self.ACTIVITY_STAGE_END_TIMES_KEY, None)
         return ends
 
-    @staticmethod
-    def _remove_activity_bindings(data, source, expired):
+    @classmethod
+    def _remove_activity_bindings(cls, data, source, expired):
         """一键绑定按整条规则删除，只匹配原方案本次清理的关卡。"""
-        configs = data.get(WeeklyPlanManager.INVENTORY_CONFIGS_KEY)
+        configs = data.get(cls.INVENTORY_CONFIGS_KEY)
         inventory = configs.get(source) if isinstance(configs, dict) else None
         rules = inventory.get("ratio_rules") if isinstance(inventory, dict) else None
         if not isinstance(rules, list):
@@ -496,7 +502,15 @@ class WeeklyPlanManager:
                 for member in members
             )
 
-        inventory["ratio_rules"] = [rule for rule in rules if not matches(rule)]
+        kept = [rule for rule in rules if not matches(rule)]
+        if len(kept) == len(rules):
+            return
+        inventory["ratio_rules"] = kept
+        # 版本与清理结果一同落盘，用户切回原方案后仍可识别清理前的草稿。
+        revisions = data.get(cls.BINDING_REVISIONS_KEY)
+        if not isinstance(revisions, dict):
+            revisions = data[cls.BINDING_REVISIONS_KEY] = {}
+        revisions[source] = uuid4().hex
 
     def maybe_switch_expired_activity_plan(
         self, stages=None, now: int | None = None
@@ -704,6 +718,11 @@ class WeeklyPlanManager:
         end_times.pop(key, None)
         switch_times.pop(key, None)
         inventory_configs.pop(key, None)
+        revisions = data.get(self.BINDING_REVISIONS_KEY)
+        if isinstance(revisions, dict):
+            revisions.pop(key, None)
+            if not revisions:
+                data.pop(self.BINDING_REVISIONS_KEY, None)
         fallbacks = {
             source: target for source, target in fallbacks.items() if target != key
         }

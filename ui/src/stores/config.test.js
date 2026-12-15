@@ -410,6 +410,7 @@ describe('weekly plan inventory config', () => {
     ).rejects.toBe(conflict)
     expect(axios.post).toHaveBeenCalledWith(expect.stringContaining('/weekly-plans/active'), {
       active: '已有方案',
+      source_plan: '当前方案',
       create_only: true,
       plan: expect.any(Array),
       inventory_config: { enabled: true, limit_rules: [], ratio_rules: [] },
