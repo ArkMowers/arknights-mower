@@ -33,8 +33,8 @@ def idle_card_confirmed(img, scope):
         or not 180 <= right - left <= 210
     ):
         return False
-    # 取房号牌上沿，避开下方的立绘和右侧阴影。遮挡或底色不明时不认定空闲。
-    strip = img[top - 371 : top - 360, left + 3 : left + 105]
+    # 只取房号牌上沿。距姓名条上沿 362 像素处已进入立绘，心情为 0 时会染红。
+    strip = img[top - 371 : top - 362, left + 3 : left + 105]
     return bool((strip.min(axis=2) > 155).mean() >= 0.9)
 
 
