@@ -1676,6 +1676,13 @@ def device_boss_key():
     return result, (200 if result.get("ok") else 400)
 
 
+def _weekly_plan_conflict():
+    return {
+        "error": "weekly_plan_changed",
+        "message": "周计划已切换或活动绑定已清理，本次修改未保存。请记下修改，刷新页面后重试",
+    }, 409
+
+
 @app.route("/conf", methods=["GET", "POST", "PATCH"])
 @require_token
 def load_config():
@@ -1724,7 +1731,11 @@ def load_config():
         )
         data["performance_effective_mode"] = performance.mode
         if manager is not None:
-            data["maa_weekly_plan_active"] = manager.get_active_plan_key()
+            active = manager.get_active_plan_key()
+            data["maa_weekly_plan_active"] = active
+            revision = manager.get_inventory_config(active).get("binding_revision")
+            if isinstance(revision, str):
+                data["maa_stage_binding_revision"] = revision
         return data
     else:
         payload = request.get_json(silent=True)
@@ -1734,6 +1745,7 @@ def load_config():
                 "message": "配置必须是 JSON 对象",
             }, 400
         req = dict(payload)
+        binding_revision = req.pop("maa_stage_binding_revision", None)
         req.pop("manager_inherited_settings", None)
         from arknights_mower.utils import managed_device
 
@@ -1857,6 +1869,11 @@ def load_config():
             )
             if plan_key:
                 inventory_config = manager.get_inventory_config(plan_key)
+                if (
+                    "maa_stage_ratio_rules" in req
+                    and binding_revision != inventory_config.get("binding_revision")
+                ):
+                    return _weekly_plan_conflict()
                 for key, field in inventory_fields.items():
                     if field in req:
                         inventory_config[key] = req[field]
@@ -2145,13 +2162,14 @@ def depot_history():
 @app.route("/stage/latest-activity")
 @require_token
 def stage_latest_activity():
-    """刷理智周计划：最近开启活动（当前资源包 stage_data_full）的选中关。
+    """刷理智周计划的活动材料关，包含资源包中的预载复刻。
 
-    返回 [{value, label, code, materials}]，按代号尾号大到小。材料仅 MATERIAL 常规掉落
+    返回 [{value, label, code, materials}]，按活动分组。材料仅 MATERIAL 常规掉落
     （剔 ACTIVITY_ITEM/COMPLETE）；库存取自 @app/tmp/cultivate.json（{id: count}），
     该材料缺档时按 0 完整显示。
     """
     from arknights_mower.data import key_mapping, stage_data_full
+    from arknights_mower.utils.config.weekly_plan_loader import WeeklyPlanManager
     from arknights_mower.utils.weekly_stage import (
         build_options,
         select_latest_activity_stages,
@@ -2171,7 +2189,9 @@ def stage_latest_activity():
             inventory = {}
 
     selected = select_latest_activity_stages(
-        list(stage_data_full), key_mapping, int(time.time())
+        list(stage_data_full),
+        key_mapping,
+        WeeklyPlanManager._current_server_timestamp(),
     )
     return build_options(selected, inventory)
 
@@ -2254,6 +2274,7 @@ def update_event_rerun_stage():
 @require_token
 def stage_inventory_rules():
     """库存选关配置所需的关卡、默认掉落、物品及库存快照。"""
+    from arknights_mower.utils.config.weekly_plan_loader import WeeklyPlanManager
     from arknights_mower.utils.maa_stage_inventory import (
         build_item_options,
         build_stage_options,
@@ -2261,17 +2282,19 @@ def stage_inventory_rules():
     )
 
     inventory, updated_at = load_inventory_snapshot()
-    stages, activity_ratio_suggestion = build_stage_options(
+    stages, suggestions = build_stage_options(
         weekly_plan=config.conf.maa_weekly_plan,
         limit_rules=config.conf.maa_stage_limit_rules,
         ratio_rules=config.conf.maa_stage_ratio_rules,
+        now=WeeklyPlanManager._current_server_timestamp(),
     )
     return {
         "stages": stages,
         "items": build_item_options(),
         "inventory": inventory,
         "inventory_updated_at": updated_at,
-        "activity_ratio_suggestion": activity_ratio_suggestion,
+        "activity_ratio_suggestions": suggestions,
+        "activity_ratio_suggestion": suggestions[0] if suggestions else None,
     }
 
 
@@ -5272,10 +5295,12 @@ def get_weekly_plans():
     from arknights_mower.utils.config.weekly_plan_loader import get_weekly_plan_manager
 
     manager = get_weekly_plan_manager()
+    active = manager.get_active_plan_key()
     return {
+        "active": active,
         "plans": manager.get_plans(),
         "growth_chip_farming": manager.get_growth_chip_farming(),
-        "inventory_config": manager.get_inventory_config(manager.get_active_plan_key()),
+        "inventory_config": manager.get_inventory_config(active),
         "activity_fallbacks": manager.get_activity_fallbacks(),
         "activity_fallback_switch_times": (
             manager.get_activity_fallback_switch_times()
@@ -5351,8 +5376,28 @@ def update_active_weekly_plan():
             plan_options["create_only"] = True
             if "source_inventory_config" in req:
                 plan_options["source_inventory_config"] = req["source_inventory_config"]
-        elif "source_inventory_config" in req and not manager.set_inventory_config(
-            manager.get_active_plan_key(), req["source_inventory_config"]
+
+        # 在写入任一方案前检查两份草稿，防止自动切换后旧页面覆盖目标方案。
+        source = manager.get_active_plan_key()
+        if req.get("source_plan", source) != source:
+            return _weekly_plan_conflict()
+        for key, draft in (
+            (source, req.get("source_inventory_config")),
+            (
+                active_key,
+                req.get("inventory_config") if plan_data is not None else None,
+            ),
+        ):
+            if not isinstance(draft, dict) or (key == active_key and create_only):
+                continue
+            if draft.get("binding_revision") != manager.get_inventory_config(key).get(
+                "binding_revision"
+            ):
+                return _weekly_plan_conflict()
+        if (
+            not create_only
+            and "source_inventory_config" in req
+            and not manager.set_inventory_config(source, req["source_inventory_config"])
         ):
             return {"error": "Invalid source plan inventory config"}, 400
 

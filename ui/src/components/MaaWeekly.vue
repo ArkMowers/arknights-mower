@@ -54,7 +54,7 @@ const planName = computed(() => maa_weekly_plan_active.value || '当前方案')
 // 两处方案控件共用请求状态，避免切换方案时同时写入活动结束后的设置。
 provide('weeklyPlanPending', ref(false))
 
-// 最近开启活动（后端当前资源包）：prepend 到关卡下拉最前
+// 列表与表格共用资源包中的活动关卡，包括预载复刻。
 const latestActivityOptions = ref([])
 const activityLoading = ref(false)
 const activityError = ref('')
@@ -81,14 +81,12 @@ async function loadLatestActivityStages() {
   }
 }
 
+const { date: gameDate, weekdayIndex: currentWeekdayIndex } = useGameDay()
 const panel = ref(null)
 const { visited } = onFirstPanelVisit(panel, loadLatestActivityStages)
-watch(
-  () => resourceVersion.info.current_version,
-  () => {
-    if (visited.value) void loadLatestActivityStages()
-  }
-)
+watch([gameDate, () => resourceVersion.info.current_version], () => {
+  if (visited.value) void loadLatestActivityStages()
+})
 
 const copyDialogVisible = ref(false)
 const copyStageValue = ref('')
@@ -150,7 +148,6 @@ watch(editorMode, (mode) => {
   }
 })
 
-const { date: gameDate, weekdayIndex: currentWeekdayIndex } = useGameDay()
 const scheduledMedicineDate = computed({
   get() {
     const date = medicine_use_all_date.value
@@ -558,7 +555,7 @@ function cancelCopyDialogLongPress() {
             <span v-else-if="!latestActivityOptions.length">
               当前资源没有活动关卡；游戏中已有活动时，请在设置中更新 Mower 资源。
             </span>
-            <span v-else>已读取当前活动关卡。</span>
+            <span v-else>已读取活动关卡。</span>
             <n-button
               size="tiny"
               text
@@ -646,6 +643,7 @@ function cancelCopyDialogLongPress() {
         </span>
       </div>
       <MaaStageInventory
+        :game-date="gameDate"
         :stage-icons="stageIcons"
         @chip-limits-applied="applyChipStageSelection"
         @stage-options="inventoryStages = $event"

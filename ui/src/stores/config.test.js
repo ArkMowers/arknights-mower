@@ -339,6 +339,13 @@ describe('weekly plan inventory config', () => {
         items: [{ item_id: '30012', item_name: '固源岩', limit: 100 }]
       }
     ]
+    const activityRule = {
+      name: '未许之地·复刻',
+      enabled: true,
+      activity_binding: true,
+      members: [{ stage: 'UR-8', item_id: '31033', item_name: '晶体元件', ratio: 2 }]
+    }
+    store.maa_stage_ratio_rules = [activityRule]
     const targetInventory = {
       enabled: false,
       limit_rules: [
@@ -349,7 +356,7 @@ describe('weekly plan inventory config', () => {
           items: [{ item_id: '30011', item_name: '源岩', limit: 300 }]
         }
       ],
-      ratio_rules: []
+      ratio_rules: [{ ...activityRule, name: '另一方案的绑定' }]
     }
     axios.post.mockResolvedValue({
       data: {
@@ -376,13 +383,14 @@ describe('weekly plan inventory config', () => {
             items: [{ item_id: '30012', limit: 100 }]
           }
         ],
-        ratio_rules: []
+        ratio_rules: [activityRule]
       }
     })
     expect(axios.post.mock.calls[0][1]).not.toHaveProperty('create_only')
     expect(store.maa_weekly_plan_active).toBe('常规')
     expect(store.maa_stage_inventory_enable).toBe(false)
     expect(store.maa_stage_limit_rules).toEqual(targetInventory.limit_rules)
+    expect(store.maa_stage_ratio_rules).toEqual(targetInventory.ratio_rules)
   })
 
   it('sends a create-only request and preserves local state when a stale name conflicts', async () => {
@@ -402,6 +410,7 @@ describe('weekly plan inventory config', () => {
     ).rejects.toBe(conflict)
     expect(axios.post).toHaveBeenCalledWith(expect.stringContaining('/weekly-plans/active'), {
       active: '已有方案',
+      source_plan: '当前方案',
       create_only: true,
       plan: expect.any(Array),
       inventory_config: { enabled: true, limit_rules: [], ratio_rules: [] },

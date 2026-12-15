@@ -1,4 +1,4 @@
-"""刷理智周计划：最新活动关卡推荐（纯逻辑，可单测）。
+"""刷理智周计划：活动关卡推荐。
 
 数据来自资源包提供的 stage_data_full。每条记录关键字段：
 id / name / stageType / zoneNameSecond（活动名，同活动各 zone 一致）/ endTs（可为
@@ -6,8 +6,8 @@ id / name / stageType / zoneNameSecond（活动名，同活动各 zone 一致）
 difficulty。id 即关卡代号（如 TO-9、TO-S-4）。
 
 选关规则：
-1. 优先推荐正在开放的普通关。没有开放的普通材料关时，允许预览预载活动。
-   同一范围内按活动名分组，选择关卡开始时间最晚的一组。
+1. 推荐最近开放的普通材料关，同时列出开放中或已预载的 SS 复刻关卡。
+   没有开放的普通材料关时，预览最近一组预载关卡。每期活动分别选关。
 2. 只取活动的「普通关」：剔 突袭/挑战版（difficulty=FOUR_STAR 或代号含「突袭」后缀）
    与 MO 关 / S 关 / EX 关（代号含 `-MO-`/`-S-`/`-EX-` 段）；
 3. 后三关：有 MATERIAL 常规掉落的普通关中，关卡代号尾部数字最大的 3 个；
@@ -146,7 +146,7 @@ def iter_activity_material_stages(stages, key_mapping):
 
 
 def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
-    """返回最近开放活动的普通材料关，按关卡代号尾号降序排列。"""
+    """周计划和库存选关共用的活动关卡，开放中的活动排在预载复刻之前。"""
     active = {}
     upcoming = {}
     for stage, (start, end), materials in iter_activity_material_stages(
@@ -155,7 +155,11 @@ def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
         if end < now:
             continue
         groups = active if start <= now else upcoming
-        group = groups.setdefault(_event_key(stage), {"start": start, "entries": []})
+        name = _event_key(stage)
+        rerun = bool(re.match(r"act\d+sre_", stage.get("zoneId") or ""))
+        if rerun and not name.endswith("·复刻"):
+            name += "·复刻"
+        group = groups.setdefault(name, {"start": start, "rerun": rerun, "entries": []})
         group["start"] = max(group["start"], start)
         code = _stage_code(stage)
         group["entries"].append(
@@ -167,49 +171,53 @@ def select_latest_activity_stages(stages, key_mapping, now) -> list[dict]:
             }
         )
 
-    candidates = active or upcoming
-    if not candidates:
-        return []
+    # 多个常规活动同时开放时只推荐最新的一期。复刻活动单独排名。
+    opened = sorted(active, key=lambda name: active[name]["start"], reverse=True)
+    regular = next((name for name in opened if not active[name]["rerun"]), None)
+    names = [name for name in opened if name == regular or active[name]["rerun"]]
+    if not active and upcoming:
+        names.append(max(upcoming, key=lambda name: upcoming[name]["start"]))
+    names.extend(
+        name for name, group in upcoming.items() if group["rerun"] and name not in names
+    )
 
-    entries = max(candidates.values(), key=lambda group: group["start"])["entries"]
-    ranked = sorted(entries, key=lambda entry: entry["_num"], reverse=True)
     selected = []
     seen = set()
-
-    # 后三关：代号尾号最大的 3 个
-    for entry in ranked[:3]:
-        if entry["code"] not in seen:
-            selected.append(entry)
-            seen.add(entry["code"])
-
-    # + 掉固源岩/装置的关（与后三关重叠的去重）
-    for entry in ranked:
-        if entry["_target"] and entry["code"] not in seen:
-            selected.append(entry)
-            seen.add(entry["code"])
-
-    return [
-        {"code": entry["code"], "materials": entry["materials"]} for entry in selected
-    ]
+    for name in names:
+        group = active.get(name) or upcoming[name]
+        ranked = sorted(group["entries"], key=lambda entry: entry["_num"], reverse=True)
+        for index, entry in enumerate(ranked):
+            code = entry["code"]
+            if code in seen or (index >= 3 and not entry["_target"]):
+                continue
+            seen.add(code)
+            selected.append(
+                {
+                    "code": code,
+                    "materials": entry["materials"],
+                    "activity": name,
+                    "preloaded": name not in active,
+                }
+            )
+    return selected
 
 
 def build_options(selected, inventory) -> list[dict]:
     """把选中关拼成前端可直接用的下拉项 [{value, label, code, materials}]。
 
-    label = 代号 （无目标材料）或 代号:材料(库存:n),材料(库存:n)。
+    未开放的活动在关卡代号后标注“预载”，保存时只用关卡代号。
     """
     options = []
     for item in selected:
         code = item["code"]
         materials = item["materials"]
+        label = f"{code}（预载）" if item.get("preloaded") else code
         if materials:
             segments = []
             for mat in materials:
                 count = int(inventory.get(mat["id"], 0) or 0)
                 segments.append(f"{mat['name']}(库存:{count})")
-            label = f"{code}:" + ",".join(segments)
-        else:
-            label = code
+            label += ":" + ",".join(segments)
         options.append(
             {"value": code, "label": label, "code": code, "materials": materials}
         )

@@ -861,6 +861,84 @@ describe('partial configuration saves', () => {
   })
 })
 
+it('自动切换后的保存冲突提示刷新并保留本页草稿', async () => {
+  await setup()
+  const conflict = {
+    response: { status: 409, data: { error: 'weekly_plan_changed', message: '请刷新页面后重试' } }
+  }
+  axios.patch.mockRejectedValueOnce(conflict)
+  store.maa_stage_ratio_rules = [
+    { name: '手动', members: [{ stage: '1-7', item_id: '30012', ratio: 5 }] }
+  ]
+  await nextTick()
+  await expect(store.flush_config_saves()).rejects.toBe(conflict)
+  expect(store.config_save_error).toBe('请刷新页面后重试')
+  expect(store.maa_stage_ratio_rules[0].members[0].ratio).toBe(5)
+
+  axios.post.mockRejectedValueOnce(conflict)
+  store.config_save_error = ''
+  store.maa_weekly_plan[0].stage = ['1-7']
+  await nextTick()
+  await expect(store.flush_config_saves()).rejects.toBe(conflict)
+  expect(store.config_save_error).toBe('请刷新页面后重试')
+  expect(store.maa_weekly_plan[0].stage).toEqual(['1-7'])
+})
+
+it('用库存草稿的清理版本保存比例，刷新活动信息不会改变版本', async () => {
+  await setup()
+  const rule = {
+    name: '预载',
+    enabled: true,
+    activity_binding: true,
+    members: [{ stage: 'UR-8', item_id: '31033', item_name: '晶体元件', ratio: 2 }]
+  }
+  const inventory = {
+    enabled: true,
+    ratio_rules: [rule],
+    limit_rules: [],
+    binding_revision: 'first'
+  }
+  axios.get.mockResolvedValueOnce({
+    data: { active: '默认', plans: ['默认'], inventory_config: inventory }
+  })
+  await store.load_weekly_plan_state()
+  axios.get.mockResolvedValueOnce({
+    data: {
+      active: '常规',
+      plans: ['默认', '常规'],
+      inventory_config: { binding_revision: 'other' }
+    }
+  })
+  await store.refresh_weekly_plan_metadata()
+  store.maa_stage_ratio_rules[0].members[0].ratio = 5
+  await nextTick()
+  await store.flush_config_saves()
+  expect(axios.patch.mock.lastCall[1]).toMatchObject({
+    maa_weekly_plan_active: '默认',
+    maa_stage_binding_revision: 'first',
+    maa_stage_ratio_rules: [{ activity_binding: true, members: [{ stage: 'UR-8', ratio: 5 }] }]
+  })
+  axios.post.mockResolvedValueOnce({
+    data: {
+      active: '常规',
+      plan: [],
+      inventory_config: { ...inventory, binding_revision: 'other' }
+    }
+  })
+  await store.update_weekly_plan_active('常规')
+  expect(axios.post.mock.lastCall[1]).toMatchObject({
+    source_plan: '默认',
+    source_inventory_config: { binding_revision: 'first' }
+  })
+  store.maa_stage_ratio_rules[0].members[0].ratio = 6
+  await nextTick()
+  await store.flush_config_saves()
+  expect(axios.patch.mock.lastCall[1]).toMatchObject({
+    maa_weekly_plan_active: '常规',
+    maa_stage_binding_revision: 'other'
+  })
+})
+
 it('saves room drag swaps locally with a layout-only patch', async () => {
   await setup({ swap_contact_train: true })
   expect(store.right_side_room_order).toEqual(['train', 'contact', 'recycle'])

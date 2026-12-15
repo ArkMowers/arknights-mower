@@ -38,7 +38,7 @@ def protected_server(monkeypatch):
         weekly_stage,
         workshop_automation,
     )
-    from arknights_mower.utils.config import gui
+    from arknights_mower.utils.config import gui, weekly_plan_loader
     from arknights_mower.views import config_profiles as profile_routes
 
     monkeypatch.setattr(server.app, "token", "current-instance", raising=False)
@@ -56,6 +56,7 @@ def protected_server(monkeypatch):
         (record, "get_mood_ratios"),
         (record, "get_trading_history"),
         (trading_order, "TradingOrder"),
+        (weekly_plan_loader, "get_weekly_plan_manager"),
         (weekly_stage, "select_latest_activity_stages"),
         (maa_stage_inventory, "load_inventory_snapshot"),
         (mastery_materials, "plan_material_summary"),
@@ -81,6 +82,9 @@ def protected_server(monkeypatch):
         ("HEAD", "/conf", "json"),
         ("POST", "/conf", "json"),
         ("PATCH", "/conf", "json"),
+        ("GET", "/weekly-plans", "json"),
+        ("HEAD", "/weekly-plans", "json"),
+        ("POST", "/weekly-plans/active", "json"),
         ("GET", "/config-profiles", "json"),
         ("HEAD", "/config-profiles", "json"),
         ("GET", "/config-profiles/export", "json"),
@@ -113,6 +117,7 @@ def protected_server(monkeypatch):
         ("GET", "/getwatermark", "json"),
         ("GET", "/facility-state", "json"),
         ("GET", "/stage/latest-activity", "json"),
+        ("HEAD", "/stage/latest-activity", "json"),
         ("GET", "/stage/inventory-rules", "json"),
         ("HEAD", "/stage/inventory-rules", "json"),
         ("GET", "/record/getMoodRatios", "json"),
