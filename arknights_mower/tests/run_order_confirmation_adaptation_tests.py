@@ -195,6 +195,40 @@ def confirmation(solver, monkeypatch):
     return state
 
 
+@pytest.mark.parametrize("slow_frames", [(2.5,), (2, 2, 2)])
+def test_slow_selection_frames_cannot_advance_first_confirmation(
+    confirmation, monkeypatch, slow_frames
+):
+    ui = confirmation
+    ui.page = "selection"
+    ui.selected = ui.task.plan[ROOM].copy()
+    ui.close_on_apply = True
+    ui.apply_after = 0
+    monkeypatch.setattr(config, "screenshot_avg", 500)
+    monkeypatch.setattr(base_schedule, "csleep", ui.solver.sleep)
+    run_order_network.finish_run_order_network(ui.task, ui.solver.recog)
+    config.conf.run_order_delay = 1
+    config.conf.run_order_grandet_mode.buffer_time = 8
+    # 距出单 23 秒，预定第 15 秒确认。
+    ui.task.run_order_calibrated_time = NOW - timedelta(seconds=37)
+    durations = iter(slow_frames)
+    observations = []
+    scenes = ui.solver.scene.side_effect
+
+    def observe():
+        if ui.first_submission is None:
+            observations.append(ui.clock.seconds)
+            ui.clock.seconds += next(durations, 0.1)
+        return scenes()
+
+    ui.solver.scene.side_effect = observe
+    ui.solver.tap_confirm(ROOM, {ROOM: ORIGINAL.copy()})
+
+    assert observations[-1] == pytest.approx(14.5)
+    assert ui.first_submission == pytest.approx(15)
+    assert len(ui.clicks) == 1
+
+
 @pytest.mark.parametrize("button", ["visible", "missing"])
 def test_stuck_confirmation_reads_late_target_without_more_clicks(confirmation, button):
     ui = confirmation

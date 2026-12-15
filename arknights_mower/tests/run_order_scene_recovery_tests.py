@@ -559,23 +559,3 @@ def test_order_collection_refreshes_the_stale_zero_countdown_once(
     assert positions == expected
     assert state.now <= 7
     solver.digit_reader.get_time.assert_called_once()
-
-
-def test_selection_wait_reserves_full_observation_before_confirmation(
-    trade, monkeypatch
-):
-    solver, state = trade
-    state.scene = Scene.INFRA_ARRANGE_ORDER
-    monkeypatch.setattr(base.config, "screenshot_avg", 500)
-    observations = []
-
-    def slow_selection():
-        observations.append(state.now)
-        state.now += 2
-        return state.scene
-
-    solver.scene = slow_selection
-    solver._wait_for_run_order_selection(ROOM, 15)
-
-    assert state.now == 15
-    assert observations[-1] == 13

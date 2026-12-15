@@ -17525,11 +17525,11 @@ class BaseSchedulerSolver(
             and len(new_plan) == 1
             and config.conf.run_order_buffer_time > 0
         ):
-            wait_confirm = round(
-                (self._run_order_confirm_at() - datetime.now()).total_seconds(), 1
-            )
+            wait_confirm = (
+                self._run_order_confirm_at() - datetime.now()
+            ).total_seconds()
             if wait_confirm > 0:
-                logger.info(f"等待跑单 {str(wait_confirm)} 秒")
+                logger.info(f"等待跑单 {wait_confirm:.1f} 秒")
                 self._wait_for_run_order_selection(room, wait_confirm)
         templates = ("confirm_blue", "confirm_train", "arrange_confirm")
         if training_slot is not None:
@@ -17775,14 +17775,12 @@ class BaseSchedulerSolver(
     def _wait_for_run_order_selection(self, room, seconds):
         ready_at = monotonic() + seconds
         profile = self.performance_profile
-        observation = min(
-            profile.transition_timeout, (config.screenshot_avg or 0) / 1000
-        )
+        # 截图均值只用于安排末次取图，不改变确认时刻。
+        capture = min(profile.transition_timeout, (config.screenshot_avg or 0) / 1000)
         selection = (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
         transition = (Scene.CONNECTING, Scene.LOADING, Scene.UNKNOWN, Scene.UNDEFINED)
         deadline = None
         while True:
-            started = monotonic()
             scene = self.scene()
             if (
                 scene in selection
@@ -17803,16 +17801,12 @@ class BaseSchedulerSolver(
                             )
                     deadline = None
                     continue
-                # 截图均值不含前台检查、截图间隔和页面识别。按本轮正常
-                # 观察耗时提前开始末次核对，网络恢复不计入这项预算。
-                now = monotonic()
-                observation = min(
-                    profile.transition_timeout, max(observation, now - started)
-                )
-                remaining = ready_at - now - observation
-                if remaining <= 0:
+                remaining = ready_at - monotonic()
+                if remaining <= capture:
+                    if remaining > 0:
+                        csleep(remaining)
                     return
-                self.sleep(min(3, remaining))
+                self.sleep(min(3, remaining - capture))
                 continue
 
             if deadline is None:
