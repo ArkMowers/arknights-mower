@@ -1773,10 +1773,77 @@ def test_work_switch_waits_through_faded_name_before_short_suffix(staff, result)
         staff.enter_room.assert_not_called()
 
 
+def _show_slot_centers(image, y, symbols):
+    # 实机总览截取的加号、锁和斜线。被遮住的岗位没有可用图标。
+    icons = dict(zip("+L/", np.hsplit(frame("slot_centers"), 3), strict=True))
+    icons["?"] = 0
+    icons["O"] = frame("dorm")[460:585, 960:1080]
+    for i, symbol in enumerate(symbols):
+        left = 960 + i * 168
+        image[y + 40 : y + 165, left : left + 120] = icons[symbol]
+
+
+@pytest.mark.parametrize(
+    "title,symbols,empty",
+    [
+        ("控制中枢", "++++L", True),
+        ("制造站1", "+LL//", True),
+        ("贸易站2", "++L//", True),
+        ("发电站1", "+////", True),
+        ("回收站", "+L///", True),
+        ("加工站", "+////", True),
+        ("训练室", "++///", True),
+        ("训练室", "+O///", False),
+        ("训练室", "O+///", False),
+        ("训练室", "+?///", False),
+        ("训练室", "+L///", False),
+        ("办公室", "+////", True),
+        ("办公室", "O////", False),
+        ("制造站1", "+L+//", False),
+        ("制造站1", "+?L//", False),
+        ("制造站1", "LLL//", False),
+        ("会客室", "+////", False),
+        ("宿舍1", "++++?", False),
+        ("宿舍1", "++++O", False),
+    ],
+)
+def test_empty_room_requires_all_open_slots_to_show_plus(title, symbols, empty):
+    image = frame("work")
+    _show_slot_centers(image, 182, symbols)
+    assert screen.empty_room_card(image, title, 182) is empty
+
+
+@pytest.mark.parametrize("dorm", [False, True])
+def test_two_empty_rooms_confirmed_on_same_overview_frame(staff, dorm):
+    if dorm:
+        source, target = dorm_one(occupied=False), frame("dorm")
+        source_room, room = "dormitory_1", "dormitory_2"
+        y, symbols = 420, "+++++"
+    else:
+        source, _, target = _work_switch_frames()
+        source_room, room = "room_1_2", "room_2_2"
+        staff._overview.titles[room] = "制造站2"
+        y, symbols = 132, "++L//"
+    source[751:988, :565] = target[751:988, :565] = frame("orundum")[751:988, :565]
+    _show_slot_centers(target, y, symbols)
+    staff._overview.room = source_room
+    show(staff, source)
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, target))
+
+    assert staff._overview.enter(room)
+    reading = staff._overview.read(5 if dorm else 2, False)
+    assert all(not slot.name for slot in reading.slots)
+    staff.tap.assert_called_once_with((720, y + 36), interval=0.4)
+    staff.recog.update.assert_not_called()
+    staff.enter_room.assert_not_called()
+
+
 @pytest.mark.parametrize("refresh", ["immediate", "late", "never"])
-def test_work_switch_from_empty_waits_for_new_roster(staff, refresh):
+@pytest.mark.parametrize("symbols", ["+OL//", "??L//"])
+def test_work_switch_from_empty_waits_for_new_roster(staff, refresh, symbols):
     source, stale, target = _work_switch_frames()
     source[751:988, :565] = stale[751:988, :565] = frame("orundum")[751:988, :565]
+    _show_slot_centers(stale, 132, symbols)
     assert screen.switch_names(source, "制造站1") == set()
     assert screen.switch_names(stale, "制造站2") == set()
     show(staff, source)
@@ -2099,11 +2166,16 @@ def test_dorm_switch_never_writes_two_stale_empty_lists(staff, monkeypatch, resu
     staff.tap_confirm.assert_not_called()
 
 
-def test_already_selected_dorm_confirms_white_border_on_fresh_frame(staff):
-    show(staff, frame("dorm"))
+@pytest.mark.parametrize("empty", [False, True])
+def test_already_selected_dorm_confirms_white_border_on_fresh_frame(staff, empty):
+    target = frame("dorm")
+    if empty:
+        target[751:988, :565] = frame("orundum")[751:988, :565]
+        _show_slot_centers(target, 420, "+++++")
+    show(staff, target)
     staff._overview.room = "central"
     staff.tap = Mock()
-    staff.recog.update.side_effect = lambda: show(staff, frame("dorm"))
+    staff.recog.update.side_effect = lambda: show(staff, target.copy())
     enter_staffing_room(staff, "dormitory_2")
     staff.recog.update.assert_called_once()
     staff.tap.assert_not_called()

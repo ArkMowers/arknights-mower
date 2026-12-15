@@ -16,6 +16,7 @@ from arknights_mower.utils.manufacture_digits import (
     read_overview_timer,
 )
 from arknights_mower.utils.manufacture_product import TRADE_PRODUCTS
+from arknights_mower.utils.plan import RIGHT_SIDE_ROOM_CAPACITY
 from arknights_mower.utils.resource_pkg import register_resource_reload
 
 _LONG_NAME_WIDTH = 130
@@ -32,6 +33,15 @@ _FACILITIES = {
     "训练室": ("train", None),
     "加工站": ("factory", None),
     "宿舍": ("dormitory", 150),
+}
+# 右栏固定画五格，设施最大岗位数以外的斜线格不参与空房判断。
+_SLOT_LIMITS = {
+    **RIGHT_SIDE_ROOM_CAPACITY,
+    "central": 5,
+    "dormitory": 5,
+    "power": 1,
+    "manufacture": 3,
+    "trade": 3,
 }
 _NUMBERS = {**dict.fromkeys(_COLORS, "123456789"), "宿舍": "1234"}
 FACILITY_ORDER = {
@@ -76,6 +86,53 @@ def single_production_slot(img, title, y):
     return bool(
         max(abs(first - _COLORS[title[:-1]])) < 32 and level[:, 825:852].max() < 120
     )
+
+
+def _slot_plus(gray):
+    # 灰底白色加号，两笔各约 59 像素。排除亮色头像、半遮挡和单条白线。
+    if gray.min() < 105:
+        return False
+    ink = gray > 220
+    return (
+        500 <= ink.sum() <= 850
+        and np.count_nonzero(ink[40:49].sum(axis=1) >= 53) >= 4
+        and np.count_nonzero(ink[:, 38:47].sum(axis=0) >= 53) >= 4
+    )
+
+
+def _slot_lock(gray):
+    # 深灰底上的锁宽约 36、高约 45 像素，上方锁环中空，下方锁身较宽。
+    if gray.min() < 40 or gray.max() > 165:
+        return False
+    ink = cv2.inRange(gray, 100, 165)
+    x, y, w, h = cv2.boundingRect(ink)
+    return (
+        23 <= x <= 27
+        and 13 <= y <= 18
+        and 34 <= w <= 38
+        and 43 <= h <= 47
+        and not ink[26:32, 39:46].any()
+        and cv2.countNonZero(ink[38:57, 27:58]) >= 500
+    )
+
+
+def empty_room_card(img, title, y):
+    """左栏名单为空时，用目标卡片核实所有开放岗位。"""
+    if title not in FACILITY_ORDER:
+        return False
+    key = _FACILITIES[title.rstrip("123456789")][0]
+    capacity = _SLOT_LIMITS[key]
+    locked = False
+    for i in range(capacity):
+        x = 1020 + i * 168
+        gray = cv2.cvtColor(img[y + 60 : y + 144, x - 42 : x + 42], cv2.COLOR_RGB2GRAY)
+        if not locked and _slot_plus(gray):
+            continue
+        # 至少有一个开放岗位，锁只能连续出现在末尾。训练室协助位和训练位分别核对。
+        if not i or key in ("train", "dormitory") or not _slot_lock(gray):
+            return False
+        locked = True
+    return True
 
 
 def training_idle_on_map(img):

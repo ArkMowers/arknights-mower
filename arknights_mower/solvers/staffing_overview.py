@@ -21,6 +21,7 @@ from arknights_mower.utils.staffing_overview import (
     card_product,
     cards,
     detail_title,
+    empty_room_card,
     needs_name_refresh,
     overview_tab,
     read_overview,
@@ -296,8 +297,10 @@ class StaffingOverview:
                 if after is None or not before.isdisjoint(after):
                     empty = False
                     continue
-                # 连续空名单也可能来自上一间。工作设施沿用切换时限，宿舍另查选人页。
+                # 连续空名单也可能来自上一间。右侧不能确认空房时沿用原复核流程。
                 if not before and not after:
+                    if empty_room_card(img, self.title, y):
+                        return y
                     if dorm_switch and empty:
                         return self._verify_dorm_switch()
                     empty = True
