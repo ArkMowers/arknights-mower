@@ -421,11 +421,15 @@ def test_unavailable_overview_refills_source_before_first_transfer(
     assert task.time == start and task.plan == {}
 
 
+@pytest.mark.parametrize("retry", [False, True])
 def test_overview_failure_rechecks_new_first_room_before_priority_order(
-    overview_transfer,
+    overview_transfer, retry
 ):
     ui, targets, task = overview_transfer
     s = ui.solver
+    if retry:
+        task.arrangement_retry_room = "room_2_2"
+        task.arrangement_retry_count = 1
     start = task.time
     s._overview.enter = Mock(return_value=False)
     s.op_data.overview_rooms.update(targets)
@@ -441,18 +445,22 @@ def test_overview_failure_rechecks_new_first_room_before_priority_order(
         wraps=s._defer_arrangement_for_priority_task
     )
     assert s.agent_arrange(task.plan) is False
-    assert [
-        c.args[0] for c in s._defer_arrangement_for_priority_task.call_args_list
-    ] == [
-        "room_2_2",
-        "room_1_1",
-    ]
+    checked = [c.args[0] for c in s._defer_arrangement_for_priority_task.call_args_list]
+    if retry:
+        assert checked == ["room_1_1"]
+        assert task.arrangement_retry_room == "room_2_2"
+        assert task.arrangement_retry_count == 1
+    else:
+        assert checked == ["room_2_2", "room_1_1"]
     assert task.time == start and task.plan == targets and task in s.tasks
     s.enter_room.assert_not_called()
     s.tap_confirm.assert_not_called()
     s.tasks.remove(order)
     assert s.agent_arrange(task.plan) is not False
-    assert s._overview.enter.call_count == 2
+    assert s._overview.enter.call_count == (0 if retry else 2)
+    assert [r for event, r, _ in ui.events if event == "staffed"] == list(targets)
+    assert not getattr(task, "arrangement_retry_room", None)
+    assert not getattr(task, "arrangement_retry_count", None)
     assert task.plan == {} and task.time == start
 
 

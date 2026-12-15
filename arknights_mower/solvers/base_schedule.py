@@ -634,6 +634,12 @@ def _handoff_room_order(original, work, dependencies, hours):
     return list(route) if route is not None else original
 
 
+def _requires_direct_retry(task, room):
+    return getattr(task, "arrangement_retry_room", None) == room or room in getattr(
+        task, "arrangement_failures", ()
+    )
+
+
 def _arrangement_room_order(
     plan: dict,
     op_data: Operators,
@@ -23327,7 +23333,7 @@ class BaseSchedulerSolver(
                     plan,
                     skip_enter,
                     get_time,
-                    overview_route=overview_route,
+                    **({"overview_route": overview_route} if overview_route else {}),
                 )
                 if idle_evidence and "targets" in idle_evidence:
                     facility_observations[room] = (event["id"], idle_evidence)
@@ -23578,10 +23584,7 @@ class BaseSchedulerSolver(
         restoring_order = getattr(self.task, "run_order_restore_pending", False)
         finished = False
         # 延期重试也先读实际驻员，避免确认已成功却重复选人／充能。
-        choose_error = int(
-            getattr(self.task, "arrangement_retry_room", None) == room
-            or room in getattr(self.task, "arrangement_failures", ())
-        )
+        choose_error = int(_requires_direct_retry(self.task, room))
         retry_limit = 1 if room == "train" else 3
         checked = False
         reconcile_after_confirmation = False
@@ -25414,11 +25417,21 @@ class BaseSchedulerSolver(
             and getattr(self.task, "arrangement_failures", None)
             else set()
         )
+
+        def switch_to_direct_entry():
+            room_args["overview_route"] = "direct"
+            direct_rooms = [r for r in room_order() if r not in blocked]
+            self.op_data.overview_rooms.difference_update(direct_rooms)
+            return direct_rooms
+
         rooms = [r for r in room_order(overview=overview) if r not in blocked]
-        # 首间实际进入前只试一次总览。回退后按新首间和直接进房耗时重新让行。
-        pending_rooms = deque(rooms)
         if overview is not None and len(rooms) > 1:
-            room_args["overview_route"] = "first"
+            # 重试房必须进房核对，首次判断跑单让行前就能确定走地图。
+            if _requires_direct_retry(self.task, rooms[0]):
+                rooms = switch_to_direct_entry()
+            else:
+                room_args["overview_route"] = "first"
+        pending_rooms = deque(rooms)
         while pending_rooms:
             room = pending_rooms.popleft()
             if room in blocked:
@@ -25445,9 +25458,7 @@ class BaseSchedulerSolver(
                     new_plan, room, plan, get_time=get_time, **room_args
                 )
             except OverviewEntryUnavailable:
-                room_args["overview_route"] = "direct"
-                rooms = [r for r in room_order() if r not in blocked]
-                self.op_data.overview_rooms.difference_update(rooms)
+                rooms = switch_to_direct_entry()
                 pending_rooms = deque(rooms)
                 continue
             except RescueReleasePaddingUnavailable as error:
