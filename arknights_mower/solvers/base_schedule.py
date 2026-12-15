@@ -21034,6 +21034,21 @@ class BaseSchedulerSolver(
                 and (calculated_mood or self._product_switching_enabled())
             )
             overview = session.read(length, capture_product)
+            if (
+                overview
+                and not retain_dorm_time
+                and room not in ("factory", "train", "recycle")
+                and any(
+                    slot.mood
+                    and slot.seconds is None
+                    and (i in read_time_index or slot.name == "菲亚梅塔")
+                    for i, slot in enumerate(overview.slots)
+                )
+            ):
+                # 有心情但未显示倒计时，任务需要期限时仍进房核实。
+                session.leave()
+                session.enter_detail(room)
+                overview = None
             if overview and capture_product:
                 facility = FACILITY_TYPE_IDS[session.title[:-1]]
                 occupied = any(slot.name for slot in overview.slots)

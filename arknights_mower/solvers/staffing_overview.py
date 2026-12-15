@@ -248,12 +248,21 @@ class StaffingOverview:
             rows = current
         return False
 
-    def _after_scroll(self, previous):
+    def _after_scroll(self, previous, gesture=None):
         # 抬手后可能仍在滚动。用同一张卡片的连续位置核实停稳，避免点到“添加队列”。
         last = None
         was_selected = False
+        unchanged = 0
         for img in self._transition_frames(scrolling=True):
             rows = cards(img, self.tab)
+            if gesture and rows == previous:
+                unchanged += 1
+                if unchanged == 2:
+                    # 两次取图都停在原位置，原预算内只补滑一次。
+                    self.solver.swipe_noinertia(*gesture, interval=0.35)
+                    gesture = None
+            else:
+                gesture = None
             if not rows or rows == previous:
                 last = None
                 continue
@@ -272,7 +281,8 @@ class StaffingOverview:
 
     def _wait_selected(self, before=None):
         empty = False
-        for img in self._transition_frames():
+        # 宿舍切换要等名单和白框同步，沿用滚动时两次取图的固定预算。
+        for img in self._transition_frames(scrolling=before is not None):
             y = cards(img, self.tab).get(self.title)
             if y is None or not selected(img, self.title, y):
                 empty = False
@@ -319,12 +329,13 @@ class StaffingOverview:
                 return None
             visited.add(order)
             if target < min(order):
-                solver.swipe_noinertia((1250, 350), (0, 460), interval=0.35)
+                gesture = (1250, 350), (0, 460)
             elif target > max(order):
-                solver.swipe_noinertia((1250, 820), (0, -460), interval=0.35)
+                gesture = (1250, 820), (0, -460)
             else:
                 return None
-            rows = self._after_scroll(rows)
+            solver.swipe_noinertia(*gesture, interval=0.35)
+            rows = self._after_scroll(rows, gesture)
         return None
 
     def open_card_scan(self, room):

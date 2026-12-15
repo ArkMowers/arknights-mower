@@ -1,6 +1,6 @@
 """在岗普通替班按所选心情来源检查个人下限并安排检查期限。"""
 
-from copy import copy, deepcopy
+from copy import deepcopy
 from datetime import datetime, timedelta
 from math import isfinite
 
@@ -606,15 +606,14 @@ def run_replacement_check(solver, task):
     reserved, reserved_slots = _reservations(solver, task)
     if target["cover"] in reserved or (room, index) in reserved_slots:
         return _retain(solver, task, "替班岗位仍由其他任务预约")
-    view = copy(data)
-    view.plan = {room: data.plan[room]}
-    view.reserved_product_replacements = reserved
     actual = data.get_current_room(room, True)
     if actual is None or index >= len(actual):
         return _retain(solver, task, "替班心情检查未确认房间驻员")
     plan = {room: list(actual)}
     plan[room][index] = "Current"
-    reconsider_low_mood_replacements(view, plan, _is_mastery_busy)
+    reconsider_low_mood_replacements(
+        data, plan, _is_mastery_busy, only_room=room, reserved_names=reserved
+    )
     replacement = plan[room][index]
     if replacement in ("", "Current", target["cover"]):
         return _retain(solver, task, "替班达到个人心情下限，尚无可用候补")

@@ -3,7 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime
-from functools import cache
+from functools import cache, lru_cache
 
 import cv2
 import numpy as np
@@ -20,6 +20,7 @@ from arknights_mower.utils.overview_avatars import (
     avatar_name,
     longer_names,
 )
+from arknights_mower.utils.resource_pkg import register_resource_reload
 
 _COLORS = {"制造站": (255, 204, 0), "贸易站": (51, 204, 255), "发电站": (204, 255, 102)}
 # 按进驻总览的设施顺序排列。带图标的房间字模只取名称，宿舍还要去掉楼层前缀 B。
@@ -198,6 +199,25 @@ def _facility_templates():
 def _facility_title(crop, panel):
     """右栏白字，左栏和选人页黑字略小。编号始终从原图单独读取。"""
     gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+    if not _facility_templates():
+        return ""
+    name = _match_facility_title(gray.shape, gray.tobytes(), panel)
+    card = panel in ("work", "rest")
+    if name not in _NUMBERS or (panel == "detail" and name == "宿舍"):
+        return name
+    if card:
+        number = gray[:, 79:114] if name == "宿舍" else gray[:, 117:146]
+        ink = cv2.inRange(number, 151, 255)
+    else:
+        start = 79 if name == "宿舍" else 115
+        ink = cv2.inRange(gray[:, start : start + 35], 0, 119)
+    digit = read_facility_digit(ink)
+    return name + digit if digit and digit in _NUMBERS[name] else ""
+
+
+@lru_cache(maxsize=64)
+def _match_facility_title(shape, pixels, panel):
+    gray = np.frombuffer(pixels, np.uint8).reshape(shape)
     card = panel in ("work", "rest")
     if card:
         field = gray
@@ -210,19 +230,7 @@ def _facility_title(crop, panel):
         if (not card or (name == "宿舍") == (panel == "rest"))
         and cv2.matchTemplate(field, template, cv2.TM_CCOEFF_NORMED).max() >= 0.85
     ]
-    if len(matches) != 1:
-        return ""
-    name = matches[0]
-    if name not in _NUMBERS or (panel == "detail" and name == "宿舍"):
-        return name
-    if card:
-        number = gray[:, 79:114] if name == "宿舍" else gray[:, 117:146]
-        ink = cv2.inRange(number, 151, 255)
-    else:
-        start = 79 if name == "宿舍" else 115
-        ink = cv2.inRange(gray[:, start : start + 35], 0, 119)
-    digit = read_facility_digit(ink)
-    return name + digit if digit and digit in _NUMBERS[name] else ""
+    return matches[0] if len(matches) == 1 else ""
 
 
 def cards(img, tab):
@@ -297,9 +305,19 @@ def _resident_name(field):
         return ""
     # 滚动窗口两端可能截断笔画。模板按可见字高缩放，保留一像素高度误差。
     sample = ink[top : top + height, 2:-2]
+    return _match_scrolling_name(sample.shape, sample.tobytes(), tuple(OP_SELECT))
+
+
+@lru_cache(maxsize=128)
+def _match_scrolling_name(shape, pixels, names):
+    from arknights_mower.utils.character_recognize import OP_SELECT
+
+    sample = np.frombuffer(pixels, np.uint8).reshape(shape)
+    height = shape[0]
     best = runner_up = 0
     result = ""
-    for name, template in OP_SELECT.items():
+    for name in names:
+        template = OP_SELECT[name]
         x, y, w, h = cv2.boundingRect(template)
         if not h:
             continue
@@ -322,6 +340,14 @@ def _resident_name(field):
     return result if best >= 0.80 and best - runner_up >= 0.08 else ""
 
 
+@register_resource_reload
+def clear_overview_templates():
+    _facility_templates.cache_clear()
+    _label_templates.cache_clear()
+    _match_facility_title.cache_clear()
+    _match_scrolling_name.cache_clear()
+
+
 def _longer_names(name):
     """返回可能滚动到当前片段的长名，按实际模板宽度判断。"""
     from arknights_mower.utils.character_recognize import OP_SELECT
@@ -335,7 +361,7 @@ def needs_name_refresh(img, title):
         if img[y : y + 42, 239:362].min() > 105:
             continue
         field = img[y : y + 42, 40:239]
-        if field.min() > 105:
+        if field.min() > 105 and not _resident_name(field):
             return True
     return False
 
@@ -356,7 +382,7 @@ def dorm_names(img):
     return names
 
 
-def _slot(row, dorm, *, allow_blank=False):
+def _slot(row, dorm):
     mood_field = row[:, 239:362]
     name_field = row[:, 40:239]
     if name_field.min() > 105 and mood_field.min() > 105:
@@ -371,9 +397,13 @@ def _slot(row, dorm, *, allow_blank=False):
         and ink[:16].sum() < 10
     )
     if blank:
-        return Slot(name, mood) if allow_blank or mood == (24 if dorm else 0) else None
+        # 工作设施可能没有耗尽倒计时，不能从横线推断当前心情为零。
+        return Slot(name, mood) if not dorm or mood == 24 else None
     # 有数字时比横线占用的宽度大。保留小时首位的完整笔画。
     seconds = read_overview_timer(row[:, 400:565])
+    # 换班刚确认时，已恢复满心情的宿舍驻员仍可能显示最后一秒。
+    if dorm and mood == 24 and seconds == 1:
+        return Slot(name, mood)
     if not seconds or dorm and mood == 24:
         return None
     return Slot(name, mood, seconds)
@@ -395,11 +425,7 @@ def read_overview(
     slots = []
     candidates = {}
     for i, top in enumerate(_slot_tops(title)):
-        slot = _slot(
-            img[top : top + 42],
-            dorm,
-            allow_blank=title in ("加工站", "训练室", "回收站"),
-        )
+        slot = _slot(img[top : top + 42], dorm)
         if slot is None:
             return None
         if slot.name:

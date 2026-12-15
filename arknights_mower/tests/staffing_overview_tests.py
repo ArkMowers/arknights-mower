@@ -1255,6 +1255,9 @@ def test_faded_name_on_shaded_background_keeps_ambiguity_checks():
     name = screen._resident_name(frame("faded_name"))
     assert name == "斯卡蒂"
     assert "浊心斯卡蒂" in screen._longer_names(name)
+    image = frame("dorm")
+    image[751:793, 40:239] = frame("faded_name")
+    assert not screen.needs_name_refresh(image, "宿舍2")
     assert not screen._resident_name(scrolling_row(4)[:, :199])
 
 
@@ -1311,6 +1314,27 @@ def test_invisible_name_is_not_a_vacancy_and_refresh_rechecks_room(staff, second
         assert result.captured_at == later
         assert result.slots[0].name == "纯烬艾雅法拉"
         s.enter_room.assert_not_called()
+
+
+def test_overview_reuses_only_identical_glyphs_and_clears_on_resource_reload(
+    monkeypatch,
+):
+    screen.clear_overview_templates()
+    match = Mock(wraps=cv2.matchTemplate)
+    monkeypatch.setattr(cv2, "matchTemplate", match)
+    image = frame("gold")
+    for _ in range(2):
+        assert screen.detail_title(image) == "制造站2"
+        assert screen._resident_name(scrolling_row(0)[:, :199]) == "纯烬艾雅法拉"
+        assert match.called
+        match.reset_mock()
+        assert screen.detail_title(image) == "制造站2"
+        assert screen._resident_name(scrolling_row(0)[:, :199]) == "纯烬艾雅法拉"
+        match.assert_not_called()
+        assert screen._resident_name(scrolling_row(2)[:, :199]) == "纯烬艾雅法拉"
+        assert match.called
+        match.reset_mock()
+        screen.clear_overview_templates()
 
 
 @pytest.mark.parametrize(
@@ -2001,7 +2025,9 @@ def test_blank_clock_does_not_replace_unknown_digits():
     image, _ = right_room("meeting")
     factory, _ = right_room("factory")
     image[553:595, 430:565] = factory[553:595, 430:565]
-    assert screen.read_overview(image, SAMPLED, "会客室", 490, 2) is None
+    reading = screen.read_overview(image, SAMPLED, "会客室", 490, 2)
+    assert reading.slots[0].mood == 19
+    assert reading.slots[0].seconds is None
 
 
 @pytest.mark.parametrize("missing", ["title", "idle", "protected", "changed", "none"])
@@ -2218,3 +2244,88 @@ def test_startup_card_scan_stays_in_last_dorm(staff, emergency):
     s.enter_room.assert_not_called()
     s.tap_confirm.assert_not_called()
     assert s._overview is None
+
+
+@pytest.mark.parametrize("seconds", [None, 0, 1, 2, 3601])
+def test_full_dorm_after_selection_accepts_only_last_second(
+    staff, monkeypatch, seconds
+):
+    s = staff
+    room = "dormitory_2"
+    show(s, frame("dorm"))
+    s._overview.room = room
+    assert s._overview.enter(room)
+    mock_overview_mood(monkeypatch, 24, seconds)
+    s.recog.img[847:889, 239:565] = 0
+    result = s._overview.read(5, False)
+    if seconds == 1:
+        assert result.slots[2] == screen.Slot("罗比菈塔", 24)
+        s.enter_room.assert_not_called()
+    else:
+        assert result is None
+        s.enter_room.assert_called_once_with(room)
+
+
+@pytest.mark.parametrize("mood", [1, 11, 24])
+def test_work_dashes_keep_roster_but_do_not_invent_deadline(staff, monkeypatch, mood):
+    del staff.get_agent_from_room
+    room = "room_1_2"
+    image = frame("records")
+    image[847:889, 239:362] = 0
+    mock_overview_mood(monkeypatch, mood, None)
+    show(staff, image)
+    staff._overview.room = room
+    staff._overview.titles[room] = "制造站1"
+    staff._overview._selection_names = Mock(
+        return_value={1: "砾", 2: "杰西卡", 3: "白面鸮"}
+    )
+    assert staff._overview.enter(room)
+    rows = staff.get_agent_from_room(room, force_mood=True)
+    assert rows[2]["mood"] == mood and "time" not in rows[2]
+    staff.enter_room.assert_not_called()
+    staff.enter_room.side_effect = RecognizeError("进房核对期限")
+    with pytest.raises(RecognizeError, match="进房核对期限"):
+        staff.get_agent_from_room(room, read_time_index=[2], force_mood=True)
+    staff.enter_room.assert_called_once_with(room)
+
+
+def test_dorm_switch_allows_slow_roster_after_border_change(staff, monkeypatch):
+    from arknights_mower.solvers import staffing_overview
+    from arknights_mower.utils.performance import PERFORMANCE_PRESETS
+
+    staff._selection_profile_snapshot = PERFORMANCE_PRESETS["xhigh"]
+    session = staff._overview
+    session.title, session.tab = "宿舍2", "rest"
+    clock = [0.0]
+    monkeypatch.setattr(staffing_overview, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(config, "screenshot_avg", 600)
+
+    def capture():
+        clock[0] += 2.2
+        img = frame("dorm")
+        if clock[0] < 3:
+            img[751:793, 40:239] = frame("shining_name")
+        show(staff, img)
+
+    staff.recog.start = capture
+    staff.recog.update.side_effect = staff.recog.clear
+    assert session._wait_selected({"闪灵"}) == 420
+    assert clock[0] == 4.4
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_ignored_overview_scroll_retries_once_before_leaving(staff, accepted):
+    show(staff, frame("work"))
+    staff._overview.room = "central"
+    room = "room_2_2"
+    staff._overview.titles[room] = "制造站2"
+
+    def swipe(*args, **kwargs):
+        if accepted and staff.swipe_noinertia.call_count == 2:
+            show(staff, frame("gold"))
+
+    staff.swipe_noinertia = Mock(side_effect=swipe)
+    staff.tap = Mock()
+    assert staff._overview.enter(room) is accepted
+    assert staff.swipe_noinertia.call_count == 2
+    staff.tap.assert_not_called()
