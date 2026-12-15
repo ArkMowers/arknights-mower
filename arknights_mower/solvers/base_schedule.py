@@ -86,10 +86,13 @@ from arknights_mower.solvers.secret_front import SecretFront
 from arknights_mower.solvers.shop import CreditShop, CreditShopIncomplete
 from arknights_mower.solvers.skland import SKLand
 from arknights_mower.solvers.staffing_overview import (
+    OverviewEntryUnavailable,
     OverviewFallbackDeferred,
     active_overview,
     enter_staffing_room,
+    idle_training_roster,
     staffing_batch,
+    training_roster_matches,
 )
 from arknights_mower.utils import (
     config,
@@ -631,6 +634,12 @@ def _handoff_room_order(original, work, dependencies, hours):
     return list(route) if route is not None else original
 
 
+def _requires_direct_retry(task, room):
+    return getattr(task, "arrangement_retry_room", None) == room or room in getattr(
+        task, "arrangement_failures", ()
+    )
+
+
 def _arrangement_room_order(
     plan: dict,
     op_data: Operators,
@@ -638,8 +647,11 @@ def _arrangement_room_order(
     prefer_visible: bool = True,
     allow_open_end=False,
     shift_off=False,
+    overview=None,
 ) -> list[str]:
-    """先补原工作设施并减少拖图，再安排普通下班任务中的交接顺序。"""
+    """总览按卡片顺序换班，直接进房时先补原工作设施并减少拖图。"""
+    if overview is not None:
+        return overview.read_order(plan, set(), allow_map=False)
     work = [room for room in plan if not room.startswith("dormitory_")]
     dependencies = {room: set() for room in work}
     for room in work:
@@ -21007,6 +21019,7 @@ class BaseSchedulerSolver(
         strict_observation=False,
         expected_agents=None,
         submitted_training_slot=None,
+        training_overview=None,
         observed_facilities: set[str] | None = None,
         facility_observation=None,
         facility_observation_scope: ExitStack | None = None,
@@ -21038,7 +21051,10 @@ class BaseSchedulerSolver(
                     self, read_time_index or [], departing_plan, force_mood
                 )
 
-            training_observation = read_training()
+            if training_overview is not None and submitted_training_slot is None:
+                overview = training_overview
+            else:
+                training_observation = read_training()
             if submitted_training_slot is not None:
                 index, target = submitted_training_slot
                 interval, attempts = self.selection_transition_timing()
@@ -23226,6 +23242,20 @@ class BaseSchedulerSolver(
             TaskTypes.SWAP_SUPPORT,
         )
 
+    def _arrangement_overview(self):
+        task = self.task
+        if (
+            task is not None
+            and not getattr(task, "run_order_restore_pending", False)
+            and task.type != TaskTypes.SWITCH_PRODUCT
+            and (
+                task.type == TaskTypes.FIAMMETTA
+                or self._is_ordinary_facility_arrangement(task)
+            )
+        ):
+            return getattr(self, "_overview", None)
+        return None
+
     @staticmethod
     def _fiammetta_charge_target(task, room, agents):
         if (
@@ -23246,6 +23276,7 @@ class BaseSchedulerSolver(
         skip_enter=False,
         get_time=False,
         *,
+        overview_route: Literal["first", "direct"] | None = None,
         facility_observations=None,
     ):
         if room not in plan:
@@ -23296,7 +23327,14 @@ class BaseSchedulerSolver(
         self._active_facility_idle_evidence = idle_evidence
         with log_parent_context(parent):
             try:
-                result = self._arrange_room(new_plan, room, plan, skip_enter, get_time)
+                result = self._arrange_room(
+                    new_plan,
+                    room,
+                    plan,
+                    skip_enter,
+                    get_time,
+                    **({"overview_route": overview_route} if overview_route else {}),
+                )
                 if idle_evidence and "targets" in idle_evidence:
                     facility_observations[room] = (event["id"], idle_evidence)
                 return result
@@ -23536,6 +23574,8 @@ class BaseSchedulerSolver(
         plan,
         skip_enter=False,
         get_time=False,
+        *,
+        overview_route: Literal["first", "direct"] | None = None,
     ):
         self._prepare_group_shift_execution_targets(self.task)
         self._suppress_dispatchable_arrangement(self.task, plan)
@@ -23544,10 +23584,7 @@ class BaseSchedulerSolver(
         restoring_order = getattr(self.task, "run_order_restore_pending", False)
         finished = False
         # 延期重试也先读实际驻员，避免确认已成功却重复选人／充能。
-        choose_error = int(
-            getattr(self.task, "arrangement_retry_room", None) == room
-            or room in getattr(self.task, "arrangement_failures", ())
-        )
+        choose_error = int(_requires_direct_retry(self.task, room))
         retry_limit = 1 if room == "train" else 3
         checked = False
         reconcile_after_confirmation = False
@@ -23562,30 +23599,29 @@ class BaseSchedulerSolver(
             selection_attempted = False
             selection_changed = True
             final_observation = None
+            training_overview = None
             entry_intent = None
             read_current_recovery = False
             departure_observed = False
             try:
                 error_count = 0
                 if not skip_enter:
-                    enter_staffing_room(
+                    training_overview = enter_staffing_room(
                         self,
                         room,
-                        allow_overview=(
-                            not choose_error
-                            and not restoring_order
-                            and self.task is not None
-                            and self.task.type != TaskTypes.SWITCH_PRODUCT
-                            and (
-                                self.task.type == TaskTypes.FIAMMETTA
-                                or self._is_ordinary_facility_arrangement(self.task)
-                            )
-                        ),
+                        allow_overview=not choose_error
+                        and overview_route != "direct"
+                        and self._arrangement_overview() is not None,
+                        require_overview=overview_route == "first" and not checked,
                         pending_plan=plan if not new_plan and not checked else None,
                         **({"training_plan": plan[room]} if room == "train" else {}),
                     )
                     if room == "train":
                         self.task.training_skipped_slots = set()
+                        if training_overview is not None:
+                            final_observation = self.get_agent_from_room(
+                                room, training_overview=training_overview
+                            )
                     if room == "train" and not active_overview(self, room):
                         # 实读房态决定可换岗位；自动专精开启时顺路核对专精记录。
                         from arknights_mower.solvers.mastery_reader import (
@@ -24162,6 +24198,10 @@ class BaseSchedulerSolver(
                 same = final_observation is not None and self._room_matches_arrangement(
                     room, plan[room], final_observation
                 )
+                if training_overview is not None and not same:
+                    raise RecognizeError(
+                        "训练室留任核对结果与排班不符，重新检查专精状态"
+                    )
                 if choose_error and same:
                     confirmed_names = [
                         name
@@ -24466,6 +24506,7 @@ class BaseSchedulerSolver(
             except OverviewFallbackDeferred:
                 return False
             except (
+                OverviewEntryUnavailable,
                 MowerExit,
                 DeviceRecoveryError,
                 SharedADBError,
@@ -25163,11 +25204,18 @@ class BaseSchedulerSolver(
             else set()
         )
         self._suppress_dispatchable_arrangement(self.task, plan)
+        # 训练室原位留任只需在总览核对。其他设施调走训练室驻员仍先实读源岗位。
+        keep_training = (
+            "train" in plan
+            and config.conf.mastery_enabled
+            and self._arrangement_overview() is not None
+            and training_roster_matches(self, plan["train"], idle_training_roster(self))
+        )
         if any(
             name in self.op_data.operators
             and self.op_data.operators[name].current_room == "train"
             for room, row in plan.items()
-            if room not in held
+            if room not in held and not (room == "train" and keep_training)
             for name in row
         ) and (
             getattr(self.task, "emergency_staffing", False)
@@ -25310,7 +25358,9 @@ class BaseSchedulerSolver(
                     self.preserve_resting_crafters(plan[dorm_room], dorm_room)
         if not self._prepare_run_order_dorm_departures(plan):
             return False
-        rooms = _arrangement_room_order(
+        overview = self._arrangement_overview()
+        room_order = partial(
+            _arrangement_room_order,
             plan,
             self.op_data,
             prefer_visible=(
@@ -25348,7 +25398,7 @@ class BaseSchedulerSolver(
         )
         new_plan = {}
         facility_observations = {}
-        observation_args = (
+        room_args = (
             {"facility_observations": facility_observations}
             if plan is self.task.plan
             and self._is_ordinary_facility_arrangement(self.task)
@@ -25361,11 +25411,29 @@ class BaseSchedulerSolver(
         )
 
         central_before = central_training_occupants(self)
-        blocked = set()
-        if plan is self.task.plan and getattr(self.task, "arrangement_failures", None):
-            held = self._blocked_arrangement_rooms(self.task)
-            rooms = [room for room in rooms if room not in held]
-        for room in rooms:
+        blocked = (
+            self._blocked_arrangement_rooms(self.task)
+            if plan is self.task.plan
+            and getattr(self.task, "arrangement_failures", None)
+            else set()
+        )
+
+        def switch_to_direct_entry():
+            room_args["overview_route"] = "direct"
+            direct_rooms = [r for r in room_order() if r not in blocked]
+            self.op_data.overview_rooms.difference_update(direct_rooms)
+            return direct_rooms
+
+        rooms = [r for r in room_order(overview=overview) if r not in blocked]
+        if overview is not None and len(rooms) > 1:
+            # 重试房必须进房核对，首次判断跑单让行前就能确定走地图。
+            if _requires_direct_retry(self.task, rooms[0]):
+                rooms = switch_to_direct_entry()
+            else:
+                room_args["overview_route"] = "first"
+        pending_rooms = deque(rooms)
+        while pending_rooms:
+            room = pending_rooms.popleft()
             if room in blocked:
                 continue
             if not new_plan and self._defer_arrangement_for_priority_task(room, plan):
@@ -25387,8 +25455,12 @@ class BaseSchedulerSolver(
             )
             try:
                 new_plan = self.agent_arrange_room(
-                    new_plan, room, plan, get_time=get_time, **observation_args
+                    new_plan, room, plan, get_time=get_time, **room_args
                 )
+            except OverviewEntryUnavailable:
+                rooms = switch_to_direct_entry()
+                pending_rooms = deque(rooms)
+                continue
             except RescueReleasePaddingUnavailable as error:
                 plan[room] = release_row
                 self._retain_failed_task(
@@ -25415,6 +25487,9 @@ class BaseSchedulerSolver(
                         )
                     )
                 raise
+            finally:
+                if room_args.get("overview_route") == "first":
+                    room_args.pop("overview_route")
             if new_plan is False or new_plan is None:
                 self._finish_idle_dorm_shift()
                 refresh_after_central_change(self, central_before)

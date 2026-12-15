@@ -7,6 +7,7 @@ from functools import cache
 from itertools import permutations
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -383,6 +384,137 @@ def four_workplaces(staffed_order):
     ui.solver.task = task
     ui.solver.tasks.append(task)
     return ui, targets, task
+
+
+@pytest.fixture
+def overview_transfer(four_workplaces):
+    from arknights_mower.solvers.staffing_overview import StaffingOverview
+
+    ui, targets, task = four_workplaces
+    s = ui.solver
+    s._overview = StaffingOverview(s)
+    s._overview.titles.update(room_1_1="贸易站1", room_2_2="制造站1")
+    ui.occupants["room_1_1"] = ["图耶"]
+    worker = s.op_data.operators["图耶"]
+    worker.current_room, worker.current_index = "room_1_1", 0
+    return ui, targets, task
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_unavailable_overview_refills_source_before_first_transfer(
+    overview_transfer, retained
+):
+    ui, targets, task = overview_transfer
+    s = ui.solver
+    task.execution_retained = retained
+    start = task.time
+    s._overview.enter = Mock(return_value=False)
+    s.op_data.overview_rooms.update([*targets, "meeting"])
+    assert s.agent_arrange(task.plan) is not False
+    assert [r for event, r, _ in ui.events if event == "staffed"] == (
+        list(targets) if retained else ["room_1_1", "room_2_2", "factory", "contact"]
+    )
+    s._overview.enter.assert_called_once_with("room_2_2")
+    assert s.op_data.overview_rooms == {"meeting"}
+    assert s._overview.pending_plan is None
+    assert {room: ui.occupants[room] for room in targets} == targets
+    assert task.time == start and task.plan == {}
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_overview_failure_rechecks_new_first_room_before_priority_order(
+    overview_transfer, retry
+):
+    ui, targets, task = overview_transfer
+    s = ui.solver
+    if retry:
+        task.arrangement_retry_room = "room_2_2"
+        task.arrangement_retry_count = 1
+    start = task.time
+    s._overview.enter = Mock(return_value=False)
+    s.op_data.overview_rooms.update(targets)
+    ui.base.config.conf.test_mood_calculation = True
+    order = ui.task(
+        time=start + timedelta(seconds=65),
+        task_type=ui.task_type.RUN_ORDER,
+        task_plan={"room_1_1": ["但书"]},
+        meta_data="room_1_1",
+    )
+    s.tasks.append(order)
+    s._defer_arrangement_for_priority_task = Mock(
+        wraps=s._defer_arrangement_for_priority_task
+    )
+    assert s.agent_arrange(task.plan) is False
+    checked = [c.args[0] for c in s._defer_arrangement_for_priority_task.call_args_list]
+    if retry:
+        assert checked == ["room_1_1"]
+        assert task.arrangement_retry_room == "room_2_2"
+        assert task.arrangement_retry_count == 1
+    else:
+        assert checked == ["room_2_2", "room_1_1"]
+    assert task.time == start and task.plan == targets and task in s.tasks
+    s.enter_room.assert_not_called()
+    s.tap_confirm.assert_not_called()
+    s.tasks.remove(order)
+    assert s.agent_arrange(task.plan) is not False
+    assert s._overview.enter.call_count == (0 if retry else 2)
+    assert [r for event, r, _ in ui.events if event == "staffed"] == list(targets)
+    assert not getattr(task, "arrangement_retry_room", None)
+    assert not getattr(task, "arrangement_retry_count", None)
+    assert task.plan == {} and task.time == start
+
+
+def test_overview_resumes_in_card_order_after_moving_a_worker_before_refill(
+    overview_transfer, monkeypatch
+):
+    ui, targets, task = overview_transfer
+    s = ui.solver
+    start = task.time
+
+    def enter(room):
+        # B202 和 B101 能从总览进入，后续办公室单独回退。
+        if room == "contact":
+            return False
+        s._page.update(room=room, open=False)
+        return True
+
+    monkeypatch.setattr(s._overview, "enter", Mock(side_effect=enter))
+    order = ui.task(
+        time=start,
+        task_type=ui.task_type.RUN_ORDER,
+        task_plan={"room_1_1": ["但书"]},
+        meta_data="room_1_1",
+    )
+    confirm = s.tap_confirm.side_effect
+
+    def interrupt(room, new_plan):
+        confirm(room, new_plan)
+        if room == "room_2_2":
+            ui.occupants["room_1_1"] = [""]
+            s.tasks.append(order)
+
+    s.tap_confirm.side_effect = interrupt
+    for _ in range(2):
+        assert s.agent_arrange(task.plan) is False
+        assert task.time == start and task in s.tasks
+        assert task.plan == {k: v for k, v in targets.items() if k != "room_2_2"}
+        assert ui.occupants["room_1_1"] == [""]
+    s.tasks.remove(order)
+    assert s.agent_arrange(task.plan) is not False
+    assert [r for event, r, _ in ui.events if event == "staffed"] == [
+        "room_2_2",
+        "room_1_1",
+        "contact",
+        "factory",
+    ]
+    assert [c.args[0] for c in s._overview.enter.call_args_list] == [
+        "room_2_2",
+        "room_1_1",
+        "contact",
+        "factory",
+    ]
+    assert {room: ui.occupants[room] for room in targets} == targets
+    assert task.time == start and task.plan == {}
 
 
 @pytest.mark.parametrize("retained", [False, True])

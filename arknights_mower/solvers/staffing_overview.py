@@ -16,6 +16,7 @@ from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
 from arknights_mower.utils.selection_order import selection_slot
 from arknights_mower.utils.staffing_overview import (
     FACILITY_ORDER,
+    OverviewReading,
     cards,
     detail_title,
     dorm_names,
@@ -27,6 +28,10 @@ from arknights_mower.utils.staffing_overview import (
     training_idle_on_map,
     work_titles,
 )
+
+
+class OverviewEntryUnavailable(Exception):
+    """首间未能从总览进入，整批换班尚未提交。"""
 
 
 class OverviewFallbackDeferred(Exception):
@@ -121,7 +126,7 @@ class StaffingOverview:
         if solver.scene() != Scene.INFRA_MAIN:
             solver.back_to_infrastructure()
 
-    def _prepare_work_titles(self, rooms):
+    def _prepare_work_titles(self, rooms, *, allow_map=True):
         levels = getattr(self.solver.op_data, "facility_levels", {})
         needed = {
             room for room in rooms if room.startswith("room_") and levels.get(room) != 0
@@ -139,7 +144,7 @@ class StaffingOverview:
             name = getattr(slots[0], "facility", "") if slots else ""
             planned[room] = name or primary.get(room, {}).get("name", "")
         self.titles.update(work_titles(planned=planned))
-        if not needed <= self.titles.keys():
+        if allow_map and not needed <= self.titles.keys():
             # 布局不全时在打开总览前补查一次，避免逐间返回地图。
             self.leave()
             self.work_map_checked = True
@@ -148,13 +153,15 @@ class StaffingOverview:
             except RecognizeError as exc:
                 logger.debug("未能从基建地图补全进驻总览编号：%s", exc)
 
-    def read_order(self, rooms, direct_rooms):
-        """先完成专项进房，再按工作区、休息区的卡片顺序逐间读取。"""
-        self._prepare_work_titles(set(rooms) - direct_rooms)
+    def read_order(self, rooms, direct_rooms, *, allow_map=True):
+        """先完成专项进房，再按工作区、休息区的卡片顺序巡检或换班。"""
+        # 换班要先判断是否给跑单让行，缺失的设施类型留到实际进房时再查。
+        self._prepare_work_titles(set(rooms) - direct_rooms, allow_map=allow_map)
         return sorted(
             rooms,
             key=lambda room: (
                 room not in direct_rooms,
+                room.startswith("dormitory_"),
                 FACILITY_ORDER.get(self.titles.get(room), (len(FACILITY_ORDER), "")),
             ),
         )
@@ -484,7 +491,7 @@ class StaffingOverview:
         solver.enter_room(room)
 
 
-def _idle_training_roster(solver):
+def idle_training_roster(solver):
     # 总览看不到技能专精等级，只能沿用可靠且未受保护的空闲记录。
     state = getattr(solver, "train_room_state", None)
     if (
@@ -502,9 +509,27 @@ def _idle_training_roster(solver):
     return state.support_slot, state.train_slot
 
 
+def training_roster_matches(solver, targets, roster):
+    return (
+        roster is not None
+        and 0 < len(targets) <= len(roster)
+        and all(
+            solver._training_slot_matches(i, target, roster[i])
+            for i, target in enumerate(targets)
+        )
+    )
+
+
 def enter_staffing_room(
-    solver, room, *, allow_overview=True, training_plan=None, pending_plan=None
-):
+    solver,
+    room,
+    *,
+    allow_overview=True,
+    training_plan=None,
+    pending_plan=None,
+    require_overview=False,
+) -> OverviewReading | None:
+    """仅在训练室无需换人时返回两岗读数，不能用它放行换人。"""
     session = getattr(solver, "_overview", None)
     if session is not None:
         # 总览已定位但选人失败，仍须按直接进房的时间判断能否重试。
@@ -520,22 +545,38 @@ def enter_staffing_room(
             pending_plan if allow_overview and room != "train" else None
         )
         expected = None
+        verify_only = False
         if allow_overview and room == "train":
             if training_plan is None:
                 allow_overview = False
-            elif config.conf.mastery_enabled:
-                expected = _idle_training_roster(solver)
-                allow_overview = expected is not None and session.training_idle()
-            elif len(training_plan) > 1 and training_plan[1] != "Current":
-                allow_overview = session.training_idle()
+            elif config.conf.mastery_enabled or (
+                len(training_plan) > 1 and training_plan[1] != "Current"
+            ):
+                if config.conf.mastery_enabled:
+                    expected = idle_training_roster(solver)
+                    allow_overview = expected is not None
+                # 缓存只决定是否先读总览。未查地图时，两岗实读只能确认留任。
+                if allow_overview and session.room is not None:
+                    cached = expected or solver.op_data.get_current_room(room, True)
+                    verify_only = training_roster_matches(solver, training_plan, cached)
+                if allow_overview and not verify_only:
+                    allow_overview = session.training_idle()
         if allow_overview and session.enter(room):
-            if expected is None:
+            if expected is None and not verify_only:
                 return
             reading = session.read(2, False)
             if reading is None:  # read 已进入房间，调用方继续核实专精状态。
                 return
-            if tuple(slot.name for slot in reading.slots) == expected:
-                return
+            actual = tuple(slot.name for slot in reading.slots)
+            if expected is None or actual == expected:
+                if not verify_only:
+                    return
+                if training_roster_matches(solver, training_plan, actual):
+                    return reading
+        elif allow_overview and require_overview:
+            session.leave()
+            session.pending_plan = None
+            raise OverviewEntryUnavailable
         session.leave()
         if allow_overview and room != "train":
             session.enter_detail(room)
