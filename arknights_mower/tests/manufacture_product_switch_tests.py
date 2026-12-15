@@ -1158,6 +1158,60 @@ def test_backup_run_order_conflict_is_checked_before_scheduling(monkeypatch):
     recheck.assert_not_called()
 
 
+def test_startup_order_reuse_does_not_skip_backup_trade_switch():
+    from arknights_mower.solvers.staffing_overview import StaffingOverview
+    from arknights_mower.tests.backup_validation_tests import trade_schedule
+
+    room = "room_1_1"
+    plan = trade_schedule(3, backup="orundum")
+    plan["default_plan"].plan[room][0].replacement.insert(0, "但书")
+    backup = plan["backup_plans"][0]
+    solver = object.__new__(base.BaseSchedulerSolver)
+    solver.op_data = Operators(plan)
+    assert solver.op_data.init_and_validate() is None
+    solver.op_data.update_facility_state(room, "trade", "lmd")
+    order = SchedulerTask(
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data=room,
+        time=datetime.now() + timedelta(hours=1),
+    )
+    solver.tasks = [order]
+    solver.task = None
+    solver._overview = StaffingOverview(solver)
+    solver.defer_backup_plan_until_mood_read = True
+    observation = {"state_summary": ""}
+    solver._open_trade_product_detail = MagicMock()
+    solver._fixed_trade_product = MagicMock(return_value=None)
+    solver._tap_product_point = MagicMock()
+    solver._wait_product_resource = MagicMock()
+    solver.recog = SimpleNamespace(update=MagicMock())
+    solver._read_trade_product_card = MagicMock()
+    assert solver._read_room_trade_strategy(room, "open", observation, None)
+    assert "沿用" in observation["state_summary"]
+    solver._read_trade_product_card.assert_not_called()
+    solver.defer_backup_plan_until_mood_read = False
+
+    for enabled, old, new in [(True, "lmd", "orundum"), (False, "orundum", "lmd")]:
+        backup.trigger = LogicExpression("1", "==", "1" if enabled else "0")
+        assert solver.backup_plan_solver() is False
+        (switch,) = [t for t in solver.tasks if t.type == TaskTypes.SWITCH_PRODUCT]
+        assert switch.pending_product_targets == {room: new}
+        assert solver.op_data.products[room] == old
+        solver._read_trade_product_card.side_effect = [
+            (old, True),
+            (old, True),
+            (new, True),
+        ]
+        solver.switch_base_products([switch])
+        assert solver.op_data.facility_product(room) == new
+        solver.backup_plan_solver()
+        assert solver.op_data.plan_condition == [enabled]
+        assert solver.op_data.products[room] == new
+        assert order not in solver.tasks
+        assert (room in solver.op_data.run_order_rooms) is not enabled
+    assert solver._read_trade_product_card.call_count == 6
+
+
 def test_independent_backup_keeps_old_table_until_product_switch_succeeds(
     monkeypatch,
 ):

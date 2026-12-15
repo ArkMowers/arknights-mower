@@ -694,6 +694,118 @@ def work_layout(staff):
     return staff
 
 
+@pytest.fixture
+def startup_trade(work_layout, incident):
+    s = work_layout
+    room = "room_1_1"
+    s.defer_backup_plan_until_mood_read = True
+    s.op_data.plan[room] = [Room("陈", "", ["但书"], "贸易站")]
+    s.op_data.global_plan["default_plan"].plan[room] = s.op_data.plan[room]
+    s.op_data.facility_levels[room] = 3
+    s.op_data.products[room] = "lmd"
+    s.op_data.update_facility_state(room, "trade", "lmd")
+    s.op_data.refresh_run_order_rooms()
+    order = SchedulerTask(
+        task_type=TaskTypes.RUN_ORDER,
+        time=datetime.now() + timedelta(hours=1),
+        task_plan={room: ["但书"]},
+        meta_data=room,
+    )
+    s.tasks.append(order)
+    incident[1][room] = ["陈"]
+    s.read_screen = Mock(return_value="陈")
+    s.read_accurate_mood = Mock(return_value=18)
+    del s.find_next_task
+    del s.refresh_facility_state
+    s.detect_room_type = Mock(return_value="贸易站")
+    s._work_room_panel = Mock(return_value="open")
+    s._observed_trade_level = Mock(return_value=3)
+    s._wait_drone_interface = Mock()
+    s._read_trade_product_card = Mock(return_value=("lmd", True))
+    s.scene_graph_navigation = Mock()
+    s._can_refresh_idle_dorm_search = Mock(return_value=False)
+    s.swipe_noinertia = Mock()
+    s.tap = Mock()
+    show(s, frame("trade"))
+    return s, room, order
+
+
+@pytest.mark.parametrize("card", ["trade", "orundum", "unreadable"])
+def test_startup_reuses_order_then_checks_unselected_trade_card(startup_trade, card):
+    s, room, order = startup_trade
+    start = order.time
+    s._read_agent_mood(rooms={room})
+    s.enter_room.assert_called_once_with(room)
+    s.read_accurate_mood.assert_called_once()
+    s._wait_drone_interface.assert_not_called()
+    s._read_trade_product_card.assert_not_called()
+    assert s.op_data.get_current_room(room, True) == ["陈"]
+    assert s.op_data.facility_product(room) == "lmd"
+    assert order in s.tasks and order.time == start
+    # 另一间设施已选中。只从同一帧可见的贸易站卡片读取订单，不点击或滚动。
+    img = frame("trade")
+    y = screen.cards(img, "work")["贸易站1"]
+    label = img[y + 61 : y + 105, 656:789]
+    if card == "unreadable":
+        label[:] = 0
+    if card == "orundum":
+        other = frame("orundum")
+        top = screen.cards(other, "work")["贸易站1"]
+        label[:] = other[top + 61 : top + 105, 656:789]
+    show(s, img)
+    session = s._overview
+    session.room = "room_3_1"
+    session.title, session.tab = "贸易站2", "work"
+    assert session.locate() is not None
+    assert s.op_data.facility_product(room) == (
+        "orundum" if card == "orundum" else "lmd"
+    )
+    assert (order in s.tasks) == (card != "orundum")
+    s.tap.assert_not_called()
+    s.swipe_noinertia.assert_not_called()
+    s.recog.update.assert_not_called()
+    s.enter_room.assert_called_once_with(room)
+
+
+def test_overview_does_not_overwrite_newer_trade_switch(startup_trade):
+    s, room, _ = startup_trade
+    s._read_agent_mood(rooms={room})
+    s.op_data.update_facility_state(room, "trade", "orundum")
+    session = s._overview
+    session.room = "room_3_1"
+    session.title, session.tab = "贸易站2", "work"
+    show(s, frame("trade"))
+    assert session.locate() is not None
+    assert s.op_data.facility_product(room) == "orundum"
+
+
+@pytest.mark.parametrize(
+    "case", ["other", "missing", "restoring", "target", "pending", "switch"]
+)
+def test_startup_checks_trade_detail_without_reusable_order(startup_trade, case):
+    s, room, order = startup_trade
+    config.conf.product_switching.enable = True
+    if case == "other":
+        order.meta_data = "room_3_1"
+    elif case == "missing":
+        s.op_data.facility_states.pop(room)
+    elif case == "restoring":
+        order.run_order_restore_pending = True
+    elif case == "target":
+        s.op_data.products[room] = "orundum"
+    elif case == "pending":
+        order.pending_product_targets = {room: "orundum"}
+    else:
+        s.tasks.append(
+            SchedulerTask(
+                task_type=TaskTypes.SWITCH_PRODUCT, meta_data=f"{room},orundum"
+            )
+        )
+    s._read_agent_mood(rooms={room})
+    s._read_trade_product_card.assert_called_once()
+    assert s.op_data.facility_product(room) == "lmd"
+
+
 def test_mood_scan_follows_overview_after_startup_checks(work_layout, monkeypatch):
     from arknights_mower.solvers import mastery_reader
 
