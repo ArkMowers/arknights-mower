@@ -428,3 +428,51 @@ def test_same_room_zero_read_keeps_each_working_countdown(
     )
     solver.enter_room.assert_called_once()
     assert solver.read_time.call_count == 2
+
+
+def test_failed_floor_check_keeps_dorm_recipient_and_waits_for_spare(
+    dispatch_solver, clock
+):
+    from arknights_mower.utils.dorm_recovery import (
+        record_recovery_target,
+        recovery_managers,
+    )
+    from arknights_mower.utils.operators import Operator
+
+    solver = dispatch_solver
+    data = solver.op_data
+    data.runtime_conf = SimpleNamespace(test_mood_calculation=True)
+    room = "dormitory_1"
+    data.add(Operator("安赛尔", "", current_room=room, current_index=0))
+    data.update_detail("薇薇安娜", 0, "central", 0, True)
+    data.update_detail("赫默", 20, "meeting", 0, True)
+    names = data.get_current_room(room, True)
+    stages = calculated_mood.known_operator_stages(data)
+    managers = recovery_managers(data, room, names, stages=stages)
+    record_recovery_target(
+        data, room, data.operators["歌蕾蒂娅"], 2, managers, names, stages
+    )
+    calculated_mood.sync_model(data)
+    assert data.mood_model.single_targets == {"安赛尔": "歌蕾蒂娅"}
+    replacement_check.sync_replacement_checks(solver)
+    check = solver.tasks[0]
+    original = check.time
+    solver.reading.update(mood=0)
+    dispatch(solver, check)
+    failure = check.execution_failure
+    assert "尚无可用候补" in failure["reason"]
+    independent = SchedulerTask(clock.now(), task_type=TaskTypes.DEPOT)
+    solver.tasks.append(independent)
+    for _ in range(3):
+        clock.current += timedelta(seconds=1)
+        calculated_mood.sync_model(data)
+        replacement_check.sync_replacement_checks(solver)
+        solver._resume_failed_tasks()
+        assert find_next_task(solver.tasks) is independent
+        assert check.execution_failure is failure and check.time == original
+    data.update_detail("赫默", 20, "", -1, True)
+    solver._resume_failed_tasks()
+    assert not getattr(check, "execution_failure", None)
+    dispatch(solver, check)
+    assert any(task.plan == {"central": ["赫默"]} for task in solver.tasks)
+    assert data.mood_model.single_targets == {"安赛尔": "歌蕾蒂娅"}
