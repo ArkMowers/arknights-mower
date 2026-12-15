@@ -485,6 +485,37 @@ def test_initial_charge_rechecks_backup_after_room_read(solver, stage):
     assert data.plan_condition == [False]
 
 
+@pytest.mark.parametrize("seconds", [0, 15])
+def test_initial_charge_rechecks_backup_at_dispatch_without_room_read(
+    solver, monkeypatch, seconds
+):
+    from arknights_mower.solvers import base_schedule
+
+    class Clock(datetime):
+        current = datetime.now()
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    data = _configure_fia_backup(solver, "removed")
+    other = data.operators["歌蕾蒂娅"]
+    other.mood, other.depletion_rate, other.time_stamp = 10.001, 1, Clock.now()
+    assert solver._queue_initial_fia()
+    solver.task = solver.tasks.pop()
+    solver.plan_fia()
+    solver.task = solver.tasks[0]
+    assert solver.task.meta_data == "阿罗玛"
+
+    Clock.current += timedelta(seconds=seconds)
+    solver.agent_arrange_room = MagicMock(return_value={})
+    solver.agent_arrange(solver.task.plan)
+    assert solver.agent_arrange_room.call_count == (1 if seconds == 0 else 0)
+    assert data.plan_condition == [False]
+    solver.enter_room.assert_not_called()
+
+
 def test_initial_fia_reuses_cached_wakeup_and_marks_charge(solver, monkeypatch):
     from arknights_mower.utils.scheduler_task import protect_priority_tasks
 

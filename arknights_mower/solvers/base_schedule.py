@@ -25237,8 +25237,9 @@ class BaseSchedulerSolver(
     def agent_arrange(self, plan: tp.BasePlan, get_time=False):
         self._profession_search_pages = {}
         if self._unstarted_fia_charge(self.task, plan):
-            refreshed = self._refresh_fia_candidate_moods([self.task.meta_data])
-            if refreshed and self._initial_fia_uses_backup(self.task):
+            self._refresh_fia_candidate_moods([self.task.meta_data])
+            # 等待执行期间，其他干员的推算心情也可能跨过副表阈值。
+            if self._initial_fia_uses_backup(self.task):
                 targets, room = self._initial_fia_plan()
                 if (
                     room not in plan
@@ -25246,7 +25247,7 @@ class BaseSchedulerSolver(
                     or self.op_data.select_fiammetta_target(targets)
                     != self.task.meta_data
                 ):
-                    logger.info("换人前补读心情后充能目标已变，跳过本次充能")
+                    logger.info("换人前复核发现充能目标或宿舍已变，跳过本次充能")
                     return True
             if self._fia_targets_all_full([self.task.meta_data]):
                 logger.info("菲亚充能目标已满心情，跳过尚未开始的充能")
