@@ -8506,6 +8506,10 @@ class BaseSchedulerSolver(
                     )
         if self._emergency_frozen():
             return
+        self._plan_exhausted_shifts()
+
+    @staffing_batch
+    def _plan_exhausted_shifts(self):
         from arknights_mower.utils.backup_group_tasks import forced_work_groups
 
         working = forced_work_groups(self.op_data)
@@ -8533,8 +8537,15 @@ class BaseSchedulerSolver(
                     is None
                 ):
                     observed_room, observed_index = op.current_room, op.current_index
-                    self.enter_room(observed_room)
+                    enter_staffing_room(
+                        self,
+                        observed_room,
+                        allow_overview=observed_room in _PRODUCTION_ROOMS
+                        or observed_room in ("central", "meeting", "contact"),
+                    )
                     result = self.get_agent_from_room(observed_room, [observed_index])
+                    if not active_overview(self, observed_room):
+                        self.back()
                     observed = (
                         result[observed_index]
                         if 0 <= observed_index < len(result)
@@ -8547,7 +8558,6 @@ class BaseSchedulerSolver(
                         or not isinstance(observed_time, datetime)
                     ):
                         logger.warning(f"干员 {name} 的用尽时间未核实，跳过本次预约")
-                        self.back()
                         continue
                     _time = datetime.now()
                     margin = (
@@ -8574,7 +8584,6 @@ class BaseSchedulerSolver(
                             )
                             - timedelta(minutes=10 + margin)
                         )
-                    self.back()
                     exhausted_time = _time < datetime.now()
                     if exhausted_time:
                         logger.info(
@@ -17754,7 +17763,10 @@ class BaseSchedulerSolver(
                 if pos is None:
                     if not clicks:
                         break
-                    if any(
+                    # 总览换班二次确认后，选人页按钮可能短暂重现。继续等总览，不能提前读驻员。
+                    if not (
+                        template == "arrange_confirm" and active_overview(self, room)
+                    ) and any(
                         self.find(destination)
                         for destination in (
                             "confirm_blue",
@@ -21123,6 +21135,48 @@ class BaseSchedulerSolver(
             names[i] = name
         return names
 
+    def _overview_work_moods(self, room, reading, read_time_index):
+        """返回可细化的用尽心情。无法核实所需期限时返回 None，转入房间精读。"""
+        estimates = {}
+        for i, slot in enumerate(reading.slots):
+            if not slot.name or (i not in read_time_index and slot.name != "菲亚梅塔"):
+                continue
+            if slot.mood and slot.seconds is None:
+                return None
+            if i not in read_time_index or slot.name not in self.op_data.exhaust_agent:
+                continue
+            lower = self.op_data.operators[slot.name].lower_limit
+            # 下限为零时直接使用归零倒计时。只在接近非零下限时细化心情。
+            if lower == 0 or slot.mood > lower + 2:
+                continue
+            estimate = self._overview_exhaust_mood(room, reading, i)
+            if estimate is None:
+                return None
+            estimates[i] = estimate
+        return estimates
+
+    def _overview_exhaust_mood(self, room, reading, index):
+        """倒计时与同房其他驻员均不同时，按用尽干员的消耗速率细化整数心情。"""
+        slot = reading.slots[index]
+        if not slot.seconds or not 0 < slot.mood < 24:
+            return None
+        others = [s.seconds for s in reading.slots if s.name and s.name != slot.name]
+        if not others or any(not t or t == slot.seconds for t in others):
+            return None
+        if self.op_data.get_current_room(room, True) != [s.name for s in reading.slots]:
+            return None
+        from arknights_mower.utils.calculated_mood import sync_model
+
+        model = sync_model(self.op_data, reading.captured_at)
+        moods, rates = model.snapshot(reading.captured_at)
+        rate = rates.get(slot.name) if slot.name in moods else None
+        if rate is None or rate <= 0:
+            return None
+        mood = rate * slot.seconds / 3600
+        if slot.mood <= mood < slot.mood + 1:
+            return mood
+        return None
+
     def get_agent_from_room(
         self,
         room,
@@ -21247,6 +21301,7 @@ class BaseSchedulerSolver(
             or observed_facilities is None
             or room not in observed_facilities
         )
+        exhaust_moods = {}
         if room != "train" and (session := active_overview(self, room)):
             capture_product = (
                 refresh
@@ -21254,21 +21309,14 @@ class BaseSchedulerSolver(
                 and (calculated_mood or self._product_switching_enabled())
             )
             overview = session.read(length, capture_product)
-            if (
-                overview
-                and not retain_dorm_time
-                and room not in ("factory", "train", "recycle")
-                and any(
-                    slot.mood
-                    and slot.seconds is None
-                    and (i in read_time_index or slot.name == "菲亚梅塔")
-                    for i, slot in enumerate(overview.slots)
+            if overview and not retain_dorm_time and room not in ("factory", "recycle"):
+                exhaust_moods = self._overview_work_moods(
+                    room, overview, read_time_index
                 )
-            ):
-                # 有心情但未显示倒计时，任务需要期限时仍进房核实。
-                session.leave()
-                session.enter_detail(room)
-                overview = None
+                if exhaust_moods is None:
+                    session.leave()
+                    session.enter_detail(room)
+                    overview = None
             if overview and capture_product:
                 facility = FACILITY_TYPE_IDS[session.title[:-1]]
                 occupied = any(slot.name for slot in overview.slots)
@@ -21849,7 +21897,7 @@ class BaseSchedulerSolver(
                 )
                 if overview is not None:
                     slot = overview.slots[i]
-                    measured = slot.mood
+                    measured = exhaust_moods.get(i, slot.mood)
                     if retain_dorm_time:
                         data["measured_mood"] = measured
                         # 总览只显示整数，单回速度区间须容纳整点以内的取整误差。
