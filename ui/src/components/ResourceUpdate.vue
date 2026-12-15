@@ -8,9 +8,8 @@ import { usePlanStore } from '@/stores/plan'
 import { useResourceVersionStore } from '@/stores/resourceVersion'
 import { useUpdateProgress } from '@/composables/useUpdateProgress'
 import { getDroppedFile, postManualUpdate } from '@/utils/manualUpdate'
-import '@/styles/updates.css'
 import UpdatePreview from './UpdatePreview.vue'
-import ResourceActivityTimes from './ResourceActivityTimes.vue'
+import ResourceUpdatePanel from './ResourceUpdatePanel.vue'
 import { showResourceUpdateDialog } from '@/utils/updateDialog'
 
 const props = defineProps({ skipInitialCheck: Boolean, compact: Boolean, preview: Object })
@@ -134,105 +133,50 @@ function set_auto_update(checked) {
     class="update-card"
   >
     <UpdatePreview v-if="compact" v-bind="preview" />
-    <div v-if="!compact" class="update-overview">
-      <div class="update-installed">
-        <span class="update-caption" data-settings-label="当前版本">当前版本</span>
-        <strong class="update-version">{{ info.current_display || '未安装' }}</strong>
-        <span v-if="info.current_version" class="update-caption update-version-value">{{
-          info.current_version
-        }}</span>
-      </div>
-      <div class="update-actions">
-        <n-button
-          :loading="loading"
-          :disabled="installing || manual_installing"
-          @click="loadResourceVersion(true)"
-          >检查更新</n-button
-        >
-        <n-button
-          v-if="info.update_available === true"
-          type="primary"
-          :loading="installing"
-          :disabled="!canInstall || manual_installing"
-          @click="request_install"
-          >下载并安装</n-button
-        >
-      </div>
-    </div>
-    <div v-if="!compact" class="update-status" role="status" data-settings-label="最新版本">
-      <template v-if="loading">正在检查最新资源版本…</template>
-      <template v-else-if="info.update_available != null">
-        <n-tag v-if="info.update_available" size="small" :bordered="false" type="warning"
-          >可更新</n-tag
-        >
-        <n-tag v-else size="small" :bordered="false" type="success">已是最新</n-tag>
-        <span v-if="info.remote_display">最新版本 {{ info.remote_display }}</span>
-        <span v-if="info.remote_version" class="update-caption update-version-value">{{
-          info.remote_version
-        }}</span>
-      </template>
-    </div>
-    <ResourceActivityTimes v-if="!compact" :metadata="info.current_metadata" />
-    <n-alert v-if="info.error" type="error" title="资源检查未完成" role="alert">{{
-      info.error
-    }}</n-alert>
-
-    <div v-if="showProgress" class="update-progress" aria-live="polite">
-      <n-progress
-        type="line"
-        :percentage="job.progress ?? 100"
-        :show-indicator="job.progress != null"
-        :processing="installing"
-        :status="
-          job.status === 'error' ? 'error' : job.status === 'success' ? 'success' : 'default'
-        "
-      />
-      <p>{{ job.message || install_message }}</p>
-      <p v-if="job.current" class="update-caption">
-        已下载 {{ (job.current / 1048576).toFixed(1) }} MiB<span v-if="job.total">
-          / {{ (job.total / 1048576).toFixed(1) }} MiB</span
-        >
-      </p>
-      <p v-if="progress_error">{{ progress_error }}</p>
-    </div>
-
-    <n-form
-      v-if="!compact"
-      class="update-preferences"
-      :show-feedback="false"
-      label-placement="left"
+    <ResourceUpdatePanel
+      :info="info"
+      :job="showProgress ? job : null"
+      :compact="compact"
+      :loading="loading"
+      :installing="installing"
+      :can-install="canInstall"
+      :disabled="manual_installing"
+      :install-message="install_message"
+      :progress-error="progress_error"
+      @check="loadResourceVersion(true)"
+      @install="request_install"
     >
-      <n-form-item>
-        <template #label>
-          <span class="settings-row-copy">
-            <span>自动检查更新</span>
-            <span class="settings-row-description">打开 Mower 时自动检查资源包</span>
-          </span>
-        </template>
-        <n-switch
-          :value="resource_update_enable"
-          aria-label="自动检查更新"
-          @update:value="set_auto_check"
-        />
-      </n-form-item>
-      <n-form-item>
-        <template #label>
-          <span class="settings-row-copy">
-            <span>自动更新</span>
-            <span class="settings-row-description">发现新资源包后自动安装</span>
-          </span>
-        </template>
-        <n-switch
-          :value="resource_update_auto_update"
-          aria-label="自动更新"
-          @update:value="set_auto_update"
-        />
-      </n-form-item>
-    </n-form>
-    <p v-if="!compact" class="update-footnote">
-      优先下载 OTA 增量包，不可用时自动下载整包。同一套 Mower
-      的全部实例共用资源包，空闲时自动加载，无需重启 Mower。
-    </p>
+      <template #preferences>
+        <n-form class="update-preferences" :show-feedback="false" label-placement="left">
+          <n-form-item>
+            <template #label>
+              <span class="settings-row-copy">
+                <span>自动检查更新</span>
+                <span class="settings-row-description">打开 Mower 时自动检查资源包</span>
+              </span>
+            </template>
+            <n-switch
+              :value="resource_update_enable"
+              aria-label="自动检查更新"
+              @update:value="set_auto_check"
+            />
+          </n-form-item>
+          <n-form-item>
+            <template #label>
+              <span class="settings-row-copy">
+                <span>自动更新</span>
+                <span class="settings-row-description">发现新资源包后自动安装</span>
+              </span>
+            </template>
+            <n-switch
+              :value="resource_update_auto_update"
+              aria-label="自动更新"
+              @update:value="set_auto_update"
+            />
+          </n-form-item>
+        </n-form>
+      </template>
+    </ResourceUpdatePanel>
     <n-collapse v-if="!compact" class="update-details">
       <n-collapse-item
         title="从本地资源包更新"

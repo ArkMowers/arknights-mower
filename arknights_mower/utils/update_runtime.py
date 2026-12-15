@@ -505,14 +505,16 @@ def submission_lock(directory):
 
 @contextmanager
 def manager_maintenance_lock(directory=None):
-    """Keep software replacement separate from native manager MAA maintenance."""
+    """Keep software replacement separate from native manager maintenance."""
     with ExitStack() as cleanup:
         try:
             cleanup.enter_context(
                 submission_lock(Path(directory or state_dir()) / "manager-maintenance")
             )
         except LockBusyError as exc:
-            raise LockBusyError("多开管理器正在维护 MAA，请完成后再更新 Mower") from exc
+            raise LockBusyError(
+                "多开管理器正在维护 MAA 或更新资源，请完成后再更新 Mower"
+            ) from exc
         yield
 
 

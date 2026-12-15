@@ -75,6 +75,18 @@ class Api(InstanceController):
         super().__init__(storage_path, ready)
         self._window = window
 
+    def install_local_resource(self):
+        window = self._window if self._window is not None else webview.active_window()
+        selection = window.create_file_dialog(
+            webview.FileDialog.OPEN,
+            allow_multiple=False,
+            file_types=("资源包 (*.zip)",),
+        )
+        if not selection:
+            return None
+        path = selection if isinstance(selection, str) else selection[0]
+        return self._start_resource_update(Path(path))
+
     def select_device_path(self, key, current=""):
         from arknights_mower.utils.managed_device import fields
 

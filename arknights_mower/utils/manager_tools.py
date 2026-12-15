@@ -4,7 +4,7 @@ import copy
 import os
 import stat
 import threading
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from time import monotonic, time
 
@@ -69,6 +69,17 @@ def _files(root, deadline, limit=100000):
                     yield path
 
 
+@contextmanager
+def maintenance_lease():
+    with ExitStack() as cleanup:
+        state = runtime.state_dir()
+        with runtime.submission_lock(state):
+            if runtime.active_job():
+                raise ValueError("软件更新或进程操作正在进行，请完成后再维护")
+            cleanup.enter_context(runtime.manager_maintenance_lock(state))
+        yield
+
+
 class ManagerTools:
     def _target(self, idx, target):
         if (
@@ -102,6 +113,8 @@ class ManagerTools:
         with self._lock:
             if self._maintenance_job.get("status") == "running":
                 raise ValueError("请先等待 MAA 维护完成")
+            if self._resource_update.running():
+                raise ValueError("请先等待资源更新完成")
             return software_update.submit(check_id, background)
 
     def get_mower_update_status(self):
@@ -113,6 +126,32 @@ class ManagerTools:
         from . import software_update
 
         return software_update.cancel(job_id)
+
+    def get_resource_version(self, local_only=True):
+        from .resource_pkg import reload_resource_caches_if_changed
+        from .resource_version import check_resource_update
+
+        if type(local_only) is not bool:
+            raise ValueError("资源检查请求无效")
+        reload_resource_caches_if_changed()
+        return check_resource_update(local_only=local_only)
+
+    def get_resource_update_status(self):
+        return self._resource_update.snapshot()
+
+    def start_resource_update(self, expected_version):
+        from .res_version import parse_version
+
+        if not isinstance(expected_version, str) or not parse_version(expected_version):
+            raise ValueError("资源版本无效，请重新检查更新")
+        return self._start_resource_update(expected_version=expected_version)
+
+    def _start_resource_update(self, package_path=None, *, expected_version=None):
+        with self._lock:
+            self._require_maintenance_idle()
+            return self._resource_update.start(
+                package_path=package_path, expected_version=expected_version
+            )
 
     def get_network_settings(self):
         from . import network_settings
@@ -351,9 +390,19 @@ class ManagerTools:
             if os.path.normcase(target) == os.path.normcase(job["target"]):
                 raise ValueError("此实例使用的 MAA 正在更新，请完成后再启动")
 
+    def _maintenance_running(self):
+        return (
+            self._maintenance_job.get("status") == "running"
+            or self._resource_update.running()
+        )
+
     def request_close(self):
         with self._lock:
-            return self._maintenance_job.get("status") != "running"
+            return not self._maintenance_running()
+
+    def _require_maintenance_idle(self):
+        if self._maintenance_running() or runtime.active_job():
+            raise ValueError("已有维护操作正在进行中")
 
     def get_maintenance_status(self):
         with self._lock:
@@ -367,8 +416,7 @@ class ManagerTools:
         ):
             raise ValueError("MAA 维护请求无效")
         with self._operation():
-            if self._maintenance_job["status"] == "running" or runtime.active_job():
-                raise ValueError("已有维护操作正在进行中")
+            self._require_maintenance_idle()
             snapshot = self.get_maa_installations()
             group = next((g for g in snapshot["groups"] if g["target"] == target), None)
             if snapshot["errors"] or group is None:
@@ -403,14 +451,7 @@ class ManagerTools:
 
     def _maa_worker(self, target, channel, component, action, check):
         try:
-            with ExitStack() as cleanup:
-                state = runtime.state_dir()
-                with runtime.submission_lock(state):
-                    if runtime.active_job():
-                        raise ValueError(
-                            "软件更新或进程操作正在进行，请完成后再维护 MAA"
-                        )
-                    cleanup.enter_context(runtime.manager_maintenance_lock(state))
+            with maintenance_lease():
                 self._run_maa_worker(target, channel, component, action, check)
         except Exception as error:
             from .log import logger
