@@ -195,10 +195,8 @@ def confirmation(solver, monkeypatch):
     return state
 
 
-@pytest.mark.parametrize("slow_frames", [(2.5,), (2, 2, 2)])
-def test_slow_selection_frames_cannot_advance_first_confirmation(
-    confirmation, monkeypatch, slow_frames
-):
+@pytest.fixture
+def timed_selection(confirmation, monkeypatch):
     ui = confirmation
     ui.page = "selection"
     ui.selected = ui.task.plan[ROOM].copy()
@@ -211,6 +209,14 @@ def test_slow_selection_frames_cannot_advance_first_confirmation(
     config.conf.run_order_grandet_mode.buffer_time = 8
     # 距出单 23 秒，预定第 15 秒确认。
     ui.task.run_order_calibrated_time = NOW - timedelta(seconds=37)
+    return ui
+
+
+@pytest.mark.parametrize("slow_frames", [(2.5,), (2, 2, 2)])
+def test_slow_selection_frames_cannot_advance_first_confirmation(
+    timed_selection, slow_frames
+):
+    ui = timed_selection
     durations = iter(slow_frames)
     observations = []
     scenes = ui.solver.scene.side_effect
@@ -224,8 +230,54 @@ def test_slow_selection_frames_cannot_advance_first_confirmation(
     ui.solver.scene.side_effect = observe
     ui.solver.tap_confirm(ROOM, {ROOM: ORIGINAL.copy()})
 
-    assert observations[-1] == pytest.approx(14.5)
-    assert ui.first_submission == pytest.approx(15)
+    assert observations[-2:] == pytest.approx([14.5, 15])
+    assert ui.first_submission == pytest.approx(15.1)
+    assert len(ui.clicks) == 1
+
+
+@pytest.mark.parametrize("retained", [True, False])
+def test_network_overlay_during_final_wait_requires_fresh_selection(
+    timed_selection, monkeypatch, retained
+):
+    ui = timed_selection
+    solver = ui.solver
+    # 只有清除缓存后才能看到第 14.8 秒出现的联网遮罩。
+    monkeypatch.setattr(solver_utils, "csleep", solver.sleep.side_effect)
+    solver.sleep = solver_utils.BaseSolver.sleep.__get__(solver)
+    update = solver.recog.update.side_effect
+    scene = solver.scene.side_effect
+    frames = []
+
+    def refresh():
+        update()
+        frames.append(ui.clock.seconds)
+
+    def observe():
+        if 14.8 <= frames[-1] < 15.5:
+            return Scene.CONNECTING
+        return scene()
+
+    def reconnect():
+        assert ui.first_submission is None
+        solver.sleep(0.6)
+        return True
+
+    solver.recog.update.side_effect = refresh
+    solver.scene.side_effect = observe
+    solver.waiting_solver = MagicMock(side_effect=reconnect)
+    solver.require_agent_selection_page = MagicMock()
+    solver.wait_for_arranged_agents = MagicMock(
+        return_value=ui.selected if retained else None
+    )
+
+    solver.tap_confirm(ROOM, {ROOM: ORIGINAL.copy()})
+
+    solver.waiting_solver.assert_called_once_with()
+    solver.wait_for_arranged_agents.assert_called_once_with(
+        ui.selected, quick_check=True
+    )
+    assert solver.choose_agent.call_count == int(not retained)
+    assert ui.first_submission == pytest.approx(15.6)
     assert len(ui.clicks) == 1
 
 

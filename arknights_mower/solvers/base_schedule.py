@@ -17775,7 +17775,7 @@ class BaseSchedulerSolver(
     def _wait_for_run_order_selection(self, room, seconds):
         ready_at = monotonic() + seconds
         profile = self.performance_profile
-        # 截图均值只用于安排末次取图，不改变确认时刻。
+        # 截图均值只用于安排确认前的取图，不改变确认时刻。
         capture = min(profile.transition_timeout, (config.screenshot_avg or 0) / 1000)
         selection = (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
         transition = (Scene.CONNECTING, Scene.LOADING, Scene.UNKNOWN, Scene.UNDEFINED)
@@ -17802,11 +17802,12 @@ class BaseSchedulerSolver(
                     deadline = None
                     continue
                 remaining = ready_at - monotonic()
-                if remaining <= capture:
-                    if remaining > 0:
-                        csleep(remaining)
+                if remaining <= 0:
                     return
-                self.sleep(min(3, remaining - capture))
+                # 核对提前结束时，等到确认时刻再取新帧，避免按旧画面点击。
+                if remaining > capture:
+                    remaining -= capture
+                self.sleep(min(3, remaining))
                 continue
 
             if deadline is None:
