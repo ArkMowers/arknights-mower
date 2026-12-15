@@ -1971,3 +1971,97 @@ def test_natural_recovery_releases_third_bed_bonus_before_the_fifth_timer_update
     names = ("隐德来希", "蜜莓", "结城理", "行铃", "虎狼丸")
     actual = rows([(310, None), (310, None), *samples], names)
     assert observed_recovery_recipient(actual, {"蜜莓": (2, 1)}) == recipient
+
+
+def overview_rows(rate, entries):
+    return [
+        dict(
+            agent=name,
+            measured_mood=mood,
+            mood_error=1,
+            recovery_seconds=seconds,
+            room_recovery_rate=rate,
+        )
+        for name, mood, seconds in entries
+    ]
+
+
+def test_overview_compares_zero_mood_with_the_room_rate():
+    actual = overview_rows(
+        2.4,
+        [
+            ("流明", 24, None),
+            ("闪灵", 24, None),
+            ("歌蕾蒂娅", 0, 27409),
+            ("能天使", 19, 7131),
+            ("蕾缪安", 19, 6641),
+        ],
+    )
+    stages = {"流明": (2, 1), "闪灵": (2, 1)}
+    assert observed_recovery_recipient(actual, stages) == "歌蕾蒂娅"
+    actual[2]["recovery_seconds"] = 38396
+    assert observed_recovery_recipient(actual, stages) is None
+    actual[2]["recovery_seconds"] = None
+    assert observed_recovery_recipient(actual, stages) is None
+
+
+def test_one_timer_can_prove_a_unique_recipient_only_at_the_observed_rate():
+    actual = overview_rows(
+        2.4,
+        [
+            ("流明", 24, None),
+            ("闪灵", 24, None),
+            ("阿罗玛", 2, 24002),
+            ("伺夜", 11, None),
+            ("槐琥", 13, None),
+        ],
+    )
+    stages = {"闪灵": (2, 1)}
+    assert observed_recovery_recipient(actual, stages) == "阿罗玛"
+    actual[1]["room_recovery_rate"] = 2.15
+    assert observed_recovery_recipient(actual, stages) is None
+    for row in actual:
+        row["room_recovery_rate"] = None
+    assert observed_recovery_recipient(actual, stages) is None
+
+
+@pytest.mark.parametrize(
+    "rate,fia_mood,fia_time,seconds,recipient",
+    [
+        (2.15, 24, None, 8251, None),
+        (2.4, 12, 20833, 7708, "鸿雪"),
+        (2.4, 12, None, 7708, None),
+    ],
+)
+def test_overview_shared_bonus_changes_when_fiammetta_is_unfinished(
+    rate, fia_mood, fia_time, seconds, recipient
+):
+    actual = overview_rows(
+        rate,
+        [
+            ("冰酿", 24, None),
+            ("闪灵", 24, None),
+            ("刺玫", 24, None),
+            ("菲亚梅塔", fia_mood, fia_time),
+            ("鸿雪", 17, seconds),
+        ],
+    )
+    stages = {"闪灵": (2, 70), "冰酿": (2, 1), "刺玫": (2, 1)}
+    assert observed_recovery_recipient(actual, stages) == recipient
+
+
+def test_overview_conditional_bonus_requires_its_provider():
+    actual = overview_rows(
+        2.4,
+        [
+            ("流明", 24, None),
+            ("闪灵", 24, None),
+            ("阿罗玛", 3, 23683),
+            ("摩根", 24, None),
+            ("安比尔", 24, None),
+        ],
+    )
+    stages = {"闪灵": (2, 1), "流明": (2, 1), "摩根": (0, 1)}
+    assert observed_recovery_recipient(actual, stages) == "阿罗玛"
+    actual[-1]["agent"] = "推进之王"
+    assert observed_recovery_recipient(actual, stages) is None

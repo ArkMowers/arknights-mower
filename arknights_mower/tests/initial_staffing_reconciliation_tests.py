@@ -283,3 +283,63 @@ def test_initial_correction_preserves_explicit_due_return(monkeypatch, explicit)
         projected.operators[name].is_working() == explicit
         for name in solver.op_data.groups["红松"]
     )
+
+
+def test_matching_startup_roster_still_rotates_before_idle_release(monkeypatch):
+    from arknights_mower.solvers.base_schedule import _arrangement_room_order
+    from arknights_mower.tests import shift_backup_convergence_tests as backup
+    from arknights_mower.utils.scheduler_task import protect_priority_tasks
+
+    s = backup.solver.__wrapped__(monkeypatch)
+    s._initial_staffing_pending = True
+    s.op_data.backup_plans = []
+    s.op_data.plan_condition = []
+    for op in s.op_data.operators.values():
+        op.mood = 3 if op.name in s.op_data.groups["红松"] else 24
+    s._scan_card_moods = MagicMock(side_effect=AssertionError("不能重复扫卡"))
+    release = SchedulerTask(
+        task_type=TaskTypes.RELEASE_DORM,
+        meta_data="能天使",
+        task_plan={"dormitory_1": ["Current"] * 4 + ["Free"]},
+    )
+    s.tasks = [release]
+    assert s._reconcile_initial_staffing()
+    protect_priority_tasks(s.tasks, op_data=s.op_data)
+    task = s.tasks[0]
+    assert task.type == TaskTypes.SHIFT_OFF
+    assert len(s.tasks) == 1
+    s.task = task
+    s._prepare_shift_cycle(task)
+    rooms = _arrangement_room_order(task.plan, s.op_data)
+    assert rooms[-1] == "dormitory_1"
+    assert set(rooms[:-1]) == {"central", "room_1_2"}
+    assert not s._reconcile_initial_staffing()
+    s._scan_card_moods.assert_not_called()
+
+
+def test_urgent_handoff_precedes_ordinary_release_only_while_ready(solver):
+    from arknights_mower.utils.scheduler_task import protect_priority_tasks
+
+    now = datetime.now()
+    release = SchedulerTask(
+        time=now - timedelta(seconds=25),
+        task_type=TaskTypes.RELEASE_DORM,
+        task_plan={"dormitory_3": ["Current"] * 4 + ["Free"]},
+    )
+    support = SchedulerTask(
+        time=now, task_type=TaskTypes.SELF_CORRECTION, task_plan={"meeting": ["能天使"]}
+    )
+    support.exhaust_support = True
+    tasks = [release, support]
+    for _ in range(3):
+        protect_priority_tasks(tasks, time_now=now, op_data=solver.op_data)
+        assert tasks[0] is support
+    support.execution_failure = {"reason": "等待替班"}
+    protect_priority_tasks(tasks, time_now=now, op_data=solver.op_data)
+    assert tasks[0] is release
+    assert tasks[1] is support and support.time == now
+    assert release.time == now - timedelta(seconds=25)
+    del support.execution_failure
+    release.strict_mood_limit = True
+    protect_priority_tasks(tasks, time_now=now, op_data=solver.op_data)
+    assert tasks[0] is release

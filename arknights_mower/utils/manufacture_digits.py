@@ -168,6 +168,45 @@ def _match_adjusted_clock(labels, boxes):
         return clock
 
 
+def read_overview_recovery_rate(image) -> float | None:
+    """宿舍左栏显示基础恢复与全室加成，末位数字靠右对齐。"""
+    if getattr(image, "shape", None) != (42, 187, 3) or image.dtype != np.uint8:
+        return None
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    labels, boxes = _components(cv2.inRange(gray, 0, 147))
+    if not boxes or abs(boxes[-1][0] + boxes[-1][2] - 174) > 3:
+        return None
+    text = ""
+    right = None
+    for x, y, w, h, label in boxes:
+        if right is not None and not 0 <= x - right <= 18:
+            return None
+        right = x + w
+        if 2 <= w <= 5 and 2 <= h <= 5 and 27 <= y <= 31:
+            text += "."
+        elif 12 <= w <= 16 and 12 <= h <= 16 and 12 <= y <= 16:
+            ink = _component_ink(labels, x, y, w, h, label)
+            if not (
+                ink.all(axis=0).any()
+                and ink.all(axis=1).any()
+                and not ink[:4, :4].any()
+            ):
+                return None
+            text += "+"
+        elif 9 <= w <= 18 and 22 <= h <= 24 and 7 <= y <= 11:
+            ink = _component_ink(labels, x, y, w, h, label)
+            digit = _match_digit(ink, 0.12, 0.035)
+            if digit is None:
+                return None
+            text += digit
+        else:
+            return None
+    if not re.fullmatch(r"(?:1\.[6-9]|2(?:\.0)?)\+[0-9](?:\.[0-9]{1,2})?", text):
+        return None
+    rate = round(sum(map(float, text.split("+"))), 2)
+    return rate if rate <= 6 else None
+
+
 def read_overview_timer(image) -> int | None:
     """进驻总览的倒计时右对齐，小时为两位或三位，须读到两个完整冒号。"""
     if getattr(image, "shape", None) != (42, 165, 3) or image.dtype != np.uint8:

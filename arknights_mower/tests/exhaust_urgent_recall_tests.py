@@ -321,3 +321,42 @@ def test_urgent_recall_does_not_exempt_unrelated_shared_request(solver):
         {"group": "其他", "replacement": ["桃金娘"]},
     ]
     assert s._plan_exhaust_support(["机械师", "撷英调香师"], urgent=True) is None
+
+
+@pytest.mark.parametrize(
+    "explicit,move_both", [(False, True), (True, True), (False, False)]
+)
+def test_handoff_skips_only_beds_vacated_by_confirmed_work_moves(
+    solver, explicit, move_both
+):
+    room = "dormitory_1"
+    plan = {
+        room: ["Current", "Current", "Free", "Free", "Current"],
+        "room_2_2": ["苍苔"],
+    }
+    if move_both:
+        plan["contact"] = ["絮雨"]
+    solver._skip_vacated_dorm_fills(plan, {(room, 2)} if explicit else set())
+    assert (room in plan) == (explicit or not move_both)
+    assert solver.op_data.operators["苍苔"].is_resting()
+
+
+def test_admission_projection_marks_only_a_named_bed_change(solver):
+    from datetime import datetime
+
+    room = "dormitory_1"
+    plan = {room: ["Current", "Current", "Current", "Current", "陈"]}
+    solver.task.exhaust_support = True
+    solver.task.plan = plan
+    solver._coordination_admission = MagicMock(
+        side_effect=lambda data, *a, **kw: data.project_arrangements(
+            [{room: ["Current", "Current", "Current", "Current", "机械师"]}]
+        )
+    )
+    assert solver._coordination_support_valid(plan, ["机械师"], now=datetime.now())
+    assert solver.task.temporary_recovery_targets == {(room, 4, "陈")}
+    assert solver.op_data.operators["机械师"].is_working()
+    assert not solver.op_data.operators["陈"].current_room
+    solver._coordination_admission.side_effect = lambda data, *a, **kw: data
+    assert solver._coordination_support_valid(plan, ["机械师"], now=datetime.now())
+    assert not solver.task.temporary_recovery_targets

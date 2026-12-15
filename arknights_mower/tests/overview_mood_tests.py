@@ -61,3 +61,17 @@ def test_invalid_two_digit_mood_is_not_a_single_digit(damage):
     else:
         field[:, :22] = 200
     assert read_overview_mood(field) is None
+
+
+@pytest.mark.parametrize("index,rate", enumerate([2.4, 2.25, 2.15, 3.25]))
+def test_room_recovery_rate_reads_both_terms(index, rate):
+    assert screen.read_overview_recovery_rate(row("recovery", index)) == rate
+
+
+@pytest.mark.parametrize(
+    "start,end", [(41, 53), (56, 61), (88, 104), (132, 137), (157, 175)]
+)
+def test_incomplete_room_rate_is_not_a_different_bonus(start, end):
+    field = row("recovery", 3)
+    field[:, start:end] = 210
+    assert screen.read_overview_recovery_rate(field) is None
