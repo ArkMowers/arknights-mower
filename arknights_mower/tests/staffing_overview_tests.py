@@ -304,6 +304,48 @@ def test_dorm_reading_uses_capture_time_for_recovery(staff, monkeypatch):
     s.read_operator_time.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "first, expected",
+    [
+        ((255, 204, 0), "制造站2"),
+        ((51, 204, 255), "制造站1"),
+        (None, None),
+    ],
+)
+def test_fiammetta_restore_numbers_production_from_map(work_layout, first, expected):
+    s = work_layout
+    room = "room_1_2"
+    s.op_data.plan["room_1_1"][0].facility = "制造站"
+    s.task = SchedulerTask(task_type=TaskTypes.FIAMMETTA, task_plan={room: ["芬"]})
+    s._overview.titles[room] = "制造站2"
+    image = np.zeros((1080, 1920, 3), np.uint8)
+    position = ((1453, 141), (1713, 301))
+    rooms = segment.base(image, position)
+    for key, color in (
+        ("room_1_1", first),
+        (room, (255, 204, 0)),
+        ("room_1_3", (255, 204, 0)),
+    ):
+        if color:
+            x, y = rooms[key][0]
+            image[y : y + 120, x : x + 30] = color
+    show(s, image)
+    s.scene.return_value = Scene.INFRA_MAIN
+    s.find.return_value = position
+    s.tap = Mock(
+        side_effect=lambda *a, **kw: show(
+            s, frame("gold" if first == (255, 204, 0) else "records")
+        )
+    )
+    enter_staffing_room(s, room)
+    if expected is None:
+        s.tap.assert_not_called()
+        s.enter_room.assert_called_once_with(room)
+    else:
+        s.enter_room.assert_not_called()
+        assert s._overview.room == room and s._overview.title == expected
+
+
 def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch):
     from arknights_mower.solvers import base_schedule
     from arknights_mower.utils.operators import Operator

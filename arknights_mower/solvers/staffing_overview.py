@@ -12,6 +12,7 @@ from arknights_mower.utils import config, segment
 from arknights_mower.utils.character_recognize import operator_list, operator_list_train
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
+from arknights_mower.utils.scheduler_task import TaskTypes
 from arknights_mower.utils.selection_order import selection_slot
 from arknights_mower.utils.staffing_overview import (
     FACILITY_ORDER,
@@ -69,6 +70,7 @@ class StaffingOverview:
         self.room = None
         self.pending_plan = None
         self.work_map_checked = False
+        self.fia_work_titles = None
         self.single_production_slot = False
         self.titles = {
             "central": "控制中枢",
@@ -159,12 +161,15 @@ class StaffingOverview:
         )
 
     def _map_work_rooms(self, planned):
+        self.titles.update(self._read_work_map(planned))
+
+    def _read_work_map(self, planned):
         solver = self.solver
         for attempt in range(2):
             if solver.scene() != Scene.INFRA_MAIN or not (
                 pos := solver.find("control_central")
             ):
-                return
+                return {}
             rooms = segment.base(solver.recog.img, pos)
             left = int(rooms["room_2_1"][0][0])
             if left < 0 and not attempt:
@@ -172,14 +177,28 @@ class StaffingOverview:
                     (750, 540), (min(900, 60 - left), 0), interval=0.5
                 )
                 continue
-            self.titles.update(work_titles(solver.recog.img, rooms, planned=planned))
-            return
+            return work_titles(solver.recog.img, rooms, planned=planned)
 
     def enter(self, room):
         solver = self.solver
-        if room.startswith("room_") and room not in self.titles:
-            self._prepare_work_titles([room])
-        if room not in self.titles:
+        titles = self.titles
+        if room.startswith("room_"):
+            if (
+                getattr(getattr(solver, "task", None), "type", None)
+                == TaskTypes.FIAMMETTA
+            ):
+                # 恢复原班时，排在目标前面的生产设施改建也会改变总览编号。
+                if self.fia_work_titles is None:
+                    self.leave()
+                    try:
+                        self.fia_work_titles = self._read_work_map(None)
+                    except RecognizeError as exc:
+                        logger.debug("未能核实充能后恢复原班的设施编号：%s", exc)
+                        self.fia_work_titles = {}
+                titles = self.fia_work_titles
+            elif room not in titles:
+                self._prepare_work_titles([room])
+        if room not in titles:
             self.leave()
             return False
         if self.room is None:
@@ -191,7 +210,7 @@ class StaffingOverview:
         new_dorm = room.startswith("dormitory_") and self.room != room
         self.room = room
         self.single_production_slot = False
-        self.title = self.titles[room]
+        self.title = titles[room]
         self.tab = "rest" if room.startswith("dormitory_") else "work"
         if not self._open_tab():
             logger.debug("进驻总览未确认 %s 所在页签", room)
