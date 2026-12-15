@@ -1334,16 +1334,18 @@ class DroidCastTests(unittest.TestCase):
         self.assertEqual(self.android.forwards, {})
         self.assertFalse(any(args[0] == "uninstall" for args in self.android.commands))
 
-    def test_wrong_actual_frame_is_rejected_without_switch_or_restart(self):
+    def test_half_size_droidcast_frame_rebuilds_once_then_uses_verified_adb(self):
         self.http.data = cv2.imencode(".png", np.zeros((540, 960, 3), np.uint8))[
             1
         ].tobytes()
-        result = self.control.capture()
-        self.assertEqual(result.error.code, "frame_size_mismatch")
-        # A deterministic size error is terminal: the first helper answered, so
-        # no rebuild and no second helper may follow.
-        self.assertEqual(len(self.android.processes), 1)
-        self.assertEqual(self.simulator.actions, [])
+        self.assert_adb_degraded(
+            self.control.capture(), "droidcast_frame_failed", "960×540"
+        )
+        self.assertEqual(len(self.android.processes), 2)
+        self.assertEqual(self.android.processes[0].terminated, 1)
+        self.assertEqual(self.control.settings_status()["error"]["action"], "retry")
+        self.assert_adb_degraded(self.control.capture(), "droidcast_frame_failed")
+        self.assertEqual(len(self.http.calls), 2)
 
     def test_cleanup_failure_still_closes_host_process_forward_and_http(self):
         self.assertTrue(self.control.capture().ok)

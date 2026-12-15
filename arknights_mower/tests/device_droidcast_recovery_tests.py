@@ -90,16 +90,19 @@ def ready_after_restart(adb_path, serial, timeout):
 
 
 @droidcast_session
-def test_portrait_capture_restarts_only_after_reconnects_fail(ui_session):
+@pytest.mark.parametrize("dimensions", [(1080, 1920), (960, 540)])
+def test_wrong_size_on_both_backends_restarts_only_after_reconnects_fail(
+    ui_session, dimensions
+):
     env = ui_session
-    portrait = np.zeros((1920, 1080, 3), dtype=np.uint8)
+    width, height = dimensions
+    invalid = np.zeros((height, width, 3), dtype=np.uint8)
     landscape = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    env.handle.capture_frame = Mock(side_effect=[portrait, landscape])
+    env.handle.capture_frame = Mock(side_effect=[invalid, landscape])
     env.session.adb.standard_frame_size = lambda adb, serial, timeout: (
-        (1080, 1920) if serial == "USB-A" else (1920, 1080)
+        dimensions if serial == "USB-A" else (1920, 1080)
     )
-    assert env.control.capture().error.code == "frame_size_mismatch"
-    assert not env.control.recover().ok
+    assert env.control.capture().error.code == "frame_failed"
     assert env.session.adb.actions == ["USB-A"] * env.session.policy.attempts
     assert not env.simulator.actions
     result = env.control.recover()
@@ -289,7 +292,9 @@ def restarted_droidcast(env):
 
 
 @droidcast_session
-@pytest.mark.parametrize("response", ["empty", "bad_image", "decoder_error"])
+@pytest.mark.parametrize(
+    "response", ["empty", "bad_image", "decoder_error", "half_size"]
+)
 def test_invalid_droidcast_response_after_restart_uses_standard_frame(
     ui_session, monkeypatch, response
 ):
@@ -298,6 +303,10 @@ def test_invalid_droidcast_response_after_restart_uses_standard_frame(
     env = ui_session
     helper, frame = restarted_droidcast(env)
     helper.http.data = b"" if response == "empty" else b"broken image"
+    if response == "half_size":
+        helper.http.data = cv2.imencode(".png", np.zeros((540, 960, 3), np.uint8))[
+            1
+        ].tobytes()
     if response == "decoder_error":
         monkeypatch.setattr(
             cv2, "imdecode", Mock(side_effect=cv2.error("decode failed"))
@@ -373,6 +382,7 @@ def test_refused_droidcast_start_keeps_fallback_across_deadline(
     "stage",
     [
         "preflight",
+        "preflight_size",
         "rebind",
         "capture",
         "dead_input",
@@ -385,6 +395,7 @@ def test_restart_degrades_only_screenshot_and_retains_input(
     ui_session, monkeypatch, stage
 ):
     from arknights_mower.utils.device.droidcast import DroidCastError
+    from arknights_mower.utils.device.screenshot_backend import SIZE_GUIDANCE
 
     env = ui_session
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
@@ -414,13 +425,18 @@ def test_restart_degrades_only_screenshot_and_retains_input(
     check = env.control._check_profile
 
     def preflight(profile):
-        if stage == "preflight" and profile.screenshot_backend == "droidcast":
+        if (
+            stage in {"preflight", "preflight_size"}
+            and profile.screenshot_backend == "droidcast"
+        ):
             return PreflightResult(
                 False,
                 "windows",
                 "failed",
                 profile.last_serial,
-                error=PreflightError(helper_error.code, str(helper_error)),
+                error=PreflightError("frame_size_mismatch", f"960×540。{SIZE_GUIDANCE}")
+                if stage == "preflight_size"
+                else PreflightError(helper_error.code, str(helper_error)),
             )
         result = check(profile)
         if stage == "wrong_serial" and profile.screenshot_backend == "adb_gzip":
@@ -452,7 +468,13 @@ def test_restart_degrades_only_screenshot_and_retains_input(
     assert (
         env.control.settings_status()["screenshot_backend"]["effective"] == "adb_gzip"
     )
-    assert env.control.settings_status()["error"]["code"] == "droidcast_http_failed"
+    error = env.control.settings_status()["error"]
+    if stage == "preflight_size":
+        assert error["code"] == "droidcast_frame_failed"
+        assert "960×540" in error["message"]
+        assert SIZE_GUIDANCE not in error["message"]
+    else:
+        assert error["code"] == "droidcast_http_failed"
     assert env.conf.device.screenshot_backend == "droidcast"
     assert env.control.capture().value is frame
     assert env.control.capture_once() is frame

@@ -741,20 +741,20 @@ class Device:
                         self.profile, self.client.adb_bin, self.device_id
                     )
                 capture = self._ld_capture
-            return self._validated(capture.capture_frame())
+            return validate_frame(capture.capture_frame())
         if backend == "mumu_ipc":
             with getattr(self, "_resource_lock", nullcontext()):
                 self._check_open()
                 if getattr(self, "_mumu_capture", None) is None:
                     self._mumu_capture = MuMuCaptureSession(self.profile)
                 capture = self._mumu_capture
-            return self._validated(capture.capture_frame())
+            return validate_frame(capture.capture_frame())
         if backend == "adb_gzip":
             return self._capture_adb_frame()
         if backend == "droidcast":
             if getattr(self, "_droidcast", None) is None:
                 self.start_droidcast()
-            return self._validated(self._droidcast.capture_frame())
+            return validate_frame(self._droidcast.capture_frame())
         if backend == "custom":
             from arknights_mower.utils.device.preflight_io import custom_capture_argv
 
@@ -799,17 +799,6 @@ class Device:
                     self.client.adb_bin, self.device_id
                 )
         return capture.capture_frame()
-
-    @staticmethod
-    def _validated(frame):
-        """Classify an owned helper frame here, where the backend is known.
-
-        A helper that answered with the wrong size has already done its own
-        bounded rebuild, so the size error must reach the caller as a terminal
-        verdict instead of entering the generic retry path.
-        """
-        validate_frame(frame)
-        return frame
 
     def rebuild_screenshot(self):
         """Release/recreate only resources belonging to the selected capture."""
@@ -864,7 +853,7 @@ class Device:
             budget_sleep(0)
             try:
                 control = getattr(self, "session_control", None)
-                img = self._validated(
+                img = validate_frame(
                     control.capture_once()
                     if control is not None
                     else self.capture_frame()
