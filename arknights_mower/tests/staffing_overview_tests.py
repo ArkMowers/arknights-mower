@@ -304,6 +304,106 @@ def test_dorm_reading_uses_capture_time_for_recovery(staff, monkeypatch):
     s.read_operator_time.assert_not_called()
 
 
+def test_fiammetta_restore_uses_complete_plan_without_map_lookup(work_layout):
+    s = work_layout
+    room = "room_1_2"
+    s.task = SchedulerTask(task_type=TaskTypes.FIAMMETTA, task_plan={room: ["芬"]})
+    s._overview.room = "central"
+    show(s, frame("records"))
+
+    enter_staffing_room(s, room)
+
+    s.back.assert_not_called()
+    s.find.assert_not_called()
+    s.enter_room.assert_not_called()
+    assert s._overview.room == room and s._overview.title == "制造站1"
+
+
+def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.utils.operators import Operator
+
+    s = staff
+    room = "dormitory_2"
+    target = "歌蕾蒂娅"
+    original = ["梓兰", "安赛尔", "菲亚梅塔", "芬", "夜刀"]
+    charge = [target, "菲亚梅塔"]
+    s.op_data.add(Operator("菲亚梅塔", room, index=2))
+    s.op_data.plan[room][2] = Room("菲亚梅塔", "", [target])
+    s.op_data.operators["黑角"]._current_room = ""
+    op = s.op_data.operators[target]
+    op._current_room, op.current_index, op.depletion_rate = "central", 0, 1.5
+    for i, name in enumerate(original):
+        resident = s.op_data.operators[name]
+        resident._current_room, resident.current_index = room, i
+    monkeypatch.setattr(base_schedule, "save_agent_action", Mock())
+    del s.get_agent_from_room
+    s._overview.room = room
+    show(s, frame("dorm"))
+    s.require_agent_selection_page = Mock()
+    s.scene.return_value = Scene.INFRA_ARRANGE_ORDER
+    s.find = lambda key, **kw: (
+        True if key == "confirm_blue" and not screen.overview_tab(s.recog.img) else None
+    )
+
+    def tap(point, **kwargs):
+        assert point == (1020, 515)
+        page = np.zeros_like(s.recog.img)
+        page[134:202, 40:220] = title_samples()[9, :, :180]
+        show(s, page)
+
+    sampled = []
+
+    def read(length, need_product):
+        assert screen.overview_tab(s.recog.img) == "rest"
+        slots = [screen.Slot(n, 24) for n in occupants]
+        if s.tap_confirm.called:
+            seconds = 238 if occupants == charge else 187
+            slots[occupants.index("菲亚梅塔")] = screen.Slot("菲亚梅塔", 23, seconds)
+        slots.extend([screen.Slot()] * (length - len(slots)))
+        sampled.append(datetime.now())
+        return screen.OverviewReading(tuple(slots), sampled[-1], None)
+
+    def confirm(name, previous):
+        assert name == room
+        occupants[:] = s.choose_agent.call_args.args[0]
+        show(s, frame("dorm"))
+
+    occupants = original.copy()
+    s.tap = tap
+    s._overview.read = read
+    s.tap_confirm.side_effect = confirm
+    s.task = SchedulerTask(
+        task_type=TaskTypes.FIAMMETTA, task_plan={room: charge.copy()}, meta_data=target
+    )
+    s.tasks = [s.task]
+    restore = s.agent_arrange_room({}, room, s.task.plan)
+    assert restore == {room: original, "central": [target]}
+    assert occupants == charge
+    assert s.task.fia_charge_confirmed
+    fia = s.op_data.operators["菲亚梅塔"]
+    assert fia.dorm_recovery_observation == (
+        (room, 1),
+        sampled[-1],
+        sampled[-1] + timedelta(seconds=238),
+    )
+    assert op.mood == 24 and op.depletion_rate == 1.5
+    s.task = SchedulerTask(task_type=TaskTypes.FIAMMETTA, task_plan=restore)
+    s.tasks = [s.task]
+    s.agent_arrange_room({}, room, s.task.plan)
+    assert occupants == original
+    assert fia.dorm_recovery_observation == (
+        (room, 2),
+        sampled[-1],
+        sampled[-1] + timedelta(seconds=187),
+    )
+    assert s.op_data.get_current_room(room) == original
+    assert s.require_agent_selection_page.call_count == 2
+    s.enter_room.assert_not_called()
+    s.turn_on_room_detail.assert_not_called()
+    s.read_operator_time.assert_not_called()
+
+
 def test_arrange_from_overview_and_read_back_empty_station(staff):
     s = staff
     room = "room_3_2"
