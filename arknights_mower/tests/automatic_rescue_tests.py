@@ -2533,10 +2533,16 @@ def test_absent_rescue_run_orders_do_not_inherit_normal_runners(solver):
     assert solver.op_data.run_order_replacements("room_1_1") == [["但书"]]
 
 
-def test_initial_full_fia_without_cached_task_precedes_rescue_evaluation(solver):
+@pytest.mark.parametrize("rescue", [False, True])
+def test_initial_full_fia_without_cached_task_precedes_rescue_evaluation(
+    solver, rescue
+):
     setup_startup(solver)
-    solver.check_fia = lambda: ([PRIMARY[-1]], "dormitory_1")
-    config.conf.automatic_rescue_enable = True
+    solver.check_fia = MagicMock(return_value=([PRIMARY[-1]], "dormitory_1"))
+    solver._emergency_admit = MagicMock()
+    config.conf.automatic_rescue_enable = rescue
+    config.conf.test_mood_calculation = not rescue
+    solver.defer_backup_plan_until_mood_read = True
     solver.op_data.operators["菲亚梅塔"] = Operator(
         "菲亚梅塔",
         "dormitory_1",
@@ -2547,6 +2553,8 @@ def test_initial_full_fia_without_cached_task_precedes_rescue_evaluation(solver)
         time_stamp=NOW,
         replacement=[PRIMARY[-1]],
     )
+    if not rescue:
+        solver.op_data.mood_model.observe("菲亚梅塔", 24, NOW)
     solver._emergency_startup()
     assert solver._emergency_startup_pending
     task = next(task for task in solver.tasks if getattr(task, "initial_fia", False))
@@ -2577,9 +2585,28 @@ def test_initial_full_fia_without_cached_task_precedes_rescue_evaluation(solver)
 
     # 充能流程结束后，原初始化继续并重新评估普通排班。
     solver.tasks.remove(task)
+    restore = SchedulerTask(
+        NOW,
+        task_type=TaskTypes.FIAMMETTA,
+        initial_fia=True,
+        task_plan={"dormitory_1": ["菲亚梅塔"]},
+    )
+    solver.tasks.append(restore)
     solver._emergency_startup()
+    solver.backup_plan_solver.assert_not_called()
+    solver._emergency_admit.assert_not_called()
+    solver.tasks.remove(restore)
+    solver.op_data.operators["菲亚梅塔"].mood = 0
+    if not rescue:
+        solver.op_data.mood_model.observe("菲亚梅塔", 0, NOW)
+    solver._emergency_startup()
+    solver._read_agent_mood.assert_called_once()
+    solver._read_initial_card_mood.assert_called_once()
+    assert not solver.defer_backup_plan_until_mood_read
     assert not solver._emergency_startup_pending
+    solver.check_fia.assert_called_once()
     solver.backup_plan_solver.assert_called_once()
+    solver._emergency_admit.assert_called_once()
 
 
 @pytest.mark.parametrize("normal_cover_available", [False, True])

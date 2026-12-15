@@ -25247,6 +25247,9 @@ class BaseSchedulerSolver(
             and getattr(self.task, "arrangement_failures", None)
             else set()
         )
+        if getattr(self.task, "product_switched_before_arrangement", False):
+            # 产物核对可能停在设施列表，先回地图再核实训练岗位或打开总览。
+            self.back_to_infrastructure()
         self._suppress_dispatchable_arrangement(self.task, plan)
         # 训练室原位留任只需在总览核对。其他设施调走训练室驻员仍先实读源岗位。
         keep_training = (
