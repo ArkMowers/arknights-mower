@@ -3770,11 +3770,55 @@ class BaseSchedulerSolver(
                 self.tasks.append(SchedulerTask(time=wake_at))
         return True
 
+    def _initial_fia_plan(self):
+        """在副表副本上选充能名单，充能地点沿用实读宿舍。"""
+        data = self.op_data
+        if self._emergency_frozen():
+            return self.check_fia()
+        fia = data.operators.get("菲亚梅塔")
+        if not fia or not fia.current_room.startswith("dorm") or fia.current_index < 0:
+            return None, None
+        if not any(
+            room.startswith("dorm")
+            for backup in data.backup_plans
+            for room in backup.plan
+        ):
+            targets, _ = self.check_fia()
+            return targets, fia.current_room
+
+        projected = copy.deepcopy(data, {id(data.eval_model): data.eval_model})
+        projected._projection_now = datetime.now()
+        seen = {tuple(projected.plan_condition)}
+        while True:
+            selection = self._evaluate_backup_selection(projected)
+            conditions = selection.conditions
+            if conditions == projected.plan_condition:
+                break
+            if tuple(conditions) in seen:
+                logger.warning("副表条件循环，跳过初始充能")
+                return None, None
+            seen.add(tuple(conditions))
+            if error := projected.swap_plan(
+                conditions, refresh=True, backup_group=selection.group_id
+            ):
+                logger.warning("副表预演失败，跳过初始充能：%s", error)
+                return None, None
+        planned = projected.operators.get(fia.name)
+        if not planned or not planned.room.startswith("dorm"):
+            return None, None
+        if any(name not in data.operators for name in planned.replacement):
+            logger.warning("副表充能名单含未观测干员，跳过初始充能")
+            return None, None
+        return planned.replacement, fia.current_room
+
     def plan_fia(self):
         if getattr(self.task, "fia_return_queued", False):
             self.skip()
             return
-        fia_plan, fia_room = self.check_fia()
+        if getattr(self.task, "initial_fia", False):
+            fia_plan, fia_room = self._initial_fia_plan()
+        else:
+            fia_plan, fia_room = self.check_fia()
         if fia_room is None or fia_plan is None:
             return
         self._refresh_fia_candidate_moods(fia_plan)
@@ -3978,12 +4022,15 @@ class BaseSchedulerSolver(
         targets, room = self.check_fia()
         fia = self.op_data.operators.get("菲亚梅塔")
         if (
-            not targets
-            or not room
-            or fia is None
+            fia is None
             or (dorm_candidate_mood(self.op_data, fia.name) or 0) < 24
             or not fia.current_room.startswith("dorm")
             or fia.current_index < 0
+        ):
+            return False
+        # 已启用的副表可能撤下了菲亚梅塔，启动实读后还可能切回原表。
+        if (not targets or not room) and (
+            self._emergency_frozen() or not self.op_data.backup_plans
         ):
             return False
         existing = [task for task in self.tasks if task.type == TaskTypes.FIAMMETTA]

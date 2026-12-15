@@ -204,7 +204,7 @@ When switching overview tabs, the scheduler retries the tap once if two consecut
 
 When the staffing overview remains open after the startup checks, the scheduler opens the [mood scan](#idle-card-mood-filter) from the last confirmed ordinary facility or dormitory. It waits for the selection page title within the existing transition deadline. A different facility name or number requires room verification.
 
-If Fiammetta charges an operator during initialization, the scheduler waits for the original roster to return before evaluating Backup Plans. It uses the readings from the exchange and restoration without repeating the facility pass or the initial selection-page scan.
+After the startup scan, the scheduler previews Backup Plans that can change Fiammetta’s charging list. It uses the resulting candidate order in her observed dormitory and skips the charge if the preview removes her. This preview leaves staffing and products unchanged. Once the original roster returns, the scheduler evaluates Backup Plans with the updated mood readings. It repeats neither the facility pass nor the initial selection-page scan. A new startup requires a fresh scan.
 
 Overview countdowns accept two or three hour digits. The manufacturing label “作战记录” identifies “中级作战记录”, the only Battle Record recipe available in the Scheduling Plan. When the scheduler needs a product and the label leaves the recipe unknown, it checks the facility directly.
 

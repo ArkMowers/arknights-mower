@@ -736,6 +736,8 @@ def simulate(saved):
                 or config.conf.test_mood_calculation
                 or bool(saved and saved.get("automatic_rescue_state"))
             )
+            # 同一调度器重新启动时，上一轮的充能检查不能替代本次巡检。
+            base_scheduler._initial_fia_checked = False
             base_scheduler._initial_staffing_pending = (
                 not saved
                 or bool(saved.get("_process_crash_no_snapshot"))

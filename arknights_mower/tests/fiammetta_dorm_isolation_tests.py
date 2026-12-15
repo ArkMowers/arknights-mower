@@ -9,7 +9,9 @@ import pytest
 from arknights_mower.tests import dorm_group_tests
 from arknights_mower.tests.choose_agent_filter_tests import selection_solver
 from arknights_mower.utils import config
-from arknights_mower.utils.operators import Operator
+from arknights_mower.utils.logic_expression import LogicExpression
+from arknights_mower.utils.operators import Operator, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 ROOM = "dormitory_1"
@@ -348,6 +350,71 @@ def test_initial_fia_requires_measured_full_mood_and_targets(
         assert solver.tasks[0].type == TaskTypes.FIAMMETTA
     assert not solver._queue_initial_fia()
     assert len(solver.tasks) == int(expected)
+
+
+@pytest.mark.parametrize(
+    "placement", ["same", "moved", "removed", "inactive", "restored"]
+)
+def test_initial_charge_uses_backup_targets_in_observed_dorm(solver, placement):
+    targets = ["阿罗玛", "歌蕾蒂娅"]
+    slot = Room("菲亚梅塔", "", targets[::-1])
+    backup = {ROOM: [slot if placement == "same" else Room("流明", "", [])]}
+    if placement == "moved":
+        backup["dormitory_2"] = [slot]
+    default = {
+        "central": [Room("歌蕾蒂娅", "", ["陈"]), Room("阿罗玛", "", ["红"])],
+        ROOM: [
+            Room("菲亚梅塔", "", targets),
+            Room("冰酿", "", []),
+            *[Room("Free", "", []) for _ in range(3)],
+        ],
+        "dormitory_2": [
+            Room("杜林", "", []),
+            Room("闪灵", "", []),
+            *[Room("Free", "", []) for _ in range(3)],
+        ],
+    }
+    solver.global_plan = {
+        "default_plan": Plan(default, PlanConfig("", "", "")),
+        "backup_plans": [
+            Plan(
+                backup,
+                PlanConfig("", "", ""),
+                trigger=LogicExpression(
+                    "op_data.operators['歌蕾蒂娅'].current_mood()", "<", "10"
+                ),
+            )
+        ],
+    }
+    solver.op_data = data = Operators(solver.global_plan)
+    assert not data.init_and_validate()
+    for op in data.operators.values():
+        op._current_room, op.current_index = op.room, op.index
+        op.mood = 24 if op.name == "菲亚梅塔" else 2
+        op.time_stamp = datetime.now()
+    restored = placement == "restored"
+    if restored:
+        assert not data.swap_plan([True], refresh=True)
+        assert solver.check_fia() == (None, None)
+    solver.defer_backup_plan_until_mood_read = True
+    solver._refresh_fia_candidate_moods = MagicMock()
+    assert solver._queue_initial_fia()
+    solver.task = solver.tasks.pop()
+    if placement in ("inactive", "restored"):
+        data.operators["歌蕾蒂娅"].mood = 24
+    solver.plan_fia()
+
+    assert data.plan_condition == [restored]
+    assert solver.check_fia() == ((None, None) if restored else (targets, ROOM))
+    if placement == "removed":
+        assert not solver.tasks
+        solver._refresh_fia_candidate_moods.assert_not_called()
+    else:
+        target = "阿罗玛" if placement in ("inactive", "restored") else "歌蕾蒂娅"
+        assert [task.plan for task in solver.tasks] == [{ROOM: [target, "菲亚梅塔"]}]
+        assert solver.tasks[0].initial_fia
+        data.operators[target].mood = 24
+        assert solver._evaluate_backup_selection().conditions == [False]
 
 
 def test_initial_fia_reuses_cached_wakeup_and_marks_charge(solver, monkeypatch):
