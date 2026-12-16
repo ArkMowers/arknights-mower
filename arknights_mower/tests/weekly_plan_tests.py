@@ -169,6 +169,77 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             self.assertEqual(saved["plans"]["活动"][0]["stage"], ["1-7", "NEXT-1"])
             self.assertEqual(saved["plans"]["常规"], original["plans"]["常规"])
 
+    def test_saving_new_activity_drops_only_the_previous_opening_switch_time(self):
+        with self.automatic_switch_fixture(switch_time=200) as (path, state, data, _):
+            data["activity_fallback_end_times"] = {"活动": 200}
+            data["activity_fallback_switch_times"]["常规"] = 180
+            self.manager._write_weekly_plans(data)
+            new = _activity_stage("NEW-1", 300)
+            new["endTs"]["startTs"] = 201
+            plan = [{"weekday": "周一", "stage": ["NEW-1", "1-7"]}]
+            with (
+                patch("arknights_mower.data.stage_data_full", [new]),
+                patch.object(
+                    self.manager, "_current_server_timestamp", return_value=210
+                ),
+            ):
+                self.assertTrue(self.manager.create_or_update_plan("活动", plan))
+            saved = yaml.safe_load(path.read_text())
+            self.assertEqual(saved["activity_fallback_switch_times"], {"常规": 180})
+            self.assertEqual(saved["activity_fallback_end_times"], {"活动": 300})
+            self.assertEqual(saved["activity_fallbacks"], {"活动": "常规"})
+            self.assertEqual(saved["plans"]["活动"], plan)
+            self.assertEqual(state["active_weekly_plan"], "活动")
+
+    def test_saved_switch_before_all_selected_openings_cannot_end_new_activity(self):
+        with self.automatic_switch_fixture(switch_time=99) as (path, state, data, _):
+            data["activity_fallback_end_times"] = {"活动": 300}
+            self.manager._write_weekly_plans(data)
+            stages = [_activity_stage("ACT-1", 200), _activity_stage("NEXT-1", 300)]
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(stages, now=100)
+            )
+            self.assertNotIn(
+                "activity_fallback_switch_times", yaml.safe_load(path.read_text())
+            )
+            self.assertEqual(state["active_weekly_plan"], "活动")
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan([], now=299)
+            )
+            result = self.manager.maybe_switch_expired_activity_plan([], now=300)
+            self.assertEqual(result["switch_ts"], 300)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+
+    def test_custom_switch_before_a_preloaded_activity_still_runs_on_time(self):
+        with self.automatic_switch_fixture(switch_time=99) as (_, state, _, _):
+            stages = [_activity_stage("ACT-1", 200)]
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(stages, now=98)
+            )
+            result = self.manager.maybe_switch_expired_activity_plan(stages, now=99)
+            self.assertEqual(result["switch_ts"], 99)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+
+    def test_cached_end_without_start_keeps_custom_switch(self):
+        with self.automatic_switch_fixture(switch_time=99) as (_, state, data, _):
+            data["activity_stage_end_times"] = {"活动": {"ACT-1": 200}}
+            self.manager._write_weekly_plans(data)
+            result = self.manager.maybe_switch_expired_activity_plan(
+                [_activity_stage("NEXT-1", 300)], now=110
+            )
+            self.assertEqual(result["switch_ts"], 99)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+
+    def test_switch_during_one_selected_activity_survives_a_later_opening(self):
+        with self.automatic_switch_fixture(switch_time=100) as (_, state, _, _):
+            later = _activity_stage("NEXT-1", 300)
+            later["endTs"]["startTs"] = 150
+            result = self.manager.maybe_switch_expired_activity_plan(
+                [_activity_stage("ACT-1", 200), later], now=160
+            )
+            self.assertEqual(result["switch_ts"], 100)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+
     def test_early_custom_switch_preserves_still_open_activity(self):
         with self.automatic_switch_fixture(switch_time=150) as (
             path,
@@ -251,7 +322,7 @@ class WeeklyPlanManagerTests(unittest.TestCase):
 
     def test_plan_edits_drop_cached_stage_ids_that_are_no_longer_selected(self):
         data = {"activity_stage_end_times": {"活动": {"ACT-1": 200, "REMOVED-1": 100}}}
-        ends = self.manager._remember_activity_stage_ends(
+        ends = self.manager._refresh_activity_windows(
             data, "活动", [{"stage": ["ACT-1"]}], []
         )
         self.assertEqual(ends, {"ACT-1": 200})

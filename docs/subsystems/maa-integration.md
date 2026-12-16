@@ -171,7 +171,9 @@ When cleanup removes a binding, Mower saves a new revision for that plan alongsi
 
 Selected activity end times are cached per plan and stage, retained across resource-window removal, refreshed from current data and pruned when selections change. The existing atomic weekly-plan writer persists cleanup and removes obsolete plan-end metadata. Manual plan selection does not perform expiry cleanup.
 
-Frontend activity options and inventory suggestions reload at the game-day reset and on installed resource-version changes. Resource changes also refresh plan-end metadata. Refreshing plan metadata does not overwrite inventory drafts or selected stages; custom switch times keep precedence.
+Frontend activity options and inventory suggestions reload at the game-day reset and on installed resource-version changes. Resource changes also refresh plan-end metadata. Refreshing plan metadata preserves inventory drafts and selected stages. A custom switch time takes precedence over the plan’s last activity end time.
+
+When saving a plan or checking a scheduled switch, Mower clears a custom time that precedes every selected activity opening once the earliest of those activities has started. If a selected activity has only a cached end time, Mower retains the custom time. The destination plan and the [shop completion setting](#activity-shop-plan-switch) stay in place.
 
 [Expired source plan cleanup](../../.agents/notes/archived/bug-fix/2026-10-09-expired-activity-plan-cleanup.md) records the decision and focused verification.
 

@@ -79,7 +79,9 @@ def _play_ordinary(scheduler, stage, settings, prepare, claim, complete, fail):
         return
     if result["sanity_drain"] or result.get("stopped_by_deadline"):
         return "defer"
-    if not battle_started:
+    if battle_started:
+        fail("代理作战未能确认结算")
+    else:
         fail("未能完成单次代理作战准备")
 
 

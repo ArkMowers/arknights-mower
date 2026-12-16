@@ -63,6 +63,7 @@ class OperationSolver(SceneGraphSolver):
         self.on_single_battle_failure = on_single_battle_failure
         self.single_battle_started = False
         self.single_battle_confirmed_at = None
+        self.single_battle_scene_rechecked = False
         if before_single_battle is not None:
             target_total_runs = 1
         battle_inventory_active.set()
@@ -675,6 +676,14 @@ class OperationSolver(SceneGraphSolver):
             self.tap_element("ope_elimi_agency_confirm", interval=2)
         elif scene in self.waiting_scene:
             self.waiting_solver()
+        elif (
+            self.before_single_battle is not None
+            and self.single_battle_started
+            and not self.single_battle_scene_rechecked
+        ):
+            # 作战画面可能误匹配基建待办事项。每次单关作战只复核一次，不点击。
+            self.single_battle_scene_rechecked = True
+            return
         else:
             self._finish_batch(False)
             logger.warning("代理作战时遇到无法处理的界面")
