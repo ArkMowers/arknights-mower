@@ -2858,3 +2858,147 @@ def test_work_scroll_follows_actual_position_after_short_drag(staff):
     first, second = staff.swipe_noinertia.call_args_list
     assert first.args[1][1] < second.args[1][1] < -460
     staff.tap.assert_not_called()
+
+
+@pytest.mark.parametrize("delay", [0, 1, 3, None])
+def test_overview_waits_for_return_after_secondary_confirmation(staff, delay):
+    s = staff
+    del s.tap_confirm
+    room = "dormitory_2"
+    s._overview.room = room
+    s._overview.tab = "rest"
+    s._overview.title = "宿舍2"
+    overview = frame("dorm")
+    selection = np.zeros_like(overview)
+    frames = iter(
+        ["confirm_blue", "arrange_confirm"]
+        + ["confirm_blue"] * (delay if delay is not None else 12)
+    )
+
+    def advance():
+        nonlocal button
+        button = next(frames, None)
+        show(s, selection if button else overview)
+
+    button = None
+    s.recog.update.side_effect = advance
+    s.tap = Mock(side_effect=lambda pos, **kw: advance())
+    s.find.side_effect = lambda key, **kw: (1653, 1015) if key == button else None
+    s.task.mood_physical_started = True
+    if delay is None:
+        with pytest.raises(RecognizeError):
+            s.tap_confirm(room)
+    else:
+        s.tap_confirm(room)
+        assert s._overview.read(5, False).slots[0].name == "伊桑"
+        assert s.sleep.call_count == delay
+    assert [c.args[0] for c in s.tap.call_args_list] == [(1653, 1015), (1280, 1070)]
+    s.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "lower,peers,rate,expected",
+    [
+        (0, (33459, 33459), 0.65, 1),
+        (1, (33459, 33459), 0.65, 1.625),
+        (1, (6000, 7200), 0.65, 1.625),
+        (1, (7200, 33459), 0.65, 1.625),
+        (1, (7200, 9000), 0.65, None),
+        (0, (9000, 33459), 0.65, 1),
+        (1, (9000, 33459), 0.65, None),
+        (1, (33459, 33459), None, None),
+        (1, (33459, 33459), 0.9, None),
+    ],
+)
+def test_exhaust_shift_checks_other_timers_and_mood_range(
+    work_layout, monkeypatch, lower, peers, rate, expected
+):
+    from arknights_mower.utils.operators import Operator
+
+    s = work_layout
+    room = "room_1_2"
+    names = ["砾", "杰西卡", "白面鸮"]
+    s.op_data.plan[room] = [Room(n, "", [], facility="制造站") for n in names]
+    now = datetime.now()
+    for index, name in enumerate(names):
+        op = Operator(
+            name,
+            room,
+            operator_type="high",
+            current_room=room,
+            current_index=index,
+            time_stamp=now,
+            mood=1,
+        )
+        s.op_data.add(op)
+    op.lower_limit = lower
+    op.exhaust_require = True
+    s.op_data.exhaust_agent = {op.name}
+    s._sync_run_order_tasks = Mock()
+    s.check_fia = Mock(return_value=(None, None))
+    s._overview = None
+    s.find.side_effect = lambda key: (181, 186) if key == "infra_overview" else None
+    image = frame("records")
+    image[751:793, 239:565] = 0
+    image[799:841, 239:565] = 0
+    image[847:889, 239:565] = 0
+    monkeypatch.setattr(screen, "read_overview_mood", Mock(side_effect=[22, 20, 1]))
+    monkeypatch.setattr(screen, "read_overview_timer", Mock(side_effect=[*peers, 9000]))
+    monkeypatch.setattr(
+        s.op_data.mood_model,
+        "snapshot",
+        Mock(return_value=({op.name: 1}, {op.name: rate})),
+    )
+    s.tap = Mock(
+        side_effect=lambda *a, **kw: s.recog._install_frame(
+            (None, image, cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)), now
+        )
+    )
+    del s.get_agent_from_room
+    s.enter_room.side_effect = RecognizeError("进房精读心情")
+    if expected is None:
+        with pytest.raises(RecognizeError, match="进房精读心情"):
+            s.run_order_solver()
+        s.enter_room.assert_called_once_with(room)
+        assert not any(t.type == TaskTypes.EXHAUST_OFF for t in s.tasks)
+        return
+    s.run_order_solver()
+    s.enter_room.assert_not_called()
+    s.read_operator_time.assert_not_called()
+    s.back.assert_called_once()
+    assert s._overview is None
+    assert op.mood == expected and not op.work_rate_sample_eligible
+    if lower == 0:
+        s.op_data.mood_model.snapshot.assert_not_called()
+    (task,) = [t for t in s.tasks if t.type == TaskTypes.EXHAUST_OFF]
+    assert task.meta_data == op.name
+    # 9000 秒归零。下限为 1 时还有 0.625 点可用，再提前 30 分钟下班。
+    assert (task.time - now).total_seconds() == pytest.approx(
+        7200 if not lower else 9000 * 0.625 / 1.625 - 1800, abs=1
+    )
+
+
+def test_overview_skips_exhaust_shift_when_fresh_mood_is_above_threshold(work_layout):
+    s = work_layout
+    room = "room_1_2"
+    op = s.op_data.operators["斯卡蒂"]
+    op.current_room, op.current_index = room, 0
+    op.lower_limit, op.mood = 1, 2
+    op.group = ""
+    s.op_data.exhaust_agent = {op.name}
+    s._sync_run_order_tasks = Mock()
+    s.check_fia = Mock(return_value=(None, None))
+    s._overview_exhaust_mood = Mock(side_effect=AssertionError("未接近下限"))
+    s._overview.room = room
+    s._overview.enter = Mock(return_value=True)
+    s._overview.title = "制造站1"
+    s._overview.read = Mock(
+        return_value=screen.OverviewReading(
+            (screen.Slot(op.name, 4, 27138),), datetime.now(), "exp3"
+        )
+    )
+    del s.get_agent_from_room
+    s.run_order_solver()
+    assert op.mood == 4
+    assert not any(t.type == TaskTypes.EXHAUST_OFF for t in s.tasks)
+    s.enter_room.assert_not_called()
