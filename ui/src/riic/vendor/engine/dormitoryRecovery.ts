@@ -64,13 +64,16 @@ export function evaluateDormitoryRecovery(config:AppConfig,roomIndex:number,mora
   if(allMatch)for(const t of operators){if(d.includes('除自身以外所有')&&t.charId===provider.charId)continue;const morganExtra=provider.name==='推进之王'&&operators.some(o=>o.skills.some(s=>s.buffId==='dorm_rec_toone[000]'))&&matchesRiicIdentity(t,'groupId','glasgow')?.3:0;record(t.charId,Number(allMatch[1])+morganExtra,'all',label)}
   const singleMatch=d.match(/某个干员(?:的心情)?每小时恢复\+([\d.]+)/)
   if(singleMatch){
-   const candidates=eligibleSingleRecoveryTargets(operators,provider.charId,mood)
-   // A measured room has one shared target. Never redirect a second provider independently.
    const shared=forecast?.singleRecipient
-   const requested=shared===undefined?targetByProvider?.get(provider.charId):shared
+   const requested=targetByProvider?.get(provider.charId)
+   const candidates=shared===undefined
+    ?eligibleSingleRecoveryTargets(operators,provider.charId,mood)
+    :operators.filter(o=>o.charId===shared&&o.charId!==provider.charId&&mood(o.charId)<24&&!o.skills.some(s=>s.buffId==='dorm_recExcludeOther[000]'))
+   // Native forecasts select one recipient first, even when the observed resident also has a single-target skill.
+   if(shared!==undefined&&(!candidates.length||(targetByProvider&&requested!==shared)))continue
    const requestedTarget=candidates.find(o=>o.charId===requested)
-   if(shared!==undefined&&!requestedTarget)continue
-   const target=requestedTarget??(requested?[...candidates].sort((a,b)=>mood(a.charId)-mood(b.charId))[0]:candidates.length===1?candidates[0]:undefined);if(target){
+   const target=requestedTarget??(requested?[...candidates].sort((a,b)=>mood(a.charId)-mood(b.charId))[0]:candidates.length===1?candidates[0]:undefined)
+   if(target){
    const named:Record<string,string>={'dorm_rec_single_P[000]':'锡兰','dorm_rec_single_P[001]':'嘉维尔','dorm_rec_single_P[002]':'蓝毒'}
    const extra=(b==='dorm_rec_single&tag[000]'&&(hasRiicTag(target,'monsterHunter')||hasRiicTag(target,'bubbleHunter')))||(named[b]===target.name)||(b==='dorm_rec_single_power[000]'&&matchesRiicIdentity(target,'nationId','sami'))||(b==='dorm_rec_single_power[001]'&&matchesRiicIdentity(target,'nationId','laterano'))
    record(target.charId,Number(singleMatch[1])+(extra?.45:0),'single',label)

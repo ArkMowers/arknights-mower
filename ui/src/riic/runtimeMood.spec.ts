@@ -88,6 +88,14 @@ describe('one ordinary single-target bonus per dormitory', () => {
     expect(result.automaticTargets).toEqual({})
   })
 
+  it('keeps the measured recipient and takes only the highest applicable bonus without a timer', () => {
+    const input = singleRoom({ 蜜莓: 24, 芙蓉: 24, 森蚺: 15, 芬: 5 }, '森蚺')
+    const result = rates(input)
+    expect(result.rates).toEqual({ 蜜莓: -4, 芙蓉: -4, 森蚺: -4.7, 芬: -4 })
+    expect(result.unquantified).toEqual([])
+    expect(rates({ ...input, stages: { 蜜莓: [0, 1] } }).rates['森蚺']).toBeCloseTo(-4.55)
+  })
+
   it('uses a countdown without assigning the bonus to an untimed roommate', () => {
     const input = singleRoom(moods, '芬')
     const room = { ...input.rooms.dormitory_1, recoveryTimers: { 芬: { rate: 3.5 } } }
@@ -102,21 +110,21 @@ describe('one ordinary single-target bonus per dormitory', () => {
     const predicted = rates(singleRoom(moods)).automaticTargets
     const input = { ...room, singleTargets: { 琴柳: '香草' }, automaticTargets: predicted }
     const result = rates(input)
-    expect(result.rates).toEqual({ 安赛尔: -4, 琴柳: -4, 芬: null, 香草: -4, 黑角: -4 })
+    expect(result.rates).toEqual({ 安赛尔: -4, 琴柳: -4, 芬: -4.7, 香草: -4, 黑角: -4 })
     expect(result.automaticTargets).toEqual({})
     expect(rates({ ...input, moods: { 安赛尔: 24, 琴柳: 24, 香草: 4 } }).rates['香草']).toBe(-4)
   })
 
-  it('keeps one automatic recipient without choosing a provider by position or strength', () => {
+  it('applies only the highest bonus to one automatic recipient regardless of bed order', () => {
     const input = singleRoom(moods)
-    const correct = { 安赛尔: -4, 琴柳: -4, 芬: -4, 香草: null, 黑角: -4 }
+    const correct = { 安赛尔: -4, 琴柳: -4, 芬: -4, 香草: -4.7, 黑角: -4 }
     const first = rates(input)
     expect(first.rates).toEqual(correct)
     input.rooms.dormitory_1.roster.reverse()
     expect(rates(input).rates).toEqual(correct)
     const cached = { ...singleRoom(moods), automaticTargets: first.automaticTargets }
     expect(rates({ ...cached, moods: { 安赛尔: 24, 琴柳: 24, 芬: 12 } }).rates['芬']).toBe(-4)
-    expect(rates({ ...cached, moods: { ...moods, 香草: 24 } }).rates['芬']).toBeNull()
+    expect(rates({ ...cached, moods: { ...moods, 香草: 24 } }).rates['芬']).toBeCloseTo(-4.7)
   })
 
   it('evaluates each room independently at the same instant', () => {
@@ -125,13 +133,13 @@ describe('one ordinary single-target bonus per dormitory', () => {
       moods: { ...moods, 芙蓉: 24, 翎羽: 7 },
       rooms: { ...first.rooms, dormitory_2: { roster: ['芙蓉', '翎羽'], level: 5 } },
     })
-    expect(result.rates['芬']).toBeNull()
+    expect(result.rates['芬']).toBeCloseTo(-4.7)
     expect(result.rates['香草']).toBe(-4)
     expect(result.rates['翎羽']).toBeCloseTo(-4.55)
   })
 
   it.each([
-    ['蓝毒', '芬', null], ['芬', '蓝毒', -4.55],
+    ['蓝毒', '芬', -5], ['芬', '蓝毒', -4.55],
   ])('compares the actual directed bonus for %s', (recipient, other, expected) => {
     const input = singleRoom({ 深靛: 24, 安赛尔: 24, 蓝毒: 16, 芬: 12 }, String(recipient))
     const result = rates(input)
@@ -146,7 +154,7 @@ describe('one ordinary single-target bonus per dormitory', () => {
     expect(base.rates['芬']).toBeCloseTo(-4.55)
     expect(base.rates['香草']).toBe(-4)
     const promoted = rates({ ...input, stages: { 波登可: [1, 1] } })
-    expect(promoted.rates['芬']).toBeNull()
+    expect(promoted.rates['芬']).toBeCloseTo(-4.8)
     expect(promoted.rates['香草']).toBeCloseTo(-4.15)
     expect(rates({ ...input, stages: { 波登可: [1, 1] }, singleTargets: { 安赛尔: '芬' } }).rates['芬']).toBeCloseTo(-4.7)
   })
@@ -166,7 +174,7 @@ describe('one ordinary single-target bonus per dormitory', () => {
     const input = singleRoom({ 冰酿: 24, 安赛尔: 24, 琴柳: 24, 芬: 10, 香草: 24 }, '芬')
     expect(rates(input).rates['芬']).toBeCloseTo(-4.8)
     input.moods['香草'] = 10
-    expect(rates(input).rates['芬']).toBeNull()
+    expect(rates(input).rates['芬']).toBeCloseTo(-5.1)
     expect(rates(input).rates['香草']).toBeCloseTo(-4.4)
     expect(rates({ ...input, moods: { 冰酿: 24, 安赛尔: 24, 琴柳: 24, 香草: 10 } }).rates['香草']).toBeCloseTo(-4.4)
   })
