@@ -491,7 +491,10 @@ def changed_dorm_reader(dorm_solver, five_slot_room, monkeypatch):
 
 
 @pytest.mark.parametrize("matched", [False, True])
-def test_confirmation_time_requires_the_submitted_roster(changed_dorm_reader, matched):
+def test_confirmation_time_requires_the_submitted_roster(
+    changed_dorm_reader, matched, monkeypatch
+):
+    from arknights_mower.solvers import base_schedule
     from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
     reader, room, old, names = changed_dorm_reader
@@ -499,13 +502,17 @@ def test_confirmation_time_requires_the_submitted_roster(changed_dorm_reader, ma
     model = reader.op_data.mood_model
     reader.read_accurate_mood = lambda _: 19
     clicked = model.at
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clicked + timedelta(seconds=2)
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
     submitted = names if matched else [*old, ""]
     reader.get_agent_from_room(room, confirmation=(clicked, submitted))
-    assert model.observed["黑键"] > clicked
-    if matched:
-        assert model.barriers["黑键"] == clicked
-    else:
-        assert model.barriers["黑键"] > clicked
+    assert model.observed["黑键"] == Clock.now()
+    assert model.barriers["黑键"] == (clicked if matched else Clock.now())
 
 
 @pytest.mark.parametrize("interrupt", [False, True])
