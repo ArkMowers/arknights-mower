@@ -20,6 +20,7 @@ from arknights_mower.utils.plan import RIGHT_SIDE_ROOM_CAPACITY
 from arknights_mower.utils.resource_pkg import register_resource_reload
 
 _LONG_NAME_WIDTH = 130
+_MOOD_PER_PIXEL = 24 / 118
 _COLORS = {"制造站": (255, 204, 0), "贸易站": (51, 204, 255), "发电站": (204, 255, 102)}
 # 按进驻总览的设施顺序排列。带图标的房间字模只取名称，宿舍还要去掉楼层前缀 B。
 _FACILITIES = {
@@ -66,6 +67,7 @@ class Slot:
     mood: int | None = None
     seconds: int | None = None
     bar_mood: float | None = field(default=None, compare=False)
+    work_rate_sample: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -507,22 +509,31 @@ def card_product(img, title, y):
     return products.get(label)
 
 
-def _dorm_bar_mood(img, y, index):
-    # 白条和灰底共 116 像素。略过两端图标与边框，遮挡、整条同色均不测速。
+def _bar_mood(img, y, index, *, work=False):
+    # 1080p 下全长约 118 像素。图标盖住开头约 2 像素，另跳过 2 像素边缘。
     row = y + 175
-    # 屏幕底部的心情统计和干员休整按钮覆盖后三床，白色图案也可能形似短条。
-    if index >= 2 and row >= 940:
-        return None
+    # 宿舍底部的心情统计和休整按钮可能遮住后三床。
+    if index >= 2:
+        if not work and row >= 940:
+            return None
+        # 工作区第三岗可能被停工提示遮住，队列轮换按钮只影响后两岗。
+        if work and row >= (980 if index == 2 else 960):
+            return None
     x = 981 + index * 168
-    line = img[row, x : x + 112, 1]
-    edge = int(np.count_nonzero(line > 195))
-    if not 2 <= edge <= 110:
+    line = img[row, x : x + (114 if work else 112), 1]
+    # 工作区的白色卡框会照亮灰底，仍须看见连续白条和灰底。
+    edge = int(np.count_nonzero(line > (220 if work else 195)))
+    if work and edge == len(line):
+        return 24.0
+    if work and edge == len(line) - 1 and 110 <= line[-1] <= 205:
+        return 24 - _MOOD_PER_PIXEL
+    if not 2 <= edge <= len(line) - 2:
         return None
     if line[: edge - 1].min() < 220 or not np.all(
-        (line[edge + 1 :] >= 110) & (line[edge + 1 :] <= 165)
+        (line[edge + 1 :] >= 110) & (line[edge + 1 :] <= (205 if work else 165))
     ):
         return None
-    return (edge + 2) * 24 / 116
+    return (edge + 4) * _MOOD_PER_PIXEL
 
 
 def read_overview(
@@ -533,6 +544,7 @@ def read_overview(
     length,
     *,
     need_product=False,
+    work_bars=False,
 ):
     dorm = title.startswith("宿舍")
     if not isinstance(captured_at, datetime) or not selected(img, title, y):
@@ -547,6 +559,18 @@ def read_overview(
             if i >= length or slot.name in names:
                 return None
             names.add(slot.name)
+            if work_bars and not dorm and 0 < slot.mood < 24:
+                bar = _bar_mood(img, y, i, work=True)
+                # 23 点时条形可能全白。按少一像素保守估计，缺少分界不能测速。
+                if bar == 24 and slot.mood == 23:
+                    slot = replace(slot, bar_mood=24 - _MOOD_PER_PIXEL)
+                elif (
+                    bar is not None
+                    and slot.mood - _MOOD_PER_PIXEL <= bar < slot.mood + 1
+                ):
+                    slot = replace(
+                        slot, bar_mood=max(slot.mood, bar), work_rate_sample=True
+                    )
         slots.append(slot)
     if title == "回收站" and length == 2 and not slots[1].name:
         # 一级回收站也会列出五行。第二岗无人时用设施等级的第二格核实岗位已开放。
@@ -564,5 +588,5 @@ def read_overview(
     if rate and sum(bool(s.seconds) and s.name != "菲亚梅塔" for s in slots) >= 2:
         for i, slot in enumerate(slots):
             if slot.seconds and slot.name != "菲亚梅塔":
-                slots[i] = replace(slot, bar_mood=_dorm_bar_mood(img, y, i))
+                slots[i] = replace(slot, bar_mood=_bar_mood(img, y, i))
     return OverviewReading(tuple(slots[:length]), captured_at, product, rate)

@@ -44,10 +44,7 @@ class OverviewFallbackDeferred(Exception):
 def staffing_batch(function):
     @wraps(function)
     def run(solver, *args, **kwargs):
-        # 经验速率需要同一岗位的连续精读，不能用总览的整数心情替代。
-        if not isinstance(getattr(solver, "recog", None), Recognizer) or not getattr(
-            solver.op_data, "mood_calculation_enabled", False
-        ):
+        if not isinstance(getattr(solver, "recog", None), Recognizer):
             return function(solver, *args, **kwargs)
         previous = getattr(solver, "_overview", None)
         if isinstance(previous, StaffingOverview):
@@ -501,6 +498,7 @@ class StaffingOverview:
                     y,
                     length,
                     need_product=need_product,
+                    work_bars=not solver.op_data.mood_calculation_enabled,
                 )
                 if reading is not None:
                     solver.op_data.overview_rooms.add(self.room)

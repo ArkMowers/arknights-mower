@@ -5537,8 +5537,7 @@ class BaseSchedulerSolver(
                 ):
                     self.skip(["planned", "todo_task", "collect_notification"])
                 else:
-                    # 正常运行保留原有心情读取间隔：缓存未过期直接信任，过期
-                    # 才进房复核；缓存清零后 time_stamp 为空，会自然触发全量读取。
+                    # 缓存过期才复核心情。缓存清零后 time_stamp 为空，会触发全量读取。
                     if getattr(self, "defer_backup_plan_until_mood_read", False):
                         # 首次读取不生成主表纠错；副表确定后才按最终排班规划。
                         if not self._read_startup_moods():
@@ -5818,7 +5817,9 @@ class BaseSchedulerSolver(
         priority_count = len(priority_rooms)
         # 保留跑单和训练室后的让行点，再进其余计划贸易站，最后打开总览。
         initial_trade_rooms = set()
-        if initial_calculation:
+        if initial_calculation or (
+            initial_observation and getattr(self, "_overview", None)
+        ):
             initial_trade_rooms = run_order_rooms | {
                 room
                 for room, slots in self.op_data.plan.items()
@@ -5845,7 +5846,11 @@ class BaseSchedulerSolver(
                     ordered_rooms[room_index:] = session.read_order(
                         ordinary_rooms, initial_trade_rooms
                     )
-                    routed_visits = set(ordinary_rooms)
+                    routed_visits = {
+                        room
+                        for room in ordinary_rooms
+                        if not recently_read_occupants(room)
+                    }
                 elif not getattr(self, "_emergency_startup_pending", False):
                     skipped = {
                         room
@@ -6428,7 +6433,7 @@ class BaseSchedulerSolver(
         )
         session = getattr(self, "_overview", None)
         if initial and not workshop and not mastery and session and session.room:
-            # 选人页按“全部”扫描，与驻员所在设施无关。训练室的两个选人页各有限制。
+            # 选人页的筛选范围与入口设施无关。训练室的两个选人页各有限制。
             if session.room != "train":
                 room = session.room
         if room is None or getattr(self.op_data, "facility_levels", {}).get(room) == 0:
@@ -21184,6 +21189,8 @@ class BaseSchedulerSolver(
             # 下限为零时直接使用归零倒计时。只在接近非零下限时细化心情。
             if lower == 0 or slot.mood > lower + 2:
                 continue
+            if not self.op_data.mood_calculation_enabled:
+                continue
             estimate = self._overview_exhaust_mood(room, reading, i)
             if estimate is None:
                 return None
@@ -21727,7 +21734,11 @@ class BaseSchedulerSolver(
             return deadline
 
         initial_overview = None
-        if overview is not None and self._initial_mood_read_pending():
+        if (
+            calculated_mood
+            and overview is not None
+            and self._initial_mood_read_pending()
+        ):
             # 空表也表示本次初始化使用过进驻总览。只细化仍在原岗位的同一次读数。
             initial_overview = getattr(self, "_initial_overview_moods", None)
             if initial_overview is None:
@@ -21935,6 +21946,8 @@ class BaseSchedulerSolver(
                 if overview is not None:
                     slot = overview.slots[i]
                     measured = exhaust_moods.get(i, slot.mood)
+                    if not retain_dorm_time and slot.bar_mood is not None:
+                        measured = slot.bar_mood
                     if retain_dorm_time:
                         data["measured_mood"] = measured
                         # 总览只显示整数，单回速度区间须容纳整点以内的取整误差。
@@ -22176,7 +22189,10 @@ class BaseSchedulerSolver(
                     record_kwargs["preserve_depletion_rate"] = True
                 if overview is not None and update_time:
                     # 整数心情跨档不能证明实际消耗了一整点。
-                    record_kwargs["learn_work_rate"] = False
+                    record_kwargs["learn_work_rate"] = overview.slots[
+                        i
+                    ].work_rate_sample
+                    record_kwargs["sampled_at"] = overview.captured_at
                 record_kwargs.update(recovery_context)
                 if calculated_mood:
                     # 工作间按本次读房统一采样；进房读宿舍时保留各床位的采样时刻。

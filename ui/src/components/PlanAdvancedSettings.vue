@@ -98,7 +98,7 @@ const excludedGroupOptions = computed(() =>
         <n-checkbox v-model:checked="test_mood_calculation">
           实时心情计算调控
           <help-text :max-width="mobile ? 228 : 360"
-            >默认关闭，逐间进房读取心情。开启后按基建技能推算心情，巡检和普通换班优先使用进驻总览。缺少练度数据时按满练技能计算，宿舍按当前等级的满氛围计算。</help-text
+            >巡检和普通换班均优先使用进驻总览。默认关闭，按同一岗位的实测心情估算消耗速率。开启后按基建技能推算心情，缺少练度数据时按满练计算，宿舍按当前等级的满氛围计算。</help-text
           >
         </n-checkbox>
       </n-form-item>

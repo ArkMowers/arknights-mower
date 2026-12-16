@@ -162,7 +162,11 @@ def test_overview_keeps_priority_margin(overview_data, kind, room, seconds, admi
     assert critical.time == NOW + timedelta(seconds=seconds)
 
 
-def test_overview_budget_requires_a_successful_read_for_each_room(overview_data):
+@pytest.mark.parametrize("calculated", [False, True])
+def test_overview_budget_requires_a_successful_read_for_each_room(
+    overview_data, monkeypatch, calculated
+):
+    monkeypatch.setattr(config.conf, "test_mood_calculation", calculated)
     work = task(TaskTypes.SHIFT_OFF, plan={"contact": ["C"], "dormitory_1": ["D"]})
     overview_data.overview_rooms.clear()
     assert estimate_task_duration(work, op_data=overview_data) == timedelta(seconds=115)

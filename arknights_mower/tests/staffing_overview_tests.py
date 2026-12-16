@@ -420,13 +420,13 @@ def test_overview_bar_rejects_obstructions_and_uniform_backgrounds():
     x = 979 + 168 * index
     line = image[y + 175, x : x + 116]
     line[:] = 137
-    assert screen._dorm_bar_mood(image, y, index) is None
+    assert screen._bar_mood(image, y, index) is None
     line[:79] = 255
-    assert screen._dorm_bar_mood(image, y, index) == pytest.approx(79 * 24 / 116)
+    assert screen._bar_mood(image, y, index) == pytest.approx(81 * 24 / 118)
     line[97:110] = 245
-    assert screen._dorm_bar_mood(image, y, index) is None
+    assert screen._bar_mood(image, y, index) is None
     line[:] = 255
-    assert screen._dorm_bar_mood(image, y, index) is None
+    assert screen._bar_mood(image, y, index) is None
 
 
 def test_ice_share_follows_pending_charge_without_changing_fiammetta_clock(staff):
@@ -495,10 +495,12 @@ def test_fiammetta_restore_uses_complete_plan_without_map_lookup(work_layout):
     assert s._overview.room == room and s._overview.title == "制造站1"
 
 
-def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch):
+@pytest.mark.parametrize("calculated", [False, True])
+def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch, calculated):
     from arknights_mower.solvers import base_schedule
     from arknights_mower.utils.operators import Operator
 
+    config.conf.test_mood_calculation = calculated
     s = staff
     room = "dormitory_2"
     target = "歌蕾蒂娅"
@@ -580,7 +582,9 @@ def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch):
     s.read_operator_time.assert_not_called()
 
 
-def test_arrange_from_overview_and_read_back_empty_station(staff):
+@pytest.mark.parametrize("calculated", [False, True])
+def test_arrange_from_overview_and_read_back_empty_station(staff, calculated):
+    config.conf.test_mood_calculation = calculated
     s = staff
     room = "room_3_2"
     config.conf.product_switching.enable = True
@@ -830,7 +834,7 @@ def test_selection_title_must_match_room_number(staff):
 
 @pytest.mark.parametrize("calculated", [False, True])
 @pytest.mark.parametrize("action", ["read", "arrange"])
-def test_only_calculated_batches_try_overview(staff, calculated, action):
+def test_both_mood_modes_try_overview(staff, calculated, action):
     from unittest.mock import call
 
     from arknights_mower.utils.csleep import MowerExit
@@ -848,7 +852,7 @@ def test_only_calculated_batches_try_overview(staff, calculated, action):
             s._read_agent_mood(rooms={"central"})
         else:
             s.agent_arrange(s.task.plan)
-    assert (call("infra_overview") in s.find.call_args_list) is calculated
+    assert call("infra_overview") in s.find.call_args_list
     s.enter_room.assert_called_once_with("central")
     assert s._overview is None
 
@@ -1298,7 +1302,11 @@ def test_empty_manufacture_without_facility_in_plan_skips_routine_drone(staff):
     s.refresh_facility_state.assert_not_called()
 
 
-def test_overview_mood_cannot_end_or_start_work_rate_sample(staff, monkeypatch):
+@pytest.mark.parametrize("calculated", [False, True])
+def test_overview_mood_cannot_end_or_start_work_rate_sample(
+    staff, monkeypatch, calculated
+):
+    config.conf.test_mood_calculation = calculated
     s = staff
     room = "room_3_2"
     s.op_data.plan[room].append(Room("芬", "", []))
@@ -1330,6 +1338,95 @@ def test_overview_mood_cannot_end_or_start_work_rate_sample(staff, monkeypatch):
     )
     assert op.depletion_rate == 1
     assert op.recall_work_rate[0] == 1
+
+
+def test_empirical_work_bars_learn_without_countdown(staff, monkeypatch):
+    s = staff
+    config.conf.test_mood_calculation = False
+    s.defer_backup_plan_until_mood_read = True
+    room = "room_3_2"
+    s.op_data.plan[room].append(Room("芬", "", []))
+    s._overview.titles[room] = "制造站2"
+    s._overview.room = room
+    image = frame("gold")
+    image[751:793, 239:362] = 0
+    show(s, image)
+    assert s._overview.enter(room)
+    for hour, mood, width in [(0, 19, 94), (2, 17, 84)]:
+        mock_overview_mood(monkeypatch, mood, None)
+        image[307, 979:1095] = 182
+        image[307, 979 : 979 + width] = 255
+        sampled = SAMPLED + timedelta(hours=hour)
+        s.recog.capture_started_at = sampled
+        s.get_agent_from_room(room, force_mood=True)
+        op = s.op_data.operators["香草"]
+        assert op.mood == pytest.approx((width + 2) * 24 / 118)
+        assert op.time_stamp == sampled
+        assert op.work_rate_sample_eligible
+    assert op.depletion_rate == pytest.approx(5 * 24 / 118)
+    assert not s.op_data.mood_model.enabled
+    assert getattr(s, "_initial_overview_moods", None) is None
+    s.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize("width", [0, 12, 115, 116])
+def test_empirical_partial_mood_never_needs_a_second_frame(staff, monkeypatch, width):
+    s = staff
+    config.conf.test_mood_calculation = False
+    room = "room_3_2"
+    s.op_data.plan[room].append(Room("芬", "", []))
+    s._overview.titles[room] = "制造站2"
+    s._overview.room = room
+    image = frame("gold")
+    image[751:793, 239:362] = 0
+    mock_overview_mood(monkeypatch, 23, None)
+    image[307, 979:1095] = 137
+    image[307, 979 : 979 + width] = 255
+    show(s, image)
+    assert s._overview.enter(room)
+    s.get_agent_from_room(room, force_mood=True)
+    op = s.op_data.operators["香草"]
+    assert op.mood == pytest.approx(117 * 24 / 118 if width in (115, 116) else 23)
+    assert op.work_rate_sample_eligible == (width == 115)
+    assert room in s.op_data.overview_rooms
+    s.enter_room.assert_not_called()
+    s.recog.update.assert_not_called()
+
+
+def test_work_bar_above_bottom_controls_remains_visible():
+    img = frame("records")
+    for y in (779, 830):
+        img[y + 175, 1315:1431] = 182
+        img[y + 175, 1315:1409] = 255
+    assert screen._bar_mood(img, 779, 2, work=True) == pytest.approx(96 * 24 / 118)
+    assert screen._bar_mood(img, 830, 2, work=True) is None
+
+
+def test_empirical_exhaustion_uses_work_bar_without_skill_model(staff, monkeypatch):
+    s = staff
+    config.conf.test_mood_calculation = False
+    room = "room_3_2"
+    s.op_data.plan[room].append(Room("芬", "", []))
+    s._overview.titles[room] = "制造站2"
+    s._overview.room = room
+    image = frame("gold")
+    show(s, image)
+    assert s._overview.enter(room)
+    s.get_agent_from_room(room, force_mood=True)
+    op = s.op_data.operators["香草"]
+    op.lower_limit = 1
+    s.op_data.exhaust_agent = {op.name}
+    image[751:793, 239:565] = 0
+    mock_overview_mood(monkeypatch, 1, 7200)
+    image[307, 979:1095] = 137
+    image[307, 979:986] = 255
+    snapshot = Mock(side_effect=AssertionError("未开启实时心情计算"))
+    monkeypatch.setattr(s.op_data.mood_model, "snapshot", snapshot)
+    rows = s.get_agent_from_room(room, read_time_index=[0])
+    assert rows[0]["time"] == SAMPLED + timedelta(hours=2)
+    assert op.mood == pytest.approx(9 * 24 / 118)
+    snapshot.assert_not_called()
+    s.enter_room.assert_not_called()
 
 
 def test_overview_inputs_invalidate_frame_with_real_solver_methods(monkeypatch):
@@ -2846,13 +2943,16 @@ def test_card_scan_opens_overview_and_clears_the_selected_room(
 
 
 @pytest.mark.parametrize("emergency", [False, True])
-def test_startup_card_scan_stays_in_last_dorm(staff, emergency):
+@pytest.mark.parametrize("calculated", [False, True])
+def test_startup_card_scan_stays_in_last_dorm(staff, emergency, calculated):
+    config.conf.test_mood_calculation = calculated
     s = staff
     s._overview = None
     room = "dormitory_2"
     s._initial_mood_refresh_rooms = {room}
     s.op_data.plan[room] = [Room("Free", "", [])] * 5
-    s._initial_overview_moods = {}
+    if calculated:
+        s._initial_overview_moods = {}
     s._emergency_operation_fits = Mock(return_value=True)
     s._read_room_mood = Mock()
     show(s, idle_map())
@@ -2874,7 +2974,7 @@ def test_startup_card_scan_stays_in_last_dorm(staff, emergency):
     assert s._read_startup_moods(emergency=emergency)
     assert [call.args[0] for call in s.tap.call_args_list] == list(taps)
     s.clear_agent_selection.assert_called_once_with(room)
-    s.agent_station_filter.assert_any_call("全部")
+    s.agent_station_filter.assert_any_call("全部" if calculated else "未进驻")
     s.switch_arrange_order.assert_called_once_with("心情", room, True, refresh=False)
     s.enter_room.assert_not_called()
     s.tap_confirm.assert_not_called()
