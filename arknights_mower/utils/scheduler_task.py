@@ -2358,11 +2358,44 @@ def generate_plan_by_drom(
     return result
 
 
+def sync_fiammetta_recovery(op_data, tasks, now=None):
+    """仅预约中的充能可在推算冰酿分摊时略过菲亚梅塔短暂满心情的间隔。"""
+    if not getattr(op_data, "mood_calculation_enabled", False):
+        return
+    fia = op_data.operators.get("菲亚梅塔")
+    ice = op_data.operators.get("冰酿")
+    room = None
+    if fia and ice and fia.is_resting() and fia.current_room == ice.current_room:
+        for task in task_view(tasks, TaskScope.DISPATCH, op_data):
+            if (
+                task.type == TaskTypes.FIAMMETTA
+                and not task.retains_execution
+                and not getattr(task, "fia_retry_after", None)
+                and not getattr(task, "fia_charge_confirmed", False)
+                and not getattr(task, "fia_return_queued", False)
+                and (
+                    not task.plan
+                    or task.meta_data
+                    and task.plan == {fia.current_room: [task.meta_data, fia.name]}
+                )
+            ):
+                room = fia.current_room
+                break
+    if getattr(op_data, "_fia_charge_room", None) != room:
+        from arknights_mower.utils.calculated_mood import sync_model
+
+        op_data._fia_charge_room = room
+        sync_model(op_data, now).revision += 1
+        if getattr(op_data, "_projection_deadlines", None):
+            op_data._projection_deadlines.clear()
+
+
 def plan_metadata(
     op_data, tasks, *, excluded_names=(), excluded_replacements=None, now=None
 ):
     now = now or getattr(op_data, "_projection_now", None) or datetime.now()
     conf = getattr(op_data, "runtime_conf", None) or config.conf
+    sync_fiammetta_recovery(op_data, tasks, now)
     for task in tasks:
         for name in list(task.release_dorm_targets()):
             if op_data.is_free_room_excluded(name):

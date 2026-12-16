@@ -345,6 +345,57 @@ def test_dorm_countdown_prevents_repeated_empty_bed_corrections(staff, second_ti
     s.choose_agent.assert_not_called()
 
 
+def test_ice_share_follows_pending_charge_without_changing_fiammetta_clock(staff):
+    from arknights_mower.utils.scheduler_task import plan_metadata
+
+    s = staff
+    room = "dormitory_1"
+    data = s.op_data
+    data._mood_frozen_inputs = True
+    data.facility_levels[room] = 1
+    s._overview.room = room
+    at = datetime.now()
+    slots = (
+        screen.Slot("冰酿", 24),
+        screen.Slot("闪灵", 24),
+        screen.Slot("刺玫", 24),
+        screen.Slot("菲亚梅塔", 20, 6362),
+        screen.Slot("阿罗玛", 0, 26436),
+    )
+    s._overview.read = Mock(return_value=screen.OverviewReading(slots, at, None, 2.4))
+    s.get_agent_from_room(room, force_mood=True, read_dorm_evidence=True)
+    ready = at + timedelta(seconds=6362)
+    charge = SchedulerTask(time=ready, task_type=TaskTypes.FIAMMETTA)
+    plan_metadata(data, [charge], now=at)
+    assert data.operators["菲亚梅塔"].mood == 20
+    assert data.calculated_mood_deadline("菲亚梅塔", 24, at) == ready
+    assert data.calculated_mood_rate("菲亚梅塔", at) == -2
+    assert data.calculated_mood("菲亚梅塔", ready) == 24
+    initial = -24 * 3600 / 26436
+    after = ready + timedelta(seconds=1)
+    assert data.calculated_mood_rate("阿罗玛", after) == pytest.approx(initial)
+    # 临时满心情不改变分摊，超过 18 点后只失去刺玫的低心情加成。
+    assert data.calculated_mood_rate(
+        "阿罗玛", at + timedelta(hours=6)
+    ) == pytest.approx(initial + 0.1)
+    scheduled = data.calculated_mood_deadline("阿罗玛", 24, at)
+    for flag in ("fia_retry_after", "fia_charge_confirmed", "execution_failure"):
+        setattr(charge, flag, ready)
+        plan_metadata(data, [charge], now=at)
+        assert data.calculated_mood_rate("阿罗玛", after) == pytest.approx(
+            initial + 0.2
+        )
+        delattr(charge, flag)
+        plan_metadata(data, [charge], now=at)
+        assert data.calculated_mood_deadline("阿罗玛", 24, at) == scheduled
+    plan_metadata(data, [], now=at)
+    # 没有预约时，群回 0.4 和单回 0.75 变为群回 0.15 和单回 0.8。
+    assert data.calculated_mood_rate("阿罗玛", after) == pytest.approx(initial + 0.2)
+    assert data.calculated_mood_deadline("阿罗玛", 24, at) > scheduled
+    assert data.calculated_mood_deadline("菲亚梅塔", 24, at) == ready
+    s.enter_room.assert_not_called()
+
+
 def test_fiammetta_restore_uses_complete_plan_without_map_lookup(work_layout):
     s = work_layout
     room = "room_1_2"

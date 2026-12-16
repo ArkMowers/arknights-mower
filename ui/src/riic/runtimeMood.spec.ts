@@ -171,6 +171,64 @@ describe('one ordinary single-target bonus per dormitory', () => {
     expect(rates({ ...input, moods: { 冰酿: 24, 安赛尔: 24, 琴柳: 24, 香草: 10 } }).rates['香草']).toBeCloseTo(-4.4)
   })
 
+  it('keeps the same projected recipient when two measured moods change order before either is full', () => {
+    const baseline = { 刺玫: 24, 闪灵: 24, 断罪者: 24, 芬: 15, 香草: 15.1 }
+    const room = {
+      roster: Object.keys(baseline), level: 5,
+      recoveryTimers: { 芬: { rate: 5, baseline }, 香草: { rate: 4.25, baseline } },
+    }
+    const result = rates({ moods: { ...baseline, 芬: 18, 香草: 17.65 }, rooms: { dormitory_1: room } })
+    expect(result.rates['芬']).toBeCloseTo(-4.9)
+    expect(result.rates['香草']).toBeCloseTo(-4.25)
+  })
+
+  it('transfers at most one ordinary bonus when only the providers still need recovery', () => {
+    const baseline = { 刺玫: 24, 闪灵: 10, 断罪者: 12, 芬: 22 }
+    const room = {
+      roster: Object.keys(baseline), level: 5, singleRecipient: '芬',
+      recoveryTimers: { 闪灵: { rate: 4.25, baseline }, 断罪者: { rate: 4.25, baseline } },
+    }
+    const result = rates({ moods: { ...baseline, 芬: 24 }, rooms: { dormitory_1: room } })
+    expect(result.rates['闪灵']).toBeCloseTo(-4.95)
+    expect(result.rates['断罪者']).toBeCloseTo(-4.25)
+  })
+
+  it('replaces the single bonus with the full shared bonus without stacking either provider', () => {
+    const baseline = { 冰酿: 24, 闪灵: 24, 断罪者: 24, 芬: 10, 香草: 19 }
+    const room = {
+      roster: Object.keys(baseline), level: 5, singleRecipient: '芬',
+      recoveryTimers: { 芬: { rate: 5.15, baseline }, 香草: { rate: 4.4, baseline } },
+    }
+    const forecast = (name: string) => rates({ moods: { ...baseline, [name]: 24 }, rooms: { dormitory_1: room } })
+    expect(forecast('香草').rates['芬']).toBeCloseTo(-4.8)
+    expect(forecast('芬').rates['香草']).toBeCloseTo(-4.8)
+  })
+
+  it('counts a pending charge only for the shared pool and leaves Fiammetta at her fixed rate', () => {
+    const baseline = { 冰酿: 24, 菲亚梅塔: 20, 芬: 10, 波卜: 24, 闪灵: 24 }
+    const room = {
+      roster: Object.keys(baseline), level: 5, singleRecipient: '芬',
+      recoveryTimers: { 芬: { rate: 5, baseline } },
+    }
+    const forecast = (pendingCharge: boolean) => rates({
+      moods: { ...baseline, 菲亚梅塔: 24 }, rooms: { dormitory_1: { ...room, pendingCharge } },
+    })
+    expect(forecast(true).rates['菲亚梅塔']).toBe(-2)
+    expect(forecast(true).rates['芬']).toBe(-5)
+    // The remaining resident gets 0.21 from 波卜 and 0.8 from Coldshot, replacing 0.4 and 0.75.
+    expect(forecast(false).rates['芬']).toBeCloseTo(-4.86)
+    expect(forecast(true).rates['波卜']).toBeCloseTo(-4.21)
+  })
+
+  it('applies only the highest fatigue bonus when both thresholds are present', () => {
+    const baseline = { 刺玫: 24, 撷英调香师: 24, 芬: 12 }
+    const room = { roster: Object.keys(baseline), level: 5, recoveryTimers: { 芬: { rate: 4, baseline } } }
+    const rate = (mood: number) => rates({ moods: { ...baseline, 芬: mood }, rooms: { dormitory_1: room } }).rates['芬']
+    expect(rate(18)).toBe(-4)
+    expect(rate(20)).toBeCloseTo(-3.9)
+    expect(rate(23)).toBeCloseTo(-3.9)
+  })
+
   it('merges conflicting cached predictions and retains the result only while positions are valid', () => {
     const input = singleRoom({ 安赛尔: 24, 芙蓉: 24, 芬: 12, 香草: 5 })
     const id = (name: string) => OPERATORS.find(operator => operator.name === name)!.charId

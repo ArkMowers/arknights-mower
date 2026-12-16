@@ -267,6 +267,7 @@ from arknights_mower.utils.scheduler_task import (
     retain_mastery_backup_tasks,
     scheduling,
     simplify_dorm_fill,
+    sync_fiammetta_recovery,
     task_view,
     try_add_release_dorm,
     try_reorder,
@@ -4811,6 +4812,7 @@ class BaseSchedulerSolver(
         if getattr(self.op_data, "mood_calculation_enabled", False):
             from arknights_mower.utils.calculated_mood import sync_model
 
+            sync_fiammetta_recovery(self.op_data, self.tasks)
             sync_model(self.op_data)
             finish_mood_calculation()
         if self.find("control_central") is None:
@@ -8504,6 +8506,7 @@ class BaseSchedulerSolver(
                     self.tasks.append(
                         SchedulerTask(time=ready_at, task_type=TaskTypes.FIAMMETTA)
                     )
+        sync_fiammetta_recovery(self.op_data, self.tasks)
         if self._emergency_frozen():
             return
         self._plan_exhausted_shifts()

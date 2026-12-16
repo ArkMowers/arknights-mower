@@ -30,6 +30,25 @@ def _skill_index():
 
 
 @lru_cache(maxsize=None)
+def has_dynamic_recovery(name, stage):
+    """同一阵容内随心情或未满人数变化的宿舍技能。"""
+    from arknights_mower.utils.building_skills import skill_statuses
+
+    return any(
+        status not in ("locked", "replaced")
+        and skill.get("skillIcon")
+        in {
+            "bskill_dorm_all&single",
+            "bskill_dorm_all_tired",
+            "bskill_dorm_all_tired2",
+            "bskill_dorm_unfull",
+            "bskill_dorm_unfull2",
+        }
+        for skill, status in skill_statuses(_skill_index().get(name, ()), stage)
+    )
+
+
+@lru_cache(maxsize=None)
 def is_single_recovery_manager(name):
     # 深靛的描述省略“除自身以外”，两种文本都按指定单人恢复识别。
     return any(
@@ -240,6 +259,7 @@ def clear_dorm_skill_cache():
     _skill_index.cache_clear()
     dorm_skill_options.cache_clear()
     dorm_skill_effects.cache_clear()
+    has_dynamic_recovery.cache_clear()
     is_single_recovery_manager.cache_clear()
     is_group_recovery_manager.cache_clear()
     resource_generation += 1

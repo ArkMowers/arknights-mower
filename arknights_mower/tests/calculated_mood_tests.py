@@ -264,6 +264,47 @@ def test_recovery_timer_requires_current_evidence(solver, monkeypatch, change):
     assert "芬" not in value.rooms["dormitory_1"].get("recoveryTimers", {})
 
 
+@pytest.mark.parametrize(
+    "manager,before,after",
+    [("冰酿", 4.4, 4.8), ("波卜", 4.22, 4.21), ("冻河", 4.12, 4.11)],
+)
+def test_measured_dorm_rate_tracks_unfinished_roommates(manager, before, after):
+    room = "dormitory_1"
+    # 加入实测速率相对配置的偏差，验证跨段后只计算技能差额。
+    measured = before + 0.1
+    moods = {manager: 24, "芬": 24 - measured, "香草": 24 - measured * 3}
+    value = model(moods, {room: {"level": 5, "roster": list(moods)}})
+    value.positions = {name: (room, i) for i, name in enumerate(moods)}
+    first = NOW + timedelta(hours=1)
+    deadlines = {"芬": first, "香草": NOW + timedelta(hours=3)}
+    for name in deadlines:
+        value.observe(name, moods[name], NOW, recovery_deadlines=deadlines)
+    assert value.snapshot(NOW)[1]["香草"] == pytest.approx(-measured)
+    assert value.snapshot(first)[1]["香草"] == pytest.approx(-(after + 0.1))
+    due = first + timedelta(hours=2 * measured / (after + 0.1))
+    assert abs(value.deadline("香草", 24, NOW) - due) <= timedelta(microseconds=5)
+    assert value.value("香草", due - timedelta(seconds=1)) < 24
+    assert value.value("香草", due + timedelta(seconds=1)) == 24
+
+
+@pytest.mark.parametrize("manager,limit", [("刺玫", 18), ("撷英调香师", 20)])
+@pytest.mark.parametrize("phase", [0, 2])
+def test_measured_dorm_rate_loses_only_unlocked_fatigue_bonus(manager, limit, phase):
+    room = "dormitory_1"
+    moods = {manager: 24, "芬": limit - 4}
+    value = model(moods, {room: {"level": 5, "roster": list(moods)}})
+    value.positions = {name: (room, i) for i, name in enumerate(moods)}
+    value.stages = {manager: (phase, 1)}
+    original = NOW + timedelta(hours=(24 - moods["芬"]) / 4)
+    value.observe("芬", moods["芬"], NOW, recovery_deadlines={"芬": original})
+    at = NOW + timedelta(hours=1)
+    assert value.snapshot(NOW)[1]["芬"] == -4
+    rate = 3.9 if phase == 2 else 4
+    assert value.snapshot(at)[1]["芬"] == pytest.approx(-rate)
+    due = at + timedelta(hours=(24 - limit) / rate)
+    assert abs(value.deadline("芬", 24, NOW) - due) <= timedelta(microseconds=5)
+
+
 @pytest.fixture
 def multi_source_room(dorm_solver, monkeypatch):
     from arknights_mower.utils.operators import Operator

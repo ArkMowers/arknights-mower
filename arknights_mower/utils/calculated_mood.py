@@ -513,13 +513,24 @@ class CalculatedMood:
                 if previous_positions.get(name, ("", -1)) != position:
                     self.barriers[name] = at
                     self.revision += 1
+            room_moods = (
+                {name: value for name, value, _ in samples}
+                if recovery_deadlines
+                else None
+            )
             for name, value, sampled_at in samples:
                 self.observe(
-                    name, value, sampled_at, recovery_deadlines=recovery_deadlines
+                    name,
+                    value,
+                    sampled_at,
+                    recovery_deadlines=recovery_deadlines,
+                    room_moods=room_moods,
                 )
         check_cancelled()
 
-    def observe(self, name, value, observed_at=None, *, recovery_deadlines=None):
+    def observe(
+        self, name, value, observed_at=None, *, recovery_deadlines=None, room_moods=None
+    ):
         observed_at = observed_at or datetime.now()
         if (
             not isinstance(value, (float, int))
@@ -549,23 +560,14 @@ class CalculatedMood:
         self.advance(observed_at)
         room = self.positions.get(name, ("", -1))[0]
         if room.startswith("dorm") and room in self.rooms:
-            data = self.rooms[room]
-            timers = data.get("recoveryTimers", {})
-            previous = timers.pop(name, None)
-            due = None
-            if recovery_deadlines is not None:
-                due = recovery_deadlines.get(name)
-            elif previous:
-                # 选人页细化心情后，仍按原床位的回满时刻换算。
-                due = datetime.fromisoformat(previous["due"])
-            if due and due > observed_at and value < 24:
-                timers[name] = {
-                    "due": due.isoformat(),
-                    "rate": (24 - value) * 3600 / (due - observed_at).total_seconds(),
-                }
-                data["recoveryTimers"] = timers
-            elif not timers:
-                data.pop("recoveryTimers", None)
+            value = self._observe_recovery_timer(
+                self.rooms[room],
+                name,
+                value,
+                observed_at,
+                recovery_deadlines,
+                room_moods,
+            )
         self.moods[name] = float(value)
         if name in self.uncertain_recovery:
             self.uncertain_recovery -= {name}
@@ -576,6 +578,49 @@ class CalculatedMood:
                 del self.pending_events[key]
         self.revision += 1
         return True
+
+    def _observe_recovery_timer(self, room, name, value, at, deadlines, room_moods):
+        from arknights_mower.utils.dorm_skills import has_dynamic_recovery
+
+        timers = room.get("recoveryTimers", {})
+        previous = timers.pop(name, None)
+        due = deadlines.get(name) if deadlines is not None else None
+        if previous and deadlines is None:
+            # 选人页细化心情时保留原床位的倒计时和当时的技能基准。
+            due = datetime.fromisoformat(previous["due"])
+        if (
+            not due
+            or due <= at
+            or value >= 24
+            or (name == "菲亚梅塔" and due - at > timedelta(hours=12))
+        ):
+            if not timers:
+                room.pop("recoveryTimers", None)
+            return value
+
+        hours = (due - at).total_seconds() / 3600
+        if name == "菲亚梅塔":
+            # 由固定的每小时两点和倒计时细化整数心情，保留干员的原始读数。
+            value = 24 - 2 * hours
+        timer = {
+            "due": due.isoformat(),
+            "rate": 2 if name == "菲亚梅塔" else (24 - value) / hours,
+        }
+        if previous and deadlines is None and "baseline" in previous:
+            timer["baseline"] = previous["baseline"]
+        elif name != "菲亚梅塔" and any(
+            has_dynamic_recovery(n, self.stages.get(n)) for n in room["roster"]
+        ):
+            # 倒计时已包含采样时的加成。跨过阈值或有人回满时只补算差额。
+            readings = room_moods or {name: value}
+            timer["baseline"] = {
+                n: readings.get(n, self.moods.get(n))
+                for n in room["roster"]
+                if n in readings or n in self.moods and n not in self.uncertain_recovery
+            }
+        timers[name] = timer
+        room["recoveryTimers"] = timers
+        return value
 
     def move(self, name, room, index, now=None):
         position = (room, index)
@@ -591,6 +636,8 @@ class CalculatedMood:
         for key, data in self.rooms.items():
             if key.startswith("dormitory_") and (key == room or name in data["roster"]):
                 data.pop("singleRecipient", None)
+                if name in ("菲亚梅塔", "冰酿"):
+                    data.pop("pendingCharge", None)
                 data.pop("recoveryTimers", None)
                 for resident in data["roster"]:
                     self.single_targets.pop(resident, None)
@@ -685,7 +732,7 @@ class CalculatedMood:
         if target == 24:
             room = self.positions.get(name, ("", -1))[0]
             timer = self.rooms.get(room, {}).get("recoveryTimers", {}).get(name)
-            if timer:
+            if timer and "baseline" not in timer:
                 due = max(now, datetime.fromisoformat(timer["due"]))
                 return due if due <= now + timedelta(hours=max_hours) else None
         if not hasattr(_runtime, "deadline_trajectories"):
@@ -869,6 +916,9 @@ def sync_model(owner, now=None, *, advance_clock=True):
             and all(model.versions.get(n) == versions[n] for n in rosters[room])
         ):
             rooms[room]["recoveryTimers"] = timers
+    charge_room = getattr(owner, "_fia_charge_room", None)
+    if charge_room and {"冰酿", "菲亚梅塔"}.issubset(rosters.get(charge_room, ())):
+        rooms[charge_room]["pendingCharge"] = True
     single_targets = {}
     for op in owner.operators.values():
         room = op.current_room

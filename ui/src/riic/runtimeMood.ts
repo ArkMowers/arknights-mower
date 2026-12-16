@@ -12,8 +12,9 @@ import { importMowerJson } from './vendor/workbench/compat/mowerJson'
 const byName = new Map(OPERATORS.map(operator => [operator.name, operator]))
 
 type AutomaticTarget = { room: string; target: string; providerPosition: string; targetPosition: string }
+type RecoveryTimer = { rate: number; baseline?: Record<string, number> }
 type DormitoryInput = {
-  rooms: Record<string, { singleRecipient?: string; recoveryTimers?: Record<string, { rate: number }> }>
+  rooms: Record<string, { singleRecipient?: string; recoveryTimers?: Record<string, RecoveryTimer>; pendingCharge?: boolean }>
   singleTargets?: Record<string, string>
   automaticTargets?: Record<string, AutomaticTarget>
   versions?: Record<string, number>
@@ -33,8 +34,8 @@ function withoutOrdinaryBonus(operator: OperatorRecord): OperatorRecord {
 }
 
 function automaticRoomRecipient(
-  occupants: OperatorRecord[], providers: OperatorRecord[], room: string,
-  previous: Record<string, AutomaticTarget>, position: (id: string) => string, mood: (id: string) => number,
+  occupants: OperatorRecord[], providers: OperatorRecord[], mood: (id: string) => number,
+  room = '', previous: Record<string, AutomaticTarget> = {}, position: (id: string) => string = () => '',
 ) {
   const eligible = new Set<string>()
   const retained = new Set<string>()
@@ -82,12 +83,15 @@ function dormitoryRates(
   ).filter((id): id is string => id !== undefined))
   const target = observed?.charId ?? (observedTargets.size === 1 ? [...observedTargets][0] : undefined)
 
-  const evaluate = (scenario: AppConfig, targets?: ReadonlyMap<string, string>, moods = values) =>
-    evaluateDormitoryRecovery(scenario, index, moods, config.facilities.dormitories[index] * 1000, targets, false, context)
   const timers = input.rooms[room].recoveryTimers
-  if (!providers.length || candidates.every(operator => timers?.[operator.name])) return evaluate(config)
+  const allTimed = candidates.every(operator => timers?.[operator.name])
+  const evaluate = (scenario: AppConfig, targets?: ReadonlyMap<string, string>, moods = values) =>
+    evaluateDormitoryRecovery(scenario, index, moods, config.facilities.dormitories[index] * 1000, targets, false, context, {
+      pendingCharge: input.rooms[room].pendingCharge, singleRecipient: allTimed ? null : undefined,
+    })
+  if (!providers.length || allTimed) return evaluate(config)
 
-  const recipient = target ?? automaticRoomRecipient(occupants, providers, room, input.automaticTargets ?? {}, position, mood)
+  const recipient = target ?? automaticRoomRecipient(occupants, providers, mood, room, input.automaticTargets, position)
   if (!recipient) return evaluate(config)
   const withoutBonus = () => {
     const inactive = { ...records }
@@ -124,6 +128,59 @@ function dormitoryRates(
     warnings.add(`${records[recipient].name}的单回来源尚未确定，可能的恢复速率不同`)
   }
   return { ...scenarios[0], unquantified: [...warnings] }
+}
+
+// Project only the change since capture. The measured rate already includes the original bonuses.
+function timedRecovery(
+  config: AppConfig, index: number, values: Map<string, number>, context: RiicGlobalContext,
+  room: DormitoryInput['rooms'][string],
+) {
+  const baselines = new Map<string, { original: Map<string, number>; current: Map<string, number> }>()
+  const roster = config.facilityOperatorIds.dormitories[index]
+  const records = config.operatorRecords!
+  const observed = room.singleRecipient && byName.get(room.singleRecipient)?.charId
+  const recipientFor = (moods: Map<string, number>, preferred?: string) => {
+    const mood = (id: string) => moods.get(id) ?? Number.NaN
+    const occupants = roster.map(id => records[id])
+    return preferred && mood(preferred) < 24 - MORALE_RATE_EPSILON
+      ? preferred : automaticRoomRecipient(occupants, occupants.filter(hasSingleRecoverySkill), mood)
+  }
+  const evaluate = (moods: Map<string, number>, recipient?: string, pendingCharge = false) =>
+    evaluateDormitoryRecovery(config, index, moods, config.facilities.dormitories[index] * 1000,
+      undefined, false, context, { pendingCharge, singleRecipient: recipient ?? null }).rates
+  return (id: string, timer: RecoveryTimer) => {
+    const { baseline, rate } = timer
+    if (!baseline) return rate
+    const changed = roster.some(member => {
+      const before = baseline[records[member].name]
+      const after = values.get(member)
+      return before !== undefined && after !== undefined && (
+        (before < 24) !== (after < 24)
+        || member === id && ((before < 18) !== (after < 18) || (before < 20) !== (after < 20))
+        || room.pendingCharge && records[member].name === '菲亚梅塔' && after >= 24
+      )
+    })
+    if (!changed) return rate
+    const key = JSON.stringify(baseline)
+    let pair = baselines.get(key)
+    if (!pair) {
+      const moods = new Map(values)
+      for (const member of roster) {
+        const initial = baseline[records[member].name]
+        if (initial !== undefined) {
+          // Use the same rising side of the skill threshold as the live projection.
+          moods.set(member, initial === 18 || initial === 20 ? initial + MORALE_RATE_EPSILON * 2 : initial)
+        }
+      }
+      const initialRecipient = recipientFor(moods, observed)
+      pair = {
+        original: evaluate(moods, initialRecipient),
+        current: evaluate(values, recipientFor(values, initialRecipient), room.pendingCharge),
+      }
+      baselines.set(key, pair)
+    }
+    return Math.max(0, rate + (pair.current.get(id)! - pair.original.get(id)!))
+  }
 }
 
 // 共享运行时仅接收 JSON；嵌入式引擎没有浏览器的克隆 API。
@@ -208,11 +265,13 @@ export function rates(input: any) {
     if (!config.facilities.dormitories[index]) continue
     recoveryContext ??= buildRiicGlobalContext(config, undefined, values)
     const recovery = dormitoryRates(config, index, values, recoveryContext, input, automaticTargets, unknown)
-    const timers = input.rooms[`dormitory_${index + 1}`].recoveryTimers
+    const room = input.rooms[`dormitory_${index + 1}`]
+    const timers = room.recoveryTimers
+    const measured = timers && timedRecovery(config, index, values, recoveryContext, room)
     for (const [id, rate] of recovery.rates) {
       const name = names.get(id)
       const timer = name && input.moods[name] < 24 ? timers?.[name] : undefined
-      result.rates[id] = -(timer?.rate ?? rate)
+      result.rates[id] = -(timer ? measured(id, timer) : rate)
     }
     result.unquantified.push(...recovery.unquantified)
   }
