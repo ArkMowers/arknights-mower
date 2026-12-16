@@ -583,14 +583,20 @@ def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch, calculat
 
 
 @pytest.mark.parametrize("calculated", [False, True])
-def test_arrange_from_overview_and_read_back_empty_station(staff, calculated):
+@pytest.mark.parametrize("rescue", [False, True])
+def test_arrange_from_overview_and_read_back_empty_station(staff, calculated, rescue):
     config.conf.test_mood_calculation = calculated
     s = staff
     room = "room_3_2"
     config.conf.product_switching.enable = True
     s.op_data.plan[room].append(Room("芬", "", []))
     s.task.plan = {room: ["", ""]}
-    s.task.backup_retention_empty_slots = {(room, 0): "香草", (room, 1): "调香师"}
+    if rescue:
+        s.task = SchedulerTask(task_plan=s.task.plan)
+        s.task.emergency_staffing = True
+        s.emergency_state = {"phase": "staffing", "staffing_plan": {room: ["", ""]}}
+    else:
+        s.task.backup_retention_empty_slots = {(room, 0): "香草", (room, 1): "调香师"}
     s._overview.titles[room] = "制造站2"
     s._overview.room = room
     before = frame("gold")
@@ -908,8 +914,17 @@ def startup_trade(work_layout, incident):
 
 
 @pytest.mark.parametrize("card", ["trade", "orundum", "unreadable"])
-def test_startup_reuses_order_then_checks_unselected_trade_card(startup_trade, card):
+@pytest.mark.parametrize("rescue", [False, True])
+def test_startup_reuses_order_then_checks_unselected_trade_card(
+    startup_trade, card, rescue
+):
     s, room, order = startup_trade
+    if rescue:
+        config.conf.automatic_rescue_enable = True
+        s._emergency_startup_pending = True
+        s._emergency_operation_fits = Mock(return_value=True)
+        s._emergency_replan_releases = Mock()
+        s._emergency_save = Mock()
     start = order.time
     s._read_agent_mood(rooms={room})
     s.enter_room.assert_called_once_with(room)
@@ -1191,6 +1206,102 @@ def test_missing_work_type_checks_map_once_before_reading(staff, error):
     session._map_work_rooms.assert_called_once()
 
 
+@pytest.mark.parametrize("phase", ["recovering", "returning"])
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_rescue_scan_saves_only_unread_rooms_and_leaves_overview(
+    work_layout, phase, interrupt
+):
+    s = work_layout
+    s._overview = None
+    room, dorm = "room_1_2", "dormitory_2"
+    s.op_data.plan[room] = [Room("Free", "", [], facility="制造站")] * 3
+    s.op_data.plan[dorm] = [Room("Free", "", [])] * 5
+    s.tasks = []
+    state = s.emergency_state = {"phase": phase, "pending_read_rooms": [dorm, room]}
+    s._emergency_operation_fits = Mock(side_effect=[True, not interrupt, True])
+    s._emergency_replan_releases = Mock()
+    saved = []
+    s._emergency_save = lambda: saved.append(state["pending_read_rooms"].copy())
+    button = (178, 181)
+    s.find.side_effect = lambda key: button if key == "infra_overview" else None
+
+    def tap(point, **kw):
+        if point == button:
+            show(s, frame("records"))
+        elif point == (1700, 55):
+            image = frame("dorm")
+            image[440:600, 636:645] = 210
+            image[751:988, :565] = 190
+            show(s, image)
+        else:
+            assert point == (720, 456)
+            show(s, frame("dorm"))
+
+    s.tap = Mock(side_effect=tap)
+    del s.get_agent_from_room
+    assert (
+        s._emergency_read_rooms([dorm, room], yield_to_releases=True) is not interrupt
+    )
+    if interrupt:
+        assert state["pending_read_rooms"] == [dorm]
+        assert s._overview is None
+        assert s._emergency_read_rooms([dorm, room], yield_to_releases=True)
+    assert s.op_data.get_current_room(room, True) == ["砾", "杰西卡", "白面鸮"]
+    assert s.op_data.get_current_room(dorm, True) == [
+        "伊桑",
+        "松果",
+        "罗比菈塔",
+        "泡普卡",
+        "远山",
+    ]
+    assert saved == [[dorm], []]
+    assert "pending_read_rooms" not in state
+    assert s._emergency_replan_releases.call_count == 2
+    assert s.back.call_count == 1 + int(interrupt)
+    assert s._overview is None
+    s.enter_room.assert_not_called()
+
+
+def test_rescue_recheck_protects_training_and_falls_back_for_unreadable_room(staff):
+    s = staff
+    s._overview = None
+    s.tasks = []
+    s.emergency_state = {"phase": "recovering", "training_recheck_pending": True}
+    s._emergency_training_recheck_needed = Mock(return_value=True)
+    s._emergency_recheck_training = Mock()
+    s.back_to_infrastructure = Mock()
+    room = "dormitory_2"
+    s.op_data.plan[room] = [Room("Free", "", [])] * 5
+    s.get_agent_from_room = Mock()
+    assert s._emergency_read_rooms([room, "train"])
+    s._emergency_recheck_training.assert_called_once()
+    s.enter_room.assert_called_once_with(room)
+    s.get_agent_from_room.assert_called_once_with(room, None, force_mood=True)
+    s.back.assert_called_once()
+    assert s._overview is None
+
+
+@pytest.mark.parametrize("release", [False, True])
+def test_rescue_staffing_keeps_training_check_and_uses_card_order(work_layout, release):
+    s = work_layout
+    plan = {"dormitory_2": ["Current"], "room_1_1": ["Current"], "meeting": ["Current"]}
+    s.task = SchedulerTask(task_plan=plan)
+    s.task.emergency_staffing = True
+    s.task.emergency_recovery_release = release
+    s.task.emergency_takeover = not release
+    s.emergency_state = {"phase": "recovering" if release else "staffing"}
+    s.agent_arrange_room = Mock(return_value={})
+    s._read_arrangement_order_times = Mock()
+    assert s._arrangement_overview("train") is None
+    assert s._arrangement_overview("meeting") is s._overview
+    s.agent_arrange(plan)
+    assert [c.args[1] for c in s.agent_arrange_room.call_args_list] == [
+        "meeting",
+        "room_1_1",
+        "dormitory_2",
+    ]
+
+
 def test_batch_reuses_overview_then_exits_to_map(staff):
     from arknights_mower.solvers.staffing_overview import staffing_batch
 
@@ -1263,6 +1374,16 @@ def test_dorm_switch_rejects_old_residents_before_writing(staff, occupied):
     s.enter_room.assert_called_once_with(room)
     assert s.op_data.get_current_room(room, True) == old
     assert s._overview.room is None
+
+
+def test_dorm_selection_avoids_lock_editor_even_with_several_locked_beds():
+    image = frame("dorm")
+    for i in range(5):
+        x = 1020 + i * 168
+        image[444:448, x - 74 : x + 75] = (239, 114, 32)
+        assert screen.dorm_selection_x(image, 420) == x
+        image[448:560, x - 74 : x - 70] = (239, 114, 32)
+    assert screen.dorm_selection_x(image, 420) is None
 
 
 def test_dorm_white_border_identifies_the_room_and_left_panel_identifies_beds():
@@ -1656,7 +1777,7 @@ def test_first_green_card_preserves_occupancy(staff, monkeypatch, case):
 
 
 @pytest.mark.parametrize("rescue", ["off", "enabled", "resuming"])
-def test_startup_dispatch_gate_allows_ordinary_overview(staff, rescue):
+def test_startup_dispatch_gate_allows_overview(staff, rescue):
     from unittest.mock import call
 
     from arknights_mower.utils.csleep import MowerExit
@@ -1673,7 +1794,7 @@ def test_startup_dispatch_gate_allows_ordinary_overview(staff, rescue):
     s.enter_room.side_effect = MowerExit()
     with pytest.raises(MowerExit):
         s._read_agent_mood(rooms={"central"})
-    assert (call("infra_overview") in s.find.call_args_list) is (rescue == "off")
+    assert call("infra_overview") in s.find.call_args_list
     s.enter_room.assert_called_once_with("central")
 
 
@@ -2982,7 +3103,11 @@ def test_startup_card_scan_stays_in_last_dorm(staff, emergency, calculated):
         "infra_overview": (181, 186),
         "confirm_blue": True,
     }.get(key)
-    taps = {(181, 186): frame("dorm"), (1020, 515): page}
+    dorm = frame("dorm")
+    if emergency:
+        dorm[444:448, 946:1095] = (239, 114, 32)
+        dorm[448:560, 946:950] = (239, 114, 32)
+    taps = {(181, 186): dorm, (1188 if emergency else 1020, 515): page}
     s.tap = Mock(side_effect=lambda point, **kw: show(s, taps[point]))
     s.clear_agent_selection = Mock()
     s.agent_station_filter = Mock(return_value="全部")
@@ -3421,12 +3546,18 @@ def test_overview_yield_keeps_pending_training_and_reuses_confirmed_read(
     s.enter_room.assert_not_called()
 
 
+@pytest.mark.parametrize("rescue", [False, True])
 def test_initial_overview_yields_when_order_approaches_between_rooms(
-    work_layout, monkeypatch
+    work_layout, monkeypatch, rescue
 ):
     from arknights_mower.solvers import base_schedule
 
     s = work_layout
+    if rescue:
+        config.conf.automatic_rescue_enable = True
+        s._emergency_startup_pending = True
+        s._emergency_save = Mock()
+    rooms = {"central", "meeting"} if rescue else {"central", "meeting", "train"}
 
     class Clock(datetime):
         at = SAMPLED
@@ -3458,7 +3589,7 @@ def test_initial_overview_yields_when_order_approaches_between_rooms(
 
     s._read_room_mood = read
     for _ in range(2):
-        assert s._read_agent_mood(rooms={"central", "meeting", "train"}) is False
+        assert s._read_agent_mood(rooms=rooms.copy()) is False
         assert reads == ["central"]
         assert "train" in s._initial_mood_refresh_rooms
         assert s.tasks == [order] and order.time == SAMPLED + timedelta(seconds=70)
@@ -3466,3 +3597,5 @@ def test_initial_overview_yields_when_order_approaches_between_rooms(
     s.tasks.clear()
     assert s._read_agent_mood(rooms={"central", "meeting"}) is None
     assert reads == ["central", "meeting"]
+    if rescue:
+        assert s._emergency_save.call_count == 2

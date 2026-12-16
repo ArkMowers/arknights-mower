@@ -119,6 +119,20 @@ def _slot_lock(gray):
     )
 
 
+def dorm_selection_x(img, y):
+    """点击橙框会进入锁定编辑，普通选人只点没有橙框的床位。"""
+    for x in range(1020, 1693, 168):
+        # 同时检查上沿和左沿，排除干员立绘的橙色区域。
+        card = img[y + 21 : y + 148, x - 77 : x + 60]
+        top = cv2.inRange(card[:9, 17:], (185, 75, 0), (255, 155, 85))
+        if np.count_nonzero(top) < 180:
+            return x
+        side = cv2.inRange(card[17:, :9], (185, 75, 0), (255, 155, 85))
+        if np.count_nonzero(side) < 165:
+            return x
+    return None
+
+
 def empty_room_card(img, title, y):
     """左栏名单为空时，用目标卡片核实所有开放岗位。"""
     if title not in FACILITY_ORDER:

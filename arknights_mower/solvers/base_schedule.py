@@ -289,7 +289,11 @@ from arknights_mower.utils.selection_order import (
 from arknights_mower.utils.simulator import restart_simulator
 from arknights_mower.utils.skland_log import redact_signing_text
 from arknights_mower.utils.solver import ObservationTimeout
-from arknights_mower.utils.staffing_overview import overview_tab, selection_title
+from arknights_mower.utils.staffing_overview import (
+    dorm_selection_x,
+    overview_tab,
+    selection_title,
+)
 from arknights_mower.utils.station_filter import station_filter_shows_all
 from arknights_mower.utils.task_presentation import (
     backup_changes,
@@ -5852,17 +5856,17 @@ class BaseSchedulerSolver(
                 return occupants
             return []
 
-        # 总览初始化按卡片顺序读取训练室。直接进房的巡检仍优先检查训练室。
-        direct_startup = getattr(self, "_emergency_startup_pending", False) and (
+        # 救急启动仍先实读训练室以保护训练岗位，其余设施共用总览。
+        rescue_startup = getattr(self, "_emergency_startup_pending", False) and (
             config.conf.automatic_rescue_enable or self._emergency_active()
         )
         check_training = "train" in need_read and facility_levels.get("train") != 0
         initial_overview = (
-            getattr(self, "_overview", None)
-            if initial_calculation and not direct_startup
-            else None
+            getattr(self, "_overview", None) if initial_calculation else None
         )
-        training_session = initial_overview if check_training else None
+        training_session = (
+            initial_overview if check_training and not rescue_startup else None
+        )
         run_order_rooms = set(getattr(self.op_data, "run_order_rooms", ()) or ())
         priority_rooms = sorted(
             room
@@ -5898,7 +5902,7 @@ class BaseSchedulerSolver(
                     return False
                 ordinary_rooms = ordered_rooms[room_index:]
                 session = getattr(self, "_overview", None)
-                if session and not direct_startup:
+                if session:
                     ordered_rooms[room_index:] = session.read_order(
                         ordinary_rooms, initial_trade_rooms
                     )
@@ -6025,8 +6029,7 @@ class BaseSchedulerSolver(
                         enter_staffing_room(
                             self,
                             room,
-                            allow_overview=room not in initial_trade_rooms
-                            and not direct_startup,
+                            allow_overview=room not in initial_trade_rooms,
                         )
                         room_entered = True
                         observed = self._read_room_mood(
@@ -15792,10 +15795,6 @@ class BaseSchedulerSolver(
         session = getattr(self, "_overview", None)
         if not session or not self._initial_mood_read_pending():
             return None
-        if getattr(self, "_emergency_startup_pending", False) and (
-            config.conf.automatic_rescue_enable or self._emergency_active()
-        ):
-            return None
         state = self.op_data.facility_states.get(room, {})
         product = state.get("product")
         if state.get("facility") != "trade" or product not in TRADE_PRODUCTS:
@@ -23445,7 +23444,12 @@ class BaseSchedulerSolver(
                 y = overview.locate()
                 if y is None or self.find("connecting"):
                     raise RecognizeError("打开选人页前未核实进驻总览中的目标房间")
-                point = (1188 if training_slot == 1 else 1020, y + 95)
+                x = 1188 if training_slot == 1 else 1020
+                if room.startswith("dorm"):
+                    x = dorm_selection_x(self.recog.img, y)
+                    if x is None:
+                        raise RecognizeError("宿舍没有可打开普通选人页的床位")
+                point = (x, y + 95)
             else:
                 self._require_room_list()
                 if self.find("connecting") or self.detect_room() != room:
@@ -23532,14 +23536,19 @@ class BaseSchedulerSolver(
             TaskTypes.SWAP_SUPPORT,
         )
 
-    def _arrangement_overview(self):
+    def _arrangement_overview(self, room=None):
         task = self.task
+        # 救急换人前须实读训练状态，避免调走受保护的干员。
+        rescue = getattr(task, "emergency_staffing", False)
+        if rescue and room == "train":
+            return None
         if (
             task is not None
             and not getattr(task, "run_order_restore_pending", False)
             and task.type != TaskTypes.SWITCH_PRODUCT
             and (
                 task.type == TaskTypes.FIAMMETTA
+                or (rescue and task.type == TaskTypes.NOT_SPECIFIC)
                 or self._is_ordinary_facility_arrangement(task)
             )
         ):
@@ -23888,7 +23897,7 @@ class BaseSchedulerSolver(
                         room,
                         allow_overview=not choose_error
                         and overview_route != "direct"
-                        and self._arrangement_overview() is not None,
+                        and self._arrangement_overview(room) is not None,
                         require_overview=overview_route == "first" and not checked,
                         pending_plan=plan if not new_plan and not checked else None,
                         **({"training_plan": plan[room]} if room == "train" else {}),
@@ -25507,7 +25516,7 @@ class BaseSchedulerSolver(
         keep_training = (
             "train" in plan
             and config.conf.mastery_enabled
-            and self._arrangement_overview() is not None
+            and self._arrangement_overview("train") is not None
             and training_roster_matches(self, plan["train"], idle_training_roster(self))
         )
         if any(
