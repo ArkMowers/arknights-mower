@@ -175,7 +175,9 @@ Frontend activity options and inventory suggestions reload at the game-day reset
 
 Setting a custom switch time records the selected activities in `activity_switch_bound_events` and their latest end in `activity_switch_bound_ends` in `weekly_plans.yml`. Zones of the same activity share the activity ID from `zoneId`. If it is unavailable, Mower uses the activity name or, failing that, the stage code. An unknown end is stored as zero until a stage window becomes available. Editing the plan or refreshing resources preserves the original selection associated with the time. Clearing the time or removing its binding removes both records.
 
-On a plan save or a scheduled check, Mower checks for a stale switch time if it precedes the earliest selected opening, that opening has arrived and every tracked activity stage has a known opening time. Mower clears the time if the original activities have all been replaced, even when their windows overlap the new activities, or if the original period ended before the earliest selected opening. For older configurations without activity IDs, only the saved end or the plan’s cached end before refresh can establish expiry.
+On a plan save or a scheduled check, Mower checks for a stale switch time if every tracked activity stage has a known opening time and the switch precedes the earliest opening. If the activity IDs show that all original activities have been replaced, Mower clears the switch time immediately, even before the new activities open or while the original activities are still running.
+
+Once the earliest selected activity opens, Mower also clears the switch time if the original period ended before that opening. Older configurations without activity IDs rely on this check, using the saved end or the plan’s cached end before refresh.
 
 Adding an overlapping activity while retaining the original activity or selecting another zone of the same activity preserves the schedule. A late check executes a due switch for the same activity even if it was scheduled before opening. The destination plan and the [shop completion setting](#activity-shop-plan-switch) stay in place.
 

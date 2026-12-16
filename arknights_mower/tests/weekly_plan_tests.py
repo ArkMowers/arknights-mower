@@ -191,7 +191,7 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             self.assertEqual(saved["plans"]["活动"], plan)
             self.assertEqual(state["active_weekly_plan"], "活动")
 
-    def test_saved_switch_before_all_selected_openings_cannot_end_new_activity(self):
+    def test_check_before_opening_drops_old_switch_when_new_stages_become_known(self):
         with self.automatic_switch_fixture() as (path, state, data, _):
             previous = _activity_stage("OLD-1", 99)
             previous["endTs"]["startTs"] = 1
@@ -204,7 +204,7 @@ class WeeklyPlanManagerTests(unittest.TestCase):
                 self.assertTrue(self.manager.set_activity_fallback("活动", "常规", 99))
             stages = [_activity_stage("ACT-1", 200), _activity_stage("NEXT-1", 300)]
             with (
-                patch("arknights_mower.data.stage_data_full", stages),
+                patch("arknights_mower.data.stage_data_full", []),
                 patch.object(
                     self.manager, "_current_server_timestamp", return_value=98
                 ),
@@ -213,12 +213,12 @@ class WeeklyPlanManagerTests(unittest.TestCase):
                     self.manager.create_or_update_plan("活动", data["plans"]["活动"])
                 )
             saved = yaml.safe_load(path.read_text())
-            self.assertEqual(saved["activity_fallback_end_times"], {"活动": 300})
             self.assertEqual(saved["activity_fallback_switch_times"], {"活动": 99})
             self.assertIsNone(
-                self.manager.maybe_switch_expired_activity_plan(stages, now=100)
+                self.manager.maybe_switch_expired_activity_plan(stages, now=99)
             )
             saved = yaml.safe_load(path.read_text())
+            self.assertEqual(saved["activity_fallback_end_times"], {"活动": 300})
             self.assertNotIn("activity_fallback_switch_times", saved)
             self.assertNotIn("activity_switch_bound_ends", saved)
             self.assertEqual(state["active_weekly_plan"], "活动")
@@ -260,9 +260,12 @@ class WeeklyPlanManagerTests(unittest.TestCase):
                         )
                     )
                     self.assertEqual(
-                        self.manager.get_activity_fallback_switch_times(),
-                        {"活动": 99} if saved_at == 98 else {},
+                        self.manager.get_activity_fallback_switch_times(), {}
                     )
+                    if saved_at == 98:
+                        self.assertIsNone(
+                            self.manager.maybe_switch_expired_activity_plan(now=99)
+                        )
                     self.assertIsNone(
                         self.manager.maybe_switch_expired_activity_plan(now=101)
                     )
@@ -382,8 +385,10 @@ class WeeklyPlanManagerTests(unittest.TestCase):
                 self.manager.get_activity_fallback_switch_times(), {"活动": 99}
             )
 
-    def test_custom_switch_before_a_preloaded_activity_still_runs_on_time(self):
-        with self.automatic_switch_fixture(switch_time=99) as (_, state, _, _):
+    def test_legacy_switch_before_a_preloaded_activity_still_runs_on_time(self):
+        with self.automatic_switch_fixture(switch_time=99) as (_, state, data, _):
+            data["activity_fallback_end_times"] = {"活动": 98}
+            self.manager._write_weekly_plans(data)
             stages = [_activity_stage("ACT-1", 200)]
             self.assertIsNone(
                 self.manager.maybe_switch_expired_activity_plan(stages, now=98)

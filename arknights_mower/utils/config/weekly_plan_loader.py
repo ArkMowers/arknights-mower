@@ -552,8 +552,7 @@ class WeeklyPlanManager:
         if now is None or not starts or starts.keys() != ends.keys():
             return
         first_start = min(starts.values())
-        bound_end = bound.get(key)
-        if switch is None or not switch < first_start <= now:
+        if switch is None or switch >= first_start:
             return
         bindings = data.get(self.SWITCH_EVENTS_KEY)
         original = bindings.get(key) if isinstance(bindings, dict) else None
@@ -563,7 +562,9 @@ class WeeklyPlanManager:
             and all(isinstance(event, str) and event.strip() for event in original)
             and events.isdisjoint(original)
         )
-        if replaced or (type(bound_end) is int and 0 < bound_end < first_start):
+        # 活动已全部换掉时，旧预约可能在新活动开放前就到期。
+        bound_end = bound.get(key)
+        if replaced or (type(bound_end) is int and 0 < bound_end < first_start <= now):
             del times[key]
             if not times:
                 data.pop(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY)
