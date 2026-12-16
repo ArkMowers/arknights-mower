@@ -5858,11 +5858,12 @@ class BaseSchedulerSolver(
             config.conf.automatic_rescue_enable or self._emergency_active()
         )
         check_training = "train" in need_read and facility_levels.get("train") != 0
-        training_session = (
+        initial_overview = (
             getattr(self, "_overview", None)
-            if check_training and initial_calculation and not direct_startup
+            if initial_calculation and not direct_startup
             else None
         )
+        training_session = initial_overview if check_training else None
         run_order_rooms = set(getattr(self.op_data, "run_order_rooms", ()) or ())
         priority_rooms = sorted(
             room
@@ -5917,6 +5918,12 @@ class BaseSchedulerSolver(
                     )
                     ordered_rooms[room_index:] = route
             room = ordered_rooms[room_index]
+            if (
+                initial_overview
+                and room_index > priority_count
+                and self._yield_initial_mood_to_priority_task()
+            ):
+                return False
             if facility_levels.get(room) == 0:
                 force_rooms.discard(room)
                 restoration_observations.pop(room, None)
@@ -6017,7 +6024,18 @@ class BaseSchedulerSolver(
                             and not direct_startup,
                         )
                         room_entered = True
-                        self._read_room_mood(room, force_mood=room in force_rooms)
+                        observed = self._read_room_mood(
+                            room, force_mood=room in force_rooms
+                        )
+                        if (
+                            initial_overview
+                            and observed
+                            and all(row.get("observed", True) for row in observed)
+                        ):
+                            # 让行后只复用驻员、岗位和实读时刻仍相同的房间。
+                            self._startup_mood_observations[room] = (
+                                self._room_mood_signature(room)
+                            )
                     if initial_calculation:
                         self._initial_mood_room_observations.update(
                             op.name
@@ -6069,12 +6087,6 @@ class BaseSchedulerSolver(
             ):
                 self._startup_mood_observations[room] = self._room_mood_signature(room)
             force_rooms.discard(room)
-            if (
-                room == "train"
-                and training_session
-                and self._yield_initial_mood_to_priority_task()
-            ):
-                return False
             if getattr(self, "_emergency_startup_pending", False):
                 self._emergency_replan_releases()
                 protect_priority_tasks(
@@ -6084,7 +6096,7 @@ class BaseSchedulerSolver(
 
         if (
             initial_observation
-            and len(ordered_rooms) == priority_count
+            and (len(ordered_rooms) == priority_count or initial_overview)
             and self._yield_initial_mood_to_priority_task()
         ):
             return False

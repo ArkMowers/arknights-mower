@@ -991,7 +991,7 @@ def test_mood_scan_follows_overview_after_startup_checks(
     s.op_data.run_order_rooms = {"room_1_1": {}}
     s.defer_backup_plan_until_mood_read = True
     s._yield_initial_mood_to_priority_task = Mock(return_value=False)
-    s._read_room_mood = Mock()
+    s._read_room_mood = Mock(return_value=[])
     s.last_train_mood_read = None
     direct, overview = [], []
     s.enter_room.side_effect = lambda room, **kw: direct.append(room)
@@ -3304,7 +3304,7 @@ def test_overview_yield_keeps_pending_training_and_reuses_confirmed_read(
     s.op_data.facility_levels["train"] = 3
     s._overview.training_idle = Mock(return_value=True)
     s._yield_initial_mood_to_priority_task = Mock(
-        side_effect=[True, True, False, True, False]
+        side_effect=[True, True, False, True, False, False]
     )
     reconcile = Mock()
     monkeypatch.setattr(mastery_reader, "reconcile_short", reconcile)
@@ -3319,3 +3319,50 @@ def test_overview_yield_keeps_pending_training_and_reuses_confirmed_read(
     assert s._read_agent_mood(rooms={"train"}) is None
     reconcile.assert_called_once()
     s.enter_room.assert_not_called()
+
+
+def test_initial_overview_yields_when_order_approaches_between_rooms(
+    work_layout, monkeypatch
+):
+    from arknights_mower.solvers import base_schedule
+
+    s = work_layout
+
+    class Clock(datetime):
+        at = SAMPLED
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.at
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    s.defer_backup_plan_until_mood_read = True
+    s._initial_mood_refresh_rooms = {"train", "central", "meeting"}
+    s.op_data.facility_levels["train"] = 3
+    order = SchedulerTask(
+        time=SAMPLED + timedelta(seconds=70),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_1_1",
+    )
+    s.tasks = [order]
+    s._overview.training_idle = Mock(return_value=True)
+    s._overview.enter = Mock(return_value=True)
+    s._overview.read_idle_training = Mock(return_value=None)
+    s.back_to_infrastructure = Mock()
+    reads = []
+
+    def read(room, **kwargs):
+        reads.append(room)
+        Clock.at += timedelta(seconds=12)
+        return [{"agent": "黑角", "mood": 24}]
+
+    s._read_room_mood = read
+    for _ in range(2):
+        assert s._read_agent_mood(rooms={"central", "meeting", "train"}) is False
+        assert reads == ["central"]
+        assert "train" in s._initial_mood_refresh_rooms
+        assert s.tasks == [order] and order.time == SAMPLED + timedelta(seconds=70)
+    s._overview.read_idle_training.assert_not_called()
+    s.tasks.clear()
+    assert s._read_agent_mood(rooms={"central", "meeting"}) is None
+    assert reads == ["central", "meeting"]
