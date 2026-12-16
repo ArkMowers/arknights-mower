@@ -60,7 +60,9 @@ activity = json.loads((source / "activity_table.json").read_text("utf-8"))
 zone_table = json.loads((source / "zone_table.json").read_text("utf-8"))
 stages = json.loads((source / "stage_table.json").read_text("utf-8"))["stages"]
 items = json.loads((source / "item_table.json").read_text("utf-8"))["items"]
-furnitures = json.loads((source / "building_data.json").read_text("utf-8"))["customData"]["furnitures"]
+furnitures = json.loads((source / "building_data.json").read_text("utf-8"))[
+    "customData"
+]["furnitures"]
 write_event_shop_data(
     activity,
     zones=zone_table["zones"],

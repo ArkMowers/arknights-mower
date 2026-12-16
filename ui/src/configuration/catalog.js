@@ -220,7 +220,8 @@ const taskDefinitions = [
     title: '活动商店兑换',
     enable: 'event-shop',
     description: '兑换当期 SS 活动商店的有限商品。',
-    keywords: '活动 商店 兑换 商品黑名单 有限商品 无限商品 结束后方案 定时切换',
+    keywords:
+      '活动 商店 兑换 商品黑名单 复刻 SS 信物 家具 皮肤 有限商品 无限商品 结束后方案 定时切换',
     related: [{ title: '刷理智', to: '/tasks/stage-plan', description: '兑换完毕后切换到的方案' }]
   },
   {

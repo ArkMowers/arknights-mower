@@ -26082,8 +26082,7 @@ class BaseSchedulerSolver(
                     "活动「%s」的商店兑换已完成，跳过本次兑换", shop["activity"]
                 )
                 return
-            params = shop_params(settings, shop)
-            if params is None:
+            if shop_params(settings, shop) is None:
                 logger.warning(
                     "活动「%s」缺少黑名单所需的商品名称，跳过兑换，请更新资源包",
                     shop["activity"],
@@ -26138,11 +26137,20 @@ class BaseSchedulerSolver(
             current_shop = select_shop(manager, manager._current_server_timestamp())
             if (
                 manager.get_active_plan_revision() != task["revision"]
+                or config.conf.maa_event_shop != settings
                 or current_shop is None
                 or shop_identity(current_shop) != activity_key
             ):
                 logger.info(
-                    "理智周计划或当期活动已更改，跳过本次活动商店兑换",
+                    "理智周计划、商店设置或当期活动已更改，跳过本次活动商店兑换",
+                    extra={"log_group": "maa-integration"},
+                )
+                return
+            params = shop_params(settings, current_shop, previous_shop=shop)
+            if params is None:
+                logger.warning(
+                    "活动「%s」的商品清单已变更且缺少黑名单所需的名称，跳过兑换",
+                    shop["activity"],
                     extra={"log_group": "maa-integration"},
                 )
                 return

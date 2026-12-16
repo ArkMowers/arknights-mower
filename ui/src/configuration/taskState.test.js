@@ -56,6 +56,13 @@ describe('task switches', () => {
     expect(config.maa_rg_enable).toBe(0)
   })
 
+  it('shows selected reruns even when the global product blacklist is empty', () => {
+    const config = { maa_event_shop: { blacklist: [], rerun_blacklist: ['act47sre'] } }
+    expect(taskSummary(config, 'event-shop')).toBe('复刻设置 1 期')
+    config.maa_event_shop.blacklist.push('赤金')
+    expect(taskSummary(config, 'event-shop')).toBe('黑名单 1 项 · 复刻设置 1 期')
+  })
+
   it('treats MAA rewards as one switch over the six reward choices', () => {
     const config = reactive(Object.fromEntries(maaRewardFields.map((key) => [key, false])))
     config.maa_recruit = true

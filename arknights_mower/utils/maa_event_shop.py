@@ -3,10 +3,12 @@
 import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StrictInt, model_validator
 
+from arknights_mower import __rootdir__
 from arknights_mower.data import stage_data_full
 from arknights_mower.utils.resource_pkg import resource_pkg_path
 
@@ -196,6 +198,43 @@ def activity_shops(now):
     return list(result.values())
 
 
+def rerun_choices(now, shops):
+    """首开和复刻共用活动编号。完整关卡表中，只有未结束的限时关卡保留时间窗。"""
+    names = {}
+    ends = {}
+    for stage in stage_data_full:
+        if stage.get("stageType") != "ACTIVITY":
+            continue
+        match = re.fullmatch(
+            r"(act[0-9]+)(side|sre)_zone[0-9]+", stage.get("zoneId") or ""
+        )
+        if not match:
+            continue
+        key = match[1] + "sre"
+        name = stage.get("zoneNameSecond")
+        if name:
+            names.setdefault(key, name)
+        if match[2] == "sre":
+            window = stage.get("endTs")
+            end = window.get("endTs") if isinstance(window, dict) else None
+            ends[key] = max(ends.get(key, 0), end if type(end) is int else 0)
+    for shop in shops:
+        key = shop["activity_id"]
+        if key.endswith("sre"):
+            names[key] = shop["activity"]
+            ends[key] = shop["end_ts"]
+    ended = {key for key, end in ends.items() if end <= now}
+    return {
+        "reruns": [
+            {"id": key, "name": name, "end_ts": ends.get(key)}
+            for key, name in names.items()
+            if key not in ended
+        ],
+        "ended_reruns": sorted(ended),
+        "now": now,
+    }
+
+
 def select_shop(manager, now):
     shops = activity_shops(now)
     if not shops:
@@ -224,16 +263,43 @@ def shop_identity(shop):
     return shop["activity_id"], shop["start_ts"]
 
 
-def shop_params(conf, shop):
+def _product_source(shop, previous_shop):
+    # 旧独立包仍决定商店和开放时间。只补充同一期且两个名称字段均未引入时的商品名。
+    # 导航后清单被撤回时，不能重新启用旧包兼容逻辑。
+    if any(
+        field in entry
+        for entry in (shop, previous_shop or {})
+        for field in ("operator_token_names", "furniture_names")
+    ):
+        return shop
+    path = Path(__rootdir__) / "data/event_shop.json"
+    if path.is_file():
+        for item in json.loads(path.read_text("utf-8")):
+            if shop_identity(item) == shop_identity(shop):
+                return ShopNavigation.model_validate(item).model_dump(
+                    exclude_unset=True
+                )
+    return shop
+
+
+def shop_params(conf, shop, *, previous_shop=None):
+    keywords = list(conf.blacklist)
+    if shop["activity_id"] in conf.rerun_blacklist:
+        keywords.extend(["当期信物", "当期家具"])
+    products = (
+        _product_source(shop, previous_shop)
+        if "当期信物" in keywords or "当期家具" in keywords
+        else shop
+    )
     groups = {
-        "当期信物": shop.get("operator_token_names"),
+        "当期信物": products.get("operator_token_names"),
         "往期干员及信物": RETURNING_OPERATORS,
         "往期干员信物": [f"{name}的信物" for name in RETURNING_OPERATORS],
-        "当期家具": shop.get("furniture_names"),
+        "当期家具": products.get("furniture_names"),
         "当期皮肤": ["时装", "皮肤", *SHOP_OUTFIT_NAMES.get(shop_identity(shop), ())],
     }
     blacklist = []
-    for keyword in conf.blacklist:
+    for keyword in keywords:
         names = groups.get(keyword, [keyword])
         if not names:
             return None

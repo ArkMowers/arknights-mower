@@ -425,12 +425,42 @@ describe('periodic task editors', () => {
     expect(bindings().layout.value).toBe('custom')
   })
 
+  it('selects SS reruns together and clears only confirmed endings at the server deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const { app, bindings } = createApp(EventShopTask, {
+        maa_event_shop: { enable: true, blacklist: ['赤金'], rerun_blacklist: ['act1sre'] }
+      })
+      await renderToString(app)
+      const pending = { id: 'act3sre', name: '未复刻', end_ts: null }
+      const open = { id: 'act2sre', name: '当前复刻', end_ts: 200 }
+      axios.get
+        .mockResolvedValueOnce({ data: { now: 199, reruns: [open, pending], ended_reruns: [] } })
+        .mockResolvedValueOnce({ data: { now: 200, reruns: [pending], ended_reruns: ['act2sre'] } })
+      await bindings().refreshReruns()
+      expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/maa-event-shop$/))
+      expect(bindings().rerunOptions.value).toEqual([
+        { label: '当前复刻', value: 'act2sre' },
+        { label: '未复刻', value: 'act3sre' }
+      ])
+      bindings().selectAllReruns()
+      expect(store.maa_event_shop.rerun_blacklist).toEqual(['act1sre', 'act2sre', 'act3sre'])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(bindings().rerunOptions.value).toEqual([{ label: '未复刻', value: 'act3sre' }])
+      expect(store.maa_event_shop.rerun_blacklist).toEqual(['act1sre', 'act3sre'])
+      expect(store.maa_event_shop.blacklist).toEqual(['赤金'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('offers known item names for the event shop blacklist and reports refresh failures', async () => {
     const { app, bindings } = createApp(EventShopTask, {
       shop_list: [{ label: '赤金', value: '赤金' }],
       item_list: [{ label: '数据增补条', value: '数据增补条' }],
       maa_event_shop: { enable: false, switch_source: '活动方案', blacklist: [] }
     })
+    axios.get.mockResolvedValue({ data: { reruns: [] } })
     store.load_item = vi.fn(async () => {
       throw { response: { data: { message: '活动商店读取失败' } } }
     })

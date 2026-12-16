@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useMessage } from 'naive-ui'
 import RefreshOutline from '@vicons/ionicons5/es/RefreshOutline'
 import { useConfigStore } from '@/stores/config'
+import { useResourceVersionStore } from '@/stores/resourceVersion'
 import { renderItemLabel, renderItemTag } from '@/utils/item_select'
 import DailyIntervalField from '../kit/DailyIntervalField.vue'
 import TaskField from '../kit/TaskField.vue'
@@ -73,10 +74,59 @@ const blacklistOptions = computed(() => {
   return [...categories, ...products]
 })
 
+const axios = inject('axios')
+const resource = useResourceVersionStore()
+const rerunOptions = ref([])
+const loadingReruns = ref(false)
+let revision = 0
+let expiryTimer
+
+async function refreshReruns() {
+  const request = ++revision
+  loadingReruns.value = true
+  try {
+    const { data } = await axios.get(`${import.meta.env.VITE_HTTP_URL}/maa-event-shop`)
+    if (request !== revision || !Array.isArray(data.reruns)) return
+    rerunOptions.value = data.reruns.map(({ id, name }) => ({ label: name, value: id }))
+    // 只清理已确认结束的复刻，保留资源包暂未收录的选择。
+    const selected = settings.value.rerun_blacklist ?? []
+    const ended = new Set(data.ended_reruns)
+    const kept = selected.filter((id) => !ended.has(id))
+    if (kept.length !== selected.length) settings.value.rerun_blacklist = kept
+
+    clearTimeout(expiryTimer)
+    const nextEnd = Math.min(
+      ...data.reruns.map((entry) => entry.end_ts).filter((end) => end > data.now)
+    )
+    if (Number.isFinite(nextEnd)) {
+      expiryTimer = setTimeout(refreshReruns, Math.min((nextEnd - data.now) * 1000, 2147483647))
+    }
+  } catch (error) {
+    if (request === revision) message.error(error.response?.data?.message || '读取复刻活动失败')
+  } finally {
+    if (request === revision) loadingReruns.value = false
+  }
+}
+
+function selectAllReruns() {
+  settings.value.rerun_blacklist = [
+    ...new Set([
+      ...(settings.value.rerun_blacklist ?? []),
+      ...rerunOptions.value.map((option) => option.value)
+    ])
+  ]
+}
+
+watch(() => resource.info.current_version, refreshReruns)
+onBeforeUnmount(() => {
+  revision++
+  clearTimeout(expiryTimer)
+})
+
 async function refresh() {
   refreshing.value = true
   try {
-    await store.load_item()
+    await Promise.all([store.load_item(), refreshReruns()])
   } catch (error) {
     message.error(error.response?.data?.message || '读取活动商店设置失败')
   } finally {
@@ -127,11 +177,41 @@ onMounted(refresh)
         <div>自动识别活动代币图标和商店入口；未识别到入口或未确认兑换页面时跳过。</div>
       </template>
     </TaskField>
+    <TaskField
+      label="复刻时不兑换信物和家具"
+      hint="仅对所选 SS 活动的复刻生效，复刻结束后自动移除"
+      wide
+    >
+      <div class="rerun-picker">
+        <n-select
+          v-model:value="settings.rerun_blacklist"
+          multiple
+          filterable
+          clearable
+          :loading="loadingReruns"
+          :options="rerunOptions"
+          placeholder="选择 SS 活动"
+          aria-label="复刻时不兑换信物和家具的 SS 活动"
+          @update:show="(open) => open && refreshReruns()"
+        />
+        <n-button :disabled="!rerunOptions.length || loadingReruns" @click="selectAllReruns"
+          >全选</n-button
+        >
+      </div>
+    </TaskField>
     <DailyIntervalField />
   </TaskFields>
 </template>
 
 <style scoped>
+.rerun-picker {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
 .event-shop-refresh {
   display: inline-flex;
   align-items: center;

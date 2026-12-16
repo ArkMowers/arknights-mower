@@ -1,3 +1,5 @@
+import pytest
+
 from arknights_mower.utils.config.conf import Conf
 
 
@@ -15,3 +17,13 @@ def test_saved_empty_or_custom_blacklist_is_preserved():
         conf = Conf(maa_event_shop={"blacklist": saved, "switch_source": "活动"})
         assert conf.maa_event_shop.blacklist == saved
         assert conf.maa_event_shop.switch_source == "活动"
+
+
+def test_rerun_list_accepts_only_ss_rerun_ids():
+    assert Conf().maa_event_shop.rerun_blacklist == []
+    assert Conf(
+        maa_event_shop={"rerun_blacklist": ["act47sre"]}
+    ).maa_event_shop.rerun_blacklist == ["act47sre"]
+    for invalid in ["act47side", "act47mini", "未许之地"]:
+        with pytest.raises(ValueError):
+            Conf(maa_event_shop={"rerun_blacklist": [invalid]})
