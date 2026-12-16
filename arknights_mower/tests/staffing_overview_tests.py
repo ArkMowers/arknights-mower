@@ -155,7 +155,7 @@ def test_overview_failure_yields_before_full_room_entry(
     session = s._overview
     s.op_data.overview_rooms.add(room)
     show(s, frame("training"))
-    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=55)
+    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=40)
     assert not s._defer_arrangement_for_priority_task(room, s.task.plan)
 
     if failed == "locate":
@@ -169,7 +169,7 @@ def test_overview_failure_yields_before_full_room_entry(
         session.pending_plan = s.task.plan
         with pytest.raises(OverviewFallbackDeferred):
             session.read(1, False)
-    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=70)
+    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=55)
     assert s.tasks == [priority, s.task]
     assert s.task.plan == {room: ["陈"]}
     assert s.task.execution_retained

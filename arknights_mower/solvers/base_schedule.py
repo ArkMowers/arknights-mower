@@ -232,6 +232,7 @@ from arknights_mower.utils.resting_priority import (
     resting_tier,
 )
 from arknights_mower.utils.run_order_network import (
+    base_ready_for_run_order,
     bind_run_order_network,
     finish_run_order_network,
     reconcile_run_order_network,
@@ -268,6 +269,7 @@ from arknights_mower.utils.scheduler_task import (
     retain_mastery_backup_tasks,
     scheduling,
     simplify_dorm_fill,
+    staffing_deadline,
     sync_fiammetta_recovery,
     task_view,
     try_add_release_dorm,
@@ -1286,6 +1288,22 @@ class BaseSchedulerSolver(
             config.conf,
             event.observed_at,
             op_data=getattr(self, "op_data", None),
+        )
+
+    def _protect_priority_tasks(self):
+        protect_priority_tasks(
+            self.tasks,
+            op_data=getattr(self, "op_data", None),
+            recog=getattr(self, "recog", None),
+        )
+
+    def _schedule_tasks(self, tasks=None):
+        # 初始化碰撞检查使用临时队列，只有实际派发队列能复用当前画面。
+        live = tasks is None or tasks is getattr(self, "tasks", None)
+        return scheduling(
+            self.tasks if tasks is None else tasks,
+            op_data=getattr(self, "op_data", None),
+            recog=getattr(self, "recog", None) if live else None,
         )
 
     def find_next_task(
@@ -2404,7 +2422,7 @@ class BaseSchedulerSolver(
         if not any(
             getattr(task, "maintenance_preparation_pending", False) for task in windows
         ):
-            scheduling(self.tasks, op_data=self.op_data)
+            self._schedule_tasks()
         pending = any(
             getattr(task, "maintenance_start", None) == info.start
             or task.type == TaskTypes.SWAP_SUPPORT
@@ -2472,7 +2490,7 @@ class BaseSchedulerSolver(
                 )
             }.values()
         )
-        scheduling(self.tasks, op_data=self.op_data)
+        self._schedule_tasks()
         self.task = self.find_next_task()
         if self.task is not None and self.task.time > datetime.now():
             self.task = None
@@ -2530,7 +2548,7 @@ class BaseSchedulerSolver(
             self._resume_waiting_group_shifts()
             self._fill_empty_dorms()
             reconcile_run_order_network(self.tasks, config.conf)
-            scheduling(self.tasks, op_data=getattr(self, "op_data", None))
+            self._schedule_tasks()
             self.task = self.find_next_task()
             if self.task is None:
                 break
@@ -4176,7 +4194,9 @@ class BaseSchedulerSolver(
         # 每次交接重新检查队列，兼容新增/删除任务和专精换人保护。
         tasks = getattr(self, "tasks", [])
         op_data = getattr(self, "op_data", None)
-        protect_priority_tasks(tasks, op_data=op_data)
+        protect_priority_tasks(
+            tasks, op_data=op_data, recog=getattr(self, "recog", None)
+        )
         pending = sorted(
             (
                 task
@@ -4846,7 +4866,7 @@ class BaseSchedulerSolver(
             TaskTypes.FILL_DORM,
         ):
             # 初始化前选中的清退可能已由主班轮休接管。
-            protect_priority_tasks(self.tasks, op_data=self.op_data)
+            self._protect_priority_tasks()
             self.task = self.find_next_task(datetime.now())
         self._hold_empty_manufacture_switches()
         if self.task is not None and getattr(self.task, "execution_failure", None):
@@ -4897,7 +4917,7 @@ class BaseSchedulerSolver(
             getattr(task, "initial_fia", False) for task in self.tasks
         )
         if initial_fia_pending:
-            protect_priority_tasks(self.tasks, op_data=getattr(self, "op_data", None))
+            self._protect_priority_tasks()
             candidate = next(
                 iter(task_view(self.tasks, TaskScope.DISPATCH, self.op_data)), None
             )
@@ -4943,7 +4963,7 @@ class BaseSchedulerSolver(
                 self.task.prepare_run_order_restoration()
             # Navigation/reconnection may have consumed the margin since run().
             # Recheck at a safe boundary, before any staff arrangement has started.
-            protect_priority_tasks(self.tasks, op_data=getattr(self, "op_data", None))
+            self._protect_priority_tasks()
             blocked_orders = blocked_run_order_ids(
                 self.tasks, getattr(self, "op_data", None)
             )
@@ -5386,7 +5406,7 @@ class BaseSchedulerSolver(
             except ProductSwitchPriorityDeferred as e:
                 for task in product_tasks or [self.task]:
                     task.execution_retained = True
-                protect_priority_tasks(self.tasks, op_data=self.op_data)
+                self._protect_priority_tasks()
                 logger.info(str(e))
                 self.skip()
             except ProductSwitchDeferred as e:
@@ -8303,7 +8323,7 @@ class BaseSchedulerSolver(
         observed_any = False
         for refresh in refreshes:
             if observed_any:
-                protect_priority_tasks(self.tasks, op_data=self.op_data)
+                self._protect_priority_tasks()
             if any(
                 pending.time <= datetime.now() + timedelta(minutes=1)
                 for pending in self._arrangement_priority_tasks()
@@ -8328,15 +8348,14 @@ class BaseSchedulerSolver(
                 self._retire_order_read_log_refresh(refresh)
             self._prune_order_read_log_cohorts()
         if observed_any:
-            scheduling(self.tasks, op_data=self.op_data)
+            self._schedule_tasks()
 
     def _arrangement_room_budget(self, room, plan):
         # 逐房复核保留直接进房重试等状态，只计算当前房间的换班。
         operation = copy.copy(self.task)
         operation.plan = {room: plan[room]}
         operation.pending_product_targets = {}
-        margin = timedelta(seconds=60 if room.startswith("dormitory_") else 15)
-        return estimate_task_duration(operation, op_data=self.op_data) + margin
+        return estimate_task_duration(operation, op_data=self.op_data)
 
     def _can_defer_arrangement(self):
         task = self.task
@@ -8366,20 +8385,22 @@ class BaseSchedulerSolver(
         now = datetime.now()
         has_dorm = room.startswith("dormitory_")
         finish = now + self._arrangement_room_budget(room, plan)
-        deadline = next(
-            (
-                pending
-                for pending in self._arrangement_priority_tasks()
-                if (finish >= pending.time if has_dorm else finish > pending.time)
-            ),
-            None,
-        )
+        ready = base_ready_for_run_order(getattr(self, "recog", None), now, config.conf)
+        deadline = None
+        for pending in self._arrangement_priority_tasks():
+            cutoff = staffing_deadline(task, pending, has_dorm, ready)
+            if finish > cutoff or (has_dorm and finish == cutoff):
+                deadline = pending
+                break
         if deadline is None:
             return False
         task.execution_retained = True
         if getattr(task, "emergency_takeover", False):
-            task.emergency_priority_yield = (deadline, finish)
-        protect_priority_tasks(self.tasks, op_data=self.op_data)
+            task.emergency_priority_yield = (
+                deadline,
+                finish + timedelta(seconds=60 if has_dorm else 15),
+            )
+        self._protect_priority_tasks()
         logger.info(
             "保留 %s 的剩余安排，先执行 %s（%s）",
             task.type.display_value,
@@ -8393,15 +8414,18 @@ class BaseSchedulerSolver(
             return False
         return self._defer_arrangement_for_priority_task(room, plan) or (
             defer_dorm_before_priority_task(
-                self.task, self.tasks, room, datetime.now(), self.op_data
+                self.task,
+                self.tasks,
+                room,
+                datetime.now(),
+                self.op_data,
+                getattr(self, "recog", None),
             )
         )
 
     def _adjust_run_orders(self, order_tasks, *, startup=False):
         run_order_rooms = self.op_data.run_order_rooms
-        adj_tasks = scheduling(
-            order_tasks, op_data=self.op_data
-        )  # 修改scheduling 同时输出撞在一起的前后两个任务
+        adj_tasks = self._schedule_tasks(order_tasks)
         max_execution = 3
         adj_count = 0
 
@@ -8442,7 +8466,7 @@ class BaseSchedulerSolver(
                 adjust_time=True,
                 **({"order_tasks": order_tasks} if startup else {}),
             )
-            adj_tasks = scheduling(order_tasks, op_data=getattr(self, "op_data", None))
+            adj_tasks = self._schedule_tasks(order_tasks)
             adj_count += 1
             logger.debug(f"第{adj_count}次循环结束")
             if is_run is not None and not is_run:
@@ -15384,9 +15408,7 @@ class BaseSchedulerSolver(
 
     def adjust_order_time(self, accelerate, room, *, order_tasks=None):
         order_tasks = self.tasks if order_tasks is None else order_tasks
-        action_required_task = scheduling(
-            order_tasks, op_data=getattr(self, "op_data", None)
-        )
+        action_required_task = self._schedule_tasks(order_tasks)
         label = facility_label(room, self.op_data)
         extra = {"log_room": room}
         reserve = 20
@@ -15448,9 +15470,7 @@ class BaseSchedulerSolver(
                 latest_task = task
                 readbacks += 1
                 logger.debug("%s 加速后读回的跑单时间为 %s", room, task_time)
-                action_required_task = scheduling(
-                    order_tasks, op_data=getattr(self, "op_data", None)
-                )
+                action_required_task = self._schedule_tasks(order_tasks)
         finally:
             if latest_task is not None:
                 logger.info(
@@ -25526,7 +25546,7 @@ class BaseSchedulerSolver(
                 elif hasattr(self.task, attribute):
                     delattr(self.task, attribute)
             if updated is not None:
-                protect_priority_tasks(self.tasks, op_data=self.op_data)
+                self._protect_priority_tasks()
                 if (
                     self.task.time > datetime.now()
                     or not self.tasks
@@ -25558,6 +25578,7 @@ class BaseSchedulerSolver(
                         next(iter(self.task.plan)),
                         datetime.now(),
                         self.op_data,
+                        getattr(self, "recog", None),
                     )
                 ):
                     return False
@@ -25669,7 +25690,12 @@ class BaseSchedulerSolver(
                 not new_plan
                 and not getattr(self, "_product_batch_active", False)
                 and defer_dorm_before_priority_task(
-                    self.task, self.tasks, room, datetime.now(), self.op_data
+                    self.task,
+                    self.tasks,
+                    room,
+                    datetime.now(),
+                    self.op_data,
+                    getattr(self, "recog", None),
                 )
             ):
                 return False
@@ -28895,7 +28921,7 @@ class BaseSchedulerSolver(
             self._read_missing_calculated_moods()
             self._read_missing_workshop_moods()
             try_workshop_tasks(self.op_data, self.tasks)
-            scheduling(self.tasks, op_data=self.op_data)
+            self._schedule_tasks()
 
     def rest_until_next_task(self, *, window_observed_at=None):
         """完成本轮任务后，休息到下个可派发任务或大型任务时段开始。
@@ -28929,10 +28955,10 @@ class BaseSchedulerSolver(
             # 本轮末尾可能已有新观测，或刚完成最后一单；休眠前恢复派发责任。
             self._resume_failed_tasks()
             self._queue_missing_run_order_reads()
-            scheduling(self.tasks, op_data=getattr(self, "op_data", None))
+            self._schedule_tasks()
         self._schedule_maintenance_backup_check()
         # 保留任务的原时间不代表当前可执行；休眠预算沿用关键任务避让顺序。
-        protect_priority_tasks(self.tasks, op_data=getattr(self, "op_data", None))
+        self._protect_priority_tasks()
         first = self.find_next_task()
         now = datetime.now()
         if first is None or (
