@@ -1,6 +1,6 @@
 """在岗普通替班按所选心情来源检查个人下限并安排检查期限。"""
 
-from copy import copy, deepcopy
+from copy import deepcopy
 from datetime import datetime, timedelta
 from math import isfinite
 
@@ -213,6 +213,7 @@ def sync_replacement_checks(solver):
     if pending is not None and pending():
         return
     calculated = getattr(data, "mood_calculation_enabled", False)
+    now = getattr(data, "_projection_now", None) or datetime.now()
     frozen = getattr(solver, "_emergency_frozen", None)
     targets = {}
     concrete_slots = {
@@ -290,7 +291,7 @@ def sync_replacement_checks(solver):
                 previous != snapshot
                 or getattr(task, "replacement_check_deadline", None) is None
             ) and not task.retains_execution:
-                _sync_calculated_deadline(solver, task)
+                _sync_calculated_deadline(solver, task, now)
             else:
                 task.replacement_check_source = snapshot
             continue
@@ -354,7 +355,7 @@ def sync_replacement_checks(solver):
         solver.tasks.append(task)
         if calculated:
             task.meta_data = f"替班下限确认：{target['cover']}"
-            _sync_calculated_deadline(solver, task)
+            _sync_calculated_deadline(solver, task, now)
         else:
             cover = data.operators[target["cover"]]
             observed = cover.working_zero_deadline() if cover.lower_limit == 0 else None
@@ -362,11 +363,10 @@ def sync_replacement_checks(solver):
                 task.time = task.replacement_check_deadline = observed
 
 
-def _sync_calculated_deadline(solver, task):
+def _sync_calculated_deadline(solver, task, now):
     """直接安排模型下限期限，未知输入等待正常观测，不派发额外检查。"""
     data = solver.op_data
     cover = data.operators[task.replacement_check["cover"]]
-    now = datetime.now()
     mood = data.calculated_mood(cover.name, now)
     if not _finite_mood(mood):
         return _retain(solver, task, "替班心情计算尚无有效观测", dependency=True)
@@ -606,15 +606,14 @@ def run_replacement_check(solver, task):
     reserved, reserved_slots = _reservations(solver, task)
     if target["cover"] in reserved or (room, index) in reserved_slots:
         return _retain(solver, task, "替班岗位仍由其他任务预约")
-    view = copy(data)
-    view.plan = {room: data.plan[room]}
-    view.reserved_product_replacements = reserved
     actual = data.get_current_room(room, True)
     if actual is None or index >= len(actual):
         return _retain(solver, task, "替班心情检查未确认房间驻员")
     plan = {room: list(actual)}
     plan[room][index] = "Current"
-    reconsider_low_mood_replacements(view, plan, _is_mastery_busy)
+    reconsider_low_mood_replacements(
+        data, plan, _is_mastery_busy, only_room=room, reserved_names=reserved
+    )
     replacement = plan[room][index]
     if replacement in ("", "Current", target["cover"]):
         return _retain(solver, task, "替班达到个人心情下限，尚无可用候补")

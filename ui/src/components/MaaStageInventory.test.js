@@ -72,7 +72,7 @@ const inventory = {
 }
 const stages = ['PR-A-1', 'PR-A-2', 'PR-D-1', 'PR-D-2', 'AP-5']
 const disabledNotice = '未启用：物品上限和比例规则均不生效，按原计划执行'
-const stoppedNotice = '全部已选关卡均已达到上限，本轮不刷取，继续其他任务。'
+const fallbackNotice = '所有关卡均已达到库存上限，本轮按原计划顺序刷取。'
 
 function setPlan(selected) {
   state.config.maa_weekly_plan = WEEKDAYS.map((weekday) => ({ weekday, stage: [...selected] }))
@@ -144,6 +144,17 @@ beforeEach(() => {
 })
 
 describe('库存选关生效状态', () => {
+  it('只在一键绑定的规则上标明随过期关卡清理', async () => {
+    state.config.maa_stage_ratio_rules.push({
+      name: '复刻',
+      enabled: true,
+      activity_binding: true,
+      members: []
+    })
+    const { html } = await renderInventory()
+    expect(html.match(/>随过期关卡清理</g)).toHaveLength(1)
+  })
+
   it('关闭总开关时按原计划执行，不显示跳过或比例选择决策', async () => {
     const plan = [...stages, 'Annihilation']
     setPlan(plan)
@@ -153,7 +164,7 @@ describe('库存选关生效状态', () => {
     expect(html).toContain(disabledNotice)
     expect(preview).not.toContain('达到上限')
     expect(preview).not.toContain('比例选择')
-    expect(preview).not.toContain(stoppedNotice)
+    expect(preview).not.toContain(fallbackNotice)
     for (const [index, stage] of plan.entries()) {
       expect(execution).toContain(stage)
       if (index > 0) {
@@ -185,22 +196,19 @@ describe('库存选关生效状态', () => {
     expect(state.config).toEqual(original)
   })
 
-  it.each([false, true])('全部关卡达标且总开关为 %s 时正确判断是否停止刷取', async (enabled) => {
+  it.each([false, true])('全部关卡达标且总开关为 %s 时按原顺序刷取', async (enabled) => {
     state.config.maa_stage_inventory_enable = enabled
-    state.config.maa_stage_ratio_rules = []
+    state.config.maa_stage_ratio_rules[0].members = [
+      { stage: 'PR-A-1', item_id: '重装芯片', ratio: 1 },
+      { stage: 'PR-A-2', item_id: '重装芯片组', ratio: 5 }
+    ]
     setPlan(['PR-A-1', 'PR-A-2'])
     const { html, preview, execution } = await renderInventory()
-    if (enabled) {
-      expect(preview).toContain(stoppedNotice)
-      expect(execution).not.toContain('PR-A-1')
-      expect(execution).not.toContain('PR-A-2')
-    } else {
-      expect(html).toContain(disabledNotice)
-      expect(preview).not.toContain(stoppedNotice)
-      expect(html).not.toContain('将跳过')
-      expect(execution).toContain('PR-A-1')
-      expect(execution).toContain('PR-A-2')
-    }
+    expect(preview.includes(fallbackNotice)).toBe(enabled)
+    expect(html).not.toContain('将跳过')
+    expect(html).not.toContain('当前优先')
+    expect(execution).toContain('PR-A-1')
+    expect(execution.indexOf('PR-A-2')).toBeGreaterThan(execution.indexOf('PR-A-1'))
   })
 
   it('启用后跳过达标芯片关卡，并执行无库存规则的后备关卡', async () => {
@@ -209,7 +217,7 @@ describe('库存选关生效状态', () => {
     setPlan(['PR-A-1', 'PR-A-2', 'AP-5'])
     const { preview, execution } = await renderInventory()
     expect(preview).toContain('达到上限')
-    expect(preview).not.toContain(stoppedNotice)
+    expect(preview).not.toContain(fallbackNotice)
     expect(execution).not.toContain('PR-A-1')
     expect(execution).not.toContain('PR-A-2')
     expect(execution).toContain('AP-5')

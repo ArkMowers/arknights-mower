@@ -153,7 +153,29 @@ function nested(flat) {
   }
   return result
 }
+let resourceInstalled = false
+let resourceJob = { status: 'idle' }
+function previewResourceInstall() {
+  resourceJob = { status: 'running', progress: 45, message: '正在安装示例资源包' }
+  setTimeout(() => {
+    resourceInstalled = true
+    resourceJob = { status: 'success', message: '示例资源包已安装' }
+  }, 1500)
+  return resourceJob
+}
 const api = {
+  get_network_settings: async () => ({ http_proxy: '', github_proxy: '', github_token: '' }),
+  get_resource_version: async (local) => ({
+    current_display: resourceInstalled ? '示例活动 · 第二期' : '示例活动 · 第一期',
+    current_version: resourceInstalled ? 'v2026.12.15-bbbbbbb' : 'v2026.12.01-aaaaaaa',
+    current_metadata: {},
+    remote_display: local ? '' : '示例活动 · 第二期',
+    remote_version: local ? '' : 'v2026.12.15-bbbbbbb',
+    update_available: local ? null : !resourceInstalled
+  }),
+  get_resource_update_status: async () => resourceJob,
+  start_resource_update: previewResourceInstall,
+  install_local_resource: previewResourceInstall,
   add: async (name, path = null) => {
     if (path === null) {
       let number = 1

@@ -10,7 +10,11 @@ import pytest
 
 sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
 
-from arknights_mower.solvers import base_schedule, local_operation_execution  # noqa: E402
+from arknights_mower.solvers import (  # noqa: E402
+    base_schedule,
+    local_operation,
+    local_operation_execution,
+)
 from arknights_mower.utils import maa_stage_inventory  # noqa: E402
 
 
@@ -124,6 +128,72 @@ def test_skipped_annihilation_ends_only_that_stage_in_the_dispatch(local):
     # Nothing is remembered: the next dispatch checks Annihilation again.
     assert local.navigated() == ["Annihilation", "1-7"] * 2
     assert local.reports.call_count == 2 * int(local.locked)
+
+
+@pytest.mark.parametrize("played", [False, True])
+def test_only_prebattle_annihilation_skip_allows_capped_stages(
+    local, monkeypatch, played
+):
+    local.plan("Annihilation", "DS-8", "DS-7")
+    # 保留完整的四小时理智恢复窗口，避免临近换日时因理智不足跳过 DS-7。
+    monkeypatch.setattr(
+        local_operation,
+        "get_next_server_day_local",
+        lambda: (600, datetime.now() + timedelta(hours=10)),
+    )
+    conf = base_schedule.config.conf
+    conf.maa_stage_limit_rules = [
+        {"stage": stage, "items": [{"item_id": item, "limit": 250}]}
+        for stage, item in [("DS-8", "31093"), ("DS-7", "31013")]
+    ]
+    monkeypatch.setattr(
+        maa_stage_inventory,
+        "load_inventory_snapshot",
+        lambda: ({"31093": 251, "31013": 259}, None),
+    )
+    run = base_schedule.OperationSolver.return_value.run
+    if played:
+
+        def after_battle(**kwargs):
+            result = operation_result("annihilation_reward_full", **kwargs)
+            result["executed_runs"] = 1
+            return result
+
+        run.side_effect = after_battle
+
+    local.solver.mower_plan_solver()
+
+    expected = ["Annihilation"] if played else ["Annihilation", "DS-8", "DS-7"]
+    assert local.navigated() == expected
+    assert [
+        call.kwargs["inventory_limit_rules"] for call in run.call_args_list[1:]
+    ] == [[] for _ in expected[1:]]
+
+
+def test_skipped_annihilation_does_not_extend_fallback_to_new_stages(
+    local, monkeypatch
+):
+    local.plan("Annihilation", "DS-8", "DS-7")
+    conf = base_schedule.config.conf
+    conf.maa_stage_limit_rules = [
+        {"stage": stage, "items": [{"item_id": "31093", "limit": 250}]}
+        for stage in ("DS-8", "DS-7", "DS-6")
+    ]
+    monkeypatch.setattr(
+        maa_stage_inventory, "load_inventory_snapshot", lambda: ({"31093": 251}, None)
+    )
+    run = base_schedule.OperationSolver.return_value.run
+    skipped = run.side_effect
+
+    def edit_plan(**kwargs):
+        if kwargs["stage_id"] == "Annihilation":
+            conf.maa_weekly_plan[0].stage = ["DS-7", "DS-6"]
+        return skipped(**kwargs)
+
+    run.side_effect = edit_plan
+    local.solver.mower_plan_solver()
+    assert local.navigated() == ["Annihilation", "DS-7"]
+    assert run.call_args.kwargs["inventory_limit_rules"] == []
 
 
 def test_only_skipped_annihilation_waits_for_maa_gap_without_followup(local):

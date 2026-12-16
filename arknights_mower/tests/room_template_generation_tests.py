@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "arknights_mower"
 ROOM = PACKAGE / "resources/room"
 GENERATED = {
+    "overview_digits",
     "product_gold",
     "product_detail_gold",
     "product_exp3",
@@ -75,13 +76,17 @@ def test_missing_or_wrong_original_font_creates_no_output(
     assert not output.exists()
 
 
-def test_original_fonts_rebuild_six_pngs_without_existing_templates(tmp_path):
+def test_original_fonts_rebuild_seven_pngs_without_existing_templates(tmp_path):
     font_dir = builder.source_font("NotoSansHans-Medium.otf").parent.resolve()
     if not os.environ.get("MOWERFONTS_DIR") and not all(
         (font_dir / name).is_file()
-        for name in ("NotoSansHans-Medium.otf", "SourceHanSansCN-Medium.ttf")
+        for name in (
+            "NotoSansHans-Medium.otf",
+            "SourceHanSansCN-Medium.ttf",
+            "JovannyLemonad-Bender.otf",
+        )
     ):
-        pytest.skip("Set MOWERFONTS_DIR to run the comparison with both original fonts")
+        pytest.skip("Set MOWERFONTS_DIR to run the comparison with the original fonts")
 
     for source in (
         ROOT / "build_room_templates.py",

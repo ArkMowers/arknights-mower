@@ -391,6 +391,27 @@ def test_real_clue_workflow_runs_extra_gift_after_fast_gift(
     solver._run_clue_shop.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "cached,capacity,send",
+    [(0, (10, 10), True), (10, (9, 10), False), (10, None, False)],
+)
+def test_empty_board_checks_gift_inventory_before_fast_gift(
+    clue_workflow, cached, capacity, send
+):
+    solver, state = clue_workflow
+    solver.leifeng_mode = False
+    solver.clue_count = cached
+    solver._read_placed_clue_numbers = MagicMock(return_value=frozenset())
+    solver._read_clue_gift_capacity = MagicMock(return_value=capacity)
+
+    solver.clue_new()
+
+    solver._read_clue_gift_capacity.assert_called_once_with()
+    assert state.fast_taps == ([(300, 1030)] if send else [])
+    assert not state.sent
+    solver._run_clue_shop.assert_called_once()
+
+
 @pytest.mark.parametrize("stage", ["give_away", "party_time", "shopping"])
 def test_later_failure_does_not_repeat_delivered_gift(clue_workflow, stage):
     solver, state = clue_workflow

@@ -429,6 +429,7 @@ class Operators:
         self.idle_dorm_release_observations = None
         self.idle_dorm_search_stopped_at = None
         self.dorm_mood_estimates = {}
+        self.unverified_idle = set()
         self.recall_recovery_rates = {}
         self.emergency_reserved_agents = set()
         self.emergency_dorm_agents = set()
@@ -447,6 +448,7 @@ class Operators:
         self.facility_states = {}
         self.training_scheduling_protected = False
         self.room_observations = {}
+        self.overview_rooms = set()
         self.reserved_product_beds = {}
         self.reserved_product_replacements = set()
         self.profession_filter = set(agent_arrange_order["职介选择开关"])
@@ -1016,6 +1018,14 @@ class Operators:
         model = sync_model(self, projection, advance_clock=False)
         return model.snapshot(now or projection)
 
+    def calculated_moods(self, names, now):
+        """同一批候选共用快照，未知速率沿用单人查询的宿舍例外。"""
+        moods, rates = self._calculated_mood_snapshot(now)
+        return {
+            name: self.mood_model.value_from_snapshot(name, moods, rates)
+            for name in names
+        }
+
     def calculated_mood_rates(self, now=None):
         moods, rates = self._calculated_mood_snapshot(now)
         return {name: rates[name] for name in moods if name in rates}
@@ -1093,20 +1103,17 @@ class Operators:
         )
         return limits if planned else None
 
-    def rest_mood_complete(self, name):
+    def rest_mood_complete(self, name, now=None):
         from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
 
         op = self.operators.get(name)
-        mood = dorm_candidate_mood(self, name)
-        return (
-            self.has_rest_mood_limit(name)
-            and op is not None
-            and mood is not None
-            and (
-                mood >= op.upper_limit
-                or not op.current_room
-                and getattr(op, "rest_mood_release_limit", None) == op.upper_limit
-            )
+        if op is None or not self.has_rest_mood_limit(name):
+            return False
+        mood = dorm_candidate_mood(self, name, now)
+        return mood is not None and (
+            mood >= op.upper_limit
+            or not op.current_room
+            and getattr(op, "rest_mood_release_limit", None) == op.upper_limit
         )
 
     def is_free_room_excluded(self, name):
@@ -2171,6 +2178,7 @@ class Operators:
         *,
         group_transitions=None,
         sampled_at=None,
+        learn_work_rate=True,
     ):
         """更新对象的详细信息，并记录到SQLite数据库
         参数:
@@ -2181,9 +2189,12 @@ class Operators:
         update_time(bool, 可选): 是否更新时间戳，默认为
         False 是否刷新时间
         preserve_depletion_rate(bool): 临时充能换位保留工作消耗速度，仍更新心情采样。
+        learn_work_rate(bool): 此次心情能否作为工作消耗速度观测的起点或终点。
 
         返回: index 如果需要读取时间 None"""
         agent = self.operators[name]
+        if current_room:
+            self.unverified_idle.discard(name)
         position_changed = (agent.current_room, agent.current_index) != (
             current_room,
             current_index,
@@ -2209,17 +2220,19 @@ class Operators:
             from arknights_mower.utils.recall_estimates import observe_work_rate
 
             reading_time = sampled_at or datetime.now()
-            learned_rate = observe_work_rate(
-                agent,
-                mood,
-                current_room,
-                current_index,
-                reading_time,
-                preserve=preserve_depletion_rate or mood == 0,
-            )
+            learned_rate = None
+            if learn_work_rate:
+                learned_rate = observe_work_rate(
+                    agent,
+                    mood,
+                    current_room,
+                    current_index,
+                    reading_time,
+                    preserve=preserve_depletion_rate or mood == 0,
+                )
             agent.mood_is_prediction = False
             agent.work_rate_sample_eligible = (
-                not preserve_depletion_rate and 0 < mood < 24
+                learn_work_rate and not preserve_depletion_rate and 0 < mood < 24
             )
             if learned_rate is not None:
                 agent.depletion_rate = learned_rate
@@ -2306,6 +2319,7 @@ class Operators:
 
     def invalidate_dorm_time(self, room):
         """实际宿舍阵容变化后，整房恢复时间等待最终阵容实读。"""
+        self.mood_model.rooms.get(room, {}).pop("recoveryTimers", None)
         for bed in self.all_dorms():
             if bed.position[0] == room:
                 bed.time = None

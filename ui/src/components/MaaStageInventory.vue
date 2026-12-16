@@ -28,7 +28,7 @@ import { itemIconUrl } from '@/utils/itemIconUrl'
 const message = useMessage()
 // stage-options 把读到的关卡及其主要掉落交给每天的关卡，用来画材料图标；
 // stageIcons 由每天的关卡传回，今日执行预览的关卡标签用同样的图标。
-defineProps({ stageIcons: { type: Function, default: () => [] } })
+const props = defineProps({ stageIcons: { type: Function, default: () => [] }, gameDate: String })
 const emit = defineEmits(['chip-limits-applied', 'stage-options'])
 const store = useConfigStore()
 const resourceVersion = useResourceVersionStore()
@@ -47,7 +47,17 @@ const stageOptions = ref([])
 const itemOptions = ref([])
 const inventory = ref({})
 const inventoryUpdatedAt = ref('')
-const activityRatioSuggestion = ref(null)
+const activitySuggestions = ref([])
+const selectedActivity = ref(null)
+const activityOptions = computed(() =>
+  activitySuggestions.value.map(({ name, preloaded }) => ({
+    value: name,
+    label: preloaded ? `${name}（预载）` : name
+  }))
+)
+const activityRatioSuggestion = computed(() =>
+  activitySuggestions.value.find((entry) => entry.name === selectedActivity.value)
+)
 const limitStageToAdd = ref(null)
 const activePlanLabel = computed(() => maa_weekly_plan_active.value || '当前方案')
 
@@ -180,6 +190,7 @@ function memberScore(member) {
 }
 
 function selectedRatioMember(rule) {
+  if (previewResult.value.limitFallback) return null
   const excludedStages = new Set(
     (rule.members || [])
       .map((member) => member.stage)
@@ -212,7 +223,12 @@ async function loadInventoryRuleData() {
     itemOptions.value = Array.isArray(response.data.items) ? response.data.items : []
     inventory.value = response.data.inventory || {}
     inventoryUpdatedAt.value = response.data.inventory_updated_at || ''
-    activityRatioSuggestion.value = response.data.activity_ratio_suggestion || null
+    const { activity_ratio_suggestions: suggestions, activity_ratio_suggestion: legacy } =
+      response.data
+    activitySuggestions.value = Array.isArray(suggestions) ? suggestions : legacy ? [legacy] : []
+    if (!activityRatioSuggestion.value) {
+      selectedActivity.value = activitySuggestions.value[0]?.name ?? null
+    }
     emit('stage-options', stageOptions.value)
   } catch (error) {
     if (request !== inventoryRequest) return
@@ -310,13 +326,15 @@ function changeRatioStage(member, stage) {
 }
 
 function applyActivityRatioSuggestion() {
-  if (!activityRatioSuggestion.value) {
+  const selected = activityRatioSuggestion.value
+  if (loading.value || loadError.value || !selected) {
     return
   }
   const suggestion = {
-    name: activityRatioSuggestion.value.name,
-    enabled: activityRatioSuggestion.value.enabled !== false,
-    members: (activityRatioSuggestion.value.members || []).map((member) => ({ ...member }))
+    name: selected.name,
+    enabled: selected.enabled !== false,
+    activity_binding: true,
+    members: (selected.members || []).map((member) => ({ ...member }))
   }
   const existingNames = new Set(maa_stage_ratio_rules.value.map((rule) => rule.name))
   let name = suggestion.name || '当前活动绑定'
@@ -327,12 +345,16 @@ function applyActivityRatioSuggestion() {
   }
   suggestion.name = name
   maa_stage_ratio_rules.value.push(suggestion)
-  message.success('已添加当前活动关卡与掉落物绑定')
+  message.success(`已添加「${name}」的关卡与掉落物绑定`)
 }
 
-watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], loadInventoryRuleData, {
-  immediate: true
-})
+watch(
+  [maa_weekly_plan_active, () => props.gameDate, () => resourceVersion.info.current_version],
+  loadInventoryRuleData,
+  {
+    immediate: true
+  }
+)
 </script>
 
 <template>
@@ -360,11 +382,13 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
             <ul class="inventory-rules">
               <li>只对当前方案中已选的关卡生效，切换方案时同步切换；物品上限优先于比例。</li>
               <li>使用本地库存选关，MAA 掉落回调自动更新库存。</li>
-              <li>剿灭优先；有效上限或比例绑定关卡仍需刷取时，只执行剿灭和这些关卡。</li>
+              <li>
+                剿灭和上次作战不参与绑定。剿灭优先，有效上限或比例绑定关卡仍需刷取时，只执行剿灭和这些关卡。
+              </li>
               <li>已选库存关卡全部达到上限后，才执行无有效库存规则的后备关卡（含上次作战）。</li>
               <li>MAA 保持自动连战，整组结算达标后停止该关；数量可能超过上限一组的掉落量。</li>
               <li>上限填 0 表示该物品不限上限；比例填 0 表示该关卡不参与比例关系计算。</li>
-              <li>全部关卡达标且无后备关卡时停止刷取，继续其他任务；剿灭和上次作战不参与绑定。</li>
+              <li>选关后没有剩余关卡时，本轮忽略库存上限和比例，按原计划顺序刷取。</li>
             </ul>
           </template>
         </TaskField>
@@ -440,7 +464,13 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
               class="rule-status"
               :class="limitEvaluation(rule).reached ? 'rule-status--error' : 'rule-status--success'"
             >
-              {{ limitEvaluation(rule).reached ? '已达上限，将跳过' : '未达上限' }}
+              {{
+                !limitEvaluation(rule).reached
+                  ? '未达上限'
+                  : previewResult.limitFallback
+                    ? '已达上限'
+                    : '已达上限，将跳过'
+              }}
             </span>
             <span v-else-if="maa_stage_inventory_enable" class="rule-status"> 未设置有效上限 </span>
             <n-button
@@ -541,17 +571,33 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
             的关卡不参与，至少两个关卡参与时规则才生效。关卡仍需在周计划中选中才会刷取。
           </help-text>
           <span class="inventory-section-spacer" />
-          <n-button
-            text
-            type="primary"
-            :disabled="!activityRatioSuggestion"
-            @click="applyActivityRatioSuggestion"
-          >
-            一键绑定活动关卡
-          </n-button>
-          <help-text label="一键绑定活动关卡说明">
-            只创建当前活动的关卡与掉落物关系，比例保持 0；关卡仍需在周计划中选中才会刷取。
-          </help-text>
+          <div class="activity-binding">
+            <n-select
+              v-if="activityOptions.length > 1"
+              v-model:value="selectedActivity"
+              class="activity-select"
+              size="small"
+              aria-label="选择绑定活动"
+              :options="activityOptions"
+              :consistent-menu-width="false"
+              :disabled="loading || !!loadError"
+            />
+            <span v-else-if="activityRatioSuggestion?.preloaded" class="rule-status">
+              {{ activityOptions[0].label }}
+            </span>
+            <n-button
+              text
+              type="primary"
+              :disabled="loading || !!loadError || !activityRatioSuggestion"
+              @click="applyActivityRatioSuggestion"
+            >
+              一键绑定活动关卡
+            </n-button>
+            <help-text label="一键绑定活动关卡说明">
+              为所选活动新建一条比例规则，初始比例为
+              0。关卡需在周计划中选中，活动开放后才能刷取。自动切换方案时，若原方案移除了这条规则中的过期关卡，整条规则会一并删除。
+            </help-text>
+          </div>
         </div>
 
         <p v-if="maa_stage_ratio_rules.length === 0" class="inventory-empty">
@@ -576,6 +622,7 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
               placeholder="比例规则名称"
               :input-props="{ 'aria-label': '比例规则名称' }"
             />
+            <span v-if="rule.activity_binding" class="rule-status">随过期关卡清理</span>
             <span v-if="rule.enabled === false" class="rule-status">规则未启用</span>
             <span
               v-else-if="maa_stage_inventory_enable && selectedRatioMember(rule)"
@@ -713,12 +760,8 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
                 </n-tag>
               </n-space>
             </div>
-            <n-alert
-              v-if="!previewResult.stages.length && previewResult.limitSkipped.length"
-              type="info"
-              :closable="false"
-            >
-              全部已选关卡均已达到上限，本轮不刷取，继续其他任务。
+            <n-alert v-if="previewResult.limitFallback" type="info" :closable="false">
+              所有关卡均已达到库存上限，本轮按原计划顺序刷取。
             </n-alert>
             <div v-else-if="previewResult.limitSkipped.length" class="preview-line">
               <n-text depth="3">达到上限</n-text>
@@ -838,6 +881,20 @@ watch([maa_weekly_plan_active, () => resourceVersion.info.current_version], load
 
 .inventory-section-spacer {
   flex: 1 1 auto;
+}
+
+.activity-binding {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.activity-select {
+  width: auto;
+  min-width: 9rem;
+  max-width: min(18rem, 100%);
 }
 
 /* 一条规则只有一层表面：标题行，下面一行一种物品或一个关卡，行间以细线分隔。 */

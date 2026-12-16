@@ -165,8 +165,12 @@ def test_cache_and_reader_use_two_physical_slots(staff):
 
 @pytest.mark.parametrize("staff", [None, [], ["芬"], ["芬", "香草"]])
 @pytest.mark.parametrize("initial", ["room", "detail", "dashboard"])
-def test_arrangement_uses_residence_list_and_reads_actual_mood(staff, initial):
+@pytest.mark.parametrize("calculated", [False, True])
+def test_arrangement_uses_residence_list_and_reads_actual_mood(
+    staff, initial, calculated
+):
     solver = MagicMock()
+    solver.op_data.mood_calculation_enabled = calculated
     solver.task = SchedulerTask()
     solver.tasks = []
     solver.waiting_scene = []
@@ -269,7 +273,8 @@ def test_arrangement_uses_residence_list_and_reads_actual_mood(staff, initial):
     solver.read_screen.side_effect = read_name
     solver.read_accurate_mood.return_value = 20
 
-    def update(name, mood, room, index, update_time):
+    def update(name, mood, room, index, update_time, *, sampled_at=None):
+        assert (sampled_at is not None) == calculated
         op = solver.op_data.operators[name]
         op.current_room, op.current_index = room, index
 

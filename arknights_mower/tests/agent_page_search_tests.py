@@ -133,7 +133,41 @@ def test_delayed_swipe_does_not_issue_another_page_swipe(monkeypatch):
     solver.swipe_noinertia.assert_called_once()
 
 
-def test_swipe_overlaps_two_columns(monkeypatch):
+@pytest.mark.parametrize(
+    "mode, advance, stable_frames", [("medium", 8, 2), ("low", 6, 3)]
+)
+def test_five_column_swipe_waits_for_stable_page(
+    monkeypatch, mode, advance, stable_frames
+):
+    monkeypatch.setattr(base_mixin.config.conf, "performance_mode", mode)
+    names = tuple(str(i) for i in range(18))
+    before = page(names[:10])
+    after = page(names[advance : advance + 10])
+    solver = reader(monkeypatch, [before] + [after] * stable_frames)
+
+    moved, observed = solver.swipe_agent_page(before, ["15"], return_page=True)
+
+    assert moved == 1 and observed.page == after
+    assert solver.recog.update.call_count == 1 + stable_frames
+    start = before[advance][1][0]
+    solver.swipe_noinertia.assert_called_once_with(
+        start, (630 - start[0], 0), capture=True
+    )
+
+
+@pytest.mark.parametrize("last_name", [(), ("",)])
+def test_medium_keeps_shorter_swipe_when_last_column_is_incomplete(
+    monkeypatch, last_name
+):
+    monkeypatch.setattr(base_mixin.config.conf, "performance_mode", "medium")
+    before = page(tuple(str(i) for i in range(9)) + last_name)
+    after = page(tuple(str(i) for i in range(6, 16)))
+    solver = reader(monkeypatch, [after, after])
+    solver.swipe_agent_page(before, ["15"])
+    solver.swipe_noinertia.assert_called_once_with((1275, 488), (-645, 0), capture=True)
+
+
+def test_six_column_swipe_overlaps_two_columns(monkeypatch):
     before = page(tuple(str(i) for i in range(12)))
     after = page(tuple(str(i) for i in range(8, 20)))
     solver = reader(monkeypatch, [after, after])
@@ -191,11 +225,13 @@ def test_fast_page_swipe_requests_held_capture_without_an_extra_observation(
     solver.tap.assert_not_called()
 
 
-def test_failed_swipe_gets_only_one_short_confirmation(monkeypatch):
-    before = page(tuple(str(i) for i in range(12)))
-    after = page(tuple(str(i) for i in range(2, 14)))
+@pytest.mark.parametrize("count", [10, 12])
+def test_failed_swipe_gets_only_one_short_confirmation(monkeypatch, count):
+    monkeypatch.setattr(base_mixin.config.conf, "performance_mode", "medium")
+    before = page(tuple(str(i) for i in range(count)))
+    after = page(tuple(str(i) for i in range(2, count + 2)))
     solver = reader(monkeypatch, [before] * 6 + [after, after])
-    assert solver.swipe_agent_page(before, ["13"]) == 2
+    assert solver.swipe_agent_page(before, [str(count + 1)]) == 2
     assert [c.args[1] for c in solver.swipe_noinertia.call_args_list] == [
         (-860, 0),
         (-215, 0),

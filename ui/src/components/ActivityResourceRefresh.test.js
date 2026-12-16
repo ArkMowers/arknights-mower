@@ -158,6 +158,65 @@ describe('活动数据随资源版本刷新', () => {
     expect(config.maa_weekly_plan_activity_switch_times).toEqual({})
   })
 
+  it('按活动分别绑定关卡，切换活动和刷新资源都保留已有规则', async () => {
+    const current = {
+      name: '星星不愿入睡',
+      members: [
+        { stage: 'DS-7', ratio: 0 },
+        { stage: 'DS-6', ratio: 0 }
+      ]
+    }
+    const rerun = {
+      name: '未许之地·复刻',
+      preloaded: true,
+      members: [
+        { stage: 'UR-8', ratio: 0 },
+        { stage: 'UR-7', ratio: 0 }
+      ]
+    }
+    config.maa_stage_ratio_rules = []
+    axios.get.mockResolvedValue({
+      data: { activity_ratio_suggestions: [current, rerun], activity_ratio_suggestion: current }
+    })
+    const inventory = mountSetup(MaaStageInventory)
+    await flushRequests()
+    expect(inventory.selectedActivity).toBe(current.name)
+    expect(inventory.activityOptions.map((option) => option.label)).toEqual([
+      '星星不愿入睡',
+      '未许之地·复刻（预载）'
+    ])
+    inventory.applyActivityRatioSuggestion()
+    inventory.selectedActivity = rerun.name
+    expect(config.maa_stage_ratio_rules).toHaveLength(1)
+    inventory.applyActivityRatioSuggestion()
+    expect(config.maa_stage_ratio_rules).toEqual([
+      { name: current.name, enabled: true, activity_binding: true, members: current.members },
+      { name: rerun.name, enabled: true, activity_binding: true, members: rerun.members }
+    ])
+    config.maa_stage_ratio_rules[1].members[0].ratio = 3
+    expect(rerun.members[0].ratio).toBe(0)
+    axios.get.mockResolvedValue({ data: { activity_ratio_suggestions: [current] } })
+    resource.info.current_version = 'new'
+    await flushRequests()
+    expect(inventory.selectedActivity).toBe(current.name)
+    expect(config.maa_stage_ratio_rules[1].members[0].ratio).toBe(3)
+    expect(config.maa_weekly_plan).toEqual([{ weekday: '周一', stage: ['YW-8'] }])
+  })
+
+  it('换日后活动从建议中消失时保留已有绑定', async () => {
+    const rule = { name: '当期', activity_binding: true, members: [{ stage: 'DS-7', ratio: 1 }] }
+    config.maa_stage_ratio_rules = [rule]
+    axios.get.mockResolvedValueOnce({ data: { activity_ratio_suggestions: [rule] } })
+    const inventory = mountSetup(MaaStageInventory, { gameDate: '2026-12-15' })
+    await flushRequests()
+    expect(inventory.selectedActivity).toBe(rule.name)
+    axios.get.mockResolvedValueOnce({ data: { activity_ratio_suggestions: [] } })
+    mounted.at(-1)._instance.props.gameDate = '2026-12-16'
+    await flushRequests()
+    expect(inventory.selectedActivity).toBeNull()
+    expect(config.maa_stage_ratio_rules).toEqual([rule])
+  })
+
   it('旧库存请求迟到时保留新资源建议', async () => {
     const finishOld = deferNextRead()
     const inventory = mountSetup(MaaStageInventory)

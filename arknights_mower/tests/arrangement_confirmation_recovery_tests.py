@@ -199,6 +199,24 @@ def test_specialized_compensation_keeps_its_existing_recovery(recovery, kind):
     assert task.execution_failure
 
 
+def test_confirmation_read_reserves_direct_entry_time(recovery, monkeypatch):
+    from arknights_mower.utils import operation_timing
+
+    solver, task, save, _ = recovery
+    monkeypatch.setattr(config.conf, "test_mood_calculation", True)
+    monkeypatch.setattr(operation_timing, "_dorm_durations", {})
+    solver.op_data.overview_rooms.add(ROOM)
+    task.plan = {ROOM: ["Current"] * 5}
+    priority = SchedulerTask(
+        time=datetime.now() + timedelta(seconds=125), task_type=TaskTypes.RUN_ORDER
+    )
+    solver.tasks.append(priority)
+    assert solver._observe_failed_arrangement_confirmation() is False
+    solver.enter_room.assert_not_called()
+    save.assert_not_called()
+    assert task.execution_failure
+
+
 @pytest.mark.parametrize("kind", [TaskTypes.RUN_ORDER, TaskTypes.FIAMMETTA])
 def test_due_priority_work_precedes_the_observation(recovery, kind):
     solver, task, save, _ = recovery

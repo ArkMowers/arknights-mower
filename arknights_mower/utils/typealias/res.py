@@ -470,6 +470,8 @@ Res = Literal[
     "room/meeting",
     "room/occupancy_digits",
     "room/occupancy_two",
+    "room/overview_digits",
+    "room/overview_labels",
     "room/product_detail_gold",
     "room/product_detail_exp3",
     "room/product_exp3",

@@ -177,3 +177,41 @@ def test_forecast_input_cache_keeps_live_and_projected_rosters_independent(monke
     mutated = pickle.dumps(value)
     assert value.value("桃金娘", future) == pytest.approx(23.25)
     assert pickle.dumps(value) == mutated
+
+
+def test_deadlines_skip_idle_baselines_but_keep_all_room_skill_inputs(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {
+        "central": {"roster": ["阿米娅"], "level": 5},
+        "room_1_1": {"roster": ["桃金娘"], "facility": "trade", "level": 3},
+        "dormitory_1": {"roster": ["闪灵", "芬", "香草"], "level": 5},
+    }
+    value.moods = {"阿米娅": 1, "桃金娘": 20, "闪灵": 24, "芬": 6, "香草": 7, "陈": 8}
+    value.stages = {name: (1, 50) for name in value.moods}
+    value.versions = dict.fromkeys(value.moods, 1)
+    calls = []
+    rates = calculated_mood.shared_rates
+
+    def record(payload):
+        calls.append(payload)
+        return rates(payload)
+
+    monkeypatch.setattr(calculated_mood, "shared_rates", record)
+    before = pickle.dumps(value)
+    work = value.deadline("桃金娘", 0, NOW)
+    rest = value.deadline("香草", 24, NOW)
+    assert calls and all(
+        "陈" not in payload[field]
+        for payload in calls
+        for field in ("moods", "stages", "versions")
+    )
+    assert value.value("桃金娘", work) <= 1e-7
+    assert value.value("香草", rest) == 24
+    assert value.deadline("陈", 8, NOW) == NOW
+    assert value.deadline("陈", 24, NOW) is None
+    assert pickle.dumps(value) == before
+    value.move("陈", "dormitory_1", 3, NOW)
+    due = value.deadline("陈", 24, NOW)
+    assert due > NOW and value.value("陈", due) == 24

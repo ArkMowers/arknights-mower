@@ -308,6 +308,44 @@ def test_startup_training_uses_initial_priority_read_once_before_other_facilitie
     assert not solver._emergency_startup_pending
 
 
+def test_startup_trade_and_training_rooms_precede_overview(startup, monkeypatch):
+    from arknights_mower.solvers import mastery_reader, staffing_overview
+
+    solver, _, _, _ = startup
+    solver.op_data.facility_levels["train"] = 3
+    solver.op_data.run_order_rooms = {"room_1_1": {}, "room_1_3": {}}
+    solver.op_data.plan["room_1_2"][0].facility = "贸易站"
+    solver._startup_mood_observations = {
+        "room_1_3": solver._room_mood_signature("room_1_3")
+    }
+    monkeypatch.setattr(emergency.config.conf, "enable_mastery", True)
+    state = mastery_reader.RoomState("empty", slots_reliable=True)
+    monkeypatch.setattr(mastery_reader, "read_room_state", lambda *a, **kw: (state, []))
+    monkeypatch.setattr(mastery_reader, "reconcile_short", MagicMock())
+    entries = []
+    solver.enter_room.side_effect = lambda room, **_: entries.append(("room", room))
+    solver.recog = MagicMock(spec=staffing_overview.Recognizer)
+
+    def enter_overview(session, room):
+        entries.append(("overview", room))
+        return True
+
+    monkeypatch.setattr(staffing_overview.StaffingOverview, "enter", enter_overview)
+    solver._initialize_startup_facilities()
+    assert entries[:3] == [
+        ("room", "room_1_1"),
+        ("room", "train"),
+        ("room", "room_1_2"),
+    ]
+    assert ("overview", "dormitory_1") in entries
+    assert all(path == "overview" for path, _ in entries[3:])
+    assert all(room != "room_1_3" for _, room in entries)
+
+    solver._initial_mood_refresh_rooms = {"room_1_1", "room_1_2"}
+    solver._read_agent_mood()
+    assert entries[-2:] == [("overview", "room_1_1"), ("overview", "room_1_2")]
+
+
 def test_startup_facilities_validate_restored_recovery_before_training_read(
     startup, monkeypatch
 ):

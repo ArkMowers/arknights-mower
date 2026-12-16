@@ -73,7 +73,7 @@ def test_footer_preserves_selected_ids_and_handles_empty_and_special_stages(
     solver, stock, load = planning
     before = deepcopy((original, stock))
 
-    result = solver.apply_maa_stage_inventory_rules(original)
+    result = solver.apply_maa_stage_inventory_rules(original).stages
 
     assert result == selected and (original, stock) == before
     load.assert_called_once_with()
@@ -102,7 +102,7 @@ def test_original_early_returns_do_not_add_reads_or_logs(planning, caplog, disab
     config.conf.maa_stage_limit_rules = []
     original = ["", "PR-B-1", "Annihilation"]
 
-    result = solver.apply_maa_stage_inventory_rules(original)
+    result = solver.apply_maa_stage_inventory_rules(original).stages
 
     assert result == (original if disabled else ["Annihilation", "", "PR-B-1"])
     assert original == ["", "PR-B-1", "Annihilation"]
@@ -144,7 +144,7 @@ def test_ratio_footer_uses_the_actual_selected_sequence_and_main_activity_drops(
 
     assert solver.apply_maa_stage_inventory_rules(
         ["PR-A-1", "Annihilation", "TEST-ACT"]
-    ) == ["Annihilation", "TEST-ACT"]
+    ).stages == ["Annihilation", "TEST-ACT"]
 
     record = plan_record(caplog)
     assert record.getMessage() == "接下来计划依次刷取当期剿灭 → TEST-ACT"

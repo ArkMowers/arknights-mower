@@ -104,12 +104,13 @@ def fake_batch(solver):
     solver._finish_batch(True)
 
 
-def run_native(native, monkeypatch):
+def run_native(native, monkeypatch, *, inventory_limit_rules=None):
     battle = MagicMock(side_effect=lambda: fake_batch(native.solver))
     monkeypatch.setattr(operation.SceneGraphSolver, "run", battle)
     result = native.solver.run(
         stage_id="AP-5",
         target_total_runs=12,
+        inventory_limit_rules=inventory_limit_rules,
         simulated_current_ap=720,
         ap_cost=30,
         stage_duration_seconds=30,
@@ -155,10 +156,11 @@ def test_already_capped_stage_never_starts_a_batch(native, monkeypatch):
     assert not native.active.is_set()
 
 
-def test_disabled_limits_still_record_each_batch(native, monkeypatch):
-    native.conf.maa_stage_inventory_enable = False
+@pytest.mark.parametrize("enabled,rules", [(False, None), (True, [])])
+def test_disabled_limits_still_record_each_batch(native, monkeypatch, enabled, rules):
+    native.conf.maa_stage_inventory_enable = enabled
     record.save_inventory_counts({"采购凭证": 20})
-    result, battle = run_native(native, monkeypatch)
+    result, battle = run_native(native, monkeypatch, inventory_limit_rules=rules)
     assert result["executed_runs"] == 12
     assert battle.call_count == 2
     assert record.get_inventory_counts() == {"采购凭证": 26}

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { managerCall } from './bridge'
+import ManagerResourceUpdate from './ManagerResourceUpdate.vue'
 import ManagerSoftwareUpdate from './ManagerSoftwareUpdate.vue'
 
 const props = defineProps({ api: { type: Object, required: true } })
@@ -218,9 +219,13 @@ onUnmounted(() => {
       <n-tab-pane name="mower" tab="Mower 更新" :disabled="busy">
         <manager-software-update :api="api" :disabled="job.status === 'running'" />
       </n-tab-pane>
+      <n-tab-pane name="resource" tab="资源更新" :disabled="busy">
+        <manager-resource-update :api="api" :disabled="job.status === 'running'" />
+      </n-tab-pane>
       <n-tab-pane name="maa" tab="MAA 更新" :disabled="busy">
         <p class="description">
-          按实际安装目录合并显示。更新前需停止使用该目录的实例，并允许这些实例更新。维护期间关闭窗口会收起到托盘，完成后可退出管理器。
+          在“更新内容”中选择“MAA 本体”或“MAA
+          资源”。更新前请停止使用所选目录的所有实例，无需开启实例的“更新与维护”。维护期间关闭窗口会收起到托盘，完成后可退出管理器。
         </p>
         <n-alert v-for="message in groupErrors" :key="message" type="warning">{{
           message
@@ -370,7 +375,7 @@ onUnmounted(() => {
   min-width: 0;
 }
 .description {
-  color: #666;
+  color: var(--mower-text-muted);
   line-height: 1.65;
   overflow-wrap: anywhere;
   text-wrap: pretty;

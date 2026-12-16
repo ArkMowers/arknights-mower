@@ -15,7 +15,14 @@ from flask import Flask, request
 
 from arknights_mower import utils
 from arknights_mower.tests.device_application_tests import ManualAdapter, ManualDevice
-from arknights_mower.utils import desktop_process, log, network, path, software_update
+from arknights_mower.utils import (
+    desktop_process,
+    instance_supervisor,
+    log,
+    network,
+    path,
+    software_update,
+)
 from arknights_mower.utils import update_runtime as runtime
 from arknights_mower.utils.config.device_profile import DeviceProfile
 from arknights_mower.utils.device.application import DeviceControl
@@ -465,8 +472,6 @@ class DesktopStartupTests(unittest.TestCase):
     def test_windows_prepares_one_private_window_before_server_import(self):
         import builtins
 
-        from arknights_mower.utils import instance_supervisor
-
         def observe(stack, task_server, server, config, events):
             importer = builtins.__import__
             stack.enter_context(patch.object(sys, "platform", "win32"))
@@ -551,7 +556,7 @@ class DesktopStartupTests(unittest.TestCase):
         child.close.assert_called_once()
 
     def test_shutdown_after_http_ready_keeps_the_prepared_window_closed(self):
-        from arknights_mower.utils import instance_supervisor, lifecycle
+        from arknights_mower.utils import lifecycle
 
         def request_exit(stack, task_server, server, config, events):
             stack.enter_context(patch.object(sys, "platform", "win32"))
@@ -628,7 +633,7 @@ class DesktopStartupTests(unittest.TestCase):
         self, kind, *, cancel=None, handoff=False, waits=1, result="success"
     ):
         import server as task_server
-        from arknights_mower.utils import crash_recovery, instance_supervisor
+        from arknights_mower.utils import crash_recovery
         from arknights_mower.utils.config_backup import backup_lock
         from arknights_mower.utils.resource_update_job import ResourceUpdateJob
 
@@ -755,7 +760,7 @@ class DesktopStartupTests(unittest.TestCase):
     def test_update_handoff_preserves_the_last_accepted_appointment_action(self):
         import server as task_server
         from arknights_mower.solvers import record as state_record
-        from arknights_mower.utils import crash_recovery, instance_supervisor
+        from arknights_mower.utils import crash_recovery
         from arknights_mower.utils.software_update_worker import Worker
 
         job_id = "a" * 32
@@ -1110,7 +1115,7 @@ class DesktopStartupTests(unittest.TestCase):
         self,
     ):
         from arknights_mower.solvers import record
-        from arknights_mower.utils import crash_recovery, instance_supervisor
+        from arknights_mower.utils import crash_recovery
         from arknights_mower.utils.resource_update_job import ResourceUpdateJob
 
         real_thread = threading.Thread
@@ -1159,17 +1164,16 @@ class DesktopStartupTests(unittest.TestCase):
                 finally:
                     completed.set()
 
-            def install(_after_install):
+            def install(_package_path, _expected_version):
                 worker = real_thread(target=requests_during_install)
                 request_threads.append(worker)
                 worker.start()
                 outcome["requests_before_finish"] = completed.wait(1)
                 events.append("resource finished")
-                job.report(status="success", message="installed")
 
             main = importlib.import_module("arknights_mower.__main__")
             for target, name, value in (
-                (job, "run", install),
+                (job, "_install", install),
                 (task_server, "resource_update", job),
                 (task_server, "config", config),
                 (task_server, "mower_thread", None),
@@ -1320,7 +1324,6 @@ def test_synchronous_resource_install_allows_http_stop_before_completion(monkeyp
         config,
         config_profiles,
         crash_recovery,
-        instance_supervisor,
     )
     from arknights_mower.utils.resource_update_job import ResourceUpdateJob
 
@@ -1337,13 +1340,12 @@ def test_synchronous_resource_install_allows_http_stop_before_completion(monkeyp
     app.add_url_rule("/stop", view_func=server.stop)
     cancelled = threading.Event()
 
-    def install(_after_install):
+    def install(_package_path, _expected_version):
         entered.set()
         release.wait(3)
-        job.report(status="success", message="installed")
 
     for target, name, value in (
-        (job, "run", install),
+        (job, "_install", install),
         (server, "app", app),
         (server, "resource_update", job),
         (server, "mower_thread", None),

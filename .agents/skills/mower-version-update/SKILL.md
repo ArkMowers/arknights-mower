@@ -38,6 +38,7 @@ description: 根据官方更新公告和游戏表分析并更新 Arknights Mower
 
 - 用 [`compile_operator_catalog`、`write_operator_catalog`](../../../arknights_mower/utils/operator_data.py) 从快照生成共享目录及姓名、职业兼容导出。`order` 传入旧目录的 `charId` 顺序；新干员追加，不手填技能槽或复制最终技能数组。写入实际 `sourceVersion`，保留可追溯的 `source`。前端从技能槽派生满练技能，不更新已不被读取的固定旧目录。
 - 基建展示复用 `auto_get_res_new.py` 的 `获得干员基建描述`；自动合成复用 [`compile_workshop_data`](../../../arknights_mower/utils/workshop_rules.py)，专精协助者规划复用 [`compile_training_data`](../../../arknights_mower/utils/mastery_rules.py)。新干员更新同时核对 `skill_data.json` 的 `workshop` 和 `training`，不能只更新姓名或加工站数据。局部生成时只替换有完整输入的部分，保留其他内容及紧凑 JSON 格式；完整养成数据和头像按实际输入沿用资源生成流程。
+- 进驻总览复用选人页姓名字模。新增干员与已有干员姓名有重叠时，按[总览姓名识别规则](../../../arknights_mower/utils/staffing_overview.py)核对完整短名和长名滚动时窗口两端的笔画。
 - 公招复用上述生成方法，同步 `data/recruit.json`、`data/recruit_result.json` 和 `models/recruit_result.pkl`；确认全部标签均有 `models/recruit.pkl` 模板，有新增标签时重新生成标签模板。生成字体从 `MOWERFONTS_DIR` 或生成器的默认字体目录读取。比较名单增删、既有标签和模板数组；仅补入新公招干员时，保留已验证的既有姓名模板，避免字体或渲染环境差异带来无关变化。核对两个 JSON 与姓名模板覆盖同一批干员，不能只改计算数据而遗漏招募揭晓识别。
 - 逐条核对新增与变更技能的设施、解锁阶段、对象、条件和叠加规则，再检查 `ui/src/riic/vendor/engine/`、`incomeClues.js` 与 `incomeRecruitment.js`。相同机制复用已有分支；未知技能不编造效率。群回先计算该技能的完整值，再在群回之间取最高；不能把其中的人数加成另叠加一次。技能术语明确的成员名单不能替换成国籍判断。
 - 加工站核对 `workshop_rules.py`、`workshop_selection.py`、`workshop_recipes.py` 和实际分配入口。新增干员须同时满足持有、已解锁、未被排班占用、配方范围和心情条件。特殊副产品可能需要明确的优先级和材料范围，按用户要求与[养成规划说明](../../../docs/subsystems/growth-planning.md)确定；不能仅凭固定概率把该干员放入通用排序。培养参考、默认候选和实际执行副本须一致，旧手动配置不得被重写。
@@ -54,6 +55,7 @@ description: 根据官方更新公告和游戏表分析并更新 Arknights Mower
 ```bash
 pytest arknights_mower/tests/operator_data_tests.py arknights_mower/tests/workshop_rules_tests.py
 pytest arknights_mower/tests/mastery_operator_update_tests.py arknights_mower/tests/mastery_support_rules_tests.py arknights_mower/tests/mastery_support_optimizer_tests.py arknights_mower/tests/mastery_support_preview_tests.py
+pytest arknights_mower/tests/staffing_overview_tests.py
 pytest arknights_mower/tests/bundled_operator_resources_tests.py arknights_mower/tests/resource_version_tests.py arknights_mower/tests/res_version_tests.py
 pytest arknights_mower/tests/recruit_tests.py arknights_mower/tests/recruit_policy_tests.py arknights_mower/tests/recruit_result_tests.py arknights_mower/tests/recruit_font_template_tests.py
 npm --prefix ui test -- src/riic/operatorCatalog.test.js src/riic/incomeOperatorUpdate.test.js

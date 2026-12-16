@@ -329,6 +329,20 @@ def test_manager_output_limit_states_the_limit_and_the_repair_step(monkeypatch):
     assert isinstance(raised.value, subprocess.SubprocessError)
 
 
+@pytest.mark.parametrize(
+    "run", [manager_io.run_command, manager_io.run_manager_command]
+)
+def test_spawn_notification_survives_command_timeout(run):
+    spawned = Mock()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run(
+            [sys.executable, "-B", "-c", "import time; time.sleep(10)"],
+            timeout=0.2,
+            on_spawn=spawned,
+        )
+    spawned.assert_called_once_with()
+
+
 def test_manager_runner_satisfies_the_shared_capture_shape():
     result = manager_io.run_manager_command(
         [

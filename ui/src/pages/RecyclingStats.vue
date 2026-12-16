@@ -24,10 +24,10 @@ use([CanvasRenderer, PieChart, CustomChart, TooltipComponent])
 const axios = inject('axios')
 const { theme: themePreference } = storeToRefs(useConfigStore())
 const theme = useResolvedTheme(themePreference)
-const today = new Date()
-const since = new Date(today)
-since.setDate(today.getDate() - 29)
-const range = ref([since.getTime(), today.getTime()])
+const range = ref(null)
+const dateParams = computed(() =>
+  range.value ? { startDate: localDate(range.value[0]), endDate: localDate(range.value[1]) } : {}
+)
 const page = ref(1)
 const loading = ref(false)
 // 骨架按上次读到的收取明细条数、品质行和材料种数占位；明细和汇总只画列表可见的部分。
@@ -226,11 +226,7 @@ async function load(resetRefresh = true) {
   const version = ++requestVersion
   loading.value = Boolean(resetRefresh)
   error.value = ''
-  const params = {
-    startDate: localDate(range.value[0]),
-    endDate: localDate(range.value[1]),
-    page: page.value
-  }
+  const params = { ...dateParams.value, page: page.value }
   try {
     const response = await axios.get(`${import.meta.env.VITE_HTTP_URL}/report/recycling_history`, {
       params
@@ -287,13 +283,13 @@ async function exportExcel() {
   if (exporting.value) return
   exporting.value = true
   exportError.value = ''
-  const startDate = localDate(range.value[0])
-  const endDate = localDate(range.value[1])
+  const params = dateParams.value
+  const period = params.startDate ? `${params.startDate}-${params.endDate}` : '全时段'
   try {
     const response = await axios.get(
       `${import.meta.env.VITE_HTTP_URL}/report/recycling_history/export`,
       {
-        params: { startDate, endDate },
+        params,
         responseType: 'blob'
       }
     )
@@ -301,7 +297,7 @@ async function exportExcel() {
     const link = document.createElement('a')
     try {
       link.href = url
-      link.download = `回收站材料统计-${startDate}-${endDate}.xlsx`
+      link.download = `回收站材料统计-${period}.xlsx`
       document.body.appendChild(link)
       link.click()
     } finally {
@@ -338,7 +334,7 @@ onUnmounted(() => {
         <n-date-picker
           v-model:value="range"
           type="daterange"
-          :clearable="false"
+          clearable
           @update:value="changeRange"
         />
         <n-button secondary :loading="loading" class="refresh-button" @click="load"
@@ -349,7 +345,7 @@ onUnmounted(() => {
           :loading="exporting"
           :disabled="loading"
           class="refresh-button"
-          title="导出所选日期范围的全部记录与收益统计"
+          title="导出当前统计范围的全部记录与收益统计"
           @click="exportExcel"
           ><template #icon><n-icon :component="DownloadOutline" /></template>导出 Excel</n-button
         >
@@ -358,8 +354,12 @@ onUnmounted(() => {
     <n-alert v-if="error" type="error" class="notice"
       >{{ error
       }}<template v-if="displayedQuery"
-        >。当前显示 {{ displayedQuery.startDate }} 至 {{ displayedQuery.endDate }} 的第
-        {{ displayedQuery.page }} 页。</template
+        >。当前显示
+        {{
+          displayedQuery.startDate
+            ? `${displayedQuery.startDate} 至 ${displayedQuery.endDate}`
+            : '全时段'
+        }}的第 {{ displayedQuery.page }} 页。</template
       ></n-alert
     >
     <n-alert v-if="exportError" type="error" class="notice">{{ exportError }}</n-alert>
@@ -398,7 +398,7 @@ onUnmounted(() => {
           </div>
           <span class="metric-note"
             ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 1.4em" /> 次收取 ·
-            所选日期</span
+            {{ range ? '所选日期' : '全时段' }}</span
           >
         </section>
         <section class="metric">
@@ -535,7 +535,9 @@ onUnmounted(() => {
         <section class="metric">
           <span class="metric-label">累计获得材料</span>
           <div class="metric-value">{{ number(quantity, 0) }}<small>个</small></div>
-          <span class="metric-note">{{ data.total }} 次收取 · 所选日期</span>
+          <span class="metric-note"
+            >{{ data.total }} 次收取 · {{ displayedQuery.startDate ? '所选日期' : '全时段' }}</span
+          >
         </section>
         <section class="metric">
           <span class="metric-label">总理智收益</span>
@@ -573,7 +575,7 @@ onUnmounted(() => {
           <n-scrollbar style="max-height: 600px" class="history">
             <n-empty
               v-if="!data.records.length"
-              description="所选日期暂无收取记录"
+              :description="displayedQuery.startDate ? '所选日期暂无收取记录' : '暂无收取记录'"
               class="empty-state"
               ><template #icon><n-icon :component="CubeOutline" /></template
             ></n-empty>

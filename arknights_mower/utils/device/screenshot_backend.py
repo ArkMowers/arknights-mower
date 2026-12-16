@@ -71,7 +71,11 @@ def screenshot_alternatives(profile, host):
 
 
 class FrameSizeMismatch(ValueError):
-    pass
+    code = "frame_size_mismatch"
+
+    def __init__(self, message, *, dimensions=None):
+        super().__init__(message)
+        self.dimensions = dimensions
 
 
 def validate_frame(frame):
@@ -85,11 +89,24 @@ def validate_frame(frame):
         raise ValueError("截图后端未返回有效的 uint8 RGB 实际帧")
     if frame.shape != (1080, 1920, 3):
         raise FrameSizeMismatch(
-            f"截图实际帧尺寸为 {frame.shape[1]}×{frame.shape[0]}，必须为横屏 1920×1080"
+            f"截图实际帧尺寸为 {frame.shape[1]}×{frame.shape[0]}，必须为横屏 1920×1080",
+            dimensions=(frame.shape[1], frame.shape[0]),
         )
     # A successful, correctly sized black frame is legitimate. Pixel color alone
     # says nothing about capture health or whether the game is loading.
     return frame
+
+
+def runtime_capture_error(backend: str | None, cause: Exception) -> Exception:
+    """DroidCast 返回的尺寸不能单独证明设备显示设置有误。"""
+    if (
+        backend == DEGRADABLE_BACKEND
+        and getattr(cause, "code", None) == "frame_size_mismatch"
+    ):
+        return DroidCastError(
+            "frame_failed", str(cause).removesuffix(f"。{SIZE_GUIDANCE}")
+        )
+    return cause
 
 
 class ScreenshotFailure(DeviceRecoveryError):
@@ -105,8 +122,8 @@ class ScreenshotFailure(DeviceRecoveryError):
             or getattr(cause, "code", None) == "droidcast_cleanup_failed"
             or getattr(fallback, "code", None) == "droidcast_cleanup_failed"
         )
-        # A resolution mismatch is a deterministic configuration error. It never
-        # enters the screenshot retry, transport or restart loops.
+        # Report the wrong dimensions immediately. Device recovery checks
+        # whether the bound instance continues to render an invalid frame.
         self.size_mismatch = isinstance(cause, FrameSizeMismatch) or isinstance(
             fallback, FrameSizeMismatch
         )
@@ -191,6 +208,8 @@ class ScreenshotSession:
         self.rebuilt = False
         if self.degraded:
             return self.standard_frame(standard_adb)
+        # 只读预检不提供标准 ADB 降级，保留实际尺寸错误。
+        runtime_backend = self.backend if standard_adb is not None else None
         started = time.monotonic()
         try:
             frame = validate_frame(capture())
@@ -204,11 +223,9 @@ class ScreenshotSession:
         ) as exc:
             self._check_caller_timeout(exc)
             raise
-        except FrameSizeMismatch as exc:
-            self._raise_failure(exc)
         except Exception as exc:
             self._check_caller_timeout(exc)
-            cause = exc
+            cause = runtime_capture_error(runtime_backend, exc)
         else:
             self.failure = None
             return frame
@@ -239,14 +256,11 @@ class ScreenshotSession:
             self._check_caller_timeout(exc)
             self._report_failure(stage, exc, started)
             raise
-        except FrameSizeMismatch as exc:
-            self._report_failure(stage, exc, started)
-            self._raise_failure(exc)
         except Exception as exc:
             self._check_caller_timeout(
                 exc, check_device_budget=stage == "capture_after_rebuild"
             )
-            cause = exc
+            cause = runtime_capture_error(runtime_backend, exc)
             self._report_failure(stage, cause, started)
         else:
             self.rebuilt = False
@@ -307,7 +321,8 @@ class ScreenshotSession:
     @staticmethod
     def _blocks_recovery(cause):
         return (
-            (isinstance(cause, DroidCastError) and cause.budget_expired)
+            isinstance(cause, FrameSizeMismatch)
+            or (isinstance(cause, DroidCastError) and cause.budget_expired)
             or getattr(cause, "cleanup_failed", False)
             or getattr(cause, "code", None) in BLOCKING_BACKEND_CODES
         )

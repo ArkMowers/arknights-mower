@@ -21,7 +21,12 @@ from arknights_mower.utils.device.endpoint_identity import (
 from arknights_mower.utils.device.genymotion import GenymotionController
 from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
 from arknights_mower.utils.device.ldplayer_endpoint import LDPlayerEndpointResolver
-from arknights_mower.utils.device.manager_io import run_command, run_manager_command
+from arknights_mower.utils.device.manager_io import (
+    ManagerCommandRejected,
+    run_command,
+    run_manager_command,
+    with_spawn_callback,
+)
 from arknights_mower.utils.device.mumu12ipc.paths import resolve_mumu_paths
 from arknights_mower.utils.device.mumu_discovery import parse_mumu_instances
 from arknights_mower.utils.device.mumu_info import validate_mumu_manual_serial
@@ -57,7 +62,12 @@ class _CommandWindow:
         return min(self._timeout, remaining)
 
     def run(
-        self, argv: list[str], timeout: float | None = None, *, raw_output: bool = False
+        self,
+        argv: list[str],
+        timeout: float | None = None,
+        *,
+        raw_output: bool = False,
+        on_request=None,
     ) -> str | bytes:
         """One bounded command; an explicit timeout only tightens this window.
 
@@ -72,7 +82,8 @@ class _CommandWindow:
         bound = self._command_timeout if timeout is None else timeout
         if bound is not None:
             remaining = min(remaining, bound)
-        result = self._run(
+        run = with_spawn_callback(self._run, on_request)
+        result = run(
             argv,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -256,12 +267,8 @@ class ProductionSessionADB:
         """Verify the bound endpoint without starting the selected capture helper."""
         window = self._adb_window(timeout)
         with device_io_budget(window.remaining):
-            confirm_timeout = (
-                self._profile is not None
-                and self._profile.screenshot_backend == "droidcast"
-            )
             frame = validate_frame(
-                capture_adb_frame(adb_path, serial, confirm_timeout=confirm_timeout)
+                capture_adb_frame(adb_path, serial, recovery_probe=True)
             )
             return frame.shape[1], frame.shape[0]
 
@@ -343,9 +350,7 @@ class ProductionSessionADB:
         )
 
 
-def _manager_succeeded(output, instance_id):
-    if re.search(r"\b(error|failed|failure|invalid|not found)\b", output, re.I):
-        return False
+def _manager_succeeded(output, instance_id, *, stopping):
     if output.startswith("{"):
         result = json.loads(output)
         if instance_id in result:
@@ -354,8 +359,12 @@ def _manager_succeeded(output, instance_id):
             return False
         for key in ("code", "err_code", "error_code", "result_code"):
             if key in result and result[key] != 0:
+                if stopping and type(result[key]) is int:
+                    raise ManagerCommandRejected(
+                        f"模拟器关闭命令被拒绝（错误码 {result[key]}）"
+                    )
                 return False
-    return True
+    return not re.search(r"\b(error|failed|failure|invalid|not found)\b", output, re.I)
 
 
 def _numeric_index(profile):
@@ -369,6 +378,8 @@ def _signed_exit_code(code: int) -> int:
 
 
 class _InstanceManager:
+    shutdown_rejection_codes: frozenset[int] = frozenset()
+
     def __init__(self, profile, window):
         self.profile = profile
         self.window = window
@@ -386,7 +397,7 @@ class _InstanceManager:
             )
         self.manager = str(Path(resolved).resolve())
 
-    def command(self, argv, operation):
+    def command(self, argv, operation, *, on_request=None):
         """One owned lifecycle command; its exit code is the vendor's verdict.
 
         A manager rejects an invalid lifecycle request by exiting non-zero
@@ -394,21 +405,28 @@ class _InstanceManager:
         failure inside this boundary instead of leaking a subprocess exception.
         """
         try:
-            return self.window.run(argv)
+            return self.window.run(argv, on_request=on_request)
         except subprocess.CalledProcessError as exc:
             code = _signed_exit_code(exc.returncode)
-            raise RuntimeError(
+            if on_request is not None and code not in self.shutdown_rejection_codes:
+                raise RuntimeError(
+                    f"模拟器关闭命令退出（退出码 {code}），等待确认实例退出。"
+                ) from exc
+            raise ManagerCommandRejected(
                 f"模拟器{operation}命令被拒绝（退出码 {code}），"
                 "请检查模拟器管理器后重试。"
             ) from exc
 
 
 class _MuMuManager(_InstanceManager):
+    # 仅采用 MuMu 恢复回放中的拒绝码。Windows 也会用退出码报告进程异常。
+    shutdown_rejection_codes = frozenset({7, 8, -506})
+
     def locate_manager(self, profile):
         _numeric_index(profile)
         return resolve_mumu_paths(profile.installation_path, profile.manager_path)[1]
 
-    def act(self, start):
+    def act(self, start, *, on_request=None):
         if not start:
             self.inspect(require_endpoint=False)
         # A lifecycle action, not a query: MuMu hands the instance to a player
@@ -422,8 +440,11 @@ class _MuMuManager(_InstanceManager):
                 "launch_player" if start else "shutdown_player",
             ],
             "启动" if start else "关闭",
+            on_request=on_request,
         )
-        return _manager_succeeded(output, self.profile.instance_id)
+        return _manager_succeeded(
+            output, self.profile.instance_id, stopping=on_request is not None
+        )
 
     def inspect(self, *, require_endpoint=True):
         profile = self.profile
@@ -482,7 +503,7 @@ class _LDPlayerManager(_InstanceManager):
         )
         return str(manager) if manager else ""
 
-    def act(self, start):
+    def act(self, start, *, on_request=None):
         if not start:
             from arknights_mower.utils.device.ldplayer_discovery import (
                 parse_ldplayer_instances,
@@ -505,8 +526,11 @@ class _LDPlayerManager(_InstanceManager):
                 self.profile.instance_id,
             ],
             "启动" if start else "关闭",
+            on_request=on_request,
         )
-        return _manager_succeeded(output, self.profile.instance_id)
+        return _manager_succeeded(
+            output, self.profile.instance_id, stopping=on_request is not None
+        )
 
     def inspect(self):
         return self.endpoint_resolver.inspect(
@@ -523,7 +547,7 @@ class _NoxManager(_InstanceManager):
         )
         return str(manager) if manager else ""
 
-    def act(self, start):
+    def act(self, start, *, on_request=None):
         current = self.binding_reader.open(
             self.profile, self.manager, self.window.remaining()
         )
@@ -535,9 +559,11 @@ class _NoxManager(_InstanceManager):
             if not player.is_file():
                 raise ValueError("夜神安装缺少 Nox.exe，无法关闭已绑定实例。")
             argv = [str(player), f"-clone:{self.profile.instance_id}", "-quit"]
-        output = current.command(argv)
+        output = current.command(argv, on_request=on_request)
         return _manager_succeeded(
-            output.decode("utf-8", "replace"), self.profile.instance_id
+            output.decode("utf-8", "replace"),
+            self.profile.instance_id,
+            stopping=on_request is not None,
         )
 
     def inspect(self):
@@ -654,19 +680,19 @@ class ProductionSimulator:
             trigger_simulator_boss_key(profile.simulator_hotkey, delay=delay)
         return started
 
-    def stop(self, profile, timeout: float) -> bool:
+    def stop(self, profile, timeout: float, *, on_request=None) -> bool:
         if profile.preset_id == MUMU_PRO_PRESET:
-            return self._mumu_pro.stop(profile, timeout)
+            return self._mumu_pro.stop(profile, timeout, on_request=on_request)
         if profile.preset_id == "linux.genymotion":
             return self._genymotion.stop(profile, timeout)
         if profile.preset_id == REDROID_PRESET:
             return self._redroid.stop(profile, timeout)
         if profile.preset_id == WAYDROID_PRESET:
-            return self._waydroid.stop(profile, timeout)
+            return self._waydroid.stop(profile, timeout, on_request=on_request)
         if profile.preset_id in AVD_PRESETS and self._avd is not None:
             return self._avd.stop(profile, timeout)
         adapter = self._adapter(profile, timeout)
-        return adapter.act(False) if adapter else False
+        return adapter.act(False, on_request=on_request) if adapter else False
 
     def inspect(self, profile, timeout: float) -> InstanceObservation:
         if profile.preset_id == MUMU_PRO_PRESET:

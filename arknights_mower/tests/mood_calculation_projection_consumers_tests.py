@@ -46,34 +46,35 @@ def observations(data):
     }
 
 
-def test_metadata_exhaustion_queries_share_one_planning_time(solver, monkeypatch):
+@pytest.mark.parametrize("resting", [False, True])
+def test_return_planning_skips_unrelated_work_exhaustion(solver, monkeypatch, resting):
     from arknights_mower.utils import scheduler_task
 
     data = solver.op_data
+    resident = data.operators[PRIMARY[0]]
+    if resting:
+        cover = data.operators[COVERS[0]]
+        cover._current_room, cover.current_index = resident.room, resident.index
+        bed = data.dorm[0]
+        resident._current_room, resident.current_index = bed.position
+        resident.mood = 12
+        bed.name, bed.time = resident.name, None
     enable(data, NOW, monkeypatch)
     before = observations(data)
 
-    class AdvancingClock(datetime):
-        seconds = 0
+    def unexpected(operator, now=None):
+        pytest.fail(f"回班规划不需要推算在岗干员{operator.name}的耗尽时间")
 
-        @classmethod
-        def now(cls, tz=None):
-            cls.seconds += 1
-            return NOW + timedelta(seconds=cls.seconds)
-
-    monkeypatch.setattr(scheduler_task, "datetime", AdvancingClock)
-    predict = Operator.predict_exhaust
-    queries = []
-
-    def record(operator, now=None):
-        queries.append((operator.name, now))
-        return predict(operator, now)
-
-    monkeypatch.setattr(Operator, "predict_exhaust", record)
-    scheduler_task.plan_metadata(data, [])
-    assert {name for name, _ in queries} == set(PRIMARY)
-    assert len({when for _, when in queries}) == 1
-    assert queries[0][1] is not None
+    monkeypatch.setattr(Operator, "predict_exhaust", unexpected)
+    tasks = scheduler_task.plan_metadata(data, [], now=NOW)
+    if resting:
+        (task,) = tasks
+        assert task.type == TaskTypes.SHIFT_ON
+        assert task.plan[resident.room] == [resident.name]
+        due = data.calculated_mood_deadline(resident.name, 24, NOW)
+        assert task.time == due - timedelta(minutes=8)
+    else:
+        assert tasks == []
     assert observations(data) == before
     solver.enter_room.assert_not_called()
 

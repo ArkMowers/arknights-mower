@@ -188,7 +188,7 @@ def observed_single_room(solver, monkeypatch, second, *, growth=None):
 
 @pytest.mark.parametrize(
     "second,expected_rate,targets",
-    [("夜刀", -4.55, {"安赛尔": "芬"}), ("芙蓉", -4.55, {}), ("琴柳", None, {})],
+    [("夜刀", -4.55, {"安赛尔": "芬"}), ("芙蓉", -4.55, {}), ("琴柳", -4.7, {})],
 )
 def test_sync_model_forecasts_one_observed_recipient(
     solver, monkeypatch, second, expected_rate, targets
@@ -203,14 +203,122 @@ def test_sync_model_forecasts_one_observed_recipient(
     assert data.calculated_mood_deadline("芬", 12, NOW) == NOW
     assert data.calculated_mood_deadline("香草", 8, NOW) == NOW + timedelta(hours=1)
     deadline = data.calculated_mood_deadline("芬", 16, NOW)
-    if expected_rate is None:
-        assert deadline is None
-    else:
-        assert deadline == pytest.approx(
-            NOW + timedelta(hours=4 / -expected_rate), abs=timedelta(microseconds=1)
-        )
+    expected = NOW + timedelta(hours=4 / -expected_rate)
+    assert abs(deadline - expected) <= timedelta(microseconds=1)
     assert value.automatic_targets == {}
     assert data.operators["芬"].mood == 12 and data.operators["香草"].mood == 4
+
+
+def test_confirmed_move_settles_each_roster_for_its_own_duration(solver, monkeypatch):
+    data = observed_single_room(solver, monkeypatch, "夜刀")
+    value = sync_model(data, NOW)
+    click = NOW + timedelta(minutes=15)
+    read = click + timedelta(minutes=5)
+    with value.apply_room_readings(data, read, confirmed_at=click):
+        data.operators["安赛尔"].current_room = ""
+    assert value.barriers["安赛尔"] == click
+    assert value.at == read
+    assert value.moods["芬"] == pytest.approx(12 + 4.55 / 4 + 4 / 12)
+    assert value.moods["香草"] == pytest.approx(4 + 4 / 3)
+
+
+def test_dorm_timer_refines_mood_until_a_roommate_moves(solver, monkeypatch):
+    data = observed_single_room(solver, monkeypatch, "琴柳")
+    value = sync_model(data, NOW)
+    room = "dormitory_1"
+    due = NOW + timedelta(hours=3)
+    with value.apply_room_readings(data, NOW, recovery_deadlines={"芬": due}):
+        value.observe("芬", 12, NOW)
+    assert data.calculated_mood_deadline("芬", 24, NOW, max_hours=2) is None
+    assert data.calculated_mood_deadline("芬", 18, NOW) == NOW + timedelta(minutes=90)
+    assert data.calculated_mood("芬", NOW + timedelta(hours=1)) == 16
+    at = NOW + timedelta(hours=1)
+    value.observe("芬", 16.5, at)
+    assert data.calculated_mood_rate("芬", at) == -3.75
+    assert data.calculated_mood_deadline("芬", 24, at) == due
+    assert data.calculated_mood_deadline("芬", 24, due) == due
+    assert data.calculated_mood_deadline(
+        "芬", 24, due + timedelta(minutes=1)
+    ) == due + timedelta(minutes=1)
+    projected = data.project_arrangements(
+        [{room: ["安赛尔", "黑角", "芬", "香草", "琴柳"]}], now=at
+    )
+    assert "recoveryTimers" not in projected.mood_model.rooms[room]
+    assert data.calculated_mood_deadline("芬", 24, at) == due
+    data.operators["琴柳"].current_room = ""
+    assert "recoveryTimers" not in value.rooms[room]
+    assert data.calculated_mood_rate("芬", at) == -4
+
+
+@pytest.mark.parametrize(
+    "change", ["missing", "expired", "full", "invalidated", "event"]
+)
+def test_recovery_timer_requires_current_evidence(solver, monkeypatch, change):
+    data = observed_single_room(solver, monkeypatch, "琴柳")
+    value = sync_model(data, NOW)
+    due = NOW + timedelta(hours=3)
+    with value.apply_room_readings(data, NOW, recovery_deadlines={"芬": due}):
+        value.observe("芬", 12, NOW)
+    assert value.deadline("芬", 24, NOW) == due
+    at = NOW + timedelta(minutes=1)
+    if change == "invalidated":
+        data.invalidate_dorm_time("dormitory_1")
+    elif change == "event":
+        value.event("charge", {"芬": 10}, at)
+    else:
+        times = {"expired": {"芬": NOW}, "full": {"芬": due}}.get(change, {})
+        with value.apply_room_readings(data, at, recovery_deadlines=times):
+            value.observe("芬", 24 if change == "full" else 13, at)
+    assert value.deadline("芬", 24, at) != due
+    assert "芬" not in value.rooms["dormitory_1"].get("recoveryTimers", {})
+
+
+@pytest.mark.parametrize(
+    "manager,before,after",
+    [("冰酿", 4.4, 4.8), ("波卜", 4.22, 4.21), ("冻河", 4.12, 4.11)],
+)
+def test_measured_dorm_rate_tracks_unfinished_roommates(manager, before, after):
+    room = "dormitory_1"
+    # 加入实测速率相对配置的偏差，验证跨段后只计算技能差额。
+    measured = before + 0.1
+    moods = {manager: 24, "芬": 24 - measured, "香草": 24 - measured * 3}
+    value = model(moods, {room: {"level": 5, "roster": list(moods)}})
+    value.positions = {name: (room, i) for i, name in enumerate(moods)}
+    first = NOW + timedelta(hours=1)
+    deadlines = {"芬": first, "香草": NOW + timedelta(hours=3)}
+    for name in deadlines:
+        value.observe(name, moods[name], NOW, recovery_deadlines=deadlines)
+    assert value.snapshot(NOW)[1]["香草"] == pytest.approx(-measured)
+    assert value.snapshot(first)[1]["香草"] == pytest.approx(-(after + 0.1))
+    due = first + timedelta(hours=2 * measured / (after + 0.1))
+    assert abs(value.deadline("香草", 24, NOW) - due) <= timedelta(microseconds=5)
+    assert value.value("香草", due - timedelta(seconds=1)) < 24
+    assert value.value("香草", due + timedelta(seconds=1)) == 24
+
+
+@pytest.mark.parametrize("manager,limit", [("刺玫", 18), ("撷英调香师", 20)])
+@pytest.mark.parametrize("phase", [0, 2])
+def test_measured_dorm_rate_loses_only_unlocked_fatigue_bonus(manager, limit, phase):
+    room = "dormitory_1"
+    moods = {manager: 24, "芬": limit - 4}
+    value = model(moods, {room: {"level": 5, "roster": list(moods)}})
+    value.positions = {name: (room, i) for i, name in enumerate(moods)}
+    value.stages = {manager: (phase, 1)}
+    original = NOW + timedelta(hours=(24 - moods["芬"]) / 4)
+    value.observe("芬", moods["芬"], NOW, recovery_deadlines={"芬": original})
+    at = NOW + timedelta(hours=1)
+    assert value.snapshot(NOW)[1]["芬"] == -4
+    rate = 3.9 if phase == 2 else 4
+    assert value.snapshot(at)[1]["芬"] == pytest.approx(-rate)
+    due = at + timedelta(hours=(24 - limit) / rate)
+    assert abs(value.deadline("芬", 24, NOW) - due) <= timedelta(microseconds=5)
+
+    # 读到完全相同的心情时，不能按跨段前的倒计时再次扣减技能差额。
+    later = value.deadline("芬", 23, NOW)
+    value.advance(later)
+    assert value.observe("芬", value.moods["芬"], later)
+    assert value.snapshot(later)[1]["芬"] == pytest.approx(-rate)
+    assert abs(value.deadline("芬", 24, later) - due) <= timedelta(microseconds=5)
 
 
 @pytest.fixture
@@ -382,6 +490,31 @@ def changed_dorm_reader(dorm_solver, five_slot_room, monkeypatch):
     return reader, room, old_names, names
 
 
+@pytest.mark.parametrize("matched", [False, True])
+def test_confirmation_time_requires_the_submitted_roster(
+    changed_dorm_reader, matched, monkeypatch
+):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+
+    reader, room, old, names = changed_dorm_reader
+    reader.task = SchedulerTask(task_type=TaskTypes.SELF_CORRECTION)
+    model = reader.op_data.mood_model
+    reader.read_accurate_mood = lambda _: 19
+    clicked = model.at
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clicked + timedelta(seconds=2)
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    submitted = names if matched else [*old, ""]
+    reader.get_agent_from_room(room, confirmation=(clicked, submitted))
+    assert model.observed["黑键"] == Clock.now()
+    assert model.barriers["黑键"] == (clicked if matched else Clock.now())
+
+
 @pytest.mark.parametrize("interrupt", [False, True])
 def test_dorm_read_calculates_only_observed_rosters(
     changed_dorm_reader, monkeypatch, interrupt, caplog
@@ -504,7 +637,7 @@ def test_new_room_read_overrides_a_cached_recipient_after_promotion(
         "arknights_mower.utils.mastery_recommendation.get_cultivate_snapshot",
         lambda: promoted,
     )
-    assert data.calculated_mood_rates()["香草"] is None
+    assert data.calculated_mood_rates()["香草"] == pytest.approx(-4.8)
     assert data.mood_model.automatic_targets
     assert "singleRecipient" not in data.mood_model.rooms[room]
 
@@ -520,15 +653,36 @@ def test_new_room_read_overrides_a_cached_recipient_after_promotion(
         stages,
     )
     rates = data.calculated_mood_rates()
-    assert rates["芬"] is None and rates["香草"] == pytest.approx(-4.15)
+    assert rates["芬"] == pytest.approx(-4.8)
+    assert rates["香草"] == pytest.approx(-4.15)
     assert data.mood_model.rooms[room]["singleRecipient"] == "芬"
     assert data.mood_model.single_targets == data.mood_model.automatic_targets == {}
 
 
+@pytest.fixture
+def unquantified_dorm_recovery(monkeypatch):
+    """单独模拟运行时缺失速率，避免用已可计算的单回组合触发未知状态。"""
+    calculate = calculated_mood.shared_rates
+
+    def install(*names):
+        def with_missing_rates(payload):
+            result = calculate(payload)
+            for name in names:
+                if name in result["rates"]:
+                    result["rates"][name] = None
+                    result["unquantified"].append(f"{name}的恢复技能未量化")
+            return result
+
+        monkeypatch.setattr(calculated_mood, "shared_rates", with_missing_rates)
+
+    return install
+
+
 @pytest.mark.parametrize("minutes", [0, 30])
 def test_dorm_move_does_not_reuse_a_baseline_after_unknown_recovery(
-    solver, monkeypatch, minutes
+    solver, monkeypatch, minutes, unquantified_dorm_recovery
 ):
+    unquantified_dorm_recovery("芬")
     data = observed_single_room(solver, monkeypatch, "琴柳")
     value = sync_model(data, NOW)
     assert data.calculated_mood_rate("芬", NOW) is None
@@ -549,17 +703,15 @@ def test_dorm_move_does_not_reuse_a_baseline_after_unknown_recovery(
         assert data.calculated_mood("芬", at) == 14.3
 
 
-def test_automatic_recipient_stays_unknown_alone_across_forecast_steps(
-    solver, monkeypatch
-):
+def test_automatic_recipient_gets_highest_bonus_until_full(solver, monkeypatch):
     data = observed_single_room(solver, monkeypatch, "琴柳")
     data.operators["芬"].clear_dorm_recovery()
     value = sync_model(data, NOW)
-    assert data.calculated_mood_rate("香草", NOW) is None
+    assert data.calculated_mood_rate("香草", NOW) == -4.7
     at = NOW + timedelta(hours=1)
     assert data.calculated_mood("芬", at) == 16
     assert data.calculated_mood_rate("芬", at) == -4
-    assert data.calculated_mood("香草", at) is None
+    assert data.calculated_mood("香草", at) == pytest.approx(8.7)
     assert data.calculated_mood_deadline("芬", 16, NOW) == at
     assert value.at == NOW and value.moods["芬"] == 12
     assert (
@@ -569,7 +721,7 @@ def test_automatic_recipient_stays_unknown_alone_across_forecast_steps(
     sync_model(data, at)
     assert data.calculated_mood("芬", at) == 16
     assert value.observe("香草", 24, at)
-    assert data.calculated_mood_rate("芬", at) is None
+    assert data.calculated_mood_rate("芬", at) == -4.7
     assert data.calculated_mood("香草", at) == 24
 
 
@@ -1151,7 +1303,7 @@ def test_initial_cards_seed_multiple_pages_without_overwriting_actual_room_mood(
     for method in (
         "enter_room",
         "turn_on_room_detail",
-        "tap",
+        "clear_agent_selection",
         "swipe_left",
         "switch_arrange_order",
         "agent_station_filter",
@@ -1246,6 +1398,99 @@ def test_facility_level_uses_startup_snapshot_during_live_plan_edit(
     assert data.mood_model.rooms["dormitory_1"]["level"] == 2
     projected = data.project_arrangements([])
     assert projected.mood_model.rooms["dormitory_1"]["level"] == 2
+
+
+@pytest.mark.parametrize("bottom", [False, True])
+def test_work_room_commits_one_verified_roster(
+    solver, five_slot_room, monkeypatch, bottom
+):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.utils.plan import Room
+
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    reader, _, _, names, _ = five_slot_room(bottom)
+    solver.op_data.plan["central"] = [Room(n, "", []) for n in names]
+    data = reader.op_data = enable(solver, monkeypatch)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW + timedelta(seconds=10)
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    monkeypatch.setattr(calculated_mood, "datetime", Clock)
+    save = MagicMock()
+    monkeypatch.setattr("arknights_mower.solvers.record.save_agent_action", save)
+    read = reader.read_accurate_mood
+
+    def fail_last(image):
+        if read(image) == 15:
+            raise RuntimeError("末岗读取中断")
+        return read(image)
+
+    reader.read_accurate_mood = fail_last
+    with pytest.raises(RuntimeError, match="末岗读取中断"):
+        reader.get_agent_from_room("central")
+    assert data.get_current_room("central", True) == [""] * 5
+    assert data.mood_model.rooms["central"]["roster"] == []
+    save.assert_not_called()
+
+    reader.read_accurate_mood = read
+    calls = []
+    rates = calculated_mood.shared_rates
+
+    def record(payload):
+        calls.append(payload["rooms"]["central"]["roster"].copy())
+        return rates(payload)
+
+    monkeypatch.setattr(calculated_mood, "shared_rates", record)
+    reader.get_agent_from_room("central")
+    model = data.mood_model
+    assert data.get_current_room("central") == model.rooms["central"]["roster"] == names
+    assert {model.observed[n] for n in names} == {Clock.now()}
+    assert all(model.observed[n] == data.operators[n].time_stamp for n in names)
+    assert [model.moods[n] for n in names] == [11, 12, 13, 14, 15]
+    assert all(roster == [] for roster in calls)
+    data.calculated_mood_rates(model.at)
+    assert calls[-1] == names
+
+
+def test_candidate_batch_shares_snapshot_until_next_observation(solver, monkeypatch):
+    data = enable(solver, monkeypatch)
+    data.plan["room_1_1"][0].facility = ""
+    names = [*data.operators, "未观测"]
+    now = NOW + timedelta(minutes=1)
+    expected = {name: data.calculated_mood(name, now) for name in names}
+    assert expected["伊内丝"] is expected["未观测"] is None
+    snapshot = MagicMock(wraps=data.mood_model.snapshot)
+    monkeypatch.setattr(data.mood_model, "snapshot", snapshot)
+    assert data.calculated_moods(iter(names), now) == expected
+    snapshot.assert_called_once_with(now)
+    data.mood_model.observe("银灰", 6, now)
+    assert data.calculated_moods(names, now)["银灰"] == 6
+
+
+def test_unregistered_candidates_use_one_snapshot_per_scan(solver, monkeypatch):
+    from arknights_mower.utils import dorm_candidates
+
+    data = enable(solver, monkeypatch)
+    names = ["桃金娘", "香草", "芬"]
+    monkeypatch.setattr(
+        dorm_candidates, "unregistered_idle_candidates", lambda *_: names
+    )
+    data.mood_model.observe("桃金娘", 24, NOW)
+    data.mood_model.observe("香草", 12, NOW)
+    batch = MagicMock(wraps=data.calculated_moods)
+    monkeypatch.setattr(data, "calculated_moods", batch)
+    first = dorm_candidates.dorm_candidates(data, now=NOW)
+    batch.assert_called_once_with(names, NOW)
+    assert "桃金娘" not in first.unknown
+    assert "香草" in first.estimated_recovering
+    assert "芬" in first.unknown
+    data.mood_model.observe("香草", 24, NOW)
+    second = dorm_candidates.dorm_candidates(data, now=NOW)
+    assert "香草" not in second.unknown
+    assert batch.call_count == 2
 
 
 def test_shift_rate_batch_uses_the_mood_query_clock_and_only_observed_operators(
@@ -1731,8 +1976,9 @@ def mood_timing_details(caplog):
 
 
 def test_dorm_forecasts_report_each_warning_once_per_calculation_batch(
-    caplog, monkeypatch
+    caplog, monkeypatch, unquantified_dorm_recovery
 ):
+    unquantified_dorm_recovery("槐琥")
     monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
     residents = {"流明": 24, "闪灵": 24, "断罪者": 20.20645, "槐琥": 21.36774}
     dorm = {"roster": list(residents), "level": 5}
@@ -1760,7 +2006,7 @@ def test_dorm_forecasts_report_each_warning_once_per_calculation_batch(
         record for record in caplog.records if record.levelno == logging.WARNING
     ]
     assert [record.getMessage() for record in warnings] == [
-        "心情演算含未量化技能：槐琥的单回来源尚未确定，可能的恢复速率不同"
+        "心情演算含未量化技能：槐琥的恢复技能未量化"
     ] * 2
     assert [record.log_parent["id"] for record in warnings] == [
         event["id"] for event in starts
@@ -1768,7 +2014,10 @@ def test_dorm_forecasts_report_each_warning_once_per_calculation_batch(
     assert value.moods == residents and value.at == NOW
 
 
-def test_mood_batch_reports_only_new_reasons_when_warning_sets_overlap(caplog):
+def test_mood_batch_reports_only_new_reasons_when_warning_sets_overlap(
+    caplog, unquantified_dorm_recovery
+):
+    unquantified_dorm_recovery("槐琥", "图耶")
     first = {"流明": 24, "闪灵": 24, "断罪者": 20, "槐琥": 21}
     second = {"安赛尔": 24, "琴柳": 24, "图耶": 6}
     rooms = {"dormitory_1": {"roster": list(first), "level": 5}}

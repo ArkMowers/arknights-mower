@@ -273,3 +273,56 @@ def test_calculation_environment_change_replans_check_without_clock_source(
     assert replacement_check.run_replacement_check(instance, task) is False
     assert task.time == next_deadline
     instance.get_agent_from_room.assert_not_called()
+
+
+def test_replacement_deadlines_share_one_instant_per_sync(
+    replacement_solver, clock, calculated, monkeypatch
+):
+    solver = replacement_solver
+    data = solver.op_data
+    covers, _ = replacement_tests._prepare_same_room_reader(solver, clock, 3)
+    model_values(data, {cover.name: 18 for cover in covers})
+    instants = []
+
+    def deadline(name, target, now):
+        instants.append(now)
+        clock.current += timedelta(milliseconds=1)
+        return now + timedelta(hours=2)
+
+    monkeypatch.setattr(data, "calculated_mood_deadline", deadline)
+    start = clock.now()
+    replacement_check.sync_replacement_checks(solver)
+    assert instants == [start] * 3
+    assert [task.time for task in solver.tasks] == [start + timedelta(hours=2)] * 3
+    # 实读变化后，已有任务用新一轮的时间重新推算。
+    for cover in covers:
+        cover.mood -= 1
+        cover.time_stamp = clock.now()
+    later = clock.now()
+    replacement_check.sync_replacement_checks(solver)
+    assert instants[3:] == [later] * 3
+    assert later > start
+
+
+@pytest.mark.parametrize("minutes", [0, 59, 60, 61])
+def test_planned_release_only_forecasts_eligible_beds_once(
+    replacement_solver, clock, calculated, monkeypatch, minutes
+):
+    from arknights_mower.utils.scheduler_task import try_add_release_dorm
+
+    solver = replacement_solver
+    data = solver.op_data
+    data.config.free_room = True
+    monkeypatch.setattr(data, "skip_idle_dorm_release", lambda name: False)
+    monkeypatch.setattr(data, "is_effective_free_slot", lambda bed: True)
+    due = clock.now() + timedelta(minutes=minutes)
+    deadline = Mock(return_value=due)
+    monkeypatch.setattr(data, "calculated_mood_deadline", deadline)
+    try_add_release_dorm(
+        {"central": ["薇薇安娜", "歌蕾蒂娅"]},
+        clock.now() + timedelta(hours=1),
+        data,
+        solver.tasks,
+    )
+    deadline.assert_called_once_with("歌蕾蒂娅", 24, clock.now())
+    assert [task.time for task in solver.tasks] == ([due] if 0 < minutes < 60 else [])

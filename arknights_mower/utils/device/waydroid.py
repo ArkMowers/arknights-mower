@@ -19,7 +19,11 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     InstanceEndpointPending,
 )
-from arknights_mower.utils.device.manager_io import MAX_OUTPUT, run_manager_command
+from arknights_mower.utils.device.manager_io import (
+    MAX_OUTPUT,
+    run_manager_command,
+    with_spawn_callback,
+)
 from arknights_mower.utils.device.preflight import PreflightError
 from arknights_mower.utils.device.session import InstanceObservation
 from arknights_mower.utils.path import resolve_config_path
@@ -122,9 +126,10 @@ class WaydroidController:
             )
         return remaining
 
-    def _command(self, argv, deadline):
+    def _command(self, argv, deadline, *, on_request=None):
+        run = with_spawn_callback(self.run, on_request)
         try:
-            result = self.run(
+            result = run(
                 argv,
                 timeout=min(self._remaining(deadline), COMMAND_TIMEOUT),
                 stdout=subprocess.PIPE,
@@ -417,7 +422,7 @@ class WaydroidController:
             )
         return succeeded
 
-    def stop(self, profile, timeout):
+    def stop(self, profile, timeout, *, on_request=None):
         deadline = self.monotonic() + max(timeout, 0)
         manager, environment = self._bound(profile, deadline)
         if environment.state == "stopped":
@@ -433,6 +438,6 @@ class WaydroidController:
                 "不能从当前用户会话重启该 Waydroid 环境，请以绑定用户在原数据目录下启动 mower。",
                 [],
             )
-        self._command([manager, "session", "stop"], deadline)
+        self._command([manager, "session", "stop"], deadline, on_request=on_request)
         _, stopped = self._bound(profile, deadline)
         return stopped.state == "stopped"

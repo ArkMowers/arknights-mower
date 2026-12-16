@@ -93,6 +93,20 @@ class TaskTypes(Enum):
         return obj
 
 
+ORDINARY_ARRANGEMENT_TYPES = frozenset(
+    {
+        TaskTypes.SHIFT_ON,
+        TaskTypes.SHIFT_OFF,
+        TaskTypes.EXHAUST_OFF,
+        TaskTypes.SELF_CORRECTION,
+        TaskTypes.RE_ORDER,
+        TaskTypes.FILL_DORM,
+        TaskTypes.RELEASE_DORM,
+        TaskTypes.NOT_SPECIFIC,
+    }
+)
+
+
 MANUAL_TASK_TYPES = frozenset(
     {
         TaskTypes.DAILY,
@@ -389,13 +403,21 @@ def find_next_task(
 
 
 def scheduling(
-    tasks, run_order_delay=5, execution_time=None, time_now=None, op_data=None
+    tasks,
+    run_order_delay=5,
+    execution_time=None,
+    time_now=None,
+    op_data=None,
+    *,
+    recog=None,
 ):
     time_now = time_now or datetime.now()
     merge_release_dorm(tasks, config.conf.merge_interval)
     enabled = config.conf.mastery_enabled
     conflict = _find_run_order_conflict(tasks, run_order_delay, time_now, op_data)
-    protect_priority_tasks(tasks, run_order_delay, execution_time, time_now, op_data)
+    protect_priority_tasks(
+        tasks, run_order_delay, execution_time, time_now, op_data, recog=recog
+    )
     if enabled:
         # 临近换人暂停可选无人机调时，关键任务保护决定执行顺序。
         if any(
@@ -411,7 +433,13 @@ def scheduling(
 
 
 def protect_priority_tasks(
-    tasks, run_order_delay=5, execution_time=None, time_now=None, op_data=None
+    tasks,
+    run_order_delay=5,
+    execution_time=None,
+    time_now=None,
+    op_data=None,
+    *,
+    recog=None,
 ):
     """按操作耗时保护关键任务，跑单冲突时提前专精换人。"""
     now = time_now or datetime.now()
@@ -485,7 +513,7 @@ def protect_priority_tasks(
     )
     for swap in swaps:
         _advance_swap_before_orders(tasks, swap, now, execution_time, op_data)
-    _schedule_priority_tasks(tasks, execution_time, now, op_data)
+    _schedule_priority_tasks(tasks, execution_time, now, op_data, recog=recog)
     _advance_mood_limit_releases(
         tasks,
         run_order_delay,
@@ -593,6 +621,45 @@ def _sort_dispatch_tasks(tasks, now, op_data=None):
             task.time,
         )
     )
+
+    # 只让未开始的普通清退和补床让位。换班后按实际住客重验原任务。
+    last_shift = max(
+        (
+            i
+            for i, task in enumerate(tasks)
+            if task.time <= now
+            and task.plan
+            and not getattr(task, "execution_failure", None)
+            and (
+                getattr(task, "initial_staffing", False)
+                or getattr(task, "exhaust_support", False)
+                or task.type == TaskTypes.RE_ORDER
+                and task.meta_data == "副表内存收敛"
+                or task.type == TaskTypes.SHIFT_OFF
+                and not _is_dorm_only_task(task)
+            )
+        ),
+        default=0,
+    )
+    if last_shift:
+        tasks[: last_shift + 1] = sorted(
+            tasks[: last_shift + 1],
+            key=lambda t: (
+                t.type in (TaskTypes.RELEASE_DORM, TaskTypes.FILL_DORM)
+                and t.time <= now
+                and not t.strict_mood_limit
+                and not t.initial_fia
+                and not _task_has_phase_state(
+                    t,
+                    ignored=(
+                        "release_targets",
+                        "dorm_fill_plan",
+                        "dorm_mood_residents",
+                        "simple_dorm_fill",
+                    ),
+                )
+            ),
+        )
 
 
 def _advance_mood_limit_releases(
@@ -870,39 +937,44 @@ def simplify_dorm_fill(task, tasks, time_now=None, op_data=None):
     task.simple_dorm_fill = True
 
 
-def _dorm_deadline(task, tasks, finish, now, op_data=None):
+def _dorm_deadline(task, tasks, finish, now, op_data=None, base_ready=False):
     if (
         (not _is_dorm_only_task(task))
         or getattr(task, "strict_mood_limit", False)
         or getattr(task, "dorm_recovery_restore", [])
     ):
         return None
-    return next(
-        (
-            deadline
-            for deadline in _priority_tasks(tasks, op_data)
-            if (task.time <= now or task.time <= deadline.time)
-            and finish >= deadline.time
-        ),
-        None,
-    )
+    priorities = [
+        pending
+        for pending in _priority_tasks(tasks, op_data)
+        if task.time <= now or task.time <= pending.time
+    ]
+    return blocking_staffing_priority(task, priorities, finish, now, True, base_ready)
 
 
-def defer_dorm_before_priority_task(task, tasks, room, time_now=None, op_data=None):
+def defer_dorm_before_priority_task(
+    task, tasks, room, time_now=None, op_data=None, recog=None
+):
     """逐房复核剩余时间；不足时保留未完成计划，关键任务结束后续行。"""
     if not room.startswith("dormitory_") or not _is_dorm_only_task(task):
         return False
     now = time_now or datetime.now()
-    # 跑单时刻已扣除进站提前量，专精时刻已含换人缓冲；宿舍另留一分钟。
-    finish = now + timedelta(
-        minutes=estimate_dorm_task_minutes(task, room, op_data) + 1
+    from arknights_mower.utils.run_order_network import base_ready_for_run_order
+
+    finish = now + timedelta(minutes=estimate_dorm_task_minutes(task, room, op_data))
+    deadline = _dorm_deadline(
+        task,
+        tasks,
+        finish,
+        now,
+        op_data,
+        base_ready_for_run_order(recog, now, config.conf),
     )
-    deadline = _dorm_deadline(task, tasks, finish, now, op_data)
     if deadline is None:
         return False
     if getattr(task, "emergency_takeover", False):
         task.execution_retained = True
-        task.emergency_priority_yield = (deadline, finish)
+        task.emergency_priority_yield = (deadline, finish + timedelta(minutes=1))
     if task.retains_execution or has_pending_roommate_readback(task):
         tasks[:] = [queued for queued in tasks if queued is not task]
         tasks.insert(
@@ -1040,7 +1112,25 @@ def _static_room_task(task):
     )
 
 
-def estimate_dorm_task_minutes(task, room, op_data=None, execution_time=0.75):
+def _uses_overview_budget(task, room, op_data):
+    # 训练室需另查岗位和训练状态，重试也可能直接进房。
+    return (
+        room != "train"
+        and (
+            task.type in ORDINARY_ARRANGEMENT_TYPES or task.type == TaskTypes.FIAMMETTA
+        )
+        and not getattr(task, "strict_mood_limit", False)
+        and not getattr(task, "emergency_staffing", False)
+        and not getattr(task, "emergency_takeover", False)
+        and not getattr(task, "run_order_restore_pending", False)
+        and getattr(task, "arrangement_retry_room", None) != room
+        and room not in getattr(task, "arrangement_failures", ())
+        and getattr(op_data, "mood_calculation_enabled", False) is True
+        and room in getattr(op_data, "overview_rooms", ())
+    )
+
+
+def estimate_dorm_task_minutes(task, room, op_data=None, execution_time=None):
     single_recovery = False
     if (
         isinstance(op_data, Operators)
@@ -1073,7 +1163,46 @@ def estimate_dorm_task_minutes(task, room, op_data=None, execution_time=0.75):
             )
             is not None
         )
-    return estimate_dorm_minutes(room, execution_time, single_recovery=single_recovery)
+    return estimate_dorm_minutes(
+        room,
+        0 if execution_time is None else execution_time,
+        single_recovery=single_recovery,
+        overview=execution_time is None and _uses_overview_budget(task, room, op_data),
+    )
+
+
+def fiammetta_charge_target(task, room, agents):
+    if (
+        getattr(task, "type", None) == TaskTypes.FIAMMETTA
+        and room.startswith("dormitory_")
+        and isinstance(target := task.meta_data, str)
+        and target not in ("", "_", "Current", "Free", "菲亚梅塔")
+        and agents == [target, "菲亚梅塔"]
+    ):
+        return target
+
+
+def _charge_duration(task, room, target, op_data, execution_time):
+    operator = getattr(op_data, "operators", {}).get(target)
+    if operator is None:
+        return timedelta(minutes=3)
+    # 充能和恢复宿舍各一次，原工作位即使现在有人也会被腾空。
+    minutes = 2 * estimate_dorm_task_minutes(task, room, op_data, execution_time)
+    work = (
+        operator.current_room
+        if getattr(task, "fia_restore_actual_room", False)
+        else operator.room
+    )
+    if work and work != room:
+        if work.startswith("dormitory_"):
+            minutes += estimate_dorm_task_minutes(task, work, op_data, execution_time)
+        elif execution_time is not None:
+            minutes += execution_time
+        else:
+            minutes += estimate_work_minutes(
+                work, overview=_uses_overview_budget(task, work, op_data)
+            )
+    return timedelta(minutes=minutes, seconds=10 if execution_time is None else 0)
 
 
 def estimate_task_duration(task, execution_time=None, op_data=None):
@@ -1095,8 +1224,16 @@ def estimate_task_duration(task, execution_time=None, op_data=None):
         return product_duration
     if task.type == TaskTypes.FURNITURE:
         return timedelta(seconds=FURNITURE_RUN_SECONDS + FURNITURE_EXIT_SECONDS)
-    if task.type in (TaskTypes.FIAMMETTA, TaskTypes.CLUE_PARTY):
+    if task.type == TaskTypes.CLUE_PARTY or (
+        task.type == TaskTypes.FIAMMETTA and not task.plan
+    ):
         return timedelta(minutes=3)
+    if task.type == TaskTypes.FIAMMETTA and len(task.plan) == 1:
+        room, agents = next(iter(task.plan.items()))
+        if target := fiammetta_charge_target(task, room, agents):
+            return product_duration + _charge_duration(
+                task, room, target, op_data, execution_time
+            )
     if not task.plan:
         return product_duration + timedelta(minutes=1)
     if execution_time is not None:
@@ -1124,7 +1261,15 @@ def estimate_task_duration(task, execution_time=None, op_data=None):
                     for index, name in enumerate(names)
                 )
             )
-        seconds += 15 if unchanged else estimate_work_minutes(room) * 60
+        if unchanged:
+            seconds += 15
+        else:
+            seconds += (
+                estimate_work_minutes(
+                    room, overview=_uses_overview_budget(task, room, op_data)
+                )
+                * 60
+            )
     return product_duration + timedelta(seconds=seconds)
 
 
@@ -1224,10 +1369,75 @@ def _find_run_order_conflict(tasks, run_order_delay=5, time_now=None, op_data=No
         previous_order = task
 
 
-def _fits_before_priority(task, start, duration, priority):
+def staffing_recognizer(scheduler):
+    """初始化全程沿用原跑单提前量，基建画面只用于日常换班避让。"""
+    if (
+        not getattr(scheduler, "_state_restore_complete", True)
+        or getattr(scheduler, "_startup_run_order_check_pending", False)
+        or getattr(scheduler, "_emergency_startup_pending", False)
+        or getattr(scheduler, "defer_backup_plan_until_mood_read", False)
+        or getattr(scheduler, "_initial_staffing_pending", False)
+    ):
+        return None
+    return getattr(scheduler, "recog", None)
+
+
+def _can_use_startup_time(task, priority, now, base_ready):
+    return (
+        base_ready
+        and priority.type == TaskTypes.RUN_ORDER
+        and task.time <= now < priority.time
+        and not getattr(task, "initial_fia", False)
+        and not getattr(task, "initial_staffing", False)
+    )
+
+
+def blocking_staffing_priority(task, priorities, finish, now, has_dorm, base_ready):
+    """逐房复核与派发使用相同的首项截止和相邻任务余量。"""
+    if not priorities:
+        return None
+    first, *remaining = sorted(priorities, key=lambda pending: pending.time)
+    ready = _can_use_startup_time(task, first, now, base_ready)
+    cutoff = staffing_deadline(
+        task, first, has_dorm, ready, remaining[0] if remaining else None
+    )
+    if finish > cutoff or (has_dorm and finish == cutoff):
+        return first
+    return None
+
+
+def staffing_deadline(task, priority, has_dorm, base_ready=False, following=None):
+    """在基建内换班可使用启动预留，不改跑单任务时间。"""
+    margin = timedelta(seconds=60 if has_dorm else 15)
+    if (
+        base_ready
+        and priority.type == TaskTypes.RUN_ORDER
+        and (
+            task.type == TaskTypes.FIAMMETTA
+            or task.type in ORDINARY_ARRANGEMENT_TYPES
+            and task.plan
+        )
+        and not getattr(task, "strict_mood_limit", False)
+        and not getattr(task, "emergency_takeover", False)
+        and not getattr(task, "emergency_staffing", False)
+        and not getattr(task, "pending_product_targets", None)
+        and not getattr(task, "arrangement_retry_room", None)
+    ):
+        from arknights_mower.utils.run_order_network import active_base_deadline
+
+        if deadline := active_base_deadline(priority, config.conf):
+            if following is not None:
+                return min(deadline, following.time - margin)
+            return deadline
+    return priority.time - margin
+
+
+def _fits_before_priority(
+    task, start, duration, priority, *, base_ready=False, following=None
+):
     has_dorm = any(r.startswith("dormitory_") for r in task.plan)
-    deadline = priority.time - timedelta(seconds=60 if has_dorm else 15)
-    # 与逐房宿舍复核一致：恰好用尽一分钟保护余量时也让行。
+    deadline = staffing_deadline(task, priority, has_dorm, base_ready, following)
+    # 与逐房宿舍复核一致：恰好用尽保护余量时也让行。
     return start + duration < deadline if has_dorm else start + duration <= deadline
 
 
@@ -1310,10 +1520,21 @@ def run_order_end_time(task, start, execution_time=None, op_data=None, *, conf=N
     return start + timedelta(seconds=90)
 
 
-def _schedule_priority_tasks(tasks, execution_time=None, time_now=None, op_data=None):
+def _schedule_priority_tasks(
+    tasks, execution_time=None, time_now=None, op_data=None, *, recog=None
+):
+    from arknights_mower.utils.run_order_network import base_ready_for_run_order
+
     now = time_now or datetime.now()
     tasks.sort(key=lambda task: task.time)
-    priority_ids = {id(task) for task in _priority_tasks(tasks, op_data)}
+    priorities = _priority_tasks(tasks, op_data)
+    priority_ids = {id(task) for task in priorities}
+    base_ready = bool(priorities) and base_ready_for_run_order(recog, now, config.conf)
+    successors = (
+        {id(first): second for first, second in zip(priorities, priorities[1:])}
+        if base_ready
+        else {}
+    )
     # 严格上限保留离宿截止；补位任务可以延期，但不参加宿舍合成。
     fixed = {id(task) for task in tasks if task.strict_mood_limit}
     adjusted = {id(task) for task in tasks if task.adjusted}
@@ -1351,8 +1572,8 @@ def _schedule_priority_tasks(tasks, execution_time=None, time_now=None, op_data=
         duration = estimate_task_duration(task, execution_time, projected)
         if next_priority_index is None:
             # 到期关键任务仍先执行；宿舍续行保留一次明确的交回时间。
-            finish = start + duration + timedelta(minutes=1)
-            deadline = _dorm_deadline(task, tasks, finish, now, op_data)
+            finish = start + duration
+            deadline = _dorm_deadline(task, tasks, finish, now, op_data, base_ready)
             if deadline is not None:
                 task.time = max(now, deadline.time) + timedelta(seconds=1)
             else:
@@ -1410,9 +1631,11 @@ def _schedule_priority_tasks(tasks, execution_time=None, time_now=None, op_data=
                 projected = project_admitted_task(projected, task)
                 index += 1
             continue
-        # Runtime dorm dispatch keeps its one-minute margin and observed budget.
-        margin = 60 if any(r.startswith("dormitory_") for r in task.plan) else 15
-        deadline = priority.time - timedelta(seconds=margin)
+        # 只在已经到期的换班中复用启动时间，后续专精或相邻订单仍须让行。
+        ready = _can_use_startup_time(task, priority, now, base_ready)
+        following = successors.get(id(priority))
+        has_dorm = any(r.startswith("dormitory_") for r in task.plan)
+        deadline = staffing_deadline(task, priority, has_dorm, ready, following)
         batch_fits = None
         if task.type == TaskTypes.WORKSHOP and not task.adjusted:
             # Admit the complete workshop batch before this critical task, including
@@ -1442,7 +1665,9 @@ def _schedule_priority_tasks(tasks, execution_time=None, time_now=None, op_data=
         )
         if id(task) in protected or (
             batch_fits is not False
-            and _fits_before_priority(task, start, duration, priority)
+            and _fits_before_priority(
+                task, start, duration, priority, base_ready=ready, following=following
+            )
         ):
             cursor = start + duration
             projected = project_admitted_task(projected, task)
@@ -1465,6 +1690,8 @@ def _schedule_priority_tasks(tasks, execution_time=None, time_now=None, op_data=
                 start,
                 estimate_task_duration(part, execution_time, projected),
                 priority,
+                base_ready=ready,
+                following=following,
             ):
                 before_plan.update(plan)
             else:
@@ -2276,11 +2503,44 @@ def generate_plan_by_drom(
     return result
 
 
+def sync_fiammetta_recovery(op_data, tasks, now=None):
+    """仅预约中的充能可在推算冰酿分摊时略过菲亚梅塔短暂满心情的间隔。"""
+    if not getattr(op_data, "mood_calculation_enabled", False):
+        return
+    fia = op_data.operators.get("菲亚梅塔")
+    ice = op_data.operators.get("冰酿")
+    room = None
+    if fia and ice and fia.is_resting() and fia.current_room == ice.current_room:
+        for task in task_view(tasks, TaskScope.DISPATCH, op_data):
+            if (
+                task.type == TaskTypes.FIAMMETTA
+                and not task.retains_execution
+                and not getattr(task, "fia_retry_after", None)
+                and not getattr(task, "fia_charge_confirmed", False)
+                and not getattr(task, "fia_return_queued", False)
+                and (
+                    not task.plan
+                    or task.meta_data
+                    and task.plan == {fia.current_room: [task.meta_data, fia.name]}
+                )
+            ):
+                room = fia.current_room
+                break
+    if getattr(op_data, "_fia_charge_room", None) != room:
+        from arknights_mower.utils.calculated_mood import sync_model
+
+        op_data._fia_charge_room = room
+        sync_model(op_data, now).revision += 1
+        if getattr(op_data, "_projection_deadlines", None):
+            op_data._projection_deadlines.clear()
+
+
 def plan_metadata(
     op_data, tasks, *, excluded_names=(), excluded_replacements=None, now=None
 ):
     now = now or getattr(op_data, "_projection_now", None) or datetime.now()
     conf = getattr(op_data, "runtime_conf", None) or config.conf
+    sync_fiammetta_recovery(op_data, tasks, now)
     for task in tasks:
         for name in list(task.release_dorm_targets()):
             if op_data.is_free_room_excluded(name):
@@ -2449,41 +2709,7 @@ def plan_metadata(
     ]
     observed_operators = op_data.operators
     op_data = op_data.project_arrangements(task.plan for task in pending_arrangements)
-    _time = datetime.max
-    min_resting_time = datetime.max
-    _plan = {}
-    _type = []
-    mood_now = now if getattr(op_data, "mood_calculation_enabled", False) else None
-    # 第一个心情低的且小于3 则只休息半小时
-    total_agent = sorted(
-        (
-            v
-            for v in op_data.operators.values()
-            if v.is_high()
-            and v.name not in excluded_names
-            and (not v.multi_group or v.shift_group)
-            and (not v.group or op_data.is_group_shift_anchor(v))
-            and not v.room.startswith("dorm")
-            and not v.is_resting()
-            and not op_data.is_standby(v.name)
-        ),
-        key=lambda x: (
-            (x.current_mood(mood_now) if mood_now is not None else x.current_mood())
-            - x.lower_limit
-        ),
-    )
-
-    # 工作心情预测与本轮休息等待窗口分别计算，重算不能重启等待。
-    for agent in total_agent:
-        exhausted = (
-            agent.predict_exhaust(mood_now)
-            if mood_now is not None
-            else agent.predict_exhaust()
-        )
-        min_resting_time = min(min_resting_time, exhausted)
-
     return_windows = {}
-    now = mood_now or now
 
     def previous_return_time(name):
         previous = previous_returns.get(name)
@@ -2547,7 +2773,6 @@ def plan_metadata(
             if previous_return_time(bed.name) is not None
         ) + timedelta(minutes=8)
 
-    logger.debug(f"预测最低休息时间为: {min_resting_time}")
     grouped_dorms = defaultdict(list)
     free_rooms = []
     # 固定宿舍恢复位始终参与回班计时；动态床位只处理当前排班仍为 Free 的位置。
@@ -2614,7 +2839,7 @@ def plan_metadata(
                 due
                 for name in required
                 if not recovery_mood_complete(op_data, op_data.operators[name], now)
-                and observed_recovery_deadline(op_data, name) is None
+                and observed_recovery_deadline(op_data, name, now) is None
                 and (due := previous_return_time(name)) is not None
             ]
             if previous:
@@ -2740,7 +2965,7 @@ def plan_metadata(
             else ([], None)
         )
         if not (
-            op_data.rest_mood_complete(op.name)
+            op_data.rest_mood_complete(op.name, now)
             or not op.group
             and recovery_mood_complete(op_data, op, now)
             or op.independent_rest
@@ -2794,10 +3019,10 @@ def plan_metadata(
                     op_data._can_standby(worker)
                     or not worker.group
                     and recovery_mood_complete(op_data, worker, now)
-                    or op_data.rest_mood_complete(worker.name)
+                    or op_data.rest_mood_complete(worker.name, now)
                     or (
-                        has_resting_mood(worker)
-                        and worker.current_mood() >= worker.upper_limit
+                        has_resting_mood(worker, now)
+                        and worker.current_mood(now) >= worker.upper_limit
                     )
                 )
                 for worker in workers
@@ -2927,7 +3152,7 @@ def plan_mood_limit_releases(
             and op.name not in retained_recovery
             and 0 <= target <= op.upper_limit
             and not (target == op.upper_limit and op_data.has_rest_mood_limit(op.name))
-            and has_resting_mood(op)
+            and has_resting_mood(op, now)
         ):
             due = None
             if getattr(op_data, "mood_calculation_enabled", False):
@@ -2958,7 +3183,7 @@ def plan_mood_limit_releases(
                 result.append(task)
         if not op_data.has_rest_mood_limit(bed.name) or op.name in retained_strict:
             continue
-        complete = op_data.rest_mood_complete(op.name)
+        complete = op_data.rest_mood_complete(op.name, now)
         if complete:
             due = now
         elif getattr(op_data, "mood_calculation_enabled", False):
@@ -3609,23 +3834,12 @@ def try_add_release_dorm(
 ):
     """共用空床与层级接管；不养闲人只控制满心情清退任务创建。"""
     if plan:
-        for names in plan.values():
-            for name in names:
-                if name not in op_data.operators or time is None:
-                    continue
-                from arknights_mower.utils.group_recovery import (
-                    observed_recovery_deadline,
-                )
-
-                _, bed = op_data.get_dorm_by_name(name)
-                due = observed_recovery_deadline(op_data, name)
-                if (
-                    bed is not None
-                    and op_data.is_effective_free_slot(bed)
-                    and due is not None
-                    and due < time
-                ):
-                    add_release_dorm(tasks, op_data, name)
+        if time is None or not op_data.config.free_room:
+            return
+        now = getattr(op_data, "_projection_now", None) or datetime.now()
+        for name in dict.fromkeys(name for row in plan.values() for name in row):
+            if name in op_data.operators:
+                add_release_dorm(tasks, op_data, name, now=now, before=time)
         return
 
     try:
@@ -3837,16 +4051,20 @@ def try_add_release_dorm(
         logger.exception(ex)
 
 
-def add_release_dorm(tasks, op_data, name):
+def add_release_dorm(tasks, op_data, name, *, now=None, before=None):
     if not op_data.config.free_room or op_data.skip_idle_dorm_release(name):
         return
-    _idx, __dorm = op_data.get_dorm_by_name(name)
+    _, bed = op_data.get_dorm_by_name(name)
+    if bed is None or before is not None and not op_data.is_effective_free_slot(bed):
+        return
     from arknights_mower.utils.group_recovery import observed_recovery_deadline
 
-    due = observed_recovery_deadline(op_data, name) if __dorm else None
+    now = now or getattr(op_data, "_projection_now", None) or datetime.now()
+    due = observed_recovery_deadline(op_data, name, now)
     if (
         due is not None
-        and due > datetime.now()
+        and due > now
+        and (before is None or due < before)
         and find_next_task(
             tasks,
             task_type=TaskTypes.RELEASE_DORM,

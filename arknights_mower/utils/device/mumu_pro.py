@@ -14,7 +14,12 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     run_endpoint_command,
 )
-from arknights_mower.utils.device.manager_io import MAX_OUTPUT, run_command
+from arknights_mower.utils.device.manager_io import (
+    MAX_OUTPUT,
+    ManagerCommandRejected,
+    run_command,
+    with_spawn_callback,
+)
 from arknights_mower.utils.path import resolve_config_path
 
 MUMU_PRO_PRESET = "macos.mumu_pro"
@@ -220,6 +225,20 @@ class MuMuProController:
             )
         except InstanceBindingError:
             raise
+        except (TimeoutError, subprocess.TimeoutExpired) as exc:
+            if getattr(exc, "cleanup_failed", False):
+                failure = InstanceBindingError(
+                    "cleanup_failed",
+                    "MuMu Pro 实例查询超时，未能确认查询进程已退出。",
+                    ["manager_path"],
+                )
+                failure.cleanup_failed = True
+                raise failure from exc
+            raise InstanceBindingError(
+                "manager_timeout",
+                "MuMu Pro 管理程序查询超时，请稍后重试。",
+                ["manager_path"],
+            ) from exc
         except subprocess.CalledProcessError as exc:
             if (exc.stderr or b"").strip() == b"Error: invalidPort":
                 raise InstanceBindingError(
@@ -285,10 +304,10 @@ class MuMuProController:
     def start(self, profile, timeout):
         return self._act(profile, timeout, starting=True)
 
-    def stop(self, profile, timeout):
-        return self._act(profile, timeout, starting=False)
+    def stop(self, profile, timeout, *, on_request=None):
+        return self._act(profile, timeout, starting=False, on_request=on_request)
 
-    def _act(self, profile, timeout, *, starting):
+    def _act(self, profile, timeout, *, starting, on_request=None):
         deadline = self._monotonic() + timeout
         path = self._manager(profile)
         instance = self._verified_instance(profile, path, deadline - self._monotonic())
@@ -302,8 +321,9 @@ class MuMuProController:
             raise InstanceBindingError(
                 "mumu_pro_action_timeout", "MuMu Pro 实例操作时间预算已耗尽。"
             )
+        run = with_spawn_callback(self._run, on_request)
         try:
-            result = self._run(
+            result = run(
                 [str(path), "open" if starting else "close", profile.instance_id],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -315,11 +335,12 @@ class MuMuProController:
             if len(output) + len(error) > MAX_OUTPUT or error.strip():
                 raise ValueError("MuMu Pro 操作输出异常")
             document = json.loads(output)
-            if (
-                not isinstance(document, dict)
-                or type(document.get("errcode")) is not int
-                or document["errcode"] != 0
-            ):
+            code = document.get("errcode") if isinstance(document, dict) else None
+            if on_request is not None and type(code) is int and code != 0:
+                raise ManagerCommandRejected(
+                    f"MuMu Pro 关闭命令被拒绝（错误码 {code}）"
+                )
+            if type(code) is not int or code != 0:
                 raise ValueError("MuMu Pro 管理工具未确认操作成功")
             return True
         except (ValueError, OSError, subprocess.SubprocessError) as exc:

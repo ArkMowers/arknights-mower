@@ -20,6 +20,24 @@ _NAME_FIELD_SHAPE = (42, 200)
 _NAME_FIELD_MIN_MARGIN = 0.05
 
 
+def idle_card_confirmed(img, scope):
+    """普通选人页的进驻卡片左上角有深色房号牌，空闲卡片在此处露出浅色底。"""
+    if not isinstance(img, np.ndarray) or img.shape != (1080, 1920, 3) or scope is None:
+        return False
+    (left, top), (right, bottom) = scope
+    if (
+        left < 0
+        or top not in (488, 909)
+        or right > img.shape[1]
+        or bottom > img.shape[0]
+        or not 180 <= right - left <= 210
+    ):
+        return False
+    # 只取房号牌上沿。距姓名条上沿 362 像素处已进入立绘，心情为 0 时会染红。
+    strip = img[top - 371 : top - 362, left + 3 : left + 105]
+    return bool((strip.min(axis=2) > 155).mean() >= 0.9)
+
+
 def estimate_agent_mood(img, scope):
     """绿色笑脸为 24、红色为 0；其余卡片按白条粗估，裁切返回未知。"""
     if (

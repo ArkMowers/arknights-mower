@@ -302,9 +302,9 @@ def test_maa_and_local_use_confirmed_stock_to_advance_or_fall_back(
             (call.args[1]["stage"], call.args[1].get("drops"))
             for call in solver.MAA.append_task.call_args_list
         ] == stages
-        local_stages, local_target = solver.mower_stage_plan()
-        assert local_stages == [stage for stage, _ in stages]
-        return local_target
+        plan = solver.mower_stage_plan()
+        assert plan.stages == [stage for stage, _ in stages]
+        return plan.growth
 
     assert_fight(0, [("Annihilation", None), ("1-7", None)])
     active_plan = "growth"
@@ -331,16 +331,16 @@ def test_maa_and_local_use_confirmed_stock_to_advance_or_fall_back(
     inventory["4006"] = 540
     third = assert_fight(1, [("Annihilation", None), ("PR-C-2", {"3212": 2})])
     assert first.char_id != third.char_id
-    local_stages, _ = solver.mower_stage_plan(
+    plan = solver.mower_stage_plan(
         excluded_stages={"Annihilation"},
         attempted_growth={(first.char_id, "PR-C-2")},
     )
-    assert local_stages == ["PR-C-2"]
-    local_stages, _ = solver.mower_stage_plan(
+    assert plan.stages == ["PR-C-2"]
+    plan = solver.mower_stage_plan(
         excluded_stages={"Annihilation"},
         attempted_growth={(third.char_id, "PR-C-2")},
     )
-    assert local_stages == ["1-7"]
+    assert plan.stages == ["1-7"]
     inventory["3212"] = 10
     assert_fight(1, [("Annihilation", None), ("1-7", None)])
     assert all(day.stage == ["Annihilation", "1-7"] for day in weekly)

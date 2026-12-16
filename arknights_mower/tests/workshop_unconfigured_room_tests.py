@@ -90,8 +90,9 @@ def test_training_room_keeps_two_physical_slots():
 
 
 @pytest.mark.parametrize("occupant", ["", "空爆"])
+@pytest.mark.parametrize("calculated", [False, True])
 def test_actual_workshop_arrangement_confirms_staff_without_plan_entry(
-    schedule, occupant, monkeypatch
+    schedule, occupant, monkeypatch, calculated
 ):
     solver = MagicMock()
     solver.task = SchedulerTask(task_type=TaskTypes.WORKSHOP, meta_data="九色鹿")
@@ -123,6 +124,7 @@ def test_actual_workshop_arrangement_confirms_staff_without_plan_entry(
     solver.recog.gray = np.zeros((1080, 1920), dtype=np.uint8)
     solver.op_data.plan = deepcopy(schedule)
     solver.op_data.run_order_rooms = {}
+    solver.op_data.mood_calculation_enabled = calculated
     solver.op_data.config.free_room = False
     operator = MagicMock()
     operator.name = "九色鹿"
@@ -151,7 +153,8 @@ def test_actual_workshop_arrangement_confirms_staff_without_plan_entry(
     solver.read_screen.return_value = "九色鹿"
     solver.read_accurate_mood.return_value = 20
 
-    def update_detail(name, mood, room, index, update_time):
+    def update_detail(name, mood, room, index, update_time, *, sampled_at=None):
+        assert (sampled_at is not None) == calculated
         current = solver.op_data.operators[name]
         current.current_room, current.current_index = room, index
         return None

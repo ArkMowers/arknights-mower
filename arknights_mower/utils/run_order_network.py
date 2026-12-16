@@ -14,6 +14,11 @@ from arknights_mower.utils.network_adaptation import (
 from arknights_mower.utils.scheduler_task import TaskTypes
 
 RUN_ORDER_BINDING_WINDOW = timedelta(minutes=20)
+# 正常截图与进站选人耗时来自基建内的跑单记录。
+BASE_FRAME_MAX_AGE = timedelta(seconds=2)
+SLOW_CAPTURE_MS = 750
+BASE_ORDER_RESERVE_SECONDS = 90
+ORDER_SELECTION_SECONDS = 75
 
 
 @dataclass
@@ -117,6 +122,75 @@ def run_order_buffer_seconds(task, conf):
         if timing.started or _enabled(task, conf):
             return timing.buffer_seconds
     return conf.run_order_buffer_time
+
+
+def base_ready_for_run_order(recog, now, conf):
+    """只复用当前基建截图，休眠、外部接管和重连后需重新确认。"""
+    from arknights_mower.utils import config
+    from arknights_mower.utils.performance import auto_performance_mode
+    from arknights_mower.utils.scene import Scene
+
+    captured = getattr(recog, "capture_started_at", None)
+    if (
+        not isinstance(captured, datetime)
+        or not timedelta(0) <= now - captured <= BASE_FRAME_MAX_AGE
+        or conf.run_order_buffer_time <= 0
+        or (config.screenshot_avg or 0) >= SLOW_CAPTURE_MS
+        or config.operation_failure_streak
+        or conf.performance_mode == "low"
+        or config.operation_feedback_mode == "low"
+        # 档位逐级调整期间，已观测到的严重输入延迟也要立即保护跑单。
+        or auto_performance_mode(
+            config.operation_feedback_avg,
+            config.operation_feedback_count,
+            mode_cap=config.operation_feedback_cap,
+        )
+        == "low"
+    ):
+        return False
+    scene = getattr(recog, "scene", None)
+    if scene == Scene.UNDEFINED:
+        # 总览读房直接识别页签，不为调度再截一次图或触发全场景识别。
+        from arknights_mower.utils.staffing_overview import overview_tab
+
+        if not overview_tab(getattr(recog, "_img", None)):
+            return False
+    elif scene not in (
+        Scene.INFRA_MAIN,
+        Scene.INFRA_DETAILS,
+        Scene.INFRA_ARRANGE,
+        Scene.INFRA_ARRANGE_ORDER,
+        Scene.RIIC_OPERATOR_SELECT,
+    ):
+        return False
+    adaptation = getattr(recog, "network_adaptation", None)
+    return (
+        adaptation is None
+        or adaptation.peek_run_order(now, base_seconds=conf.run_order_buffer_time)
+        is None
+    )
+
+
+def active_base_deadline(order, conf):
+    """订单完成前至少留 90 秒，其中选人准备至少 75 秒。"""
+    if (
+        not _grandet(order, conf)
+        or not order.meta_data
+        or not order.plan
+        or order.retains_execution
+        or getattr(order, "run_order_network_timing", None)
+        or getattr(order, "run_order_network_started", False)
+        or getattr(order, "run_order_restore_pending", False)
+        or getattr(order, "maintenance_replacement_run", False)
+    ):
+        return None
+    reserve = max(
+        BASE_ORDER_RESERVE_SECONDS,
+        ORDER_SELECTION_SECONDS + run_order_buffer_seconds(order, conf),
+    )
+    entry = run_order_entry_seconds(order, conf)
+    if entry >= reserve:
+        return order.time + timedelta(seconds=entry - reserve)
 
 
 def run_order_network_allowance(task, conf=None):

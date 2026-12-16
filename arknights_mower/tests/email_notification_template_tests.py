@@ -1,4 +1,6 @@
 import base64
+import json
+import re
 import time
 import weakref
 from datetime import datetime, timedelta
@@ -537,6 +539,65 @@ def test_maa_stop_sends_the_real_drop_table_through_the_shared_template(
     assert "&lt;table" not in body
     assert solver.drop_send is True
     solver.MAA.stop.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("cache", "highlight"),
+    [
+        ({"characters": [{"id": "char_115_headbr"}, {"id": "char_120_hibisc"}]}, True),
+        (
+            {
+                "characters": [
+                    {"id": "char_115_headbr"},
+                    {"id": "char_401_elysm"},
+                    {"id": "char_120_hibisc"},
+                    {"id": "char_121_lava"},
+                ]
+            },
+            False,
+        ),
+        (None, False),
+        ({"items": []}, False),
+        ({"characters": []}, False),
+        ({"characters": [{"id": "char_115_headbr"}, {}]}, False),
+    ],
+)
+def test_recruitment_emails_use_cached_ownership(
+    notification, monkeypatch, tmp_path, cache, highlight
+):
+    from arknights_mower.solvers import recruit
+    from arknights_mower.utils import mastery_recommendation
+
+    path = tmp_path / "cultivate.json"
+    monkeypatch.setattr(mastery_recommendation, "get_path", lambda _: path)
+    if cache is not None:
+        path.write_text(json.dumps({"data": cache}), encoding="utf-8")
+    notification.conf.recruit_auto_5 = 1
+    notification.conf.recruit_robot = True
+    notification.conf.recruit_auto_robot = False
+    solver = recruit.RecruitSolver(MagicMock(), MagicMock())
+    monkeypatch.setattr(recruit.SceneGraphSolver, "run", lambda self: None)
+
+    solver.recruit_tags(["先锋干员", "支援"])
+    rare = html_body(notification.thread.call_args.kwargs["args"][0].msg)
+    solver.agent_choose[1]["choosed"] = True
+    solver.recruit_index = 2
+    solver.recruit_tags(["近战位"])
+    solver.agent_choose[2]["choosed"] = True
+    solver.result_agent = {3: "芙蓉", 4: "炎熔"}
+    choices, obtained = solver.run()
+    summary = html_body(notification.thread.call_args.kwargs["args"][0].msg)
+
+    assert notification.thread.call_count == 2
+    assert {agent["name"] for agent in choices[1]["result"]} == {"凛冬", "极境"}
+    assert obtained == {3: "芙蓉", 4: "炎熔"}
+    for body in (rare, summary):
+        assert "凛冬" in body and "极境" in body
+        assert ("森空岛" in body and "未持有" in body) is highlight
+    assert "芙蓉" in summary and "炎熔" in summary and "随机三星干员" in summary
+    marked = re.compile(r"<strong[^>]*>([^<]+)\*</strong>")
+    assert marked.findall(rare) == (["极境"] if highlight else [])
+    assert marked.findall(summary) == (["极境", "炎熔"] if highlight else [])
 
 
 @pytest.mark.parametrize(

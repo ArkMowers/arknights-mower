@@ -434,7 +434,8 @@ class EmergencyRecoveryMixin:
             getattr(self, "task", None), "strict_mood_limit", False
         ):
             return
-        if getattr(self, "_initial_fia_checked", False) and any(
+        charge_checked = getattr(self, "_initial_fia_checked", False)
+        if charge_checked and any(
             getattr(task, "initial_fia", False) for task in self.tasks
         ):
             return
@@ -447,19 +448,18 @@ class EmergencyRecoveryMixin:
             self._finish_emergency_startup()
             self._emergency_defer_read()
             return
-        if not hasattr(self, "_initial_mood_refresh_rooms"):
-            self._initial_mood_refresh_rooms = {
-                room for room in self.op_data.plan if room in base_room_list
-            }
-        observed = self._read_agent_mood()
-        if observed is False or not self._emergency_operation_fits(45):
-            self._emergency_startup_pending = True
-            self._emergency_defer_read()
-            return
-        self._initial_card_scan_required = True
-        self._read_initial_card_mood()
-        if self._queue_initial_fia():
-            return
+        # 初始充能只在巡检和选人页扫描完成后检查。充能与归位已回读变化的岗位。
+        if not charge_checked:
+            if not hasattr(self, "_initial_mood_refresh_rooms"):
+                self._initial_mood_refresh_rooms = {
+                    room for room in self.op_data.plan if room in base_room_list
+                }
+            if not self._read_startup_moods(emergency=True):
+                self._emergency_startup_pending = True
+                self._emergency_defer_read()
+                return
+            if self._queue_initial_fia():
+                return
         self.defer_backup_plan_until_mood_read = False
         if self._emergency_active():
             self.emergency_state.pop("pending_read_rooms", None)

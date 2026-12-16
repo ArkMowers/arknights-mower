@@ -187,7 +187,7 @@ def five_slot_room():
             Mock()
         )
         s.op_data = Mock()
-        s.op_data.mood_model.apply_dorm_readings.return_value = nullcontext()
+        s.op_data.mood_model.apply_room_readings.return_value = nullcontext()
         s.op_data.plan = {"central": [None] * 5}
         s.op_data.mood_calculation_enabled = False
         s.op_data.room_observations = {}
@@ -849,12 +849,15 @@ def test_initial_mood_reads_central_without_a_scheduled_roster(
     s.op_data.facility_levels = {}
     s.op_data.mood_calculation_enabled = True
     s.defer_backup_plan_until_mood_read = True
+    # 地图上未找到进驻总览入口，沿用进房读取中枢的路径。
+    s.scene = Mock(return_value=base_schedule.Scene.INFRA_MAIN)
     s.enter_room = Mock()
     s.back = Mock()
     monkeypatch.setattr(base_schedule, "save_exception", Mock())
 
     s._read_agent_mood(rooms={"central"})
 
+    s.find.assert_any_call("infra_overview")
     s.enter_room.assert_called_once_with("central")
     s.back.assert_called_once()
     rows = s._log_room_mood.call_args.args[1]

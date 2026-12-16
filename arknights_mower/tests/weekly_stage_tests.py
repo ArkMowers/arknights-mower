@@ -19,12 +19,14 @@ def _stage(
     stage_type="ACTIVITY",
     difficulty="NORMAL",
     drops=None,
+    zone_id=None,
 ):
     rec = {
         "id": stage_id,
         "name": stage_id,
         "stageType": stage_type,
         "zoneNameSecond": event,
+        "zoneId": zone_id,
         "difficulty": difficulty,
         "drop": drops,
     }
@@ -41,7 +43,7 @@ def _km(*ids_names):
 
 
 class TestSelectLatestActivityStages(unittest.TestCase):
-    """选关纯逻辑：最近开启活动（max startTs 事件）的普通关 = 后三关 + 掉固源岩/装置关。"""
+    """周计划按活动分别推荐普通材料关。"""
 
     def setUp(self):
         # 材质：30012 固源岩 / 30062 装置 / 其余普通材料
@@ -202,23 +204,90 @@ class TestSelectLatestActivityStages(unittest.TestCase):
         got = select_latest_activity_stages([s], self.km, 3000)
         self.assertEqual([g["code"] for g in got], ["TO-9"])
 
-    def test_preloaded_rerun_does_not_replace_open_stages(self):
+    def test_preloaded_rerun_shown_alongside_open_stages(self):
         stages = [
-            _stage("UR-8", "未许之地", 2001, 3000, drops=[_drop("30023", "MATERIAL")]),
+            _stage(
+                "UR-8",
+                "未许之地",
+                2001,
+                3000,
+                drops=[_drop("30023", "MATERIAL")],
+                zone_id="act47sre_zone1",
+            ),
             _stage(
                 "DS-7", "星星不愿入睡", 1000, 2000, drops=[_drop("31013", "MATERIAL")]
             ),
             _stage("DS-EX-1", "星星不愿入睡", 1500, 2000),
+            _stage(
+                "AB-9",
+                "其他预载活动",
+                3001,
+                4000,
+                drops=[_drop("30031", "MATERIAL")],
+                zone_id="act57side_zone1",
+            ),
         ]
         for now, expected in [
-            (1000, ["DS-7"]),
-            (2000, ["DS-7"]),
+            (1000, ["DS-7", "UR-8"]),
+            (2000, ["DS-7", "UR-8"]),
             (2001, ["UR-8"]),
-            (3001, []),
+            (3001, ["AB-9"]),
         ]:
             with self.subTest(now=now):
                 selected = select_latest_activity_stages(stages, self.km, now)
-                self.assertEqual([entry["code"] for entry in selected], expected)
+                options = build_options(selected, {"30023": 12})
+                self.assertEqual([opt["value"] for opt in options], expected)
+                if "UR-8" in expected:
+                    label = "UR-8（预载）" if now < 2001 else "UR-8"
+                    self.assertEqual(options[-1]["label"], label + ":糖组(库存:12)")
+
+    def test_overlapping_rerun_and_open_event_rank_independently(self):
+        stages = [
+            _stage(
+                f"{prefix}-{n}",
+                prefix,
+                start,
+                3000,
+                drops=[_drop("30012" if n == 1 else "30031", "MATERIAL")],
+                zone_id=zone,
+            )
+            for prefix, start, zone in [
+                ("DS", 1000, "act56side_zone1"),
+                ("UR", 1500, "act47sre_zone1"),
+            ]
+            for n in range(1, 6)
+        ]
+        for now, order in [(1200, ["DS", "UR"]), (1500, ["UR", "DS"])]:
+            with self.subTest(now=now):
+                selected = select_latest_activity_stages(stages, self.km, now)
+                self.assertEqual(
+                    [row["code"] for row in selected],
+                    [f"{prefix}-{n}" for prefix in order for n in (5, 4, 3, 1)],
+                )
+
+    def test_open_stage_wins_over_same_code_in_preloaded_rerun(self):
+        stages = [
+            _stage(
+                "UR-8",
+                "未许之地",
+                2001,
+                3000,
+                drops=[_drop("30023", "MATERIAL")],
+                zone_id="act47sre_zone1",
+            ),
+            _stage(
+                "UR-8",
+                "未许之地",
+                1000,
+                2000,
+                drops=[_drop("31013", "MATERIAL")],
+                zone_id="act47side_zone1",
+            ),
+        ]
+        options = build_options(
+            select_latest_activity_stages(stages, self.km, 1500), {}
+        )
+        self.assertEqual([opt["label"] for opt in options], ["UR-8:凝胶(库存:0)"])
 
     def test_mixed_ended_and_ongoing_picks_ongoing(self):
         # 已结束的活动被时间过滤掉，只留还没结束的
@@ -362,9 +431,9 @@ class TestSelectLatestActivityStages(unittest.TestCase):
         # 库存前缀格式
         opts = build_options(got, {"30012": 443, "30062": 294, "31033": 190})
         label = {o["value"]: o["label"] for o in opts}
-        self.assertEqual(label["TO-9"], "TO-9:晶体元件(库存:190)")
-        self.assertEqual(label["TO-4"], "TO-4:固源岩(库存:443)")
-        self.assertEqual(label["TO-5"], "TO-5:装置(库存:294)")
+        self.assertEqual(label["TO-9"], "TO-9（预载）:晶体元件(库存:190)")
+        self.assertEqual(label["TO-4"], "TO-4（预载）:固源岩(库存:443)")
+        self.assertEqual(label["TO-5"], "TO-5（预载）:装置(库存:294)")
 
     def test_activity_end_time_for_plan_uses_latest_matching_window(self):
         stages = [

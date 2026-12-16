@@ -185,7 +185,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install QR recognition system library
-        run: sudo apt-get update && sudo apt-get install -y libzbar0
+        run: bash .github/actions/install-ubuntu-libraries.sh libzbar0
       - uses: actions/setup-python@v5
         with:
           python-version: 3.12
@@ -295,7 +295,7 @@ jobs:
           python -m pip install --only-binary=:all: uv
       - name: Install Linux system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libzbar0 libgl1 libglib2.0-0
+        run: bash .github/actions/install-ubuntu-libraries.sh libzbar0 libgl1 libglib2.0-0
       - name: Install macOS system library
         if: runner.os == 'macOS'
         run: brew install zbar
@@ -407,8 +407,7 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - name: Install system libraries and Python dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libzbar0 libgl1 libglib2.0-0
+          bash .github/actions/install-ubuntu-libraries.sh libzbar0 libgl1 libglib2.0-0
           python -m pip install -r requirements.txt
           python -m pip check
           python scripts/prune_opencv.py

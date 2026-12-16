@@ -461,6 +461,7 @@ def dorm_candidates(
         for name in slot.all_replacements
     }
     moods, estimate_keys = {}, {}
+    unverified = getattr(op_data, "unverified_idle", ())
 
     def candidate_mood(name):
         if name not in moods:
@@ -475,10 +476,13 @@ def dorm_candidates(
             and not (include_standby and op_data.is_standby(name))
             or op.current_room
             and not (name in current_residents and op.current_room.startswith("dorm"))
-            or op_data.rest_mood_complete(name)
+            or op_data.rest_mood_complete(name, now)
             or resting_tier(op_data, name, now, replacement_names=replacement_names)
             == RestingTier.EXCLUDED
         ):
+            continue
+        if name in unverified:
+            unknown.append(name)
             continue
         mood = candidate_mood(name)
         if not has_resting_mood(op, now):
@@ -504,11 +508,14 @@ def dorm_candidates(
         op_data, recovering, replacement_names=replacement_names
     )
 
-    unknown.extend(
+    unregistered = [
         name
         for name in unregistered_idle_candidates(op_data, excluded)
         if not trade_order_dorm_entry_blocked(op_data, name, now)
-    )
+    ]
+    if unregistered and getattr(op_data, "mood_calculation_enabled", False):
+        moods.update(op_data.calculated_moods(unregistered, now))
+    unknown.extend(unregistered)
 
     def estimate_key(name):
         if name not in estimate_keys:
@@ -523,16 +530,19 @@ def dorm_candidates(
     full.sort(key=estimate_key)
     unknown.sort(key=estimate_key)
     filling = sorted([*recovering, *full, *unknown], key=estimate_key)
-    # 绿色笑脸只撤销主动核验；仍可补空床，不进入实读 full 集合。
+    # 满心情只免除心情核验，岗位未确认时仍由 Free 在选人页核实。
     unknown = [
-        name for name in unknown if (mood := candidate_mood(name)) is None or mood < 24
+        name
+        for name in unknown
+        if name in unverified or (mood := candidate_mood(name)) is None or mood < 24
     ]
     unknown = crafting_rest_order(op_data, unknown, replacement_names=replacement_names)
     filling = crafting_rest_order(op_data, filling, replacement_names=replacement_names)
     estimated_recovering = [
         name
         for name in unknown
-        if (mood := candidate_mood(name)) is not None
+        if name not in unverified
+        and (mood := candidate_mood(name)) is not None
         and mood < getattr(op_data.operators.get(name), "upper_limit", 24)
     ]
     return DormCandidates(recovering, full, unknown, estimated_recovering, filling)

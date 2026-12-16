@@ -70,10 +70,10 @@ def ui_session(request):
 
     stop, start = simulator.stop, simulator.start
 
-    def stopping(profile, timeout):
+    def stopping(profile, timeout, *, on_request=None):
         assert handle.closed
         events.append("stop")
-        return stop(profile, timeout)
+        return stop(profile, timeout, on_request=on_request)
 
     def starting(profile, timeout):
         assert simulator.state == "stopped"
@@ -224,7 +224,7 @@ def test_dispatch_recovery_retries_preflight_without_restarting_again(
     assert not first.ok and first.error.code == "frame_failed"
     assert env.control._device is env.handle
     assert env.control._restart_failure is failure
-    assert failure.stop_requested and failure.start_requested
+    assert env.session.restart_state.phase == "starting"
     assert env.simulator.actions == ["stop", "start"]
     env.control._check_profile = check
     task = SimpleNamespace(time=datetime(2026, 10, 20, 12, 30))
@@ -340,7 +340,7 @@ def test_cleanup_reconnect_rejects_unconfirmed_original_target(
     assert env.control._device is env.handle
     assert env.control._cleanup_device is env.handle
     assert env.control._restart_failure is failure
-    assert not failure.stop_requested
+    assert env.session.restart_state.phase == "checking"
 
 
 def test_cleanup_retry_observes_transport_despite_rejected_reconnect_ack(ui_session):
@@ -399,7 +399,8 @@ def test_lost_stop_acknowledgement_does_not_repeat_stop_across_recovery_budgets(
     env = ui_session
     fail_ui(env)
 
-    def uncertain_stop(profile, timeout):
+    def uncertain_stop(profile, timeout, *, on_request):
+        on_request()
         env.simulator.actions.append("stop")
         raise OSError("lost stop acknowledgement")
 
@@ -417,7 +418,8 @@ def test_start_waits_for_confirmed_stop_and_does_not_reissue_stop(ui_session):
     env = ui_session
     fail_ui(env)
 
-    def slow_stop(profile, timeout):
+    def slow_stop(profile, timeout, *, on_request):
+        on_request()
         env.simulator.actions.append("stop")
         env.simulator.state = "starting"
         return True
@@ -446,6 +448,37 @@ def test_lost_start_acknowledgement_never_replays_start_or_stop(ui_session):
     assert env.simulator.actions == ["stop", "start"]
 
 
+def test_ui_failure_during_startup_rechecks_input_before_stopping(ui_session):
+    env = ui_session
+    env.session._launched_at = env.clock.now
+    fail_ui(env)
+    env.handle.probe_error = UIUnresponsiveError()
+    assert not env.control.recover().ok
+    assert env.simulator.actions == []
+    env.clock.sleep(29)
+    assert not env.control.recover().ok
+    assert env.simulator.actions == []
+    env.clock.sleep(1)
+    env.handle.probe_error = None
+    assert env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+
+
+def test_confirmed_ui_failure_after_restart_can_retry_once_protection_ends(ui_session):
+    env = ui_session
+    fail_ui(env)
+    env.handle.probe_error = UIUnresponsiveError()
+    assert not env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.clock.sleep(29)
+    assert not env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.clock.sleep(1)
+    env.handle.probe_error = None
+    assert env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"] * 2
+
+
 def test_restart_marker_is_released_only_by_a_real_successful_ui_probe(ui_session):
     env = ui_session
     fail_ui(env)
@@ -455,6 +488,10 @@ def test_restart_marker_is_released_only_by_a_real_successful_ui_probe(ui_sessio
     assert env.simulator.actions == ["stop", "start"]
     env.handle.probe_error = None
     assert env.control.recover().ok
+    fail_ui(env)
+    assert env.control.recover().ok
+    assert env.simulator.actions == ["stop", "start"]
+    env.clock.sleep(30)
     fail_ui(env)
     assert env.control.recover().ok
     assert env.simulator.actions == ["stop", "start", "stop", "start"]
@@ -561,7 +598,8 @@ def test_stop_confirmation_cannot_outlive_the_parent_budget(ui_session):
     env = ui_session
     fail_ui(env)
 
-    def slow_stop(profile, timeout):
+    def slow_stop(profile, timeout, *, on_request):
+        on_request()
         env.simulator.actions.append("stop")
         env.simulator.state = "starting"
         return True
@@ -595,7 +633,8 @@ def test_cancellation_during_stop_confirmation_never_starts(ui_session):
     env = ui_session
     fail_ui(env)
 
-    def slow_stop(profile, timeout):
+    def slow_stop(profile, timeout, *, on_request):
+        on_request()
         env.simulator.actions.append("stop")
         env.simulator.state = "starting"
         return True

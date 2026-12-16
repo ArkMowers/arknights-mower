@@ -239,6 +239,7 @@ def prepare_empty_clue_workflow(scheduler, *, party_time=None):
         setattr(scheduler, name, MagicMock())
     scheduler.read_party_time = MagicMock(return_value=party_time)
     scheduler._read_placed_clue_numbers = MagicMock(return_value=frozenset())
+    scheduler._read_clue_gift_capacity = MagicMock(return_value=(0, 10))
     scheduler.find = MagicMock(return_value=None)
     scheduler._open_clue_message_board = MagicMock(return_value=False)
     scenes = iter(

@@ -317,6 +317,24 @@ def test_retention_change_still_completes_pending_roster_restoration(solver):
     assert ROOM not in solver.task.dorm_recovery_restore
 
 
+def test_overview_budgets_single_recovery_and_restoration_separately(
+    solver, monkeypatch
+):
+    from arknights_mower.utils import operation_timing
+    from arknights_mower.utils.scheduler_task import estimate_task_duration
+
+    monkeypatch.setattr(operation_timing, "_dorm_durations", {})
+    monkeypatch.setattr(config.conf, "test_mood_calculation", True)
+    solver.op_data.overview_rooms.add(ROOM)
+    assert estimate_task_duration(solver.task, op_data=solver.op_data) == timedelta(
+        seconds=60
+    )
+    solver.task.dorm_recovery_restore = [ROOM]
+    assert estimate_task_duration(solver.task, op_data=solver.op_data) == timedelta(
+        seconds=45
+    )
+
+
 def test_admission_uses_full_recovery_budget_then_remaining_arrangement(
     solver, monkeypatch
 ):
@@ -1804,3 +1822,45 @@ def test_cold_dorm_reads_fixed_bed_deadline_for_its_actual_cover(
         bed = data.get_dorm_by_name(name)[1]
         assert bed.name == name and bed.time == deadline
     reader.read_time.assert_not_called()
+
+
+def test_overview_recovery_opens_selection_for_both_rosters(solver):
+    solver._overview = MagicMock(room=ROOM)
+    solver._tap_dorm_remove_button = MagicMock()
+    selecting = False
+
+    def open_selection(room):
+        nonlocal selecting
+        assert room == ROOM
+        selecting = True
+
+    confirm = solver.tap_confirm.side_effect
+
+    def submit(room, plan):
+        nonlocal selecting
+        assert selecting
+        selecting = False
+        confirm(room, plan)
+
+    solver._open_room_selection = MagicMock(side_effect=open_selection)
+    solver.find.side_effect = lambda key, **kw: (
+        True if key == "confirm_blue" and selecting else None
+    )
+    solver.tap_confirm.side_effect = submit
+    arrange(solver)
+    assert solver.confirms == [["杜林", "琴柳", "黑角", "银灰", ""], FINAL]
+    assert solver._open_room_selection.call_count == 2
+    solver._tap_dorm_remove_button.assert_not_called()
+    solver._remove_trailing_dorm_recipient.assert_not_called()
+    solver.enter_room.assert_not_called()
+    solver.turn_on_room_detail.assert_not_called()
+    assert not solver.task.plan
+
+
+@pytest.mark.parametrize("temporary", [True, False])
+def test_handoff_skips_padding_only_for_the_displaced_resident(solver, temporary):
+    solver.task.exhaust_support = True
+    solver.task.temporary_recovery_targets = {(ROOM, 3, "银灰" if temporary else "陈")}
+    arrange(solver)
+    assert solver.physical == FINAL
+    assert len(solver.confirms) == (1 if temporary else 2)

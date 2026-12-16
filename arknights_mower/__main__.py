@@ -40,6 +40,7 @@ from arknights_mower.utils.scheduler_task import (
     merge_restored_waiting_shifts,
     protect_priority_tasks,
     retain_mastery_backup_tasks,
+    staffing_recognizer,
 )
 
 if TYPE_CHECKING:
@@ -736,6 +737,8 @@ def simulate(saved):
                 or config.conf.test_mood_calculation
                 or bool(saved and saved.get("automatic_rescue_state"))
             )
+            # 同一调度器重新启动时，上一轮的充能检查不能替代本次巡检。
+            base_scheduler._initial_fia_checked = False
             base_scheduler._initial_staffing_pending = (
                 not saved
                 or bool(saved.get("_process_crash_no_snapshot"))
@@ -1135,6 +1138,7 @@ def simulate(saved):
                 protect_priority_tasks(
                     base_scheduler.tasks,
                     op_data=getattr(base_scheduler, "op_data", None),
+                    recog=staffing_recognizer(base_scheduler),
                 )
                 remaining_time = (
                     _next_scheduler_task().time - datetime.now()
@@ -1242,11 +1246,13 @@ def simulate(saved):
                         scheduling(
                             base_scheduler.tasks,
                             op_data=base_scheduler.op_data,
+                            recog=staffing_recognizer(base_scheduler),
                         )
                     if _next_scheduler_task() is not None:
                         protect_priority_tasks(
                             base_scheduler.tasks,
                             op_data=getattr(base_scheduler, "op_data", None),
+                            recog=staffing_recognizer(base_scheduler),
                         )
                         remaining_time = (
                             _next_scheduler_task().time - datetime.now()
@@ -1266,6 +1272,7 @@ def simulate(saved):
                         protect_priority_tasks(
                             base_scheduler.tasks,
                             op_data=getattr(base_scheduler, "op_data", None),
+                            recog=staffing_recognizer(base_scheduler),
                         )
                         remaining_time = (
                             find_next_task(
@@ -1287,6 +1294,7 @@ def simulate(saved):
                     protect_priority_tasks(
                         base_scheduler.tasks,
                         op_data=getattr(base_scheduler, "op_data", None),
+                        recog=staffing_recognizer(base_scheduler),
                     )
                     remaining_time = (
                         find_next_task(

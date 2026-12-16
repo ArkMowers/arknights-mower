@@ -43,8 +43,10 @@ from arknights_mower.utils.device.recovery import (
 )
 from arknights_mower.utils.device.redroid import redroid_repair
 from arknights_mower.utils.device.screenshot_backend import (
+    FrameSizeMismatch,
     ScreenshotFailure,
     ScreenshotSession,
+    runtime_capture_error,
     validate_frame,
 )
 from arknights_mower.utils.device.session import (
@@ -305,7 +307,6 @@ class DeviceControl(Generic[D]):
         self._run_active = False
         self._defer_cancel_close = False
         self._session_error: Exception | None = None
-        self._restart_failure: InstanceUnresponsiveError | None = None
         self._dispatch_pause: TouchFailure | None = None
         self._last_error: dict | None = None
         self._screenshot: ScreenshotSession | None = None
@@ -375,11 +376,16 @@ class DeviceControl(Generic[D]):
             self._state = "paused"
             self._last_error = failure.to_dict()
 
+    @property
+    def _restart_failure(self) -> InstanceUnresponsiveError | None:
+        state = self._session.restart_state if self._session else None
+        return state.failure if state else None
+
     def confirm_ui_responsive(self) -> None:
         """仅在真实输入投递探测成功后释放本次界面故障的重启记录。"""
         with self._configuration():
             if isinstance(self._restart_failure, UIUnresponsiveError):
-                self._restart_failure = None
+                self._session.finish_restart()
 
     @property
     def _readiness(self) -> ReadinessResult | None:
@@ -398,7 +404,13 @@ class DeviceControl(Generic[D]):
             if self._session is None:
                 raise RuntimeError("未配置设备会话适配器")
             if not self.active:
-                self._session.bind(self._read_configuration().device)
+                configuration = self._read_configuration()
+                self._session.bind(
+                    configuration.device,
+                    startup_wait=getattr(
+                        getattr(configuration, "simulator", None), "wait_time", 30
+                    ),
+                )
             return self._session.observe()
 
     def settings_status(self) -> dict:
@@ -990,6 +1002,7 @@ class DeviceControl(Generic[D]):
         connection_retries: int,
         preparation_serial: str | None = None,
         recovering: bool = False,
+        previous_error: Exception | None = None,
         deadline: float | None = None,
     ) -> DeviceResult[D]:
         if (
@@ -1062,12 +1075,25 @@ class DeviceControl(Generic[D]):
                     if self._session is None:
                         self._preparation.begin(profile, preparation_serial)
             if self._session is not None:
-                ready = self._session.ensure_ready(
-                    deadline=deadline,
-                    prepare_target=lambda adb_path, serial: self._prepare_target(
-                        adb_path, serial, authorization=preparation_serial
-                    ),
-                )
+                observed = self._probe_capture_recovery(previous_error, deadline)
+                if recovering and isinstance(
+                    self._restart_failure, CaptureUnresponsiveError
+                ):
+                    # 休眠唤醒时尚未创建设备，重启后仍须完成正常预检和初始化。
+                    ready = self._session.restart(
+                        deadline=deadline,
+                        frame_observation=observed,
+                        frame_probe=self._session.adb.standard_frame_size,
+                        prepare_target=self._prepare_target,
+                    )
+                    self._session.finish_restart()
+                else:
+                    ready = self._session.ensure_ready(
+                        deadline=deadline,
+                        prepare_target=lambda adb_path, serial: self._prepare_target(
+                            adb_path, serial, authorization=preparation_serial
+                        ),
+                    )
                 self._serial = ready.serial
                 ready_fields = {"last_serial": ready.serial, "adb_path": ready.adb_path}
                 if (
@@ -1142,8 +1168,8 @@ class DeviceControl(Generic[D]):
         if self._adb_recovery is not None:
             self._bound_adb_generation = self._adb_recovery.generation
         self._serial = self._device.device_id
-        if not recovering:
-            self._restart_failure = None
+        if not recovering and self._session is not None:
+            self._session.finish_restart()
         self._state = "paused" if self._dispatch_pause is not None else "connected"
         logger.info("设备初始化完成")
         if self._dispatch_pause is not None:
@@ -1507,11 +1533,10 @@ class DeviceControl(Generic[D]):
             if isinstance(exc, DeviceRecoveryError):
                 if (
                     isinstance(exc, UIUnresponsiveError)
-                    and self._restart_failure is None
+                    and self._session is not None
+                    and self._session.restart_state is None
                 ):
-                    self._restart_failure = exc
-                    if self._session is not None:
-                        self._session.record_restart_failure(exc)
+                    self._session.record_restart_failure(exc)
                 self._session_error = exc
                 self._state = "failed"
                 if (
@@ -1540,6 +1565,21 @@ class DeviceControl(Generic[D]):
             True, self._state, self.serial, value, readiness=self._readiness
         )
 
+    def _probe_capture_recovery(self, previous_error, deadline):
+        if (
+            not isinstance(previous_error, FrameRecoveryExhausted)
+            or self._session.restart_state is not None
+            or (
+                self._device is not None
+                and previous_error.observation.serial != self.serial
+            )
+            or (self._preparation and self._preparation.prepared_size)
+        ):
+            return None
+        return self._session.probe_frame_recovery(
+            previous_error, deadline, self._prepare_target
+        )
+
     def recover(self, *, frame_probe=None) -> DeviceResult[D]:
         if self._shutdown.is_set() or self._pending_close.is_set():
             return self._closing_failure()
@@ -1550,7 +1590,7 @@ class DeviceControl(Generic[D]):
                 or self._closing_count
             ):
                 return self._closing_failure()
-            if self._restart_failure is not None:
+            if self._restart_failure is not None and self._device is not None:
                 return self._recover_unresponsive_instance()
             deadline = None
             if self._helper_cleanup_error is not None:
@@ -1598,7 +1638,10 @@ class DeviceControl(Generic[D]):
             previous_error, self._session_error = self._session_error, None
             if self._device is None:
                 return self._start(
-                    connection_retries=1, recovering=True, deadline=deadline
+                    connection_retries=1,
+                    recovering=True,
+                    previous_error=previous_error,
+                    deadline=deadline,
                 )
             if self._session is None:
                 try:
@@ -1627,10 +1670,9 @@ class DeviceControl(Generic[D]):
                     self._state = "failed"
                     return self._failure("recovery_failed", exc)
             try:
-                deadline = None
+                deadline = self._session.begin_budget()
                 helpers_rebuilt = False
                 if self._adb_recovery is not None:
-                    deadline = self._session.begin_budget()
                     self._recover_adb_server(deadline)
                 server_changed = (
                     self._adb_recovery is not None
@@ -1643,31 +1685,25 @@ class DeviceControl(Generic[D]):
                     frame_probe = getattr(
                         self._session.adb, "standard_frame_size", None
                     )
-                if (
-                    isinstance(previous_error, FrameRecoveryExhausted)
-                    and previous_error.observation.serial == self.serial
-                    and previous_error.observation.instance_state == "running"
-                    and self._session.profile.screenshot_backend == "droidcast"
-                    and self._session.can_restart_instance()
-                    and self._session.policy.attempts > 0
-                    and not (self._preparation and self._preparation.prepared_size)
-                ):
-                    if deadline is None:
-                        deadline = self._session.begin_budget()
-                    confirmed = self._session.confirm_frame_timeout(
-                        previous_error.observation, deadline, self._prepare_target
+                observed = self._probe_capture_recovery(previous_error, deadline)
+                if observed is not None and observed.state != "ready":
+                    return self._recover_unresponsive_instance(
+                        deadline=deadline, frame_observation=observed
                     )
-                    if confirmed is not None:
-                        self._restart_failure = CaptureUnresponsiveError(confirmed)
-                        self._session.record_restart_failure(self._restart_failure)
-                        return self._recover_unresponsive_instance(
-                            deadline=deadline, timeout_observation=confirmed
-                        )
-                ready = self._session.ensure_ready(
-                    deadline=deadline,
-                    frame_probe=frame_probe,
-                    prepare_target=self._prepare_target,
-                )
+                if observed is not None and (
+                    frame_probe == self._session.adb.standard_frame_size
+                    or (
+                        frame_probe is None
+                        and self._session.profile.screenshot_backend == "adb_gzip"
+                    )
+                ):
+                    ready = observed
+                else:
+                    ready = self._session.ensure_ready(
+                        deadline=deadline,
+                        frame_probe=frame_probe,
+                        prepare_target=self._prepare_target,
+                    )
                 if (
                     self._shutdown.is_set()
                     or self._pending_close.is_set()
@@ -1788,7 +1824,7 @@ class DeviceControl(Generic[D]):
                 return self._failure("recovery_failed", exc)
 
     def _recover_unresponsive_instance(
-        self, *, deadline=None, timeout_observation: ReadinessResult | None = None
+        self, *, deadline=None, frame_observation: ReadinessResult | None = None
     ) -> DeviceResult[D]:
         failure = self._restart_failure
         try:
@@ -1813,17 +1849,14 @@ class DeviceControl(Generic[D]):
                     self._helper_cleanup_error = exc
                     if self._adb_recovery is not None:
                         self._recover_adb_server(deadline)
-                    self._session.recover_transport(
-                        failure, self.serial, deadline=deadline
-                    )
+                    self._session.recover_transport(self.serial, deadline=deadline)
                     self._device.close()
                 self._cleanup_device = None
                 self._helper_cleanup_error = None
                 self._screenshot = None
                 ready = self._session.restart(
-                    failure,
                     deadline=deadline,
-                    timeout_observation=timeout_observation,
+                    frame_observation=frame_observation,
                     frame_probe=getattr(self._session.adb, "standard_frame_size", None),
                     prepare_target=self._prepare_target,
                 )
@@ -1837,8 +1870,13 @@ class DeviceControl(Generic[D]):
                     probe = getattr(self._device, "_probe_ui_responsive", None)
                     if not callable(probe):
                         raise DeviceRecoveryError("重建后的设备缺少界面输入响应检查")
-                    probe()
-                self._restart_failure = None
+                    try:
+                        probe()
+                    except UIUnresponsiveError as exc:
+                        # 新实例上的输入探测再次确认失去响应，保留这次故障供下一轮恢复。
+                        self._session.record_restart_failure(exc)
+                        raise
+                self._session.finish_restart()
             if self._adb_recovery is not None:
                 self._bound_adb_generation = self._adb_recovery.generation
             self._session_error = None
@@ -1881,14 +1919,20 @@ class DeviceControl(Generic[D]):
                 self._bind_restarted_device(profile)
                 validate_frame(self._device.capture_frame())
                 return
-            except (DroidCastError, ScreenshotFailure, PreflightRejected) as exc:
-                if exc.code not in DROIDCAST_RESPONSE_ERRORS or getattr(
-                    exc, "cleanup_failed", False
-                ):
+            except (
+                DroidCastError,
+                FrameSizeMismatch,
+                ScreenshotFailure,
+                PreflightRejected,
+            ) as exc:
+                if getattr(exc, "cleanup_failed", False):
                     raise
-                cause = exc.cause if isinstance(exc, ScreenshotFailure) else exc
+                error = runtime_capture_error(profile.screenshot_backend, exc)
+                if error.code not in DROIDCAST_RESPONSE_ERRORS:
+                    raise
+                cause = error.cause if isinstance(error, ScreenshotFailure) else error
                 failure.droidcast_error = DroidCastError(
-                    exc.code.removeprefix("droidcast_"), str(cause)
+                    error.code.removeprefix("droidcast_"), str(cause)
                 )
                 self._device.close()
 

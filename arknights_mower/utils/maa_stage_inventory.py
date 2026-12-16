@@ -8,6 +8,8 @@ import json
 import os
 import time
 from collections.abc import Iterable
+from itertools import groupby
+from operator import itemgetter
 from pathlib import Path
 
 from arknights_mower.data import key_mapping, stage_data_full
@@ -177,8 +179,8 @@ def build_stage_options(
     limit_rules: Iterable = (),
     ratio_rules: Iterable = (),
     now: int | None = None,
-) -> tuple[list[dict], dict | None]:
-    """构造可绑定关卡，并给出当前活动的关卡-物品绑定关系。"""
+) -> tuple[list[dict], list[dict]]:
+    """构造可绑定关卡，按活动分别给出关卡与掉落物的绑定建议。"""
     stages = list(stage_data_full)
     now = int(time.time()) if now is None else now
     activity_entries = select_latest_activity_stages(stages, key_mapping, now)
@@ -227,36 +229,42 @@ def build_stage_options(
             }
         )
 
-    suggestion_members = []
+    suggestions = []
+    for name, entries in groupby(activity_entries, key=itemgetter("activity")):
+        group = list(entries)
+        members = _activity_ratio_members(group)
+        if len(members) >= 2:
+            suggestions.append(
+                {
+                    "name": name,
+                    "preloaded": group[0]["preloaded"],
+                    "enabled": True,
+                    "members": members,
+                }
+            )
+    return options, suggestions
+
+
+def _activity_ratio_members(entries):
+    members = []
     used_items = set()
-    option_by_stage = {option["value"]: option for option in options}
-    for stage_id in activity_codes:
-        option = option_by_stage.get(stage_id)
-        if not option or not option["materials"]:
-            continue
+    for entry in entries:
         material = next(
-            (item for item in option["materials"] if item["id"] not in used_items),
+            (item for item in entry["materials"] if item["id"] not in used_items),
             None,
         )
         if material is None:
             continue
         used_items.add(material["id"])
-        suggestion_members.append(
+        members.append(
             {
-                "stage": stage_id,
+                "stage": entry["code"],
                 "item_id": material["id"],
                 "item_name": material["name"],
                 "ratio": 0,
             }
         )
-    suggestion = None
-    if len(suggestion_members) >= 2:
-        suggestion = {
-            "name": "当前活动绑定",
-            "enabled": True,
-            "members": suggestion_members,
-        }
-    return options, suggestion
+    return members
 
 
 def _rule_item_count(item, inventory: dict) -> int:
@@ -460,8 +468,10 @@ def select_stages_by_inventory(
     limit_rules: Iterable = (),
     ratio_rules: Iterable = (),
     inventory: dict | None = None,
+    *,
+    fallback_order: Iterable[str] | None = None,
 ) -> dict:
-    """剿灭与有效库存规则关卡优先，无库存规则关卡仅作后备。"""
+    """库存上限排除所有关卡时，默认恢复原顺序。传入空序列可禁用回退。"""
     original = list(stages)
     limit_rules = list(limit_rules or [])
     ratio_rules = list(ratio_rules or [])
@@ -491,6 +501,22 @@ def select_stages_by_inventory(
             fallback.append(stage)
 
     kept = annihilation + (priority if priority else fallback)
+    if not kept and limit_skipped:
+        restored = (
+            original
+            if fallback_order is None
+            else [stage for stage in fallback_order if stage in limit_skipped]
+        )
+        if restored:
+            return {
+                "stages": restored,
+                "limit_skipped": [
+                    stage for stage in limit_skipped if stage not in restored
+                ],
+                "limit_fallback": True,
+                "ratio_decisions": [],
+            }
+
     selected, ratio_decisions = _apply_ratio_rules(kept, ratio_rules, inventory)
     return {
         "stages": selected,

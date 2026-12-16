@@ -231,6 +231,37 @@ describe('manager maintenance tools', () => {
       )
     }
   )
+  it('checks and installs MAA resources separately from the core in the selected directory', async () => {
+    await component.loadMaa()
+    component.component.value = 'resource'
+    const checked = {
+      status: 'completed',
+      action: 'check',
+      target: '/shared/maa',
+      channel: 'stable',
+      component: 'resource',
+      result: { available: true }
+    }
+    api.get_maintenance_status.mockResolvedValueOnce(checked)
+    await component.maintenance('check')
+    expect(api.start_maa_maintenance).toHaveBeenCalledWith(
+      '/shared/maa',
+      'stable',
+      'resource',
+      'check'
+    )
+    expect(component.canUpdate.value).toBe(true)
+    component.component.value = 'core'
+    expect(component.canUpdate.value).toBe(false)
+    component.component.value = 'resource'
+    await component.maintenance('update')
+    expect(api.start_maa_maintenance).toHaveBeenLastCalledWith(
+      '/shared/maa',
+      'stable',
+      'resource',
+      'update'
+    )
+  })
   it('polls only an active maintenance job and stops polling on completion', async () => {
     await component.loadMaa()
     api.get_maintenance_status
