@@ -812,6 +812,53 @@ def _assigned_operator_names(plan: dict) -> set[str]:
     }
 
 
+def _read_training_mood(solver, idle_reading):
+    """总览只确认空闲两岗，专精计时、收取和保护由训练室面板核实。"""
+    from arknights_mower.solvers.mastery_reader import (
+        RoomState,
+        read_room_state,
+        reconcile_short,
+    )
+
+    automatic = config.conf.mastery_enabled
+    if not automatic:
+        solver.train_room_state = None
+    if idle_reading:
+        support, trainee = idle_reading.slots
+        room_state = RoomState(
+            "empty",
+            support_slot=support.name,
+            train_slot=trainee.name,
+            slots_read=True,
+            slots_reliable=True,
+            support_mood=support.mood,
+            train_mood=trainee.mood,
+        )
+        mood_data = solver.get_agent_from_room(
+            "train", None, training_overview=idle_reading
+        )
+    elif automatic:
+        room_state, mood_data = read_room_state(solver, enter=False, want_mood=True)
+    else:
+        room_state = read_room_state(solver, enter=False)
+        mood_data = solver.get_agent_from_room("train", None)
+        trainee = mood_data[1].get("agent", "") if len(mood_data) > 1 else ""
+        _stop_if_scheduled_trainee(solver, trainee, room_state, detail_open=True)
+
+    if automatic:
+        solver.train_room_state = room_state
+        reliable = room_state.slots_reliable is True
+    else:
+        reliable = len(mood_data) == 2
+    if reliable:
+        solver.last_train_mood_read = datetime.now()
+    if any(item.get("agent") for item in mood_data):
+        solver._log_room_mood("train", mood_data)
+    if automatic:
+        reconcile_short(solver, room_state, defer_collect=False)
+    solver.last_train_mood_attempt = datetime.now()
+
+
 def _stop_if_scheduled_trainee(
     solver, trainee: str, room_state, *, detail_open=False
 ) -> None:
@@ -5806,17 +5853,27 @@ class BaseSchedulerSolver(
                 return occupants
             return []
 
-        # 初始化先读取跑单设施与训练室，尽早取得会影响派单和训练冲突判断的实测状态。
+        # 总览初始化按卡片顺序读取训练室。直接进房的巡检仍优先检查训练室。
+        direct_startup = getattr(self, "_emergency_startup_pending", False) and (
+            config.conf.automatic_rescue_enable or self._emergency_active()
+        )
+        check_training = "train" in need_read and facility_levels.get("train") != 0
+        initial_overview = (
+            getattr(self, "_overview", None)
+            if initial_calculation and not direct_startup
+            else None
+        )
+        training_session = initial_overview if check_training else None
         run_order_rooms = set(getattr(self.op_data, "run_order_rooms", ()) or ())
         priority_rooms = sorted(
             room
             for room in need_read & run_order_rooms
             if facility_levels.get(room) != 0
         )
-        if "train" in need_read and facility_levels.get("train") != 0:
+        if check_training and not training_session:
             priority_rooms.append("train")
         priority_count = len(priority_rooms)
-        # 保留跑单和训练室后的让行点，再进其余计划贸易站，最后打开总览。
+        # 跑单设施后先给临近任务让行，再进其余计划贸易站，最后打开总览。
         initial_trade_rooms = set()
         if initial_calculation:
             initial_trade_rooms = run_order_rooms | {
@@ -5831,10 +5888,9 @@ class BaseSchedulerSolver(
             key=lambda room: (room not in initial_trade_rooms, room),
         )
         routed_visits = set()
-        direct_startup = getattr(self, "_emergency_startup_pending", False) and (
-            config.conf.automatic_rescue_enable or self._emergency_active()
-        )
-        for room_index in range(len(ordered_rooms)):
+        map_idle = None
+        training_detail_pending = False
+        for room_index, _ in enumerate(ordered_rooms):
             if room_index == priority_count:
                 # 优先设施实读或复用近期结果后，统一检查是否该先执行临近任务。
                 if initial_observation and self._yield_initial_mood_to_priority_task():
@@ -5862,6 +5918,12 @@ class BaseSchedulerSolver(
                     )
                     ordered_rooms[room_index:] = route
             room = ordered_rooms[room_index]
+            if (
+                initial_overview
+                and room_index > priority_count
+                and self._yield_initial_mood_to_priority_task()
+            ):
+                return False
             if facility_levels.get(room) == 0:
                 force_rooms.discard(room)
                 restoration_observations.pop(room, None)
@@ -5915,12 +5977,45 @@ class BaseSchedulerSolver(
             # 进入既有有界读房前消费本轮机会；读取失败不在同轮另起一次巡检。
             restoration_observations.pop(room, None)
             finish_mood_calculation()
+            # 在打开总览前核对一次地图，训练位有人时自动专精须排除待收取。
+            if (
+                training_session
+                and map_idle is None
+                and room not in initial_trade_rooms
+            ):
+                try:
+                    map_idle = (
+                        config.conf.mastery_enabled and training_session.training_idle()
+                    )
+                except (RecognizeError, AgentSelectionNotReady):
+                    map_idle = False
+            idle_reading = None
+            if room == "train" and training_session and not training_detail_pending:
+                try:
+                    idle_reading = training_session.read_idle_training(map_idle)
+                except (RecognizeError, AgentSelectionNotReady) as error:
+                    logger.debug("进驻总览未确认训练室状态：%s", error)
+                if (
+                    not idle_reading
+                    and training_session.room == "train"
+                    and room_index + 1 < len(ordered_rooms)
+                    and ordered_rooms[room_index + 1] == "factory"
+                    and facility_levels.get("factory") != 0
+                ):
+                    # 加工站就在训练室下方。先读完工作区再进房，避免重滑整页。
+                    training_detail_pending = True
+                    ordered_rooms.insert(room_index + 2, room)
+                    continue
             while True:
                 try:
                     if room == "train":
-                        if session := getattr(self, "_overview", None):
-                            session.leave()
-                        self.enter_room(room, max_attempts=1)
+                        if not idle_reading:
+                            if session := getattr(self, "_overview", None):
+                                session.leave()
+                                self.op_data.overview_rooms.discard(room)
+                            self.enter_room(room, max_attempts=1)
+                        room_entered = True
+                        _read_training_mood(self, idle_reading)
                     else:
                         enter_staffing_room(
                             self,
@@ -5928,80 +6023,19 @@ class BaseSchedulerSolver(
                             allow_overview=room not in initial_trade_rooms
                             and not direct_startup,
                         )
-                    room_entered = True
-                    if room == "train":
-                        if config.conf.mastery_enabled:
-                            # 统一读取：一次 read_room_state(want_mood=True) 开一次
-                            # 浮窗读全（协助位+训练位+心情）+ 左下角面板，消除原来
-                            # get_agent_from_room（读心情）后再开一次浮窗读槽位的重复
-                            # 浮窗开关（铁律 3 一次进房做全部）。
-                            from arknights_mower.solvers.mastery_reader import (
-                                read_room_state,
-                                reconcile_short,
+                        room_entered = True
+                        observed = self._read_room_mood(
+                            room, force_mood=room in force_rooms
+                        )
+                        if (
+                            initial_overview
+                            and observed
+                            and all(row.get("observed", True) for row in observed)
+                        ):
+                            # 让行后只复用驻员、岗位和实读时刻仍相同的房间。
+                            self._startup_mood_observations[room] = (
+                                self._room_mood_signature(room)
                             )
-
-                            try:
-                                room_state, mood_data = read_room_state(
-                                    self, enter=False, want_mood=True
-                                )
-                                self.train_room_state = room_state
-                                if room_state.slots_reliable is True:
-                                    self.last_train_mood_read = datetime.now()
-                                if room_state.read_failed or room_state.state not in (
-                                    "empty",
-                                    "training",
-                                    "waiting_collect",
-                                ):
-                                    logger.warning(
-                                        "训练室房态读取不可信，本轮跳过训练位排班冲突判定"
-                                    )
-                                else:
-                                    trainee = room_state.train_slot or getattr(
-                                        room_state.panel, "operator_name", ""
-                                    )
-                                    _stop_if_scheduled_trainee(
-                                        self, trainee, room_state
-                                    )
-                                if any(item.get("agent") for item in mood_data):
-                                    self._log_room_mood(room, mood_data)
-                                # 重启后训练室可能停在待收取（专精练完但没人收）：进训练室读
-                                # 心情时顺便 reconcile——发现待收取就收（defer_collect=False
-                                # 此刻就是要收），修正 DB（截图为准），打破「不收→等级不刷新
-                                # →材料不够→不调度→更不收」死锁。enable_mastery 关闭时不跑
-                                # 读取器（铁律 10），保留通用心情读取。
-                                if room_state is not None:
-                                    reconcile_short(
-                                        self, room_state, defer_collect=False
-                                    )
-                            except (MowerExit, DeviceRecoveryError):
-                                raise
-                            except Exception as e:
-                                logger.warning(f"训练室顺路更新状态失败: {e}")
-                                raise
-                        else:
-                            # 手动训练也读取当前面板，但不启动专精调度或收取。
-                            from arknights_mower.solvers.mastery_reader import (
-                                read_room_state,
-                            )
-
-                            self.train_room_state = None
-                            manual_room_state = read_room_state(self, enter=False)
-                            _mood_data = self.get_agent_from_room(room, None)
-                            if len(_mood_data) == 2:
-                                self.last_train_mood_read = datetime.now()
-                            trainee = (
-                                _mood_data[1].get("agent", "")
-                                if len(_mood_data) > 1
-                                else ""
-                            )
-                            _stop_if_scheduled_trainee(
-                                self, trainee, manual_room_state, detail_open=True
-                            )
-                            if any(item.get("agent") for item in _mood_data):
-                                self._log_room_mood(room, _mood_data)
-                        self.last_train_mood_attempt = datetime.now()
-                    else:
-                        self._read_room_mood(room, force_mood=room in force_rooms)
                     if initial_calculation:
                         self._initial_mood_room_observations.update(
                             op.name
@@ -6018,6 +6052,8 @@ class BaseSchedulerSolver(
                         self.train_room_state = RoomState("unknown", read_failed=True)
                         logger.warning(f"训练室本次进房或读取失败，跳过本轮巡检：{e}")
                         self.last_train_mood_attempt = datetime.now()
+                        if session := active_overview(self, room):
+                            session.leave()
                         self.back_to_infrastructure()
                         skip_room_exit = True
                         break
@@ -6060,7 +6096,7 @@ class BaseSchedulerSolver(
 
         if (
             initial_observation
-            and len(ordered_rooms) == priority_count
+            and (len(ordered_rooms) == priority_count or initial_overview)
             and self._yield_initial_mood_to_priority_task()
         ):
             return False

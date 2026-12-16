@@ -979,15 +979,19 @@ def test_startup_checks_trade_detail_without_reusable_order(startup_trade, case)
     assert s.op_data.facility_product(room) == "lmd"
 
 
-def test_mood_scan_follows_overview_after_startup_checks(work_layout, monkeypatch):
+@pytest.mark.parametrize("active", [False, True])
+def test_mood_scan_follows_overview_after_startup_checks(
+    work_layout, monkeypatch, active
+):
     from arknights_mower.solvers import mastery_reader
 
     s = work_layout
+    del s.get_agent_from_room
     config.conf.enable_mastery = True
     s.op_data.run_order_rooms = {"room_1_1": {}}
     s.defer_backup_plan_until_mood_read = True
     s._yield_initial_mood_to_priority_task = Mock(return_value=False)
-    s._read_room_mood = Mock()
+    s._read_room_mood = Mock(return_value=[])
     s.last_train_mood_read = None
     direct, overview = [], []
     s.enter_room.side_effect = lambda room, **kw: direct.append(room)
@@ -998,8 +1002,12 @@ def test_mood_scan_follows_overview_after_startup_checks(work_layout, monkeypatc
     monkeypatch.setattr(mastery_reader, "reconcile_short", Mock())
 
     def enter(session, room):
-        assert direct == ["room_1_1", "train", "room_3_1"]
+        expected = ["room_1_1", "room_3_1"]
+        if active and room.startswith("dormitory_"):
+            expected.append("train")
+        assert direct == expected
         session.room = room
+        session.title, session.tab = session.titles[room], "work"
         overview.append(session.titles[room])
         return True
 
@@ -1009,7 +1017,15 @@ def test_mood_scan_follows_overview_after_startup_checks(work_layout, monkeypatc
     )
     map_rooms = Mock()
     monkeypatch.setattr(StaffingOverview, "_map_work_rooms", map_rooms)
+    monkeypatch.setattr(StaffingOverview, "training_idle", lambda session: True)
+    image = idle_training_frame()
+    if active:
+        image[525:636, 1114] = 123
+    show(s, image)
+    s.recog.capture_started_at = datetime.now()
     assert s._read_agent_mood() is None
+    assert mastery_reader.read_room_state.call_count == int(active)
+    mastery_reader.reconcile_short.assert_called_once()
     map_rooms.assert_not_called()
     assert overview == [
         "控制中枢",
@@ -1023,6 +1039,7 @@ def test_mood_scan_follows_overview_after_startup_checks(work_layout, monkeypatc
         "发电站2",
         "办公室",
         "回收站",
+        "训练室",
         "加工站",
         "宿舍1",
         "宿舍2",
@@ -3185,3 +3202,167 @@ def test_overview_skips_exhaust_shift_when_fresh_mood_is_above_threshold(work_la
     assert op.mood == 4
     assert not any(t.type == TaskTypes.EXHAUST_OFF for t in s.tasks)
     s.enter_room.assert_not_called()
+
+
+def idle_training_frame():
+    image = right_room("train")[0]
+    for x in (1020, 1188):
+        for edge in (x - 74, x + 74):
+            image[525:636, edge] = 255
+    return image
+
+
+@pytest.mark.parametrize("mastery", [True, False])
+@pytest.mark.parametrize(
+    "case",
+    ["idle", "dark", "unconfirmed", "unreadable", "pending", "protected", "stale"],
+)
+def test_initial_training_overview_preserves_detailed_checks(
+    occupied_training, monkeypatch, mastery, case
+):
+    from arknights_mower.solvers import mastery_reader
+
+    s = occupied_training
+    config.conf.enable_mastery = mastery
+    s.defer_backup_plan_until_mood_read = True
+    s._initial_mood_refresh_rooms = {"train"}
+    s.op_data.facility_levels["train"] = 3
+    s._overview.training_idle = Mock(return_value=case != "unconfirmed")
+    s._yield_initial_mood_to_priority_task = Mock(return_value=False)
+    s._overview.leave = Mock(side_effect=lambda: setattr(s._overview, "room", None))
+    image = idle_training_frame()
+    if case == "dark":
+        image[525:636, 1114] = 123
+    if case == "unreadable":
+        image[601:643, 40:239] = 200
+    if case == "pending":
+        s.amiya_pending_plan_id = 123
+    if case == "protected":
+        monkeypatch.setattr(mastery_reader, "PROTECT_OPERATORS", ("桃金娘",))
+    show(s, image)
+    if case == "stale":
+        s.op_data.mood_model.observe("褐果", 3, SAMPLED + timedelta(seconds=2))
+    else:
+        s.recog.capture_started_at = datetime.now()
+    detailed = mastery_reader.RoomState("waiting_collect", slots_reliable=True)
+    panel = Mock(return_value=(detailed, []) if mastery else detailed)
+    reconcile = Mock()
+    monkeypatch.setattr(mastery_reader, "read_room_state", panel)
+    monkeypatch.setattr(mastery_reader, "reconcile_short", reconcile)
+    direct = (
+        case in ("dark", "unreadable", "stale")
+        or mastery
+        and case in ("unconfirmed", "pending", "protected")
+    )
+    if direct:
+        s.get_agent_from_room = Mock(return_value=[{}, {}])
+    s._read_agent_mood(rooms={"train"})
+    assert "train" not in s._initial_mood_refresh_rooms
+    assert s.last_train_mood_attempt
+    if direct:
+        s.enter_room.assert_called_once_with("train", max_attempts=1)
+        panel.assert_called_once()
+    else:
+        panel.assert_not_called()
+        s.enter_room.assert_not_called()
+        assert s.op_data.get_current_room("train", True) == ["桃金娘", "褐果"]
+        assert s.op_data.operators["褐果"].mood == 24
+        assert s.last_train_mood_read
+    if mastery:
+        reconcile.assert_called_once_with(s, s.train_room_state, defer_collect=False)
+        assert s.train_room_state.state == ("waiting_collect" if direct else "empty")
+    else:
+        reconcile.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "symbols,occupied,valid",
+    [
+        ("++", (False, False), True),
+        ("+O", (False, True), True),
+        ("O+", (True, False), True),
+        ("+L", (False, False), False),
+        ("++", (True, False), False),
+        ("O?", (True, False), False),
+    ],
+)
+def test_overview_idle_training_checks_both_fixed_slots(symbols, occupied, valid):
+    image = idle_training_frame()
+    _show_slot_centers(image, 490, symbols)
+    slots = tuple(screen.Slot("桃金娘" if named else "") for named in occupied)
+    assert screen.idle_training_slots(image, 490, slots) is valid
+
+
+def test_overview_yield_keeps_pending_training_and_reuses_confirmed_read(
+    occupied_training, monkeypatch
+):
+    from arknights_mower.solvers import mastery_reader
+
+    s = occupied_training
+    s.defer_backup_plan_until_mood_read = True
+    s._initial_mood_refresh_rooms = {"train"}
+    s.op_data.facility_levels["train"] = 3
+    s._overview.training_idle = Mock(return_value=True)
+    s._yield_initial_mood_to_priority_task = Mock(
+        side_effect=[True, True, False, True, False, False]
+    )
+    reconcile = Mock()
+    monkeypatch.setattr(mastery_reader, "reconcile_short", reconcile)
+    show(s, idle_training_frame())
+    s.recog.capture_started_at = datetime.now()
+    for _ in range(2):
+        assert s._read_agent_mood(rooms={"train"}) is False
+        assert "train" in s._initial_mood_refresh_rooms
+    s._overview.training_idle.assert_not_called()
+    assert s._read_agent_mood(rooms={"train"}) is False
+    assert "train" not in s._initial_mood_refresh_rooms
+    assert s._read_agent_mood(rooms={"train"}) is None
+    reconcile.assert_called_once()
+    s.enter_room.assert_not_called()
+
+
+def test_initial_overview_yields_when_order_approaches_between_rooms(
+    work_layout, monkeypatch
+):
+    from arknights_mower.solvers import base_schedule
+
+    s = work_layout
+
+    class Clock(datetime):
+        at = SAMPLED
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.at
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    s.defer_backup_plan_until_mood_read = True
+    s._initial_mood_refresh_rooms = {"train", "central", "meeting"}
+    s.op_data.facility_levels["train"] = 3
+    order = SchedulerTask(
+        time=SAMPLED + timedelta(seconds=70),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_1_1",
+    )
+    s.tasks = [order]
+    s._overview.training_idle = Mock(return_value=True)
+    s._overview.enter = Mock(return_value=True)
+    s._overview.read_idle_training = Mock(return_value=None)
+    s.back_to_infrastructure = Mock()
+    reads = []
+
+    def read(room, **kwargs):
+        reads.append(room)
+        Clock.at += timedelta(seconds=12)
+        return [{"agent": "黑角", "mood": 24}]
+
+    s._read_room_mood = read
+    for _ in range(2):
+        assert s._read_agent_mood(rooms={"central", "meeting", "train"}) is False
+        assert reads == ["central"]
+        assert "train" in s._initial_mood_refresh_rooms
+        assert s.tasks == [order] and order.time == SAMPLED + timedelta(seconds=70)
+    s._overview.read_idle_training.assert_not_called()
+    s.tasks.clear()
+    assert s._read_agent_mood(rooms={"central", "meeting"}) is None
+    assert reads == ["central", "meeting"]

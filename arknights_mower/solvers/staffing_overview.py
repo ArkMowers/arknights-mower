@@ -22,6 +22,7 @@ from arknights_mower.utils.staffing_overview import (
     cards,
     detail_title,
     empty_room_card,
+    idle_training_slots,
     needs_name_refresh,
     overview_tab,
     read_overview,
@@ -408,6 +409,35 @@ class StaffingOverview:
             self.leave()
             return False
 
+    def read_idle_training(self, map_idle):
+        """只接收同帧的训练室名单和岗位状态。待收取及减半保护仍需进房。"""
+        from arknights_mower.solvers.mastery_reader import PROTECT_OPERATORS
+
+        if not self.enter("train"):
+            return None
+        reading = self._read_selected(2, False)
+        if not reading:
+            return None
+        model = getattr(self.solver.op_data, "mood_model", None)
+        if (
+            isinstance(getattr(model, "at", None), datetime)
+            and reading.captured_at < model.at
+        ):
+            return None
+        img = self.solver.recog.img
+        y = cards(img, "work").get("训练室")
+        if y is None or not idle_training_slots(img, y, reading.slots):
+            return None
+        support, trainee = reading.slots
+        if config.conf.mastery_enabled and (
+            isinstance(getattr(self.solver, "amiya_pending_plan_id", None), int)
+            or trainee.name
+            and (not map_idle or support.name in PROTECT_OPERATORS)
+        ):
+            return None
+        self.solver.op_data.overview_rooms.add("train")
+        return reading
+
     def training_idle(self):
         solver = self.solver
         self.leave()
@@ -478,7 +508,7 @@ class StaffingOverview:
                 return y
         return None
 
-    def read(self, length, need_product):
+    def _read_selected(self, length, need_product):
         solver = self.solver
         y = self.locate()
         model = getattr(solver.op_data, "mood_model", None)
@@ -503,7 +533,6 @@ class StaffingOverview:
                     need_product=need_product,
                 )
                 if reading is not None:
-                    solver.op_data.overview_rooms.add(self.room)
                     return reading
                 if attempt or not needs_name_refresh(img, self.title):
                     break
@@ -511,6 +540,13 @@ class StaffingOverview:
                 solver.recog.update()
                 if cards(solver.recog.img, self.tab).get(self.title) != y:
                     break
+        return None
+
+    def read(self, length, need_product):
+        reading = self._read_selected(length, need_product)
+        if reading is not None:
+            self.solver.op_data.overview_rooms.add(self.room)
+            return reading
         room = self.room
         logger.debug("进驻总览未核实 %s 的完整读数，进入房间复核", room)
         self.leave()
