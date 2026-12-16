@@ -313,6 +313,41 @@ def test_recheck_uses_current_products_after_navigation(
         scheduler.MAA.append_task.assert_not_called()
 
 
+@pytest.mark.parametrize("change", ["replace", "empty", "settings", "plan", "end"])
+def test_shop_rechecks_after_maa_initialization(
+    scheduler, navigation, manager, monkeypatch, change
+):
+    setup_shop(scheduler)
+    settings = base_schedule.config.conf.maa_event_shop
+    settings.blacklist = ["当期家具"]
+    navigation.write_text(json.dumps([{**ENTRY, "furniture_names": ["旧家具"]}]))
+    monkeypatch.setattr(EventShopNavigation, "run", lambda *args: True)
+
+    def initialize():
+        if change == "settings":
+            settings.blacklist.append("龙门币")
+        elif change == "plan":
+            manager.set_active_plan("常规")
+        elif change == "end":
+            monkeypatch.setattr(manager, "_current_server_timestamp", lambda: 200)
+        else:
+            names = ["新家具"] if change == "replace" else []
+            navigation.write_text(json.dumps([{**ENTRY, "furniture_names": names}]))
+
+    scheduler.initialize_maa.side_effect = initialize
+    scheduler.MAA.running.return_value = False
+    scheduler.run_maa_event_shop(lambda: datetime.now() + timedelta(hours=1))
+    scheduler.initialize_maa.assert_called_once()
+    if change == "replace":
+        assert scheduler.MAA.append_task.call_args.args[1]["params"]["event_shop"][
+            "blacklist"
+        ] == ["新家具"]
+    else:
+        scheduler.MAA.append_task.assert_not_called()
+        scheduler.MAA.start.assert_not_called()
+    scheduler.recog.reset_after_external_control.assert_called_once()
+
+
 def test_missing_furniture_list_skips_before_navigation(
     scheduler, navigation, manager, monkeypatch
 ):

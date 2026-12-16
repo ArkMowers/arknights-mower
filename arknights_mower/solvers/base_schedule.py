@@ -26133,27 +26133,36 @@ class BaseSchedulerSolver(
             return
         if defer_for_refresh():
             return False
-        with backup_lock:
-            current_shop = select_shop(manager, manager._current_server_timestamp())
-            if (
-                manager.get_active_plan_revision() != task["revision"]
-                or config.conf.maa_event_shop != settings
-                or current_shop is None
-                or shop_identity(current_shop) != activity_key
-            ):
-                logger.info(
-                    "理智周计划、商店设置或当期活动已更改，跳过本次活动商店兑换",
-                    extra={"log_group": "maa-integration"},
+
+        def recheck_shop(previous_shop):
+            with backup_lock:
+                current_shop = select_shop(manager, manager._current_server_timestamp())
+                if (
+                    manager.get_active_plan_revision() != task["revision"]
+                    or config.conf.maa_event_shop != settings
+                    or current_shop is None
+                    or shop_identity(current_shop) != activity_key
+                ):
+                    logger.info(
+                        "理智周计划、商店设置或当期活动已更改，跳过本次活动商店兑换",
+                        extra={"log_group": "maa-integration"},
+                    )
+                    return
+                params = shop_params(
+                    settings, current_shop, previous_shop=previous_shop
                 )
-                return
-            params = shop_params(settings, current_shop, previous_shop=shop)
-            if params is None:
-                logger.warning(
-                    "活动「%s」的商品清单已变更且缺少黑名单所需的名称，跳过兑换",
-                    shop["activity"],
-                    extra={"log_group": "maa-integration"},
-                )
-                return
+                if params is None:
+                    logger.warning(
+                        "活动「%s」的商品清单已变更且缺少黑名单所需的名称，跳过兑换",
+                        shop["activity"],
+                        extra={"log_group": "maa-integration"},
+                    )
+                    return
+                return current_shop, params
+
+        after_navigation = recheck_shop(shop)
+        if after_navigation is None:
+            return
         try:
             self.initialize_maa()
             if config.stop_mower.is_set():
@@ -26162,6 +26171,11 @@ class BaseSchedulerSolver(
                 return
             if defer_for_refresh():
                 return False
+            # 加载资源和连接设备期间，商店清单、设置或周计划仍可能变化。
+            checked = recheck_shop(after_navigation[0])
+            if checked is None:
+                return
+            _, params = checked
             task_id = self.MAA.append_task("Custom", params)
             if not task_id:
                 raise ValueError("MAA 未接受活动商店任务，请检查核心与资源版本")
