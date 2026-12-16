@@ -155,7 +155,7 @@ def test_overview_failure_yields_before_full_room_entry(
     session = s._overview
     s.op_data.overview_rooms.add(room)
     show(s, frame("training"))
-    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=55)
+    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=40)
     assert not s._defer_arrangement_for_priority_task(room, s.task.plan)
 
     if failed == "locate":
@@ -169,7 +169,7 @@ def test_overview_failure_yields_before_full_room_entry(
         session.pending_plan = s.task.plan
         with pytest.raises(OverviewFallbackDeferred):
             session.read(1, False)
-    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=70)
+    assert s._arrangement_room_budget(room, s.task.plan) == timedelta(seconds=55)
     assert s.tasks == [priority, s.task]
     assert s.task.plan == {room: ["陈"]}
     assert s.task.execution_retained
@@ -302,6 +302,182 @@ def test_dorm_reading_uses_capture_time_for_recovery(staff, monkeypatch):
     assert rows[2]["time"] == SAMPLED + timedelta(seconds=3723)
     s.scroll_room_operators.assert_not_called()
     s.read_operator_time.assert_not_called()
+
+
+@pytest.mark.parametrize("second_timer", [False, True])
+def test_dorm_countdown_prevents_repeated_empty_bed_corrections(staff, second_timer):
+    s = staff
+    room = "dormitory_1"
+    data = s.op_data
+    data._mood_frozen_inputs = True
+    data.mood_model.stages["闪灵"] = (2, 1)
+    data.plan["room_3_2"][0].facility = "manufacture"
+    s._overview.room = room
+    now = datetime.now()
+    for op in data.operators.values():
+        data.mood_model.observe(op.name, op.mood, now)
+    # 琴柳和闪灵的单回加成不同。第三床的旧期限已到，仍有实读倒计时。
+    for seconds in (8439, 8432):
+        sampled = datetime.now()
+        slots = (
+            screen.Slot("杜林", 24),
+            screen.Slot("琴柳", 24),
+            screen.Slot("斯卡蒂", 16, seconds),
+            screen.Slot("芬", 12, 18000) if second_timer else screen.Slot("芬", 24),
+            screen.Slot("闪灵", 24),
+        )
+        s._overview.read = Mock(
+            return_value=screen.OverviewReading(slots, sampled, None, 2.4)
+        )
+        s.get_agent_from_room(room, force_mood=True, read_dorm_evidence=True)
+        due = sampled + timedelta(seconds=seconds)
+        assert data.calculated_mood_deadline("斯卡蒂", 24, sampled) == due
+        assert data.calculated_mood("斯卡蒂", due - timedelta(seconds=1)) < 24
+        assert data.calculated_mood("斯卡蒂", due) == 24
+        if second_timer:
+            assert data.calculated_mood("芬", due) == pytest.approx(12 + seconds / 1500)
+            assert data.calculated_mood_deadline("芬", 24, due) == sampled + timedelta(
+                hours=5
+            )
+        assert s.agent_get_mood(read_rooms=False, return_plan=True) == {}
+    assert s.tasks == [s.task]
+    s.enter_room.assert_not_called()
+    s.choose_agent.assert_not_called()
+
+
+@pytest.mark.parametrize("seconds", [3064, 2700])
+def test_ordinary_bonus_transfers_between_two_timed_beds(staff, seconds):
+    room = "dormitory_1"
+    data = staff.op_data
+    data._mood_frozen_inputs = True
+    data.mood_model.stages = {"琴柳": (2, 90), "芬": (1, 55), "香草": (1, 55)}
+    data.facility_levels[room] = 5
+    staff._overview.room = room
+    at = datetime.now()
+    slots = (
+        screen.Slot("琴柳", 24),
+        screen.Slot("芬", 20, seconds),
+        screen.Slot("香草", 12, 10800),
+        screen.Slot(),
+        screen.Slot(),
+    )
+    staff._overview.read = Mock(
+        return_value=screen.OverviewReading(slots, at, None, 4.0)
+    )
+    rows = staff.get_agent_from_room(room, force_mood=True, read_dorm_evidence=True)
+    assert data.mood_model.rooms[room]["singleRecipient"] == "芬"
+    assert rows[1]["measured_mood"] == data.operators["芬"].mood == 20
+    assert data.calculated_mood("芬", at) == pytest.approx(
+        max(20, 24 - seconds * 4.7 / 3600)
+    )
+    assert data.calculated_mood_rate("香草", at) == -4
+    transfer = at + timedelta(seconds=seconds)
+    assert data.calculated_mood_rate("香草", transfer) == pytest.approx(-4.7)
+    due = transfer + timedelta(seconds=(10800 - seconds) * 4 / 4.7)
+    assert abs(data.calculated_mood_deadline("香草", 24, at) - due) <= timedelta(
+        microseconds=5
+    )
+    data.mood_model.advance(transfer)
+    data.mood_model.observe("香草", data.mood_model.moods["香草"], transfer)
+    assert data.calculated_mood_rate("香草", transfer) == pytest.approx(-4.7)
+    staff._overview.read.assert_called_once()
+    staff.enter_room.assert_not_called()
+
+
+def test_bottom_dorm_ignores_controls_without_losing_left_panel_or_clear_beds(
+    monkeypatch,
+):
+    image = frame("dorm")
+    y = 850
+    image[y + 20 : y + 180, 636:645] = 255
+    slots = iter(
+        [
+            screen.Slot("芬", 19, 3750),
+            screen.Slot("琴柳", 24),
+            screen.Slot("香草", 19, 3750),
+            screen.Slot("黑角", 24),
+            screen.Slot("夜刀", 1, 20000),
+        ]
+    )
+    monkeypatch.setattr(screen, "_slot", lambda *args: next(slots))
+    monkeypatch.setattr(screen, "read_overview_recovery_rate", lambda _: 4)
+    # 末床的休整按钮图标在第 1025 行留下五个白像素，后方是青色底。
+    for index, width in [(0, 90), (2, 90), (4, 5)]:
+        x = 981 + index * 168
+        image[y + 175, x : x + 112] = (0, 125, 125) if index == 4 else 137
+        image[y + 175, x : x + width] = 255
+    reading = screen.read_overview(image, SAMPLED, "宿舍4", y, 5)
+    assert reading.slots[0].bar_mood is not None
+    assert reading.slots[2].bar_mood is None
+    assert reading.slots[4].bar_mood is None
+    assert reading.slots[4] == screen.Slot("夜刀", 1, 20000)
+    assert reading.recovery_rate == 4
+
+
+def test_overview_bar_rejects_obstructions_and_uniform_backgrounds():
+    image = frame("dorm")
+    y, index = 420, 3
+    x = 979 + 168 * index
+    line = image[y + 175, x : x + 116]
+    line[:] = 137
+    assert screen._dorm_bar_mood(image, y, index) is None
+    line[:79] = 255
+    assert screen._dorm_bar_mood(image, y, index) == pytest.approx(79 * 24 / 116)
+    line[97:110] = 245
+    assert screen._dorm_bar_mood(image, y, index) is None
+    line[:] = 255
+    assert screen._dorm_bar_mood(image, y, index) is None
+
+
+def test_ice_share_follows_pending_charge_without_changing_fiammetta_clock(staff):
+    from arknights_mower.utils.scheduler_task import plan_metadata
+
+    s = staff
+    room = "dormitory_1"
+    data = s.op_data
+    data._mood_frozen_inputs = True
+    data.facility_levels[room] = 1
+    s._overview.room = room
+    at = datetime.now()
+    slots = (
+        screen.Slot("冰酿", 24),
+        screen.Slot("闪灵", 24),
+        screen.Slot("刺玫", 24),
+        screen.Slot("菲亚梅塔", 20, 6362),
+        screen.Slot("阿罗玛", 0, 26436),
+    )
+    s._overview.read = Mock(return_value=screen.OverviewReading(slots, at, None, 2.4))
+    s.get_agent_from_room(room, force_mood=True, read_dorm_evidence=True)
+    ready = at + timedelta(seconds=6362)
+    charge = SchedulerTask(time=ready, task_type=TaskTypes.FIAMMETTA)
+    plan_metadata(data, [charge], now=at)
+    assert data.operators["菲亚梅塔"].mood == 20
+    assert data.calculated_mood_deadline("菲亚梅塔", 24, at) == ready
+    assert data.calculated_mood_rate("菲亚梅塔", at) == -2
+    assert data.calculated_mood("菲亚梅塔", ready) == 24
+    initial = -24 * 3600 / 26436
+    after = ready + timedelta(seconds=1)
+    assert data.calculated_mood_rate("阿罗玛", after) == pytest.approx(initial)
+    # 临时满心情不改变分摊，超过 18 点后只失去刺玫的低心情加成。
+    assert data.calculated_mood_rate(
+        "阿罗玛", at + timedelta(hours=6)
+    ) == pytest.approx(initial + 0.1)
+    scheduled = data.calculated_mood_deadline("阿罗玛", 24, at)
+    for flag in ("fia_retry_after", "fia_charge_confirmed", "execution_failure"):
+        setattr(charge, flag, ready)
+        plan_metadata(data, [charge], now=at)
+        assert data.calculated_mood_rate("阿罗玛", after) == pytest.approx(
+            initial + 0.2
+        )
+        delattr(charge, flag)
+        plan_metadata(data, [charge], now=at)
+        assert data.calculated_mood_deadline("阿罗玛", 24, at) == scheduled
+    plan_metadata(data, [], now=at)
+    # 没有预约时，群回 0.4 和单回 0.75 变为群回 0.15 和单回 0.8。
+    assert data.calculated_mood_rate("阿罗玛", after) == pytest.approx(initial + 0.2)
+    assert data.calculated_mood_deadline("阿罗玛", 24, at) > scheduled
+    assert data.calculated_mood_deadline("菲亚梅塔", 24, at) == ready
+    s.enter_room.assert_not_called()
 
 
 def test_fiammetta_restore_uses_complete_plan_without_map_lookup(work_layout):
@@ -2882,14 +3058,21 @@ def test_overview_waits_for_return_after_secondary_confirmation(staff, delay):
 
     button = None
     s.recog.update.side_effect = advance
-    s.tap = Mock(side_effect=lambda pos, **kw: advance())
+    clicks = []
+
+    def tap(pos, **kw):
+        clicks.append(datetime.now())
+        advance()
+
+    s.tap = Mock(side_effect=tap)
     s.find.side_effect = lambda key, **kw: (1653, 1015) if key == button else None
     s.task.mood_physical_started = True
     if delay is None:
         with pytest.raises(RecognizeError):
             s.tap_confirm(room)
     else:
-        s.tap_confirm(room)
+        clicked_at = s.tap_confirm(room)
+        assert clicks[0] <= clicked_at <= clicks[1]
         assert s._overview.read(5, False).slots[0].name == "伊桑"
         assert s.sleep.call_count == delay
     assert [c.args[0] for c in s.tap.call_args_list] == [(1653, 1015), (1280, 1070)]

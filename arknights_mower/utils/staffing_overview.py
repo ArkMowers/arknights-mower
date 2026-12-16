@@ -1,7 +1,7 @@
 """进驻总览的设施编号、选中房间和同帧驻员读数。"""
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cache, lru_cache
 
@@ -65,6 +65,7 @@ class Slot:
     name: str = ""
     mood: int | None = None
     seconds: int | None = None
+    bar_mood: float | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -506,6 +507,24 @@ def card_product(img, title, y):
     return products.get(label)
 
 
+def _dorm_bar_mood(img, y, index):
+    # 白条和灰底共 116 像素。略过两端图标与边框，遮挡、整条同色均不测速。
+    row = y + 175
+    # 屏幕底部的心情统计和干员休整按钮覆盖后三床，白色图案也可能形似短条。
+    if index >= 2 and row >= 940:
+        return None
+    x = 981 + index * 168
+    line = img[row, x : x + 112, 1]
+    edge = int(np.count_nonzero(line > 195))
+    if not 2 <= edge <= 110:
+        return None
+    if line[: edge - 1].min() < 220 or not np.all(
+        (line[edge + 1 :] >= 110) & (line[edge + 1 :] <= 165)
+    ):
+        return None
+    return (edge + 2) * 24 / 116
+
+
 def read_overview(
     img,
     captured_at,
@@ -542,4 +561,8 @@ def read_overview(
     ):
         return None
     rate = read_overview_recovery_rate(img[620:662, 370:557]) if dorm else None
+    if rate and sum(bool(s.seconds) and s.name != "菲亚梅塔" for s in slots) >= 2:
+        for i, slot in enumerate(slots):
+            if slot.seconds and slot.name != "菲亚梅塔":
+                slots[i] = replace(slot, bar_mood=_dorm_bar_mood(img, y, i))
     return OverviewReading(tuple(slots[:length]), captured_at, product, rate)

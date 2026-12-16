@@ -682,7 +682,9 @@ class TestBaseScheduler(unittest.TestCase):
         solver = BaseSchedulerSolver()
         solver.tasks = []
         solver.drone_room = None
-        solver.op_data = MagicMock()
+        solver.op_data = MagicMock(
+            mood_calculation_enabled=True, operators={}, _fia_charge_room=None
+        )
         solver.op_data.plan = {
             "dormitory_1": [Room("Free", "", []) for _ in range(5)],
             "meeting": [Room("但书", "", [])],

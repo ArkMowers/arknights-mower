@@ -1986,6 +1986,61 @@ def overview_rows(rate, entries):
     ]
 
 
+def test_overview_bar_only_resolves_an_ambiguous_integer_reading():
+    actual = overview_rows(
+        4,
+        [
+            ("琴柳", 24, None),
+            ("芬", 19, 3750),
+            ("香草", 19, 3750),
+            ("黑角", 24, None),
+            ("夜刀", 24, None),
+        ],
+    )
+    stages = {"琴柳": (2, 1)}
+    assert observed_recovery_recipient(actual, stages) is None
+    actual[1]["bar_mood"] = 19.1
+    # 另一条被遮挡时，可见的这一条仍能排除另一种分配。
+    assert observed_recovery_recipient(actual, stages) == "芬"
+    actual[2]["bar_mood"] = 19.8
+    assert observed_recovery_recipient(actual, stages) == "芬"
+    actual[1]["bar_mood"] = 16
+    assert observed_recovery_recipient(actual, stages) is None
+    actual[2]["recovery_seconds"] = 4400
+    assert observed_recovery_recipient(actual, stages) == "芬"
+
+
+def test_confirmed_target_and_provider_can_stay_when_other_beds_change():
+    from arknights_mower.utils.dorm_recovery import direct_recovery_arrival
+
+    names = ("冰酿", "闪灵", "菲亚梅塔", "芬", "香草")
+    actual = rows([(310, None)] * 3 + [(130, 9300), (95, 13000)], names)
+    goal = [*names[:4], "夜刀"]
+    assert direct_recovery_arrival(goal, "芬", actual, {}, "芬")
+    assert not direct_recovery_arrival(goal, "芬", actual, {}, None)
+    goal[0], goal[1] = goal[1], goal[0]
+    assert not direct_recovery_arrival(goal, "芬", actual, {}, "芬")
+
+
+def test_target_reaches_full_while_reading_dorm(solver, monkeypatch):
+    monkeypatch.setattr(config.conf, "test_mood_calculation", True)
+    data = solver.op_data
+    for op in data.operators.values():
+        data.mood_model.observe(op.name, op.mood)
+    read = solver.get_agent_from_room.side_effect
+
+    def finish(*args, **kwargs):
+        result = read(*args, **kwargs)
+        data.mood_model.observe("银灰", 24)
+        return result
+
+    solver.get_agent_from_room.side_effect = finish
+    assert solver.ensure_dorm_recovery_order(ROOM, FINAL)
+    solver.get_agent_from_room.assert_called_once()
+    solver.choose_agent.assert_not_called()
+    solver.tap_confirm.assert_not_called()
+
+
 def test_overview_compares_zero_mood_with_the_room_rate():
     actual = overview_rows(
         2.4,

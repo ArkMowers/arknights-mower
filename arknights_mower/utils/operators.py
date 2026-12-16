@@ -2319,6 +2319,7 @@ class Operators:
 
     def invalidate_dorm_time(self, room):
         """实际宿舍阵容变化后，整房恢复时间等待最终阵容实读。"""
+        self.mood_model.rooms.get(room, {}).pop("recoveryTimers", None)
         for bed in self.all_dorms():
             if bed.position[0] == room:
                 bed.time = None

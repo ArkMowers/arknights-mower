@@ -30,6 +30,25 @@ def _skill_index():
 
 
 @lru_cache(maxsize=None)
+def has_dynamic_recovery(name, stage):
+    """同一阵容内随心情或未满人数变化的宿舍技能。"""
+    from arknights_mower.utils.building_skills import skill_statuses
+
+    return any(
+        status not in ("locked", "replaced")
+        and skill.get("skillIcon")
+        in {
+            "bskill_dorm_all&single",
+            "bskill_dorm_all_tired",
+            "bskill_dorm_all_tired2",
+            "bskill_dorm_unfull",
+            "bskill_dorm_unfull2",
+        }
+        for skill, status in skill_statuses(_skill_index().get(name, ()), stage)
+    )
+
+
+@lru_cache(maxsize=None)
 def is_single_recovery_manager(name):
     # 深靛的描述省略“除自身以外”，两种文本都按指定单人恢复识别。
     return any(
@@ -234,12 +253,29 @@ def _effects_at_stage(skills, stage, *, overview=False):
     )
 
 
+@lru_cache(maxsize=1)
+def _operator_groups():
+    from arknights_mower.utils.mastery_recommendation import get_skill_data
+
+    profiles = get_skill_data().get("training", {}).get("operators", {})
+    return {
+        op["name"]: op.get("groupId") for op in profiles.values() if "groupId" in op
+    }
+
+
+def may_receive_elite_bonus(name):
+    # 旧资源没有阵营字段，无法排除中枢对精英干员的额外恢复。
+    return _operator_groups().get(name, "elite") == "elite"
+
+
 @register_resource_reload
 def clear_dorm_skill_cache():
     global resource_generation
     _skill_index.cache_clear()
+    _operator_groups.cache_clear()
     dorm_skill_options.cache_clear()
     dorm_skill_effects.cache_clear()
+    has_dynamic_recovery.cache_clear()
     is_single_recovery_manager.cache_clear()
     is_group_recovery_manager.cache_clear()
     resource_generation += 1

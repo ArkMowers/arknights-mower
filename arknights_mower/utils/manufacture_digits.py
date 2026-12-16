@@ -37,8 +37,25 @@ def _digit_templates():
     return pixels, ratios
 
 
-def _match_digit(ink, max_error, min_gap):
-    templates = _digit_templates()
+@lru_cache(maxsize=1)
+def _overview_digit_templates():
+    try:
+        atlas = loadres("room/overview_digits", gray=True)
+    except (OSError, cv2.error):
+        return None
+    if getattr(atlas, "shape", None) != (64, 240):
+        return None
+    glyphs = []
+    for digit in np.hsplit(atlas, 10):
+        for cell in np.vsplit(digit, 2):
+            if cell.max() < 180:
+                return None
+            glyphs.extend(_normalize(cv2.inRange(cell, t, 255)) for t in (75, 120, 165))
+    return tuple(map(np.asarray, zip(*glyphs)))
+
+
+def _match_digit(ink, max_error, min_gap, *, overview=False):
+    templates = _overview_digit_templates() if overview else _digit_templates()
     if templates is None:
         return None
     pixels, ratios = templates
@@ -195,7 +212,7 @@ def read_overview_recovery_rate(image) -> float | None:
             text += "+"
         elif 9 <= w <= 18 and 22 <= h <= 24 and 7 <= y <= 11:
             ink = _component_ink(labels, x, y, w, h, label)
-            digit = _match_digit(ink, 0.12, 0.035)
+            digit = _match_digit(ink, 0.12, 0.035, overview=True)
             if digit is None:
                 return None
             text += digit
@@ -231,7 +248,9 @@ def read_overview_timer(image) -> int | None:
             return None
         if abs(x + w / 2 - center) > 5:
             return None
-        digit = _match_digit(_component_ink(labels, x, y, w, h, label), 0.11, 0.035)
+        digit = _match_digit(
+            _component_ink(labels, x, y, w, h, label), 0.11, 0.035, overview=True
+        )
         if digit is None:
             return None
         digits.append(digit)
@@ -269,7 +288,7 @@ def read_overview_mood(image) -> int | None:
                 return None
             digits.append("/")
             continue
-        digit = _match_digit(ink, 0.12, 0.04)
+        digit = _match_digit(ink, 0.12, 0.04, overview=True)
         if digit is None:
             return None
         digits.append(digit)
