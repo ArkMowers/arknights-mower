@@ -895,3 +895,70 @@ def test_reopened_dorm_runtime_guard_preserves_time_and_releases_dependency(kind
     tasks.remove(critical)
     assert not defer_dorm_before_priority_task(work, tasks, "dormitory_1", NOW)
     assert vars(work) == original
+
+
+@pytest.mark.parametrize("kind", CRITICAL_TYPES)
+@pytest.mark.parametrize("overview,budget", [(True, 110), (False, 175)])
+@pytest.mark.parametrize("spare", [0, 1])
+def test_charge_reserves_original_roster_before_leaving_work(
+    overview_data, kind, overview, budget, spare
+):
+    if not overview:
+        overview_data.overview_rooms.clear()
+    charge = task(
+        TaskTypes.FIAMMETTA, plan={"dormitory_1": ["A", "菲亚梅塔"]}, meta_data="A"
+    )
+    assert estimate_task_duration(charge, op_data=overview_data) == timedelta(
+        seconds=budget
+    )
+    critical = task(kind, budget + 60 + spare)
+    tasks = [charge, critical]
+    protect_priority_tasks(tasks, time_now=NOW, op_data=overview_data)
+    assert tasks[0] is (charge if spare else critical)
+    assert charge.plan == {"dormitory_1": ["A", "菲亚梅塔"]}
+    assert overview_data.get_current_room("contact") == ["A"]
+
+
+def test_charge_budget_uses_slow_rooms_and_only_remaining_work_after_exchange(
+    overview_data,
+):
+    charge = task(
+        TaskTypes.FIAMMETTA, plan={"dormitory_1": ["A", "菲亚梅塔"]}, meta_data="A"
+    )
+    operation_timing._work_durations["contact"] = [80]
+    operation_timing._dorm_durations[("dormitory_1", False)] = [70]
+    assert estimate_task_duration(charge, op_data=overview_data) == timedelta(
+        seconds=319
+    )
+    restore = task(TaskTypes.FIAMMETTA, plan={"dormitory_1": ["B"], "contact": ["C"]})
+    assert estimate_task_duration(restore, op_data=overview_data) == timedelta(
+        seconds=220
+    )
+    restore.plan.pop("contact")
+    assert estimate_task_duration(restore, op_data=overview_data) == timedelta(
+        seconds=109
+    )
+
+
+def test_rescue_charge_budgets_observed_work_room(overview_data):
+    charge = task(
+        TaskTypes.FIAMMETTA, plan={"dormitory_1": ["A", "菲亚梅塔"]}, meta_data="A"
+    )
+    charge.fia_restore_actual_room = True
+    overview_data.operators["A"]._current_room = "meeting"
+    assert estimate_task_duration(charge, op_data=overview_data) == timedelta(
+        seconds=125
+    )
+    assert estimate_task_duration(charge, 1.5, overview_data) == timedelta(seconds=270)
+
+
+def test_saved_office_and_dorm_restoration_fits_before_order(overview_data):
+    restore = task(TaskTypes.FIAMMETTA, plan={"dormitory_1": ["B"], "contact": ["C"]})
+    order = task(TaskTypes.RUN_ORDER, 236.4)
+    tasks = [restore, order]
+    assert estimate_task_duration(restore, op_data=overview_data) == timedelta(
+        seconds=75
+    )
+    protect_priority_tasks(tasks, time_now=NOW, op_data=overview_data)
+    assert tasks == [restore, order]
+    assert restore.time == NOW

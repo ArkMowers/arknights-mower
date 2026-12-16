@@ -464,7 +464,9 @@ def test_generated_idle_release_preserves_resting_group(
 
 
 @pytest.mark.parametrize("sample", ["measured", "prediction", "unknown"])
-def test_charge_temporary_roster_preserves_completed_resting_member(incident, sample):
+def test_charge_temporary_roster_preserves_completed_resting_member(
+    incident, sample, monkeypatch
+):
     solver, physical, _ = incident
     data = solver.op_data
     now = datetime.now()
@@ -488,7 +490,19 @@ def test_charge_temporary_roster_preserves_completed_resting_member(incident, sa
     elif sample == "unknown":
         completed.time_stamp = None
 
-    solver.agent_arrange(charge.plan, get_time=True)
+    monkeypatch.setattr(
+        "arknights_mower.solvers.base_schedule.save_current_state", MagicMock()
+    )
+    # 模拟恢复原班前的中断，复核临时离宿的同组干员。
+    arrange = solver.agent_arrange_room
+
+    def interrupt(restoration, room, plan, **kwargs):
+        if not charge.meta_data:
+            return False
+        return arrange(restoration, room, plan, **kwargs)
+
+    solver.agent_arrange_room = interrupt
+    assert solver.agent_arrange(charge.plan, get_time=True) is False
 
     assert physical[ROOM] == ["陈", "菲亚梅塔", "", "", ""]
     correction = solver.agent_get_mood(read_rooms=False, return_plan=True)
@@ -497,13 +511,10 @@ def test_charge_temporary_roster_preserves_completed_resting_member(incident, sa
     assert data.operators["斯卡蒂"].time_stamp is not None
     assert not data.operators["斯卡蒂"].mood_is_prediction
     assert data.group_is_resting("深海")
-    restoration = next(
-        t for t in solver.tasks if t is not charge and t.type == TaskTypes.FIAMMETTA
-    )
-    assert restoration.plan == {ROOM: original}
-    solver.task = restoration
-
-    solver.agent_arrange(restoration.plan, get_time=True)
+    assert charge.plan == {ROOM: original}
+    assert charge.retains_execution
+    solver.agent_arrange_room = arrange
+    solver.agent_arrange(charge.plan, get_time=True)
 
     assert physical[ROOM] == original
     assert data.operators["斯卡蒂"].is_resting()
@@ -586,3 +597,99 @@ def test_departure_below_mood_cap_preserves_only_measured_sample(incident, sampl
     else:
         assert operator.time_stamp is None
         assert dorm_candidate_mood(data, name) is None
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_charge_returns_office_before_restoring_dorm_in_same_dispatch(
+    incident, monkeypatch, interrupted
+):
+    solver, physical, _ = incident
+    data = solver.op_data
+    target = "凯尔希·思衡托"
+    now = datetime.now()
+    data.plan["contact"] = [Room(target, "", [])]
+    data.add(
+        Operator(
+            target,
+            "contact",
+            index=0,
+            current_room="contact",
+            current_index=0,
+            mood=2,
+            time_stamp=now,
+        )
+    )
+    physical["contact"] = [target]
+    data.add(
+        Operator(
+            "菲亚梅塔",
+            ROOM,
+            index=0,
+            current_room=ROOM,
+            current_index=0,
+            mood=24,
+            time_stamp=now,
+        )
+    )
+    data.plan[ROOM][0].agent = physical[ROOM][0] = "菲亚梅塔"
+    data.operators.pop("杜林")
+    original = deepcopy(physical)
+    charge = SchedulerTask(
+        time=now,
+        task_type=TaskTypes.FIAMMETTA,
+        task_plan={ROOM: [target, "菲亚梅塔"]},
+        meta_data=target,
+    )
+    order = SchedulerTask(
+        time=now + timedelta(seconds=236.4),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_1_1",
+    )
+    solver.task, solver.tasks = charge, [charge, order]
+    saved = []
+
+    def checkpoint():
+        saved.append(deepcopy(charge))
+        return True
+
+    monkeypatch.setattr(
+        "arknights_mower.solvers.base_schedule.save_current_state", checkpoint
+    )
+    confirm = solver.tap_confirm.side_effect
+
+    def exchange(room, previous):
+        confirm(room, previous)
+        if charge.meta_data:
+            physical["contact"] = [""]
+            data.operators[target].mood = 24
+        elif room == "contact":
+            physical[ROOM][0] = ""
+
+    solver.tap_confirm.side_effect = exchange
+    arrange = solver.agent_arrange_room
+
+    def arrange_room(restoration, room, plan, **kwargs):
+        if interrupted and not charge.meta_data and room == ROOM:
+            return False
+        return arrange(restoration, room, plan, **kwargs)
+
+    solver.agent_arrange_room = arrange_room
+    result = solver.agent_arrange(charge.plan, get_time=True)
+    assert len(saved) == 1
+    assert not saved[0].meta_data and saved[0].retains_execution
+    assert saved[0].plan == {"contact": [target], ROOM: original[ROOM]}
+    assert saved[0].time == now
+    if interrupted:
+        assert result is False
+        assert charge.plan == {ROOM: original[ROOM]}
+        assert physical["contact"] == [target]
+        solver.agent_arrange_room = arrange
+        solver.agent_arrange(charge.plan, get_time=True)
+    assert not charge.plan
+    assert physical == original
+    assert [c.args[0] for c in solver.tap_confirm.call_args_list] == [
+        ROOM,
+        "contact",
+        ROOM,
+    ]
+    assert solver.tasks == [charge, order]

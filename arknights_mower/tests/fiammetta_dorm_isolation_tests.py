@@ -35,6 +35,7 @@ def test_initial_charge_restoration_reenters_normal_planning(solver, monkeypatch
         scheduler_task.NewsChecker, "get_update_time", lambda: (None, None)
     )
     monkeypatch.setattr(base_schedule, "save_log", MagicMock())
+    monkeypatch.setattr(base_schedule, "save_current_state", MagicMock())
     solver.find_next_task = MethodType(
         base_schedule.BaseSchedulerSolver.find_next_task, solver
     )
@@ -83,8 +84,8 @@ def test_initial_charge_restoration_reenters_normal_planning(solver, monkeypatch
     assert solver.infra_main() is True
     solver.plan_solver.assert_not_called()
     solver.planned = solver.todo_task = solver.collect_notification = False
-    for stage in range(3):
-        if stage == 2:
+    for stage in range(2):
+        if stage == 1:
             Clock.current = datetime(2026, 10, 6, 19, 53, 2, 589686)
         solver.task = None
         solver.infra_main()
@@ -575,7 +576,7 @@ def test_initial_fia_respects_due_critical_tasks(solver, monkeypatch, kind):
     assert tasks[0] is critical
 
 
-def test_initial_fia_restoration_retains_startup_priority(solver):
+def test_initial_fia_restoration_retains_startup_priority(solver, monkeypatch):
     from arknights_mower.utils.scheduler_task import protect_priority_tasks
 
     now = datetime.now()
@@ -584,21 +585,27 @@ def test_initial_fia_restoration_retains_startup_priority(solver):
         task_type=TaskTypes.FIAMMETTA,
         task_plan={ROOM: ["伊内丝", "菲亚梅塔"]},
         initial_fia=True,
+        meta_data="伊内丝",
     )
     ordinary = SchedulerTask(
         time=now - timedelta(minutes=1), task_type=TaskTypes.SHIFT_OFF
     )
     solver.task, solver.tasks = charge, [charge, ordinary]
     original = {ROOM: ["塑心", "冰酿", "泥岩", "菲亚梅塔", "年"]}
-    solver.agent_arrange_room = MagicMock(return_value=original)
+    solver._refresh_fia_candidate_moods = MagicMock()
+    solver._fia_targets_all_full = MagicMock(return_value=False)
+    monkeypatch.setattr(
+        "arknights_mower.solvers.base_schedule.save_current_state", MagicMock()
+    )
+    solver.agent_arrange_room = MagicMock(side_effect=[original, False])
     solver.skip = MagicMock()
-    solver.agent_arrange(charge.plan)
-    restoration = solver.tasks[-1]
-    assert restoration.initial_fia
-    assert restoration.plan == original
-    solver.tasks.remove(charge)
+    assert solver.agent_arrange(charge.plan) is False
+    assert charge.initial_fia and charge.retains_execution
+    assert charge.plan == original
+    assert not charge.meta_data
+    assert charge.time == now
     protect_priority_tasks(solver.tasks)
-    assert solver.tasks[0] is restoration
+    assert solver.tasks == [charge, ordinary]
 
 
 @pytest.mark.parametrize("rescue_startup", [False, True])

@@ -257,6 +257,7 @@ from arknights_mower.utils.scheduler_task import (
     defer_dorm_before_priority_task,
     dorm_rebalance_signature,
     estimate_task_duration,
+    fiammetta_charge_target,
     find_next_task,
     plan_dorm_isolation,
     plan_metadata,
@@ -3865,6 +3866,8 @@ class BaseSchedulerSolver(
             self.tasks[-1].emergency_fia_fallback = fallback is not None
             charge = self.tasks[-1]
             operator = self.op_data.operators[target]
+            if self._emergency_frozen():
+                charge.fia_restore_actual_room = True
             # 只记录回班意图，确认充能并恢复原班后再安排提前回班。
             if (
                 not self._emergency_frozen()
@@ -23469,17 +23472,6 @@ class BaseSchedulerSolver(
             return getattr(self, "_overview", None)
         return None
 
-    @staticmethod
-    def _fiammetta_charge_target(task, room, agents):
-        if (
-            getattr(task, "type", None) == TaskTypes.FIAMMETTA
-            and room.startswith("dormitory_")
-            and isinstance(target := task.meta_data, str)
-            and target not in ("", "_", "Current", "Free", "菲亚梅塔")
-            and agents == [target, "菲亚梅塔"]
-        ):
-            return target
-
     @timed_room
     def agent_arrange_room(
         self,
@@ -23617,9 +23609,7 @@ class BaseSchedulerSolver(
         if event.get("run_order_agents"):
             self._log_facility_arrangement(event)
             return
-        target = self._fiammetta_charge_target(
-            getattr(self, "task", None), room, agents
-        )
+        target = fiammetta_charge_target(getattr(self, "task", None), room, agents)
         if target is not None:
             self._log_facility_arrangement(
                 {
@@ -23741,7 +23731,7 @@ class BaseSchedulerSolver(
                 name for name in agents if name not in ("", "_", "Current", "Free")
             ]
             task = getattr(self, "task", None)
-            target = self._fiammetta_charge_target(task, room, agents)
+            target = fiammetta_charge_target(task, room, agents)
             if unconfirmed:
                 event.pop("run_order_agents", None)
                 event["summary"] = f"{event['label']}：{unconfirmed}"
@@ -24111,7 +24101,7 @@ class BaseSchedulerSolver(
                             if normal_order
                             else self.refresh_current_room(room)
                         )
-                    if "菲亚梅塔" in plan[room] and len(plan[room]) == 2:
+                    if fiammetta_charge_target(self.task, room, plan[room]):
                         new_plan[room] = self.refresh_current_room(room)
                         target = self.op_data.operators[plan[room][0]]
                         working_room = (
@@ -24644,9 +24634,11 @@ class BaseSchedulerSolver(
                                 session.pending_plan = None
                             clicked_at = self.tap_confirm(room, new_plan)
                             if (
-                                self.op_data.mood_calculation_enabled
+                                self.task.type != TaskTypes.FIAMMETTA
+                                and getattr(
+                                    self.op_data, "mood_calculation_enabled", False
+                                )
                                 and isinstance(clicked_at, datetime)
-                                and self.task.type != TaskTypes.FIAMMETTA
                             ):
                                 observation_context["confirmation"] = (
                                     clicked_at,
@@ -25731,6 +25723,17 @@ class BaseSchedulerSolver(
                         failure="跑单原班恢复未完成" if restoring_order else None
                     )
                 return False
+        if new_plan and self.task.type == TaskTypes.FIAMMETTA and self.task.meta_data:
+            # 充能已腾空工作位，原班恢复沿用本次准入和总览会话。
+            self.task.plan = new_plan
+            self.task.meta_data = ""
+            self.task.execution_retained = True
+            if hasattr(self.task, "emergency_original_roster"):
+                self.task.emergency_original_roster = copy.deepcopy(new_plan)
+            self.skip()
+            if save_current_state() is False:
+                logger.warning("充能后未能保存原班名单，继续恢复原班")
+            return self.agent_arrange(new_plan, get_time=get_time)
         if session := getattr(self, "_overview", None):
             session.leave()
         if plan is self.task.plan and getattr(self.task, "arrangement_failures", None):
@@ -25881,24 +25884,7 @@ class BaseSchedulerSolver(
                     )
                 raise
         elif self.task.type == TaskTypes.FIAMMETTA:
-            if new_plan:
-                restoration = SchedulerTask(
-                    time=self.tasks[0].time,
-                    task_plan=new_plan,
-                    task_type=TaskTypes.FIAMMETTA,
-                    initial_fia=getattr(self.task, "initial_fia", False),
-                )
-                for attribute in (
-                    "fia_return_target",
-                    "fia_return_time",
-                    "fia_charge_confirmed",
-                ):
-                    if hasattr(self.task, attribute):
-                        setattr(restoration, attribute, getattr(self.task, attribute))
-                self.tasks.append(restoration)
-                self.skip()
-            else:
-                self._queue_fia_return()
+            self._queue_fia_return()
         refresh_after_central_change(self, central_before)
         if (
             facility_observations

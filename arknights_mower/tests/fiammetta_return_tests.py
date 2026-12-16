@@ -39,7 +39,14 @@ def charged_return(solver, monkeypatch, offline_maintenance, request):
 def finish_restoration(solver, charge, monkeypatch, *, confirmed=True, additional=None):
     solver.task = charge
     charge.fia_charge_confirmed = confirmed
-    charge.plan = {"dormitory_1": ["冰酿", "闪灵", "苍苔", "絮雨", "Free"]}
+    if not additional:
+        charge.meta_data = ""
+        charge.plan = {"dormitory_1": ["冰酿", "闪灵", "苍苔", "絮雨", "Free"]}
+    solver._refresh_fia_candidate_moods = MagicMock()
+    solver._fia_targets_all_full = MagicMock(return_value=False)
+    monkeypatch.setattr(
+        "arknights_mower.solvers.base_schedule.save_current_state", MagicMock()
+    )
     monkeypatch.setattr(solver, "_emergency_frozen", lambda: False)
     monkeypatch.setattr(solver, "_suppress_facility_arrangement", lambda plan: None)
     monkeypatch.setattr(
@@ -66,11 +73,14 @@ def finish_restoration(solver, charge, monkeypatch, *, confirmed=True, additiona
     )
 
     def arrange(restoration, room, plan, **kwargs):
+        if additional and not charge.meta_data:
+            return False
         plan.pop(room)
         return additional or restoration
 
     monkeypatch.setattr(solver, "agent_arrange_room", arrange)
-    solver.agent_arrange(charge.plan)
+    if solver.agent_arrange(charge.plan) is False:
+        return
     solver.tasks[:] = [task for task in solver.tasks if task is not charge]
 
 
@@ -170,6 +180,7 @@ def test_request_carries_through_restoration_and_is_not_queued_twice(
     restoring = next(
         task for task in scheduler.tasks if task.type == TaskTypes.FIAMMETTA
     )
+    assert restoring is charge and restoring.retains_execution
     assert restoring.fia_return_target == "絮雨"
     assert restoring.fia_return_time == requested_time
     assert restoring.fia_charge_confirmed

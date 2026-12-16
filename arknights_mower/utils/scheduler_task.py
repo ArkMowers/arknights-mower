@@ -1097,7 +1097,9 @@ def _uses_overview_budget(task, room, op_data):
     # 训练室需另查岗位和训练状态，重试也可能直接进房。
     return (
         room != "train"
-        and task.type in ORDINARY_ARRANGEMENT_TYPES
+        and (
+            task.type in ORDINARY_ARRANGEMENT_TYPES or task.type == TaskTypes.FIAMMETTA
+        )
         and not getattr(task, "strict_mood_limit", False)
         and not getattr(task, "emergency_staffing", False)
         and not getattr(task, "emergency_takeover", False)
@@ -1150,6 +1152,40 @@ def estimate_dorm_task_minutes(task, room, op_data=None, execution_time=None):
     )
 
 
+def fiammetta_charge_target(task, room, agents):
+    if (
+        getattr(task, "type", None) == TaskTypes.FIAMMETTA
+        and room.startswith("dormitory_")
+        and isinstance(target := task.meta_data, str)
+        and target not in ("", "_", "Current", "Free", "菲亚梅塔")
+        and agents == [target, "菲亚梅塔"]
+    ):
+        return target
+
+
+def _charge_duration(task, room, target, op_data, execution_time):
+    operator = getattr(op_data, "operators", {}).get(target)
+    if operator is None:
+        return timedelta(minutes=3)
+    # 充能和恢复宿舍各一次，原工作位即使现在有人也会被腾空。
+    minutes = 2 * estimate_dorm_task_minutes(task, room, op_data, execution_time)
+    work = (
+        operator.current_room
+        if getattr(task, "fia_restore_actual_room", False)
+        else operator.room
+    )
+    if work and work != room:
+        if work.startswith("dormitory_"):
+            minutes += estimate_dorm_task_minutes(task, work, op_data, execution_time)
+        elif execution_time is not None:
+            minutes += execution_time
+        else:
+            minutes += estimate_work_minutes(
+                work, overview=_uses_overview_budget(task, work, op_data)
+            )
+    return timedelta(minutes=minutes, seconds=10 if execution_time is None else 0)
+
+
 def estimate_task_duration(task, execution_time=None, op_data=None):
     """Estimate queued work from room occupancy and bounded measurements."""
     switching = getattr(
@@ -1169,8 +1205,16 @@ def estimate_task_duration(task, execution_time=None, op_data=None):
         return product_duration
     if task.type == TaskTypes.FURNITURE:
         return timedelta(seconds=FURNITURE_RUN_SECONDS + FURNITURE_EXIT_SECONDS)
-    if task.type in (TaskTypes.FIAMMETTA, TaskTypes.CLUE_PARTY):
+    if task.type == TaskTypes.CLUE_PARTY or (
+        task.type == TaskTypes.FIAMMETTA and not task.plan
+    ):
         return timedelta(minutes=3)
+    if task.type == TaskTypes.FIAMMETTA and len(task.plan) == 1:
+        room, agents = next(iter(task.plan.items()))
+        if target := fiammetta_charge_target(task, room, agents):
+            return product_duration + _charge_duration(
+                task, room, target, op_data, execution_time
+            )
     if not task.plan:
         return product_duration + timedelta(minutes=1)
     if execution_time is not None:
