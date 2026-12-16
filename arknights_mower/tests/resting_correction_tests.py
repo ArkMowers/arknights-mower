@@ -176,6 +176,22 @@ def test_replacements_in_other_working_rooms_are_not_taken(solver):
     busy.assert_not_called()
 
 
+def test_cancelled_recall_keeps_its_bed_and_unrelated_corrections(solver):
+    data = solver.op_data
+    for _ in range(2):
+        plan = {
+            "central": ["歌蕾蒂娅"],
+            "dormitory_1": ["Free"],
+            "room_3_2": ["清流", "Current"],
+        }
+        prefer_resting_replacements(data, plan, lambda _: False)
+        assert plan == {"room_3_2": ["清流", "Current"]}
+    data.operators["薇薇安娜"].current_room = "contact"
+    plan = {"central": ["歌蕾蒂娅"], "dormitory_1": ["Free"]}
+    prefer_resting_replacements(data, plan, lambda _: False)
+    assert plan["central"] == ["歌蕾蒂娅"] and plan["dormitory_1"] == ["Free"]
+
+
 def test_shared_replacement_is_assigned_only_once(solver):
     data = solver.op_data
     data.operators["多萝西"].current_room = ""

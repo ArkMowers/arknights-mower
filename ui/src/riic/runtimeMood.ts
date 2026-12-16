@@ -13,7 +13,7 @@ const byName = new Map(OPERATORS.map(operator => [operator.name, operator]))
 
 type AutomaticTarget = { room: string; target: string; providerPosition: string; targetPosition: string }
 type DormitoryInput = {
-  rooms: Record<string, { singleRecipient?: string }>
+  rooms: Record<string, { singleRecipient?: string; recoveryTimers?: Record<string, { rate: number }> }>
   singleTargets?: Record<string, string>
   automaticTargets?: Record<string, AutomaticTarget>
   versions?: Record<string, number>
@@ -84,10 +84,18 @@ function dormitoryRates(
 
   const evaluate = (scenario: AppConfig, targets?: ReadonlyMap<string, string>, moods = values) =>
     evaluateDormitoryRecovery(scenario, index, moods, config.facilities.dormitories[index] * 1000, targets, false, context)
-  if (!providers.length || !candidates.length) return evaluate(config)
+  const timers = input.rooms[room].recoveryTimers
+  if (!providers.length || candidates.every(operator => timers?.[operator.name])) return evaluate(config)
 
   const recipient = target ?? automaticRoomRecipient(occupants, providers, room, input.automaticTargets ?? {}, position, mood)
   if (!recipient) return evaluate(config)
+  const withoutBonus = () => {
+    const inactive = { ...records }
+    for (const provider of providers) inactive[provider.charId] = withoutOrdinaryBonus(provider)
+    return inactive
+  }
+  // The countdown includes the bonus. Keep ordinary recovery for the other residents.
+  if (timers?.[records[recipient].name]) return evaluate({ ...config, operatorRecords: withoutBonus() })
   const possibleSources = providers.filter(provider => provider.charId !== recipient)
   const knownSources = target ? possibleSources.filter(provider => input.singleTargets?.[provider.name] === records[target].name) : []
   const sources = knownSources.length ? knownSources : possibleSources
@@ -100,8 +108,7 @@ function dormitoryRates(
   }
   const targets = new Map(sources.map(source => [source.charId, recipient]))
   if (providers.length === 1 && Number.isFinite(mood(recipient))) return evaluate(config, targets)
-  const inactive = { ...records }
-  for (const provider of providers) inactive[provider.charId] = withoutOrdinaryBonus(provider)
+  const inactive = withoutBonus()
   if (!Number.isFinite(mood(recipient))) {
     // Count the unfinished recipient for shared effects. Only residents with a baseline publish a rate.
     return evaluate({ ...config, operatorRecords: inactive }, undefined, new Map(values).set(recipient, 0))
@@ -201,7 +208,12 @@ export function rates(input: any) {
     if (!config.facilities.dormitories[index]) continue
     recoveryContext ??= buildRiicGlobalContext(config, undefined, values)
     const recovery = dormitoryRates(config, index, values, recoveryContext, input, automaticTargets, unknown)
-    for (const [id, rate] of recovery.rates) result.rates[id] = -rate
+    const timers = input.rooms[`dormitory_${index + 1}`].recoveryTimers
+    for (const [id, rate] of recovery.rates) {
+      const name = names.get(id)
+      const timer = name && input.moods[name] < 24 ? timers?.[name] : undefined
+      result.rates[id] = -(timer?.rate ?? rate)
+    }
     result.unquantified.push(...recovery.unquantified)
   }
   return {

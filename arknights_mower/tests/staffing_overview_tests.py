@@ -304,6 +304,47 @@ def test_dorm_reading_uses_capture_time_for_recovery(staff, monkeypatch):
     s.read_operator_time.assert_not_called()
 
 
+@pytest.mark.parametrize("second_timer", [False, True])
+def test_dorm_countdown_prevents_repeated_empty_bed_corrections(staff, second_timer):
+    s = staff
+    room = "dormitory_1"
+    data = s.op_data
+    data._mood_frozen_inputs = True
+    data.mood_model.stages["闪灵"] = (2, 1)
+    data.plan["room_3_2"][0].facility = "manufacture"
+    s._overview.room = room
+    now = datetime.now()
+    for op in data.operators.values():
+        data.mood_model.observe(op.name, op.mood, now)
+    # 琴柳和闪灵的单回加成不同。第三床的旧期限已到，仍有实读倒计时。
+    for seconds in (8439, 8432):
+        sampled = datetime.now()
+        slots = (
+            screen.Slot("杜林", 24),
+            screen.Slot("琴柳", 24),
+            screen.Slot("斯卡蒂", 16, seconds),
+            screen.Slot("芬", 12, 18000) if second_timer else screen.Slot("芬", 24),
+            screen.Slot("闪灵", 24),
+        )
+        s._overview.read = Mock(
+            return_value=screen.OverviewReading(slots, sampled, None, 2.4)
+        )
+        s.get_agent_from_room(room, force_mood=True, read_dorm_evidence=True)
+        due = sampled + timedelta(seconds=seconds)
+        assert data.calculated_mood_deadline("斯卡蒂", 24, sampled) == due
+        assert data.calculated_mood("斯卡蒂", due - timedelta(seconds=1)) < 24
+        assert data.calculated_mood("斯卡蒂", due) == 24
+        if second_timer:
+            assert data.calculated_mood("芬", due) == pytest.approx(12 + seconds / 1500)
+            assert data.calculated_mood_deadline("芬", 24, due) == sampled + timedelta(
+                hours=5
+            )
+        assert s.agent_get_mood(read_rooms=False, return_plan=True) == {}
+    assert s.tasks == [s.task]
+    s.enter_room.assert_not_called()
+    s.choose_agent.assert_not_called()
+
+
 def test_fiammetta_restore_uses_complete_plan_without_map_lookup(work_layout):
     s = work_layout
     room = "room_1_2"

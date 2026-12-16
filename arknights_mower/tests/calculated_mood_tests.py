@@ -213,6 +213,57 @@ def test_sync_model_forecasts_one_observed_recipient(
     assert data.operators["芬"].mood == 12 and data.operators["香草"].mood == 4
 
 
+def test_dorm_timer_refines_mood_until_a_roommate_moves(solver, monkeypatch):
+    data = observed_single_room(solver, monkeypatch, "琴柳")
+    value = sync_model(data, NOW)
+    room = "dormitory_1"
+    due = NOW + timedelta(hours=3)
+    with value.apply_room_readings(data, NOW, recovery_deadlines={"芬": due}):
+        value.observe("芬", 12, NOW)
+    assert data.calculated_mood_deadline("芬", 24, NOW, max_hours=2) is None
+    assert data.calculated_mood_deadline("芬", 18, NOW) == NOW + timedelta(minutes=90)
+    assert data.calculated_mood("芬", NOW + timedelta(hours=1)) == 16
+    at = NOW + timedelta(hours=1)
+    value.observe("芬", 16.5, at)
+    assert data.calculated_mood_rate("芬", at) == -3.75
+    assert data.calculated_mood_deadline("芬", 24, at) == due
+    assert data.calculated_mood_deadline("芬", 24, due) == due
+    assert data.calculated_mood_deadline(
+        "芬", 24, due + timedelta(minutes=1)
+    ) == due + timedelta(minutes=1)
+    projected = data.project_arrangements(
+        [{room: ["安赛尔", "黑角", "芬", "香草", "琴柳"]}], now=at
+    )
+    assert "recoveryTimers" not in projected.mood_model.rooms[room]
+    assert data.calculated_mood_deadline("芬", 24, at) == due
+    data.operators["琴柳"].current_room = ""
+    assert "recoveryTimers" not in value.rooms[room]
+    assert data.calculated_mood_rate("芬", at) == -4
+
+
+@pytest.mark.parametrize(
+    "change", ["missing", "expired", "full", "invalidated", "event"]
+)
+def test_recovery_timer_requires_current_evidence(solver, monkeypatch, change):
+    data = observed_single_room(solver, monkeypatch, "琴柳")
+    value = sync_model(data, NOW)
+    due = NOW + timedelta(hours=3)
+    with value.apply_room_readings(data, NOW, recovery_deadlines={"芬": due}):
+        value.observe("芬", 12, NOW)
+    assert value.deadline("芬", 24, NOW) == due
+    at = NOW + timedelta(minutes=1)
+    if change == "invalidated":
+        data.invalidate_dorm_time("dormitory_1")
+    elif change == "event":
+        value.event("charge", {"芬": 10}, at)
+    else:
+        times = {"expired": {"芬": NOW}, "full": {"芬": due}}.get(change, {})
+        with value.apply_room_readings(data, at, recovery_deadlines=times):
+            value.observe("芬", 24 if change == "full" else 13, at)
+    assert value.deadline("芬", 24, at) != due
+    assert "芬" not in value.rooms["dormitory_1"].get("recoveryTimers", {})
+
+
 @pytest.fixture
 def multi_source_room(dorm_solver, monkeypatch):
     from arknights_mower.utils.operators import Operator

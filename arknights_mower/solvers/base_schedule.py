@@ -21703,6 +21703,7 @@ class BaseSchedulerSolver(
 
         # 核实整间名单后一起更新模型，避免按换人途中的临时阵容计算技能。
         batch_dorm = retain_dorm_time and calculated_mood
+        recovery_deadlines = {} if batch_dorm else None
         room_writes = []
         first_sample = None
 
@@ -22147,6 +22148,9 @@ class BaseSchedulerSolver(
                     # 工作间按本次读房统一采样；进房读宿舍时保留各床位的采样时刻。
                     sampled_at = overview.captured_at if overview else datetime.now()
                     first_sample = first_sample or sampled_at
+                    if batch_dorm and update_time and slot_deadline is not None:
+                        # 床位期限可能已按个人上限折算，心情演算只使用本次读到的回满倒计时。
+                        recovery_deadlines[_name] = slot_deadline
                     if update_time:
                         record_kwargs["sampled_at"] = (
                             sampled_at if batch_dorm else first_sample
@@ -22352,7 +22356,9 @@ class BaseSchedulerSolver(
             raise RecognizeError(f"房间 {room} 的总览截图早于心情演算时刻，重新读房")
         batch = (
             self.op_data.mood_model.apply_room_readings(
-                self.op_data, first_sample or datetime.now()
+                self.op_data,
+                first_sample or datetime.now(),
+                recovery_deadlines=recovery_deadlines,
             )
             if calculated_mood
             else nullcontext()

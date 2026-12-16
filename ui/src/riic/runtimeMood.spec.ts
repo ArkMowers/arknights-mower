@@ -88,6 +88,15 @@ describe('one ordinary single-target bonus per dormitory', () => {
     expect(result.automaticTargets).toEqual({})
   })
 
+  it('uses a countdown without assigning the bonus to an untimed roommate', () => {
+    const input = singleRoom(moods, '芬')
+    const room = { ...input.rooms.dormitory_1, recoveryTimers: { 芬: { rate: 3.5 } } }
+    const result = rates({ moods, rooms: { dormitory_1: room } })
+    expect(result.rates).toEqual({ 安赛尔: -4, 琴柳: -4, 芬: -3.5, 香草: -4, 黑角: -4 })
+    expect(result.unquantified).toEqual([])
+    expect(result.automaticTargets).toEqual({})
+  })
+
   it('keeps a measured recipient independent of both an old target and source strength', () => {
     const room = singleRoom(moods, '芬')
     const predicted = rates(singleRoom(moods)).automaticTargets

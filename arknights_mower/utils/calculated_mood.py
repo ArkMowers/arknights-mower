@@ -491,7 +491,7 @@ class CalculatedMood:
         return cached[key]
 
     @contextmanager
-    def apply_room_readings(self, owner, observed_at):
+    def apply_room_readings(self, owner, observed_at, *, recovery_deadlines=None):
         """用旧阵容结算到本次读房，再按核对后的阵容依次校准实读心情。"""
         from arknights_mower.utils.csleep import cancellation_scope, check_cancelled
 
@@ -514,10 +514,12 @@ class CalculatedMood:
                     self.barriers[name] = at
                     self.revision += 1
             for name, value, sampled_at in samples:
-                self.observe(name, value, sampled_at)
+                self.observe(
+                    name, value, sampled_at, recovery_deadlines=recovery_deadlines
+                )
         check_cancelled()
 
-    def observe(self, name, value, observed_at=None):
+    def observe(self, name, value, observed_at=None, *, recovery_deadlines=None):
         observed_at = observed_at or datetime.now()
         if (
             not isinstance(value, (float, int))
@@ -545,6 +547,25 @@ class CalculatedMood:
         ):
             return False
         self.advance(observed_at)
+        room = self.positions.get(name, ("", -1))[0]
+        if room.startswith("dorm") and room in self.rooms:
+            data = self.rooms[room]
+            timers = data.get("recoveryTimers", {})
+            previous = timers.pop(name, None)
+            due = None
+            if recovery_deadlines is not None:
+                due = recovery_deadlines.get(name)
+            elif previous:
+                # 选人页细化心情后，仍按原床位的回满时刻换算。
+                due = datetime.fromisoformat(previous["due"])
+            if due and due > observed_at and value < 24:
+                timers[name] = {
+                    "due": due.isoformat(),
+                    "rate": (24 - value) * 3600 / (due - observed_at).total_seconds(),
+                }
+                data["recoveryTimers"] = timers
+            elif not timers:
+                data.pop("recoveryTimers", None)
         self.moods[name] = float(value)
         if name in self.uncertain_recovery:
             self.uncertain_recovery -= {name}
@@ -570,6 +591,7 @@ class CalculatedMood:
         for key, data in self.rooms.items():
             if key.startswith("dormitory_") and (key == room or name in data["roster"]):
                 data.pop("singleRecipient", None)
+                data.pop("recoveryTimers", None)
                 for resident in data["roster"]:
                     self.single_targets.pop(resident, None)
             data["roster"] = [
@@ -580,6 +602,10 @@ class CalculatedMood:
             roster.insert(max(0, index), name)
         self.barriers[name] = now
         self.revision += 1
+
+    def _discard_recovery_timer(self, name):
+        room = self.positions.get(name, ("", -1))[0]
+        self.rooms.get(room, {}).get("recoveryTimers", {}).pop(name, None)
 
     def begin_event(self, event_id, changes, started_at=None):
         if event_id in self.events or event_id in self.pending_events:
@@ -608,6 +634,7 @@ class CalculatedMood:
             ):
                 self.moods[name] = max(0, min(24, self.moods[name] + delta))
                 self.barriers[name] = now
+                self._discard_recovery_timer(name)
         self.events[event_id] = now
         if len(self.events) > 2048:
             oldest = min(self.events, key=self.events.get)
@@ -625,6 +652,7 @@ class CalculatedMood:
         for pending in self.pending_events.values():
             for name in pending["changes"]:
                 self.moods.pop(name, None)
+                self._discard_recovery_timer(name)
         return self
 
     def _deadline_model(self, name):
@@ -654,6 +682,12 @@ class CalculatedMood:
         now = now or datetime.now()
         if name not in self.moods:
             return None
+        if target == 24:
+            room = self.positions.get(name, ("", -1))[0]
+            timer = self.rooms.get(room, {}).get("recoveryTimers", {}).get(name)
+            if timer:
+                due = max(now, datetime.fromisoformat(timer["due"]))
+                return due if due <= now + timedelta(hours=max_hours) else None
         if not hasattr(_runtime, "deadline_trajectories"):
             _runtime.deadline_trajectories = OrderedDict()
         cached = _runtime.deadline_trajectories
@@ -826,6 +860,15 @@ def sync_model(owner, now=None, *, advance_clock=True):
     }
     from arknights_mower.utils.dorm_recovery import recovery_managers, recovery_roster
 
+    for room, previous in model.rooms.items():
+        timers = previous.get("recoveryTimers")
+        if (
+            timers
+            and room in rooms
+            and previous["roster"] == rosters[room]
+            and all(model.versions.get(n) == versions[n] for n in rosters[room])
+        ):
+            rooms[room]["recoveryTimers"] = timers
     single_targets = {}
     for op in owner.operators.values():
         room = op.current_room

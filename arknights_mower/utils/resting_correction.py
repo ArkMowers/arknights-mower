@@ -451,8 +451,20 @@ def prefer_resting_replacements(op_data, fix_plan, is_busy):
             ] = name
     for room, slots in list(fix_plan.items()):
         for index, name in enumerate(slots):
-            if name in resting and name == current[room][index]:
+            actual = _requested(current, room, index)
+            if actual not in resting:
+                continue
+            if name == actual:
                 slots[index] = "Current"
+            elif name == "Free" and room.startswith("dorm"):
+                # 替班取消了本次召回，连带生成的腾床也应取消。
+                op = op_data.operators[actual]
+                if (
+                    _requested(requested, op.room, op.index) == actual
+                    and not any(actual in row for row in fix_plan.values())
+                    and op_data.get_dorm_by_name(actual)[1] is not None
+                ):
+                    slots[index] = "Current"
         if all(name == "Current" for name in slots):
             del fix_plan[room]
 
