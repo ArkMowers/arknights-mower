@@ -944,15 +944,12 @@ def _dorm_deadline(task, tasks, finish, now, op_data=None, base_ready=False):
         or getattr(task, "dorm_recovery_restore", [])
     ):
         return None
-    return next(
-        (
-            deadline
-            for deadline in _priority_tasks(tasks, op_data)
-            if (task.time <= now or task.time <= deadline.time)
-            and finish >= staffing_deadline(task, deadline, True, base_ready)
-        ),
-        None,
-    )
+    priorities = [
+        pending
+        for pending in _priority_tasks(tasks, op_data)
+        if task.time <= now or task.time <= pending.time
+    ]
+    return blocking_staffing_priority(task, priorities, finish, now, True, base_ready)
 
 
 def defer_dorm_before_priority_task(
@@ -1372,6 +1369,43 @@ def _find_run_order_conflict(tasks, run_order_delay=5, time_now=None, op_data=No
         previous_order = task
 
 
+def staffing_recognizer(scheduler):
+    """初始化全程沿用原跑单提前量，基建画面只用于日常换班避让。"""
+    if (
+        not getattr(scheduler, "_state_restore_complete", True)
+        or getattr(scheduler, "_startup_run_order_check_pending", False)
+        or getattr(scheduler, "_emergency_startup_pending", False)
+        or getattr(scheduler, "defer_backup_plan_until_mood_read", False)
+        or getattr(scheduler, "_initial_staffing_pending", False)
+    ):
+        return None
+    return getattr(scheduler, "recog", None)
+
+
+def _can_use_startup_time(task, priority, now, base_ready):
+    return (
+        base_ready
+        and priority.type == TaskTypes.RUN_ORDER
+        and task.time <= now < priority.time
+        and not getattr(task, "initial_fia", False)
+        and not getattr(task, "initial_staffing", False)
+    )
+
+
+def blocking_staffing_priority(task, priorities, finish, now, has_dorm, base_ready):
+    """逐房复核与派发使用相同的首项截止和相邻任务余量。"""
+    if not priorities:
+        return None
+    first, *remaining = sorted(priorities, key=lambda pending: pending.time)
+    ready = _can_use_startup_time(task, first, now, base_ready)
+    cutoff = staffing_deadline(
+        task, first, has_dorm, ready, remaining[0] if remaining else None
+    )
+    if finish > cutoff or (has_dorm and finish == cutoff):
+        return first
+    return None
+
+
 def staffing_deadline(task, priority, has_dorm, base_ready=False, following=None):
     """在基建内换班可使用启动预留，不改跑单任务时间。"""
     margin = timedelta(seconds=60 if has_dorm else 15)
@@ -1539,9 +1573,7 @@ def _schedule_priority_tasks(
         if next_priority_index is None:
             # 到期关键任务仍先执行；宿舍续行保留一次明确的交回时间。
             finish = start + duration
-            deadline = _dorm_deadline(
-                task, tasks, finish, now, op_data, base_ready and task.time <= now
-            )
+            deadline = _dorm_deadline(task, tasks, finish, now, op_data, base_ready)
             if deadline is not None:
                 task.time = max(now, deadline.time) + timedelta(seconds=1)
             else:
@@ -1600,7 +1632,7 @@ def _schedule_priority_tasks(
                 index += 1
             continue
         # 只在已经到期的换班中复用启动时间，后续专精或相邻订单仍须让行。
-        ready = base_ready and task.time <= now and priority.type == TaskTypes.RUN_ORDER
+        ready = _can_use_startup_time(task, priority, now, base_ready)
         following = successors.get(id(priority))
         has_dorm = any(r.startswith("dormitory_") for r in task.plan)
         deadline = staffing_deadline(task, priority, has_dorm, ready, following)

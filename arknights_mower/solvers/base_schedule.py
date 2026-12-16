@@ -255,6 +255,7 @@ from arknights_mower.utils.scheduler_task import (
     TaskTypes,
     adjust_run_order_for_maintenance,
     blocked_run_order_ids,
+    blocking_staffing_priority,
     defer_dorm_before_priority_task,
     dorm_rebalance_signature,
     estimate_task_duration,
@@ -269,7 +270,7 @@ from arknights_mower.utils.scheduler_task import (
     retain_mastery_backup_tasks,
     scheduling,
     simplify_dorm_fill,
-    staffing_deadline,
+    staffing_recognizer,
     sync_fiammetta_recovery,
     task_view,
     try_add_release_dorm,
@@ -1294,7 +1295,7 @@ class BaseSchedulerSolver(
         protect_priority_tasks(
             self.tasks,
             op_data=getattr(self, "op_data", None),
-            recog=getattr(self, "recog", None),
+            recog=staffing_recognizer(self),
         )
 
     def _schedule_tasks(self, tasks=None):
@@ -1303,7 +1304,7 @@ class BaseSchedulerSolver(
         return scheduling(
             self.tasks if tasks is None else tasks,
             op_data=getattr(self, "op_data", None),
-            recog=getattr(self, "recog", None) if live else None,
+            recog=staffing_recognizer(self) if live else None,
         )
 
     def find_next_task(
@@ -4194,9 +4195,7 @@ class BaseSchedulerSolver(
         # 每次交接重新检查队列，兼容新增/删除任务和专精换人保护。
         tasks = getattr(self, "tasks", [])
         op_data = getattr(self, "op_data", None)
-        protect_priority_tasks(
-            tasks, op_data=op_data, recog=getattr(self, "recog", None)
-        )
+        protect_priority_tasks(tasks, op_data=op_data, recog=staffing_recognizer(self))
         pending = sorted(
             (
                 task
@@ -8376,22 +8375,25 @@ class BaseSchedulerSolver(
 
     def _defer_arrangement_for_priority_task(self, room, plan):
         """下一房操作可能挤占关键任务时，保留原安排并让出调度。"""
-        if (
-            getattr(self, "_product_batch_active", False)
-            or not self._can_defer_arrangement()
-        ):
+        if getattr(self, "_product_batch_active", False):
             return False
         task = self.task
+        if self._unstarted_fia_charge(task, plan):
+            # 复读心情或改为直接进房后，重算充能和原班恢复的完整预算。
+            # 尚未提交的充能让行后仍需复核目标，不能标成已开始执行。
+            if self._arrangement_priority_tasks():
+                self._protect_priority_tasks()
+                return self.tasks[0] is not task or task.time > datetime.now()
+            return False
+        if not self._can_defer_arrangement():
+            return False
         now = datetime.now()
         has_dorm = room.startswith("dormitory_")
         finish = now + self._arrangement_room_budget(room, plan)
-        ready = base_ready_for_run_order(getattr(self, "recog", None), now, config.conf)
-        deadline = None
-        for pending in self._arrangement_priority_tasks():
-            cutoff = staffing_deadline(task, pending, has_dorm, ready)
-            if finish > cutoff or (has_dorm and finish == cutoff):
-                deadline = pending
-                break
+        ready = base_ready_for_run_order(staffing_recognizer(self), now, config.conf)
+        deadline = blocking_staffing_priority(
+            task, self._arrangement_priority_tasks(), finish, now, has_dorm, ready
+        )
         if deadline is None:
             return False
         task.execution_retained = True
@@ -8419,7 +8421,7 @@ class BaseSchedulerSolver(
                 room,
                 datetime.now(),
                 self.op_data,
-                getattr(self, "recog", None),
+                staffing_recognizer(self),
             )
         )
 
@@ -25578,7 +25580,7 @@ class BaseSchedulerSolver(
                         next(iter(self.task.plan)),
                         datetime.now(),
                         self.op_data,
-                        getattr(self, "recog", None),
+                        staffing_recognizer(self),
                     )
                 ):
                     return False
@@ -25695,7 +25697,7 @@ class BaseSchedulerSolver(
                     room,
                     datetime.now(),
                     self.op_data,
-                    getattr(self, "recog", None),
+                    staffing_recognizer(self),
                 )
             ):
                 return False

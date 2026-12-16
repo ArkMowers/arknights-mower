@@ -1199,3 +1199,187 @@ def test_order_conflict_recheck_only_reuses_frame_for_live_queue(
     solver.tasks = [] if startup else tasks
     assert solver._adjust_run_orders(tasks, startup=startup)
     assert tasks[0] is (order if startup else work)
+
+
+@pytest.mark.parametrize("reason", ["refresh", "direct", "due"])
+def test_charge_rechecks_deadline_before_vacating_work(
+    active_base, overview_data, monkeypatch, reason
+):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.staffing_overview import (
+        OverviewFallbackDeferred,
+        StaffingOverview,
+    )
+
+    class Clock(datetime):
+        current = NOW
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    monkeypatch.setattr("arknights_mower.utils.scheduler_task.datetime", Clock)
+    room = "dormitory_1"
+    charge = task(TaskTypes.FIAMMETTA, plan={room: ["A", "菲亚梅塔"]}, meta_data="A")
+    order = trade_order(6)
+    solver = object.__new__(base_schedule.BaseSchedulerSolver)
+    solver.task, solver.tasks = charge, [charge, order]
+    solver.op_data, solver.recog = overview_data, active_base
+    solver._fia_targets_all_full = MagicMock(return_value=False)
+    solver._track_idle_dorm_shift = MagicMock()
+    solver._finish_idle_dorm_shift = MagicMock()
+    solver.enter_room = MagicMock()
+    solver.agent_arrange_room = MagicMock(return_value={})
+    solver._protect_priority_tasks()
+    assert solver.tasks[0] is charge
+
+    def refresh(names):
+        assert names == ["A"]
+        Clock.current += timedelta(seconds=6 if reason == "due" else 2)
+        active_base.capture_started_at = Clock.current
+
+    solver._refresh_fia_candidate_moods = MagicMock(side_effect=refresh)
+    if reason == "direct":
+        session = StaffingOverview(solver)
+        session.pending_plan = charge.plan
+        with pytest.raises(OverviewFallbackDeferred):
+            session.enter_detail(room)
+        assert room not in overview_data.overview_rooms
+    else:
+        assert solver.agent_arrange(charge.plan) is False
+        solver._refresh_fia_candidate_moods.assert_called_once()
+    solver.enter_room.assert_not_called()
+    solver.agent_arrange_room.assert_not_called()
+    assert solver.tasks == [order, charge]
+    assert solver._unstarted_fia_charge(charge, charge.plan)
+    assert overview_data.get_current_room("contact") == ["A"]
+
+    solver.tasks.remove(order)
+    Clock.current = charge.time + timedelta(minutes=4)
+    solver._fia_targets_all_full.return_value = True
+    assert solver.agent_arrange(charge.plan) is True
+    solver.agent_arrange_room.assert_not_called()
+
+
+@pytest.mark.parametrize("phase", ["submitted", "confirmed", "restoring"])
+def test_started_exchange_and_restoration_do_not_yield(
+    active_base, overview_data, phase
+):
+    from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+
+    room = "dormitory_1"
+    charge = task(TaskTypes.FIAMMETTA, plan={room: ["A", "菲亚梅塔"]}, meta_data="A")
+    if phase == "submitted":
+        charge.mood_physical_started = True
+    elif phase == "confirmed":
+        charge.fia_charge_confirmed = True
+    else:
+        charge.meta_data = ""
+        charge.plan = {"contact": ["A"], room: ["B"]}
+    solver = object.__new__(BaseSchedulerSolver)
+    solver.task, solver.tasks = charge, [charge, trade_order(0)]
+    solver.op_data, solver.recog = overview_data, active_base
+    assert not solver._defer_arrangement_for_priority_task(room, charge.plan)
+    assert not solver._defer_overview_fallback(room, charge.plan)
+
+
+@pytest.mark.parametrize("case", ["due", "adjacent"])
+@pytest.mark.parametrize("guard", ["room", "dorm"])
+def test_next_room_respects_due_and_adjacent_orders(
+    active_base, overview_data, monkeypatch, case, guard
+):
+    from arknights_mower.solvers import base_schedule
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    monkeypatch.setattr("arknights_mower.utils.scheduler_task.datetime", Clock)
+    solver = object.__new__(base_schedule.BaseSchedulerSolver)
+    solver.op_data, solver.recog = overview_data, active_base
+    room = "dormitory_1"
+    work = solver.task = task(TaskTypes.SHIFT_ON, -1, {room: ["C"]})
+    work.execution_retained = True
+    first = trade_order(0 if case == "due" else 20)
+    solver.tasks = [work, first]
+    if case == "adjacent":
+        second = task(
+            TaskTypes.RUN_ORDER, 110, {"room_2_1": ["但书"]}, meta_data="room_2_1"
+        )
+        solver.tasks.insert(0, second)
+    operation_timing._dorm_durations[(room, False)] = [50]
+    for _ in range(2):
+        if guard == "room":
+            assert solver._defer_arrangement_for_priority_task(room, work.plan)
+        else:
+            assert defer_dorm_before_priority_task(
+                work, solver.tasks, room, NOW, overview_data, active_base
+            )
+        assert solver.tasks.index(first) < solver.tasks.index(work)
+        assert work.time == NOW - timedelta(seconds=1)
+        assert work.plan == {room: ["C"]}
+    solver.tasks[:] = [work]
+    assert not solver._defer_arrangement_for_priority_task(room, work.plan)
+    assert not defer_dorm_before_priority_task(
+        work, solver.tasks, room, NOW, overview_data, active_base
+    )
+
+
+@pytest.mark.parametrize(
+    "phase",
+    [
+        "_startup_run_order_check_pending",
+        "_emergency_startup_pending",
+        "defer_backup_plan_until_mood_read",
+        "_initial_staffing_pending",
+        "initial_fia",
+        "initial_staffing",
+    ],
+)
+def test_startup_keeps_original_order_margin_until_complete(
+    active_base, overview_data, monkeypatch, phase
+):
+    from arknights_mower.solvers import base_schedule
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    monkeypatch.setattr("arknights_mower.utils.scheduler_task.datetime", Clock)
+    solver = object.__new__(base_schedule.BaseSchedulerSolver)
+    solver.op_data, solver.recog = overview_data, active_base
+    room = "dormitory_1"
+    if phase == "initial_fia":
+        work = task(
+            TaskTypes.FIAMMETTA,
+            plan={room: ["A", "菲亚梅塔"]},
+            meta_data="A",
+            initial_fia=True,
+        )
+    else:
+        work = task(TaskTypes.SELF_CORRECTION, plan={room: ["C"]})
+        if phase == "initial_staffing":
+            work.initial_staffing = True
+        else:
+            setattr(solver, phase, True)
+    order = trade_order(20)
+    solver.task, solver.tasks = work, [work, order]
+    solver._protect_priority_tasks()
+    assert solver.tasks[0] is order
+    work.time = NOW
+    solver.tasks = [work, order]
+    assert solver._defer_arrangement_for_priority_task(room, work.plan)
+    assert solver.tasks[0] is order
+    if phase in ("initial_staffing", "initial_fia"):
+        setattr(work, phase, False)
+    else:
+        setattr(solver, phase, False)
+    work.time = NOW
+    solver._protect_priority_tasks()
+    assert solver.tasks[0] is work
+    assert not solver._defer_arrangement_for_priority_task(room, work.plan)
