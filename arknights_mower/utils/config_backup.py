@@ -483,6 +483,7 @@ def _validate_configuration(files):
             "activity_fallbacks",
             "activity_fallback_end_times",
             "activity_fallback_switch_times",
+            WeeklyPlanManager.SWITCH_ACTIVITY_ENDS_KEY,
         ):
             mapping = weekly.get(key, {})
             if not isinstance(mapping, dict):

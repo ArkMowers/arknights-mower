@@ -21,6 +21,7 @@ class WeeklyPlanManager:
     ACTIVITY_FALLBACKS_KEY = "activity_fallbacks"
     ACTIVITY_FALLBACK_END_TIMES_KEY = "activity_fallback_end_times"
     ACTIVITY_FALLBACK_SWITCH_TIMES_KEY = "activity_fallback_switch_times"
+    SWITCH_ACTIVITY_ENDS_KEY = "activity_switch_bound_ends"
     ACTIVITY_STAGE_END_TIMES_KEY = "activity_stage_end_times"
     INVENTORY_CONFIGS_KEY = "inventory_configs"
     BINDING_REVISIONS_KEY = "activity_binding_revisions"
@@ -199,6 +200,18 @@ class WeeklyPlanManager:
             return yaml.safe_load(f) or {"plans": {}}
 
     def _write_weekly_plans(self, data: dict):
+        # 清空预约、解除绑定或删除方案时，预约所属的活动期随预约一同移除。
+        bound = data.get(self.SWITCH_ACTIVITY_ENDS_KEY)
+        if isinstance(bound, dict):
+            times = data.get(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY)
+            if not isinstance(times, dict):
+                times = {}
+            for key in list(bound):
+                if key not in times:
+                    del bound[key]
+            if not bound:
+                data.pop(self.SWITCH_ACTIVITY_ENDS_KEY)
+
         def dump(f):
             yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
@@ -402,6 +415,7 @@ class WeeklyPlanManager:
                     switch_times.pop(source, None)
                 else:
                     switch_times[source] = switch_time
+                    self._switch_activity_ends(data)[source] = activity_end_ts or 0
         else:
             fallbacks.pop(source, None)
             end_times.pop(source, None)
@@ -476,9 +490,7 @@ class WeeklyPlanManager:
                     start = window.get("startTs")
                     if type(start) is int and 0 < start < end:
                         starts[code] = min(start, starts.get(code, start))
-        # 只有结束时间缓存时无法判断切换时间属于哪一期。
-        if now is not None and starts and starts.keys() == ends.keys():
-            self._discard_previous_activity_switch(data, key, min(starts.values()), now)
+        self._check_switch_activity(data, key, starts, ends, now)
         if ends:
             by_plan[key] = ends
         else:
@@ -489,7 +501,13 @@ class WeeklyPlanManager:
             data.pop(self.ACTIVITY_STAGE_END_TIMES_KEY, None)
         return ends
 
-    def _discard_previous_activity_switch(self, data, key, first_start, now):
+    @classmethod
+    def _switch_activity_ends(cls, data):
+        if not isinstance(data.get(cls.SWITCH_ACTIVITY_ENDS_KEY), dict):
+            data[cls.SWITCH_ACTIVITY_ENDS_KEY] = {}
+        return data[cls.SWITCH_ACTIVITY_ENDS_KEY]
+
+    def _check_switch_activity(self, data, key, starts, ends, now):
         times = data.get(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY)
         if not isinstance(times, dict) or key not in times:
             return
@@ -497,7 +515,25 @@ class WeeklyPlanManager:
             switch = self._timestamp(times[key])
         except ValueError:
             return
-        if switch is not None and switch < first_start <= now:
+        # 旧配置只能从刷新前的方案缓存推断预约所属活动。没有依据时保留预约。
+        bound = self._switch_activity_ends(data)
+        if key not in bound:
+            cached = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
+            previous = cached.get(key) if isinstance(cached, dict) else None
+            if type(previous) is int and previous > 0:
+                bound[key] = previous
+        if not bound.get(key) and ends:
+            bound[key] = max(ends.values())
+        if now is None or not starts or starts.keys() != ends.keys():
+            return
+        first_start = min(starts.values())
+        bound_end = bound.get(key)
+        if (
+            type(bound_end) is int
+            and 0 < bound_end < first_start <= now
+            and switch is not None
+            and switch < first_start
+        ):
             del times[key]
             if not times:
                 data.pop(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY)

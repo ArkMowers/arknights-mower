@@ -173,7 +173,9 @@ Selected activity end times are cached per plan and stage, retained across resou
 
 Frontend activity options and inventory suggestions reload at the game-day reset and on installed resource-version changes. Resource changes also refresh plan-end metadata. Refreshing plan metadata preserves inventory drafts and selected stages. A custom switch time takes precedence over the plan’s last activity end time.
 
-When saving a plan or checking a scheduled switch, Mower clears a custom time that precedes every selected activity opening once the earliest of those activities has started. If a selected activity has only a cached end time, Mower retains the custom time. The destination plan and the [shop completion setting](#activity-shop-plan-switch) stay in place.
+Setting a custom switch time saves the latest selected activity end alongside the time in `weekly_plans.yml` under `activity_switch_bound_ends`. A value of zero means that the end is unknown until a stage window becomes available. Older configurations use the plan’s cached end before refresh when available. Refreshing stage data or editing a plan preserves the end associated with the custom time. Clearing the time or removing its binding also removes that end.
+
+On a plan save or a scheduled check, Mower discards the custom time only when both it and the associated end precede the earliest selected opening, that opening has arrived and every tracked activity stage has a known opening time. Otherwise the schedule still applies. A late check executes a due switch set for the same activity even if it was scheduled before opening. The destination plan and the [shop completion setting](#activity-shop-plan-switch) stay in place.
 
 [Expired source plan cleanup](../../.agents/notes/archived/bug-fix/2026-10-09-expired-activity-plan-cleanup.md) records the decision and focused verification.
 
