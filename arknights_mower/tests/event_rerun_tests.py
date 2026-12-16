@@ -310,6 +310,56 @@ def test_ordinary_keeps_device_io_after_deadline_during_battle(
     assert record.load_event_rerun_progress("act46sre:100") == {"OS-1": "completed"}
 
 
+@pytest.mark.parametrize(
+    "after_unexpected, reason",
+    [
+        ([Scene.OPERATOR_ONGOING, Scene.OPERATOR_FINISH], None),
+        ([Scene.OPERATOR_FAILED], "代理作战失败"),
+        ([Scene.INFRA_TODOLIST], "代理作战未能确认结算"),
+    ],
+)
+def test_rerun_rechecks_unexpected_scene_and_retries_unsettled_battle_next_run(
+    scheduler, monkeypatch, after_unexpected, reason
+):
+    owner, _ = scheduler
+    key = event()["key"]
+    navigator = MagicMock()
+    monkeypatch.setattr(runner, "NavigationSolver", lambda *_: navigator)
+    owner.recog.gray = np.full((1080, 1920), 255, dtype=np.uint8)
+    for method in ("check_current_focus", "tap", "tap_element", "sleep"):
+        monkeypatch.setattr(OperationSolver, method, MagicMock())
+    monkeypatch.setattr(OperationSolver, "number", MagicMock(return_value=1))
+    monkeypatch.setattr(OperationSolver, "find", MagicMock(return_value=None))
+    drops = MagicMock()
+    monkeypatch.setattr(OperationSolver, "_record_batch_drops", drops)
+    start = [Scene.OPERATOR_BEFORE] * 2 + [Scene.OPERATOR_SELECT]
+    success = [*start, Scene.OPERATOR_FINISH]
+    owner.recog.get_scene.side_effect = [
+        *start,
+        Scene.OPERATOR_ONGOING,
+        Scene.INFRA_TODOLIST,
+        *after_unexpected,
+        *success,
+    ]
+    assert runner.run_event_rerun(owner, lambda: owner.deadline)
+    assert [call.args[0] for call in navigator.run.call_args_list] == ["OS-1", "OS-10"]
+    reasons = {}
+    assert record.event_rerun_status(key, failure_reasons=reasons) == {
+        "OS-1": "failed" if reason else "completed",
+        "OS-10": "completed",
+    }
+    assert reasons == ({"OS-1": reason} if reason else {})
+    assert drops.call_count == (1 if reason else 2)
+
+    owner.recog.get_scene.side_effect = success
+    if reason:
+        assert runner.run_event_rerun(owner, lambda: owner.deadline)
+        assert navigator.run.call_args.args == ("OS-1",)
+    assert runner.run_event_rerun(owner, lambda: owner.deadline) is None
+    assert drops.call_count == 2
+    assert record.event_rerun_status(key) == {"OS-1": "completed", "OS-10": "completed"}
+
+
 def test_unconfirmed_attempt_stays_claimed_after_new_scheduler(scheduler, monkeypatch):
     owner, clock = scheduler
 

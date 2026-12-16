@@ -267,6 +267,30 @@ def test_ordinary_backup_import_retains_obsolete_configuration_paths(
     assert legacy.read_bytes() == b"obsolete configuration"
 
 
+def test_weekly_switch_bound_end_survives_restore_and_rejects_invalid_values(storage):
+    weekly = (
+        "plans: {活动: [{weekday: 周一, stage: ['UR-5']}], 常规: []}\n"
+        "activity_fallbacks: {活动: 常规}\n"
+        "activity_fallback_switch_times: {活动: 99}\n"
+        "activity_switch_bound_ends: {活动: 300}\n"
+        "activity_switch_bound_events: {活动: [act47sre]}\n"
+    )
+    backup.import_configuration(incoming(**{"weekly_plans.yml": weekly}))
+    assert (
+        backup.read_archive(backup.export_archive())["weekly_plans.yml"]
+        == weekly.encode()
+    )
+    with pytest.raises(ValueError, match="活动切换时间"):
+        backup.import_configuration(
+            incoming(**{"weekly_plans.yml": weekly.replace("300", "false")})
+        )
+    with pytest.raises(ValueError, match="活动标识"):
+        backup.import_configuration(
+            incoming(**{"weekly_plans.yml": weekly.replace("act47sre", "false")})
+        )
+    assert config.weekly_plans_path.read_bytes() == weekly.encode()
+
+
 @pytest.mark.parametrize("content", ["{", "{}"])
 def test_invalid_growth_archive_rejected_before_writes(storage, content):
     before = config.conf_path.read_bytes()

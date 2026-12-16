@@ -21,6 +21,8 @@ class WeeklyPlanManager:
     ACTIVITY_FALLBACKS_KEY = "activity_fallbacks"
     ACTIVITY_FALLBACK_END_TIMES_KEY = "activity_fallback_end_times"
     ACTIVITY_FALLBACK_SWITCH_TIMES_KEY = "activity_fallback_switch_times"
+    SWITCH_ACTIVITY_ENDS_KEY = "activity_switch_bound_ends"
+    SWITCH_EVENTS_KEY = "activity_switch_bound_events"
     ACTIVITY_STAGE_END_TIMES_KEY = "activity_stage_end_times"
     INVENTORY_CONFIGS_KEY = "inventory_configs"
     BINDING_REVISIONS_KEY = "activity_binding_revisions"
@@ -199,6 +201,20 @@ class WeeklyPlanManager:
             return yaml.safe_load(f) or {"plans": {}}
 
     def _write_weekly_plans(self, data: dict):
+        # 清空预约、解除绑定或删除方案时，预约所属的活动期随预约一同移除。
+        times = data.get(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY)
+        if not isinstance(times, dict):
+            times = {}
+        for field in (self.SWITCH_ACTIVITY_ENDS_KEY, self.SWITCH_EVENTS_KEY):
+            bound = data.get(field)
+            if not isinstance(bound, dict):
+                continue
+            for key in list(bound):
+                if key not in times:
+                    del bound[key]
+            if not bound:
+                data.pop(field)
+
         def dump(f):
             yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
@@ -393,7 +409,12 @@ class WeeklyPlanManager:
                 return False
         if target:
             fallbacks[source] = target
-            self._remember_activity_stage_ends(data, source, plans[source])
+            self._refresh_activity_windows(
+                data,
+                source,
+                plans[source],
+                bind_switch=switch_time is not _UNSET and switch_time is not None,
+            )
             activity_end_ts = self._activity_end_ts_for_plan_data(plans[source])
             if activity_end_ts is not None:
                 end_times[source] = activity_end_ts
@@ -402,6 +423,7 @@ class WeeklyPlanManager:
                     switch_times.pop(source, None)
                 else:
                     switch_times[source] = switch_time
+                    self._switch_activity_ends(data)[source] = activity_end_ts or 0
         else:
             fallbacks.pop(source, None)
             end_times.pop(source, None)
@@ -444,8 +466,10 @@ class WeeklyPlanManager:
             self._plan_stage_ids(plan_data),
         )
 
-    def _remember_activity_stage_ends(self, data, key, plan_data, stages=None):
-        """保留所选活动关卡的结束时间，供资源移除窗口后清理原方案。"""
+    def _refresh_activity_windows(
+        self, data, key, plan_data, stages=None, *, now=None, bind_switch=False
+    ):
+        """保留所选活动关卡的结束时间，保存或调度时清理早于本期的切换时间。"""
         from arknights_mower.data import stage_data_full
 
         selected = set(self._plan_stage_ids(plan_data))
@@ -461,6 +485,8 @@ class WeeklyPlanManager:
             if isinstance(previous, dict)
             else {}
         )
+        starts = {}
+        events = set()
         for stage in list(stage_data_full) if stages is None else stages:
             code = stage.get("id") or stage.get("code")
             window = stage.get("endTs")
@@ -472,6 +498,24 @@ class WeeklyPlanManager:
                 end = window.get("endTs")
                 if type(end) is int and end > 0:
                     ends[code] = end
+                    start = window.get("startTs")
+                    if type(start) is int and 0 < start < end:
+                        starts[code] = min(start, starts.get(code, start))
+                        # 同一期活动的普通关和 EX 关属于不同区域。
+                        zone = stage.get("zoneId") or ""
+                        events.add(
+                            zone.partition("_zone")[0]
+                            or stage.get("zoneNameSecond")
+                            or code
+                        )
+        if bind_switch:
+            if not isinstance(data.get(self.SWITCH_EVENTS_KEY), dict):
+                data[self.SWITCH_EVENTS_KEY] = {}
+            data[self.SWITCH_EVENTS_KEY][key] = (
+                sorted(events) if starts.keys() == ends.keys() else []
+            )
+        else:
+            self._check_switch_activity(data, key, starts, ends, events, now)
         if ends:
             by_plan[key] = ends
         else:
@@ -481,6 +525,49 @@ class WeeklyPlanManager:
         else:
             data.pop(self.ACTIVITY_STAGE_END_TIMES_KEY, None)
         return ends
+
+    @classmethod
+    def _switch_activity_ends(cls, data):
+        if not isinstance(data.get(cls.SWITCH_ACTIVITY_ENDS_KEY), dict):
+            data[cls.SWITCH_ACTIVITY_ENDS_KEY] = {}
+        return data[cls.SWITCH_ACTIVITY_ENDS_KEY]
+
+    def _check_switch_activity(self, data, key, starts, ends, events, now):
+        times = data.get(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY)
+        if not isinstance(times, dict) or key not in times:
+            return
+        try:
+            switch = self._timestamp(times[key])
+        except ValueError:
+            return
+        # 旧配置只能从刷新前的方案缓存推断预约所属活动。没有依据时保留预约。
+        bound = self._switch_activity_ends(data)
+        if key not in bound:
+            cached = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
+            previous = cached.get(key) if isinstance(cached, dict) else None
+            if type(previous) is int and previous > 0:
+                bound[key] = previous
+        if not bound.get(key) and ends:
+            bound[key] = max(ends.values())
+        if now is None or not starts or starts.keys() != ends.keys():
+            return
+        first_start = min(starts.values())
+        if switch is None or switch >= first_start:
+            return
+        bindings = data.get(self.SWITCH_EVENTS_KEY)
+        original = bindings.get(key) if isinstance(bindings, dict) else None
+        replaced = (
+            isinstance(original, list)
+            and bool(original)
+            and all(isinstance(event, str) and event.strip() for event in original)
+            and events.isdisjoint(original)
+        )
+        # 活动已全部换掉时，旧预约可能在新活动开放前就到期。
+        bound_end = bound.get(key)
+        if replaced or (type(bound_end) is int and 0 < bound_end < first_start <= now):
+            del times[key]
+            if not times:
+                data.pop(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY)
 
     @classmethod
     def _remove_activity_bindings(cls, data, source, expired):
@@ -535,7 +622,10 @@ class WeeklyPlanManager:
             detected_end_ts if detected_end_ts is not None else stored_end_ts
         )
         before = deepcopy(data)
-        stage_ends = self._remember_activity_stage_ends(data, source, plan_data, stages)
+        current_ts = self._current_server_timestamp() if now is None else int(now)
+        stage_ends = self._refresh_activity_windows(
+            data, source, plan_data, stages, now=current_ts
+        )
         if detected_end_ts is not None and detected_end_ts != stored_end_ts:
             end_times[source] = detected_end_ts
             data[self.ACTIVITY_FALLBACK_END_TIMES_KEY] = end_times
@@ -543,7 +633,6 @@ class WeeklyPlanManager:
             self._write_weekly_plans(data)
         custom_switch_ts = self.get_activity_fallback_switch_times().get(source)
         switch_ts = custom_switch_ts or activity_end_ts
-        current_ts = self._current_server_timestamp() if now is None else int(now)
         if switch_ts is None or switch_ts > current_ts:
             return None
         if not self.set_active_plan(target):
@@ -559,7 +648,7 @@ class WeeklyPlanManager:
                     ]
             data["plans"][source] = cleaned
             self._remove_activity_bindings(data, source, expired)
-            remaining_ends = self._remember_activity_stage_ends(
+            remaining_ends = self._refresh_activity_windows(
                 data, source, cleaned, stages
             )
             if remaining_ends:
@@ -670,7 +759,9 @@ class WeeklyPlanManager:
         raw_fallbacks = data.get(self.ACTIVITY_FALLBACKS_KEY)
         fallbacks = dict(raw_fallbacks) if isinstance(raw_fallbacks, dict) else {}
         if key in fallbacks:
-            self._remember_activity_stage_ends(data, key, plan_data)
+            self._refresh_activity_windows(
+                data, key, plan_data, now=self._current_server_timestamp()
+            )
             raw_end_times = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
             end_times = dict(raw_end_times) if isinstance(raw_end_times, dict) else {}
             activity_end_ts = self._activity_end_ts_for_plan_data(plan_data)
