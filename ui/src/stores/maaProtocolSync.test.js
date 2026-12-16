@@ -54,6 +54,7 @@ describe('MAA reward and long task config', () => {
     store.maa_event_shop = {
       enable: true,
       blacklist: ['家具'],
+      rerun_blacklist: ['act47sre'],
       switch_source: '活动方案'
     }
     await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledOnce())
@@ -91,6 +92,7 @@ describe('MAA reward and long task config', () => {
     expect(store.rcl.clear_store).toBe(true)
     expect(store.paradox.scripts).toEqual([{ id: 'a'.repeat(64) }])
     expect(store.maa_event_shop.switch_source).toBe('活动方案')
+    expect(store.maa_event_shop.rerun_blacklist).toEqual(['act47sre'])
   })
   it('defaults missing signin switch to off when loading old config', async () => {
     setup()

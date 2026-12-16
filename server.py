@@ -3621,15 +3621,13 @@ def delete_maa_copilot(library, script_id):
 @require_token
 def maa_event_shop_navigation():
     from arknights_mower.utils.config.weekly_plan_loader import get_weekly_plan_manager
-    from arknights_mower.utils.maa_event_shop import activity_shops
+    from arknights_mower.utils.maa_event_shop import activity_shops, rerun_choices
 
     with backup_lock:
         try:
-            return {
-                "shops": activity_shops(
-                    get_weekly_plan_manager()._current_server_timestamp()
-                )
-            }
+            now = get_weekly_plan_manager()._current_server_timestamp()
+            shops = activity_shops(now)
+            return {"shops": shops, **rerun_choices(now, shops)}
         except (ValueError, OSError):
             logger.exception("读取活动商店资源失败")
             return {"message": "活动商店资源无效，请更新资源包"}, 400

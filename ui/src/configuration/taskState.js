@@ -393,9 +393,13 @@ export function taskSummary(config, id, now = new Date()) {
       return stageSummary(config, now)
     case 'event-shop': {
       const blacklist = config.maa_event_shop?.blacklist
-      return Array.isArray(blacklist) && blacklist.length
-        ? `黑名单 ${blacklist.length} 项`
-        : '兑换全部有限商品'
+      const reruns = config.maa_event_shop?.rerun_blacklist
+      return (
+        joinParts(
+          blacklist?.length ? `黑名单 ${blacklist.length} 项` : '',
+          reruns?.length ? `复刻设置 ${reruns.length} 期` : ''
+        ) || '兑换全部有限商品'
+      )
     }
     case 'depot': {
       const first = Array.isArray(config.skland_info) ? config.skland_info[0] : null

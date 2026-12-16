@@ -251,6 +251,7 @@ export const useConfigStore = defineStore('config', () => {
   const eventShopDefaults = () => ({
     enable: false,
     blacklist: ['数据增补条', '数据增补仪', '家具零件'],
+    rerun_blacklist: [],
     switch_source: ''
   })
   const maa_event_shop = ref(eventShopDefaults())

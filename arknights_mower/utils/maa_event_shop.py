@@ -3,10 +3,12 @@
 import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StrictInt, model_validator
 
+from arknights_mower import __rootdir__
 from arknights_mower.data import stage_data_full
 from arknights_mower.utils.resource_pkg import resource_pkg_path
 
@@ -14,6 +16,15 @@ SHOP_TASK = "SS@Store@Begin"
 SHOP_SWIPE = "SS@Store@Swipe"
 SHOP_PURCHASE = "SS@Store@PurchaseSelected"
 SHOP_SWIPE_LIMIT = 10
+
+# MAA 按名称包含关系匹配，干员名也会匹配该干员的信物。
+RETURNING_OPERATORS = ("柏喙", "图耶", "埃拉托")
+
+# 商品名称可能只显示时装名。往期时装不随原活动复刻，按商店期次登记。
+SHOP_OUTFIT_NAMES = {
+    ("act55side", 1793487600): ("淡金庆典", "遥乡之径"),
+    ("act56side", 1796166000): ("未完成的礼物",),
+}
 
 
 @dataclass
@@ -114,6 +125,12 @@ class ShopNavigation(BaseModel):
     start_ts: StrictInt = Field(ge=1)
     end_ts: StrictInt = Field(ge=1)
     reward_end_ts: StrictInt | None = None
+    operator_token_names: list[Annotated[str, Field(min_length=1, max_length=128)]] = (
+        Field(default_factory=list, max_length=16)
+    )
+    furniture_names: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=list, max_length=64
+    )
     token_ids: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_]+$")]] = Field(
         default_factory=list, max_length=16
     )
@@ -181,6 +198,43 @@ def activity_shops(now):
     return list(result.values())
 
 
+def rerun_choices(now, shops):
+    """首开和复刻共用活动编号。完整关卡表中，只有未结束的限时关卡保留时间窗。"""
+    names = {}
+    ends = {}
+    for stage in stage_data_full:
+        if stage.get("stageType") != "ACTIVITY":
+            continue
+        match = re.fullmatch(
+            r"(act[0-9]+)(side|sre)_zone[0-9]+", stage.get("zoneId") or ""
+        )
+        if not match:
+            continue
+        key = match[1] + "sre"
+        name = stage.get("zoneNameSecond")
+        if name:
+            names.setdefault(key, name)
+        if match[2] == "sre":
+            window = stage.get("endTs")
+            end = window.get("endTs") if isinstance(window, dict) else None
+            ends[key] = max(ends.get(key, 0), end if type(end) is int else 0)
+    for shop in shops:
+        key = shop["activity_id"]
+        if key.endswith("sre"):
+            names[key] = shop["activity"]
+            ends[key] = shop["end_ts"]
+    ended = {key for key, end in ends.items() if end <= now}
+    return {
+        "reruns": [
+            {"id": key, "name": name, "end_ts": ends.get(key)}
+            for key, name in names.items()
+            if key not in ended
+        ],
+        "ended_reruns": sorted(ended),
+        "now": now,
+    }
+
+
 def select_shop(manager, now):
     shops = activity_shops(now)
     if not shops:
@@ -209,10 +263,50 @@ def shop_identity(shop):
     return shop["activity_id"], shop["start_ts"]
 
 
-def shop_params(conf):
+def _product_source(shop, previous_shop):
+    # 旧独立包仍决定商店和开放时间。只补充同一期且两个名称字段均未引入时的商品名。
+    # 导航后清单被撤回时，不能重新启用旧包兼容逻辑。
+    if any(
+        field in entry
+        for entry in (shop, previous_shop or {})
+        for field in ("operator_token_names", "furniture_names")
+    ):
+        return shop
+    path = Path(__rootdir__) / "data/event_shop.json"
+    if path.is_file():
+        for item in json.loads(path.read_text("utf-8")):
+            if shop_identity(item) == shop_identity(shop):
+                return ShopNavigation.model_validate(item).model_dump(
+                    exclude_unset=True
+                )
+    return shop
+
+
+def shop_params(conf, shop, *, previous_shop=None):
+    keywords = list(conf.blacklist)
+    if shop["activity_id"] in conf.rerun_blacklist:
+        keywords.extend(["当期信物", "当期家具"])
+    products = (
+        _product_source(shop, previous_shop)
+        if "当期信物" in keywords or "当期家具" in keywords
+        else shop
+    )
+    groups = {
+        "当期信物": products.get("operator_token_names"),
+        "往期干员及信物": RETURNING_OPERATORS,
+        "往期干员信物": [f"{name}的信物" for name in RETURNING_OPERATORS],
+        "当期家具": products.get("furniture_names"),
+        "当期皮肤": ["时装", "皮肤", *SHOP_OUTFIT_NAMES.get(shop_identity(shop), ())],
+    }
+    blacklist = []
+    for keyword in keywords:
+        names = groups.get(keyword, [keyword])
+        if not names:
+            return None
+        blacklist.extend(names)
     return {
         "task_names": [SHOP_TASK],
-        "params": {"event_shop": {"blacklist": conf.blacklist}},
+        "params": {"event_shop": {"blacklist": list(dict.fromkeys(blacklist))}},
     }
 
 

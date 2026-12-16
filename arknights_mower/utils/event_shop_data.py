@@ -54,8 +54,44 @@ def button_rect(chain, *, reference_size=FRAME):
     return left, top, right, bottom
 
 
+def _shop_products(activity_table, activity_id, items, furnitures):
+    rewards = [
+        reward
+        for mission in activity_table.get("missionData", [])
+        if mission["missionGroup"] == activity_id
+        for reward in mission["rewards"]
+    ]
+    tokens = {
+        items["p_" + reward["id"]]["name"]
+        for reward in rewards
+        if reward["type"] == "CHAR" and "p_" + reward["id"] in items
+    }
+    # 活动任务和商店分发同一套家具。排除任务赠品和家具商店出售的部分。
+    gifts = {reward["id"] for reward in rewards if reward["type"] == "FURN"}
+    themes = {furnitures[key]["themeId"] for key in gifts if key in furnitures}
+    furniture = {
+        item["name"]
+        for key, item in furnitures.items()
+        if item["themeId"]
+        and item["themeId"] in themes
+        and item["obtainApproach"] == "活动获得"
+        and key not in gifts
+    }
+    return {
+        **({"operator_token_names": sorted(tokens)} if tokens else {}),
+        **({"furniture_names": sorted(furniture)} if furniture else {}),
+    }
+
+
 def compile_activity_shops(
-    activity_table, *, zones, stages, zone_windows=None, items=None, now=None
+    activity_table,
+    *,
+    zones,
+    stages,
+    zone_windows=None,
+    items=None,
+    furnitures=None,
+    now=None,
 ):
     """生成已开放和下一期已预载的 SS 导航信息。"""
     basic = activity_table.get("basicInfo")
@@ -172,6 +208,7 @@ def compile_activity_shops(
                 "entry_names": sorted(set(titles.values())),
                 "chapters": chapter_titles,
                 **({"chapter_windows": chapter_windows} if chapter_windows else {}),
+                **_shop_products(activity_table, activity_id, items, furnitures or {}),
                 "token_ids": sorted(tokens),
                 **({"token_icon_ids": aliases} if aliases else {}),
             }
@@ -187,6 +224,7 @@ def write_event_shop_data(
     stages,
     zone_windows=None,
     items=None,
+    furnitures=None,
     now=None,
 ):
     shops = compile_activity_shops(
@@ -195,6 +233,7 @@ def write_event_shop_data(
         stages=stages,
         zone_windows=zone_windows,
         items=items,
+        furnitures=furnitures,
         now=now,
     )
     Path(output).write_text(

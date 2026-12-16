@@ -1258,7 +1258,16 @@ export function createPreviewAdapter(data, requests = []) {
       '/report/recycling_settings': () => clone(data.incomeSettings),
       // 离线示例仅提供默认预设，不读取 MAA 文件或建立连接。
       '/maa-conn-preset': () => ['General'],
-      '/maa-event-shop': () => ({ shops: [] }),
+      '/maa-event-shop': () => ({
+        shops: [],
+        reruns: [
+          { id: 'act56sre', name: '星星不愿入睡', end_ts: null },
+          { id: 'act55sre', name: '时间啊，向前！', end_ts: null },
+          { id: 'act52sre', name: '昨日海', end_ts: null }
+        ],
+        ended_reruns: [],
+        now: Math.floor(Date.now() / 1000)
+      }),
       '/maa-paradox': () => ({ scripts: clone(copilotLibraries.paradox) }),
       '/maa-copilot': () => ({ scripts: clone(copilotLibraries.copilot) }),
       '/sss-copilot': () => ({

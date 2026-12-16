@@ -114,6 +114,253 @@ def setup_shop(scheduler):
     scheduler.device = MagicMock()
 
 
+@pytest.mark.parametrize(
+    "saved,expected",
+    [
+        (["当期信物"], ["天空盒的信物"]),
+        (["当期皮肤"], ["时装", "皮肤"]),
+        (["往期干员及信物"], ["柏喙", "图耶", "埃拉托"]),
+        (
+            ["往期干员信物", "头像", "名片主题", "芯片"],
+            ["柏喙的信物", "图耶的信物", "埃拉托的信物", "头像", "名片主题", "芯片"],
+        ),
+        (["当期家具"], ["行星转椅", "打蛋器停机坪"]),
+        (
+            ["家具零件", "当期信物", "行星转椅", "当期家具", "数据增补"],
+            ["家具零件", "天空盒的信物", "行星转椅", "打蛋器停机坪", "数据增补"],
+        ),
+    ],
+)
+def test_shop_expands_current_products_only_for_maa(
+    scheduler, navigation, manager, monkeypatch, saved, expected
+):
+    setup_shop(scheduler)
+    navigation.write_text(
+        json.dumps(
+            [
+                {
+                    **ENTRY,
+                    "operator_token_names": ["天空盒的信物"],
+                    "furniture_names": ["行星转椅", "打蛋器停机坪"],
+                }
+            ]
+        )
+    )
+    settings = base_schedule.config.conf.maa_event_shop
+    settings.blacklist = saved.copy()
+    monkeypatch.setattr(EventShopNavigation, "run", lambda *a: True)
+    scheduler.MAA.running.return_value = False
+    scheduler.run_maa_event_shop(lambda: datetime.now() + timedelta(hours=2))
+    scheduler.MAA.append_task.assert_called_once_with(
+        "Custom",
+        {
+            "task_names": ["SS@Store@Begin"],
+            "params": {"event_shop": {"blacklist": expected}},
+        },
+    )
+    assert settings.blacklist == saved
+
+
+def test_outfit_names_belong_to_one_shop_edition():
+    settings = Conf(maa_event_shop={"blacklist": ["当期皮肤"]}).maa_event_shop
+    current = {"activity_id": "act56side", "start_ts": 1796166000}
+    params = shop.shop_params(settings, current)
+    assert params["params"]["event_shop"]["blacklist"] == [
+        "时装",
+        "皮肤",
+        "未完成的礼物",
+    ]
+    rerun = {"activity_id": "act56sre", "start_ts": 1896166000}
+    params = shop.shop_params(settings, rerun)
+    assert params["params"]["event_shop"]["blacklist"] == ["时装", "皮肤"]
+
+
+def test_rerun_catalog_includes_only_ss_until_battle_end(monkeypatch):
+    def stage(zone, name, end=None):
+        row = {"stageType": "ACTIVITY", "zoneId": zone, "zoneNameSecond": name}
+        if end:
+            row["endTs"] = {"startTs": 100, "endTs": end}
+        return row
+
+    monkeypatch.setattr(
+        shop,
+        "stage_data_full",
+        [
+            stage("act3side_zone1", "未复刻"),
+            stage("act3side_zone2", "未复刻"),
+            stage("act2side_zone1", "首开旧名"),
+            stage("act2sre_zone1", "正在复刻", 200),
+            stage("act2sre_zone2", "正在复刻"),
+            stage("act1sre_zone1", "历史复刻"),
+            stage("act99mini_zone1", "其他活动"),
+            {**stage("act4side_zone1", "非活动"), "stageType": "MAIN"},
+        ],
+    )
+    current = {
+        **ENTRY,
+        "activity_id": "act2sre",
+        "activity": "正在复刻",
+        "reward_end_ts": 250,
+    }
+    pending = {"id": "act3sre", "name": "未复刻", "end_ts": None}
+    assert shop.rerun_choices(199, [current])["reruns"] == [
+        pending,
+        {"id": "act2sre", "name": "正在复刻", "end_ts": 200},
+    ]
+    assert shop.rerun_choices(200, []) == {
+        "now": 200,
+        "reruns": [pending],
+        "ended_reruns": ["act1sre", "act2sre"],
+    }
+
+
+@pytest.mark.parametrize(
+    "activity_id,expected",
+    [
+        ("act999side", ["赤金"]),
+        ("act998sre", ["赤金"]),
+        ("act999sre", ["赤金", "甲的信物", "转椅"]),
+    ],
+)
+def test_only_selected_rerun_skips_both_products(
+    scheduler, navigation, manager, monkeypatch, activity_id, expected
+):
+    setup_shop(scheduler)
+    navigation.write_text(
+        json.dumps(
+            [
+                {
+                    **ENTRY,
+                    "activity_id": activity_id,
+                    "operator_token_names": ["甲的信物"],
+                    "furniture_names": ["转椅"],
+                }
+            ]
+        )
+    )
+    settings = base_schedule.config.conf.maa_event_shop
+    settings.blacklist = ["赤金"]
+    settings.rerun_blacklist = ["act999sre"]
+    monkeypatch.setattr(EventShopNavigation, "run", lambda *a: True)
+    scheduler.MAA.running.return_value = False
+    scheduler.run_maa_event_shop(lambda: datetime.now() + timedelta(hours=1))
+    assert (
+        scheduler.MAA.append_task.call_args.args[1]["params"]["event_shop"]["blacklist"]
+        == expected
+    )
+    assert settings.blacklist == ["赤金"]
+
+
+def test_legacy_package_can_only_use_product_names_from_same_edition(
+    navigation, manager, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(shop, "__rootdir__", tmp_path)
+    (tmp_path / "data").mkdir()
+    builtin = tmp_path / "data/event_shop.json"
+    builtin.write_text(
+        json.dumps(
+            [
+                {
+                    **ENTRY,
+                    "operator_token_names": ["甲的信物"],
+                    "furniture_names": ["转椅"],
+                    "chapters": {"normal": "内置章节"},
+                }
+            ]
+        )
+    )
+    settings = Conf(
+        maa_event_shop={"blacklist": ["当期信物", "当期家具"]}
+    ).maa_event_shop
+    selected = shop.select_shop(manager, 150)
+    assert selected == ENTRY
+    assert shop.shop_params(settings, selected)["params"]["event_shop"][
+        "blacklist"
+    ] == ["甲的信物", "转椅"]
+    assert shop.shop_params(settings, {**selected, "start_ts": 99}) is None
+    assert shop.shop_params(settings, {**selected, "activity_id": "act999sre"}) is None
+    assert shop.shop_params(settings, {**selected, "furniture_names": []}) is None
+    assert (
+        shop.shop_params(
+            settings, selected, previous_shop={**selected, "furniture_names": ["转椅"]}
+        )
+        is None
+    )
+    navigation.unlink()
+    assert shop.select_shop(manager, 150) is None
+
+
+@pytest.mark.parametrize("updated", [["新家具"], []])
+def test_recheck_uses_current_products_after_navigation(
+    scheduler, navigation, manager, monkeypatch, updated
+):
+    setup_shop(scheduler)
+    base_schedule.config.conf.maa_event_shop.blacklist = ["当期家具"]
+    navigation.write_text(json.dumps([{**ENTRY, "furniture_names": ["旧家具"]}]))
+
+    def navigate(*args):
+        navigation.write_text(json.dumps([{**ENTRY, "furniture_names": updated}]))
+        return True
+
+    monkeypatch.setattr(EventShopNavigation, "run", navigate)
+    scheduler.MAA.running.return_value = False
+    scheduler.run_maa_event_shop(lambda: datetime.now() + timedelta(hours=1))
+    if updated:
+        assert scheduler.MAA.append_task.call_args.args[1]["params"]["event_shop"][
+            "blacklist"
+        ] == ["新家具"]
+    else:
+        scheduler.MAA.append_task.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["replace", "empty", "settings", "plan", "end"])
+def test_shop_rechecks_after_maa_initialization(
+    scheduler, navigation, manager, monkeypatch, change
+):
+    setup_shop(scheduler)
+    settings = base_schedule.config.conf.maa_event_shop
+    settings.blacklist = ["当期家具"]
+    navigation.write_text(json.dumps([{**ENTRY, "furniture_names": ["旧家具"]}]))
+    monkeypatch.setattr(EventShopNavigation, "run", lambda *args: True)
+
+    def initialize():
+        if change == "settings":
+            settings.blacklist.append("龙门币")
+        elif change == "plan":
+            manager.set_active_plan("常规")
+        elif change == "end":
+            monkeypatch.setattr(manager, "_current_server_timestamp", lambda: 200)
+        else:
+            names = ["新家具"] if change == "replace" else []
+            navigation.write_text(json.dumps([{**ENTRY, "furniture_names": names}]))
+
+    scheduler.initialize_maa.side_effect = initialize
+    scheduler.MAA.running.return_value = False
+    scheduler.run_maa_event_shop(lambda: datetime.now() + timedelta(hours=1))
+    scheduler.initialize_maa.assert_called_once()
+    if change == "replace":
+        assert scheduler.MAA.append_task.call_args.args[1]["params"]["event_shop"][
+            "blacklist"
+        ] == ["新家具"]
+    else:
+        scheduler.MAA.append_task.assert_not_called()
+        scheduler.MAA.start.assert_not_called()
+    scheduler.recog.reset_after_external_control.assert_called_once()
+
+
+def test_missing_furniture_list_skips_before_navigation(
+    scheduler, navigation, manager, monkeypatch
+):
+    setup_shop(scheduler)
+    base_schedule.config.conf.maa_event_shop.blacklist = ["家具零件", "当期家具"]
+    navigate = MagicMock(return_value=True)
+    monkeypatch.setattr(EventShopNavigation, "run", navigate)
+    scheduler.run_maa_event_shop(lambda: datetime.now() + timedelta(hours=2))
+    navigate.assert_not_called()
+    scheduler.MAA.append_task.assert_not_called()
+    assert manager.get_active_plan_key() == "活动"
+
+
 def emit(solver, message, taskid=1, chain="Custom", node=None, **extra):
     solver.on_maa_callback(
         message,
@@ -455,7 +702,12 @@ def test_authorized_shop_route_reads_selected_resources(
 ):
     import server
 
-    entry = {**ENTRY, "token_icon_ids": ["rerun_currency_icon"]}
+    entry = {
+        **ENTRY,
+        "token_icon_ids": ["rerun_currency_icon"],
+        "operator_token_names": ["天空盒的信物"],
+        "furniture_names": ["行星转椅"],
+    }
     navigation.write_text(json.dumps([entry]))
     monkeypatch.setattr(server.app, "token", "test-shop-token", raising=False)
     response = server.app.test_client().open(
@@ -463,7 +715,12 @@ def test_authorized_shop_route_reads_selected_resources(
     )
     assert response.status_code == 200
     if method == "GET":
-        assert response.get_json() == {"shops": [entry]}
+        assert response.get_json() == {
+            "shops": [entry],
+            "now": 150,
+            "reruns": [],
+            "ended_reruns": [],
+        }
     else:
         assert response.data == b""
 
