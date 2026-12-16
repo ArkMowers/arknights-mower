@@ -152,8 +152,8 @@ def empty_room_card(img, title, y):
     return True
 
 
-def idle_training_slots(img, y, slots):
-    """按协助位、训练位分别核对空岗加号或空闲卡片的两条亮边。"""
+def training_slots_match(img, y, slots, *, active=False):
+    """分别核对两个岗位的加号和边框，训练中两岗都显示暗边。"""
     if len(slots) != 2:
         return False
     for x, slot in zip((1020, 1188), slots):
@@ -163,12 +163,31 @@ def idle_training_slots(img, y, slots):
             if not plus:
                 return False
             continue
-        # 训练中两张卡片都会变暗，边线亮度约 125。不能从文字缺失推断空闲。
-        if plus or any(
-            edge.mean(axis=0).max() < 215 for edge in (gray[:, 9:14], gray[:, 157:162])
-        ):
+        if plus:
             return False
+        for edge in (gray[:, 9:14], gray[:, 157:162]):
+            brightness = edge.mean(axis=0).max()
+            if active:
+                if not 95 <= brightness <= 155:
+                    return False
+            elif brightness < 215:
+                return False
     return True
+
+
+def training_active(img, y):
+    """只从右侧训练位的“训练中”字模确认忙碌，暗边本身不能证明正在训练。"""
+    try:
+        label = loadres("training_active", gray=True)
+    except (KeyError, OSError, cv2.error):
+        return False
+    if label is None or label.shape != (29, 88) or not np.ptp(label):
+        return False
+    crop = img[y + 128 : y + 170, 1147:1247]
+    if crop.shape[:2] != (42, 100):
+        return False
+    ink = cv2.inRange(cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY), 165, 255)
+    return cv2.matchTemplate(ink, label, cv2.TM_CCOEFF_NORMED).max() >= 0.8
 
 
 def training_idle_on_map(img):

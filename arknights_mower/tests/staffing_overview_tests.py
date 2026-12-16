@@ -1282,7 +1282,7 @@ def test_rescue_recheck_protects_training_and_falls_back_for_unreadable_room(sta
 
 
 @pytest.mark.parametrize("release", [False, True])
-def test_rescue_staffing_keeps_training_check_and_uses_card_order(work_layout, release):
+def test_rescue_staffing_uses_card_order(work_layout, release):
     s = work_layout
     plan = {"dormitory_2": ["Current"], "room_1_1": ["Current"], "meeting": ["Current"]}
     s.task = SchedulerTask(task_plan=plan)
@@ -1292,8 +1292,7 @@ def test_rescue_staffing_keeps_training_check_and_uses_card_order(work_layout, r
     s.emergency_state = {"phase": "recovering" if release else "staffing"}
     s.agent_arrange_room = Mock(return_value={})
     s._read_arrangement_order_times = Mock()
-    assert s._arrangement_overview("train") is None
-    assert s._arrangement_overview("meeting") is s._overview
+    assert s._arrangement_overview() is s._overview
     s.agent_arrange(plan)
     assert [c.args[1] for c in s.agent_arrange_room.call_args_list] == [
         "meeting",
@@ -2833,20 +2832,26 @@ def occupied_training(staff):
 @pytest.mark.parametrize(
     "targets", [["桃金娘", "褐果"], ["Current", "褐果"], ["桃金娘", "Free"]]
 )
+@pytest.mark.parametrize("rescue", [False, True])
 def test_matching_training_slots_reuse_one_overview_read(
-    occupied_training, mastery, targets, monkeypatch
+    occupied_training, mastery, targets, monkeypatch, rescue
 ):
     from arknights_mower.solvers import mastery_reader
 
     s = occupied_training
     config.conf.enable_mastery = mastery
+    if rescue:
+        s.task = SchedulerTask()
+        s.task.emergency_staffing = True
+        s.emergency_state = {"phase": "staffing"}
+        show(s, idle_training_frame())
     s.task.plan = {"train": targets.copy()}
     s._read_arrangement_order_times = Mock()
     s.recog.update.side_effect = lambda: setattr(
         s.recog, "capture_started_at", datetime.now()
     )
     s._overview.training_idle = Mock(side_effect=AssertionError("重复检查地图"))
-    s._overview.read = Mock(wraps=s._overview.read)
+    s._overview._read_selected = Mock(wraps=s._overview._read_selected)
     s._overview.leave = Mock()
     s.choose_train = Mock()
     monkeypatch.setattr(
@@ -2856,7 +2861,7 @@ def test_matching_training_slots_reuse_one_overview_read(
     assert not s.task.plan
     assert s.op_data.get_current_room("train", True) == ["桃金娘", "褐果"]
     assert s.op_data.operators["褐果"].mood == 24
-    s._overview.read.assert_called_once_with(2, False)
+    s._overview._read_selected.assert_called_once_with(2, False)
     s._overview.leave.assert_called_once_with()  # 整批换班结束才退出。
     s.enter_room.assert_not_called()
     s.choose_train.assert_not_called()
@@ -2943,13 +2948,19 @@ def test_training_uses_only_confirmed_idle_roster(occupied_training, missing):
     s.tap_confirm.assert_not_called()
 
 
+@pytest.mark.parametrize("rescue", [False, True])
 @pytest.mark.parametrize("slot", [0, 1])
-def test_training_shift_selects_and_verifies_each_physical_slot(staff, slot):
+def test_training_shift_selects_and_verifies_each_physical_slot(staff, slot, rescue):
     from arknights_mower.tests.training_selection_identity_tests import selection_frame
 
     s = staff
     del s.get_agent_from_room
     before, page = right_room("train")
+    if rescue:
+        s.task = SchedulerTask()
+        s.task.emergency_staffing = True
+        s.emergency_state = {"phase": "staffing"}
+        before = idle_training_frame()
     after = before.copy()
     top = 553 + 48 * slot
     after[top : top + 42, 40:239] = right_room("factory")[0][553:595, 40:239]
@@ -3442,13 +3453,19 @@ def idle_training_frame():
     "case",
     ["idle", "dark", "unconfirmed", "unreadable", "pending", "protected", "stale"],
 )
+@pytest.mark.parametrize("calculated", [False, True])
+@pytest.mark.parametrize("rescue", [False, True])
 def test_initial_training_overview_preserves_detailed_checks(
-    occupied_training, monkeypatch, mastery, case
+    occupied_training, monkeypatch, mastery, case, calculated, rescue
 ):
     from arknights_mower.solvers import mastery_reader
 
     s = occupied_training
     config.conf.enable_mastery = mastery
+    config.conf.test_mood_calculation = calculated
+    config.conf.automatic_rescue_enable = rescue
+    s._emergency_startup_pending = rescue
+    s._emergency_save = Mock()
     s.defer_backup_plan_until_mood_read = True
     s._initial_mood_refresh_rooms = {"train"}
     s.op_data.facility_levels["train"] = 3
@@ -3466,7 +3483,10 @@ def test_initial_training_overview_preserves_detailed_checks(
         monkeypatch.setattr(mastery_reader, "PROTECT_OPERATORS", ("桃金娘",))
     show(s, image)
     if case == "stale":
-        s.op_data.mood_model.observe("褐果", 3, SAMPLED + timedelta(seconds=2))
+        if not calculated:
+            s.op_data.mood_model = Mock(at=SAMPLED + timedelta(seconds=2))
+        else:
+            s.op_data.mood_model.observe("褐果", 3, SAMPLED + timedelta(seconds=2))
     else:
         s.recog.capture_started_at = datetime.now()
     detailed = mastery_reader.RoomState("waiting_collect", slots_reliable=True)
@@ -3476,6 +3496,8 @@ def test_initial_training_overview_preserves_detailed_checks(
     monkeypatch.setattr(mastery_reader, "reconcile_short", reconcile)
     direct = (
         case in ("dark", "unreadable", "stale")
+        or rescue
+        and case == "unconfirmed"
         or mastery
         and case in ("unconfirmed", "pending", "protected")
     )
@@ -3493,6 +3515,8 @@ def test_initial_training_overview_preserves_detailed_checks(
         assert s.op_data.get_current_room("train", True) == ["桃金娘", "褐果"]
         assert s.op_data.operators["褐果"].mood == 24
         assert s.last_train_mood_read
+    if rescue and not direct:
+        assert s.train_room_state.slots_reliable
     if mastery:
         reconcile.assert_called_once_with(s, s.train_room_state, defer_collect=False)
         assert s.train_room_state.state == ("waiting_collect" if direct else "empty")
@@ -3515,7 +3539,7 @@ def test_overview_idle_training_checks_both_fixed_slots(symbols, occupied, valid
     image = idle_training_frame()
     _show_slot_centers(image, 490, symbols)
     slots = tuple(screen.Slot("桃金娘" if named else "") for named in occupied)
-    assert screen.idle_training_slots(image, 490, slots) is valid
+    assert screen.training_slots_match(image, 490, slots) is valid
 
 
 def test_overview_yield_keeps_pending_training_and_reuses_confirmed_read(
@@ -3578,7 +3602,7 @@ def test_initial_overview_yields_when_order_approaches_between_rooms(
     s.tasks = [order]
     s._overview.training_idle = Mock(return_value=True)
     s._overview.enter = Mock(return_value=True)
-    s._overview.read_idle_training = Mock(return_value=None)
+    s._overview.read_training = Mock(return_value=None)
     s.back_to_infrastructure = Mock()
     reads = []
 
@@ -3593,9 +3617,162 @@ def test_initial_overview_yields_when_order_approaches_between_rooms(
         assert reads == ["central"]
         assert "train" in s._initial_mood_refresh_rooms
         assert s.tasks == [order] and order.time == SAMPLED + timedelta(seconds=70)
-    s._overview.read_idle_training.assert_not_called()
+    s._overview.read_training.assert_not_called()
     s.tasks.clear()
     assert s._read_agent_mood(rooms={"central", "meeting"}) is None
     assert reads == ["central", "meeting"]
     if rescue:
         assert s._emergency_save.call_count == 2
+
+
+def active_training_frame():
+    from arknights_mower.utils.image import loadres
+
+    img = idle_training_frame()
+    for x in (1020, 1188):
+        img[525:636, x - 85 : x + 85] = 124
+    label = loadres("training_active", gray=True)
+    img[624:653, 1153:1241] = label[:, :, None]
+    return img
+
+
+@pytest.mark.parametrize("active", [False, True])
+@pytest.mark.parametrize("calculated", [False, True])
+def test_rescue_training_recheck_holds_both_slots_until_idle(
+    occupied_training, active, calculated, monkeypatch
+):
+    from arknights_mower.solvers import mastery_reader
+
+    s = occupied_training
+    config.conf.test_mood_calculation = calculated
+    s.emergency_state = {"phase": "recovering", "training_recheck_pending": True}
+    s._overview.training_idle = Mock(return_value=not active)
+    show(s, active_training_frame() if active else idle_training_frame())
+    s.recog.capture_started_at = datetime.now()
+    panel = Mock(side_effect=AssertionError("救急复查无需进房"))
+    monkeypatch.setattr(mastery_reader, "read_room_state", panel)
+    s._emergency_recheck_training(s._overview)
+    assert s.train_room_state.locked is active
+    assert s.train_room_state.slots_reliable
+    assert ("training_recheck_pending" in s.emergency_state) is active
+    assert s.op_data.get_current_room("train", True) == ["桃金娘", "褐果"]
+    panel.assert_not_called()
+    s.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize("target", ["train", "central"])
+@pytest.mark.parametrize("mastery", [True, False])
+def test_rescue_never_moves_active_training_occupants(
+    occupied_training, target, mastery
+):
+    s = occupied_training
+    config.conf.enable_mastery = mastery
+    plan = {target: ["桃金娘", "余"] if target == "train" else ["褐果"]}
+    s.task = SchedulerTask(task_plan=plan)
+    s.task.emergency_staffing = True
+    s.tasks = [s.task]
+    s.emergency_state = {"phase": "staffing", "staffing_plan": {}}
+    s._overview.training_idle = Mock(return_value=False)
+    s._overview.leave = Mock()
+    s._read_arrangement_order_times = Mock()
+    s.choose_train = Mock()
+    show(s, active_training_frame())
+    s.recog.capture_started_at = datetime.now()
+    s.agent_arrange(plan)
+    assert s.train_room_state.locked
+    assert s.emergency_state["training_recheck_pending"] == (
+        {("train", 1): "余"} if target == "train" else {("central", 0): "褐果"}
+    )
+    s.enter_room.assert_not_called()
+    s.choose_train.assert_not_called()
+    s.choose_agent.assert_not_called()
+    s.tap_confirm.assert_not_called()
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_manual_rescue_checks_real_timer_for_scheduled_trainee(
+    occupied_training, monkeypatch, conflict
+):
+    from arknights_mower.utils import mastery_support_data
+
+    s = occupied_training
+    config.conf.enable_mastery = False
+    check = Mock(return_value="冲突" if conflict else None)
+    monkeypatch.setattr(mastery_support_data, "trainee_schedule_conflict", check)
+    show(s, active_training_frame())
+    s.recog.capture_started_at = datetime.now()
+    result = s._overview.read_training(False, rescue=True)
+    check.assert_called_once_with("褐果", allow_replacements=False)
+    if conflict:
+        assert result is None
+    else:
+        assert result[0].locked and result[0].train_slot == "褐果"
+
+
+def test_recent_training_read_does_not_move_map(occupied_training):
+    s = occupied_training
+    config.conf.test_mood_calculation = False
+    s.last_train_mood_read = datetime.now()
+    s._overview.training_idle = Mock()
+    s._read_agent_mood(rooms={"train"})
+    s._overview.training_idle.assert_not_called()
+    s.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize("mastery", [True, False])
+@pytest.mark.parametrize("case", ["unchanged", "changed", "unreadable"])
+def test_rescue_training_retention_requires_both_live_slots(
+    occupied_training, mastery, case
+):
+    s = occupied_training
+    config.conf.enable_mastery = mastery
+    image = idle_training_frame()
+    if case == "changed":
+        image[601:643, 40:239] = right_room("factory")[0][553:595, 40:239]
+    elif case == "unreadable":
+        image[525:636, 1114] = 123
+    show(s, image)
+    s.recog.capture_started_at = datetime.now()
+    s._overview.training_idle = Mock(
+        side_effect=AssertionError("原位核对不应重复查看地图")
+    )
+    s._overview.leave = Mock()
+    result, _ = s._overview.rescue_training(["Current", "褐果"])
+    if case == "unchanged":
+        assert result.state == "empty"
+        s._overview.leave.assert_not_called()
+    else:
+        assert result is None
+        s._overview.leave.assert_called_once()
+    s.tap_confirm.assert_not_called()
+
+
+@pytest.mark.parametrize("missing", ["label", "edge", "mastery", "conflict"])
+def test_rescue_rechecks_incomplete_training_on_panel(
+    occupied_training, missing, monkeypatch
+):
+    from arknights_mower.solvers import mastery_reader
+
+    s = occupied_training
+    s._overview.training_idle = Mock(return_value=False)
+    s._overview.leave = Mock(side_effect=lambda: setattr(s._overview, "room", None))
+    s.back_to_infrastructure = Mock()
+    s.emergency_state = {"phase": "recovering", "training_recheck_pending": True}
+    image = active_training_frame()
+    if missing == "label":
+        image[624:653, 1153:1241] = 100
+    elif missing == "edge":
+        image[525:636, 1114] = 255
+    elif missing == "conflict":
+        image[601:643, 40:239] = 200
+    show(s, image)
+    s.recog.capture_started_at = datetime.now()
+    if missing == "mastery":
+        assert s._overview.read_training(False, rescue=True) is None
+        return
+    panel = Mock(return_value=mastery_reader.RoomState("waiting_collect"))
+    monkeypatch.setattr(mastery_reader, "read_room_state", panel)
+    s._emergency_recheck_training(s._overview)
+    panel.assert_called_once_with(s, observe_only=True)
+    assert s.emergency_state["training_recheck_pending"]
+    s.enter_room.assert_called_once_with("train", max_attempts=1)

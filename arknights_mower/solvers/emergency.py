@@ -369,9 +369,7 @@ class EmergencyRecoveryMixin:
                     self.back_to_infrastructure()
                 return False
             if room == "train" and recheck_training:
-                if session:
-                    session.leave()
-                self._emergency_recheck_training()
+                self._emergency_recheck_training(session)
             else:
                 enter_staffing_room(self, room)
                 self.get_agent_from_room(room, None, force_mood=True)
@@ -390,20 +388,23 @@ class EmergencyRecoveryMixin:
             state.pop("pending_read_rooms", None)
         return True
 
-    def _emergency_recheck_training(self):
+    def _emergency_recheck_training(self, session=None):
         """复用本轮救急观察机会，仅读取训练室，不开始或收取专精。"""
         from arknights_mower.solvers.mastery_reader import RoomState, read_room_state
 
         try:
-            self.enter_room("train", max_attempts=1)
-            room_state = read_room_state(self, observe_only=True)
+            room_state, _ = session.rescue_training() if session else (None, None)
+            if room_state is None:
+                self.enter_room("train", max_attempts=1)
+                room_state = read_room_state(self, observe_only=True)
         except (MowerExit, DeviceRecoveryError, SharedADBError):
             raise
         except Exception as exc:
             logger.warning("自动救急复查训练室失败：%s", exc)
             room_state = None
         self.train_room_state = room_state or RoomState(read_failed=True)
-        self.back_to_infrastructure()
+        if not active_overview(self, "train"):
+            self.back_to_infrastructure()
         if not self._emergency_training_protected(self.train_room_state):
             self.emergency_state.pop("training_recheck_pending", None)
 
