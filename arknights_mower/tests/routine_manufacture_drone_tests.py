@@ -355,6 +355,87 @@ def test_routine_drone_before_sleep_after_skipping_todo(
     assert solver.tasks == [task]
 
 
+def test_zero_interval_checks_reserved_stock_only_once_per_round(idle_drone):
+    solver, state, clock = idle_drone
+    state.paused = False
+    config.conf.drone_interval = 0
+    config.conf.drone_count_limit = 100
+    solver.digit_reader.get_drone.return_value = 100
+    task = SchedulerTask(
+        time=clock.current + timedelta(minutes=30),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    solver.todo_task = False
+    solver.infra_main()
+    solver.enter_room.assert_called_once_with(ROOM)
+    clock.current += timedelta(seconds=2)
+    solver.rest_until_next_task()
+
+    solver.enter_room.assert_called_once_with(ROOM)
+    solver.digit_reader.get_drone.assert_called_once()
+    solver._confirm_drone_count.assert_not_called()
+    solver._idle_sleep.assert_called_once_with(1798, round_end=True)
+    assert solver.tasks == [task]
+
+    # 下一轮跳过待办时仍应补检。
+    clock.current += timedelta(minutes=1)
+    solver.skip()
+    solver.rest_until_next_task()
+    assert solver.digit_reader.get_drone.call_count == 2
+    solver._confirm_drone_count.assert_not_called()
+    solver._idle_sleep.assert_called_with(1738, round_end=True)
+
+
+def test_zero_interval_checks_new_drone_target_before_sleep(idle_drone):
+    solver, state, clock = idle_drone
+    state.paused = False
+    config.conf.drone_interval = 0
+    solver.tasks.append(
+        SchedulerTask(
+            time=clock.current + timedelta(minutes=30),
+            task_type=TaskTypes.RUN_ORDER,
+            meta_data="room_2_1",
+        )
+    )
+    solver.todo_task = False
+    solver.infra_main()
+    solver.enter_room.assert_called_once_with(ROOM)
+
+    solver.drone_room = "room_3_3"
+    solver.drone = Mock()
+    clock.current += timedelta(seconds=2)
+    solver.rest_until_next_task()
+
+    solver.drone.assert_called_once_with("room_3_3", routine=True)
+    solver._idle_sleep.assert_called_once_with(1798, round_end=True)
+
+
+@pytest.mark.parametrize("action_seconds, expected_sleep", [(10, 170), (185, 0)])
+def test_idle_action_uses_remaining_time_until_run_order(
+    idle_drone, action_seconds, expected_sleep
+):
+    solver, _, clock = idle_drone
+    solver.drone_room = None
+    task = SchedulerTask(
+        time=clock.current + timedelta(seconds=180),
+        task_type=TaskTypes.RUN_ORDER,
+        meta_data="room_2_1",
+    )
+    solver.tasks.append(task)
+
+    def idle_action(_):
+        clock.current += timedelta(seconds=action_seconds)
+
+    solver.handle_idle_action.side_effect = idle_action
+    solver.rest_until_next_task()
+
+    solver._idle_sleep.assert_called_once_with(expected_sleep, round_end=True)
+    assert solver.tasks == [task]
+
+
 @pytest.mark.parametrize("drone_count", [99, 100])
 def test_routine_drone_with_zero_interval_sleeps_when_stock_is_reserved(
     idle_drone, drone_count

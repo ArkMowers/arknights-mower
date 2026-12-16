@@ -696,7 +696,7 @@ def test_cross_day_forecast_uses_the_task_table_time_and_preserves_email_offset(
         (3600, 0, 3600, "1 小时"),
     ],
 )
-def test_visible_wait_duration_uses_log_time_without_changing_sleep_or_notification(
+def test_forecast_notification_and_sleep_use_time_left_after_idle_action(
     production_idle_scheduler,
     caplog,
     until_seconds,
@@ -734,9 +734,10 @@ def test_visible_wait_duration_uses_log_time_without_changing_sleep_or_notificat
     )
     assert forecasts[0].getMessage() == snapshot["header"]
     instance.handle_idle_action.assert_called_once_with(until_seconds)
-    instance._idle_sleep.assert_called_once_with(until_seconds, round_end=True)
+    instance._idle_sleep.assert_called_once_with(expected_seconds, round_end=True)
     if until_seconds == 600:
-        assert base.send_message.call_args.args[1].startswith("休息 10 分钟，")
+        minutes = 6 if idle_seconds == 221 else 0
+        assert base.send_message.call_args.args[1].startswith(f"休息 {minutes} 分钟，")
 
 
 def test_round_stop_prevents_any_forecast(production_idle_scheduler, caplog):

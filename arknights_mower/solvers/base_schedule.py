@@ -2574,6 +2574,7 @@ class BaseSchedulerSolver(
         if self.credit_fight is not None and self.credit_fight != get_server_weekday():
             self.credit_fight = None
         self.todo_task = False
+        self._todo_drone_room = None
         self.collect_notification = False
         self.planned = False
         if self.op_data is None or self.op_data.operators is None:
@@ -5655,6 +5656,11 @@ class BaseSchedulerSolver(
         pause = pauses.get(room)
         if (
             room is None
+            or (
+                idle_deadline is not None
+                and config.conf.drone_interval == 0
+                and room == getattr(self, "_todo_drone_room", None)
+            )
             or self.op_data is None
             or room in self.op_data.run_order_rooms
             or self._confirmed_empty_manufacture_room(room)
@@ -5680,6 +5686,8 @@ class BaseSchedulerSolver(
             pause.checked_roster = pause.observed_roster
         self.drone(room, routine=True)
         if room not in pauses:
+            if idle_deadline is None:
+                self._todo_drone_room = room
             self.drone_time = datetime.now()
             logger.info(f"记录本次无人机使用时间为:{self.drone_time}")
 
@@ -29027,6 +29035,7 @@ class BaseSchedulerSolver(
                 )
         self.handle_idle_action(remaining_time)
         timezone_offset = config.conf.timezone_offset
+        self._todo_drone_room = None
         self.task_count += 1
         logger.info(f"第{self.task_count}次任务结束")
         body = task_template.render(
@@ -29077,11 +29086,11 @@ class BaseSchedulerSolver(
         )
         send_message(
             body,
-            f"休息 {format_time(remaining_time)}，到{(wake_at + timedelta(hours=timezone_offset)).strftime('%H:%M:%S')}开始工作",
+            f"休息 {format_time(display_remaining)}，到{(wake_at + timedelta(hours=timezone_offset)).strftime('%H:%M:%S')}开始工作",
             body_is_html=True,
         )
+        remaining_time = max(0, (wake_at - datetime.now()).total_seconds())
         if window_opens_first:
-            remaining_time = max(0, (wake_at - datetime.now()).total_seconds())
             self._idle_sleep(remaining_time, round_end=True, next_task_time=first.time)
         else:
             self._idle_sleep(remaining_time, round_end=True)
