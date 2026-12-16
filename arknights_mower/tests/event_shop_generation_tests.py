@@ -97,8 +97,41 @@ def test_preloaded_rerun_switches_at_battle_start(tmp_path, monkeypatch):
             },
         }
 
+    activity["missionData"] = [
+        {
+            "missionGroup": "act55side",
+            "rewards": [{"type": "CHAR", "id": "char_first"}],
+        },
+        {
+            "missionGroup": "act46sre",
+            "rewards": [
+                {"type": "CHAR", "id": "char_rerun"},
+                {"type": "FURN", "id": "gift"},
+                {"type": "FURN", "id": "plaque"},
+            ],
+        },
+    ]
     output = tmp_path / "event_shop.json"
-    kwargs = {"zones": zones, "stages": stages, "items": {token: {"iconId": icon}}}
+    kwargs = {
+        "zones": zones,
+        "stages": stages,
+        "items": {
+            token: {"iconId": icon},
+            "p_char_first": {"name": "甲的信物"},
+            "p_char_rerun": {"name": "乙的信物"},
+        },
+        "furnitures": {
+            "gift": {"themeId": "room", "name": "赠品", "obtainApproach": "活动获得"},
+            "chair": {"themeId": "room", "name": "转椅", "obtainApproach": "活动获得"},
+            "lamp": {
+                "themeId": "room",
+                "name": "灯",
+                "obtainApproach": "家具商店限时购买",
+            },
+            "plaque": {"themeId": "", "name": "饰牌", "obtainApproach": "活动获得"},
+            "other": {"themeId": "", "name": "摆件", "obtainApproach": "活动获得"},
+        },
+    }
     shops = generation.write_event_shop_data(activity, output, now=START + 1, **kwargs)
     assert [shop["activity_id"] for shop in shops] == ["act55side", "act46sre"]
     assert shops[1]["token_ids"] == [token]
@@ -112,8 +145,14 @@ def test_preloaded_rerun_switches_at_battle_start(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "resource_pkg_path", lambda _: output)
     monkeypatch.setattr(runtime, "weekly_plan_uses_activity", lambda *_: True)
     assert runtime.select_shop(object(), START - 1) is None
-    assert runtime.select_shop(object(), END - 1)["activity_id"] == "act55side"
-    assert runtime.select_shop(object(), rerun_start)["token_icon_ids"] == [icon]
+    first = runtime.select_shop(object(), END - 1)
+    assert first["activity_id"] == "act55side"
+    assert first["operator_token_names"] == ["甲的信物"]
+    assert "furniture_names" not in first
+    rerun = runtime.select_shop(object(), rerun_start)
+    assert rerun["token_icon_ids"] == [icon]
+    assert rerun["operator_token_names"] == ["乙的信物"]
+    assert rerun["furniture_names"] == ["转椅"]
     assert runtime.select_shop(object(), rerun_start + 100) is None
 
     del zones["act46sre_zone2"]

@@ -15,6 +15,15 @@ SHOP_SWIPE = "SS@Store@Swipe"
 SHOP_PURCHASE = "SS@Store@PurchaseSelected"
 SHOP_SWIPE_LIMIT = 10
 
+# MAA 按名称包含关系匹配，干员名也会匹配该干员的信物。
+RETURNING_OPERATORS = ("柏喙", "图耶", "埃拉托")
+
+# 商品名称可能只显示时装名。往期时装不随原活动复刻，按商店期次登记。
+SHOP_OUTFIT_NAMES = {
+    ("act55side", 1793487600): ("淡金庆典", "遥乡之径"),
+    ("act56side", 1796166000): ("未完成的礼物",),
+}
+
 
 @dataclass
 class ShopTaskProgress:
@@ -114,6 +123,12 @@ class ShopNavigation(BaseModel):
     start_ts: StrictInt = Field(ge=1)
     end_ts: StrictInt = Field(ge=1)
     reward_end_ts: StrictInt | None = None
+    operator_token_names: list[Annotated[str, Field(min_length=1, max_length=128)]] = (
+        Field(default_factory=list, max_length=16)
+    )
+    furniture_names: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=list, max_length=64
+    )
     token_ids: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_]+$")]] = Field(
         default_factory=list, max_length=16
     )
@@ -209,10 +224,23 @@ def shop_identity(shop):
     return shop["activity_id"], shop["start_ts"]
 
 
-def shop_params(conf):
+def shop_params(conf, shop):
+    groups = {
+        "当期信物": shop.get("operator_token_names"),
+        "往期干员及信物": RETURNING_OPERATORS,
+        "往期干员信物": [f"{name}的信物" for name in RETURNING_OPERATORS],
+        "当期家具": shop.get("furniture_names"),
+        "当期皮肤": ["时装", "皮肤", *SHOP_OUTFIT_NAMES.get(shop_identity(shop), ())],
+    }
+    blacklist = []
+    for keyword in conf.blacklist:
+        names = groups.get(keyword, [keyword])
+        if not names:
+            return None
+        blacklist.extend(names)
     return {
         "task_names": [SHOP_TASK],
-        "params": {"event_shop": {"blacklist": conf.blacklist}},
+        "params": {"event_shop": {"blacklist": list(dict.fromkeys(blacklist))}},
     }
 
 

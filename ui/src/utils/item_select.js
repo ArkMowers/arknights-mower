@@ -26,7 +26,7 @@ const iconName = (option) => option?.item || itemName(option)
 export function renderItemLabel(option) {
   const name = itemName(option)
   // 材料档位等不是具体物品的选项只显示文字。
-  if (typeof option?.value === 'number' || option?.type === 'group') return name
+  if (option?.plain || typeof option?.value === 'number' || option?.type === 'group') return name
   // 以中线对齐：图标在前时，行内块的基线是图片的底边，整块会偏上，在选择框中不居中。
   return h(
     'span',
@@ -48,7 +48,7 @@ export function renderItemLabel(option) {
 
 export function renderItemTag({ option, handleClose }) {
   const name = itemName(option)
-  const plain = typeof option?.value === 'number'
+  const plain = option?.plain || typeof option?.value === 'number'
   return h(
     NTag,
     {

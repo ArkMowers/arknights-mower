@@ -19,6 +19,15 @@ function parts(vnode) {
 }
 
 describe('物品选项和标签的图标', () => {
+  it('当期商品类别只显示文字', () => {
+    const option = { value: '当期家具', label: '家具', plain: true }
+    expect(renderItemLabel(option)).toBe('家具')
+    expect(parts(renderItemTag({ option, handleClose() {} }))).toEqual({
+      images: [],
+      texts: ['家具']
+    })
+  })
+
   it('默认显示名称对应的物品图标', () => {
     const tag = parts(renderItemTag({ option: { value: '碳素', label: '碳素' }, handleClose() {} }))
     expect(tag).toEqual({ images: ['/depot/%E7%A2%B3%E7%B4%A0.webp'], texts: ['碳素'] })

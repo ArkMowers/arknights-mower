@@ -436,12 +436,37 @@ describe('periodic task editors', () => {
     })
     const html = await renderToString(app)
     expect(html).toContain('日常任务间隔')
-    expect(bindings().blacklistOptions.value.map((item) => item.value)).toEqual([
-      '数据增补条',
-      '数据增补仪',
-      '家具零件',
-      '赤金'
+    const options = bindings().blacklistOptions.value
+    expect(options.slice(0, 3)).toEqual([
+      { label: '信物', value: '当期信物', plain: true },
+      { label: '家具', value: '当期家具', plain: true },
+      { label: '皮肤', value: '当期皮肤', plain: true }
     ])
+    const values = options.map((item) => item.value)
+    expect(values).toEqual(
+      expect.arrayContaining([
+        '往期干员及信物',
+        '往期干员信物',
+        '头像',
+        '名片主题',
+        '作战记录',
+        '技巧概要',
+        '芯片',
+        '寻访凭证',
+        '模组数据块',
+        '芯片助剂',
+        '高级作战记录',
+        '技巧概要·卷3',
+        '狙击芯片',
+        '数据增补条',
+        '数据增补仪',
+        '家具零件',
+        '赤金'
+      ])
+    )
+    expect(new Set(values).size).toBe(values.length)
+    expect(bindings().keywordOption('家具').label).toBe('关键词「家具」')
+    expect(store.maa_event_shop.blacklist).toEqual([])
     await bindings().refresh()
     expect(state.messages).toEqual(['活动商店读取失败'])
     expect(bindings().refreshing.value).toBe(false)

@@ -1277,6 +1277,7 @@ if __name__ == "__main__":
         zone_windows=zone_table["zoneValidInfo"],
         stages=数据处理器.关卡表["stages"],
         items=数据处理器.物品表["items"],
+        furnitures=数据处理器.基建表["customData"]["furnitures"],
         now=数据处理器.当前时间戳,
     )
 

@@ -26082,6 +26082,14 @@ class BaseSchedulerSolver(
                     "活动「%s」的商店兑换已完成，跳过本次兑换", shop["activity"]
                 )
                 return
+            params = shop_params(settings, shop)
+            if params is None:
+                logger.warning(
+                    "活动「%s」缺少黑名单所需的商品名称，跳过兑换，请更新资源包",
+                    shop["activity"],
+                    extra={"log_group": "maa-integration"},
+                )
+                return
             source = manager.get_active_plan_key()
             task = {
                 "settings": settings.model_dump(),
@@ -26146,7 +26154,7 @@ class BaseSchedulerSolver(
                 return
             if defer_for_refresh():
                 return False
-            task_id = self.MAA.append_task("Custom", shop_params(settings))
+            task_id = self.MAA.append_task("Custom", params)
             if not task_id:
                 raise ValueError("MAA 未接受活动商店任务，请检查核心与资源版本")
             progress = self.maa_event_shop_task = ShopTaskProgress(task_id)
