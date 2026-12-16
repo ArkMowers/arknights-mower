@@ -509,8 +509,12 @@ def card_product(img, title, y):
 
 def _dorm_bar_mood(img, y, index):
     # 白条和灰底共 116 像素。略过两端图标与边框，遮挡、整条同色均不测速。
+    row = y + 175
+    # 屏幕底部的心情统计和干员休整按钮覆盖后三床，白色图案也可能形似短条。
+    if index >= 2 and row >= 940:
+        return None
     x = 981 + index * 168
-    line = img[y + 175, x : x + 112, 1]
+    line = img[row, x : x + 112, 1]
     edge = int(np.count_nonzero(line > 195))
     if not 2 <= edge <= 110:
         return None

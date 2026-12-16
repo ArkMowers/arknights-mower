@@ -384,6 +384,36 @@ def test_ordinary_bonus_transfers_between_two_timed_beds(staff, seconds):
     staff.enter_room.assert_not_called()
 
 
+def test_bottom_dorm_ignores_controls_without_losing_left_panel_or_clear_beds(
+    monkeypatch,
+):
+    image = frame("dorm")
+    y = 850
+    image[y + 20 : y + 180, 636:645] = 255
+    slots = iter(
+        [
+            screen.Slot("芬", 19, 3750),
+            screen.Slot("琴柳", 24),
+            screen.Slot("香草", 19, 3750),
+            screen.Slot("黑角", 24),
+            screen.Slot("夜刀", 1, 20000),
+        ]
+    )
+    monkeypatch.setattr(screen, "_slot", lambda *args: next(slots))
+    monkeypatch.setattr(screen, "read_overview_recovery_rate", lambda _: 4)
+    # 末床的休整按钮图标在第 1025 行留下五个白像素，后方是青色底。
+    for index, width in [(0, 90), (2, 90), (4, 5)]:
+        x = 981 + index * 168
+        image[y + 175, x : x + 112] = (0, 125, 125) if index == 4 else 137
+        image[y + 175, x : x + width] = 255
+    reading = screen.read_overview(image, SAMPLED, "宿舍4", y, 5)
+    assert reading.slots[0].bar_mood is not None
+    assert reading.slots[2].bar_mood is None
+    assert reading.slots[4].bar_mood is None
+    assert reading.slots[4] == screen.Slot("夜刀", 1, 20000)
+    assert reading.recovery_rate == 4
+
+
 def test_overview_bar_rejects_obstructions_and_uniform_backgrounds():
     image = frame("dorm")
     y, index = 420, 3

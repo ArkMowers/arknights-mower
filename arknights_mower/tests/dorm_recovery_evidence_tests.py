@@ -2000,6 +2000,8 @@ def test_overview_bar_only_resolves_an_ambiguous_integer_reading():
     stages = {"琴柳": (2, 1)}
     assert observed_recovery_recipient(actual, stages) is None
     actual[1]["bar_mood"] = 19.1
+    # 另一条被遮挡时，可见的这一条仍能排除另一种分配。
+    assert observed_recovery_recipient(actual, stages) == "芬"
     actual[2]["bar_mood"] = 19.8
     assert observed_recovery_recipient(actual, stages) == "芬"
     actual[1]["bar_mood"] = 16
