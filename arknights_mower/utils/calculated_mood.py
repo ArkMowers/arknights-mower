@@ -491,11 +491,18 @@ class CalculatedMood:
         return cached[key]
 
     @contextmanager
-    def apply_room_readings(self, owner, observed_at, *, recovery_deadlines=None):
-        """用旧阵容结算到本次读房，再按核对后的阵容依次校准实读心情。"""
+    def apply_room_readings(
+        self,
+        owner,
+        observed_at,
+        *,
+        recovery_deadlines=None,
+        confirmed_at=None,
+    ):
+        """用旧阵容结算到核实的确认时刻，再按新阵容推进至实读时刻。"""
         from arknights_mower.utils.csleep import cancellation_scope, check_cancelled
 
-        at = max(observed_at, self.at or datetime.min)
+        at = max(min(confirmed_at or observed_at, observed_at), self.at or datetime.min)
         self.advance(at)
         # 首笔岗位写入后，先让名单、活动记录和心情样本一致，再响应停止。
         check_cancelled()
@@ -504,8 +511,10 @@ class CalculatedMood:
             samples = []
             _runtime.reading_model = self
             _runtime.room_samples = samples
+            # 批量写入完成后才有本帧的单回判定。小数估算只用于校准演算。
+            recovery_moods = {}
             try:
-                yield
+                yield recovery_moods
             finally:
                 del _runtime.reading_model, _runtime.room_samples
             sync_model(owner, at, advance_clock=False)
@@ -513,6 +522,13 @@ class CalculatedMood:
                 if previous_positions.get(name, ("", -1)) != position:
                     self.barriers[name] = at
                     self.revision += 1
+            if at < observed_at:
+                self.advance(observed_at)
+            if recovery_moods:
+                samples = [
+                    (name, recovery_moods.get(name, value), sampled_at)
+                    for name, value, sampled_at in samples
+                ]
             room_moods = (
                 {name: value for name, value, _ in samples}
                 if recovery_deadlines
@@ -583,10 +599,15 @@ class CalculatedMood:
         from arknights_mower.utils.dorm_skills import has_dynamic_recovery
 
         timers = room.get("recoveryTimers", {})
-        previous = timers.pop(name, None)
+        previous = timers.get(name)
         due = deadlines.get(name) if deadlines is not None else None
         if previous and deadlines is None:
             # 选人页细化心情时保留原床位的倒计时和当时的技能基准。
+            if value < 24 and "baseline" in previous:
+                # 跨段后原期限已失效。新心情只校准当前位置，保留采样速率和技能基准。
+                rate = self._rates().get(name)
+                if rate is not None and not math.isclose(-rate, previous["rate"]):
+                    return value
             due = datetime.fromisoformat(previous["due"])
         if (
             not due
@@ -594,6 +615,7 @@ class CalculatedMood:
             or value >= 24
             or (name == "菲亚梅塔" and due - at > timedelta(hours=12))
         ):
+            timers.pop(name, None)
             if not timers:
                 room.pop("recoveryTimers", None)
             return value
@@ -608,8 +630,9 @@ class CalculatedMood:
         }
         if previous and deadlines is None and "baseline" in previous:
             timer["baseline"] = previous["baseline"]
-        elif name != "菲亚梅塔" and any(
-            has_dynamic_recovery(n, self.stages.get(n)) for n in room["roster"]
+        elif name != "菲亚梅塔" and (
+            room.get("singleRecipient") not in (None, name)
+            or any(has_dynamic_recovery(n, self.stages.get(n)) for n in room["roster"])
         ):
             # 倒计时已包含采样时的加成。跨过阈值或有人回满时只补算差额。
             readings = room_moods or {name: value}

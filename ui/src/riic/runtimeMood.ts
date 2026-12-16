@@ -75,11 +75,15 @@ function dormitoryRates(
     evaluateDormitoryRecovery(config, index, moods, config.facilities.dormitories[index] * 1000, sources, false, context, {
       pendingCharge: input.rooms[room].pendingCharge, singleRecipient,
     })
-  if (!providers.length || candidates.every(operator => timers?.[operator.name])) return evaluate(null)
+  // An unidentified timed resident may already have the room's only bonus.
+  const released = occupants.some(op => op.name === input.rooms[room].singleRecipient
+    && mood(op.charId) >= 24 - MORALE_RATE_EPSILON)
+  if (!providers.length || (!target && !released && candidates.some(op => timers?.[op.name]))) {
+    return evaluate(null)
+  }
 
   const recipient = target ?? automaticRoomRecipient(occupants, providers, mood, room, input.automaticTargets, position)
-  // A measured countdown already includes the bonus. Other residents keep their ordinary rates.
-  if (!recipient || timers?.[records[recipient].name]) return evaluate(null)
+  if (!recipient) return evaluate(null)
   const sources = new Map<string, string>()
   for (const provider of providers) {
     if (provider.charId === recipient) continue
@@ -91,6 +95,8 @@ function dormitoryRates(
       sources.set(provider.charId, recipient)
     }
   }
+  // Retain a transferred target across later projections even if it has a timer.
+  if (timers?.[records[recipient].name]) return evaluate(null)
   if (!Number.isFinite(mood(recipient))) {
     // Count the unfinished recipient for shared effects without publishing a rate for the missing baseline.
     return evaluate(null, undefined, new Map(values).set(recipient, 0))
@@ -102,18 +108,14 @@ function dormitoryRates(
 // Project only the change since capture. The measured rate already includes the original bonuses.
 function timedRecovery(
   config: AppConfig, index: number, values: Map<string, number>, context: RiicGlobalContext,
-  room: DormitoryInput['rooms'][string],
+  room: DormitoryInput['rooms'][string], automaticTargets: Record<string, AutomaticTarget>,
 ) {
   const baselines = new Map<string, { original: Map<string, number>; current: Map<string, number> }>()
   const roster = config.facilityOperatorIds.dormitories[index]
   const records = config.operatorRecords!
   const observed = room.singleRecipient && byName.get(room.singleRecipient)?.charId
-  const recipientFor = (moods: Map<string, number>, preferred?: string) => {
-    const mood = (id: string) => moods.get(id) ?? Number.NaN
-    const occupants = roster.map(id => records[id])
-    return preferred && mood(preferred) < 24 - MORALE_RATE_EPSILON
-      ? preferred : automaticRoomRecipient(occupants, occupants.filter(hasSingleRecoverySkill), mood)
-  }
+  const current = observed && values.get(observed)! >= 24 - MORALE_RATE_EPSILON
+    ? roster.map(id => automaticTargets[id]?.target).find(Boolean) : observed
   const evaluate = (moods: Map<string, number>, recipient?: string, pendingCharge = false) =>
     evaluateDormitoryRecovery(config, index, moods, config.facilities.dormitories[index] * 1000,
       undefined, false, context, { pendingCharge, singleRecipient: recipient ?? null }).rates
@@ -141,10 +143,9 @@ function timedRecovery(
           moods.set(member, initial === 18 || initial === 20 ? initial + MORALE_RATE_EPSILON * 2 : initial)
         }
       }
-      const initialRecipient = recipientFor(moods, observed)
       pair = {
-        original: evaluate(moods, initialRecipient),
-        current: evaluate(values, recipientFor(values, initialRecipient), room.pendingCharge),
+        original: evaluate(moods, observed),
+        current: evaluate(values, current, room.pendingCharge),
       }
       baselines.set(key, pair)
     }
@@ -236,7 +237,7 @@ export function rates(input: any) {
     const recovery = dormitoryRates(config, index, values, recoveryContext, input, automaticTargets)
     const room = input.rooms[`dormitory_${index + 1}`]
     const timers = room.recoveryTimers
-    const measured = timers && timedRecovery(config, index, values, recoveryContext, room)
+    const measured = timers && timedRecovery(config, index, values, recoveryContext, room, automaticTargets)
     for (const [id, rate] of recovery.rates) {
       const name = names.get(id)
       const timer = name && input.moods[name] < 24 ? timers?.[name] : undefined

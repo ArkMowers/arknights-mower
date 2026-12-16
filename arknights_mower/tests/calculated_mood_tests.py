@@ -209,6 +209,19 @@ def test_sync_model_forecasts_one_observed_recipient(
     assert data.operators["芬"].mood == 12 and data.operators["香草"].mood == 4
 
 
+def test_confirmed_move_settles_each_roster_for_its_own_duration(solver, monkeypatch):
+    data = observed_single_room(solver, monkeypatch, "夜刀")
+    value = sync_model(data, NOW)
+    click = NOW + timedelta(minutes=15)
+    read = click + timedelta(minutes=5)
+    with value.apply_room_readings(data, read, confirmed_at=click):
+        data.operators["安赛尔"].current_room = ""
+    assert value.barriers["安赛尔"] == click
+    assert value.at == read
+    assert value.moods["芬"] == pytest.approx(12 + 4.55 / 4 + 4 / 12)
+    assert value.moods["香草"] == pytest.approx(4 + 4 / 3)
+
+
 def test_dorm_timer_refines_mood_until_a_roommate_moves(solver, monkeypatch):
     data = observed_single_room(solver, monkeypatch, "琴柳")
     value = sync_model(data, NOW)
@@ -299,6 +312,13 @@ def test_measured_dorm_rate_loses_only_unlocked_fatigue_bonus(manager, limit, ph
     assert value.snapshot(at)[1]["芬"] == pytest.approx(-rate)
     due = at + timedelta(hours=(24 - limit) / rate)
     assert abs(value.deadline("芬", 24, NOW) - due) <= timedelta(microseconds=5)
+
+    # 读到完全相同的心情时，不能按跨段前的倒计时再次扣减技能差额。
+    later = value.deadline("芬", 23, NOW)
+    value.advance(later)
+    assert value.observe("芬", value.moods["芬"], later)
+    assert value.snapshot(later)[1]["芬"] == pytest.approx(-rate)
+    assert abs(value.deadline("芬", 24, later) - due) <= timedelta(microseconds=5)
 
 
 @pytest.fixture
@@ -468,6 +488,24 @@ def changed_dorm_reader(dorm_solver, five_slot_room, monkeypatch):
     monkeypatch.setattr(calculated_mood, "datetime", datetime)
     data.mood_model.at = datetime.now()
     return reader, room, old_names, names
+
+
+@pytest.mark.parametrize("matched", [False, True])
+def test_confirmation_time_requires_the_submitted_roster(changed_dorm_reader, matched):
+    from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+
+    reader, room, old, names = changed_dorm_reader
+    reader.task = SchedulerTask(task_type=TaskTypes.SELF_CORRECTION)
+    model = reader.op_data.mood_model
+    reader.read_accurate_mood = lambda _: 19
+    clicked = model.at
+    submitted = names if matched else [*old, ""]
+    reader.get_agent_from_room(room, confirmation=(clicked, submitted))
+    assert model.observed["黑键"] > clicked
+    if matched:
+        assert model.barriers["黑键"] == clicked
+    else:
+        assert model.barriers["黑键"] > clicked
 
 
 @pytest.mark.parametrize("interrupt", [False, True])

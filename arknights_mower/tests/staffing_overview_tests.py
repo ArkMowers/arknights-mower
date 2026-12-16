@@ -345,6 +345,60 @@ def test_dorm_countdown_prevents_repeated_empty_bed_corrections(staff, second_ti
     s.choose_agent.assert_not_called()
 
 
+@pytest.mark.parametrize("seconds", [3064, 2700])
+def test_ordinary_bonus_transfers_between_two_timed_beds(staff, seconds):
+    room = "dormitory_1"
+    data = staff.op_data
+    data._mood_frozen_inputs = True
+    data.mood_model.stages = {"琴柳": (2, 90), "芬": (1, 55), "香草": (1, 55)}
+    data.facility_levels[room] = 5
+    staff._overview.room = room
+    at = datetime.now()
+    slots = (
+        screen.Slot("琴柳", 24),
+        screen.Slot("芬", 20, seconds),
+        screen.Slot("香草", 12, 10800),
+        screen.Slot(),
+        screen.Slot(),
+    )
+    staff._overview.read = Mock(
+        return_value=screen.OverviewReading(slots, at, None, 4.0)
+    )
+    rows = staff.get_agent_from_room(room, force_mood=True, read_dorm_evidence=True)
+    assert data.mood_model.rooms[room]["singleRecipient"] == "芬"
+    assert rows[1]["measured_mood"] == data.operators["芬"].mood == 20
+    assert data.calculated_mood("芬", at) == pytest.approx(
+        max(20, 24 - seconds * 4.7 / 3600)
+    )
+    assert data.calculated_mood_rate("香草", at) == -4
+    transfer = at + timedelta(seconds=seconds)
+    assert data.calculated_mood_rate("香草", transfer) == pytest.approx(-4.7)
+    due = transfer + timedelta(seconds=(10800 - seconds) * 4 / 4.7)
+    assert abs(data.calculated_mood_deadline("香草", 24, at) - due) <= timedelta(
+        microseconds=5
+    )
+    data.mood_model.advance(transfer)
+    data.mood_model.observe("香草", data.mood_model.moods["香草"], transfer)
+    assert data.calculated_mood_rate("香草", transfer) == pytest.approx(-4.7)
+    staff._overview.read.assert_called_once()
+    staff.enter_room.assert_not_called()
+
+
+def test_overview_bar_rejects_obstructions_and_uniform_backgrounds():
+    image = frame("dorm")
+    y, index = 420, 3
+    x = 979 + 168 * index
+    line = image[y + 175, x : x + 116]
+    line[:] = 137
+    assert screen._dorm_bar_mood(image, y, index) is None
+    line[:79] = 255
+    assert screen._dorm_bar_mood(image, y, index) == pytest.approx(79 * 24 / 116)
+    line[97:110] = 245
+    assert screen._dorm_bar_mood(image, y, index) is None
+    line[:] = 255
+    assert screen._dorm_bar_mood(image, y, index) is None
+
+
 def test_ice_share_follows_pending_charge_without_changing_fiammetta_clock(staff):
     from arknights_mower.utils.scheduler_task import plan_metadata
 
@@ -2974,14 +3028,21 @@ def test_overview_waits_for_return_after_secondary_confirmation(staff, delay):
 
     button = None
     s.recog.update.side_effect = advance
-    s.tap = Mock(side_effect=lambda pos, **kw: advance())
+    clicks = []
+
+    def tap(pos, **kw):
+        clicks.append(datetime.now())
+        advance()
+
+    s.tap = Mock(side_effect=tap)
     s.find.side_effect = lambda key, **kw: (1653, 1015) if key == button else None
     s.task.mood_physical_started = True
     if delay is None:
         with pytest.raises(RecognizeError):
             s.tap_confirm(room)
     else:
-        s.tap_confirm(room)
+        clicked_at = s.tap_confirm(room)
+        assert clicks[0] <= clicked_at <= clicks[1]
         assert s._overview.read(5, False).slots[0].name == "伊桑"
         assert s.sleep.call_count == delay
     assert [c.args[0] for c in s.tap.call_args_list] == [(1653, 1015), (1280, 1070)]

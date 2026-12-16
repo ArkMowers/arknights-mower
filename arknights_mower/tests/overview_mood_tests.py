@@ -68,6 +68,13 @@ def test_room_recovery_rate_reads_both_terms(index, rate):
     assert screen.read_overview_recovery_rate(row("recovery", index)) == rate
 
 
+def test_recovery_bonus_with_wide_four_keeps_all_digits():
+    field = row("recovery_bonus", 0)
+    assert screen.read_overview_recovery_rate(field) == 3.25
+    field[16:26, 139:157] = 210
+    assert screen.read_overview_recovery_rate(field) is None
+
+
 @pytest.mark.parametrize(
     "start,end", [(41, 53), (56, 61), (88, 104), (132, 137), (157, 175)]
 )

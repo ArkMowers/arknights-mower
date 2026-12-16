@@ -17738,6 +17738,7 @@ class BaseSchedulerSolver(
         templates = ("confirm_blue", "confirm_train", "arrange_confirm")
         if training_slot is not None:
             templates = (templates[training_slot], "arrange_confirm")
+        confirmed_at = None
         for template in templates:
             verify_slot = training_slot is not None and template != "arrange_confirm"
             clicks = 0
@@ -17791,7 +17792,7 @@ class BaseSchedulerSolver(
                         self._return_from_run_order_selection(room, observation)
                         break
                     if active_overview(self, room) and overview_tab(self.recog.img):
-                        return
+                        return confirmed_at
                     if any(
                         self.find(destination)
                         for destination in (
@@ -17802,7 +17803,7 @@ class BaseSchedulerSolver(
                             "recycle/dashboard",
                         )
                     ):
-                        return
+                        return confirmed_at
                     # 按钮消失但目标页尚未出现也是过渡帧，不能漏掉迟到的二次确认。
                     retry_ready = False
                     self.sleep(0.2)
@@ -17866,6 +17867,7 @@ class BaseSchedulerSolver(
                     except BaseException:
                         pending["submitted"] = False
                         raise
+                confirmed_at = datetime.now()
                 self.tap(target, interval=0.2)
                 clicks += 1
                 retry_ready = False
@@ -17878,6 +17880,7 @@ class BaseSchedulerSolver(
                 ):
                     continue
                 raise RecognizeError("干员确认画面仍未稳定，返回房间重试")
+        return confirmed_at
 
     def _return_from_run_order_selection(self, room, observation, *, deadline=None):
         if self.find("arrange_confirm"):
@@ -21202,6 +21205,7 @@ class BaseSchedulerSolver(
         defer_trade_order=False,
         read_dorm_evidence=False,
         record_dorm_evidence=False,
+        confirmation=None,
     ):
         """读取实际驻员；姓名未决槽位标记 observed=False，不据此确认离岗。
 
@@ -21911,6 +21915,8 @@ class BaseSchedulerSolver(
                         # 总览只显示整数，单回速度区间须容纳整点以内的取整误差。
                         data["mood_error"] = 1
                         data["room_recovery_rate"] = overview.recovery_rate
+                        if slot.bar_mood is not None:
+                            data["bar_mood"] = slot.bar_mood
                         if slot.seconds:
                             data["recovery_seconds"] = slot.seconds
                             slot_deadline = read_slot_time(i, _name)
@@ -22357,16 +22363,22 @@ class BaseSchedulerSolver(
             and overview.captured_at < self.op_data.mood_model.at
         ):
             raise RecognizeError(f"房间 {room} 的总览截图早于心情演算时刻，重新读房")
+        confirmed_at = None
+        if confirmation and observation_complete:
+            clicked_at, submitted = confirmation
+            if self._room_matches_arrangement(room, submitted, result):
+                confirmed_at = clicked_at
         batch = (
             self.op_data.mood_model.apply_room_readings(
                 self.op_data,
                 first_sample or datetime.now(),
                 recovery_deadlines=recovery_deadlines,
+                confirmed_at=confirmed_at,
             )
             if calculated_mood
             else nullcontext()
         )
-        with batch:
+        with batch as recovery_moods:
             for write in room_writes:
                 write()
             self._reconcile_room_observation(
@@ -22382,7 +22394,14 @@ class BaseSchedulerSolver(
                     reconcile_recovery_marker,
                 )
 
-                reconcile_recovery_marker(self.op_data, room, result)
+                reconcile_recovery_marker(
+                    self.op_data,
+                    room,
+                    result,
+                    recovery_moods=recovery_moods
+                    if overview is not None and recovery_deadlines
+                    else None,
+                )
         if released_support is not None and (
             not released_support.current_room or released_support.is_resting()
         ):
@@ -22973,6 +22992,8 @@ class BaseSchedulerSolver(
             group_transitions=group_transitions,
             continued=continued,
         )
+        if target is None:
+            return room in pending
         vip_index = agents.index(target.name)
         if (
             room not in pending
@@ -23037,6 +23058,11 @@ class BaseSchedulerSolver(
             # 已读到另一床确实需要换班。未读全的原名单只供普通排班使用。
             return False
         current = self._observed_room_names(room, observed, len(agents))
+        # 读房期间可能已回满。复用本轮实读和演算，不再为临时排序进入选人页。
+        if self.op_data.mood_calculation_enabled and full_dorm_candidate(
+            self.op_data, target.name
+        ):
+            return observed
         if target.name in current:
             slot = observed[current.index(target.name)]
             if slot.get("measured_mood") == 24 and slot.get("recovery_seconds") is None:
@@ -23179,6 +23205,9 @@ class BaseSchedulerSolver(
                         group_transitions=group_transitions,
                         continued=continued,
                     )
+                    if target is None:
+                        self.back()
+                        return True
                     vip_index = agents.index(target.name)
                 label = facility_label(room, self.op_data)
                 summary = (
@@ -23215,10 +23244,18 @@ class BaseSchedulerSolver(
                 self._retain_dorm_recovery_plan(room)
                 if overview:
                     overview.pending_plan = None
-                self.tap_confirm(room, {})
+                clicked_at = self.tap_confirm(room, {})
+                confirmation = {}
+                if self.op_data.mood_calculation_enabled and isinstance(
+                    clicked_at, datetime
+                ):
+                    confirmation["confirmation"] = (clicked_at, expected)
                 # 临时名单确认也属于计划内离宿，不覆盖原任务的最终阵容。
                 observed = self.get_agent_from_room(
-                    room, expected_agents=expected, read_dorm_evidence=True
+                    room,
+                    expected_agents=expected,
+                    read_dorm_evidence=True,
+                    **confirmation,
                 )
                 current = self._observed_room_names(room, observed, len(expected))
                 if current != expected:
@@ -24605,10 +24642,23 @@ class BaseSchedulerSolver(
                             self._prepare_run_order_confirmation(room, plan[room])
                             if session := active_overview(self, room):
                                 session.pending_plan = None
-                            self.tap_confirm(room, new_plan)
+                            clicked_at = self.tap_confirm(room, new_plan)
+                            if (
+                                self.op_data.mood_calculation_enabled
+                                and isinstance(clicked_at, datetime)
+                                and self.task.type != TaskTypes.FIAMMETTA
+                            ):
+                                observation_context["confirmation"] = (
+                                    clicked_at,
+                                    plan[room],
+                                )
                     if room.startswith("dorm") and not fia_arrangement:
                         # 放弃暂选不改变同住加成，保留现有恢复计时。
                         if selection_changed:
+                            if "confirmation" in observation_context:
+                                self.op_data.mood_model.advance(
+                                    observation_context["confirmation"][0]
+                                )
                             self.op_data.invalidate_dorm_time(room)
                         read_time_index = self.op_data.get_refresh_index(
                             room,

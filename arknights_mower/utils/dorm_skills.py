@@ -253,10 +253,26 @@ def _effects_at_stage(skills, stage, *, overview=False):
     )
 
 
+@lru_cache(maxsize=1)
+def _operator_groups():
+    from arknights_mower.utils.mastery_recommendation import get_skill_data
+
+    profiles = get_skill_data().get("training", {}).get("operators", {})
+    return {
+        op["name"]: op.get("groupId") for op in profiles.values() if "groupId" in op
+    }
+
+
+def may_receive_elite_bonus(name):
+    # 旧资源没有阵营字段，无法排除中枢对精英干员的额外恢复。
+    return _operator_groups().get(name, "elite") == "elite"
+
+
 @register_resource_reload
 def clear_dorm_skill_cache():
     global resource_generation
     _skill_index.cache_clear()
+    _operator_groups.cache_clear()
     dorm_skill_options.cache_clear()
     dorm_skill_effects.cache_clear()
     has_dynamic_recovery.cache_clear()

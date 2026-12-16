@@ -70,7 +70,7 @@ The [production-room selector](base-scheduler.md#28-operator-selection-verificat
 
 ### Bundled Room Templates
 
-The software package ships the PNG templates used to read room occupancy, resident timers, manufacturing products, trading strategies and the station filter, together with the dormitory removal button. Installing a MowerResource update leaves these files in place. With `MOWERFONTS_DIR` set to the `fonts` directory of a MowerFonts checkout, `python build_room_templates.py --check` compares the six templates containing rendered text with the bundled pixels. The [template generator](../../build_room_templates.py) uses the original fonts and the recorded filter arrows. The remaining five templates use game screenshots.
+The software package ships the PNG templates for room occupancy, resident timers, manufacturing products, trading strategies, the station filter and the dormitory removal button. The staffing overview uses digit templates rendered from the game’s JovannyLemonad-Bender.otf for mood, countdowns and the dormitory recovery rate. Installing a MowerResource update leaves these files in place. With `MOWERFONTS_DIR` set to the `fonts` directory of a MowerFonts checkout, `python build_room_templates.py --check` compares the seven templates containing rendered text with the bundled pixels. The [template generator](../../build_room_templates.py) uses the original fonts and the recorded filter arrows. The remaining five templates use game screenshots.
 
 ### Activity Shop Resources
 

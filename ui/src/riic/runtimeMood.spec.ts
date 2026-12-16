@@ -179,6 +179,32 @@ describe('one ordinary single-target bonus per dormitory', () => {
     expect(rates({ ...input, moods: { 冰酿: 24, 安赛尔: 24, 琴柳: 24, 香草: 10 } }).rates['香草']).toBeCloseTo(-4.4)
   })
 
+  it('does not give an unidentified timed bonus to a second resident', () => {
+    const moods = { 安赛尔: 24, 芬: 12, 香草: 4 }
+    const room = { roster: Object.keys(moods), level: 5, recoveryTimers: { 芬: { rate: 4.55 } } }
+    const forecast = (singleRecipient?: string) => rates({
+      moods, rooms: { dormitory_1: { ...room, singleRecipient } },
+    })
+    expect(forecast().rates['芬']).toBeCloseTo(-4.55)
+    expect(forecast().rates['香草']).toBe(-4)
+    expect(forecast('芬').rates['香草']).toBe(-4)
+    expect(forecast('香草').rates['香草']).toBeCloseTo(-4.55)
+  })
+
+  it('retains the transferred bonus across later mood crossings', () => {
+    const baseline = { 琴柳: 24, 芬: 23, 香草: 10, 黑角: 11 }
+    const room = {
+      roster: Object.keys(baseline), level: 5, singleRecipient: '芬',
+      recoveryTimers: { 香草: { rate: 4, baseline }, 黑角: { rate: 4, baseline } },
+    }
+    const rooms = { dormitory_1: room }
+    const first = rates({ moods: { ...baseline, 芬: 24 }, rooms })
+    expect(first.rates['香草']).toBeCloseTo(-4.7)
+    const next = rates({ moods: { 琴柳: 24, 芬: 24, 香草: 19, 黑角: 18 }, rooms, automaticTargets: first.automaticTargets })
+    expect(next.rates['香草']).toBeCloseTo(-4.7)
+    expect(next.rates['黑角']).toBe(-4)
+  })
+
   it('keeps the same projected recipient when two measured moods change order before either is full', () => {
     const baseline = { 刺玫: 24, 闪灵: 24, 断罪者: 24, 芬: 15, 香草: 15.1 }
     const room = {

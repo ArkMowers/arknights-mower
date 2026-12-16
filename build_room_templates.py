@@ -1,7 +1,7 @@
 """从 MowerFonts 原字体和进驻筛选实机截图生成随软件分发的房间识别模板。
 
 MOWERFONTS_DIR 指向 MowerFonts/fonts。用 --check 校验内置 PNG 的像素，
-用 --output-dir DIR 在指定目录生成六张 PNG。Windows 的 Pillow 10.3.0、
+用 --output-dir DIR 在指定目录生成七张 PNG。Windows 的 Pillow 10.3.0、
 NumPy 1.26.4 和 OpenCV 4.9.0 可复现原 PNG 字节。
 """
 
@@ -71,10 +71,27 @@ def _station_filter_atlas(font):
     return atlas
 
 
+def _overview_digits():
+    # 总览恢复速度、心情和倒计时在 1080p 下的字高分别约为 23 和 26 像素。
+    atlas = Image.new("L", (240, 64))
+    for row, size in enumerate((33, 37)):
+        font = _load_font(
+            "JovannyLemonad-Bender.otf",
+            "229d75b6f6a51736c84f3ed28736b2cd4b64b4c5d8ef7d51c110f2d7fdd5cf6f",
+            size,
+        )
+        for digit in range(10):
+            mask = font.getmask(str(digit), mode="L")
+            glyph = Image.frombytes("L", mask.size, bytes(mask))
+            atlas.paste(glyph, (digit * 24, row * 32))
+    return atlas
+
+
 def build_room_templates(directory: Path, *, check: bool):
     product_font = _load_font("NotoSansHans-Medium.otf", ROOM_SOURCE_SHA256, 180)
     filter_font = _load_font("SourceHanSansCN-Medium.ttf", MASTERY_SOURCE_SHA256, 22)
     templates = _product_templates(product_font)
+    templates["overview_digits"] = _overview_digits()
     templates["station_filter_glyphs"] = _station_filter_atlas(filter_font)
 
     if not check:
@@ -103,13 +120,13 @@ if __name__ == "__main__":
         const=ROOM,
         type=Path,
         metavar="DIR",
-        help="校验指定目录的六张 PNG，默认为仓内的 resources/room",
+        help="校验指定目录的七张 PNG，默认为仓内的 resources/room",
     )
     mode.add_argument(
         "--output-dir",
         type=Path,
         metavar="DIR",
-        help="在指定目录生成六张 PNG",
+        help="在指定目录生成七张 PNG",
     )
     args = parser.parse_args()
     try:
