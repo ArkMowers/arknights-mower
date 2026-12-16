@@ -308,8 +308,11 @@ def test_startup_training_uses_initial_priority_read_once_before_other_facilitie
     assert not solver._emergency_startup_pending
 
 
-def test_startup_trade_and_training_rooms_precede_overview(startup, monkeypatch):
+def test_startup_checks_trades_then_reads_training_in_overview_order(
+    startup, monkeypatch
+):
     from arknights_mower.solvers import mastery_reader, staffing_overview
+    from arknights_mower.utils.staffing_overview import Slot
 
     solver, _, _, _ = startup
     solver.op_data.facility_levels["train"] = 3
@@ -331,14 +334,29 @@ def test_startup_trade_and_training_rooms_precede_overview(startup, monkeypatch)
         return True
 
     monkeypatch.setattr(staffing_overview.StaffingOverview, "enter", enter_overview)
+    monkeypatch.setattr(
+        staffing_overview.StaffingOverview, "training_idle", lambda session: True
+    )
+
+    def training(session, map_idle):
+        assert map_idle
+        entries.append(("overview", "train"))
+        return staffing_overview.OverviewReading((Slot(), Slot()), NOW, None)
+
+    monkeypatch.setattr(
+        staffing_overview.StaffingOverview, "read_idle_training", training
+    )
+    solver.get_agent_from_room = MagicMock(return_value=[])
     solver._initialize_startup_facilities()
-    assert entries[:3] == [
+    assert entries[:2] == [
         ("room", "room_1_1"),
-        ("room", "train"),
         ("room", "room_1_2"),
     ]
+    assert entries.index(("overview", "train")) < entries.index(
+        ("overview", "dormitory_1")
+    )
     assert ("overview", "dormitory_1") in entries
-    assert all(path == "overview" for path, _ in entries[3:])
+    assert all(path == "overview" for path, _ in entries[2:])
     assert all(room != "room_1_3" for _, room in entries)
 
     solver._initial_mood_refresh_rooms = {"room_1_1", "room_1_2"}

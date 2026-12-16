@@ -138,6 +138,25 @@ def empty_room_card(img, title, y):
     return True
 
 
+def idle_training_slots(img, y, slots):
+    """按协助位、训练位分别核对空岗加号或空闲卡片的两条亮边。"""
+    if len(slots) != 2:
+        return False
+    for x, slot in zip((1020, 1188), slots):
+        gray = cv2.cvtColor(img[y + 35 : y + 146, x - 85 : x + 85], cv2.COLOR_RGB2GRAY)
+        plus = _slot_plus(gray[25:109, 43:127])
+        if not slot.name:
+            if not plus:
+                return False
+            continue
+        # 训练中两张卡片都会变暗，边线亮度约 125。不能从文字缺失推断空闲。
+        if plus or any(
+            edge.mean(axis=0).max() < 215 for edge in (gray[:, 9:14], gray[:, 157:162])
+        ):
+            return False
+    return True
+
+
 def training_idle_on_map(img):
     """在基建地图上同帧核对训练室名称和紧下方的“空闲中”。"""
     try:
