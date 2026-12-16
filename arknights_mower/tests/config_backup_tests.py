@@ -273,6 +273,7 @@ def test_weekly_switch_bound_end_survives_restore_and_rejects_invalid_values(sto
         "activity_fallbacks: {活动: 常规}\n"
         "activity_fallback_switch_times: {活动: 99}\n"
         "activity_switch_bound_ends: {活动: 300}\n"
+        "activity_switch_bound_events: {活动: [act47sre]}\n"
     )
     backup.import_configuration(incoming(**{"weekly_plans.yml": weekly}))
     assert (
@@ -282,6 +283,10 @@ def test_weekly_switch_bound_end_survives_restore_and_rejects_invalid_values(sto
     with pytest.raises(ValueError, match="活动切换时间"):
         backup.import_configuration(
             incoming(**{"weekly_plans.yml": weekly.replace("300", "false")})
+        )
+    with pytest.raises(ValueError, match="活动标识"):
+        backup.import_configuration(
+            incoming(**{"weekly_plans.yml": weekly.replace("act47sre", "false")})
         )
     assert config.weekly_plans_path.read_bytes() == weekly.encode()
 

@@ -484,6 +484,7 @@ def _validate_configuration(files):
             "activity_fallback_end_times",
             "activity_fallback_switch_times",
             WeeklyPlanManager.SWITCH_ACTIVITY_ENDS_KEY,
+            WeeklyPlanManager.SWITCH_EVENTS_KEY,
         ):
             mapping = weekly.get(key, {})
             if not isinstance(mapping, dict):
@@ -492,6 +493,11 @@ def _validate_configuration(files):
                 if key == "activity_fallbacks":
                     if not isinstance(value, str):
                         raise ValueError("活动回退方案必须是字符串")
+                elif key == WeeklyPlanManager.SWITCH_EVENTS_KEY:
+                    if not isinstance(value, list) or not all(
+                        isinstance(event, str) and event.strip() for event in value
+                    ):
+                        raise ValueError("预约切换的活动标识必须是非空字符串列表")
                 elif type(value) is not int or value < 0:
                     raise ValueError("活动切换时间必须是非负整数")
     return data, conf, plan, dorm_order_migrated, rescue_plan
