@@ -5659,7 +5659,11 @@ class BaseSchedulerSolver(
                         if not self.no_pending_task(1):
                             self.skip(["planned", "todo_task", "collect_notification"])
                             return True
-                        if self._reconcile_initial_staffing():
+                        # 初始化可能只排出远期回班，仍按各项待办的时间要求继续调度。
+                        if (
+                            self._reconcile_initial_staffing()
+                            and not self.no_pending_task(1)
+                        ):
                             self.skip(["planned", "todo_task", "collect_notification"])
                             return True
                         mood_result = self.agent_get_mood(
@@ -8208,6 +8212,7 @@ class BaseSchedulerSolver(
         """进入基建后统一检查启动设施，沿用完整初始化及救急恢复顺序。"""
         if not getattr(self, "_state_restore_complete", True):
             return
+        self._update_replan_pending = False
         self._check_startup_run_orders()
         if getattr(self, "_emergency_startup_pending", False):
             if (
@@ -14826,7 +14831,11 @@ class BaseSchedulerSolver(
             # 点击右上角的通知图标
             # 可能被产物收取提示挡住，所以直接点位置
             self.tap((1840, 140))
-            self.todo_task = True
+            # 启动时可能已停在收取面板。心情实读或更新重排前关面板仍须保留待办。
+            if not self._initial_mood_read_pending() and not getattr(
+                self, "_update_replan_pending", False
+            ):
+                self.todo_task = True
 
     def _run_clue_flow(self):
         task = getattr(self, "task", None)

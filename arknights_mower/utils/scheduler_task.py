@@ -240,6 +240,8 @@ def replan_update_tasks(saved):
         dependencies.extend(getattr(task, "mastery_backup_predecessors", ()))
     result["tasks"] = [task for task in tasks if id(task) in protected]
     result["tasks"].append(SchedulerTask())
+    # 仅传给本次启动，避免普通读档把日常空任务当成更新重排。
+    result["_update_replan"] = True
     return result
 
 

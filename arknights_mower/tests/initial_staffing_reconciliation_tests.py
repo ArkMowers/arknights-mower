@@ -343,3 +343,103 @@ def test_urgent_handoff_precedes_ordinary_release_only_while_ready(solver):
     release.strict_mood_limit = True
     protect_priority_tasks(tasks, time_now=now, op_data=solver.op_data)
     assert tasks[0] is release
+
+
+@pytest.mark.parametrize(
+    ("full", "recovery_minutes", "return_minutes", "panel_open"),
+    [
+        (False, 120, 112, False),
+        (False, 120, 112, True),
+        (True, 120, 120, False),
+        (True, 2.5, 2.5, False),
+        (True, 1.5, 1.5, False),
+        (True, 0.5, 0.5, False),
+    ],
+)
+def test_initial_return_keeps_available_base_tasks(
+    monkeypatch, full, recovery_minutes, return_minutes, panel_open
+):
+    from arknights_mower.solvers import base_schedule as base
+    from arknights_mower.utils import config, operators, scheduler_task
+    from arknights_mower.utils.plan import Plan, PlanConfig, Room
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 17, 10)
+
+    for module in (base, operators, scheduler_task):
+        monkeypatch.setattr(module, "datetime", Clock)
+    monkeypatch.setattr(
+        config, "conf", config.Conf(enable_mastery=False, maa_mall_enable=False)
+    )
+    monkeypatch.setattr(operators.Operators, "current_room_changed_callback", None)
+    room, dorm = "room_1_2", "dormitory_1"
+    s = object.__new__(base.BaseSchedulerSolver)
+    s.op_data = operators.Operators(
+        {
+            "default_plan": Plan(
+                {
+                    room: [Room("鸿雪", "", ["图耶"], "制造站")],
+                    dorm: [
+                        Room(name, "", [])
+                        for name in ("杜林", "闪灵", "芬", "香草", "Free")
+                    ],
+                },
+                PlanConfig("鸿雪" if full else "", "", ""),
+            ),
+            "backup_plans": [],
+        }
+    )
+    assert s.op_data.init_and_validate() is None
+    for op in s.op_data.operators.values():
+        op.current_room, op.current_index = op.room, op.index
+        op.time_stamp, op.mood = Clock.now(), 24
+    bed = s.op_data.dorm[0]
+    primary, cover = s.op_data.operators["鸿雪"], s.op_data.operators["图耶"]
+    primary.current_room, primary.current_index = bed.position
+    primary.mood = 16 if recovery_minutes == 120 else 23.9
+    cover.current_room, cover.current_index = room, 0
+    bed.name, bed.time = "鸿雪", Clock.now() + timedelta(minutes=recovery_minutes)
+    s.tasks, s.task = [], None
+    s.planned = s.todo_task = s.collect_notification = False
+    s.defer_backup_plan_until_mood_read = s._initial_staffing_pending = True
+    s.find = MagicMock(return_value=True)
+    s._read_agent_mood = MagicMock()
+    s._read_initial_card_mood = MagicMock()
+    s._scan_card_moods = MagicMock()
+    s.enable_party = True
+    s.last_clue = s.drone_time = s.reload_time = None
+    s.drone_room = room
+    s.clue_new, s.drone, s.reload = MagicMock(), MagicMock(), MagicMock()
+    s.collect_recycling = MagicMock(return_value=False)
+    s.recog, s.sleep = MagicMock(), MagicMock()
+    s.error = False
+    monkeypatch.setattr(base, "recover_base_scene", MagicMock())
+    monkeypatch.setattr(base, "try_workshop_tasks", MagicMock())
+    monkeypatch.setattr(
+        base.detector, "infra_notification", MagicMock(return_value=None)
+    )
+
+    if panel_open:
+        s.last_execution = {"todo": None}
+        s.tap = MagicMock()
+        s.find.return_value = None
+        s.todo_list()
+        s.find.return_value = True
+        s.tap.assert_called_once_with((1840, 140))
+
+    for _ in range(4):
+        if s.infra_main():
+            break
+    else:
+        pytest.fail("初始化未结束")
+    assert not s.error
+    (task,) = s.tasks
+    assert task.type == TaskTypes.SHIFT_ON and task.plan == {room: ["鸿雪"]}
+    assert task.time == Clock.now() + timedelta(minutes=return_minutes)
+    assert s.clue_new.call_count == int(return_minutes >= 3)
+    assert s.drone.call_count == s.reload.call_count == int(return_minutes >= 2)
+    assert base.detector.infra_notification.called == (return_minutes >= 1)
+    if return_minutes >= 2:
+        s.drone.assert_called_once_with(room, routine=True)
