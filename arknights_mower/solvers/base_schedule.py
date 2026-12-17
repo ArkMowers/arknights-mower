@@ -29206,11 +29206,11 @@ class BaseSchedulerSolver(
         )
         send_message(
             body,
-            f"休息 {format_time(remaining_time)}，到{(wake_at + timedelta(hours=timezone_offset)).strftime('%H:%M:%S')}开始工作",
+            f"休息 {format_time(display_remaining)}，到{(wake_at + timedelta(hours=timezone_offset)).strftime('%H:%M:%S')}开始工作",
             body_is_html=True,
         )
+        remaining_time = max(0, (wake_at - datetime.now()).total_seconds())
         if window_opens_first:
-            remaining_time = max(0, (wake_at - datetime.now()).total_seconds())
             self._idle_sleep(remaining_time, round_end=True, next_task_time=first.time)
         else:
             self._idle_sleep(remaining_time, round_end=True)
