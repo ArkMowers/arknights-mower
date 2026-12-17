@@ -739,6 +739,9 @@ def simulate(saved):
             )
             # 同一调度器重新启动时，上一轮的充能检查不能替代本次巡检。
             base_scheduler._initial_fia_checked = False
+            base_scheduler._update_replan_pending = bool(
+                saved and saved.get("_update_replan")
+            )
             base_scheduler._initial_staffing_pending = (
                 not saved
                 or bool(saved.get("_process_crash_no_snapshot"))

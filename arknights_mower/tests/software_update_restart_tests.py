@@ -197,6 +197,7 @@ def test_update_start_preserves_initial_observation_without_snapshot(
     assert observed_scheduler.defer_backup_plan_until_mood_read is not has_snapshot
     assert observed_scheduler._initial_staffing_pending is not has_snapshot
     assert bool(saved) is has_snapshot
+    assert "_update_replan" not in at_dispatch[0]
     assert at_dispatch[0]["initial_mood_pending"] is not has_snapshot
     assert at_dispatch[0]["initial_staffing_pending"] is not has_snapshot
     assert crash_recovery.pending_start_type() is None
@@ -276,4 +277,63 @@ def test_update_route_checkpoints_retained_tasks_and_keeps_mode_on_failure(
         crash_recovery.activate("later independent failure")
         assert not crash_recovery.status()["active"]
         assert crash_recovery.pending_start_type() is None
+    offline.io.assert_not_called()
+
+
+@pytest.mark.parametrize("update", [True, False])
+def test_cached_start_closing_collection_panel_preserves_only_update_todo(
+    offline, observed_scheduler, monkeypatch, update
+):
+    from arknights_mower.utils import config
+    from arknights_mower.utils.scene import Scene
+
+    monkeypatch.setattr(config.conf, "enable_mastery", False)
+    solver = observed_scheduler
+    solver.tasks = [SchedulerTask()]
+    assert offline.record.save_current_state()
+    saved = offline.record.load_state(strict=True)
+    if update:
+        saved = replan_update_tasks(saved)
+    configure_simulate(offline, monkeypatch, solver)
+    monkeypatch.setattr(
+        offline.main, "refresh_resource_at_boundary", Mock(side_effect=MowerExit)
+    )
+    solver.scene = Mock(return_value=Scene.INFRA_TODOLIST)
+    offline.main.simulate(saved)
+    assert not solver.defer_backup_plan_until_mood_read
+    (solver.task,) = solver.tasks
+    solver.planned = solver.todo_task = solver.collect_notification = False
+    solver.last_execution = {"todo": None}
+    solver.tap = Mock()
+    solver.find = Mock(
+        side_effect=lambda name: True if name == "control_central" else None
+    )
+    solver.agent_get_mood = Mock(return_value=None)
+    solver.plan_solver = Mock()
+    solver.enable_party = True
+    solver.drone_room = "room_1_2"
+    solver.last_clue = solver.drone_time = solver.reload_time = None
+    solver.clue_new, solver.drone, solver.reload = Mock(), Mock(), Mock()
+    solver.collect_recycling = Mock(return_value=True)
+    solver.error = False
+
+    solver.transition()
+    solver.tap.assert_called_once_with((1840, 140))
+    solver.scene.return_value = Scene.INFRA_MAIN
+    for _ in range(3):
+        if solver.transition():
+            break
+    assert not solver.error
+    solver.plan_solver.assert_called_once_with()
+    assert solver.clue_new.call_count == solver.reload.call_count == int(update)
+    if update:
+        solver.drone.assert_called_once_with("room_1_2", routine=True)
+    else:
+        solver.drone.assert_not_called()
+
+    # 同一调度器下一轮仍按日常收取流程关闭面板。
+    solver.planned = solver.todo_task = solver.collect_notification = False
+    solver.scene.return_value = Scene.INFRA_TODOLIST
+    solver.transition()
+    assert solver.todo_task
     offline.io.assert_not_called()

@@ -8212,6 +8212,7 @@ class BaseSchedulerSolver(
         """进入基建后统一检查启动设施，沿用完整初始化及救急恢复顺序。"""
         if not getattr(self, "_state_restore_complete", True):
             return
+        self._update_replan_pending = False
         self._check_startup_run_orders()
         if getattr(self, "_emergency_startup_pending", False):
             if (
@@ -14830,8 +14831,10 @@ class BaseSchedulerSolver(
             # 点击右上角的通知图标
             # 可能被产物收取提示挡住，所以直接点位置
             self.tap((1840, 140))
-            # 启动时可能已经停在收取面板，关闭面板后仍须在心情实读完成后检查待办。
-            if not self._initial_mood_read_pending():
+            # 启动时可能已停在收取面板。心情实读或更新重排前关面板仍须保留待办。
+            if not self._initial_mood_read_pending() and not getattr(
+                self, "_update_replan_pending", False
+            ):
                 self.todo_task = True
 
     def _run_clue_flow(self):
