@@ -618,7 +618,20 @@ class Arknights数据处理器:
         for operator in recruit_operators:
             im = Image.new(mode="RGBA", size=(1920, 1080))
             draw = ImageDraw.Draw(im)
-            draw.text((0, 0), recruit_operators[operator]["name"], font=font)
+            name = recruit_operators[operator]["name"]
+            if name.endswith("²") and font.getmask("²").getbbox() is None:
+                # 公招字体缺少上标。按 GALLUS² 大字样本，将备用字形向右、向上各移 8 像素。
+                base = name[:-1]
+                draw.text((0, 0), base, font=font)
+                superscript = ImageFont.truetype(ROOM_FONT_PATH, font.size)
+                draw.text(
+                    (font.getlength(base) + 8, font.getbbox(base)[1] - 8),
+                    "²",
+                    font=superscript,
+                    anchor="lt",
+                )
+            else:
+                draw.text((0, 0), name, font=font)
             im = im.crop(im.getbbox())
             im = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2GRAY)
             template[operator] = im
