@@ -57,6 +57,48 @@ def test_return_releases_beds_for_next_group_before_idle_filling(solver, kind):
     assert not next_task.plan
 
 
+@pytest.mark.parametrize("mood, expected", [(17, "陈"), (20, "九色鹿")])
+def test_return_resolves_ordinary_cover_takeover_before_moving_resident(
+    solver, mood, expected
+):
+    data = solver.op_data
+    for op in data.operators.values():
+        op.mood, op.depletion_rate = 24, 0
+    data.add(Operator("九色鹿", "", mood=5, time_stamp=datetime.now()))
+    for bed, name in zip(data.dorm, ["酒神", "九色鹿", "食铁兽"], strict=True):
+        resident = data.operators[name]
+        resident.current_room, resident.current_index = bed.position
+        resident.mood = 5
+        bed.name = name
+    cover = data.operators["陈"]
+    cover.current_room, cover.current_index, cover.mood = "central", 0, mood
+    main = data.operators["薇薇安娜"]
+    main.current_room, main.current_index = "", -1
+    task = SchedulerTask(
+        task_type=TaskTypes.SHIFT_ON,
+        task_plan={
+            "central": [main.name],
+            "dormitory_1": ["Current", "Current", "Current", "食铁兽", "九色鹿"],
+        },
+    )
+    solver.task, solver.tasks = task, [task]
+    before = backup.positions(data)
+
+    solver._prepare_shift_cycle(task)
+
+    assert backup.positions(data) == before
+    assert solver.tasks == [task]
+    assert task.plan["central"] == [main.name]
+    assert task.plan["dormitory_1"] == ["Current"] * 3 + ["食铁兽", expected]
+    apply(solver, task)
+    for _ in range(3):
+        followup = SchedulerTask(task_type=TaskTypes.SHIFT_OFF)
+        solver._prepare_shift_cycle(followup)
+        assert not followup.plan
+        scheduler_task.try_add_release_dorm({}, None, solver.op_data, solver.tasks)
+        assert not solver.tasks
+
+
 def test_fill_entry_does_not_jump_ahead_of_due_return(solver):
     task = backup.resting(solver)
     solver.op_data = solver.op_data.project_arrangements(

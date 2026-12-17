@@ -12661,19 +12661,27 @@ class BaseSchedulerSolver(
                     if any(name != "Current" for name in names)
                 }
             if not rest:
-                # 所有可下班组已安排后才补最终空床；补床触发的副表继续参与收敛。
+                # 各组下班后按常规规则补空床或接管床位，换人触发的副表继续参与收敛。
                 simulation.tasks, simulation.waiting_group_shifts = copy.deepcopy(
                     (pending, list(waiting_shifts))
                 )
+                # 本轮下班主班还未实际入住，沿用其床位预约，避免拆分换班时丢失恢复位置。
+                departure_slots = {
+                    bed.position
+                    for bed in simulation.op_data.dorm
+                    if (op := simulation.op_data.get_current_operator(*bed.position))
+                    and op.is_high()
+                    and (actual := self.op_data.operators.get(op.name)) is not None
+                    and not actual.is_resting()
+                }
                 count = len(simulation.tasks)
                 try_add_release_dorm(
                     {},
                     None,
                     simulation.op_data,
                     simulation.tasks,
-                    empty_only=True,
                     reserved_names=waiting_names,
-                    reserved_slots=waiting_slots | explicit_slots,
+                    reserved_slots=waiting_slots | explicit_slots | departure_slots,
                     defer_vacancy_allocation=True,
                 )
                 for fill in simulation.tasks[count:]:
