@@ -463,3 +463,28 @@ def test_grandet_only_visits_home_once_when_staffing_fits(
     assert order not in solver.tasks
     assert solver.op_data.get_current_room(ROOM, True) == ["鸿雪"]
     assert config.conf.run_order_buffer_time == 8
+
+
+@pytest.mark.parametrize("seconds", [30, 1800])
+def test_order_refresh_respects_routine_task_window(replay, seconds):
+    solver, clock = replay
+    config.conf.maa_mall_enable = False
+    refresh = SchedulerTask(
+        clock.now(), task_type=TaskTypes.REFRESH_TIME, meta_data=ROOM
+    )
+    solver.tasks, solver.task = [refresh], refresh
+    deadline = clock.now() + timedelta(seconds=seconds)
+    solver.get_run_order_time.return_value = deadline
+    solver.plan_solver = MagicMock()
+    solver.reload_time = None
+    solver.reload = MagicMock()
+
+    for _ in range(3):
+        if solver.infra_main():
+            break
+
+    (order,) = solver.tasks
+    assert order.type == TaskTypes.RUN_ORDER and order.time == deadline
+    solver.get_run_order_time.assert_called_once_with(ROOM)
+    assert not solver.error
+    assert solver.reload.call_count == int(seconds == 1800)

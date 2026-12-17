@@ -5139,7 +5139,6 @@ class BaseSchedulerSolver(
                     self.planned = False
                 elif getattr(self.task, "replacement_check", None):
                     remove_current_task = run_replacement_check(self, self.task)
-                    self.skip(["todo_task", "collect_notification"])
                 elif self.task.meta_data == RESUME_META or (
                     getattr(self.task, "emergency_recovery_release", False)
                     and not getattr(self.task, "emergency_staffing", False)
@@ -5391,7 +5390,6 @@ class BaseSchedulerSolver(
                     remove_current_task = self._run_clue_flow() is not False
                 elif self.task.type == TaskTypes.REFRESH_TIME:
                     self.plan_run_order(self.task.meta_data)
-                    self.skip(["todo_task", "collect_notification"])
                 elif self.task.type == TaskTypes.DEPOT:
                     self.仓库扫描()
                 elif self.task.type in MANUAL_TASK_TYPES:
@@ -5659,7 +5657,11 @@ class BaseSchedulerSolver(
                         if not self.no_pending_task(1):
                             self.skip(["planned", "todo_task", "collect_notification"])
                             return True
-                        if self._reconcile_initial_staffing():
+                        # 初始化可能只排出远期回班，仍按各项待办的时间要求继续调度。
+                        if (
+                            self._reconcile_initial_staffing()
+                            and not self.no_pending_task(1)
+                        ):
                             self.skip(["planned", "todo_task", "collect_notification"])
                             return True
                         mood_result = self.agent_get_mood(
