@@ -787,11 +787,8 @@ class Arknights数据处理器:
                 img = cv2.imdecode(img_array, cv2.IMREAD_GRAYSCALE)
             img = thres2(img, 140)
             dilation = cv2.dilate(img, kernel, iterations=1)
-            contours, _ = cv2.findContours(
-                dilation, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE
-            )
-            rect = map(lambda c: cv2.boundingRect(c), contours)
-            x, y, w, h = sorted(rect, key=lambda c: c[0])[0]
+            # 姓名中的字可能在膨胀后仍不相连，取整行笔画的外接框。
+            x, y, w, h = cv2.boundingRect(dilation)
             img = img[y : y + h, x : x + w]
             tpl = np.zeros((42, 200), dtype=np.uint8)
             tpl[: img.shape[0], : img.shape[1]] = img
@@ -836,11 +833,8 @@ class Arknights数据处理器:
                 img = cv2.imdecode(img_array, cv2.IMREAD_GRAYSCALE)
             img = thres2(img, 140)
             dilation = cv2.dilate(img, kernel, iterations=1)
-            contours, _ = cv2.findContours(
-                dilation, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE
-            )
-            rect = map(lambda c: cv2.boundingRect(c), contours)
-            x, y, w, h = sorted(rect, key=lambda c: c[0])[0]
+            # 姓名中的字可能在膨胀后仍不相连，取整行笔画的外接框。
+            x, y, w, h = cv2.boundingRect(dilation)
             img = img[y : y + h, x : x + w]
             tpl = np.zeros((42, 200), dtype=np.uint8)
             h = min(img.shape[0], tpl.shape[0])

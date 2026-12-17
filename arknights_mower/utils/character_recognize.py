@@ -284,6 +284,16 @@ def _has_trust_icon(name_strip):
     )
 
 
+def _name_contours(image):
+    # “波卜”等姓名膨胀后两字仍相隔几列。横向闭运算连通笔画，保留原裁剪边距。
+    dilation = cv2.dilate(image, kernel)
+    contours, _ = cv2.findContours(dilation, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if len(contours) < 2:
+        return contours
+    joined = cv2.morphologyEx(dilation, cv2.MORPH_CLOSE, np.ones((1, 7), np.uint8))
+    return cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+
+
 @timed_step("names")
 def operator_list(img, draw=False, full_scan=True):
     name_y = ((488, 520), (909, 941))
@@ -340,8 +350,7 @@ def operator_list(img, draw=False, full_scan=True):
             return ""
         im = thres2(im, 140)
         im = cv2.copyMakeBorder(im, 10, 10, 10, 10, cv2.BORDER_CONSTANT, None, (0,))
-        dilation = cv2.dilate(im, kernel, iterations=1)
-        contours, _ = cv2.findContours(dilation, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+        contours = _name_contours(im)
         if not contours:
             # 空白或裁切卡片只保留位置，不阻断同页其他干员的识别。
             return ""
@@ -488,8 +497,7 @@ def operator_list_train(img, draw=False, full_scan=True):
                 and min(text_regions, key=lambda rect: rect[0])[2] <= 45
             ):
                 im[:, : max(text_regions, key=lambda rect: rect[0])[0]] = 0
-        dilation = cv2.dilate(im, kernel, iterations=1)
-        contours, _ = cv2.findContours(dilation, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+        contours = _name_contours(im)
         rect = map(lambda c: cv2.boundingRect(c), contours)
         rect_list = list(rect)
         filtered_rects = [rect for rect in rect_list if len(rect) >= 3 and rect[2] > 30]

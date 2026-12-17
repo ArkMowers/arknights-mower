@@ -1998,6 +1998,8 @@ class BaseMixin:
     @timed_step("enter_room")
     def enter_room(self, room, *, max_attempts=3, log_group=None):
         """从基建首页进入房间"""
+        if session := getattr(self, "_overview", None):
+            session.leave()
 
         def entered_room():
             return self.detect_room() == room and not self.find("order_label")

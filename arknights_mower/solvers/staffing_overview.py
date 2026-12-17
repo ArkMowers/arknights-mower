@@ -1,5 +1,6 @@
 """在一次读心情或换班中复用进驻总览，离开总览前清除房间定位。"""
 
+from contextlib import contextmanager
 from datetime import datetime
 from functools import wraps
 from time import monotonic
@@ -43,23 +44,31 @@ class OverviewFallbackDeferred(Exception):
     """总览复核失败，剩余时间不足以在关键任务前进房。"""
 
 
+@contextmanager
+def staffing_session(solver, *, dispatch=False, resume=False):
+    """每批重新定位房间。调度器接手换班后的页面，独立巡检仍返回地图。"""
+    previous = getattr(solver, "_overview", None)
+    if isinstance(previous, StaffingOverview) or not isinstance(
+        getattr(solver, "recog", None), Recognizer
+    ):
+        yield
+        return
+    session = StaffingOverview(solver)
+    session.resuming = resume
+    solver._overview = session
+    try:
+        yield
+        if not dispatch:
+            session.leave()
+    finally:
+        solver._overview = previous
+
+
 def staffing_batch(function):
     @wraps(function)
     def run(solver, *args, **kwargs):
-        if not isinstance(getattr(solver, "recog", None), Recognizer):
+        with staffing_session(solver):
             return function(solver, *args, **kwargs)
-        previous = getattr(solver, "_overview", None)
-        if isinstance(previous, StaffingOverview):
-            # 初始化的设施巡检与选人页扫描共用一次总览，只有外层负责退出。
-            return function(solver, *args, **kwargs)
-        session = StaffingOverview(solver)
-        solver._overview = session
-        try:
-            result = function(solver, *args, **kwargs)
-            session.leave()
-            return result
-        finally:
-            solver._overview = previous
 
     return run
 
@@ -75,6 +84,7 @@ class StaffingOverview:
     def __init__(self, solver):
         self.solver = solver
         self.room = None
+        self.resuming = False
         self.pending_plan = None
         self.work_map_checked = False
         self.trade_checks = {}
@@ -117,8 +127,9 @@ class StaffingOverview:
             )
 
     def leave(self):
-        if self.room is None:
+        if self.room is None and not self.resuming:
             return
+        self.resuming = False
         self.room = None
         solver = self.solver
         if overview_tab(solver.recog.img):
@@ -193,12 +204,13 @@ class StaffingOverview:
         if room not in self.titles:
             self.leave()
             return False
-        if self.room is None:
+        if self.room is None and not (self.resuming and overview_tab(solver.recog.img)):
             if solver.scene() != Scene.INFRA_MAIN or not (
                 button := solver.find("infra_overview")
             ):
                 return False
             solver.tap(button, interval=0.5)
+        self.resuming = False
         new_dorm = room.startswith("dormitory_") and self.room != room
         self.room = room
         self.single_production_slot = False
@@ -674,7 +686,7 @@ def enter_staffing_room(
                     expected = idle_training_roster(solver)
                     allow_overview = expected is not None
                 # 缓存只决定是否先读总览。未查地图时，两岗实读只能确认留任。
-                if allow_overview and session.room is not None:
+                if allow_overview and (session.room is not None or session.resuming):
                     cached = expected or solver.op_data.get_current_room(room, True)
                     verify_only = training_roster_matches(solver, training_plan, cached)
                 if allow_overview and not verify_only:

@@ -10,6 +10,33 @@ import pytest
 from auto_get_res_new import Arknights数据处理器
 
 
+def test_separated_name_glyphs_survive_model_generation(tmp_path, monkeypatch):
+    import lzma
+    import pickle
+
+    import cv2
+
+    import auto_get_res_new as generator
+
+    root = Path(__file__).resolve().parents[2]
+    for key in ("ROOM_FONT_PATH", "ROOM_FONT_CHARSET"):
+        monkeypatch.setattr(generator, key, str(root / getattr(generator, key)))
+    monkeypatch.chdir(tmp_path)
+    models = Path("arknights_mower/models")
+    models.mkdir(parents=True)
+    data = models.parent / "data"
+    data.mkdir()
+    (data / "agent.json").write_text('["波卜"]', encoding="utf-8")
+    processor = Arknights数据处理器.__new__(Arknights数据处理器)
+    processor.训练选中的干员名的模型()
+    processor.训练训练室干员名的模型()
+    for path in (models / "operator_select.model", models / "operator_train.model"):
+        for source in (path, root / path):
+            with lzma.open(source, "rb") as stream:
+                glyph = pickle.load(stream)["波卜"]
+            assert cv2.boundingRect(glyph)[2] >= 50
+
+
 def test_mastery_generation_includes_patch_forms_in_training_metadata(
     tmp_path, monkeypatch
 ):

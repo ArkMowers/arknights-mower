@@ -1357,6 +1357,81 @@ def dorm_one(*, occupied):
     return image
 
 
+def test_dispatch_reuses_page_but_rechecks_dorm_after_planning_wake(staff):
+    s = staff
+    s._overview = None
+    button = ((30, 127), (353, 237))
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    screens = {button: frame("work"), (1700, 55): frame("dorm"), (720, 218): target}
+    s.tap = Mock(side_effect=lambda point, **kw: show(s, screens[point]))
+    visits = []
+
+    def arrange(task, get_time):
+        assert s._overview.room is None
+        room = next(iter(task.plan))
+        enter_staffing_room(s, room)
+        assert s._overview.room == room
+        visits.append((room, s._overview.read(5, False).slots[0].name))
+        task.plan.clear()
+
+    s._arrange_with_shift_refresh_rules = arrange
+    s._prepare_shift_cycle = Mock()
+    s.backup_plan_solver = Mock(return_value=False)
+    s.plan_metadata = Mock()
+    s.scene_graph_navigation = Mock()
+    for kind, room in [
+        (TaskTypes.NOT_SPECIFIC, "dormitory_2"),
+        (TaskTypes.NOT_SPECIFIC, None),
+        (TaskTypes.RE_ORDER, "dormitory_1"),
+    ]:
+        s.task = SchedulerTask(
+            task_type=kind, task_plan={room: ["Current"] * 4 + ["芬"]} if room else {}
+        )
+        s.tasks = [s.task]
+        s.planned = s.todo_task = s.collect_notification = False
+        if not visits:
+            s.find.side_effect = lambda key: button if key == "infra_overview" else True
+        else:
+            s.scene.return_value = Scene.INFRA_ARRANGE
+            s.find.side_effect = AssertionError("不应查找地图锚点")
+        s.transition()
+        assert s.task is None
+        assert s._overview is None
+        s.back.assert_not_called()
+        s.scene_graph_navigation.assert_not_called()
+    assert visits == [("dormitory_2", "伊桑"), ("dormitory_1", "砾")]
+    assert [call.args[0] for call in s.tap.call_args_list] == [
+        button,
+        (1700, 55),
+        (720, 218),
+    ]
+    s.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize("reason", ["order", "startup", "wrong_page", "notification"])
+def test_dispatch_requires_map_for_non_staffing_work(staff, reason):
+    s = staff
+    s._overview = None
+    s.task.plan = {"central": ["黑角"]}
+    s.scene.return_value = Scene.INFRA_ARRANGE
+    show(s, frame("dorm") if reason != "wrong_page" else frame("selection"))
+    if reason == "order":
+        s.task.type = TaskTypes.RUN_ORDER
+    elif reason == "startup":
+        s._startup_run_order_check_pending = True
+    elif reason == "notification":
+        s.task = None
+        s.planned = s.todo_task = True
+        s.collect_notification = False
+    s.infra_main = Mock()
+    s.scene_graph_navigation = Mock()
+    s.transition()
+    s.infra_main.assert_not_called()
+    s.scene_graph_navigation.assert_called_once_with(Scene.INFRA_MAIN)
+
+
 @pytest.mark.parametrize("occupied", [True, False])
 def test_dorm_switch_rejects_old_residents_before_writing(staff, occupied):
     s = staff
@@ -2862,7 +2937,7 @@ def test_matching_training_slots_reuse_one_overview_read(
     assert s.op_data.get_current_room("train", True) == ["桃金娘", "褐果"]
     assert s.op_data.operators["褐果"].mood == 24
     s._overview._read_selected.assert_called_once_with(2, False)
-    s._overview.leave.assert_called_once_with()  # 整批换班结束才退出。
+    s._overview.leave.assert_not_called()  # 外层调度器接手当前页。
     s.enter_room.assert_not_called()
     s.choose_train.assert_not_called()
     s.tap_confirm.assert_not_called()
