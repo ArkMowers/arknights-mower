@@ -66,6 +66,26 @@ def run_batch(instance, action=None):
     return plans[0], result
 
 
+@pytest.mark.parametrize("case", ["retained", "replacement", "retry"])
+def test_skip_only_fully_retained_release_before_navigation(batch_solver, case):
+    s, _ = batch_solver
+    merge_release_dorm(s.tasks, 10)
+    s.task = s.tasks[0]
+    if case == "replacement":
+        s.op_data.operators["红"].mood = 10
+    if case == "retry":
+        s.task.execution_retained = True
+    assert s.prepare_release_dorm(s.task)
+    s._resolve_dorm_arrangement(s.task.plan, ROOM)
+    if case == "retained":
+        assert not s.task.plan
+        assert all(s.op_data.is_full_dorm_fallback(n) for n in ("桃金娘", "空爆"))
+    elif case == "replacement":
+        assert "红" in s.task.plan[ROOM]
+    else:
+        assert ROOM in s.task.plan
+
+
 def test_same_room_release_executes_one_arrangement(batch_solver):
     instance, _ = batch_solver
     merge_release_dorm(instance.tasks, 10)

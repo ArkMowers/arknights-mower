@@ -618,7 +618,20 @@ class Arknights数据处理器:
         for operator in recruit_operators:
             im = Image.new(mode="RGBA", size=(1920, 1080))
             draw = ImageDraw.Draw(im)
-            draw.text((0, 0), recruit_operators[operator]["name"], font=font)
+            name = recruit_operators[operator]["name"]
+            if name.endswith("²") and font.getmask("²").getbbox() is None:
+                # 公招字体缺少上标。按 GALLUS² 大字样本，将备用字形向右、向上各移 8 像素。
+                base = name[:-1]
+                draw.text((0, 0), base, font=font)
+                superscript = ImageFont.truetype(ROOM_FONT_PATH, font.size)
+                draw.text(
+                    (font.getlength(base) + 8, font.getbbox(base)[1] - 8),
+                    "²",
+                    font=superscript,
+                    anchor="lt",
+                )
+            else:
+                draw.text((0, 0), name, font=font)
             im = im.crop(im.getbbox())
             im = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2GRAY)
             template[operator] = im
@@ -787,11 +800,8 @@ class Arknights数据处理器:
                 img = cv2.imdecode(img_array, cv2.IMREAD_GRAYSCALE)
             img = thres2(img, 140)
             dilation = cv2.dilate(img, kernel, iterations=1)
-            contours, _ = cv2.findContours(
-                dilation, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE
-            )
-            rect = map(lambda c: cv2.boundingRect(c), contours)
-            x, y, w, h = sorted(rect, key=lambda c: c[0])[0]
+            # 姓名中的字可能在膨胀后仍不相连，取整行笔画的外接框。
+            x, y, w, h = cv2.boundingRect(dilation)
             img = img[y : y + h, x : x + w]
             tpl = np.zeros((42, 200), dtype=np.uint8)
             tpl[: img.shape[0], : img.shape[1]] = img
@@ -836,11 +846,8 @@ class Arknights数据处理器:
                 img = cv2.imdecode(img_array, cv2.IMREAD_GRAYSCALE)
             img = thres2(img, 140)
             dilation = cv2.dilate(img, kernel, iterations=1)
-            contours, _ = cv2.findContours(
-                dilation, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE
-            )
-            rect = map(lambda c: cv2.boundingRect(c), contours)
-            x, y, w, h = sorted(rect, key=lambda c: c[0])[0]
+            # 姓名中的字可能在膨胀后仍不相连，取整行笔画的外接框。
+            x, y, w, h = cv2.boundingRect(dilation)
             img = img[y : y + h, x : x + w]
             tpl = np.zeros((42, 200), dtype=np.uint8)
             h = min(img.shape[0], tpl.shape[0])

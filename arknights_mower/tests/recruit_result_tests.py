@@ -235,6 +235,7 @@ def test_short_name_keeps_nearby_marks_but_ignores_distant_light(light_x):
         "Castle-3",
         "THRM-EX",
         "CONFESS-47",
+        "GALLUS²",
     ],
 )
 def test_complete_name_wins_over_contained_name(expected):
@@ -255,6 +256,27 @@ def test_complete_name_wins_over_contained_name(expected):
 
     assert solver.result_agent == {1: expected}
     solver.tap.assert_called_once_with((500, 500))
+
+
+def test_gallus_superscript_above_letters_can_be_hidden_at_crop_edge():
+    template = recruit.recruit_res_template["char_4227_gallus"]
+    _, _, stats, _ = cv2.connectedComponentsWithStats(template)
+    *letters, superscript = sorted(stats[1:], key=lambda box: box[0])
+    assert len(letters) == 6
+    x, y, _, height, _ = superscript
+    top = min(box[1] for box in letters)
+    assert y < top
+    assert y + height < template.shape[0] * 0.6
+
+    # 上标不可见、字母紧贴识别区上沿时，仍能按原有的六个字母识别。
+    solver = make_solver()
+    frame = np.zeros((1080, 1920), dtype=np.uint8)
+    letters_only = template[top:, :x]
+    frame[730 : 730 + letters_only.shape[0], 902 : 902 + x] = letters_only
+    solver.recog._gray = frame
+    solver.find = profession_icon("GALLUS²")
+
+    assert solver._read_result_name() == ("GALLUS²", False)
 
 
 def test_recorded_integer_slot_is_not_recognized_again():

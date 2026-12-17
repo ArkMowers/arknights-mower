@@ -105,6 +105,23 @@ def name_frame(seed, noncontiguous=False):
     return frame
 
 
+def test_selection_preserves_both_glyphs_of_a_separated_name(monkeypatch):
+    frame = np.full((1080, 1920, 3), 255, np.uint8)
+    frame[488:520, 631:821] = 0
+    frame[909:941, 631:821] = 0
+    template = recognition.OP_SELECT["波卜"]
+    frame[488:517, 631:821] = template[4:33, :190, None]
+    match = recognition._match_name_template
+
+    def verify(train, shape, pixels):
+        sample = np.frombuffer(pixels, np.uint8).reshape(shape)
+        assert cv2.boundingRect(sample)[2] == cv2.boundingRect(template)[2]
+        return match(train, shape, pixels)
+
+    monkeypatch.setattr(recognition, "_match_name_template", verify)
+    assert recognition.operator_list(frame)[0][0] == "波卜"
+
+
 def template_fingerprint(train, shape, pixels):
     assert train is False
     return str(shape) + hashlib.sha256(pixels).hexdigest()

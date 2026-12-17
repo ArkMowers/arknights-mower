@@ -92,6 +92,7 @@ from arknights_mower.solvers.staffing_overview import (
     enter_staffing_room,
     idle_training_roster,
     staffing_batch,
+    staffing_session,
     training_roster_matches,
 )
 from arknights_mower.utils import (
@@ -2750,6 +2751,34 @@ class BaseSchedulerSolver(
             reminder.observe(scene, self.recog)
         return scene
 
+    def _can_continue_staffing(self):
+        """总览仅接续已初始化的换班及无需操作地图的调度收尾。"""
+        if (
+            self._initial_mood_read_pending()
+            or getattr(self, "_startup_run_order_check_pending", False)
+            or getattr(self, "_initial_staffing_pending", False)
+            or getattr(self, "_emergency_startup_pending", False)
+            or "train" in getattr(self, "_initial_mood_refresh_rooms", ())
+            or any(
+                getattr(t, "execution_failure", None)
+                or getattr(t, "arrangement_failures", None)
+                for t in self.tasks
+            )
+        ):
+            return False
+        if self.task is None:
+            return not self.planned or (self.todo_task and self.collect_notification)
+        if self.task.type == TaskTypes.NOT_SPECIFIC and not (
+            self.task.meta_data or self.task.plan
+        ):
+            # 宿舍排序后的规划唤醒没有换班名单，也不操作地图。
+            return True
+        return bool(
+            self.task.plan
+            and self.task.type in ORDINARY_ARRANGEMENT_TYPES | {TaskTypes.FIAMMETTA}
+            and not getattr(self.task, "run_order_restore_pending", False)
+        )
+
     def transition(self) -> None:
         if "_order_return_unresolved" in self.__dict__:
             self._return_after_order_countdown()
@@ -2762,7 +2791,16 @@ class BaseSchedulerSolver(
                 self._finish_recycling_collection()
                 return
             self._recycling_pending = None
-        if (scene := self.scene()) == Scene.INFRA_MAIN:
+        scene = self.scene()
+        if (
+            scene == Scene.INFRA_MAIN
+            or scene == Scene.INFRA_ARRANGE
+            and overview_tab(self.recog.img)
+        ) and self._can_continue_staffing():
+            resume = scene == Scene.INFRA_ARRANGE
+            with staffing_session(self, dispatch=True, resume=resume):
+                return self.infra_main(from_overview=resume)
+        if scene == Scene.INFRA_MAIN:
             return self.infra_main()
         elif scene == Scene.INFRA_TODOLIST:
             return self.todo_list()
@@ -4801,6 +4839,31 @@ class BaseSchedulerSolver(
                         operator.mood_is_prediction = True
         return True
 
+    def _resolve_dorm_arrangement(self, plan, room):
+        row = plan[room]
+        release = (
+            self.task.type == TaskTypes.RELEASE_DORM
+            and plan is self.task.plan
+            and not self.task.retains_execution
+            and not getattr(self.task, "strict_mood_limit", False)
+            and not _requires_direct_retry(self.task, room)
+            and not has_pending_roommate_readback(self.task)
+            and not getattr(self.task, "dorm_recovery_restore", ())
+            and not getattr(self.task, "emergency_staffing", False)
+        )
+        targets = self.task.release_dorm_targets() if release else {}
+        unknown = self.preserve_resting_crafters(row, room)
+        if not targets or unknown:
+            return
+        # 仅跳过原床保留。仍需到选人页查找的 Free 和其他具名安排必须执行。
+        if any(name != "Current" for name in row) and all(
+            name == "Current"
+            or targets.get(name) == (room, index)
+            and self.op_data.is_full_dorm_fallback(name)
+            for index, name in enumerate(row)
+        ):
+            del plan[room]
+
     def arrange_release_dorm(self):
         """执行队列中的合并清退；失败只重试尚未完成的房间。"""
         task = self.task
@@ -4868,8 +4931,8 @@ class BaseSchedulerSolver(
             )
 
     @log_mood_calculation("基建调度")
-    def infra_main(self):
-        """位于基建首页"""
+    def infra_main(self, *, from_overview=False):
+        """从基建首页或已确认的进驻总览派发任务。"""
         self._discard_legacy_mood_control_tasks()
         if getattr(self.op_data, "mood_calculation_enabled", False):
             from arknights_mower.utils.calculated_mood import sync_model
@@ -4877,7 +4940,7 @@ class BaseSchedulerSolver(
             sync_fiammetta_recovery(self.op_data, self.tasks)
             sync_model(self.op_data)
             finish_mood_calculation()
-        if self.find("control_central") is None:
+        if not from_overview and self.find("control_central") is None:
             self.back()
             return
         from arknights_mower.utils.backup_group_tasks import (
@@ -25680,7 +25743,7 @@ class BaseSchedulerSolver(
         if self.task.type != TaskTypes.FIAMMETTA and not self._emergency_frozen():
             for dorm_room in list(plan):
                 if dorm_room.startswith("dorm"):
-                    self.preserve_resting_crafters(plan[dorm_room], dorm_room)
+                    self._resolve_dorm_arrangement(plan, dorm_room)
         if not self._prepare_run_order_dorm_departures(plan):
             return False
         overview = self._arrangement_overview()
@@ -25839,8 +25902,6 @@ class BaseSchedulerSolver(
             if save_current_state() is False:
                 logger.warning("充能后未能保存原班名单，继续恢复原班")
             return self.agent_arrange(new_plan, get_time=get_time)
-        if session := getattr(self, "_overview", None):
-            session.leave()
         if plan is self.task.plan and getattr(self.task, "arrangement_failures", None):
             self._resume_arrangement_rooms(self.task)
             if plan:
@@ -25998,8 +26059,6 @@ class BaseSchedulerSolver(
             and set(facility_observations) == set(rooms)
         ):
             self._log_facility_idle_results(facility_observations)
-        if getattr(self, "_workshop_room_handoff", False) is not True:
-            logger.info("返回基建主界面")
 
     def skip(self, task_names="All"):
         if task_names == "All":

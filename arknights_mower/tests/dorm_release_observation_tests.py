@@ -171,6 +171,8 @@ def test_real_arrangement_skip_keeps_full_resident_without_reorder(
         assert instance.arrange_release_dorm()[0] is not False
         assert task.plan == {}
         instance.choose_agent.assert_not_called()
+        instance.enter_room.assert_not_called()
+        assert data.is_full_dorm_fallback("芬")
     else:
         instance.choose_agent.side_effect = RuntimeError("选人页未能核实空闲候选")
         with pytest.raises(RoomArrangementDeferred, match="未能核实空闲候选"):

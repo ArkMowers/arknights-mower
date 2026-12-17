@@ -433,6 +433,19 @@ def test_drag_relocates_using_new_frame_and_new_central_anchor(
     solver.back_to_infrastructure.assert_not_called()
 
 
+def test_enter_room_leaves_previous_staffing_page_before_map_lookup(monkeypatch):
+    room = rectangle(450, 350, 750, 600)
+    solver, _ = navigation_solver(
+        monkeypatch, [{"kind": "overview"}, map_frame(room), {"kind": "room"}]
+    )
+    solver._overview = MagicMock()
+    solver._overview.leave.side_effect = solver.recog.update
+    solver.enter_room(ROOM)
+    solver._overview.leave.assert_called_once_with()
+    solver.tap.assert_called_once()
+    solver.back_to_infrastructure.assert_not_called()
+
+
 def test_enter_room_passes_configured_right_side_layout(monkeypatch):
     monkeypatch.setattr(
         config.conf, "right_side_room_order", ["recycle", "contact", "train"]
