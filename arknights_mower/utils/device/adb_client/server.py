@@ -29,10 +29,6 @@ class SharedADBError(RuntimeError):
     """The shared server cannot safely be used by the selected ADB executable."""
 
 
-class SharedADBBudgetExpired(SharedADBError):
-    """The deadline for the current shared ADB check or command expired."""
-
-
 class SharedADBHandshakeTimeout(SharedADBError):
     """A local listener was addressed but answered no host handshake.
 
@@ -53,7 +49,7 @@ class SharedADBStopTimeout(SharedADBError):
 def _remaining(deadline, monotonic, timeout):
     remaining = deadline - monotonic()
     if remaining <= 0:
-        raise SharedADBBudgetExpired("共享 ADB 检查或命令的时间预算已耗尽")
+        raise SharedADBError("共享 ADB 检查或命令的时间预算已耗尽")
     return min(timeout, remaining)
 
 

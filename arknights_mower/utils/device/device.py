@@ -25,7 +25,6 @@ from arknights_mower.utils.device.adb_client.server import guard_adb
 from arknights_mower.utils.device.capture_time import CaptureRequest, with_capture_time
 from arknights_mower.utils.device.droidcast import DroidCastSession
 from arknights_mower.utils.device.io_budget import (
-    DeviceIOBudgetExhausted,
     budget_sleep,
     device_io_budget,
     io_timeout,
@@ -1014,13 +1013,9 @@ class Device:
         if self.profile.touch_backend == "maatouch":
             try:
                 frames = self.display_frames()
-            except (MowerExit, DeviceIOBudgetExhausted):
+            except MowerExit:
                 raise
             except Exception as exc:
-                if isinstance(exc, TimeoutError) and not getattr(
-                    exc, "cleanup_failed", False
-                ):
-                    io_timeout(0)
                 raise TouchFailure(
                     self.profile,
                     __system__,
@@ -1100,12 +1095,6 @@ class Device:
                         )
                         is not False
                     )
-                    if (
-                        isinstance(exc, DeviceIOBudgetExhausted)
-                        and not delivery_unknown
-                        and not getattr(exc, "cleanup_failed", False)
-                    ):
-                        raise
                     failure = TouchFailure(
                         config.conf.device,
                         __system__,
@@ -1144,7 +1133,7 @@ class Device:
                         if attempt >= self.profile.recovery_attempts:
                             raise
                         budget_sleep(min(0.1, self.profile.recovery_local_wait))
-        except (MowerExit, TouchFailure, DeviceIOBudgetExhausted):
+        except (MowerExit, TouchFailure):
             raise
         except Exception as exc:
             raise TouchFailure(

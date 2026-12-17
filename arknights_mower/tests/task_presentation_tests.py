@@ -735,9 +735,25 @@ def test_forecast_notification_and_sleep_use_time_left_after_idle_action(
     assert forecasts[0].getMessage() == snapshot["header"]
     instance.handle_idle_action.assert_called_once_with(until_seconds)
     instance._idle_sleep.assert_called_once_with(expected_seconds, round_end=True)
-    if until_seconds == 600:
-        minutes = 6 if idle_seconds == 221 else 0
-        assert base.send_message.call_args.args[1].startswith(f"休息 {minutes} 分钟，")
+    assert base.send_message.call_args.args[1].startswith(
+        f"休息 {base.format_time(expected_seconds)}，"
+    )
+
+
+def test_notification_time_counts_toward_next_wakeup(production_idle_scheduler):
+    from arknights_mower.solvers import base_schedule as base
+
+    state = production_idle_scheduler
+    instance = state.solver
+    wake_at = state.clock.now() + timedelta(seconds=20)
+    instance.tasks[0].time = wake_at
+    instance.handle_idle_action = Mock()
+    base.send_message.side_effect = lambda *args, **kwargs: base.csleep(7)
+
+    instance.rest_until_next_task()
+
+    base.send_message.assert_called_once()
+    assert state.clock.now() == wake_at
 
 
 def test_round_stop_prevents_any_forecast(production_idle_scheduler, caplog):
