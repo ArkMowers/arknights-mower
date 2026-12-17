@@ -3,6 +3,7 @@ import os
 import platform
 import re
 import shutil
+import smtplib
 import unicodedata
 from datetime import datetime
 from email.utils import format_datetime
@@ -42,6 +43,9 @@ from arknights_mower.utils.email import Email
 from arknights_mower.utils.git_rev import revision_info
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.path import get_path, temporary_root
+
+FEEDBACK_RECIPIENTS = ("354013233@qq.com", "1273725854@qq.com", "mower@dotmail.com")
+PARTIAL_FEEDBACK = "邮件服务只接受了部分收件地址"
 
 
 def _feedback_archive_name(start, description):
@@ -431,14 +435,22 @@ def submit_issue(
                 )
                 attachments = [bundle]
             email = Email(body, "Mower " + issue_type, None, attach_files=attachments)
+            email.msg.replace_header("To", ", ".join(FEEDBACK_RECIPIENTS))
             if issue_type == "Bug":
                 email.msg["Date"] = format_datetime(details["generated"])
             if len(email.msg.as_bytes()) > MAX_MAIL_BYTES:
                 return (
                     "反馈邮件超过8 MiB，尚未发送。请缩小问题时间范围或精简描述后重试。"
                 )
-            email.send(["354013233@qq.com", "1273725854@qq.com"])
+            refused = email.send(list(FEEDBACK_RECIPIENTS))
+            if refused:
+                addresses = "、".join(refused)
+                return (
+                    f"{PARTIAL_FEEDBACK}，以下地址被拒收：{addresses}。请勿重复提交。"
+                )
         return "邮件发送成功！"
+    except smtplib.SMTPRecipientsRefused:
+        return "反馈发送失败，邮件服务未接受这封邮件。"
     except ValueError as exc:
         return str(exc)
     except Exception as exc:

@@ -202,6 +202,7 @@ const toolStatus = {
   succeeded: '查询完成',
   verified: '已核对写入',
   accepted: '邮件服务已接受',
+  partially_accepted: '部分收件地址被拒收',
   failed: '失败或检查未通过',
   unknown: '结果待核实',
   not_executed: '未执行',

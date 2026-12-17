@@ -17,6 +17,7 @@ from arknights_mower.tests import feedback_records_tests
 
 feedback_database = feedback_records_tests.database
 
+EXPECTED_RECIPIENTS = ["354013233@qq.com", "1273725854@qq.com", "mower@dotmail.com"]
 START = "2026-10-20 12:00:00"
 END = "2026-10-20 12:01:00"
 
@@ -98,7 +99,7 @@ def test_real_mail_selects_distinct_errors_and_deduplicates_bytes(feedback):
     manifest = json.loads(attachments["evidence.json"])
     assert len(manifest["screenshots"]) == 2
     assert "ERROR" in manifest["screenshots"][0]["reason"]
-    assert sent[0][1] == ["354013233@qq.com", "1273725854@qq.com"]
+    assert sent[0][1] == EXPECTED_RECIPIENTS
     assert len(sent[0][0].as_bytes()) < issue_evidence.MAX_MAIL_BYTES
 
 
@@ -195,10 +196,13 @@ def test_ai_feedback_tool_sends_database_evidence_with_original_fields(
                     )
                 )
     assert len(approvals) == 1
+    assert approvals[0]["preview"]["recipients"] == EXPECTED_RECIPIENTS
     content = approvals[0]["preview"]["content"]
     assert content["description"] == description
     assert (content["start_time"], content["end_time"]) == (START, END)
     assert len(sent) == 1
+    assert sent[0][1] == EXPECTED_RECIPIENTS
+    assert sent[0][0].get_all("To") == [", ".join(EXPECTED_RECIPIENTS)]
     assert "状态：accepted" in build.return_value.stream.call_args.args[0][-1].content
     assert result[-1] == "反馈已发送"
     attachments = parts(sent)
@@ -743,6 +747,8 @@ def test_feature_feedback_does_not_collect_logs(feedback, monkeypatch):
     monkeypatch.setattr(submit_issue, "collect_evidence", forbidden)
     monkeypatch.setattr(submit_issue, "collect_feedback_records", forbidden)
     assert submit(issue_type="Feature") == "邮件发送成功！"
+    assert sent[0][1] == EXPECTED_RECIPIENTS
+    assert sent[0][0].get_all("To") == [", ".join(EXPECTED_RECIPIENTS)]
     assert parts(sent) == {}
 
 

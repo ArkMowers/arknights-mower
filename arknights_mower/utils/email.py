@@ -1,5 +1,6 @@
 import os
 import smtplib
+from contextlib import suppress
 from datetime import datetime, timedelta
 from email import encoders
 from email.mime.base import MIMEBase
@@ -103,16 +104,21 @@ class Email:
             self.encryption = "tls"
 
     def send(self, recipient=None):
-        if self.encryption == "starttls":
-            s = smtplib.SMTP(self.smtp_server, self.port, timeout=10)
-            s.starttls()
-        else:
-            s = smtplib.SMTP_SSL(self.smtp_server, self.port, timeout=10)
-        s.login(self.account, self.pass_code)
-        if not recipient:
-            recipient = list(self.recipients) or [self.account]
-        s.send_message(self.msg, self.account, recipient)
-        s.quit()
+        smtp = smtplib.SMTP if self.encryption == "starttls" else smtplib.SMTP_SSL
+        s = smtp(self.smtp_server, self.port, timeout=10)
+        try:
+            if self.encryption == "starttls":
+                s.starttls()
+            s.login(self.account, self.pass_code)
+            if not recipient:
+                recipient = list(self.recipients) or [self.account]
+            refused = s.send_message(self.msg, self.account, recipient)
+            # 邮件服务已返回收件结果，退出会话时断线不能触发重复投递。
+            with suppress(OSError):
+                s.quit()
+            return refused
+        finally:
+            s.close()
 
 
 def _notification_screenshot(notification_at, conf, screenshot_source):

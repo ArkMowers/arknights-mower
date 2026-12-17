@@ -5,9 +5,11 @@ import json
 
 def prepare_operation(name, args, function):
     if name == "submit_issue":
+        from arknights_mower.agent.tools.submit_issue import FEEDBACK_RECIPIENTS
+
         return {
             "action": "发送反馈邮件",
-            "recipients": ["354013233@qq.com", "1273725854@qq.com"],
+            "recipients": list(FEEDBACK_RECIPIENTS),
             "content": args,
             "attachments": "Bug 反馈会按所列时间范围重新收集日志、截图及当前排班等诊断资料；Feature 反馈不附诊断文件。",
             "delivery": "成功仅表示邮件服务接受发送，不保证收件人已收到。",
