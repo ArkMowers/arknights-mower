@@ -184,6 +184,7 @@ class AIPromptContractTests(unittest.TestCase):
             ),
             patch.object(submit_issue, "Email") as email,
         ):
+            email.return_value.send.return_value = {}
             result = submit_issue.submit_issue("实际无法启动，期望正常启动", **values)
         self.assertEqual(result, "邮件发送成功！")
         email.assert_called_once()

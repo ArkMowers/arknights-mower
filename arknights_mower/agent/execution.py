@@ -474,6 +474,10 @@ class Execution:
 
 def result_status(name, text):
     if name == "submit_issue":
+        from arknights_mower.agent.tools.submit_issue import PARTIAL_FEEDBACK
+
+        if text.startswith(PARTIAL_FEEDBACK):
+            return "partially_accepted"
         return "accepted" if text == "邮件发送成功！" else "unknown"
     if name in WRITE_TOOLS:
         return (

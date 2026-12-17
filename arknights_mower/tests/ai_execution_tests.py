@@ -1,6 +1,7 @@
 """Exercise confirmed tool actions through the stored chat and HTTP control paths."""
 
 import json
+import smtplib
 import sqlite3
 from contextlib import closing
 from threading import Event, Thread
@@ -215,6 +216,70 @@ def test_changed_route_while_waiting_requires_new_preview(runtime):
     )
     assert mastery_db.get_route("先锋")["supports"] == changed
     assert any(item.get("status") == "unknown" for item in events(socket))
+
+
+@pytest.fixture
+def feedback_smtp(monkeypatch):
+    transport = Mock()
+    for name in ("SMTP", "SMTP_SSL"):
+        monkeypatch.setattr(smtplib, name, Mock(return_value=transport))
+    return transport
+
+
+@pytest.mark.parametrize("refused", [0, 1, 2, 3])
+def test_feedback_form_reports_smtp_refusals(runtime, feedback_smtp, refused):
+    server = runtime[0]
+    addresses = ["354013233@qq.com", "1273725854@qq.com", "mower@dotmail.com"]
+    errors = {
+        addr: (550, b"private SMTP detail")
+        for addr in addresses[len(addresses) - refused :]
+    }
+    if refused == len(addresses):
+        feedback_smtp.send_message.side_effect = smtplib.SMTPRecipientsRefused(errors)
+    else:
+        feedback_smtp.send_message.return_value = errors
+    response = server.app.test_client().post(
+        "/submit_feedback",
+        headers=headers(),
+        json={"description": "增加提示", "type": "Feature"},
+    )
+    assert response.status_code == 200
+    result = response.get_data(as_text=True)
+    feedback_smtp.send_message.assert_called_once()
+    feedback_smtp.close.assert_called_once()
+    assert feedback_smtp.send_message.call_args.args[2] == addresses
+    if not refused:
+        assert result == "邮件发送成功！"
+    elif refused == len(addresses):
+        assert "反馈发送失败" in result
+    else:
+        assert "部分" in result and "拒收" in result
+        assert "邮件发送成功" not in result and "请勿重复提交" in result
+        assert [addr for addr in addresses if addr in result] == list(errors)
+    assert "private SMTP detail" not in result
+
+
+@pytest.mark.parametrize("restart", ["retry_of", "continue_of"])
+def test_partial_feedback_is_not_resent(runtime, feedback_smtp, restart):
+    _, _, _, store, install = runtime
+    feedback_smtp.send_message.return_value = {"mower@dotmail.com": (550, b"refused")}
+    feedback_smtp.quit.side_effect = smtplib.SMTPServerDisconnected("after DATA")
+    args = {"description": "功能建议", "issue_type": "Feature"}
+    install([tool_call("submit_issue", args)], RuntimeError("response interrupted"))
+    first = run_chat(runtime)
+    identifier = first.sent[0]["conversation_id"]
+    saved = store.read(identifier)["turns"][0]
+    event = saved["events"][-1]
+    assert event["status"] == "partially_accepted"
+    assert "mower@dotmail.com" in event["result"]
+    model = install(
+        [tool_call("submit_issue", args)], [AIMessageChunk(content="未重复发送")]
+    )
+    second = run_chat(runtime, conversation=identifier, **{restart: saved["id"]})
+    feedback_smtp.send_message.assert_called_once()
+    assert not any(item["type"] == "approval" for item in events(second))
+    assert "未重复执行" in model.inputs[1][-1].content
+    assert "mower@dotmail.com" in model.inputs[1][-1].content
 
 
 @pytest.mark.parametrize("restart", ["retry_of", "continue_of"])

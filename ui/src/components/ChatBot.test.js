@@ -881,6 +881,16 @@ describe('retained execution controls', () => {
     expect(component.loading.value).toBe(false)
     expect(component.chatHistory.value.at(-1).events[0].status).toBe('accepted')
   })
+  it('shows partial mail acceptance and keeps the refused addresses visible', () => {
+    const socket = begin()
+    const result = '邮件服务只接受了部分收件地址，以下地址被拒收：mower@dotmail.com。请勿重复提交。'
+    socket.receive({
+      event: { type: 'tool', turn_id: 7, id: 'T7-1', status: 'partially_accepted', result }
+    })
+    const reply = component.chatHistory.value.at(-1)
+    expect(component.eventStatus(reply.events[0], reply)).toBe('部分收件地址被拒收')
+    expect(reply.events[0].result).toBe(result)
+  })
   it('keeps controls available when their HTTP request fails', async () => {
     const socket = begin()
     state.axios.post.mockRejectedValueOnce(new Error('offline'))
