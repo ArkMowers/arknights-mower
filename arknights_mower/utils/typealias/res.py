@@ -154,6 +154,7 @@ Res = Literal[
     "terminal_tab/regular",
     "trade_strategy_select",
     "train_main",
+    "training_active",
     "training_completed",
     "training_idle",
     "training_support",

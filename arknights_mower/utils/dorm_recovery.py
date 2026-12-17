@@ -271,7 +271,7 @@ def observed_recovery_recipient(observed, stages):
 
     # 仅用同帧右栏收窄整数区间。两像素误差仍与左栏冲突时放弃辅助判断。
     refined = intervals.copy()
-    error = 2 * 24 / 116
+    error = 2 * 24 / 118
     for name, (low, high) in intervals.items():
         bar = occupied[name].get("bar_mood")
         if bar is None:

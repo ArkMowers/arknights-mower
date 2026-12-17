@@ -6,6 +6,11 @@ from uuid import uuid4
 
 from arknights_mower.data import base_room_list
 from arknights_mower.solvers.record import emergency_mood_history, save_current_state
+from arknights_mower.solvers.staffing_overview import (
+    active_overview,
+    enter_staffing_room,
+    staffing_batch,
+)
 from arknights_mower.utils import config, detector
 from arknights_mower.utils.csleep import MowerExit, check_cancelled
 from arknights_mower.utils.device.adb_client.server import SharedADBError
@@ -317,6 +322,7 @@ class EmergencyRecoveryMixin:
             self._emergency_continuation_wait = snapshot
         self._emergency_save()
 
+    @staffing_batch
     def _emergency_read_rooms(self, rooms, *, yield_to_releases=False):
         """读实际名单并清除本房间未出现的旧驻员；不生成工作站纠错。"""
         for name in (getattr(self, "emergency_state", None) or {}).get("targets", {}):
@@ -348,18 +354,27 @@ class EmergencyRecoveryMixin:
             rooms[:] = [room for room in rooms if room != "train"]
         facility_levels = getattr(self.op_data, "facility_levels", {})
         rooms[:] = [room for room in rooms if facility_levels.get(room) != 0]
-        for room in list(rooms):
+        session = getattr(self, "_overview", None)
+        # 保留原待办列表，每核实一间再移除，清退让行后只续读剩余房间。
+        ordered = (
+            session.read_order(rooms, {"train"}, allow_map=False)
+            if session
+            else rooms.copy()
+        )
+        for room in ordered:
             if yield_to_releases and not self._emergency_operation_fits(
                 estimate_dorm_minutes(room, 1.5) * 60
             ):
-                self.back_to_infrastructure()
+                if not session or not session.room:
+                    self.back_to_infrastructure()
                 return False
             if room == "train" and recheck_training:
-                self._emergency_recheck_training()
+                self._emergency_recheck_training(session)
             else:
-                self.enter_room(room)
+                enter_staffing_room(self, room)
                 self.get_agent_from_room(room, None, force_mood=True)
-                self.back()
+                if not active_overview(self, room):
+                    self.back()
             if yield_to_releases:
                 rooms.remove(room)
                 self._emergency_replan_releases()
@@ -367,25 +382,29 @@ class EmergencyRecoveryMixin:
                     self.tasks, op_data=getattr(self, "op_data", None)
                 )
                 self._emergency_save()
-        self.back_to_infrastructure()
+        if not session or not session.room:
+            self.back_to_infrastructure()
         if yield_to_releases and state is not None:
             state.pop("pending_read_rooms", None)
         return True
 
-    def _emergency_recheck_training(self):
+    def _emergency_recheck_training(self, session=None):
         """复用本轮救急观察机会，仅读取训练室，不开始或收取专精。"""
         from arknights_mower.solvers.mastery_reader import RoomState, read_room_state
 
         try:
-            self.enter_room("train", max_attempts=1)
-            room_state = read_room_state(self, observe_only=True)
+            room_state, _ = session.rescue_training() if session else (None, None)
+            if room_state is None:
+                self.enter_room("train", max_attempts=1)
+                room_state = read_room_state(self, observe_only=True)
         except (MowerExit, DeviceRecoveryError, SharedADBError):
             raise
         except Exception as exc:
             logger.warning("自动救急复查训练室失败：%s", exc)
             room_state = None
         self.train_room_state = room_state or RoomState(read_failed=True)
-        self.back_to_infrastructure()
+        if not active_overview(self, "train"):
+            self.back_to_infrastructure()
         if not self._emergency_training_protected(self.train_room_state):
             self.emergency_state.pop("training_recheck_pending", None)
 

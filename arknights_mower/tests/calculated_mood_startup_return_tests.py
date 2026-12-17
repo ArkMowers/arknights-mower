@@ -338,14 +338,12 @@ def test_startup_checks_trades_then_reads_training_in_overview_order(
         staffing_overview.StaffingOverview, "training_idle", lambda session: True
     )
 
-    def training(session, map_idle):
+    def training(session, map_idle, *, rescue):
         assert map_idle
         entries.append(("overview", "train"))
-        return staffing_overview.OverviewReading((Slot(), Slot()), NOW, None)
+        return state, staffing_overview.OverviewReading((Slot(), Slot()), NOW, None)
 
-    monkeypatch.setattr(
-        staffing_overview.StaffingOverview, "read_idle_training", training
-    )
+    monkeypatch.setattr(staffing_overview.StaffingOverview, "read_training", training)
     solver.get_agent_from_room = MagicMock(return_value=[])
     solver._initialize_startup_facilities()
     assert entries[:2] == [

@@ -526,7 +526,7 @@ class MasteryRestartTests(unittest.TestCase):
         solver.recog.update.assert_not_called()
 
     def mood_solver(self, count=None):
-        solver = MagicMock()
+        solver = MagicMock(_overview=None)
         solver._read_agent_mood = (
             base_schedule.BaseSchedulerSolver._read_agent_mood.__get__(solver)
         )
