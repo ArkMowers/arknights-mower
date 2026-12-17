@@ -91,8 +91,12 @@ def test_return_resolves_ordinary_cover_takeover_before_moving_resident(
     assert task.plan["central"] == [main.name]
     assert task.plan["dormitory_1"] == ["Current"] * 3 + ["食铁兽", expected]
     apply(solver, task)
-    scheduler_task.try_add_release_dorm({}, None, solver.op_data, solver.tasks)
-    assert not solver.tasks
+    for _ in range(3):
+        followup = SchedulerTask(task_type=TaskTypes.SHIFT_OFF)
+        solver._prepare_shift_cycle(followup)
+        assert not followup.plan
+        scheduler_task.try_add_release_dorm({}, None, solver.op_data, solver.tasks)
+        assert not solver.tasks
 
 
 def test_fill_entry_does_not_jump_ahead_of_due_return(solver):
