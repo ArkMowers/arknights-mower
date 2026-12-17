@@ -284,14 +284,24 @@ def _has_trust_icon(name_strip):
     )
 
 
-def _name_contours(image):
-    # “波卜”等姓名膨胀后两字仍相隔几列。横向闭运算连通笔画，保留原裁剪边距。
-    dilation = cv2.dilate(image, kernel)
-    contours, _ = cv2.findContours(dilation, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if len(contours) < 2:
-        return contours
-    joined = cv2.morphologyEx(dilation, cv2.MORPH_CLOSE, np.ones((1, 7), np.uint8))
-    return cv2.findContours(joined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+def _name_regions(image):
+    contours, _ = cv2.findContours(
+        cv2.dilate(image, kernel), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+    )
+    regions = []
+    for x, y, w, h in sorted(map(cv2.boundingRect, contours)):
+        if regions:
+            left, top, width, height = regions[-1]
+            gap = x - (left + width)
+            overlap = min(top + height, y + h) - max(top, y)
+            # “波卜”两字膨胀后仍相隔四列。两侧都要有字高和笔画宽度，排除卡片边线。
+            if 0 <= gap <= 6 and overlap >= 27 and min(width, w) >= 18:
+                bottom = max(top + height, y + h)
+                top = min(top, y)
+                regions[-1] = left, top, x + w - left, bottom - top
+                continue
+        regions.append((x, y, w, h))
+    return regions
 
 
 @timed_step("names")
@@ -350,12 +360,11 @@ def operator_list(img, draw=False, full_scan=True):
             return ""
         im = thres2(im, 140)
         im = cv2.copyMakeBorder(im, 10, 10, 10, 10, cv2.BORDER_CONSTANT, None, (0,))
-        contours = _name_contours(im)
-        if not contours:
+        regions = _name_regions(im)
+        if not regions:
             # 空白或裁切卡片只保留位置，不阻断同页其他干员的识别。
             return ""
-        rect = map(lambda c: cv2.boundingRect(c), contours)
-        x, y, w, h = sorted(rect, key=lambda c: c[0])[0]
+        x, y, w, h = regions[0]
         if x0 == right_clipped_name_left and x + w >= im.shape[1] - 10:
             # 姓名轮廓触及裁切边界时不能按残字猜身份。
             return ""
@@ -497,16 +506,9 @@ def operator_list_train(img, draw=False, full_scan=True):
                 and min(text_regions, key=lambda rect: rect[0])[2] <= 45
             ):
                 im[:, : max(text_regions, key=lambda rect: rect[0])[0]] = 0
-        contours = _name_contours(im)
-        rect = map(lambda c: cv2.boundingRect(c), contours)
-        rect_list = list(rect)
-        filtered_rects = [rect for rect in rect_list if len(rect) >= 3 and rect[2] > 30]
-        if filtered_rects:
-            # 取第一个元素最大的元组
-            x, y, w, h = max(filtered_rects, key=lambda rect: rect[0])
-        else:
-            # 处理没有符合条件元素的情况
-            x, y, w, h = 0, 0, 0, 0
+        # 训练位姓名靠右，忽略左侧独立图标。
+        regions = [rect for rect in _name_regions(im) if rect[2] > 30]
+        x, y, w, h = regions[-1] if regions else (0, 0, 0, 0)
         h = h if h <= 42 else 42
         w = w if w <= 200 else 200
         im = im[y : y + h, x : x + w]

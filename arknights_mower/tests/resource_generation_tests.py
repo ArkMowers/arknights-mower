@@ -19,8 +19,11 @@ def test_separated_name_glyphs_survive_model_generation(tmp_path, monkeypatch):
     import auto_get_res_new as generator
 
     root = Path(__file__).resolve().parents[2]
-    for key in ("ROOM_FONT_PATH", "ROOM_FONT_CHARSET"):
-        monkeypatch.setattr(generator, key, str(root / getattr(generator, key)))
+    # 字体子集扩充另有测试。这里直接用内置字体生成字模，覆盖裁剪和随包产物。
+    monkeypatch.setattr(
+        generator, "ROOM_FONT_PATH", str(root / generator.ROOM_FONT_PATH)
+    )
+    monkeypatch.setattr(generator, "校验房间字体字符", lambda names: None)
     monkeypatch.chdir(tmp_path)
     models = Path("arknights_mower/models")
     models.mkdir(parents=True)
