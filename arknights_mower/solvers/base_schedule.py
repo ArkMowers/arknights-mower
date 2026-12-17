@@ -5139,6 +5139,7 @@ class BaseSchedulerSolver(
                     self.planned = False
                 elif getattr(self.task, "replacement_check", None):
                     remove_current_task = run_replacement_check(self, self.task)
+                    self.skip(["todo_task", "collect_notification"])
                 elif self.task.meta_data == RESUME_META or (
                     getattr(self.task, "emergency_recovery_release", False)
                     and not getattr(self.task, "emergency_staffing", False)
@@ -5390,6 +5391,7 @@ class BaseSchedulerSolver(
                     remove_current_task = self._run_clue_flow() is not False
                 elif self.task.type == TaskTypes.REFRESH_TIME:
                     self.plan_run_order(self.task.meta_data)
+                    self.skip(["todo_task", "collect_notification"])
                 elif self.task.type == TaskTypes.DEPOT:
                     self.仓库扫描()
                 elif self.task.type in MANUAL_TASK_TYPES:
@@ -14828,7 +14830,9 @@ class BaseSchedulerSolver(
             # 点击右上角的通知图标
             # 可能被产物收取提示挡住，所以直接点位置
             self.tap((1840, 140))
-            self.todo_task = True
+            # 启动时可能已经停在收取面板，关闭面板后仍须在心情实读完成后检查待办。
+            if not self._initial_mood_read_pending():
+                self.todo_task = True
 
     def _run_clue_flow(self):
         task = getattr(self, "task", None)

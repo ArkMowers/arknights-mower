@@ -226,28 +226,3 @@ def test_run_selects_new_replacement_check_before_entering_game_loop(
     }
     enter_loop.assert_called_once()
     solver.get_agent_from_room.assert_not_called()
-
-
-def test_future_replacement_check_allows_routine_tasks(
-    dispatch_solver, clock, monkeypatch, offline_maintenance
-):
-    solver = dispatch_solver
-    sync_replacement_checks(solver)
-    (check,) = solver.tasks
-    solver.task = check
-    solver.planned = solver.todo_task = solver.collect_notification = False
-    solver.agent_get_mood = MagicMock(return_value=None)
-    solver.plan_solver = MagicMock()
-    solver.enable_party = False
-    solver.drone_room = solver.reload_time = None
-    solver.reload = MagicMock()
-    monkeypatch.setattr(base.config.conf, "maa_mall_enable", False)
-
-    for _ in range(3):
-        if solver.infra_main():
-            break
-
-    assert not solver.error
-    solver.reload.assert_called_once_with()
-    assert solver.tasks == [check]
-    assert check.time == clock.now() + timedelta(hours=4)

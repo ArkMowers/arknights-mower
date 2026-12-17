@@ -346,17 +346,18 @@ def test_urgent_handoff_precedes_ordinary_release_only_while_ready(solver):
 
 
 @pytest.mark.parametrize(
-    ("full", "recovery_minutes", "return_minutes"),
+    ("full", "recovery_minutes", "return_minutes", "panel_open"),
     [
-        (False, 120, 112),
-        (True, 120, 120),
-        (True, 2.5, 2.5),
-        (True, 1.5, 1.5),
-        (True, 0.5, 0.5),
+        (False, 120, 112, False),
+        (False, 120, 112, True),
+        (True, 120, 120, False),
+        (True, 2.5, 2.5, False),
+        (True, 1.5, 1.5, False),
+        (True, 0.5, 0.5, False),
     ],
 )
 def test_initial_return_keeps_available_base_tasks(
-    monkeypatch, full, recovery_minutes, return_minutes
+    monkeypatch, full, recovery_minutes, return_minutes, panel_open
 ):
     from arknights_mower.solvers import base_schedule as base
     from arknights_mower.utils import config, operators, scheduler_task
@@ -419,6 +420,14 @@ def test_initial_return_keeps_available_base_tasks(
     monkeypatch.setattr(
         base.detector, "infra_notification", MagicMock(return_value=None)
     )
+
+    if panel_open:
+        s.last_execution = {"todo": None}
+        s.tap = MagicMock()
+        s.find.return_value = None
+        s.todo_list()
+        s.find.return_value = True
+        s.tap.assert_called_once_with((1840, 140))
 
     for _ in range(4):
         if s.infra_main():
