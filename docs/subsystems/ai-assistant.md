@@ -163,7 +163,7 @@ Feedback sends email through `submit_issue`. Instructions require an explicit se
 
 Bug-report instructions preserve the user's observations and expected behavior, then separate reproduction conditions, queried evidence with times, AI inferences and unconfirmed details. Missing optional information remains unknown rather than causing repeated confirmation requests. Task names, queue snapshots and task creation are not treated as proof of completed execution; missing later records are not treated as proof that execution never happened. The selected interval covers the known trigger and subsequent handling, and limited chat queries do not substitute for attached source evidence. These are model instructions, not a runtime guarantee that the model follows them.
 
-`/submit_feedback` and the assistant use the same email tool, sending feedback to `354013233@qq.com` and `1273725854@qq.com` through an explicit recipient list. A successful email send returns `邮件发送成功！`, which the feedback component recognizes before showing its success notice and copying the description. Tencent sheet writes are not part of submission.
+`/submit_feedback` and the assistant send Bug and Feature feedback to `354013233@qq.com`, `1273725854@qq.com` and `mower@dotmail.com`. The assistant confirmation preview, the `To` header and SMTP delivery use the same recipient list. A successful email send returns `邮件发送成功！`, which the feedback component recognizes before showing its success notice and copying the description. Tencent sheet writes are not part of submission.
 
 ### Bounded Feedback Evidence
 
