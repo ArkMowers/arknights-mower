@@ -265,3 +265,34 @@ def test_original_returned_training_page_is_not_a_blank_tail():
     returned_page = base_mixin.operator_list_train(returned)
 
     assert not BaseMixin.agent_page_has_right_gap(returned, returned_page, train=True)
+
+
+@pytest.mark.parametrize("mode,interval", [("xhigh", 0.3), ("high", 0.5)])
+def test_resting_tail_uses_settled_coordinates(monkeypatch, mode, interval):
+    solver, settled = solver_for(
+        monkeypatch, mode, frames=[page(130), page(270), page(270)]
+    )
+    solver.swipe = MagicMock()
+    observed = solver.resting_tail_page("歌蕾蒂娅", page()[:-2])
+    solver.swipe.assert_called_once_with(
+        (1720, 510), (-1100, 0), duration=110, interval=interval
+    )
+    assert observed.page == settled
+    selected, _ = solver.scan_agent(
+        ["歌蕾蒂娅"], full_scan=False, observation=observed, exclude_sidebar=True
+    )
+    assert selected == ["歌蕾蒂娅"]
+    solver.tap.assert_called_once_with(target_scope(settled), interval=0)
+
+
+@pytest.mark.parametrize("reason", ["unchanged", "gap", "limit"])
+def test_resting_tail_stops_before_retry(monkeypatch, reason):
+    solver, settled = solver_for(monkeypatch, "high")
+    solver.swipe = MagicMock()
+    solver.wait_for_agent_page = MagicMock(side_effect=[settled, page(530)])
+    solver.agent_page_has_right_gap = MagicMock(return_value=reason == "gap")
+    observed = solver.resting_tail_page(
+        "伊芙利特", settled if reason == "unchanged" else page()
+    )
+    assert solver.swipe.call_count == (2 if reason == "limit" else 1)
+    assert observed.page == (page(530) if reason == "limit" else settled)

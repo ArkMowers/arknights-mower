@@ -257,6 +257,7 @@ from arknights_mower.utils.scheduler_task import (
     adjust_run_order_for_maintenance,
     blocked_run_order_ids,
     blocking_staffing_priority,
+    combine_due_dorm_releases,
     defer_dorm_before_priority_task,
     dorm_rebalance_signature,
     estimate_task_duration,
@@ -4864,17 +4865,54 @@ class BaseSchedulerSolver(
         ):
             del plan[room]
 
+    def _release_reservations(self):
+        reserved_names, reserved_slots, _, _ = self._dorm_recovery_reservations(
+            [
+                pending
+                for pending in self.tasks
+                if pending is not self.task
+                and (pending.type != TaskTypes.SHIFT_ON or pending.retains_execution)
+            ],
+        )
+        return reserved_names, reserved_slots
+
+    def _allocate_release_batch(self, plan):
+        """只预排已确定入住名单的同批宿舍，其他房间等实读后再分床。"""
+        if (
+            self.task.type != TaskTypes.RELEASE_DORM
+            or plan is not self.task.plan
+            or len(plan) < 2
+            or not getattr(self.task, "release_targets", None)
+            or self.task.retains_execution
+            or self.task.strict_mood_limit
+            or getattr(self.task, "emergency_recovery_release", False)
+            or getattr(self.task, "emergency_staffing", False)
+            or any(name in ("Free", "") for row in plan.values() for name in row)
+        ):
+            return
+        names, slots = self._release_reservations()
+        slots.update(
+            bed.position for bed in self.op_data.dorm if bed.position[0] not in plan
+        )
+        allocated = prioritize_new_dorm_recovery(
+            self.op_data, plan, slots, reserved_names=names
+        )
+        if allocated.keys() == plan.keys() and all(
+            "Free" not in row for row in allocated.values()
+        ):
+            plan.update(allocated)
+
     def arrange_release_dorm(self):
         """执行队列中的合并清退；失败只重试尚未完成的房间。"""
         task = self.task
+        combine_due_dorm_releases(task, self.tasks, datetime.now(), self.op_data)
         get_time = self.prepare_release_dorm(task)
         original_plan = copy.deepcopy(task.plan)
         before = {
             room: self.op_data.get_current_room(room, True) for room in original_plan
         }
         completed = False
-        if len(original_plan) == 1:
-            self._release_dorm_readings = {}
+        self._release_dorm_readings = {}
         try:
             result = self.agent_arrange(task.plan, get_time)
             completed = result is not False
@@ -4888,16 +4926,7 @@ class BaseSchedulerSolver(
                 if (completed or room not in task.plan)
                 and names != self.op_data.get_current_room(room, True)
             }
-            reserved_names, reserved_slots, _, _ = self._dorm_recovery_reservations(
-                [
-                    pending
-                    for pending in self.tasks
-                    if pending is not task
-                    and (
-                        pending.type != TaskTypes.SHIFT_ON or pending.retains_execution
-                    )
-                ],
-            )
+            reserved_names, reserved_slots = self._release_reservations()
             if not completed:
                 reserved_slots.update(
                     (room, index)
@@ -20132,10 +20161,9 @@ class BaseSchedulerSolver(
 
             target = agent[0]
             profession = target_profession(target)
-            tail_search = uses_tail_search(target)
             branch = (
                 agent_branch.get(target)
-                if search_branches and profession != "ALL" and not tail_search
+                if search_branches and profession != "ALL"
                 else None
             )
             if active_branch and (
@@ -20157,6 +20185,18 @@ class BaseSchedulerSolver(
                 and right_swipe == 0
             )
             selected = set(agents) - set(agent) - {"", "Free", "Current"}
+            # 侧栏前能完整显示五列。扣除已选卡片后，小分支直接筛选。
+            tail_search = (
+                uses_tail_search(target)
+                and not active_branch
+                and not (
+                    branch
+                    and not choose_error
+                    and sum(label == branch for label in agent_branch.values())
+                    + len(selected)
+                    <= 10
+                )
+            )
             if (
                 use_rank
                 and order != search_order
@@ -20288,17 +20328,17 @@ class BaseSchedulerSolver(
             if profession != last_special_filter:
                 set_search_profession(profession)
 
-            if tail_search:
-                # 低帧率设备逐页确认，普通设备保留休息干员的末页快路。
-                swipe_map = [20, 3, 5, 3, 3, 3, 3, 3, 3]
-                right_swipe = swipe_map[self.profession_labels.index(profession)]
-                for _ in range(right_swipe):
-                    self.swipe_noinertia(
-                        (0.8 * self.recog.w, 0.5 * self.recog.h), (-1900, 0), interval=0
-                    )
-                observation = None
-                self.sleep(0.5 if self.performance_profile.mode == "high" else 1)
+            if (
+                tail_search
+                and observation
+                and any(name == target for name, _ in observation.page)
+            ):
+                tail_search = False
             try:
+                if tail_search:
+                    before = observation.page if observation else last_scanned_page
+                    right_swipe = 1
+                    observation = self.resting_tail_page(target, before)
                 changed, ret = scan_named()
             except AgentCardObservationNotReady:
                 if recover_unreadable_filter(target):
@@ -25761,6 +25801,7 @@ class BaseSchedulerSolver(
             for dorm_room in list(plan):
                 if dorm_room.startswith("dorm"):
                     self._resolve_dorm_arrangement(plan, dorm_room)
+            self._allocate_release_batch(plan)
         if not self._prepare_run_order_dorm_departures(plan):
             return False
         overview = self._arrangement_overview()

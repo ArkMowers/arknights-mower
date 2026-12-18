@@ -587,37 +587,16 @@ def test_resting_operator_is_scanned_without_skipping_pages(monkeypatch):
     solver.swipe_agent_page.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "mode,tail_wait", [("high", 0.5), ("xhigh", 1), ("medium", None), ("low", None)]
-)
-def test_resting_operator_tail_search_retains_wait_before_scan(
-    monkeypatch, mode, tail_wait
-):
+@pytest.mark.parametrize("mode", ["high", "xhigh", "medium", "low"])
+def test_resting_operator_uses_fast_tail_only_on_fast_profiles(monkeypatch, mode):
     monkeypatch.setattr(base_mixin.config.conf, "performance_mode", mode)
     solver, selected = selection_solver(monkeypatch, residents=[])
     solver.op_data.operators["伊芙利特"] = SimpleNamespace(
         mood=10, upper_limit=24, room="dormitory_1", is_resting=lambda: True
     )
-    scan = solver.scan_agent.side_effect
-
-    def scan_after_swipe(*args, **kwargs):
-        if solver.swipe_noinertia.call_count:
-            solver.sleep.assert_called_once_with(tail_wait)
-        return scan(*args, **kwargs)
-
-    solver.scan_agent.side_effect = scan_after_swipe
     solver.choose_agent(["伊芙利特"], "dormitory_1")
-
     assert selected == ["伊芙利特"]
-    if tail_wait is None:
-        solver.swipe_noinertia.assert_not_called()
-    else:
-        assert solver.swipe_noinertia.call_count == 3
-        assert all(
-            call.kwargs["interval"] == 0
-            for call in solver.swipe_noinertia.call_args_list
-        )
-        solver.sleep.assert_called_once_with(tail_wait)
+    assert solver.resting_tail_page.call_count == int(mode in ("high", "xhigh"))
 
 
 @pytest.mark.parametrize("mode", ["high", "xhigh"])
@@ -675,7 +654,7 @@ def test_same_profession_normal_targets_precede_tail_search(
     solver.scan_agent.side_effect = scan_page
     solver.swipe_left.side_effect = rewind
     solver.swipe_agent_page.side_effect = next_page
-    solver.swipe_noinertia.side_effect = jump_tail
+    solver.resting_tail_page.side_effect = jump_tail
     solver._close_profession_filter = MagicMock()
     agents = (
         ["特米米", "伊芙利特", "深靛"]
@@ -687,7 +666,7 @@ def test_same_profession_normal_targets_precede_tail_search(
     if normal_pages is None:
         with pytest.raises(base_mixin.AgentSelectionNotReady, match="末尾"):
             solver.choose_agent(agents, "dormitory_1")
-        solver.swipe_noinertia.assert_not_called()
+        solver.resting_tail_page.assert_not_called()
         assert selected == ["伊芙利特"]
         assert agents == expected
         return
@@ -698,7 +677,7 @@ def test_same_profession_normal_targets_precede_tail_search(
     assert events.index(("select", "特米米")) < events.index(("tail",))
     assert events.index(("select", "深靛")) < events.index(("tail",))
     assert events.index(("tail",)) < events.index(("select", "伊芙利特"))
-    assert solver.swipe_noinertia.call_count == 3
+    assert solver.resting_tail_page.call_count == 1
     assert solver.swipe_agent_page.call_count == max(normal_pages)
     assert events.count(("rewind",)) == 0
 
@@ -713,13 +692,13 @@ def test_other_profession_does_not_delay_resting_operator_tail_search(monkeypatc
     def jump_tail(*args, **kwargs):
         assert "闪灵" not in selected
 
-    solver.swipe_noinertia.side_effect = jump_tail
+    solver.resting_tail_page.side_effect = jump_tail
     agents = ["伊芙利特", "闪灵"]
 
     solver.choose_agent(agents, "dormitory_1")
 
     assert selected == agents == ["伊芙利特", "闪灵"]
-    assert solver.swipe_noinertia.call_count == 3
+    assert solver.resting_tail_page.call_count == 1
 
 
 @pytest.mark.parametrize("mode", ["high", "xhigh"])
@@ -771,7 +750,7 @@ def test_resting_operator_tail_miss_searches_from_first_page(
     solver.swipe_left.side_effect = rewind
     solver.swipe_agent_page.side_effect = next_page
     solver._close_profession_filter = MagicMock()
-    solver.swipe_noinertia.side_effect = lambda *args, **kwargs: state.update(page=2)
+    solver.resting_tail_page.side_effect = lambda *args, **kwargs: state.update(page=2)
 
     expected = ["伊芙利特"] + (["特米米"] if tail_companion else [])
     agents = expected.copy()
@@ -783,8 +762,7 @@ def test_resting_operator_tail_miss_searches_from_first_page(
         solver.choose_agent(agents, "dormitory_1")
         assert selected == agents == expected
 
-    assert solver.swipe_noinertia.call_count == 3
-    solver.sleep.assert_called_once_with(0.5 if mode == "high" else 1)
+    assert solver.resting_tail_page.call_count == 1
     if target_page == 2:
         assert observed_pages == [0, 2]
         solver.swipe_agent_page.assert_not_called()
@@ -861,6 +839,7 @@ def selection_solver(monkeypatch, residents=None):
     solver.find = MagicMock(return_value=False)
     solver.sleep = MagicMock(side_effect=lambda *args, **kwargs: solver.recog.update())
     solver.swipe_noinertia = MagicMock()
+    solver.resting_tail_page = MagicMock(return_value=None)
     # 本组模拟筛选和选择结果；真实翻页与延迟帧在 agent_page_search_tests 中验证。
     solver.swipe_agent_page = MagicMock(
         side_effect=lambda *args, **kwargs: (
@@ -1009,3 +988,36 @@ def test_reorder_without_new_operators_logs_at_debug(monkeypatch, caplog):
         for r in caplog.records
         if r.getMessage() == "1层宿舍 没有需要新安排的干员"
     ] == ["DEBUG"]
+
+
+@pytest.mark.parametrize("visible", [False, True])
+def test_resting_operator_uses_visible_card_or_small_branch(monkeypatch, visible):
+    monkeypatch.setattr(base_mixin.config.conf, "performance_mode", "xhigh")
+    solver, selected = selection_solver(monkeypatch, residents=[])
+    solver.op_data.profession_filter = {"CASTER"}
+    target = "伊芙利特"
+    solver.op_data.operators[target] = SimpleNamespace(
+        mood=10, upper_limit=24, room="dormitory_2", is_resting=lambda: True
+    )
+    monkeypatch.setattr(
+        base_schedule, "agent_branch", {target: "轰击术师"} if not visible else {}
+    )
+    select_branch = MagicMock(return_value=True)
+    monkeypatch.setattr(base_schedule, "select_visible_branch", select_branch)
+    if visible:
+        solver.current_search_page = MagicMock(
+            return_value=SimpleNamespace(page=[(target, ((610, 488), (810, 520)))])
+        )
+    else:
+        scan = solver.scan_agent.side_effect
+
+        def filter_scan(names, **kwargs):
+            if solver.scan_agent.call_count == 2:
+                return [], [("杜林", ((0, 0), (1, 1)))]
+            return scan(names, **kwargs)
+
+        solver.scan_agent.side_effect = filter_scan
+    solver.choose_agent([target], "dormitory_1")
+    assert selected == [target]
+    solver.resting_tail_page.assert_not_called()
+    assert select_branch.call_count == int(not visible)
