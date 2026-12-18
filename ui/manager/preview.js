@@ -1,11 +1,15 @@
 import { createApp, h } from 'vue'
 import ManagerApp from './ManagerApp.vue'
+import { createMumuAdPreview } from '../preview/mumuAds'
 
 if (!import.meta.env.DEV || import.meta.env.MODE !== 'manager-preview') {
   throw new Error('管理器示例仅供本地 manager-preview 模式使用')
 }
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
+const params = new URLSearchParams(location.search)
+const windowsMumu = params.get('device') === 'mumu'
+const running = params.get('run') === 'idle' ? [] : [1, 3, 4]
 const rows = [
   '日常基建',
   '小号 · 官服',
@@ -20,11 +24,11 @@ const rows = [
   path: idx === 7 ? '' : `/Mower/instances/account-${idx + 1}`,
   token: '',
   port: 5800 + idx,
-  state: [1, 3, 4].includes(idx) ? 'running' : 'stopped',
-  editable: ![1, 3, 4].includes(idx),
-  can_start: ![1, 3, 4, 7].includes(idx),
-  can_stop: [1, 3, 4].includes(idx),
-  can_open_browser: [1, 3, 4].includes(idx),
+  state: running.includes(idx) ? 'running' : 'stopped',
+  editable: !running.includes(idx),
+  can_start: !running.includes(idx) && idx !== 7,
+  can_stop: running.includes(idx),
+  can_open_browser: running.includes(idx),
   reason: idx === 7 ? '尚未选择保存目录' : '',
   start_automatically: idx < 5
 }))
@@ -38,8 +42,12 @@ const textField = (key, label, group = '模拟器与设备', kind = 'text', extr
 const select = (key, label, options, group) => textField(key, label, group, 'select', { options })
 const fields = [
   select('device.preset_id', '模拟器预设', [
-    ['macos.mumu_pro', 'MuMu Pro'],
-    ['macos.bluestacks_air', 'BlueStacks Air'],
+    ...(windowsMumu
+      ? [['windows.mumu12', 'MuMu 12']]
+      : [
+          ['macos.mumu_pro', 'MuMu Pro'],
+          ['macos.bluestacks_air', 'BlueStacks Air']
+        ]),
     ['manual.other', '其他模拟器'],
     ['manual.physical', '实体设备']
   ]),
@@ -113,8 +121,8 @@ const fields = [
   textField('maa_path', 'MAA 安装目录', 'MAA', 'directory')
 ]
 const shared = {
-  'device.preset_id': 'macos.mumu_pro',
-  'device.installation_path': '/Applications/MuMuPlayer.app',
+  'device.preset_id': windowsMumu ? 'windows.mumu12' : 'macos.mumu_pro',
+  'device.installation_path': windowsMumu ? 'C:/MuMuPlayer' : '/Applications/MuMuPlayer.app',
   'device.manager_path': '',
   'device.config_path': '',
   'device.adb_path': '',
@@ -128,7 +136,7 @@ const shared = {
   'tap_to_launch_game.mode': 'adb',
   close_simulator_when_idle: false,
   startup_mode: 'window',
-  maa_path: '/Applications/MAA.app'
+  maa_path: windowsMumu ? 'C:/MAA' : '/Applications/MAA.app'
 }
 const values = rows.map((row, idx) => ({
   ...clone(shared),
@@ -275,18 +283,18 @@ const api = {
   discover_device_settings: async () => ({
     kind: 'discovery',
     ok: true,
-    host_platform: 'macos',
+    host_platform: windowsMumu ? 'windows' : 'macos',
     guidance: '检测结果为示例数据。选择具体实例后保存，实际连接将在启动时验证。',
     candidates: rows.map((row, idx) => ({
       key: String(idx),
-      preset_id: 'macos.mumu_pro',
+      preset_id: shared['device.preset_id'],
       instance_name: `MuMu ${idx + 1}`,
       instance_id: String(idx),
       state: 'stopped',
       shared_template_matches: true,
       binding: {
-        preset_id: 'macos.mumu_pro',
-        installation_path: '/Applications/MuMuPlayer.app',
+        preset_id: shared['device.preset_id'],
+        installation_path: shared['device.installation_path'],
         manager_path: '',
         config_path: '',
         instance_id: String(idx),
@@ -299,7 +307,7 @@ const api = {
   test_device_settings: async () => ({
     kind: 'preflight',
     ok: true,
-    host_platform: 'macos',
+    host_platform: windowsMumu ? 'windows' : 'macos',
     status: 'ready',
     serial: '127.0.0.1:16384',
     game_package: 'com.hypergryph.arknights'
@@ -310,9 +318,11 @@ const api = {
     return { ok: true }
   },
   get_common_settings: async () => ({
+    mumu_ads_available: windowsMumu,
     values: clone(shared),
     fields: clone(fields.filter((field) => Object.hasOwn(shared, field.key)))
   }),
+  mumu_ad_settings: createMumuAdPreview(),
   preview_common_settings: async () => ({
     rows: rows.map((row, idx) => ({ idx, name: row.name, fields: [], warnings: [] }))
   }),

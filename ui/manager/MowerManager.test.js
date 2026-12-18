@@ -439,6 +439,35 @@ describe('manager instance controls', () => {
     expect(component.preview.value).toBeNull()
   })
 
+  it('keeps local MuMu actions out of batch drafts and only offers them on supported hosts', async () => {
+    api.mumu_ad_settings = vi.fn(async () => ({ startup: { state: 'applied' } }))
+    await mount()
+    await component.editBatch()
+    expect(component.mumuAdsAvailable.value).toBe(false)
+    await expect(component.operateMumuAds('status')).rejects.toThrow()
+    component.editing.value = null
+    api.get_common_settings.mockResolvedValue({
+      mumu_ads_available: true,
+      values: { screenshot: 2 },
+      fields: []
+    })
+    await component.editBatch()
+    expect(component.mumuAdsAvailable.value).toBe(true)
+    expect(api.mumu_ad_settings).not.toHaveBeenCalled()
+    const pending = component.operateMumuAds('apply_startup')
+    expect(component.unavailable.value).toBe(true)
+    await expect(pending).resolves.toEqual({ startup: { state: 'applied' } })
+    expect(api.mumu_ad_settings).toHaveBeenCalledWith('apply_startup')
+    expect(component.unavailable.value).toBe(false)
+    expect(component.commonDraft.value).toEqual({ screenshot: 2 })
+    expect(component.commonChanged.value).toBe(false)
+    expect(component.batchChanges.value).toEqual([])
+    expect(api.update_all_settings).not.toHaveBeenCalled()
+    component.editing.value = null
+    await expect(component.operateMumuAds('restore_startup')).rejects.toThrow()
+    expect(api.mumu_ad_settings).toHaveBeenCalledTimes(1)
+  })
+
   it('loads saved public choices on reopening and discards cancelled drafts', async () => {
     api.get_common_settings.mockResolvedValue({ values: { screenshot: 2 }, fields: [] })
     await mount()

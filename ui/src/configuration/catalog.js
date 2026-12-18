@@ -2,6 +2,7 @@
 // 任务配置回答“Mower 做什么、什么时候做、怎么做”，设置回答“Mower 怎样连接和运行、自身如何表现”。
 // 每个条目有稳定的 id（侧栏快捷入口等已保存的偏好使用）和页面地址中的 path。
 import { matchesSettingsSearch } from '@/utils/settingsSearch'
+import { localMumuSettings } from '@/utils/deviceSettings'
 
 export const TASKS_PATH = '/tasks'
 export const SETTINGS_PATH = '/settings'
@@ -299,6 +300,13 @@ const sectionDefinitions = [
         title: '模拟器与设备',
         keywords:
           'MuMu 雷电 夜神 BlueStacks AVD Waydroid redroid Genymotion 实体设备 检测实例 测试连接 选择实例 安装目录 多开 ADB 地址 端口 服务器 官服 B服 Bilibili'
+      },
+      {
+        id: 'mumu-ads',
+        title: 'MuMu 广告设置',
+        keywords:
+          '去广告 开屏图 消息中心 消息推送 通知气泡 模拟器渠道 发行渠道 明日方舟 阴阳师 fchannel 遥测屏蔽 数据上报 使用统计 错误报告 hosts 限制 MuMu 更新 自动更新 更新器 防火墙',
+        when: ({ mumuAds }) => mumuAds === true
       },
       {
         id: 'capture',
@@ -825,6 +833,8 @@ export function configurationContext(config, { relay = false, updatesEnabled = n
   return {
     managed,
     android: config?.runtime_platform === 'android',
+    mumuAds:
+      !managed && !relay && localMumuSettings(config?.device_profile, config?.runtime_platform),
     platformKnown: Boolean(config?.runtime_platform),
     relay,
     extraVisible: !managed || config?.extra_settings_visible === true,

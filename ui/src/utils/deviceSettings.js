@@ -9,6 +9,14 @@ export function sameDeviceProfile(left, right) {
   )
 }
 
+export function localMumuSettings(profile, platform) {
+  return (
+    platform === 'windows' &&
+    profile?.preset_id === 'windows.mumu12' &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(globalThis.location?.hostname)
+  )
+}
+
 export const presetLabels = {
   'windows.mumu12': 'MuMu 12',
   'windows.ldplayer9': '雷电模拟器 9',

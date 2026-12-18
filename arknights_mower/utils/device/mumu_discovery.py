@@ -225,10 +225,7 @@ class MuMuDiscoveryIO(WindowsInstallationDiscovery):
 
     @classmethod
     def _read_registry_paths(cls):
-        from arknights_mower.utils.device.windows_discovery import uninstall_executable
-
         # Verified MuMu 12 uninstall entries; no recursive registry/disk search.
-        base = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
         names = (
             "MuMuPlayer-12.0",
             "MuMuPlayer",
@@ -238,6 +235,13 @@ class MuMuDiscoveryIO(WindowsInstallationDiscovery):
             "MuMuPlayer-YXArkNights-12.0",
             "MuMuPlayer-YXArkNights",
         )
+        return cls.registry_paths_for(names)
+
+    @classmethod
+    def registry_paths_for(cls, names):
+        from arknights_mower.utils.device.windows_discovery import uninstall_executable
+
+        base = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
         for entry in cls._iterate_registry_keys(base, names, cls._failure):
             if isinstance(entry, PreflightError):
                 yield entry
