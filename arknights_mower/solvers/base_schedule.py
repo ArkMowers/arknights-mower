@@ -25155,6 +25155,28 @@ class BaseSchedulerSolver(
         self._reach_run_order_trade_page(room, order_list=True, deadline=deadline)
         return True
 
+    def _confirm_order_ready(self, room, scope, *, verify, record):
+        if not self.find("order_ready", scope=scope):
+            return False
+
+        # 用新画面复核可交付标记。等待订单加成动画时已更新的画面可直接复用。
+        scores = self.order_reader.get_buff_scores(self.recog.img) if record else None
+        if record and not self.order_reader.has_distinct_buff(scores):
+            for _ in range(2):
+                self.sleep(0.15)
+                new_scores = self.order_reader.get_buff_scores(self.recog.img)
+                if self.order_reader.has_distinct_buff(
+                    new_scores
+                ) or self.order_reader.is_stable(scores, new_scores):
+                    break
+                scores = new_scores
+        else:
+            self.recog.update()
+
+        if verify:
+            self._reach_run_order_trade_page(room, order_list=True)
+        return bool(self.find("order_ready", scope=scope))
+
     def accept_order(self, *, room=None, verify=False):
         task = getattr(self, "task", None)
         if task is not None and task.type == TaskTypes.RUN_ORDER and task.meta_data:
@@ -25181,36 +25203,27 @@ class BaseSchedulerSolver(
         wait = 0
         order_scope = ((450, 675), (600, 750))
         refresh_available = verify
-        # 等待订单完成
-        while self.find("order_ready", scope=order_scope) is None:
-            if wait > 6:
+        record = not getattr(task, "run_order_collect_only", False)
+        while True:
+            ready = self._confirm_order_ready(
+                room, order_scope, verify=verify, record=record
+            )
+            if ready:
+                break
+            if wait >= 7:
                 if not refresh_available or not self._refresh_run_order_at_zero(room):
                     break
                 refresh_available = False
                 wait = 0
                 continue
-            self.recog.update()
             self.sleep(0.5)
             if verify:
                 self._reach_run_order_trade_page(room, order_list=True)
             wait += 1
-        not_take = not getattr(task, "run_order_collect_only", False)
-        collected = False
-        while self.find("order_ready", scope=order_scope) is not None:
-            if not_take:
-                # 动画过渡防抖：若首帧已充分定格则直接放行，否则最多等待 2 次采样 (~0.3s)
-                scores = self.order_reader.get_buff_scores(self.recog.img)
-                if not self.order_reader.has_distinct_buff(scores):
-                    for _ in range(2):
-                        self.sleep(0.15)
-                        self.recog.update()
-                        new_scores = self.order_reader.get_buff_scores(self.recog.img)
-                        if self.order_reader.has_distinct_buff(
-                            new_scores
-                        ) or self.order_reader.is_stable(scores, new_scores):
-                            break
-                        scores = new_scores
 
+        collected = False
+        while ready:
+            if record:
                 self.recog.save_screencap("run_order")
                 if room:
                     room_label = (
@@ -25226,11 +25239,7 @@ class BaseSchedulerSolver(
                     )
                 else:
                     self.order_reader.save(self.recog.img, log_group="base-scheduler")
-                not_take = False
-            if verify:
-                self._reach_run_order_trade_page(room, order_list=True)
-                if not self.find("order_ready", scope=order_scope):
-                    break
+                record = False
             if not collected:
                 logger.info(f"{label}：正在收取订单", extra=log_extra)
             self.tap((self.recog.w * 0.25, self.recog.h * 0.25), interval=0.5)
@@ -25250,6 +25259,9 @@ class BaseSchedulerSolver(
                             break
                         self.sleep(self.performance_profile.poll_interval)
             collected = True
+            if verify:
+                break
+            ready = self.find("order_ready", scope=order_scope) is not None
         logger.info(
             f"{label}：" + ("已收取订单" if collected else "未识别到可收取订单"),
             extra=log_extra,
