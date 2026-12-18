@@ -1018,6 +1018,29 @@ class BaseMixin:
             "干员页面仍在移动或名字识别不全，返回房间重试"
         )
 
+    def resting_tail_page(self, target, before):
+        """快速翻到休息干员所在的末段，等抬手回弹结束再使用坐标。"""
+        for _ in range(2):
+            self.require_agent_selection_page()
+            self.swipe(
+                (1720, 510),
+                (-1100, 0),
+                duration=110,
+                interval=0.3 if self.performance_profile.mode == "xhigh" else 0.5,
+            )
+            page = self.wait_for_agent_page(
+                full_scan=False, exclude_sidebar=True, before=before
+            )
+            if (
+                not page
+                or any(name == target for name, _ in page)
+                or self.same_agent_page(page, before, allow_unknown=True)
+                or self.agent_page_has_right_gap(self.recog.img, page)
+            ):
+                break
+            before = page
+        return self.observe_agent_page(page, full_scan=False)
+
     def swipe_agent_page(
         self, page, agent, *, full_scan=True, train=False, return_page=False
     ):

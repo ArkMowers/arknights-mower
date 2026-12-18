@@ -4107,6 +4107,61 @@ def set_type_enum(value):
     return TaskTypes.NOT_SPECIFIC
 
 
+def _ordinary_room_release(task, targets):
+    return (
+        task.type == TaskTypes.RELEASE_DORM
+        and not getattr(task, "strict_mood_limit", False)
+        and not getattr(task, "product_shift_locked", False)
+        and not task.retains_execution
+        and len(task.plan) == 1
+        and bool(targets)
+        and all(
+            name in ("Current", "Free") for row in task.plan.values() for name in row
+        )
+        and len(targets) == sum(row.count("Free") for row in task.plan.values())
+    )
+
+
+def combine_due_dorm_releases(task, tasks, now, op_data):
+    """只在派发时合并队首同批普通清退，未来任务仍按房间保留预约。"""
+    if len(tasks) < 2 or tasks[0] is not task or task.time > now:
+        return
+    targets, plan = {}, {}
+    for pending in tasks:
+        members = pending.release_dorm_targets()
+        if (
+            pending.time != task.time
+            or not _is_dorm_only_task(pending)
+            or not _ordinary_room_release(pending, members)
+            or _task_has_phase_state(
+                pending, ignored=("release_start", "release_targets")
+            )
+            or any(
+                (op := op_data.operators.get(name)) is None
+                or (op.current_room, op.current_index) != position
+                for name, position in members.items()
+            )
+            or targets.keys() & members.keys()
+            or plan.keys() & pending.plan.keys()
+        ):
+            break
+        targets.update(members)
+        plan.update(pending.plan)
+    if len(plan) < 2:
+        return
+    if _priority_tasks(tasks, op_data):
+        minutes = sum(
+            estimate_dorm_task_minutes(pending, next(iter(pending.plan)), op_data)
+            for pending in tasks[: len(plan)]
+        )
+        if _dorm_deadline(task, tasks, now + timedelta(minutes=minutes), now, op_data):
+            return
+    del tasks[1 : len(plan)]
+    task.plan = plan
+    task.release_targets = targets
+    task.meta_data = ",".join(targets)
+
+
 def merge_release_dorm(tasks, merge_interval, *, previous_tasks=None):
     """同一时间窗口按宿舍合并清退，逐人保留原床位身份。"""
 
@@ -4140,20 +4195,7 @@ def merge_release_dorm(tasks, merge_interval, *, previous_tasks=None):
 
     for task in reversed(tasks):
         targets = task.release_dorm_targets()
-        ordinary = (
-            task.type == TaskTypes.RELEASE_DORM
-            and not getattr(task, "strict_mood_limit", False)
-            and not getattr(task, "product_shift_locked", False)
-            and not task.retains_execution
-            and len(task.plan) == 1
-            and targets
-            and all(
-                name in ("Current", "Free")
-                for row in task.plan.values()
-                for name in row
-            )
-            and len(targets) == sum(row.count("Free") for row in task.plan.values())
-        )
+        ordinary = _ordinary_room_release(task, targets)
         if not ordinary:
             flush()
             chunks.append([task])

@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.tests import dorm_empty_release_tests
-from arknights_mower.utils import config
-from arknights_mower.utils.operators import Dormitory
+from arknights_mower.utils import config, resting_priority
+from arknights_mower.utils.operators import Dormitory, Operator
 from arknights_mower.utils.plan import Room
 from arknights_mower.utils.scene import Scene
 from arknights_mower.utils.scheduler_task import (
@@ -521,3 +521,130 @@ def test_merge_logs_one_final_summary_per_room_and_skips_unchanged_rebuild(monke
     rebuilt = queue()
     merge_release_dorm(rebuilt, 10, previous_tasks=tasks)
     log.assert_not_called()
+
+
+@pytest.fixture
+def due_rooms(solver, monkeypatch):
+    instance, _ = solver
+    data = instance.op_data
+    second = "dormitory_2"
+    now = datetime.now() - timedelta(seconds=5)
+    data.plan[second] = [Room("Free", "", []) for _ in range(5)]
+    for name, mood in [("芬", 24), ("陈", 6), ("夜刀", 8)]:
+        data.add(Operator(name, "", mood=mood, time_stamp=now))
+    data.operators["红"].mood = 10
+    for index, name in enumerate(["芬", "红"]):
+        op = data.operators[name]
+        op._current_room, op.current_index = second, index
+        data.dorm.append(
+            Dormitory(
+                (second, index), name, now if not index else now + timedelta(hours=3)
+            )
+        )
+    monkeypatch.setattr(resting_priority, "agent_list", list(data.operators))
+    instance.tasks = [release("空爆", ROOM, 4, now), release("芬", second, 0, now)]
+    merge_release_dorm(instance.tasks, 10)
+    instance.task = instance.tasks[0]
+    return instance
+
+
+def test_due_rooms_allocate_before_first_visit(due_rooms):
+    instance = due_rooms
+    visits = {}
+
+    def arrange(new_plan, room, plan, **kwargs):
+        visits[room] = plan.pop(room)
+        instance.op_data = instance.op_data.project_arrangements([{room: visits[room]}])
+        return new_plan
+
+    instance.agent_arrange_room = arrange
+    instance._read_arrangement_order_times = MagicMock()
+    instance.arrange_release_dorm()
+    assert visits == {
+        ROOM: ["Current"] * 4 + ["红"],
+        "dormitory_2": ["陈", "夜刀"] + ["Current"] * 3,
+    }
+    assert instance.tasks == [instance.task]
+
+
+def test_dispatch_combines_due_rooms(due_rooms):
+    instance = due_rooms
+    instance.find = MagicMock(return_value=True)
+    instance.agent_arrange = MagicMock()
+    instance.backup_plan_solver = MagicMock(return_value=False)
+    instance.plan_metadata = MagicMock()
+    instance.skip = MagicMock()
+    instance.infra_main()
+    instance.agent_arrange.assert_called_once_with(
+        {ROOM: ["Current"] * 4 + ["Free"], "dormitory_2": ["Free"] + ["Current"] * 4},
+        True,
+    )
+    assert not instance.tasks
+
+
+@pytest.mark.parametrize(
+    "barrier", ["retry", "strict", "rescue", "future", "run_order", "reservation"]
+)
+def test_due_rooms_respect_release_boundaries(due_rooms, barrier):
+    instance = due_rooms
+    second = instance.tasks[1]
+    if barrier == "retry":
+        second.execution_retained = True
+    elif barrier == "strict":
+        second.strict_mood_limit = True
+    elif barrier == "rescue":
+        second.emergency_recovery_release = True
+    elif barrier == "future":
+        second.time += timedelta(minutes=1)
+    elif barrier == "run_order":
+        instance.tasks.append(
+            SchedulerTask(
+                time=datetime.now() + timedelta(seconds=20),
+                task_type=TaskTypes.RUN_ORDER,
+                task_plan={"room_1_1": ["但书"]},
+            )
+        )
+    else:
+        second.dorm_recovery_restore = ["dormitory_2"]
+    instance.agent_arrange = MagicMock()
+    instance.arrange_release_dorm()
+    assert instance.tasks[1] is second
+    assert list(instance.agent_arrange.call_args.args[0]) == [ROOM]
+
+
+def test_interrupted_batch_retries_only_unfinished_identity(due_rooms):
+    instance = due_rooms
+
+    def arrange(new_plan, room, plan, **kwargs):
+        if room != ROOM:
+            return False
+        instance.op_data = instance.op_data.project_arrangements(
+            [{room: plan.pop(room)}]
+        )
+        return new_plan
+
+    instance.agent_arrange_room = arrange
+    result, _ = instance.arrange_release_dorm()
+    assert result is False
+    assert instance.task.plan == {"dormitory_2": ["Free"] + ["Current"] * 4}
+    assert instance.task.release_dorm_targets() == {"芬": ("dormitory_2", 0)}
+
+
+def test_batch_rechecks_observed_arrival_before_reordering(due_rooms):
+    instance = due_rooms
+
+    def arrange(new_plan, room, plan, **kwargs):
+        row = plan.pop(room)
+        if room == ROOM:
+            row[4] = "陈"
+        else:
+            row[:2] = ["夜刀", "红"]
+        instance.op_data = instance.op_data.project_arrangements([{room: row}])
+        return new_plan
+
+    instance.agent_arrange_room = arrange
+    instance._read_arrangement_order_times = MagicMock()
+    instance.arrange_release_dorm()
+    assert len(instance.tasks) == 2
+    assert instance.tasks[1].type == TaskTypes.RE_ORDER
+    assert instance.tasks[1].plan[ROOM][4] == "红"

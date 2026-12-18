@@ -249,7 +249,11 @@ def test_resting_operator_shortcut_only_runs_with_adaptation_disabled(
     )
     solver.choose_agent(["伊芙利特"], "dormitory_1")
     assert selected == ["伊芙利特"]
-    assert solver.swipe_noinertia.call_count == (0 if enabled else 3)
+    solver.swipe_noinertia.assert_not_called()
+    if enabled:
+        solver.resting_tail_page.assert_not_called()
+    else:
+        solver.resting_tail_page.assert_called_once()
 
 
 @pytest.mark.parametrize("opened", [False, True])
