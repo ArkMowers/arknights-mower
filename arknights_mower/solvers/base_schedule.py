@@ -20334,11 +20334,21 @@ class BaseSchedulerSolver(
                 and any(name == target for name, _ in observation.page)
             ):
                 tail_search = False
-            try:
-                if tail_search:
-                    before = observation.page if observation else last_scanned_page
-                    right_swipe = 1
+            if tail_search:
+                before = observation.page if observation else last_scanned_page
+                right_swipe = 1
+                try:
                     observation = self.resting_tail_page(target, before)
+                except AgentCardObservationNotReady:
+                    # 尚未点选卡片，确认仍在选人页才允许重置职业筛选。
+                    self.recog.update()
+                    self.require_agent_selection_page()
+                    if self.find("connecting") or not self.find("confirm_blue"):
+                        raise
+                    self.choose_error.add(target)
+                    set_search_profession(profession, clear_branch=True)
+                    continue
+            try:
                 changed, ret = scan_named()
             except AgentCardObservationNotReady:
                 if recover_unreadable_filter(target):

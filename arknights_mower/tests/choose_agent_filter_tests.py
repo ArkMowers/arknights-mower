@@ -1021,3 +1021,49 @@ def test_resting_operator_uses_visible_card_or_small_branch(monkeypatch, visible
     assert selected == [target]
     solver.resting_tail_page.assert_not_called()
     assert select_branch.call_count == int(not visible)
+
+
+@pytest.mark.parametrize("mode", ["high", "xhigh"])
+@pytest.mark.parametrize("state", ["selection", "unknown", "connecting", "dialog"])
+def test_unsettled_resting_tail_resets_only_on_selection(monkeypatch, mode, state):
+    monkeypatch.setattr(base_mixin.config.conf, "performance_mode", mode)
+    solver, selected = selection_solver(monkeypatch, residents=[])
+    target = "伊芙利特"
+    solver.op_data.operators[target] = SimpleNamespace(
+        mood=10, upper_limit=24, room="dormitory_2", is_resting=lambda: True
+    )
+
+    def timeout(*args):
+        solver.profession_filter.reset_mock()
+        visible = {
+            "selection": {"confirm_blue"},
+            "unknown": set(),
+            "connecting": {"confirm_blue", "connecting"},
+            "dialog": {"confirm_blue", "double_confirm/main"},
+        }
+        solver.find.side_effect = visible[state].__contains__
+        raise base_mixin.AgentCardObservationNotReady("未稳定")
+
+    solver.resting_tail_page.side_effect = timeout
+    if state == "selection":
+        solver.choose_agent([target], "dormitory_1")
+        assert selected == [target]
+        assert target in solver.choose_error
+        filters = [
+            call.args[0]
+            for call in solver.profession_filter.call_args_list
+            if call.args
+        ]
+        assert filters[:2] == ["ALL", "CASTER"]
+    else:
+        error = (
+            base_mixin.AgentSelectionPageChanged
+            if state == "dialog"
+            else base_mixin.AgentCardObservationNotReady
+        )
+        with pytest.raises(error):
+            solver.choose_agent([target], "dormitory_1")
+        assert selected == []
+        assert target not in solver.choose_error
+        solver.profession_filter.assert_not_called()
+    solver.resting_tail_page.assert_called_once()
