@@ -346,6 +346,18 @@ class StaffingOverview:
             if not self._open_overview() or not self._open_tab():
                 return None
             rows = self._scroll_to_target(cards(solver.recog.img, self.tab))
+            if not rows:
+                return None
+            # 重开后可能默认选中另一间。目标白框先亮时，左栏仍可能是默认名单。
+            img = solver.recog.img
+            if selected(img, self.title, rows[self.title]):
+                names = switch_names(img, self.title)
+                return rows[self.title] if names and names.isdisjoint(before) else None
+            if current := detail_title(img):
+                names = switch_names(img, current)
+                if names is None:
+                    return None
+                before = before | names
         if self.title not in rows:
             return None
         solver.tap((720, rows[self.title] + 36), interval=0.4)

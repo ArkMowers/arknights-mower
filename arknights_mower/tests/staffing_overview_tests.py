@@ -2333,6 +2333,46 @@ def test_blank_name_reopens_overview_when_previous_card_is_offscreen(staff, read
         staff.enter_room.assert_called_once_with("room_2_2")
 
 
+@pytest.mark.parametrize("initial", ["other", "target", "unreadable", "stale"])
+def test_reopened_overview_excludes_default_dorm_residents(staff, initial):
+    session = staff._overview
+    session.room, session.title, session.tab = "dormitory_1", "宿舍1", "rest"
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    blank = target.copy()
+    blank[751:793, 40:239] = 200
+    show(staff, blank)
+    default = target if initial == "target" else frame("dorm")
+    if initial == "unreadable":
+        default[751:793, 40:239] = 200
+    button = ((30, 127), (353, 237))
+    staff.find.side_effect = lambda key: button if key == "infra_overview" else None
+    staff.back.side_effect = lambda *args: show(staff, np.zeros_like(target))
+
+    def tap(point, **kwargs):
+        # 重开默认选中宿舍 2。点宿舍 1 后白框先到，名单仍属宿舍 2。
+        show(staff, default if point == button else dorm_one(occupied=True))
+
+    def update():
+        if staff.tap.call_count == 2 and initial == "other":
+            show(staff, target)
+
+    staff.tap = Mock(side_effect=tap)
+    staff.recog.update.side_effect = update
+    result = session.read(5, False)
+    expected = [button]
+    if initial in ("other", "stale"):
+        expected.append((720, 218))
+    assert [call.args[0] for call in staff.tap.call_args_list] == expected
+    if initial in ("other", "target"):
+        assert result.slots[0].name == "砾"
+        staff.enter_room.assert_not_called()
+    else:
+        assert result is None
+        staff.enter_room.assert_called_once_with("dormitory_1")
+
+
 def test_work_switch_does_not_drop_unreadable_previous_resident(staff):
     staff.tap = Mock()
     source, _, _ = _work_switch_frames()
