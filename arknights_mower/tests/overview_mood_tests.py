@@ -41,11 +41,12 @@ def test_blank_timer_cannot_supply_missing_mood(damage):
     assert screen._slot(sample, False) is None
 
 
-@pytest.mark.parametrize("darken", [0, 2])
-def test_overview_mood_distinguishes_six_and_eight(darken):
+@pytest.mark.parametrize("offset", [-8, -2, 0, 8])
+def test_overview_mood_distinguishes_six_and_eight(offset):
     # 保存的截图再次压缩后，笔画边缘的亮度会有小幅变化。
     for index, expected in enumerate((16, 18)):
-        field = cv2.subtract(row("mood_six_eight", index), (darken,) * 3)
+        field = row("mood_six_eight", index)
+        field[:, :52] = cv2.add(field[:, :52], (offset,) * 3)
         assert read_overview_mood(field) == expected
 
 
@@ -55,7 +56,7 @@ def test_overview_mood_reads_eight_with_a_broken_stroke():
     assert read_overview_mood(field) == 18
 
 
-@pytest.mark.parametrize("shade", [50, 130])
+@pytest.mark.parametrize("shade", [50, 130, 150])
 def test_unreadable_units_digit_cannot_supply_mood(shade):
     field = row("mood_six_eight", 1)
     field[:, 31:52] = 200

@@ -267,7 +267,7 @@ def read_overview_mood(image) -> int | None:
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
     # 当前值用深色字，右侧的“/24”用浅灰字。
     mask = cv2.inRange(gray, 0, 175)
-    mask[:, :52] = cv2.inRange(gray[:, :52], 0, 140)
+    mask[:, :52] = cv2.inRange(gray[:, :52], 0, 155)
     labels, boxes = _components(mask)
     if len(boxes) not in (4, 5):
         return None
@@ -289,14 +289,6 @@ def read_overview_mood(image) -> int | None:
             digits.append("/")
             continue
         digit = _match_digit(ink, 0.12, 0.04, overview=True)
-        if digit is None and center == 41:
-            # 个位 8 的笔画加粗时接近 6，去掉浅色边缘后再用相同字模核对。
-            core = ink & cv2.inRange(gray[y : y + h, x : x + w], 0, 115)
-            if (
-                cv2.countNonZero(core)
-                and _match_digit(core, 0.12, 0.04, overview=True) == "8"
-            ):
-                digit = "8"
         if digit is None:
             return None
         digits.append(digit)
