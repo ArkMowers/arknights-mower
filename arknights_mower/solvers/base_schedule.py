@@ -8496,6 +8496,31 @@ class BaseSchedulerSolver(
             and not getattr(task, "dorm_recovery_restore", [])
         )
 
+    def _arrangement_priority_window(self, room, plan):
+        task = self.task
+        now = datetime.now()
+        has_dorm = room.startswith("dormitory_")
+        finish = now + self._arrangement_room_budget(room, plan)
+        ready = base_ready_for_run_order(staffing_recognizer(self), now, config.conf)
+        deadline = blocking_staffing_priority(
+            task, self._arrangement_priority_tasks(), finish, now, has_dorm, ready
+        )
+        return deadline, finish
+
+    def _can_correct_dorm_recovery(self, room, plan):
+        # 最终名单已经到位。只判断能否再调床，不把已完成的房间重新排队。
+        if not self._is_ordinary_facility_arrangement(self.task):
+            return True
+        deadline, _ = self._arrangement_priority_window(room, plan)
+        if deadline is None:
+            return True
+        logger.info(
+            "%s 已按最终阵容入住，跳过单回调整，优先执行%s",
+            facility_label(room, self.op_data),
+            deadline.type.display_value,
+        )
+        return False
+
     def _defer_arrangement_for_priority_task(self, room, plan):
         """下一房操作可能挤占关键任务时，保留原安排并让出调度。"""
         if getattr(self, "_product_batch_active", False):
@@ -8510,20 +8535,14 @@ class BaseSchedulerSolver(
             return False
         if not self._can_defer_arrangement():
             return False
-        now = datetime.now()
-        has_dorm = room.startswith("dormitory_")
-        finish = now + self._arrangement_room_budget(room, plan)
-        ready = base_ready_for_run_order(staffing_recognizer(self), now, config.conf)
-        deadline = blocking_staffing_priority(
-            task, self._arrangement_priority_tasks(), finish, now, has_dorm, ready
-        )
+        deadline, finish = self._arrangement_priority_window(room, plan)
         if deadline is None:
             return False
         task.execution_retained = True
         if getattr(task, "emergency_takeover", False):
             task.emergency_priority_yield = (
                 deadline,
-                finish + timedelta(seconds=60 if has_dorm else 15),
+                finish + timedelta(seconds=60 if room.startswith("dormitory_") else 15),
             )
         self._protect_priority_tasks()
         logger.info(
@@ -24230,7 +24249,7 @@ class BaseSchedulerSolver(
                                 ),
                                 can_repair=allow_direct_recovery,
                                 continued=continued,
-                            ):
+                            ) and self._can_correct_dorm_recovery(room, plan):
                                 allow_direct_recovery = False
                                 correction_observation = observed
                                 skip_enter = True
@@ -24935,7 +24954,7 @@ class BaseSchedulerSolver(
                         can_repair=can_correct_recovery,
                         attempted=room
                         in getattr(self.task, "dorm_recovery_restore", ()),
-                    ):
+                    ) and self._can_correct_dorm_recovery(room, plan):
                         # 读数能证明单回给错了人才修复；一次最终安排最多补一次常规排序。
                         allow_direct_recovery = False
                         correction_observation = final_observation

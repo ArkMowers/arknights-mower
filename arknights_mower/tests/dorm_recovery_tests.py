@@ -1893,6 +1893,49 @@ def test_overview_recovery_checks_final_roster_before_locking(
     assert not solver.task.plan
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
+@pytest.mark.parametrize("remaining, expected", [(70, 1), (600, 3)])
+def test_recheck_order_deadline_before_correcting_wrong_recipient(
+    solver, interrupted, remaining, expected
+):
+    solver.task.type = TaskTypes.SHIFT_OFF
+    solver._overview = MagicMock(room=ROOM)
+    solver._open_room_selection = MagicMock()
+    solver.find.side_effect = lambda key, **kw: key == "confirm_blue"
+    order = SchedulerTask(
+        time=datetime.now() + timedelta(seconds=remaining),
+        task_type=TaskTypes.RUN_ORDER,
+        task_plan={"room_1_1": ["但书"]},
+        meta_data="room_1_1",
+    )
+    solver.tasks.append(order)
+    deadline = order.time
+    confirm = solver.tap_confirm.side_effect
+
+    def submit(room, plan):
+        confirm(room, plan)
+        if len(solver.confirms) == 1:
+            solver.game_recipient = "陈"
+            if interrupted:
+                raise RuntimeError("确认已送达，结果画面丢失")
+
+    solver.tap_confirm.side_effect = submit
+    arrange(solver)
+    assert solver.confirms[0] == solver.physical == FINAL
+    assert len(solver.confirms) == expected
+    assert not solver.task.plan
+    assert not getattr(solver.task, "dorm_recovery_restore", [])
+    assert order in solver.tasks and order.time == deadline
+    target = solver.op_data.operators["银灰"]
+    if expected == 1:
+        assert not target.dorm_recovery_room
+        assert not target.dorm_recovery_attempt
+        solver.tasks.remove(order)
+        arrange(solver, FINAL)
+        assert len(solver.confirms) == 3
+    assert target.dorm_recovery_room == ROOM
+
+
 @pytest.mark.parametrize("temporary", [True, False])
 def test_handoff_skips_padding_only_for_the_displaced_resident(solver, temporary):
     solver.task.exhaust_support = True
