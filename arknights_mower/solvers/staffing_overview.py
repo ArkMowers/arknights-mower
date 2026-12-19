@@ -364,11 +364,13 @@ class StaffingOverview:
             return (1250, 180), (0, distance)
         return (1250, 900), (0, -distance)
 
-    def locate(self, *, new_dorm=False):
+    def locate(self, *, new_dorm=False, readback=False):
         solver = self.solver
         visited = set()
         last_direction = None
         rows = cards(solver.recog.img, self.tab)
+        if readback and not rows:
+            return self._wait_selected()
         for _ in range(10):
             img = solver.recog.img
             if self.trade_checks and self.tab == "work":
@@ -380,6 +382,17 @@ class StaffingOverview:
                         solver.recog.update()
                         return self._wait_selected(set())
                     return y
+                if (
+                    readback
+                    and not visited
+                    and not any(
+                        selected(img, name, top)
+                        for name, top in rows.items()
+                        if name != self.title
+                    )
+                ):
+                    # 选人返回时名单可能先于白框出现。再点同一宿舍会误判为切房。
+                    return self._wait_selected()
                 before = None
                 previous = detail_title(img)
                 if (self.tab == "rest" and previous == "宿舍") or (
@@ -567,7 +580,7 @@ class StaffingOverview:
 
     def _read_selected(self, length, need_product):
         solver = self.solver
-        y = self.locate()
+        y = self.locate(readback=True)
         model = getattr(solver.op_data, "mood_model", None)
         if (
             y is not None
@@ -577,7 +590,7 @@ class StaffingOverview:
         ):
             # 已选中的设施可能复用上一轮截图。旧帧不能校准已经推进的心情。
             solver.recog.update()
-            y = self.locate()
+            y = self.locate(readback=True)
         if y is not None:
             for attempt in range(2):
                 img = solver.recog.img
