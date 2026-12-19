@@ -68,7 +68,7 @@ def expiry_visible(region: np.ndarray) -> bool:
 class MonthlyCardReminder:
     def __init__(self):
         self._checked_home_day = None
-        self._loaded_day = None
+        self._unclaimed_day = None
         self._reminded_day = None
 
     def observe(self, scene, recognizer):
@@ -104,23 +104,21 @@ class MonthlyCardReminder:
             )
 
         try:
-            if self._loaded_day != today:
-                reminded = has_monthly_card_reminder(today)
-                if not active():
+            if self._unclaimed_day != today:
+                # 其他进程可能在发送前撤销登记，命中时只跳过本次首页。
+                if has_monthly_card_reminder(today) or not active():
                     return
-                self._loaded_day = today
-                if reminded:
-                    self._reminded_day = today
-                    return
+                self._unclaimed_day = today
             if not expiry_visible(region) or not active():
                 return
             first_reminder, previous_day = claim_monthly_card_reminder(today)
+            self._unclaimed_day = None
             if not active():
                 if first_reminder:
                     restore_monthly_card_reminder(today, previous_day)
                 return
-            self._reminded_day = today
             if first_reminder:
+                self._reminded_day = today
                 try:
                     send_message(
                         "请在游戏内查看月卡剩余时间。",

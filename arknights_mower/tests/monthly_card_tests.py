@@ -103,7 +103,9 @@ def test_warning_reminder_is_deduplicated_across_scheduler_restart(
     assert mail.call_count == 1
     restarted.observe(Scene.INFRA_MAIN, recognizer)
     restarted.observe(Scene.INDEX, recognizer)
-    assert len(reminder_threads) == 2
+    reminder_threads[-1].join(5)
+    assert scans.call_count == 1
+    assert mail.call_count == 1
 
     now = now.replace(day=25)
     restarted.observe(Scene.INDEX, recognizer)
@@ -112,27 +114,43 @@ def test_warning_reminder_is_deduplicated_across_scheduler_restart(
     assert mail.call_count == 2
 
 
-def test_reminder_claimed_during_ocr_prevents_duplicate_mail(
-    income_db, monkeypatch, reminder_threads
+@pytest.mark.parametrize("claim_during_ocr", [False, True])
+def test_other_claim_skips_ocr_until_revoked(
+    income_db, monkeypatch, reminder_threads, claim_during_ocr
 ):
     from arknights_mower.solvers import record
 
     now = datetime(2026, 11, 24, 12)
 
     def scan(region):
-        record.claim_monthly_card_reminder(now.date())
+        if claim_during_ocr and scans.call_count == 1:
+            record.claim_monthly_card_reminder(now.date())
         return True
 
+    if not claim_during_ocr:
+        assert record.claim_monthly_card_reminder(now.date())[0]
+    scans = Mock(side_effect=scan)
     mail = Mock()
     monkeypatch.setattr(monthly_card, "get_server_time", lambda: now)
-    monkeypatch.setattr(monthly_card, "expiry_visible", scan)
+    monkeypatch.setattr(monthly_card, "expiry_visible", scans)
     monkeypatch.setattr(monthly_card, "send_message", mail)
-    monthly_card.MonthlyCardReminder().observe(Scene.INDEX, Mock(img=home_frame()))
-    reminder_threads[-1].join(5)
-    assert record._fetchall("SELECT game_day FROM monthly_card_reminder") == [
-        (now.date().isoformat(),)
-    ]
+    reminder = monthly_card.MonthlyCardReminder()
+    recognizer = Mock(img=home_frame())
+
+    def visit_home():
+        reminder.observe(Scene.INFRA_MAIN, recognizer)
+        reminder.observe(Scene.INDEX, recognizer)
+        reminder_threads[-1].join(5)
+
+    visit_home()
+    visit_home()
+    expected_scans = 1 if claim_during_ocr else 0
+    assert scans.call_count == expected_scans
     mail.assert_not_called()
+    record.restore_monthly_card_reminder(now.date(), None)
+    visit_home()
+    assert scans.call_count == expected_scans + 1
+    mail.assert_called_once()
 
 
 def test_waits_for_another_home_visit_after_an_unreadable_badge(
