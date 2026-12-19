@@ -49,9 +49,17 @@ def test_overview_mood_distinguishes_six_and_eight(darken):
         assert read_overview_mood(field) == expected
 
 
-def test_ambiguous_eight_requires_a_closed_upper_loop():
+def test_overview_mood_reads_eight_with_a_broken_stroke():
     field = cv2.subtract(row("mood_six_eight", 1), (2, 2, 2))
     field[10, 33:38] = 200
+    assert read_overview_mood(field) == 18
+
+
+@pytest.mark.parametrize("shade", [50, 130])
+def test_unreadable_units_digit_cannot_supply_mood(shade):
+    field = row("mood_six_eight", 1)
+    field[:, 31:52] = 200
+    field[9:35, 33:51] = shade
     assert read_overview_mood(field) is None
 
 
