@@ -3408,19 +3408,33 @@ def test_overview_read_waits_for_same_room_border(
     staff.enter_room.assert_not_called()
 
 
-def test_readback_from_other_dorm_still_waits_for_new_residents(staff):
+@pytest.mark.parametrize("delayed", [False, True])
+def test_readback_from_other_dorm_still_waits_for_new_residents(staff, delayed):
     session = staff._overview
     session.room, session.title, session.tab = "dormitory_1", "宿舍1", "rest"
-    show(staff, frame("dorm"))
+    other = frame("dorm")
+    initial = other.copy()
+    if delayed:
+        initial[440:600, 636:645] = 222
+    show(staff, initial)
     stale = dorm_one(occupied=True)
     ready = stale.copy()
     ready[751:895, 40:239] = frame("records")[751:895, 40:239]
     ready[895:985, 40:239] = frame("gold")[751:841, 40:239]
-    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, stale))
-    staff.recog.update.side_effect = lambda: show(staff, ready)
+
+    # 另一间的白框亮起后才允许点目标。白框切换后，左栏仍有一帧旧名单。
+    def tap(point, **kwargs):
+        assert screen.selected(staff.recog.img, "宿舍2", 420)
+        assert point == (720, 218)
+        show(staff, stale)
+
+    staff.tap = Mock(side_effect=tap)
+    frames = iter([stale, ready])
+    staff.recog.update.side_effect = lambda: show(
+        staff, next(frames, ready) if staff.tap.called else other
+    )
     assert session.read(5, False).slots[0].name == "砾"
-    staff.tap.assert_called_once_with((720, 218), interval=0.4)
-    staff.recog.update.assert_called_once()
+    staff.tap.assert_called_once()
     staff.enter_room.assert_not_called()
 
 

@@ -296,14 +296,28 @@ class StaffingOverview:
             last = rows
         return {}
 
-    def _wait_selected(self, before=None):
+    def _other_selected(self, img, rows):
+        return any(
+            selected(img, name, top) for name, top in rows.items() if name != self.title
+        )
+
+    def _wait_selected(self, before=None, *, readback=False):
         empty = False
         # 宿舍切换要等名单和白框同步，沿用滚动时两次取图的固定预算。
         dorm_switch = before is not None and self.tab == "rest"
         for img in self._transition_frames(scrolling=dorm_switch):
-            y = cards(img, self.tab).get(self.title)
+            rows = cards(img, self.tab)
+            y = rows.get(self.title)
             if y is None or not selected(img, self.title, y):
                 empty = False
+                if readback and y is not None and self._other_selected(img, rows):
+                    # 等待中才看清选中的是另一间。只点一次，沿用当前取帧预算核对名单。
+                    before = switch_names(img, detail_title(img))
+                    if before is None:
+                        return None
+                    self.solver.tap((720, y + 36), interval=0)
+                    readback = False
+                    dorm_switch = self.tab == "rest"
                 continue
             if before is not None:
                 after = switch_names(img, self.title)
@@ -370,7 +384,7 @@ class StaffingOverview:
         last_direction = None
         rows = cards(solver.recog.img, self.tab)
         if readback and not rows:
-            return self._wait_selected()
+            return self._wait_selected(readback=True)
         for _ in range(10):
             img = solver.recog.img
             if self.trade_checks and self.tab == "work":
@@ -382,17 +396,9 @@ class StaffingOverview:
                         solver.recog.update()
                         return self._wait_selected(set())
                     return y
-                if (
-                    readback
-                    and not visited
-                    and not any(
-                        selected(img, name, top)
-                        for name, top in rows.items()
-                        if name != self.title
-                    )
-                ):
+                if readback and not visited and not self._other_selected(img, rows):
                     # 选人返回时名单可能先于白框出现。再点同一宿舍会误判为切房。
-                    return self._wait_selected()
+                    return self._wait_selected(readback=True)
                 before = None
                 previous = detail_title(img)
                 if (self.tab == "rest" and previous == "宿舍") or (
