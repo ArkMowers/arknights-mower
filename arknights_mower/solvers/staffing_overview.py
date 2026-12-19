@@ -308,22 +308,38 @@ class StaffingOverview:
 
     def _wait_selected(self, before=None, *, readback=False):
         empty = False
+        faded_rows = None
         # 宿舍切换要等名单和白框同步，沿用滚动时两次取图的固定预算。
         dorm_switch = before is not None and self.tab == "rest"
         for img, tap_before in self._transition_observations(scrolling=dorm_switch):
             rows = cards(img, self.tab)
             y = rows.get(self.title)
+            if faded_rows is not None and (
+                rows != faded_rows or not self._other_selected(img, rows)
+            ):
+                return None
             if y is None or not selected(img, self.title, y):
                 empty = False
                 if readback and y is not None and self._other_selected(img, rows):
                     # 等待中才看清选中的是另一间。只点一次，沿用当前取帧预算核对名单。
-                    before = switch_names(img, detail_title(img))
+                    previous = detail_title(img)
+                    before = switch_names(img, previous)
                     if (
                         before is None
+                        and faded_rows is None
+                        and needs_name_refresh(img, previous)
+                    ):
+                        # 在原有的白框等待预算内补一帧，不在姓名空白时切房。
+                        faded_rows = rows
+                        continue
+                    if (
+                        before is None
+                        or (faded_rows is not None and not before)
                         or tap_before is None
                         or monotonic() >= tap_before
                     ):
                         return None
+                    faded_rows = None
                     self.solver.tap((720, y + 36), interval=0)
                     readback = False
                     dorm_switch = self.tab == "rest"
@@ -416,7 +432,20 @@ class StaffingOverview:
                     # 白框和标题可能先于名单切换。复用点击前的截图核对上一间的名单。
                     before = switch_names(img, previous)
                     if before is None:
-                        return None
+                        if not needs_name_refresh(img, previous):
+                            return None
+                        # 上一间姓名淡出时切房，下一间同一行也可能持续空白。
+                        solver.recog.update()
+                        img = solver.recog.img
+                        if (
+                            cards(img, self.tab) != rows
+                            or detail_title(img) != previous
+                            or selected(img, self.title, y)
+                        ):
+                            return None
+                        before = switch_names(img, previous)
+                        if not before:
+                            return None
                 solver.tap((720, y + 36), interval=0.4)
                 return self._wait_selected(before)
             order = tuple(

@@ -2218,6 +2218,45 @@ def test_work_switch_waits_for_residents_after_title_change(
         assert session.read(2, True).slots[0].name == "香草"
 
 
+@pytest.mark.parametrize("previous", ["clear", "blank", "moved", "persistent"])
+def test_dorm_waits_for_previous_name_before_tapping(staff, monkeypatch, previous):
+    source = frame("dorm")
+    first = source.copy()
+    if previous != "clear":
+        first[751:793, 40:239] = 200
+    show(staff, first)
+    session = staff._overview
+    session.room = "dormitory_2"
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    if previous == "moved":
+        source[120:390, 630:] = 190
+    staff.recog.update.side_effect = lambda: show(
+        staff, first if previous == "persistent" else source
+    )
+
+    def tap(point, **kwargs):
+        assert screen.switch_names(staff.recog.img, "宿舍")
+        show(staff, target)
+
+    staff.tap = Mock(side_effect=tap)
+    if previous == "clear":
+        from arknights_mower.solvers import staffing_overview
+
+        monkeypatch.setattr(
+            staffing_overview, "needs_name_refresh", Mock(side_effect=AssertionError)
+        )
+    allowed = previous in ("clear", "blank")
+    assert session.enter("dormitory_1") is allowed
+    assert staff.recog.update.call_count == int(previous != "clear")
+    if not allowed:
+        staff.tap.assert_not_called()
+    else:
+        staff.tap.assert_called_once_with((720, 218), interval=0.4)
+        assert session.read(5, False).slots[0].name == "砾"
+
+
 def test_work_switch_does_not_drop_unreadable_previous_resident(staff):
     staff.tap = Mock()
     source, _, _ = _work_switch_frames()
@@ -3436,6 +3475,33 @@ def test_readback_from_other_dorm_still_waits_for_new_residents(staff, delayed):
     assert session.read(5, False).slots[0].name == "砾"
     staff.tap.assert_called_once()
     staff.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_late_other_dorm_waits_one_frame_for_faded_name(staff, recovered):
+    session = staff._overview
+    session.room, session.title, session.tab = "dormitory_1", "宿舍1", "rest"
+    other = frame("dorm")
+    blank = other.copy()
+    blank[751:793, 40:239] = 200
+    initial = blank.copy()
+    initial[440:600, 636:645] = 222
+    show(staff, initial)
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    frames = iter([blank, other if recovered else blank, target])
+    staff.recog.update.side_effect = lambda: show(staff, next(frames))
+    staff.tap = Mock()
+    result = session.read(5, False)
+    if recovered:
+        assert result.slots[0].name == "砾"
+        staff.tap.assert_called_once_with((720, 218), interval=0)
+        staff.enter_room.assert_not_called()
+    else:
+        assert result is None
+        staff.tap.assert_not_called()
+        staff.enter_room.assert_called_once_with("dormitory_1")
 
 
 @pytest.mark.parametrize("limit", ["attempts", "deadline"])
