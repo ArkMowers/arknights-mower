@@ -23123,7 +23123,7 @@ class BaseSchedulerSolver(
         continued=None,
         get_time=True,
     ) -> bool | list[dict] | DirectDormArrival:
-        """先确认单回目标的入驻顺序，再由原任务恢复完整阵容。
+        """确定是否直接入住，或用临时阵容锁定单回目标。
 
         中间名单只用于这次点击，不能覆盖持久化任务中的完整恢复名单。
         完整读回的临时阵容可供随后补位复用。没有可复用的读数时，
@@ -23255,6 +23255,16 @@ class BaseSchedulerSolver(
             slot = observed[current.index(target.name)]
             if slot.get("measured_mood") == 24 and slot.get("recovery_seconds") is None:
                 return observed
+        if (
+            allow_direct
+            and room not in pending
+            and current != agents
+            and active_overview(self, room)
+            and self._is_ordinary_facility_arrangement(self.task)
+            and all(name and name not in ("Free", "Current") for name in agents)
+        ):
+            # 总览换班后会实读整房倒计时。原阵容的单回归属不能证明新阵容需要调床。
+            return DirectDormArrival(observed)
         stages = known_operator_stages(self.op_data)
         managers = recovery_managers(
             self.op_data, room, agents, update_cache=False, stages=stages
