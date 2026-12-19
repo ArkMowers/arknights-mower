@@ -99,18 +99,49 @@ def test_warning_reminder_is_deduplicated_across_scheduler_restart(
     restarted = monthly_card.MonthlyCardReminder()
     restarted.observe(Scene.INDEX, recognizer)
     reminder_threads[-1].join(5)
+    assert scans.call_count == 1
     assert mail.call_count == 1
+    restarted.observe(Scene.INFRA_MAIN, recognizer)
+    restarted.observe(Scene.INDEX, recognizer)
+    assert len(reminder_threads) == 2
+
     now = now.replace(day=25)
     restarted.observe(Scene.INDEX, recognizer)
     reminder_threads[-1].join(5)
+    assert scans.call_count == 2
     assert mail.call_count == 2
+
+
+def test_reminder_claimed_during_ocr_prevents_duplicate_mail(
+    income_db, monkeypatch, reminder_threads
+):
+    from arknights_mower.solvers import record
+
+    now = datetime(2026, 11, 24, 12)
+
+    def scan(region):
+        record.claim_monthly_card_reminder(now.date())
+        return True
+
+    mail = Mock()
+    monkeypatch.setattr(monthly_card, "get_server_time", lambda: now)
+    monkeypatch.setattr(monthly_card, "expiry_visible", scan)
+    monkeypatch.setattr(monthly_card, "send_message", mail)
+    monthly_card.MonthlyCardReminder().observe(Scene.INDEX, Mock(img=home_frame()))
+    reminder_threads[-1].join(5)
+    assert record._fetchall("SELECT game_day FROM monthly_card_reminder") == [
+        (now.date().isoformat(),)
+    ]
+    mail.assert_not_called()
 
 
 def test_waits_for_another_home_visit_after_an_unreadable_badge(
     income_db, monkeypatch, reminder_threads
 ):
+    lookup = Mock(wraps=monthly_card.has_monthly_card_reminder)
     scans = Mock(side_effect=[RuntimeError("OCR unavailable"), True])
     mail = Mock()
+    monkeypatch.setattr(monthly_card, "has_monthly_card_reminder", lookup)
     monkeypatch.setattr(monthly_card, "expiry_visible", scans)
     monkeypatch.setattr(monthly_card, "send_message", mail)
     recognizer = Mock(img=home_frame())
@@ -124,6 +155,7 @@ def test_waits_for_another_home_visit_after_an_unreadable_badge(
     reminder.observe(Scene.INFRA_MAIN, recognizer)
     reminder.observe(Scene.INDEX, recognizer)
     reminder_threads[-1].join(5)
+    lookup.assert_called_once()
     mail.assert_called_once()
 
 

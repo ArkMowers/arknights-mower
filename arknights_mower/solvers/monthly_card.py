@@ -5,6 +5,7 @@ import numpy as np
 
 from arknights_mower.solvers.record import (
     claim_monthly_card_reminder,
+    has_monthly_card_reminder,
     restore_monthly_card_reminder,
 )
 from arknights_mower.utils import config, rapidocr
@@ -67,6 +68,7 @@ def expiry_visible(region: np.ndarray) -> bool:
 class MonthlyCardReminder:
     def __init__(self):
         self._checked_home_day = None
+        self._loaded_day = None
         self._reminded_day = None
 
     def observe(self, scene, recognizer):
@@ -102,6 +104,14 @@ class MonthlyCardReminder:
             )
 
         try:
+            if self._loaded_day != today:
+                reminded = has_monthly_card_reminder(today)
+                if not active():
+                    return
+                self._loaded_day = today
+                if reminded:
+                    self._reminded_day = today
+                    return
             if not expiry_visible(region) or not active():
                 return
             first_reminder, previous_day = claim_monthly_card_reminder(today)
