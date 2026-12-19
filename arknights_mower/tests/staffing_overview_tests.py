@@ -1960,6 +1960,7 @@ def test_scrolling_name_matches_the_same_operator_in_both_lists(index):
     assert result.slots[0].mood == 23
     assert result.slots[0].seconds > 0
     assert screen.switch_names(image, "宿舍") == {"纯烬艾雅法拉"}
+    assert screen.switch_snapshot(image, "宿舍")[1] is (index >= 2)
 
 
 @pytest.mark.parametrize("second", ["clear", "changed", "invisible"])
@@ -2156,7 +2157,8 @@ def test_duplicate_short_name_rejects_the_entire_reading():
 
 
 def _single_scrolling_resident(source, stale, reverse):
-    long = scrolling_row(2)[:, :199]
+    # 点击前用长名开头，切房后的旧名单仍覆盖滚到末尾的短名歧义。
+    long = scrolling_row(2 if reverse else 0)[:, :199]
     short = short_name_frame("艾雅法拉")[751:793, 40:239]
     if reverse:
         long, short = short, long
@@ -2260,6 +2262,78 @@ def test_dorm_waits_for_previous_name_before_tapping(staff, monkeypatch, previou
     else:
         staff.tap.assert_called_once_with((720, 218), interval=0.4)
         assert session.read(5, False).slots[0].name == "砾"
+
+
+@pytest.mark.parametrize("readback", [False, True])
+@pytest.mark.parametrize("phase", ["restart", "blank", "stuck", "moved"])
+def test_dorm_waits_for_scroll_restart_before_switching(staff, readback, phase):
+    from arknights_mower.utils.performance import PERFORMANCE_PRESETS
+
+    profile = PERFORMANCE_PRESETS["medium"]
+    staff._selection_profile_snapshot = profile
+    session = staff._overview
+    session.room, session.title, session.tab = "dormitory_1", "宿舍1", "rest"
+
+    def source(index):
+        image = frame("dorm")
+        image[847:889, 40:565] = scrolling_row(index)
+        return image
+
+    end = source(2)
+    ready = source(0)
+    frames = [end, source(4) if phase == "blank" else source(3)]
+    if phase == "moved":
+        ready[120:390, 630:] = 190
+    if readback:
+        initial = end.copy()
+        initial[440:600, 636:645] = 222
+        frames.insert(0, end)
+    else:
+        initial = end
+    show(staff, initial)
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+
+    def tap(*args, **kwargs):
+        assert staff.recog.img is ready
+        show(staff, target)
+
+    staff.tap = Mock(side_effect=tap)
+    pending = iter(frames)
+    staff.recog.update.side_effect = lambda: show(
+        staff,
+        target
+        if staff.tap.called
+        else next(pending, end if phase == "stuck" else ready),
+    )
+    y = session.locate(readback=readback)
+    if phase in ("restart", "blank"):
+        assert y == 182
+        staff.tap.assert_called_once_with((720, 218), interval=0 if readback else 0.4)
+        assert session.read(5, False).slots[0].name == "砾"
+    else:
+        assert y is None
+        staff.tap.assert_not_called()
+    assert staff.recog.update.call_count < profile.transition_attempts
+
+
+@pytest.mark.parametrize("phase", [0, 1, 2])
+def test_work_switch_refreshes_only_at_scroll_end(staff, phase):
+    source, _, target = _work_switch_frames()
+    source[751:793, 40:565] = scrolling_row(phase)
+    show(staff, source)
+    ready = source.copy()
+    ready[751:793, 40:565] = scrolling_row(0)
+    staff.recog.update.side_effect = lambda: show(staff, ready)
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, target))
+    session = staff._overview
+    session.room = "room_1_2"
+    session.titles["room_2_2"] = "制造站2"
+    assert session.enter("room_2_2")
+    staff.tap.assert_called_once_with((720, 168), interval=0.4)
+    assert staff.recog.update.call_count == int(phase == 2)
+    assert session.read(2, True).slots[0].name == "香草"
 
 
 def test_work_switch_does_not_drop_unreadable_previous_resident(staff):
