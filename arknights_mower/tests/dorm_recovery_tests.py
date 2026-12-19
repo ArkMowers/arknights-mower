@@ -1824,7 +1824,29 @@ def test_cold_dorm_reads_fixed_bed_deadline_for_its_actual_cover(
     reader.read_time.assert_not_called()
 
 
-def test_overview_recovery_opens_selection_for_both_rosters(solver):
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize(
+    "recipient,after_repair",
+    [("银灰", None), (None, None), ("陈", "银灰"), ("陈", "陈")],
+)
+def test_overview_recovery_checks_final_roster_before_locking(
+    solver, monkeypatch, enabled, recipient, after_repair
+):
+    monkeypatch.setattr(config.conf, "test_mood_calculation", enabled)
+    if enabled:
+        for op in solver.op_data.operators.values():
+            solver.op_data.mood_model.observe(op.name, op.mood)
+    solver.task.type = TaskTypes.SHIFT_OFF
+    observe = solver.get_agent_from_room.side_effect
+
+    def read(*args, **kwargs):
+        rows = observe(*args, **kwargs)
+        for row in rows:
+            if row["agent"]:
+                row.update(room_recovery_rate=2.3, mood_error=1)
+        return rows
+
+    solver.get_agent_from_room.side_effect = read
     solver._overview = MagicMock(room=ROOM)
     solver._tap_dorm_remove_button = MagicMock()
     selecting = False
@@ -1841,6 +1863,10 @@ def test_overview_recovery_opens_selection_for_both_rosters(solver):
         assert selecting
         selecting = False
         confirm(room, plan)
+        if solver.physical == FINAL:
+            solver.game_recipient = (
+                recipient if len(solver.confirms) == 1 else after_repair
+            )
 
     solver._open_room_selection = MagicMock(side_effect=open_selection)
     solver.find.side_effect = lambda key, **kw: (
@@ -1848,13 +1874,66 @@ def test_overview_recovery_opens_selection_for_both_rosters(solver):
     )
     solver.tap_confirm.side_effect = submit
     arrange(solver)
-    assert solver.confirms == [["杜林", "琴柳", "黑角", "银灰", ""], FINAL]
-    assert solver._open_room_selection.call_count == 2
+    expected = [FINAL]
+    if recipient == "陈":
+        expected.extend([["杜林", "琴柳", "黑角", "银灰", ""], FINAL])
+    assert solver.confirms == expected
+    assert solver._open_room_selection.call_count == len(expected)
+    assert solver.get_agent_from_room.call_count == 1 + len(expected)
+    assert bool(solver.op_data.operators["银灰"].dorm_recovery_room) == (
+        recipient == "银灰" or after_repair == "银灰"
+    )
+    if after_repair == "陈":
+        arrange(solver, FINAL)
+        assert solver.confirms == expected
     solver._tap_dorm_remove_button.assert_not_called()
     solver._remove_trailing_dorm_recipient.assert_not_called()
     solver.enter_room.assert_not_called()
     solver.turn_on_room_detail.assert_not_called()
     assert not solver.task.plan
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+@pytest.mark.parametrize("remaining, expected", [(70, 1), (600, 3)])
+def test_recheck_order_deadline_before_correcting_wrong_recipient(
+    solver, interrupted, remaining, expected
+):
+    solver.task.type = TaskTypes.SHIFT_OFF
+    solver._overview = MagicMock(room=ROOM)
+    solver._open_room_selection = MagicMock()
+    solver.find.side_effect = lambda key, **kw: key == "confirm_blue"
+    order = SchedulerTask(
+        time=datetime.now() + timedelta(seconds=remaining),
+        task_type=TaskTypes.RUN_ORDER,
+        task_plan={"room_1_1": ["但书"]},
+        meta_data="room_1_1",
+    )
+    solver.tasks.append(order)
+    deadline = order.time
+    confirm = solver.tap_confirm.side_effect
+
+    def submit(room, plan):
+        confirm(room, plan)
+        if len(solver.confirms) == 1:
+            solver.game_recipient = "陈"
+            if interrupted:
+                raise RuntimeError("确认已送达，结果画面丢失")
+
+    solver.tap_confirm.side_effect = submit
+    arrange(solver)
+    assert solver.confirms[0] == solver.physical == FINAL
+    assert len(solver.confirms) == expected
+    assert not solver.task.plan
+    assert not getattr(solver.task, "dorm_recovery_restore", [])
+    assert order in solver.tasks and order.time == deadline
+    target = solver.op_data.operators["银灰"]
+    if expected == 1:
+        assert not target.dorm_recovery_room
+        assert not target.dorm_recovery_attempt
+        solver.tasks.remove(order)
+        arrange(solver, FINAL)
+        assert len(solver.confirms) == 3
+    assert target.dorm_recovery_room == ROOM
 
 
 @pytest.mark.parametrize("temporary", [True, False])
