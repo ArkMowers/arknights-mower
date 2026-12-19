@@ -17913,6 +17913,8 @@ class BaseSchedulerSolver(
         templates = ("confirm_blue", "confirm_train", "arrange_confirm")
         if training_slot is not None:
             templates = (templates[training_slot], "arrange_confirm")
+        elif active_overview(self, room):
+            templates = ("confirm_blue", "arrange_confirm")
         confirmed_at = None
         for template in templates:
             verify_slot = training_slot is not None and template != "arrange_confirm"
@@ -17933,6 +17935,10 @@ class BaseSchedulerSolver(
                         # 联网超时已重启游戏；先完成登录，调用方再实读驻员。
                         self.back_to_infrastructure()
                         raise RecognizeError("干员确认联网等待超时，返回房间重试")
+                overview = active_overview(self, room)
+                if clicks and overview and overview_tab(self.recog.img):
+                    # 先交回总览核对驻员，不能在已返回的画面上补点或退页。
+                    return confirmed_at
                 # 已点击后提高按钮清晰度要求，避免再次点击淡出动画里的残影。
                 # 初次按钮沿用原识别规则，兼容不同背景和训练室。
                 if verify_slot and not clicks:
@@ -17943,19 +17949,29 @@ class BaseSchedulerSolver(
                         if clicks
                         else self.find(template)
                     )
+                if (
+                    clicks
+                    and pos is not None
+                    and template != "arrange_confirm"
+                    and (overview or verify_slot)
+                ):
+                    if self.find("arrange_confirm"):
+                        break
+                    # 按钮淡出时仍可能命中模板。只核对当前帧，下一帧仍要检查总览和二次确认。
+                    buttons = self._profession_filter_buttons(stationary_only=True)
+                    if len(buttons) != 1 or buttons[0][0] != template:
+                        pos = None
+                    else:
+                        _, x, y = buttons[0]
+                        h, w = loadres(template).shape[:2]
+                        pos = ((x, y), (x + w, y + h))
                 if pos is None:
                     if not clicks:
                         break
                     # 总览换班二次确认后，选人页按钮可能短暂重现。继续等总览，不能提前读驻员。
-                    if not (
-                        template == "arrange_confirm" and active_overview(self, room)
-                    ) and any(
+                    if not (template == "arrange_confirm" and overview) and any(
                         self.find(destination)
-                        for destination in (
-                            "confirm_blue",
-                            "confirm_train",
-                            "arrange_confirm",
-                        )
+                        for destination in templates
                         if destination != template
                     ):
                         break
@@ -17966,8 +17982,6 @@ class BaseSchedulerSolver(
                     ):
                         self._return_from_run_order_selection(room, observation)
                         break
-                    if active_overview(self, room) and overview_tab(self.recog.img):
-                        return confirmed_at
                     if any(
                         self.find(destination)
                         for destination in (
@@ -18008,7 +18022,7 @@ class BaseSchedulerSolver(
                         break
                     raise RecognizeError("干员确认点击未生效，返回房间重试")
                 if verify_slot and clicks:
-                    pos = self._require_training_selection(training_slot)
+                    self.require_agent_selection_page()
                 target = (
                     (self.recog.w // 3 * 2, self.recog.h - 10)
                     if template == "arrange_confirm"
