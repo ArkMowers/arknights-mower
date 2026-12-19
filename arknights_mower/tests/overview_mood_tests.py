@@ -26,16 +26,12 @@ def test_slot_reads_mood_and_timer(name, index, expected):
     assert screen._slot(row(name, index), False) == expected
 
 
-@pytest.mark.parametrize("damage", ["digit", "slash", "limit", "extra"])
+@pytest.mark.parametrize("damage", ["digit", "extra"])
 def test_blank_timer_cannot_supply_missing_mood(damage):
     sample = row("mood_zero", 0)
     field = sample[:, 239:362]
     if damage == "digit":
         field[:, :40] = 200
-    elif damage == "slash":
-        field[:, 52:72] = 200
-    elif damage == "limit":
-        field[:, 92:112] = field[:, 31:51]
     else:
         field[10:25, 10:13] = 30
     assert screen._slot(sample, False) is None
@@ -64,12 +60,23 @@ def test_unreadable_units_digit_cannot_supply_mood(shade):
     assert read_overview_mood(field) is None
 
 
-def test_full_mood_requires_the_complete_upper_limit():
+@pytest.mark.parametrize("index", [0, 1])
+def test_slot_reads_zero_without_the_upper_limit(index):
+    sample = row("mood_zero", index)
+    sample[:, 291:362] = 200
+    expected = screen.Slot("机械师", 0, 5377) if index else screen.Slot("Lancet-2", 0)
+    assert screen._slot(sample, False) == expected
+
+
+def test_full_mood_only_requires_the_current_digits():
     path = Path(__file__).parent / "fixtures/overview/dorm.webp"
     image = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
     field = image[751:793, 239:362]
     assert read_overview_mood(field) == 24
-    assert read_overview_mood(field[:, :-15]) is None
+    field[:, 52:] = 0
+    assert read_overview_mood(field) == 24
+    assert read_overview_mood(field[:, :52]) == 24
+    assert read_overview_mood(field[:, :40]) is None
 
 
 @pytest.mark.parametrize("damage", ["leading_zero", "out_of_range", "clipped_tens"])
