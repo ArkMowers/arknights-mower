@@ -2218,11 +2218,16 @@ def test_work_switch_waits_for_residents_after_title_change(
         assert session.read(2, True).slots[0].name == "香草"
 
 
-@pytest.mark.parametrize("previous", ["clear", "blank", "moved", "persistent"])
+@pytest.mark.parametrize(
+    "previous", ["clear", "blank", "fading", "moved", "persistent", "still_fading"]
+)
 def test_dorm_waits_for_previous_name_before_tapping(staff, monkeypatch, previous):
     source = frame("dorm")
     first = source.copy()
-    if previous != "clear":
+    if previous in ("fading", "still_fading"):
+        first[943:985, 40:239] = frame("fading_scroll")
+        assert screen.switch_names(first, "宿舍") is None
+    elif previous != "clear":
         first[751:793, 40:239] = 200
     show(staff, first)
     session = staff._overview
@@ -2233,7 +2238,7 @@ def test_dorm_waits_for_previous_name_before_tapping(staff, monkeypatch, previou
     if previous == "moved":
         source[120:390, 630:] = 190
     staff.recog.update.side_effect = lambda: show(
-        staff, first if previous == "persistent" else source
+        staff, first if previous in ("persistent", "still_fading") else source
     )
 
     def tap(point, **kwargs):
@@ -2247,7 +2252,7 @@ def test_dorm_waits_for_previous_name_before_tapping(staff, monkeypatch, previou
         monkeypatch.setattr(
             staffing_overview, "needs_name_refresh", Mock(side_effect=AssertionError)
         )
-    allowed = previous in ("clear", "blank")
+    allowed = previous in ("clear", "blank", "fading")
     assert session.enter("dormitory_1") is allowed
     assert staff.recog.update.call_count == int(previous != "clear")
     if not allowed:

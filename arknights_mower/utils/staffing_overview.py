@@ -488,11 +488,12 @@ def clear_overview_templates():
 
 def needs_name_refresh(img, title):
     for y in _slot_tops(title):
-        # 姓名消失时心情数字仍为深色，空位的“未进驻”为浅色。
-        if img[y : y + 42, 239:362].min() > 105:
+        # 空位的“未进驻”为浅色。姓名淡出时，残留笔画会比同一行的心情数字浅。
+        mood_min = int(img[y : y + 42, 239:362].min())
+        if mood_min > 105:
             continue
         field = img[y : y + 42, 40:239]
-        if field.min() > 105 and not _resident_name(field):
+        if field.min() > min(105, mood_min + 25) and not _resident_name(field):
             return True
     return False
 

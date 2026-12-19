@@ -41,6 +41,20 @@ def test_blank_timer_cannot_supply_missing_mood(damage):
     assert screen._slot(sample, False) is None
 
 
+@pytest.mark.parametrize("darken", [0, 2])
+def test_overview_mood_distinguishes_six_and_eight(darken):
+    # 保存的截图再次压缩后，笔画边缘的亮度会有小幅变化。
+    for index, expected in enumerate((16, 18)):
+        field = cv2.subtract(row("mood_six_eight", index), (darken,) * 3)
+        assert read_overview_mood(field) == expected
+
+
+def test_ambiguous_eight_requires_a_closed_upper_loop():
+    field = cv2.subtract(row("mood_six_eight", 1), (2, 2, 2))
+    field[10, 33:38] = 200
+    assert read_overview_mood(field) is None
+
+
 def test_full_mood_requires_the_complete_upper_limit():
     path = Path(__file__).parent / "fixtures/overview/dorm.webp"
     image = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)

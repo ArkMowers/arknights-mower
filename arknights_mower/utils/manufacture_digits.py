@@ -289,6 +289,18 @@ def read_overview_mood(image) -> int | None:
             digits.append("/")
             continue
         digit = _match_digit(ink, 0.12, 0.04, overview=True)
+        if digit is None and center == 41:
+            # 个位 8 的笔画加粗时接近 6。去掉浅色边缘后，须仍有两个闭环且字模匹配。
+            core = ink & cv2.inRange(gray[y : y + h, x : x + w], 0, 115)
+            contours, hierarchy = cv2.findContours(
+                core, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+            )
+            if (
+                len(contours) == 3
+                and np.count_nonzero(hierarchy[0, :, 3] >= 0) == 2
+                and _match_digit(core, 0.12, 0.04, overview=True) == "8"
+            ):
+                digit = "8"
         if digit is None:
             return None
         digits.append(digit)
