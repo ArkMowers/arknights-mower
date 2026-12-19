@@ -2218,6 +2218,121 @@ def test_work_switch_waits_for_residents_after_title_change(
         assert session.read(2, True).slots[0].name == "香草"
 
 
+@pytest.mark.parametrize("previous", ["clear", "blank", "moved"])
+def test_dorm_waits_for_previous_name_before_tapping(staff, monkeypatch, previous):
+    source = frame("dorm")
+    first = source.copy()
+    if previous != "clear":
+        first[751:793, 40:239] = 200
+    show(staff, first)
+    session = staff._overview
+    session.room = "dormitory_2"
+    target = dorm_one(occupied=True)
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    if previous == "moved":
+        source[120:390, 630:] = 190
+    staff.recog.update.side_effect = lambda: show(staff, source)
+
+    def tap(point, **kwargs):
+        assert screen.switch_names(staff.recog.img, "宿舍")
+        show(staff, target)
+
+    staff.tap = Mock(side_effect=tap)
+    if previous == "clear":
+        from arknights_mower.solvers import staffing_overview
+
+        monkeypatch.setattr(
+            staffing_overview, "needs_name_refresh", Mock(side_effect=AssertionError)
+        )
+    assert session.enter("dormitory_1") is (previous != "moved")
+    assert staff.recog.update.call_count == int(previous != "clear")
+    if previous == "moved":
+        staff.tap.assert_not_called()
+    else:
+        staff.tap.assert_called_once_with((720, 218), interval=0.4)
+        assert session.read(5, False).slots[0].name == "砾"
+
+
+@pytest.mark.parametrize("mode", ["xhigh", "high", "medium", "low"])
+@pytest.mark.parametrize("outcome", ["ready", "blank", "stale", "missed"])
+def test_reselect_once_after_persistent_blank_name(staff, mode, outcome):
+    from arknights_mower.utils.performance import PERFORMANCE_PRESETS
+
+    staff._selection_profile_snapshot = PERFORMANCE_PRESETS[mode]
+    session = staff._overview
+    session.room = "dormitory_2"
+    source = frame("dorm")
+    show(staff, source)
+    stale = dorm_one(occupied=True)
+    target = stale.copy()
+    target[751:895, 40:239] = frame("records")[751:895, 40:239]
+    target[895:985, 40:239] = frame("gold")[751:841, 40:239]
+    blank = target.copy()
+    blank[751:793, 40:239] = 200
+    taps = []
+
+    def tap(point, **kwargs):
+        taps.append(point)
+        if len(taps) == 1:
+            show(staff, blank)
+        elif len(taps) == 2:
+            assert staff.recog.update.call_count == 1
+            if outcome != "missed":
+                show(staff, source)
+        else:
+            show(staff, blank if outcome == "blank" else stale)
+
+    def update():
+        if len(taps) == 3 and outcome == "ready":
+            show(staff, target)
+
+    staff.tap = tap
+    staff.recog.update.side_effect = update
+    enter_staffing_room(staff, "dormitory_1")
+    assert taps == [(720, 218), (720, 456)] + (
+        [] if outcome == "missed" else [(720, 218)]
+    )
+    if outcome == "ready":
+        assert session.read(5, False).slots[0].name == "砾"
+        staff.enter_room.assert_not_called()
+        staff.back.assert_not_called()
+    else:
+        assert session.room is None
+        staff.enter_room.assert_called_once_with("dormitory_1")
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_blank_name_reopens_overview_when_previous_card_is_offscreen(staff, ready):
+    source, _, target = _work_switch_frames()
+    show(staff, source)
+    session = staff._overview
+    session.room = "room_1_2"
+    session.titles["room_2_2"] = "制造站2"
+    blank = target.copy()
+    blank[751:793, 40:239] = 200
+    button = ((30, 127), (353, 237))
+    staff.find.side_effect = lambda key: button if key == "infra_overview" else None
+    pages = iter([blank, frame("work"), target if ready else blank])
+    staff.tap = Mock(side_effect=lambda *args, **kw: show(staff, next(pages)))
+    staff.swipe_noinertia = Mock(side_effect=lambda *args, **kw: show(staff, source))
+    staff.back.side_effect = lambda *args: show(staff, np.zeros_like(target))
+    enter_staffing_room(staff, "room_2_2")
+    assert [call.args[0] for call in staff.tap.call_args_list] == [
+        (720, 168),
+        button,
+        (720, 168),
+    ]
+    staff.swipe_noinertia.assert_called_once()
+    if ready:
+        reading = session.read(2, True)
+        assert [slot.name for slot in reading.slots] == ["香草", "调香师"]
+        assert reading.product == "gold"
+        staff.enter_room.assert_not_called()
+    else:
+        staff.enter_room.assert_called_once_with("room_2_2")
+
+
 def test_work_switch_does_not_drop_unreadable_previous_resident(staff):
     staff.tap = Mock()
     source, _, _ = _work_switch_frames()
