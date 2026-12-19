@@ -2318,6 +2318,98 @@ def test_dorm_waits_for_scroll_restart_before_switching(staff, readback, phase):
     assert staff.recog.update.call_count < profile.transition_attempts
 
 
+@pytest.mark.parametrize("elapsed", [2.49, 2.55])
+def test_active_switch_includes_name_matching_in_deadline(staff, monkeypatch, elapsed):
+    from arknights_mower.solvers import staffing_overview
+    from arknights_mower.utils.performance import PERFORMANCE_PRESETS
+
+    staff._selection_profile_snapshot = PERFORMANCE_PRESETS["medium"]
+    monkeypatch.setattr(config, "screenshot_avg", 0)
+    clock = [0.0]
+    monkeypatch.setattr(staffing_overview, "monotonic", lambda: clock[0])
+    source, _, target = _work_switch_frames()
+    source[751:793, 40:565] = scrolling_row(2)
+    ready = source.copy()
+    ready[751:793, 40:565] = scrolling_row(0)
+    show(staff, source)
+
+    def capture():
+        clock[0] = 2.45
+        show(staff, ready)
+
+    def match(img, title):
+        if img is ready:
+            clock[0] = elapsed
+        return screen.switch_snapshot(img, title)
+
+    monkeypatch.setattr(staffing_overview, "switch_snapshot", match)
+    staff.recog.update.side_effect = capture
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, target))
+    session = staff._overview
+    session.room, session.title, session.tab = "room_2_2", "制造站2", "work"
+    assert session.locate() == (132 if elapsed < 2.5 else None)
+    assert staff.tap.call_count == int(elapsed < 2.5)
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+def test_scroll_restart_rechecks_priority_only_before_submission(
+    staff, monkeypatch, submitted
+):
+    from arknights_mower.solvers import base_schedule
+    from arknights_mower.utils import operation_timing, scheduler_task
+
+    now = datetime.now()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls):
+            return now
+
+    monkeypatch.setattr(base_schedule, "datetime", Clock)
+    monkeypatch.setattr(scheduler_task, "datetime", Clock)
+    monkeypatch.setattr(operation_timing, "_work_durations", {})
+    room = "room_3_2"
+    staff.task.plan = {room: ["斯卡蒂"]}
+    staff.task.time = now
+    staff.op_data.overview_rooms.add(room)
+    budget = staff._arrangement_room_budget(room, staff.task.plan)
+    priority = SchedulerTask(
+        task_type=TaskTypes.RUN_ORDER,
+        time=now + budget + timedelta(seconds=16),
+        meta_data="room_1_1",
+    )
+    staff.tasks.append(priority)
+    assert not staff._defer_arrangement_for_priority_task(room, staff.task.plan)
+    source, _, target = _work_switch_frames()
+    source[751:793, 40:565] = scrolling_row(2)
+    ready = source.copy()
+    ready[751:793, 40:565] = scrolling_row(0)
+    show(staff, source)
+
+    def capture():
+        nonlocal now
+        now += timedelta(seconds=2)
+        show(staff, ready)
+
+    session = staff._overview
+    session.room = "room_1_2"
+    session.titles[room] = "制造站2"
+    staff.recog.update.side_effect = capture
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, target))
+    if submitted:
+        assert session.enter(room)
+        staff.tap.assert_called_once()
+    else:
+        assert staff._arrange_room({}, room, staff.task.plan) is False
+        staff.tap.assert_not_called()
+        staff.choose_agent.assert_not_called()
+        staff.enter_room.assert_not_called()
+        assert staff.tasks == [priority, staff.task]
+        assert staff.task.execution_retained
+        assert staff.task.plan == {room: ["斯卡蒂"]}
+        assert room in staff.op_data.overview_rooms
+
+
 @pytest.mark.parametrize("phase", [0, 1, 2])
 def test_work_switch_refreshes_only_at_scroll_end(staff, phase):
     source, _, target = _work_switch_frames()

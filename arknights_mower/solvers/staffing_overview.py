@@ -43,7 +43,7 @@ class OverviewEntryUnavailable(Exception):
 
 
 class OverviewFallbackDeferred(Exception):
-    """总览复核失败，剩余时间不足以在关键任务前进房。"""
+    """总览换班尚未提交，剩余时间不足以在关键任务前继续。"""
 
 
 @contextmanager
@@ -105,8 +105,8 @@ class StaffingOverview:
         for img, _ in self._transition_observations(scrolling=scrolling):
             yield img
 
-    def _transition_observations(self, *, scrolling=False):
-        """返回画面和能为下一帧留出观察时间的操作截止点。"""
+    def _transition_observations(self, *, scrolling=False, reserve_next=False):
+        """返回画面和操作截止点。同一轮内还需读回时，为下一帧留出时间。"""
         solver = self.solver
         profile = solver.performance_profile
         # 滚动停稳要比对两帧。多实例取图慢时，给首帧和复核帧预留取图时间。
@@ -125,7 +125,12 @@ class StaffingOverview:
             if captured >= deadline:
                 break
             last = attempt + 1 == profile.transition_attempts
-            yield img, None if last else deadline - max(profile.poll_interval, capture)
+            tap_before = deadline
+            if reserve_next:
+                tap_before = (
+                    None if last else deadline - max(profile.poll_interval, capture)
+                )
+            yield img, tap_before
             remaining = deadline - monotonic()
             if remaining <= 0 or last:
                 break
@@ -329,7 +334,17 @@ class StaffingOverview:
                 continue
             if index and not names:
                 return None
-            if readback and (tap_before is None or monotonic() >= tap_before):
+            # 补帧已消耗换班余量。只在尚未提交时按总览路径复核，已提交的名单必须读回。
+            if (
+                index
+                and self.pending_plan is not None
+                and self.solver._defer_overview_fallback(self.room, self.pending_plan)
+            ):
+                self.pending_plan = None
+                self.room = None
+                self.resuming = True
+                raise OverviewFallbackDeferred
+            if tap_before is None or monotonic() >= tap_before:
                 return None
             return names
         return None
@@ -338,7 +353,9 @@ class StaffingOverview:
         empty = False
         # 宿舍切换要等名单和白框同步，沿用滚动时两次取图的固定预算。
         dorm_switch = before is not None and self.tab == "rest"
-        observations = self._transition_observations(scrolling=dorm_switch)
+        observations = self._transition_observations(
+            scrolling=dorm_switch, reserve_next=readback
+        )
         for img, tap_before in observations:
             rows = cards(img, self.tab)
             y = rows.get(self.title)
