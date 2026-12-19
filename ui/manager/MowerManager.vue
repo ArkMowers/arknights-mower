@@ -10,6 +10,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { initializeManager, managerCall } from './bridge.js'
 
 import CommonSettings from './CommonSettings.vue'
+import MumuAdSettings from '@/components/MumuAdSettings.vue'
+import { publicAsset } from '@/utils/publicAsset'
 import ManagerTools from './ManagerTools.vue'
 import DeviceSettingsEditor from './DeviceSettingsEditor.vue'
 
@@ -198,6 +200,9 @@ const batchResult = ref(null)
 const commonDraft = ref({})
 const commonOriginal = ref({})
 const commonFields = ref([])
+const mumuAdsAvailable = ref(false)
+const mumuPending = ref(false)
+const instancesActive = computed(() => instances.value.some((row) => row.state !== 'stopped'))
 watch(
   commonDraft,
   () => {
@@ -234,7 +239,9 @@ const batchSummary = computed(() => {
 const assistantConfirmation = ref(null)
 const riskAcknowledged = ref(false)
 const riskSeconds = ref(5)
-const unavailable = computed(() => loading.value || !ready.value || !connected.value || busy.value)
+const unavailable = computed(
+  () => loading.value || !ready.value || !connected.value || busy.value || mumuPending.value
+)
 const riskReady = computed(
   () =>
     Boolean(assistantConfirmation.value) &&
@@ -499,6 +506,7 @@ async function editBatch() {
   preview.value = null
   commonDraft.value = {}
   commonOriginal.value = {}
+  mumuAdsAvailable.value = false
   commonError.value = ''
   await loadCommon()
 }
@@ -540,10 +548,23 @@ async function loadCommon() {
     commonOriginal.value = structuredClone(result.values)
     commonDraft.value = structuredClone(result.values)
     commonFields.value = result.fields
+    mumuAdsAvailable.value = result.mumu_ads_available === true
   } catch (failure) {
     if (editing.value === editor) commonError.value = failure?.message || '无法加载通用设置'
   } finally {
     if (editing.value === editor) commonLoading.value = false
+  }
+}
+
+async function operateMumuAds(action) {
+  if (unavailable.value || editing.value?.kind !== 'batch' || !mumuAdsAvailable.value) {
+    throw new Error('管理器暂时无法访问 MuMu 设置，请重新打开配置管理。')
+  }
+  mumuPending.value = true
+  try {
+    return await managerCall(() => api().mumu_ad_settings(action), 90000)
+  } finally {
+    mumuPending.value = false
   }
 }
 
@@ -854,7 +875,7 @@ function addInstance() {
     <div class="manager-heading">
       <div>
         <div class="manager-brand">
-          <img src="/favicon.ico" alt="" /><span>ARKNIGHTS MOWER</span>
+          <img :src="publicAsset('/favicon.ico')" alt="" /><span>ARKNIGHTS MOWER</span>
         </div>
         <h1>多开管理器</h1>
         <p v-if="ready">
@@ -1233,8 +1254,9 @@ function addInstance() {
             ? 'min(920px, calc(100vw - 24px))'
             : 'min(420px, calc(100vw - 24px))'
       }"
-      :mask-closable="!busy && !assistantConfirmation"
-      :closable="!busy && !assistantConfirmation"
+      :mask-closable="!busy && !mumuPending && !assistantConfirmation"
+      :closable="!busy && !mumuPending && !assistantConfirmation"
+      :close-on-esc="!busy && !mumuPending && !assistantConfirmation"
       @after-leave="clearClosedEditor"
       @update:show="
         (show) => {
@@ -1254,6 +1276,16 @@ function addInstance() {
               {{ commonError }}
               <template #action><n-button @click="loadCommon">重新加载</n-button></template>
             </n-alert>
+            <section v-if="mumuAdsAvailable" class="global-settings settings-shell">
+              <h2 class="section-title">全局设置</h2>
+              <n-dialog-provider>
+                <MumuAdSettings
+                  :operate="operateMumuAds"
+                  :disabled="unavailable || instancesActive || !!assistantConfirmation"
+                  :description="instancesActive ? '请先停止管理器中的实例并退出 MuMu。' : ''"
+                />
+              </n-dialog-provider>
+            </section>
             <common-settings
               v-if="!commonLoading && !commonError"
               v-model:values="commonDraft"
@@ -1496,7 +1528,7 @@ function addInstance() {
             >{{ commonChanged ? '通用设置已修改；' : '' }}已修改
             {{ batchChanges.length }} 个实例</span
           >
-          <n-button :disabled="busy" @click="editing = null">取消</n-button
+          <n-button :disabled="busy || mumuPending" @click="editing = null">取消</n-button
           ><n-button
             type="primary"
             :disabled="
@@ -1663,6 +1695,13 @@ function addInstance() {
 .section-description {
   margin: 0 0 14px;
   color: var(--mower-text-muted);
+}
+.global-settings {
+  border-bottom: 1px solid var(--mower-border);
+  padding-bottom: 16px;
+}
+.global-settings .section-title {
+  margin: 0 0 12px;
 }
 .preview-section {
   display: flex;

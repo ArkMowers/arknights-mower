@@ -4,11 +4,13 @@ import { useDialog, useMessage } from 'naive-ui'
 import { useConfigStore } from '@/stores/config'
 import { deviceConnectionNavigationKey } from '@/composables/deviceConnectionNavigation'
 import PerformanceSettings from './PerformanceSettings.vue'
+import MumuAdSettings from './MumuAdSettings.vue'
 import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
 import SettingsNote from '@/configuration/kit/SettingsNote.vue'
 import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 import {
   deviceSettingsState,
+  localMumuSettings,
   sameDeviceProfile,
   devicePreflightRequest,
   deviceStartupRequest,
@@ -40,6 +42,9 @@ const result = ref(null)
 const performanceObservation = ref(null)
 const busy = ref(false)
 const advanced = ref(false)
+const showMumuAds = computed(() =>
+  localMumuSettings(draft.value, metadata.value.host_platform || config.runtime_platform)
+)
 const showAdvanced = computed(() => props.expanded || advanced.value)
 const manual = ref(false)
 const selectedKey = ref(null)
@@ -791,6 +796,7 @@ onUnmounted(() => {
       </SettingsGroup>
 
       <slot name="launch" />
+      <MumuAdSettings v-if="showMumuAds" :disabled="state.locked || !metadata.host_platform" />
 
       <SettingsGroup anchor="performance" title="设备性能">
         <PerformanceSettings

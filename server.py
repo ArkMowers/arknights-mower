@@ -1143,6 +1143,10 @@ def serialize_configuration_requests():
             "/depot/readdepot",
         }
     )
+    # A UAC prompt must not hold the configuration lock. These operations
+    # have no profile data and serialize independently of configuration edits.
+    if request.endpoint == "mumu_ad_settings":
+        return
     refreshes_skland_rewards = request.endpoint == "skland.refresh_rewards"
     if (
         (changes_configuration and not refreshes_skland_rewards)
@@ -1393,6 +1397,45 @@ def not_found(e):
         # 保留 Vue 的未知页面提示；接口客户端和静态资源请求不进入该兜底。
         return send_from_directory(app.static_folder, "index.html")
     return {"error": "Not Found"}, 404
+
+
+@app.post("/admin/mumu-ads")
+@require_token
+def mumu_ad_settings():
+    if (
+        not getattr(app, "token", "")
+        or request.environ.get("mower.relay")
+        or request.remote_addr not in {"127.0.0.1", "::1"}
+        or urlparse(request.host_url).hostname not in {"127.0.0.1", "localhost", "::1"}
+        or not request.headers.get("Origin")
+        or not _diagnostic_delete_origin_allowed(request.headers["Origin"])
+    ):
+        abort(403)
+    from arknights_mower.utils.managed_device import settings_managed
+
+    if settings_managed():
+        abort(403)
+    if sys.platform != "win32":
+        return {"message": "仅支持 Windows 版 MuMu。"}, 400
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"action"}:
+        return {"message": "请选择 MuMu 广告操作。"}, 400
+    from arknights_mower.utils.device import mumu_ads
+
+    action = payload["action"]
+    if action not in mumu_ads.ACTIONS:
+        return {"message": "不支持该操作。"}, 400
+
+    if action != "status":
+        from arknights_mower.__main__ import device_control
+
+        if device_control.active or (mower_thread and mower_thread.is_alive()):
+            return {"message": "请先停止 Mower 任务并退出 MuMu。"}, 409
+    try:
+        return mumu_ads.operate(action)
+    except mumu_ads.AdSettingsError as exc:
+        return {"message": str(exc)}, 409
 
 
 @app.route("/device/status", methods=["GET"])

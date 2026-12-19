@@ -353,7 +353,23 @@ class InstanceController(ManagerTools):
             return {
                 "values": document["values"],
                 "fields": manager_common.fields(),
+                "mumu_ads_available": sys.platform == "win32",
             }
+
+    def mumu_ad_settings(self, action):
+        from .device import mumu_ads
+
+        if sys.platform != "win32":
+            raise ValueError("MuMu 广告设置仅适用于 Windows。")
+        if not isinstance(action, str) or action not in mumu_ads.ACTIONS:
+            raise ValueError("不支持该 MuMu 设置操作。")
+        if action != "status":
+            with self._operation():
+                records = self._records()
+                if any(self._matching(item, records) for item in self.instances):
+                    raise ValueError("请先停止管理器中的实例并退出 MuMu。")
+        # Windows may wait for user consent. Release the instance lock first.
+        return mumu_ads.operate(action)
 
     def _connection_document(self, *, persist=True, skip_invalid=False):
         from .config import Conf
