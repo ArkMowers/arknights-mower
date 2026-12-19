@@ -3438,6 +3438,40 @@ def test_readback_from_other_dorm_still_waits_for_new_residents(staff, delayed):
     staff.enter_room.assert_not_called()
 
 
+@pytest.mark.parametrize("limit", ["attempts", "deadline"])
+def test_late_other_dorm_needs_time_for_readback(staff, monkeypatch, limit):
+    from arknights_mower.solvers import staffing_overview
+    from arknights_mower.utils.performance import PERFORMANCE_PRESETS
+
+    profile = PERFORMANCE_PRESETS["high"]
+    staff._selection_profile_snapshot = profile
+    monkeypatch.setattr(config, "screenshot_avg", 0)
+    clock = [0.0]
+    monkeypatch.setattr(staffing_overview, "monotonic", lambda: clock[0])
+    other = frame("dorm")
+    initial = other.copy()
+    initial[440:600, 636:645] = 222
+    show(staff, initial)
+    session = staff._overview
+    session.room, session.title, session.tab = "dormitory_1", "宿舍1", "rest"
+
+    def advance():
+        if limit == "deadline":
+            clock[0] = profile.transition_timeout - profile.poll_interval / 2
+        elif staff.recog.update.call_count < profile.transition_attempts - 1:
+            return
+        show(staff, other)
+
+    staff.tap = Mock()
+    staff.recog.update.side_effect = advance
+    assert session.read(5, False) is None
+    assert staff.recog.update.call_count == (
+        1 if limit == "deadline" else profile.transition_attempts - 1
+    )
+    staff.tap.assert_not_called()
+    staff.enter_room.assert_called_once_with("dormitory_1")
+
+
 def test_missing_border_never_authorizes_same_room_read(staff, monkeypatch):
     from arknights_mower.solvers import staffing_overview
 

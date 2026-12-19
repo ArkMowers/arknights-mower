@@ -100,7 +100,11 @@ class StaffingOverview:
         }
 
     def _transition_frames(self, *, scrolling=False):
-        """一次操作只发一次输入，首帧未就绪时按性能档位继续观察。"""
+        for img, _ in self._transition_observations(scrolling=scrolling):
+            yield img
+
+    def _transition_observations(self, *, scrolling=False):
+        """返回画面和能为下一帧留出观察时间的操作截止点。"""
         solver = self.solver
         profile = solver.performance_profile
         # 滚动停稳要比对两帧。多实例取图慢时，给首帧和复核帧预留取图时间。
@@ -118,9 +122,10 @@ class StaffingOverview:
             captured = monotonic()
             if captured >= deadline:
                 break
-            yield img
+            last = attempt + 1 == profile.transition_attempts
+            yield img, None if last else deadline - max(profile.poll_interval, capture)
             remaining = deadline - monotonic()
-            if remaining <= 0 or attempt + 1 == profile.transition_attempts:
+            if remaining <= 0 or last:
                 break
             solver.wait_for_next_observation(
                 captured - started, min(profile.poll_interval, remaining)
@@ -305,7 +310,7 @@ class StaffingOverview:
         empty = False
         # 宿舍切换要等名单和白框同步，沿用滚动时两次取图的固定预算。
         dorm_switch = before is not None and self.tab == "rest"
-        for img in self._transition_frames(scrolling=dorm_switch):
+        for img, tap_before in self._transition_observations(scrolling=dorm_switch):
             rows = cards(img, self.tab)
             y = rows.get(self.title)
             if y is None or not selected(img, self.title, y):
@@ -313,7 +318,11 @@ class StaffingOverview:
                 if readback and y is not None and self._other_selected(img, rows):
                     # 等待中才看清选中的是另一间。只点一次，沿用当前取帧预算核对名单。
                     before = switch_names(img, detail_title(img))
-                    if before is None:
+                    if (
+                        before is None
+                        or tap_before is None
+                        or monotonic() >= tap_before
+                    ):
                         return None
                     self.solver.tap((720, y + 36), interval=0)
                     readback = False
