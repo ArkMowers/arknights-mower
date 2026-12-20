@@ -14,6 +14,7 @@ from arknights_mower.utils.device import mumu_hosts as hosts
 from arknights_mower.utils.device import mumu_updates as updates
 from arknights_mower.utils.device import mumu_windows as windows
 from arknights_mower.utils.device.mumu_discovery import MuMuDiscoveryIO
+from arknights_mower.utils.device.mumu_windows import run_elevated as real_elevation
 from arknights_mower.utils.mower_relay.protocol import allowed_request
 
 
@@ -612,17 +613,167 @@ def test_uac_cancel_and_handle_cleanup(tmp_path, monkeypatch):
     kernel = Mock()
     monkeypatch.setattr(ctypes.windll, "kernel32", kernel)
     kernel.WaitForSingleObject.return_value = 258
+    kernel.GetProcessId.return_value = 123
+    monkeypatch.setattr(windows.runtime, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(windows.runtime, "process_identity", lambda pid: {})
     with pytest.raises(windows.ElevationError, match="超时"):
         windows.run_elevated(script)
     assert kernel.CloseHandle.call_args.args[0].value == 123
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shell")
+@pytest.mark.parametrize("pid", [0, 123])
+def test_timeout_without_process_record_retains_handle(tmp_path, monkeypatch, pid):
+    import ctypes
+
+    shell, kernel = Mock(), Mock()
+    monkeypatch.setattr(windows.runtime, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(windows.runtime, "process_identity", lambda pid: {})
+    monkeypatch.setattr(windows.runtime, "write_json", Mock(side_effect=OSError))
+    monkeypatch.setattr(
+        windows.runtime, "process_alive", lambda pid: pid == os.getpid()
+    )
+    monkeypatch.setattr(windows, "system_directory", lambda: tmp_path)
+    monkeypatch.setattr(ctypes, "WinDLL", Mock(return_value=shell))
+    monkeypatch.setattr(ctypes.windll, "kernel32", kernel)
+    monkeypatch.setattr(windows, "Thread", Mock())
+    shell.ShellExecuteExW.side_effect = lambda info: (
+        setattr(info._obj, "hProcess", 321) or 1
+    )
+    kernel.GetProcessId.return_value = pid
+    kernel.WaitForSingleObject.side_effect = [258, 258, 0]
+    with pytest.raises(windows.ElevationError, match="超时"), windows.maintenance():
+        windows.run_elevated("exit 0")
+    kernel.CloseHandle.assert_not_called()
+    assert windows.maintenance_active()
+    with pytest.raises(windows.ElevationError, match="仍在执行"), windows.maintenance():
+        pytest.fail("second write admitted")
+    watcher = windows.Thread.call_args.kwargs
+    watcher["target"](*watcher["args"])
+    kernel.CloseHandle.assert_called_once()
+    assert not windows.maintenance_active()
+
+
 def test_operation_in_progress_rejects_second_write(files):
     _, path = files
-    with ads._operation, pytest.raises(ads.AdSettingsError, match="另一项"):
-        ads.operate("apply_messages")
+    with ads._operation:
+        assert ads.operate("status")["messages"]["state"] == "available"
+        with pytest.raises(ads.AdSettingsError, match="另一项"):
+            ads.operate("apply_messages")
     assert path.read_bytes() == b"# test"
     hosts._run_elevated.assert_not_called()
+
+
+@pytest.fixture
+def local_mumu(tmp_path, monkeypatch):
+    import server
+    from arknights_mower.utils import update_runtime as runtime
+
+    monkeypatch.setattr(runtime, "state_dir", lambda: tmp_path / "runtime")
+    monkeypatch.setenv("MOWER_MANAGED", "")
+    monkeypatch.setattr(server.app, "token", "current", raising=False)
+    monkeypatch.setattr(server, "mower_thread", None)
+    monkeypatch.setattr(server, "active_job", lambda: False)
+    headers = {"token": "current", "Origin": "http://localhost"}
+
+    def request(action):
+        return server.app.test_client().post(
+            "/admin/mumu-ads", json={"action": action}, headers=headers
+        )
+
+    return request
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows settings")
+def test_standalone_admission_during_consent(local_mumu, monkeypatch):
+    import server
+    from arknights_mower.utils import crash_recovery, instance_supervisor
+    from arknights_mower.utils.config_profiles import current_generation
+
+    client = server.app.test_client()
+    headers = {"token": "current"}
+    worker = Mock()
+    monkeypatch.setattr(server, "Thread", worker)
+    monkeypatch.setattr(server, "set_mower_thread", Mock())
+    monkeypatch.setattr(server, "_collect_maa_check_result", Mock())
+    monkeypatch.setattr(crash_recovery, "request_resume", Mock())
+    monkeypatch.setattr(instance_supervisor, "task_intent", Mock())
+    monkeypatch.setattr(server, "Timer", Mock())
+    monkeypatch.setattr(server, "scheduled_start_timer", Mock())
+    monkeypatch.setattr(server, "scheduled_start_at", 1000)
+    monkeypatch.setattr(server, "scheduled_start_generation", current_generation())
+    monkeypatch.setattr(server, "scheduled_start_type", "2")
+    monkeypatch.setattr(server, "scheduled_start_order", None)
+    monkeypatch.setattr(server, "scheduled_start_handoff", None)
+
+    def change(action):
+        assert client.get("/start/2", headers=headers).data == b"false"
+        for path in (
+            "/device/performance-test",
+            "/device/start",
+            "/device/discover",
+            "/device/preflight",
+        ):
+            assert client.post(path, headers=headers, json={}).status_code == 409
+        server._run_scheduled_start(server.scheduled_start_timer, current_generation())
+        assert server.scheduled_start_timer is server.Timer.return_value
+        assert server.scheduled_start_at == 1000
+        worker.assert_not_called()
+        raise ads.AdSettingsError("已取消管理员授权")
+
+    monkeypatch.setattr(ads, "operate", change)
+    response = local_mumu("apply_messages")
+    assert response.status_code == 409 and "已取消" in response.json["message"]
+    with monkeypatch.context() as context:
+        start = Mock(return_value=True)
+        context.setattr(server, "_start_mower", start)
+        server._run_scheduled_start(server.scheduled_start_timer, current_generation())
+        start.assert_called_once_with("2")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shell")
+def test_pending_elevation_blocks_restore_until_exit(files, local_mumu, monkeypatch):
+    import ctypes
+
+    import server
+    from arknights_mower.utils import update_runtime as runtime
+
+    monkeypatch.setattr(windows, "run_elevated", real_elevation)
+    shell, kernel = Mock(), Mock()
+    monkeypatch.setattr(ctypes, "WinDLL", Mock(return_value=shell))
+    monkeypatch.setattr(ctypes.windll, "kernel32", kernel)
+    kernel.GetProcessId.return_value = 123
+    kernel.WaitForSingleObject.return_value = 258
+    monkeypatch.setattr(
+        runtime, "process_identity", lambda pid: {"process_created_at": 99}
+    )
+    alive = Mock(return_value=True)
+    monkeypatch.setattr(runtime, "registered_process_alive", alive)
+
+    def start(pointer):
+        pointer._obj.hProcess = 321
+        return 1
+
+    shell.ShellExecuteExW.side_effect = start
+    first = local_mumu("apply_updates")
+    assert first.status_code == 409 and "超时" in first.json["message"]
+    assert local_mumu("status").status_code == 200
+    assert local_mumu("restore_updates").status_code == 409
+    assert local_mumu("apply_messages").status_code == 409
+    monkeypatch.setattr(server, "Thread", Mock(side_effect=AssertionError))
+    assert (
+        server.app.test_client().get("/start/2", headers={"token": "current"}).data
+        == b"false"
+    )
+    assert alive.call_args.args[0]["pid"] == 123
+    assert alive.call_args.args[0]["process_created_at"] == 99
+    shell.ShellExecuteExW.assert_called_once()
+    kernel.CloseHandle.assert_called_once()
+    alive.return_value = False
+    updates.inspect.side_effect = [{"state": "applied"}, {"state": "available"}]
+    kernel.WaitForSingleObject.return_value = 0
+    assert local_mumu("restore_updates").status_code == 200
+    assert shell.ShellExecuteExW.call_count == 2
 
 
 def test_managed_instance_rejects_mumu_checks_and_changes(monkeypatch):
@@ -641,8 +792,10 @@ def test_managed_instance_rejects_mumu_checks_and_changes(monkeypatch):
     ads.operate.assert_not_called()
 
 
-def test_route_requires_local_authenticated_request(monkeypatch):
+def test_route_requires_local_authenticated_request(monkeypatch, tmp_path):
     import server
+
+    monkeypatch.setattr(windows.runtime, "state_dir", lambda: tmp_path)
     from arknights_mower.__main__ import device_control
 
     monkeypatch.setattr(server.app, "token", "current", raising=False)

@@ -41,6 +41,7 @@ from arknights_mower.utils.config.plan_advanced import (
 from arknights_mower.utils.config_backup import MAX_BACKUP_BYTES, backup_lock
 from arknights_mower.utils.csv_utils import EmptyDataError, parse_cell_num, read_dicts
 from arknights_mower.utils.datetime import get_server_time
+from arknights_mower.utils.device import mumu_windows
 from arknights_mower.utils.device.manager_io import run_command
 from arknights_mower.utils.diagnostic_version import MissingMowerVersionError
 from arknights_mower.utils.diagnostics import (
@@ -230,6 +231,10 @@ def _cancel_scheduled_start():
         return True
 
 
+def _mumu_maintenance_active():
+    return sys.platform == "win32" and mumu_windows.maintenance_active()
+
+
 def _run_scheduled_start(timer, generation, start_type="2", startup_ready=None):
     from arknights_mower.utils.config_backup import LocalConfigError
     from arknights_mower.utils.config_profiles import ProfileConflict, check_generation
@@ -250,6 +255,7 @@ def _run_scheduled_start(timer, generation, start_type="2", startup_ready=None):
             return
         if (
             (startup_ready is not None and not startup_ready.is_set())
+            or _mumu_maintenance_active()
             or active_job()
             or _job_running(maa_update_job)
             or _job_running(maa_resource_update_job)
@@ -268,7 +274,7 @@ def _run_scheduled_start(timer, generation, start_type="2", startup_ready=None):
         if started:
             _cancel_scheduled_start()
             logger.info("预约时间已到，Mower 开始执行")
-        elif active_job():
+        elif active_job() or _mumu_maintenance_active():
             _arm_scheduled_start(
                 scheduled_start_at, generation, start_type, 1, startup_ready
             )
@@ -1427,14 +1433,23 @@ def mumu_ad_settings():
     if action not in mumu_ads.ACTIONS:
         return {"message": "不支持该操作。"}, 400
 
-    if action != "status":
-        from arknights_mower.__main__ import device_control
-
-        if device_control.active or (mower_thread and mower_thread.is_alive()):
-            return {"message": "请先停止 Mower 任务并退出 MuMu。"}, 409
     try:
-        return mumu_ads.operate(action)
-    except mumu_ads.AdSettingsError as exc:
+        with ExitStack() as stack:
+            if action != "status":
+                from arknights_mower.__main__ import device_control
+
+                with (
+                    backup_lock,
+                    maa_maintenance_lock,
+                    device_control.configuration_lock,
+                ):
+                    if device_control.active or (
+                        mower_thread and mower_thread.is_alive()
+                    ):
+                        return {"message": "请先停止 Mower 任务并退出 MuMu。"}, 409
+                    stack.enter_context(mumu_windows.maintenance())
+            return mumu_ads.operate(action)
+    except (mumu_ads.AdSettingsError, mumu_windows.ElevationError) as exc:
         return {"message": str(exc)}, 409
 
 
@@ -1530,6 +1545,8 @@ def device_preflight(provider=None):
                 "error": "manager_owned_setting",
                 "message": "设备连接与性能设置只能在多开管理器中修改",
             }, 403
+    if _mumu_maintenance_active():
+        return {"message": "正在修改 MuMu 设置，请稍后操作设备。"}, 409
     if mower_thread and mower_thread.is_alive():
         return {
             **device_control.settings_status(),
@@ -1629,6 +1646,7 @@ def device_performance_test():
         if (
             shutdown.closing
             or active_job()
+            or _mumu_maintenance_active()
             or device_control.active
             or (mower_thread and mower_thread.is_alive())
             or _job_running(maa_update_job)
@@ -2709,7 +2727,7 @@ def _start_mower(
         return False
 
     with maa_maintenance_lock:
-        if shutdown.closing or active_job():
+        if shutdown.closing or active_job() or _mumu_maintenance_active():
             return False
         if automatic and crash_recovery.cancelled():
             return False
@@ -2813,6 +2831,7 @@ def _retry_after_process_crash(*, preparation_serial=None):
             (mower_thread and mower_thread.is_alive())
             or shutdown.closing
             or active_job()
+            or _mumu_maintenance_active()
             or not crash_recovery.status().get("automatic")
         ):
             return False

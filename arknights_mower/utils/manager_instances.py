@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from time import monotonic
 from urllib.parse import urlencode
@@ -20,6 +20,7 @@ from yamlcore import CoreDumper, CoreLoader
 
 from . import manager_common
 from . import update_runtime as runtime
+from .device import mumu_windows
 from .device_compatibility import omit_empty_mumu_binding_fields
 from .manager_tools import ManagerTools, maintenance_lease
 from .mower_relay import settings as relay_settings
@@ -363,13 +364,14 @@ class InstanceController(ManagerTools):
             raise ValueError("MuMu 广告设置仅适用于 Windows。")
         if not isinstance(action, str) or action not in mumu_ads.ACTIONS:
             raise ValueError("不支持该 MuMu 设置操作。")
-        if action != "status":
-            with self._operation():
-                records = self._records()
-                if any(self._matching(item, records) for item in self.instances):
-                    raise ValueError("请先停止管理器中的实例并退出 MuMu。")
-        # Windows may wait for user consent. Release the instance lock first.
-        return mumu_ads.operate(action)
+        with ExitStack() as stack:
+            if action != "status":
+                with self._operation():
+                    records = self._records()
+                    if any(self._matching(item, records) for item in self.instances):
+                        raise ValueError("请先停止管理器中的实例并退出 MuMu。")
+                    stack.enter_context(mumu_windows.maintenance())
+            return mumu_ads.operate(action)
 
     def _connection_document(self, *, persist=True, skip_invalid=False):
         from .config import Conf
@@ -1255,6 +1257,8 @@ class InstanceController(ManagerTools):
                         raise ValueError("实例尚未就绪，请稍后打开窗口")
                     runtime.send_instance_command(ready, "show")
                     return {"ok": True}
+                if sys.platform == "win32" and mumu_windows.maintenance_active():
+                    raise ValueError("正在修改 MuMu 设置，请稍后启动实例。")
                 settings = self._start_settings(instance, records)
                 self._connection_document()
                 frozen = getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")

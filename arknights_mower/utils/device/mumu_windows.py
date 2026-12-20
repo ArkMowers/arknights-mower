@@ -1,12 +1,78 @@
 """Run fixed MuMu maintenance commands with Windows consent."""
 
 import ctypes
+import json
+import os
+from contextlib import ExitStack, contextmanager
 from ctypes import wintypes
 from pathlib import Path
+from threading import Thread
+
+from arknights_mower.utils import update_runtime as runtime
 
 
 class ElevationError(Exception):
     pass
+
+
+def _directory():
+    return runtime.state_dir() / "mumu-settings"
+
+
+@contextmanager
+def maintenance(*, probe=False):
+    """Reserve writes while the caller still holds its startup admission lock."""
+    with ExitStack() as stack:
+        try:
+            directory = _directory()
+            stack.enter_context(runtime.submission_lock(directory))
+            pending = directory / "pending.json"
+            try:
+                record = json.loads(pending.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                pass
+            else:
+                if (
+                    not isinstance(record, dict)
+                    or type(record.get("pid")) is not int
+                    or record["pid"] <= 0
+                ):
+                    raise ValueError("invalid process record")
+                if runtime.registered_process_alive(record):
+                    raise ElevationError(
+                        "上次 MuMu 设置仍在执行，请等待操作结束后重新检测。"
+                    )
+                pending.unlink()
+            active = directory / "active"
+            if not probe:
+                pid = os.getpid()
+                active.write_text(
+                    json.dumps({"pid": pid, **runtime.process_identity(pid)}),
+                    encoding="utf-8",
+                )
+            stack.callback(active.unlink, missing_ok=True)
+        except runtime.LockBusyError as exc:
+            raise ElevationError("正在修改 MuMu 设置，请稍后重试。") from exc
+        except (OSError, ValueError, OverflowError) as exc:
+            raise ElevationError(
+                "无法确认 MuMu 设置操作是否结束，请检查运行目录。"
+            ) from exc
+        yield
+
+
+def maintenance_active() -> bool:
+    # Ordinary starts in different instances must not compete for the write lock.
+    directory = _directory()
+    if (
+        not (directory / "active").exists()
+        and not (directory / "pending.json").exists()
+    ):
+        return False
+    try:
+        with maintenance(probe=True):
+            return False
+    except ElevationError:
+        return True
 
 
 def system_directory() -> Path:
@@ -37,6 +103,17 @@ class _ShellExecuteInfo(ctypes.Structure):
     ]
 
 
+def _wait_for_exit(kernel, process, pending):
+    try:
+        # WAIT_TIMEOUT leaves the process handle valid. Only WAIT_OBJECT_0 confirms exit.
+        while (result := kernel.WaitForSingleObject(process, 30000)) == 258:
+            continue
+        if result == 0:
+            pending.unlink(missing_ok=True)
+    finally:
+        kernel.CloseHandle(process)
+
+
 def run_elevated(script: str) -> int:
     directory = system_directory()
     info = _ShellExecuteInfo(
@@ -57,12 +134,40 @@ def run_elevated(script: str) -> int:
         raise ElevationError("无法确认授权结果，请重新检测。")
     process = wintypes.HANDLE(info.hProcess)
     kernel = ctypes.windll.kernel32
+    close = True
     try:
         code = wintypes.DWORD()
         if kernel.WaitForSingleObject(process, 30000) != 0:
-            raise ElevationError("等待操作超时，结果未知，请稍后重新检测。")
+            # The elevated process can outlive both the request and this desktop.
+            kernel.GetProcessId.restype = wintypes.DWORD
+            pid = kernel.GetProcessId(process)
+            pending = _directory() / "pending.json"
+            try:
+                if not pid:
+                    raise OSError("GetProcessId")
+                runtime.write_json(
+                    pending,
+                    {
+                        "pid": pid,
+                        "executable": info.lpFile,
+                        **runtime.process_identity(pid),
+                    },
+                    sync=True,
+                )
+            except OSError:
+                # Preserve the reservation if only the original handle can confirm exit.
+                pending.with_name("active").replace(pending)
+                Thread(
+                    target=_wait_for_exit, args=(kernel, process, pending), daemon=True
+                ).start()
+                close = False
+                raise ElevationError(
+                    "等待操作超时。请保持当前窗口打开，等操作结束后重新检测。"
+                ) from None
+            raise ElevationError("等待操作超时，结果未知，请在操作结束后重新检测。")
         if not kernel.GetExitCodeProcess(process, ctypes.byref(code)):
             raise ElevationError("无法确认授权结果，请重新检测。")
         return code.value
     finally:
-        kernel.CloseHandle(process)
+        if close:
+            kernel.CloseHandle(process)

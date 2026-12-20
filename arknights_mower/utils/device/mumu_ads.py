@@ -15,6 +15,7 @@ from arknights_mower.utils.device import (
 
 _MARKER = b"Mower MuMu startup image placeholder\r\n"
 _operation = threading.Lock()
+_inspection = threading.Lock()
 ACTIONS = (
     "status",
     "apply_startup",
@@ -152,7 +153,8 @@ def _status(root: Path, hosts: Path) -> dict:
 def operate(action: str) -> dict:
     if action not in ACTIONS:
         raise ValueError("Unknown MuMu operation")
-    if not _operation.acquire(blocking=False):
+    lock = _inspection if action == "status" else _operation
+    if not lock.acquire(blocking=False):
         raise AdSettingsError("正在处理另一项 MuMu 设置，请稍后检测。")
     try:
         root = Path(os.environ["APPDATA"]) / "Netease"
@@ -205,4 +207,4 @@ def operate(action: str) -> dict:
             "无法访问文件，请退出 MuMu 并检查目录权限后重新检测。"
         ) from exc
     finally:
-        _operation.release()
+        lock.release()

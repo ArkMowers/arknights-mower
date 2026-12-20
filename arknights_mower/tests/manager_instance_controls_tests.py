@@ -2,6 +2,7 @@ import hashlib
 import inspect
 import json
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -29,6 +30,30 @@ def manager(tmp_path, monkeypatch):
     api = Api(tmp_path / "instances.json")
     api.add("first", str(tmp_path / "first"))
     return api
+
+
+def test_mumu_change_blocks_starts_in_other_windows(manager, monkeypatch):
+    from arknights_mower.utils.device import mumu_ads
+
+    other = controls.InstanceController(manager._storage_path)
+    monkeypatch.setattr(
+        controls, "sys", SimpleNamespace(platform="win32", executable=sys.executable)
+    )
+    launch = controls.subprocess.Popen
+
+    def change(action):
+        assert other.get_common_settings()["mumu_ads_available"]
+        for result in (other.start(0), other.start_all()):
+            assert not result["ok"] and "MuMu" in result["message"]
+        launch.assert_not_called()
+        raise mumu_ads.AdSettingsError("已取消管理员授权")
+
+    monkeypatch.setattr(mumu_ads, "operate", change)
+    with pytest.raises(mumu_ads.AdSettingsError, match="已取消"):
+        manager.mumu_ad_settings("apply_messages")
+    monkeypatch.setattr(controls, "sys", sys)
+    assert other.start(0)["ok"]
+    launch.assert_called_once()
 
 
 def record(manager, **changes):
