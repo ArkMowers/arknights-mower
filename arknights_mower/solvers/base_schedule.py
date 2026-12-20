@@ -2538,6 +2538,13 @@ class BaseSchedulerSolver(
         if self.task is not None and self.task.time > datetime.now():
             self.task = None
 
+    def _check_run_order_dispatch(self):
+        if getattr(self.task, "type", None) == TaskTypes.RUN_ORDER:
+            # 当前任务已对更新线程可见。若更新先取得退出权，保留队列并停止派发。
+            with config.run_order_dispatch_lock:
+                if config.stop_mower.is_set():
+                    raise MowerExit
+
     def run(self) -> None:
         """
         :param clue_collect: bool, 是否收取线索
@@ -2600,6 +2607,7 @@ class BaseSchedulerSolver(
                 self.task = None
                 break
             if reschedule_time <= 0:
+                self._check_run_order_dispatch()
                 break
             logger.info(f"出现任务调度情况休息{reschedule_time}秒等待下一个任务开始")
             # 休眠可能被新增任务唤醒；返回后重新排序、选择并检查到期时间。
@@ -5154,6 +5162,8 @@ class BaseSchedulerSolver(
                 returning = mood_limit_group_return(self.op_data, self.task, self.tasks)
                 if returning is not None:
                     self.task = returning
+            # 进基建后可能因初始化或纠错重新选中到期跑单。
+            self._check_run_order_dispatch()
             product_tasks = []
             remove_current_task = True
             arrangement_deferred = False

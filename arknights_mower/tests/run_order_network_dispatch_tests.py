@@ -138,6 +138,35 @@ def test_protected_first_order_records_a_new_wait_for_a_run_fifteen_minutes_late
     assert not hasattr(first, "run_order_network_timing")
 
 
+def test_update_wins_during_order_selection_without_starting_navigation(
+    staffed_order, monkeypatch
+):
+    ui = staffed_order
+    solver = ui.solver
+    stub_dispatch_external_work(ui, monkeypatch)
+    order = task(ui, 0)
+    original_time = order.time
+    solver.task = None
+    solver.tasks = [order]
+    solver.check_current_focus = MagicMock()
+    select = solver.find_next_task
+
+    def select_during_shutdown(*args, **kwargs):
+        selected = select(*args, **kwargs)
+        with ui.config.run_order_dispatch_lock:
+            ui.config.stop_mower.set()
+        return selected
+
+    monkeypatch.setattr(solver, "find_next_task", select_during_shutdown)
+    with pytest.raises(ui.base.MowerExit):
+        solver.run()
+
+    solver.check_current_focus.assert_not_called()
+    assert solver.tasks == [order]
+    assert order.time == original_time
+    assert not getattr(order, "run_order_restore_pending", False)
+
+
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_real_run_protects_initial_navigation_and_retains_failed_restoration(
     staffed_order, monkeypatch, interrupted

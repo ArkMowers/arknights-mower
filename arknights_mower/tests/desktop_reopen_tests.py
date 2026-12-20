@@ -137,9 +137,7 @@ def test_background_desktop_processes_show_requests_without_replacing_window(
     assert [call.args[0] for call in children.call_args_list].count("window") == 1
     connection.send.assert_called_once_with("show")
     server.start.assert_not_called()
-    server.stop.assert_called_once_with(
-        user_requested=False, preserve_scheduled_start=updating
-    )
+    server.stop.assert_called_once_with(user_requested=False, for_update=updating)
     if updating:
         server._shutdown_for_software_update.assert_called_once_with(job)
     else:

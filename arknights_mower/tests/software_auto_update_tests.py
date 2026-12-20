@@ -231,18 +231,18 @@ class SoftwareAutoUpdateTests(unittest.TestCase):
 
         order = SchedulerTask(task_type=TaskTypes.RUN_ORDER)
         scheduler = SimpleNamespace(sleeping=False, tasks=[order], task=None)
-        server = SimpleNamespace(mower_thread=Mock(is_alive=lambda: True))
+        thread = Mock(is_alive=lambda: True)
         with patch.dict(
             sys.modules,
             {"arknights_mower.__main__": SimpleNamespace(base_scheduler=scheduler)},
         ):
-            self.assertFalse(update.running_trade_order(server))
+            self.assertFalse(update.running_trade_order(thread))
             scheduler.task = order
-            self.assertTrue(update.running_trade_order(server))
+            self.assertTrue(update.running_trade_order(thread))
             order.run_order_restore_pending = True
-            self.assertTrue(update.running_trade_order(server))
+            self.assertTrue(update.running_trade_order(thread))
             scheduler.sleeping = True
-            self.assertFalse(update.running_trade_order(server))
+            self.assertFalse(update.running_trade_order(thread))
 
     def test_manual_install_keeps_ocr_alive_during_order_beyond_shutdown_budget(self):
         updater = object.__new__(worker.Worker)

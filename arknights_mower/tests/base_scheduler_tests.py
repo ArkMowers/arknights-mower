@@ -3513,6 +3513,9 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
 
     def make_order_with_retained_selection(self, submitted_agent="但书"):
         solver, room, _ = self.make_solver()
+        self.enterContext(
+            patch.object(base_schedule, "save_current_state", return_value=True)
+        )
         solver.task.time -= timedelta(minutes=5)
         state = {"page": "selection", "physical": "旧干员"}
         observations = []
