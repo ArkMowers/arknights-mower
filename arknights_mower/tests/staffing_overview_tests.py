@@ -2031,6 +2031,11 @@ def test_overview_reuses_only_identical_glyphs_and_clears_on_resource_reload(
     ],
 )
 def test_name_window_handles_different_font_sizes_and_full_suffixes(name, height):
+    for field in name_windows(name, height):
+        assert screen._resident_name(field) == name
+
+
+def name_windows(name, height):
     from arknights_mower.utils.character_recognize import OP_SELECT
 
     template = OP_SELECT[name]
@@ -2039,12 +2044,12 @@ def test_name_window_handles_different_font_sizes_and_full_suffixes(name, height
         template[y : y + h, x : x + w], None, fx=height / h, fy=height / h
     )
     end = max(0, text.shape[1] - 141)
-    for left in {0, end // 2, end}:
+    for left in (0, end // 2, end):
         field = np.full((42, 199, 3), 200, dtype=np.uint8)
         visible = text[:, left : left + 141]
         x0 = 5 if end else 7
         field[10 : 10 + height, x0 : x0 + visible.shape[1]][visible > 128] = 51
-        assert screen._resident_name(field) == name
+        yield field
 
 
 def test_indistinguishable_short_names_reject_the_reading(monkeypatch):
@@ -2337,10 +2342,10 @@ def test_active_switch_includes_name_matching_in_deadline(staff, monkeypatch, el
         clock[0] = 2.45
         show(staff, ready)
 
-    def match(img, title):
+    def match(img, title, *, target):
         if img is ready:
             clock[0] = elapsed
-        return screen.switch_snapshot(img, title)
+        return screen.switch_snapshot(img, title, target=target)
 
     monkeypatch.setattr(staffing_overview, "switch_snapshot", match)
     staff.recog.update.side_effect = capture
@@ -2408,6 +2413,26 @@ def test_scroll_restart_rechecks_priority_only_before_submission(
         assert staff.task.execution_retained
         assert staff.task.plan == {room: ["斯卡蒂"]}
         assert room in staff.op_data.overview_rooms
+
+
+@pytest.mark.parametrize(
+    "title,position,wait",
+    [("贸易站1", 3, True), ("贸易站1", 4, False), ("宿舍4", 4, True)],
+)
+def test_switch_waits_only_for_scroll_in_target_slots(staff, title, position, wait):
+    image = frame("dorm")
+    image[751:793, 40:239] = next(name_windows("麒麟R夜刀", 29))
+    top = 751 + (position - 1) * 48
+    image[top : top + 42, 40:565] = scrolling_row(2)
+    session = staff._overview
+    session.title = title
+    before = session._before_switch("控制中枢", {}, [(image, float("inf"))])
+    if wait:
+        assert before is None
+    else:
+        # 仍用上一间的完整名单排除尚未刷新的左栏。
+        assert before == screen.switch_names(image, "控制中枢")
+        assert {"麒麟R夜刀", "纯烬艾雅法拉"} <= before
 
 
 @pytest.mark.parametrize("phase", [0, 1, 2])
@@ -3457,6 +3482,40 @@ def test_work_dashes_keep_roster_but_do_not_invent_deadline(staff, monkeypatch, 
     with pytest.raises(RecognizeError, match="进房核对期限"):
         staff.get_agent_from_room(room, read_time_index=[2], force_mood=True)
     staff.enter_room.assert_called_once_with(room)
+
+
+@pytest.mark.parametrize("result", ["updated", "stale", "wrong_room", "readback"])
+def test_late_capture_can_confirm_switch_without_another_tap(
+    staff, monkeypatch, result
+):
+    from arknights_mower.solvers import staffing_overview
+
+    session = staff._overview
+    session.title, session.tab = "制造站2", "work"
+    source, stale, target = _work_switch_frames()
+    before = screen.switch_names(source, "制造站1")
+    clock = [0.0]
+    monkeypatch.setattr(staffing_overview, "monotonic", lambda: clock[0])
+
+    def capture():
+        assert clock[0] == 0
+        clock[0] = 15
+        show(
+            staff,
+            {"updated": target, "stale": stale, "readback": frame("dorm")}.get(
+                result, source
+            ),
+        )
+
+    staff.recog.start = capture
+    staff.tap = Mock()
+    if result == "readback":
+        session.title, session.tab = "宿舍1", "rest"
+        assert session._wait_selected(readback=True) is None
+    else:
+        assert session._wait_selected(before) == (132 if result == "updated" else None)
+    staff.tap.assert_not_called()
+    staff.recog.update.assert_not_called()
 
 
 def test_dorm_switch_allows_slow_roster_after_border_change(staff, monkeypatch):

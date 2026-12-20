@@ -105,7 +105,9 @@ class StaffingOverview:
         for img, _ in self._transition_observations(scrolling=scrolling):
             yield img
 
-    def _transition_observations(self, *, scrolling=False, reserve_next=False):
+    def _transition_observations(
+        self, *, scrolling=False, reserve_next=False, allow_late=False
+    ):
         """返回画面和操作截止点。同一轮内还需读回时，为下一帧留出时间。"""
         solver = self.solver
         profile = solver.performance_profile
@@ -123,7 +125,10 @@ class StaffingOverview:
             img = solver.recog.img
             captured = monotonic()
             if captured >= deadline:
-                break
+                # 截止前已开始取图。迟到的画面只用于确认结果，不能据此再点击。
+                if allow_late:
+                    yield img, None
+                return
             last = attempt + 1 == profile.transition_attempts
             tap_before = deadline
             if reserve_next:
@@ -324,7 +329,7 @@ class StaffingOverview:
                 or (readback and not self._other_selected(img, rows))
             ):
                 return None
-            names, ending = switch_snapshot(img, previous)
+            names, ending = switch_snapshot(img, previous, target=self.title)
             if ending:
                 continue
             if names is None:
@@ -354,14 +359,19 @@ class StaffingOverview:
         # 宿舍切换要等名单和白框同步，沿用滚动时两次取图的固定预算。
         dorm_switch = before is not None and self.tab == "rest"
         observations = self._transition_observations(
-            scrolling=dorm_switch, reserve_next=readback
+            scrolling=dorm_switch, reserve_next=readback, allow_late=True
         )
         for img, tap_before in observations:
             rows = cards(img, self.tab)
             y = rows.get(self.title)
             if y is None or not selected(img, self.title, y):
                 empty = False
-                if readback and y is not None and self._other_selected(img, rows):
+                if (
+                    readback
+                    and tap_before is not None
+                    and y is not None
+                    and self._other_selected(img, rows)
+                ):
                     # 等待中才看清选中的是另一间。只点一次，沿用当前取帧预算核对名单。
                     before = self._before_switch(
                         detail_title(img),
@@ -384,7 +394,7 @@ class StaffingOverview:
                 if not before and not after:
                     if empty_room_card(img, self.title, y):
                         return y
-                    if dorm_switch and empty:
+                    if dorm_switch and empty and tap_before is not None:
                         return self._verify_dorm_switch()
                     empty = True
                     continue

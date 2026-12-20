@@ -133,11 +133,17 @@ def dorm_selection_x(img, y):
     return None
 
 
+def _facility_key(title):
+    if title in FACILITY_ORDER:
+        return _FACILITIES[title.rstrip("123456789")][0]
+    return None
+
+
 def empty_room_card(img, title, y):
     """左栏名单为空时，用目标卡片核实所有开放岗位。"""
-    if title not in FACILITY_ORDER:
+    key = _facility_key(title)
+    if key is None:
         return False
-    key = _FACILITIES[title.rstrip("123456789")][0]
     capacity = _SLOT_LIMITS[key]
     locked = False
     for i in range(capacity):
@@ -513,19 +519,21 @@ def switch_names(img, title):
     return switch_snapshot(img, title)[0]
 
 
-def switch_snapshot(img, title):
-    """返回切房核对用的名单和是否有姓名已滚到末尾。"""
+def switch_snapshot(img, title, *, target=None):
+    """返回完整旧名单，并判断目标设施对应的岗位是否有姓名滚到末尾。"""
     from arknights_mower.utils.character_recognize import OP_SELECT
 
     names = set()
     ending = False
-    for y in _slot_tops(title):
+    # 只有同一行会受姓名淡出影响。例如从中枢切到贸易站时，不必等后两行。
+    capacity = _SLOT_LIMITS.get(_facility_key(target), 5)
+    for index, y in enumerate(_slot_tops(title)):
         field = img[y : y + 42, 40:239]
         if field.min() > 105 and img[y : y + 42, 239:362].min() > 105:
             continue
         # 姓名淡出时不能跳过这个岗位，否则旧名单也可能被当成空房。
         name, at_end = _name_position(field)
-        ending |= at_end
+        ending |= at_end and index < capacity
         if not name:
             return None, False
         names.add(name)
