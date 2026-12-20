@@ -1215,7 +1215,9 @@ def _run_desktop():
         startup_thread.start()
     else:
         startup_ready.set()
-    from arknights_mower.utils.software_update import instance_idle
+    from arknights_mower.utils.software_update import instance_idle, running_trade_order
+
+    registration.running_trade_order = lambda: running_trade_order(server)
 
     registration.idle = lambda: bool(
         not shutdown.closing

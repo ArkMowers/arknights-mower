@@ -73,6 +73,10 @@ Entering idle publishes the new observation and requests the existing coalesced 
 
 Automatic shutdown requests also require the receiving instance's current idle verdict. A running task worker handles the request inside its scheduler sleep and exits before waking the device or dispatching another task; the launcher waits for that exit instead of stopping active work. The installer first waits for every instance to exit, then requests manager and shared OCR shutdown. Existing OCR processes remain available to an instance that starts work after the final idle snapshot; an instance-exit timeout sends no OCR shutdown request. Both shutdown stages share the existing 90-second budget. An exhausted budget retains the existing failed-installation recovery behavior. Pending task state is saved through the existing shutdown path.
 
+### Active Trade Orders During Manual Installation
+
+An instance defers a manual software update shutdown while its scheduler executes a trade order, including order collection and original-roster restoration. A future appointment does not defer shutdown. The installer keeps the manager and shared OCR processes available until all instances exit. While an instance reports an active order, the installer reserves the ordinary 90-second shutdown budget for after the order. If an order is still active 15 minutes after shutdown begins, installation fails without replacing program files. Explicit user stops remain available. A separate [restart rule](base-scheduler.md#run-order-confirmation-restart) covers an interruption during the Grandet confirmation wait.
+
 <a id="scheduled-start-handoff"></a>
 ### Scheduled Start Handoff
 

@@ -826,6 +826,19 @@ class RuntimeRegistrationTests(unittest.TestCase):
         self.assertEqual(record["relay_state"], "reconnecting")
         self.assertEqual(record["relay_message"], status["message"])
 
+    def test_manual_update_waits_for_active_order_but_manager_stop_is_immediate(self):
+        registration = self.registration
+        registration.running_trade_order = lambda: True
+        runtime.write_json(registration.request, {"job": "manual"})
+        registration.publish()
+        self.assertTrue(runtime.read_json(registration.path)["running_trade_order"])
+        self.assertFalse(registration.shutdown_requested())
+        runtime.write_json(registration.request, {"manager": True})
+        self.assertTrue(registration.shutdown_requested())
+        runtime.write_json(registration.request, {"job": "manual"})
+        registration.running_trade_order = lambda: False
+        self.assertTrue(registration.shutdown_requested())
+
     def test_automatic_shutdown_waits_for_current_idle_state(self):
         registration = self.registration
         idle = False

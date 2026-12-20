@@ -399,3 +399,35 @@ def test_future_release_does_not_reserve_priority_reallocation(residents, kind):
             projected.operators["令"].current_index,
         ) == ("dormitory_3", 4)
     assert task.__dict__ == before
+
+
+@pytest.mark.parametrize("seconds,skip", [(11, True), (None, False), (300, False)])
+def test_release_avoids_swapping_ordinary_beds_just_before_full(
+    residents, seconds, skip
+):
+    data = residents
+    room = "dormitory_2"
+    before = data.get_current_room(room, True)
+    before[4] = "能天使"
+    data.operators["乌尔比安"].mood = 23
+    previous = {room: before}
+    normal = prioritize_new_dorm_recovery(data, {}, previous_arrangements=previous)
+    assert normal == {
+        room: ["Current"] * 4 + ["令"],
+        "dormitory_3": ["Current"] * 4 + ["乌尔比安"],
+    }
+    reading = [{} for _ in range(4)] + [
+        {"agent": "乌尔比安", "recovery_seconds": seconds}
+    ]
+    result = prioritize_new_dorm_recovery(
+        data, {}, previous_arrangements=previous, release_readings={room: reading}
+    )
+    assert result == ({} if skip else normal)
+    assert occupant(data, room, 4) == "乌尔比安"
+    reading[4]["agent"] = "能天使"
+    assert (
+        prioritize_new_dorm_recovery(
+            data, {}, previous_arrangements=previous, release_readings={room: reading}
+        )
+        == normal
+    )
