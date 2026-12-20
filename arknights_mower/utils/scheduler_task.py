@@ -35,7 +35,6 @@ from arknights_mower.utils.operation_timing import (
     estimate_work_minutes,
 )
 from arknights_mower.utils.operators import TRADE_ORDER_AGENTS, Operator, Operators
-from arknights_mower.utils.plan import DEFAULT_DORM_ROOM_ORDER, effective_dorm_order
 from arknights_mower.utils.resting_priority import (
     RestingTier,
     busy_resting_names,
@@ -3224,15 +3223,15 @@ def plan_mood_limit_releases(
     return result
 
 
-def _dorm_bed_groups(data, beds):
-    """按有效顺序给单回位单独分组。低优位提前时，普通床也按房间分组。"""
-    order = effective_dorm_order(data.config.dorm_order)
-    separate = any(
-        option.endswith("_low") for option in order[: len(DEFAULT_DORM_ROOM_ORDER)]
-    )
+def _dorm_bed_groups(beds, locked_rooms=()):
+    """按已开放的床位判断低优位是否提前，临时预约只限制实际分配。"""
     first = {}
     for bed in sorted(beds, key=lambda bed: bed.position):
         first.setdefault(bed.position[0], bed.position)
+    # ordered_dorms 已按生效顺序排好。每间有床的宿舍只贡献一个单回位。
+    separate = any(bed.position != first[bed.position[0]] for bed in beds[: len(first)])
+    for room in locked_rooms:
+        first.pop(room, None)
 
     def group(bed):
         room = bed.position[0]
@@ -3240,7 +3239,8 @@ def _dorm_bed_groups(data, beds):
             return room
         return f"{room}_low" if separate else "ordinary"
 
-    return first, [list(group_beds) for _, group_beds in groupby(beds, group)]
+    movable = (bed for bed in beds if bed.position[0] in first)
+    return first, [list(group_beds) for _, group_beds in groupby(movable, group)]
 
 
 # 满心情垫位者与空床同级，不为填满前方空床而搬动满心情住客。
@@ -3274,9 +3274,8 @@ def _dorm_roster_observed(data):
     return True
 
 
-def _allocate_dorm_beds(projected, beds, actual, previous):
+def _allocate_dorm_beds(projected, beds, actual, previous, first, groups):
     """先按生效床序分配各组的恢复名额，再在同一组内尽量保留原住客。"""
-    first, groups = _dorm_bed_groups(projected, beds)
     now = getattr(projected, "_projection_now", None) or datetime.now()
     ranks = {bed.name: _dorm_recovery_rank(projected, bed.name, now) for bed in beds}
     ranks[""] = _FILLER_TIER
@@ -3372,7 +3371,7 @@ def _allocate_dorm_beds(projected, beds, actual, previous):
                     allocations[bed.position] = selected.pop(0)
 
     _prefer_ordinary_provider_beds(projected, beds, allocations, ranks, now)
-    return first, allocations
+    return allocations
 
 
 def _prefer_ordinary_provider_beds(projected, beds, allocations, ranks, now):
@@ -3474,7 +3473,8 @@ def prioritize_new_dorm_recovery(
             or resting_tier(projected, bed.name) == RestingTier.EXCLUDED
         ):
             locked_rooms.add(bed.position[0])
-    beds = [bed for bed in beds if bed.position[0] not in locked_rooms]
+    first, groups = _dorm_bed_groups(beds, locked_rooms)
+    beds = [bed for group in groups for bed in group]
     actual = {
         bed.position: old.name
         if (old := op_data.get_current_operator(*bed.position))
@@ -3490,7 +3490,7 @@ def prioritize_new_dorm_recovery(
     if not configuration_changed and all(previous[b.position] == b.name for b in beds):
         return plan
 
-    first, allocations = _allocate_dorm_beds(projected, beds, actual, previous)
+    allocations = _allocate_dorm_beds(projected, beds, actual, previous, first, groups)
     if (
         not configuration_changed
         and not (op_data.runtime_conf or config.conf).dorm_isolation
@@ -3552,7 +3552,7 @@ def plan_dorm_isolation(
         for bed in projected.ordered_dorms()
         if projected.is_effective_free_slot(bed)
     ]
-    first_positions, allocation_groups = _dorm_bed_groups(projected, beds)
+    first_positions, allocation_groups = _dorm_bed_groups(beds)
     reserved = set(reserved_slots) | set(op_data.reserved_product_beds)
     protected_names = set(reserved_names)
     explicit_names = {name for row in plan.values() for name in row}

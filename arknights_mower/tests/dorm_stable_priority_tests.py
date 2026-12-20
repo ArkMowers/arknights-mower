@@ -132,21 +132,75 @@ def test_custom_room_order_orders_ordinary_beds(residents):
     assert occupant(projected, "dormitory_3", 4) == "令"
 
 
+def add_single_bed(data, room):
+    position = room, 4
+    data.plan[room] = [Room(n, "", []) for n in ["芬", "陈", "桃金娘", "红", "Free"]]
+    data.dorm.append(Dormitory(position))
+    return position
+
+
+@pytest.mark.parametrize("later", ["fixed", "open", "reserved", "missing_low"])
+def test_only_open_beds_determine_whether_ordinary_beds_are_ranked_by_room(
+    residents, later
+):
+    data = residents
+    extra = add_single_bed(data, "dormitory_1")
+    last = "dormitory_4", 4
+    if later == "fixed":
+        data.plan[last[0]][last[1]].agent = "乌有"
+        assert not any(
+            data.is_effective_free_slot(bed)
+            for bed in data.dorm
+            if bed.position[0] == last[0]
+        )
+    # 宿舍一只设一个床位。低优选项未对应普通床时，也不能使其他人跨房调床。
+    option = "dormitory_1_low" if later == "missing_low" else "dormitory_2_low"
+    data.config.dorm_order = [
+        "dormitory_1",
+        "dormitory_2",
+        "dormitory_3",
+        option,
+        "dormitory_4",
+    ]
+    room = "dormitory_2"
+    before = data.get_current_room(room, True)
+    (
+        data.operators["乌尔比安"].current_room,
+        data.operators["乌尔比安"].current_index,
+    ) = "", -1
+    data.dorm[2].reset()
+    reserved = {extra, last} if later == "reserved" else {extra}
+    result = prioritize_new_dorm_recovery(
+        data, {}, reserved, previous_arrangements={room: before}
+    )
+    if later in {"fixed", "missing_low"}:
+        assert result == {}
+    else:
+        # 临时预约只限制能动的床，不能改变宿舍二普通床高于宿舍四单回位的配置。
+        assert "令" in result[room][3:]
+        if later == "reserved":
+            assert last[0] not in result
+
+
 @pytest.mark.parametrize("ordinary_room", ["dormitory_2", "dormitory_3"])
 def test_single_and_ordinary_orders_are_independent(residents, ordinary_room):
     data = residents
     other_room = "dormitory_3" if ordinary_room == "dormitory_2" else "dormitory_2"
-    # 两类位置分别配置，单回顺序为 3→2→4，普通位顺序由参数决定。
+    # 最后一张单回位开放且已有预约，普通位排在它前面，分别按房间分配。
+    reserved = {add_single_bed(data, "dormitory_1")}
     data.config.dorm_order = [
         "dormitory_3",
         "dormitory_2",
         "dormitory_4",
         f"{ordinary_room}_low",
         f"{other_room}_low",
+        "dormitory_1",
     ]
     set_tier(data, "重岳", RestingTier.PRIORITY)
     set_tier(data, "夕", RestingTier.LOW_MAIN)
-    result = prioritize_new_dorm_recovery(data, {}, configuration_changed=True)
+    result = prioritize_new_dorm_recovery(
+        data, {}, reserved, configuration_changed=True
+    )
     projected = data.project_arrangements([result])
     assert occupant(projected, "dormitory_3", 2) == "重岳"
     assert (
@@ -158,7 +212,12 @@ def test_single_and_ordinary_orders_are_independent(residents, ordinary_room):
         == RestingTier.MAIN
     )
     assert "夕" in projected.get_current_room(ordinary_room, True)[3:]
-    assert prioritize_new_dorm_recovery(projected, {}, configuration_changed=True) == {}
+    assert (
+        prioritize_new_dorm_recovery(
+            projected, {}, reserved, configuration_changed=True
+        )
+        == {}
+    )
 
 
 def test_explicit_ordinary_group_can_precede_single_targets(residents):
