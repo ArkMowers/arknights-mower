@@ -502,16 +502,17 @@ def clear_overview_templates():
     _match_scrolling_name.cache_clear()
 
 
+def _faded_name(img, y):
+    # 空位的“未进驻”为浅色。姓名淡出时，残留笔画会比同一行的心情数字浅。
+    mood_min = int(img[y : y + 42, 239:362].min())
+    return mood_min <= 105 and img[y : y + 42, 40:239].min() > min(105, mood_min + 25)
+
+
 def needs_name_refresh(img, title):
-    for y in _slot_tops(title):
-        # 空位的“未进驻”为浅色。姓名淡出时，残留笔画会比同一行的心情数字浅。
-        mood_min = int(img[y : y + 42, 239:362].min())
-        if mood_min > 105:
-            continue
-        field = img[y : y + 42, 40:239]
-        if field.min() > min(105, mood_min + 25) and not _resident_name(field):
-            return True
-    return False
+    return any(
+        _faded_name(img, y) and not _resident_name(img[y : y + 42, 40:239])
+        for y in _slot_tops(title)
+    )
 
 
 def switch_names(img, title):
@@ -520,11 +521,12 @@ def switch_names(img, title):
 
 
 def switch_snapshot(img, title, *, target=None):
-    """返回完整旧名单，并判断目标设施对应的岗位是否有姓名滚到末尾。"""
+    """返回完整旧名单，并按岗位记录已到末尾和未到末尾的姓名。"""
     from arknights_mower.utils.character_recognize import OP_SELECT
 
     names = set()
-    ending = False
+    ending = set()
+    before_end = set()
     # 只有同一行会受姓名淡出影响。例如从中枢切到贸易站时，不必等后两行。
     capacity = _SLOT_LIMITS.get(_facility_key(target), 5)
     for index, y in enumerate(_slot_tops(title)):
@@ -533,9 +535,14 @@ def switch_snapshot(img, title, *, target=None):
             continue
         # 姓名淡出时不能跳过这个岗位，否则旧名单也可能被当成空房。
         name, at_end = _name_position(field)
-        ending |= at_end and index < capacity
         if not name:
-            return None, False
+            # 整份名单失效。仍记录其他行的位置，供下一帧判断滚动进度。
+            names = None
+            continue
+        if index < capacity:
+            (ending if at_end else before_end).add((y, name))
+        if names is None:
+            continue
         names.add(name)
         # 标题和白框可能先于名单更新。长名滚到只剩短名时，仍可能是上一间的干员。
         names.update(
@@ -545,7 +552,12 @@ def switch_snapshot(img, title, *, target=None):
             and name in other
             and cv2.boundingRect(glyph)[2] >= _LONG_NAME_WIDTH
         )
-    return names, ending
+    return names, ending, before_end
+
+
+def just_reached_scroll_end(previous, img, ending):
+    """同一行的同一人刚到末尾，且姓名尚未淡出。"""
+    return ending <= previous and not any(_faded_name(img, y) for y, _ in ending)
 
 
 def _slot(row, dorm):

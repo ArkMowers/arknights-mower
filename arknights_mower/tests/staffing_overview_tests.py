@@ -1960,7 +1960,7 @@ def test_scrolling_name_matches_the_same_operator_in_both_lists(index):
     assert result.slots[0].mood == 23
     assert result.slots[0].seconds > 0
     assert screen.switch_names(image, "宿舍") == {"纯烬艾雅法拉"}
-    assert screen.switch_snapshot(image, "宿舍")[1] is (index >= 2)
+    assert bool(screen.switch_snapshot(image, "宿舍")[1]) is (index >= 2)
 
 
 @pytest.mark.parametrize("second", ["clear", "changed", "invisible"])
@@ -2433,6 +2433,53 @@ def test_switch_waits_only_for_scroll_in_target_slots(staff, title, position, wa
         # 仍用上一间的完整名单排除尚未刷新的左栏。
         assert before == screen.switch_names(image, "控制中枢")
         assert {"麒麟R夜刀", "纯烬艾雅法拉"} <= before
+
+
+@pytest.mark.parametrize("phase", ["new", "held", "fading", "old", "other", "blank"])
+def test_alternating_long_names_only_allow_a_fresh_scroll_end(
+    staff, phase, monkeypatch
+):
+    from arknights_mower.solvers import staffing_overview
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls):
+            return SAMPLED
+
+    monkeypatch.setattr(staffing_overview, "datetime", Clock)
+    source, _, target = _work_switch_frames()
+    source[751:793, 40:239] = list(name_windows("缄默德克萨斯", 29))[-1]
+    source[799:841, 40:239] = next(name_windows("麒麟R夜刀", 29))
+    source[847:889, 40:565] = scrolling_row(1)
+    if phase == "held":
+        source[847:889, 40:565] = scrolling_row(2)
+    if phase == "other":
+        source[847:889, 40:239] = next(name_windows("焰狐龙梓兰", 29))
+    current = source.copy()
+    current[751:793, 40:239] = next(name_windows("缄默德克萨斯", 29))
+    current[847:889, 40:565] = scrolling_row(3 if phase == "fading" else 2)
+    if phase == "blank":
+        source[799:841, 40:239] = 200
+    assert screen._name_position(source[751:793, 40:239])[1]
+    show(staff, source)
+    staff.recog.capture_started_at = SAMPLED - timedelta(
+        seconds=0.8 if phase == "old" else 0.55
+    )
+
+    def capture():
+        show(staff, current)
+
+    staff.recog.update.side_effect = capture
+    staff.tap = Mock(side_effect=lambda *a, **kw: show(staff, target))
+    session = staff._overview
+    session.room, session.title, session.tab = "room_2_2", "制造站2", "work"
+    if phase in ("new", "blank"):
+        assert session.locate() == 132
+        staff.tap.assert_called_once_with((720, 168), interval=0.4)
+        staff.recog.update.assert_called_once()
+    else:
+        assert session.locate() is None
+        staff.tap.assert_not_called()
 
 
 @pytest.mark.parametrize("phase", [0, 1, 2])
@@ -3516,6 +3563,31 @@ def test_late_capture_can_confirm_switch_without_another_tap(
         assert session._wait_selected(before) == (132 if result == "updated" else None)
     staff.tap.assert_not_called()
     staff.recog.update.assert_not_called()
+
+
+def test_empty_dorm_verification_cannot_start_after_matching_deadline(
+    staff, monkeypatch
+):
+    from arknights_mower.solvers import staffing_overview
+
+    session = staff._overview
+    session.title, session.tab = "宿舍2", "rest"
+    img = frame("dorm")
+    clock = [0.0]
+    monkeypatch.setattr(staffing_overview, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        session, "_transition_observations", lambda **kw: iter([(img, 5.0), (img, 5.0)])
+    )
+    monkeypatch.setattr(staffing_overview, "switch_names", lambda *a: set())
+
+    def empty(*args):
+        clock[0] += 2.55
+        return False
+
+    monkeypatch.setattr(staffing_overview, "empty_room_card", empty)
+    session._verify_dorm_switch = Mock(return_value=420)
+    assert session._wait_selected(set()) is None
+    session._verify_dorm_switch.assert_not_called()
 
 
 def test_dorm_switch_allows_slow_roster_after_border_change(staff, monkeypatch):
