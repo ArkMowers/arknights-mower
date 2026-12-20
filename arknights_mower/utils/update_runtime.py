@@ -748,6 +748,7 @@ class RuntimeRegistration:
         self.request = self.directory / "shutdown" / f"{self.id}.json"
         self.running = running or (lambda: False)
         self.idle = lambda: False
+        self.running_trade_order = lambda: False
         self.relay_status = None
         self.closed = threading.Event()
         self._publication_lock = threading.Lock()
@@ -804,6 +805,7 @@ class RuntimeRegistration:
             self.record.update(
                 running=bool(self.running()),
                 idle=bool(self.idle()),
+                running_trade_order=bool(self.running_trade_order()),
                 heartbeat=time.time(),
             )
             if self.relay_status is not None:
@@ -843,6 +845,8 @@ class RuntimeRegistration:
         if not self.request.exists():
             return False
         request = read_json(self.request, {})
+        if request.get("job") and self.running_trade_order():
+            return False
         return (
             not request.get("idle_only")
             or self.record["kind"] != "instance"

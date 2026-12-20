@@ -168,6 +168,21 @@ def automatic_check_key(settings):
     }
 
 
+def running_trade_order(mower_thread):
+    """仅保护正在执行的跑单和原班恢复，队列中的预约不阻塞更新。"""
+    from arknights_mower.__main__ import base_scheduler
+    from arknights_mower.utils.scheduler_task import TaskTypes
+
+    return bool(
+        mower_thread
+        and mower_thread.is_alive()
+        and base_scheduler is not None
+        and not base_scheduler.sleeping
+        and getattr(getattr(base_scheduler, "task", None), "type", None)
+        == TaskTypes.RUN_ORDER
+    )
+
+
 def instance_idle(server):
     from arknights_mower.__main__ import base_scheduler
     from arknights_mower.utils.maa_backup import maa_in_use

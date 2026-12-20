@@ -1092,6 +1092,7 @@ def simulate(saved):
             return
     base_scheduler._state_restore_complete = True
     if saved:
+        base_scheduler._resume_waiting_run_orders()
         base_scheduler._request_run_order_restoration_observations()
     task_failures = 0
     while True:

@@ -1439,15 +1439,28 @@ class Worker:
                     request["idle_only"] = True
                 write_json(self.state / "shutdown" / f"{record['id']}.json", request)
 
-        if self.job.get("automatic"):
-            applications = [r for r in self.original if r["kind"] == "instance"]
-            remaining = [r for r in self.original if r["kind"] != "instance"]
-        else:
-            applications, remaining = self.original, []
+        # 手动更新也先等实例退出，跑单确认和原班恢复期间仍需共享 OCR。
+        applications = [r for r in self.original if r["kind"] == "instance"]
+        remaining = [r for r in self.original if r["kind"] != "instance"]
         request_shutdown(applications)
-        deadline = time.monotonic() + 90
+        started = time.monotonic()
+        deadline = started + 90
+        waiting = False
         while time.monotonic() < deadline:
             self.stopped = [r for r in self.original if not registered_process_alive(r)]
+            if not self.job.get("automatic") and any(
+                r not in self.stopped
+                and read_json(self.state / "instances" / f"{r['id']}.json", {}).get(
+                    "running_trade_order"
+                )
+                for r in applications
+            ):
+                if not waiting:
+                    self.report("stopping", "等待正在执行的跑单和原班恢复完成")
+                    waiting = True
+                if time.monotonic() - started >= 15 * 60:
+                    raise RuntimeError("等待跑单结束超过 15 分钟，已取消安装")
+                deadline = time.monotonic() + 90
             if remaining and all(r in self.stopped for r in applications):
                 request_shutdown(remaining)
                 remaining = []

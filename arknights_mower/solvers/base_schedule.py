@@ -2538,6 +2538,13 @@ class BaseSchedulerSolver(
         if self.task is not None and self.task.time > datetime.now():
             self.task = None
 
+    def _check_run_order_dispatch(self):
+        if getattr(self.task, "type", None) == TaskTypes.RUN_ORDER:
+            # 当前任务已对更新线程可见。若更新先取得退出权，保留队列并停止派发。
+            with config.run_order_dispatch_lock:
+                if config.stop_mower.is_set():
+                    raise MowerExit
+
     def run(self) -> None:
         """
         :param clue_collect: bool, 是否收取线索
@@ -2600,6 +2607,7 @@ class BaseSchedulerSolver(
                 self.task = None
                 break
             if reschedule_time <= 0:
+                self._check_run_order_dispatch()
                 break
             logger.info(f"出现任务调度情况休息{reschedule_time}秒等待下一个任务开始")
             # 休眠可能被新增任务唤醒；返回后重新排序、选择并检查到期时间。
@@ -4940,6 +4948,7 @@ class BaseSchedulerSolver(
                 reserved_slots,
                 reserved_names=reserved_names,
                 previous_arrangements=previous_arrangements,
+                release_readings=readings if completed else None,
             )
             if completed and readings and rearranged and len(rearranged) == 1:
                 room = next(iter(rearranged))
@@ -5153,6 +5162,8 @@ class BaseSchedulerSolver(
                 returning = mood_limit_group_return(self.op_data, self.task, self.tasks)
                 if returning is not None:
                     self.task = returning
+            # 进基建后可能因初始化或纠错重新选中到期跑单。
+            self._check_run_order_dispatch()
             product_tasks = []
             remove_current_task = True
             arrangement_deferred = False
@@ -8258,6 +8269,41 @@ class BaseSchedulerSolver(
                 self._emergency_tick()
         elif "train" in getattr(self, "_initial_mood_refresh_rooms", ()):
             self._read_agent_mood(rooms={"train"} | set(self.op_data.run_order_rooms))
+
+    def _resume_waiting_run_orders(self):
+        """只续接停在葛朗台确认前的普通跑单，已提交或旧存档仍走原班恢复。"""
+        for task in self.tasks:
+            waiting = task.__dict__.pop("run_order_waiting", None)
+            if not waiting or task.type != TaskTypes.RUN_ORDER:
+                continue
+            room, due = waiting
+            pending = getattr(task, "run_order_confirmation_pending", None)
+            if (
+                not getattr(task, "run_order_restore_pending", False)
+                or room not in getattr(task, "run_order_original_roster", {})
+                or (pending and pending["submitted"])
+                or getattr(task, "execution_failure", None)
+            ):
+                continue
+            # 暂选尚未改变实际驻员。沿用任务和时间，入场后重新实读原班和订单。
+            del task.run_order_restore_pending
+            del task.run_order_original_roster
+            task.__dict__.pop("run_order_confirmation_pending", None)
+            task.meta_data = room
+            if (
+                due <= datetime.now()
+                or room not in self.op_data.run_order_rooms
+                or not config.conf.run_order_buffer_time
+            ):
+                task.type = TaskTypes.REFRESH_TIME
+                task.plan = {}
+                logger.info("%s 确认前中断的跑单已过期或模式已改变，重新读单", room)
+            else:
+                task.plan = {room: self.op_data.run_order_plan(room)}
+                task.run_order_collect_only = self.op_data.is_order_collection_room(
+                    room
+                )
+                logger.info("%s 跑单在确认前中断，重新核对驻员和订单倒计时", room)
 
     def _check_startup_run_orders(self):
         """启动时检查一次订单；临时读数只发布保护窗口内的跑单任务。"""
@@ -17904,12 +17950,29 @@ class BaseSchedulerSolver(
             and len(new_plan) == 1
             and config.conf.run_order_buffer_time > 0
         ):
-            wait_confirm = (
-                self._run_order_confirm_at() - datetime.now()
-            ).total_seconds()
+            confirm_at = self._run_order_confirm_at()
+            wait_confirm = (confirm_at - datetime.now()).total_seconds()
             if wait_confirm > 0:
                 logger.info(f"等待跑单 {wait_confirm:.1f} 秒")
-                self._wait_for_run_order_selection(room, wait_confirm)
+                if getattr(self.task, "run_order_restore_pending", False):
+                    # 只有尚未点过确认的暂选可以在重启后续跑。
+                    self.task.run_order_waiting = (
+                        room,
+                        confirm_at
+                        + timedelta(
+                            seconds=run_order_buffer_seconds(self.task, config.conf)
+                        ),
+                    )
+                    if save_current_state() is False:
+                        logger.warning("未能保存跑单等待状态，继续本轮跑单")
+                    wait_confirm = max(0, (confirm_at - datetime.now()).total_seconds())
+                try:
+                    self._wait_for_run_order_selection(room, wait_confirm)
+                except MowerExit:
+                    raise
+                except BaseException:
+                    self.task.__dict__.pop("run_order_waiting", None)
+                    raise
         templates = ("confirm_blue", "confirm_train", "arrange_confirm")
         if training_slot is not None:
             templates = (templates[training_slot], "arrange_confirm")
@@ -18021,7 +18084,9 @@ class BaseSchedulerSolver(
                     if template == "arrange_confirm"
                     else pos
                 )
-                # tap 自己完成一次等待及缓存失效，不再叠加 sleep(0.5)。
+                # 首次提交前撤销可续跑标记，复用换班或联网确认的存档。
+                waiting = self.task.__dict__.pop("run_order_waiting", None)
+                pending = getattr(self.task, "run_order_confirmation_pending", None)
                 if (
                     getattr(self.op_data, "mood_calculation_enabled", False)
                     or getattr(self.task, "exhaust_support", False)
@@ -18038,7 +18103,8 @@ class BaseSchedulerSolver(
                         self.task.mood_physical_started = False
                         self.task.execution_retained = retained
                         raise
-                pending = getattr(self.task, "run_order_confirmation_pending", None)
+                elif waiting and not pending and save_current_state() is False:
+                    raise RecognizeError("无法保存跑单确认提交状态，取消本次提交")
                 if pending and not pending["submitted"]:
                     pending["submitted"] = True
                     try:

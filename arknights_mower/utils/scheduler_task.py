@@ -3232,6 +3232,7 @@ def prioritize_new_dorm_recovery(
     reserved_names=(),
     configuration_changed=False,
     previous_arrangements=None,
+    release_readings=None,
 ):
     """宿舍事件按恢复层级分配单回位及普通位，同级优先保留实际原位。
 
@@ -3497,6 +3498,40 @@ def prioritize_new_dorm_recovery(
             result.setdefault(room, ["Current"] * len(projected.plan[room]))[index] = (
                 name or "Free"
             )
+    # 清退后只剩两间宿舍的普通床对调时，新住客会在一次换人内回满就留在原床。
+    if (
+        release_readings
+        and not plan
+        and len(result) == 2
+        and not (op_data.runtime_conf or config.conf).dorm_isolation
+        and not any(opt.endswith("_low") for opt in op_data.config.dorm_order)
+    ):
+        moves = [pos for pos, name in allocations.items() if name != actual[pos]]
+        if (
+            len(moves) == 2
+            and all(
+                actual[pos]
+                and pos != first[pos[0]]
+                and projected.plan[pos[0]][pos[1]].agent == "Free"
+                and not possible_recovery_provider(projected, actual[pos])
+                for pos in moves
+            )
+            and [allocations[pos] for pos in moves]
+            == [actual[pos] for pos in reversed(moves)]
+        ):
+            for room, index in moves:
+                rows = release_readings.get(room, ())
+                if index >= len(rows) or previous[room, index] == actual[room, index]:
+                    continue
+                row = rows[index]
+                seconds = row.get("recovery_seconds")
+                if (
+                    row.get("agent") == actual[room, index]
+                    and row.get("observed", True)
+                    and seconds is not None
+                    and 0 <= seconds <= estimate_dorm_minutes(room, overview=True) * 60
+                ):
+                    return plan
     return result
 
 

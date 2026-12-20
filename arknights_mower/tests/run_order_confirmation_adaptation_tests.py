@@ -1269,3 +1269,112 @@ def test_cancelled_submission_keeps_reservations_without_an_earlier_failure(
     assert restored.retains_execution
     names, _ = retained_task_reservations(ui.solver.op_data, [restored])
     assert set(restored.run_order_confirmation_pending["target"]) <= names
+
+
+@pytest.mark.parametrize("crash", [False, True])
+@pytest.mark.parametrize("elapsed", [8, 35])
+def test_restart_before_confirmation_rechecks_the_order(
+    timed_selection, monkeypatch, crash, elapsed
+):
+    ui = timed_selection
+    s, task = ui.solver, ui.task
+    task.run_order_restore_pending = True
+    task.run_order_original_roster = {ROOM: ORIGINAL.copy()}
+    s._prepare_run_order_confirmation(ROOM, task.plan[ROOM])
+    snapshots = []
+    monkeypatch.setattr(
+        base_schedule,
+        "save_current_state",
+        lambda: snapshots.append(pickle.dumps(task)),
+    )
+    ui.cancel_at = 2
+    with pytest.raises(MowerExit):
+        s.tap_confirm(ROOM, {ROOM: ORIGINAL.copy()})
+    assert not ui.clicks
+    s._retain_run_order_restoration()
+    restored = pickle.loads(snapshots[-1] if crash else pickle.dumps(task))
+    s.task, s.tasks = restored, [restored]
+    ui.clock.seconds = elapsed
+    monkeypatch.setattr(s.op_data, "run_order_plan", lambda room: ["但书", "Current"])
+    s._resume_waiting_run_orders()
+    s._resume_waiting_run_orders()
+    assert restored.time == task.time
+    assert restored.meta_data == ROOM
+    assert not getattr(restored, "run_order_restore_pending", False)
+    assert not getattr(restored, "run_order_confirmation_pending", None)
+    assert s.tasks == [restored]
+    if elapsed > 23:
+        assert restored.type == scheduler_task.TaskTypes.REFRESH_TIME
+        assert restored.plan == {}
+        return
+    assert restored.type == scheduler_task.TaskTypes.RUN_ORDER
+    assert restored.plan == {ROOM: ["但书", "Current"]}
+    ui.cancel_at = None
+    ui.page = "details"
+    s.get_order_remaining_time.return_value = 13
+    s.agent_arrange(restored.plan)
+    assert s.get_order_remaining_time.call_count == 2
+    s.accept_order.assert_called_once_with(verify=True)
+    assert [row for _, row in ui.clicks] == [["但书", ORIGINAL[1]], ORIGINAL]
+    assert ui.physical == ORIGINAL
+
+
+@pytest.mark.parametrize("adaptive", [False, True])
+def test_first_submission_removes_saved_wait(timed_selection, monkeypatch, adaptive):
+    ui = timed_selection
+    s, task = ui.solver, ui.task
+    task.run_order_restore_pending = True
+    task.run_order_original_roster = {ROOM: ORIGINAL.copy()}
+    if adaptive:
+        task.run_order_confirmation_pending = {
+            "submitted": False,
+            "expires_at": None,
+            "exhausted": False,
+            "room": ROOM,
+            "target": ui.selected,
+            "restoring": False,
+            "allowance": 2,
+        }
+    snapshots = []
+    monkeypatch.setattr(
+        base_schedule,
+        "save_current_state",
+        lambda: snapshots.append(pickle.dumps(task)),
+    )
+    s.tap_confirm(ROOM, {ROOM: ORIGINAL.copy()})
+    assert ui.clicks
+    assert pickle.loads(snapshots[0]).run_order_waiting
+    restored = pickle.loads(snapshots[-1])
+    assert not hasattr(restored, "run_order_waiting")
+    s.tasks = [restored]
+    s._resume_waiting_run_orders()
+    restored.prepare_run_order_restoration()
+    assert restored.plan == {ROOM: ORIGINAL}
+    assert restored.meta_data == ""
+
+
+def test_unbound_wait_cannot_submit_until_cleared_on_disk(timed_selection, monkeypatch):
+    ui = timed_selection
+    ui.task.run_order_restore_pending = True
+    ui.task.run_order_original_roster = {ROOM: ORIGINAL.copy()}
+    monkeypatch.setattr(
+        base_schedule, "save_current_state", MagicMock(side_effect=[True, False])
+    )
+    with pytest.raises(RecognizeError, match="无法保存跑单确认提交状态"):
+        ui.solver.tap_confirm(ROOM, {ROOM: ORIGINAL.copy()})
+    assert not ui.clicks
+
+
+def test_restart_keeps_submitted_order_in_restoration(timed_selection):
+    ui = timed_selection
+    task = ui.task
+    task.run_order_waiting = (ROOM, NOW + timedelta(seconds=23))
+    task.run_order_original_roster = {ROOM: ORIGINAL.copy()}
+    task.run_order_restore_pending = True
+    task.run_order_confirmation_pending = {"submitted": True}
+    ui.solver._resume_waiting_run_orders()
+    assert not hasattr(task, "run_order_waiting")
+    task.prepare_run_order_restoration()
+    assert task.plan == {ROOM: ORIGINAL}
+    assert not task.meta_data
+    assert task.run_order_confirmation_pending["submitted"]

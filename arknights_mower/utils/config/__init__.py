@@ -332,6 +332,8 @@ plan: PlanModel
 load_plan()
 
 
+# 跑单派发和软件更新发出停止信号共用；等待线程退出时不持锁。
+run_order_dispatch_lock = threading.Lock()
 stop_mower = Event()
 stop_maa = Event()
 keep_game_on_stop = Event()

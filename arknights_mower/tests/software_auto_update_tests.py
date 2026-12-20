@@ -226,6 +226,95 @@ class SoftwareAutoUpdateTests(unittest.TestCase):
             main.base_scheduler = None
             self.assertTrue(update.instance_idle(server))
 
+    def test_only_executing_orders_defer_manual_update(self):
+        from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+
+        order = SchedulerTask(task_type=TaskTypes.RUN_ORDER)
+        scheduler = SimpleNamespace(sleeping=False, tasks=[order], task=None)
+        thread = Mock(is_alive=lambda: True)
+        with patch.dict(
+            sys.modules,
+            {"arknights_mower.__main__": SimpleNamespace(base_scheduler=scheduler)},
+        ):
+            self.assertFalse(update.running_trade_order(thread))
+            scheduler.task = order
+            self.assertTrue(update.running_trade_order(thread))
+            order.run_order_restore_pending = True
+            self.assertTrue(update.running_trade_order(thread))
+            scheduler.sleeping = True
+            self.assertFalse(update.running_trade_order(thread))
+
+    def test_manual_install_keeps_ocr_alive_during_order_beyond_shutdown_budget(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.work = self.state / "job"
+        updater.report = Mock()
+        records = [
+            {"kind": "instance", "id": "mower", "pid": 123},
+            {"kind": "ocr-service", "id": "ocr", "pid": 456},
+        ]
+        status = self.state / "instances/mower.json"
+        runtime.write_json(status, {"running_trade_order": True})
+        clock = 0
+
+        def advance(_):
+            nonlocal clock
+            self.assertLess(clock, 190)
+            self.assertTrue((self.state / "shutdown/mower.json").exists())
+            if clock < 150:
+                self.assertFalse((self.state / "shutdown/ocr.json").exists())
+            clock += 10
+            if clock == 140:
+                runtime.write_json(status, {"running_trade_order": False})
+
+        with (
+            patch.object(worker, "instances", return_value=records),
+            patch.object(
+                worker,
+                "registered_process_alive",
+                side_effect=lambda r: clock < (150 if r["id"] == "mower" else 160),
+            ),
+            patch.object(worker, "wait_for_supervisor_release"),
+            patch.object(
+                worker, "time", SimpleNamespace(monotonic=lambda: clock, sleep=advance)
+            ),
+        ):
+            updater.stop_instances()
+        self.assertEqual(updater.stopped, records)
+        self.assertTrue((self.state / "shutdown/ocr.json").exists())
+
+    def test_stuck_order_cancels_manual_install_before_ocr_shutdown(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.work = self.state / "job"
+        updater.report = Mock()
+        records = [
+            {"kind": "instance", "id": "mower", "pid": 123},
+            {"kind": "ocr-service", "id": "ocr", "pid": 456},
+        ]
+        runtime.write_json(
+            self.state / "instances/mower.json", {"running_trade_order": True}
+        )
+        clock = 0
+
+        def advance(_):
+            nonlocal clock
+            clock += 30
+            self.assertLessEqual(clock, 900)
+
+        with (
+            patch.object(worker, "instances", return_value=records),
+            patch.object(worker, "registered_process_alive", return_value=True),
+            patch.object(
+                worker, "time", SimpleNamespace(monotonic=lambda: clock, sleep=advance)
+            ),
+            self.assertRaisesRegex(RuntimeError, "15 分钟"),
+        ):
+            updater.stop_instances()
+        self.assertFalse((self.state / "shutdown/ocr.json").exists())
+
     def test_automatic_shutdown_requests_preserve_running_state_and_include_ocr(self):
         updater = object.__new__(worker.Worker)
         updater.job = {"id": "automatic", "automatic": True}
