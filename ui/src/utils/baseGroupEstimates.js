@@ -45,7 +45,8 @@ const choice = (key, label, value, options) => ({
   options: options.map((option) => ({ label: option, value: option }))
 })
 const dorm = () => number('dorm', '宿舍人数', 20, 20)
-const recruits = () => number('recruits', '额外招募位', 2, 2)
+const officeLevel = () => number('officeLevel', '办公室等级', 3, 3)
+const extraRecruitmentSlots = (level) => Math.max(0, level - 1)
 const trade = () => number('trade', '贸易站数', 2, 5)
 const power = () => number('power', '发电站数', 2, 3, 1)
 const averageRamp = (initial, step, cap, hours) => {
@@ -120,7 +121,7 @@ export function estimateFields(group) {
     case 'builtin-smoke':
       return [
         dorm(),
-        recruits(),
+        officeLevel(),
         number('sui', '工作设施内岁人数', 5, 5),
         trade(),
         power(),
@@ -130,7 +131,7 @@ export function estimateFields(group) {
     case 'builtin-perception':
       return [
         dorm(),
-        recruits(),
+        officeLevel(),
         number('dormLevel', '爱丽丝/车尔尼宿舍等级', 1, 5, 1),
         number('roomResidents', '塑心所在宿舍人数', 5, 5)
       ]
@@ -177,7 +178,10 @@ export function defaultEstimateOptions(group) {
 export function applyEstimateConditions(group, current, source = {}) {
   const result = { ...current }
   for (const field of estimateFields(group)) {
-    const value = source[field.key] ?? (field.key === 'cuisineDorm' ? source.dormLevel : undefined)
+    let value = source[field.key] ?? (field.key === 'cuisineDorm' ? source.dormLevel : undefined)
+    // Older snapshots only recorded the extra slots for office levels 1–3.
+    if (field.key === 'officeLevel' && value == null && [0, 1, 2].includes(source.recruits))
+      value = source.recruits + 1
     if (field.key === 'dormLayout' && field.options.some((option) => option.value === value)) {
       result[field.key] = value
       continue
@@ -825,23 +829,23 @@ export function estimateGroup(group, selection, input = {}, items = [], { maximu
       break
     }
     case 'builtin-smoke': {
+      const slots = extraRecruitmentSlots(options.officeLevel)
       const smoke =
         (has('重岳') ? options.sui * 5 : 0) +
-        (has('桑葚', 1) ? options.recruits * 10 : 0) +
+        (has('桑葚', 1) ? slots * 10 : 0) +
         (has('令', 1) ? 15 : 0) +
         (has('夕') ? 15 : 0) +
         (has('乌有', 1) ? options.dorm : 0)
       metric('人间烟火', smoke, '点')
       if (has('重岳')) detail(`重岳：${options.sui}名岁 × 5 = ${options.sui * 5}烟火`)
-      if (has('桑葚', 1))
-        detail(`桑葚：${options.recruits}个额外招募位 × 10 = ${options.recruits * 10}烟火`)
+      if (has('桑葚', 1)) detail(`桑葚：${slots}个额外招募位 × 10 = ${slots * 10}烟火`)
       if (has('令', 1)) detail('令：烟火模式，心情大于12，提供15烟火')
       if (has('夕')) detail('夕：烟火模式，心情不高于12，提供15烟火')
       if (has('乌有', 1)) {
         detail(`乌有：${options.dorm}名宿舍干员提供${options.dorm}烟火`)
         tradeMetric(smoke)
       }
-      if (has('桑葚')) metric('公招联络速度', tier('桑葚') === 1 ? 20 : 10)
+      if (options.officeLevel && has('桑葚')) metric('公招联络速度', tier('桑葚') === 1 ? 20 : 10)
       const cut =
         has('截云', 1) && has('截云') ? Math.floor(smoke / 5) * (tier('截云', 1) === 1 ? 2 : 1) : 0
       const shu = has('黍', 1) ? Math.floor(smoke / 3) : 0
@@ -858,10 +862,11 @@ export function estimateGroup(group, selection, input = {}, items = [], { maximu
       break
     }
     case 'builtin-perception': {
+      const slots = extraRecruitmentSlots(options.officeLevel)
       const points =
         (has('迷迭香') ? options.dorm : 0) +
         (has('黑键') ? options.dorm : 0) +
-        (has('絮雨', 1) && has('絮雨') ? options.recruits * 10 : 0) +
+        (has('絮雨', 1) && has('絮雨') ? slots * 10 : 0) +
         (has('令', 1) ? 10 : 0) +
         (has('夕', 1) ? 10 : 0) +
         (has('车尔尼', 1) ? options.dormLevel : 0) +
@@ -869,21 +874,30 @@ export function estimateGroup(group, selection, input = {}, items = [], { maximu
       const resonance = (has('黑键') ? points : 0) + (has('塑心') ? options.roomResidents : 0)
       metric('感知信息', points, '点')
       if (has('迷迭香', 1)) factoryMetric(Math.floor(points / (tier('迷迭香', 1) === 1 ? 1 : 2)))
-      if (has('黑键', 1)) {
-        metric('无声共鸣', resonance, '点')
-        tradeMetric(Math.floor(resonance / (tier('黑键', 1) === 1 ? 2 : 4)))
+      if (has('黑键') || has('塑心')) metric('无声共鸣', resonance, '点')
+      if (has('黑键', 1)) tradeMetric(Math.floor(resonance / (tier('黑键', 1) === 1 ? 2 : 4)))
+      if (has('塑心'))
+        detail(`塑心：同宿舍${options.roomResidents}名干员提供${options.roomResidents}点无声共鸣`)
+      if (has('塑心', 1)) {
+        const bonus = Math.floor(resonance / 5)
+        metric('塑心·宿舍全员心情恢复', (20 + bonus) / 100, '/小时')
+        detail(
+          `塑心：宿舍全员每小时恢复0.2点心情，${resonance}点无声共鸣按每满5点折算，额外恢复${bonus / 100}点`
+        )
       }
       const recruitment = has('絮雨') ? 20 : 0
-      if (on('絮雨') || on('琴柳'))
+      if (options.officeLevel && (on('絮雨') || on('琴柳')))
         metric('公招联络速度', recruitment + (has('琴柳', 1) && recruitment + 5 < 30 ? 20 : 0))
       for (const name of ['迷迭香', '黑键'])
         if (has(name)) detail(`${name}：${options.dorm}名宿舍干员提供${options.dorm}感知`)
-      if (has('絮雨', 1)) detail(`絮雨：${options.recruits * 10}感知，心情耗尽后清空`)
+      if (has('絮雨', 1))
+        detail(`絮雨：${slots}个额外招募位 × 10 = ${slots * 10}感知，心情耗尽后清空`)
       if (has('令', 1)) detail('令：感知模式，心情不高于12，提供10感知')
       if (has('夕', 1)) detail('夕：感知模式，心情大于12，提供10感知')
       for (const name of ['车尔尼', '爱丽丝'])
         if (has(name, 1)) detail(`${name}：${options.dormLevel}级宿舍提供${options.dormLevel}感知`)
-      detail('琴柳按办公室基础联络速度5%判断；比例转换按完整组折算')
+      if (options.officeLevel && has('琴柳', 1)) detail('琴柳按办公室基础联络速度5%判断')
+      detail('比例转换按完整组折算')
       break
     }
     case 'builtin-lgd': {
@@ -922,12 +936,13 @@ export function estimateGroup(group, selection, input = {}, items = [], { maximu
       if (suppressed) detail('仅保留按设施数量提供的生产加成，其他普通生产力归零')
       if (has('承曦格雷伊'))
         metric('承曦格雷伊·无人机充能', Math.min(25, Math.floor(options.droneCap / 10)))
-      if (has('流明'))
-        metric(
-          '流明·宿舍全员心情恢复',
-          (tier('流明') === 1 ? 0.15 : 0.1) + options.power * 0.05,
-          '/小时'
+      if (has('流明')) {
+        const base = tier('流明') === 1 ? 15 : 10
+        metric('流明·宿舍全员心情恢复', (base + virtualPower * 5) / 100, '/小时')
+        detail(
+          `流明：宿舍全员每小时恢复${base / 100}点心情，${virtualPower}间发电站每间额外恢复0.05点`
         )
+      }
       detail('Lancet-2按发电站在岗条件计数，不计算自身充能技能')
       break
     }

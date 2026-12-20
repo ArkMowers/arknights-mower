@@ -116,11 +116,16 @@ def parse_base_conditions(building):
             count = sum(entry["level"] > 0 for entry in entries)
             if count <= maximum:
                 result[field] = count
-    for key, field in (("hire", "recruits"), ("meeting", "reception")):
+    for key, field, minimum in (
+        ("hire", "officeLevel", 0),
+        ("meeting", "reception", 1),
+    ):
         facility = building.get(key)
         level = facility.get("level") if isinstance(facility, dict) else None
-        if type(level) is int and 1 <= level <= 3:
-            result[field] = level - 1 if field == "recruits" else level
+        if type(level) is int and minimum <= level <= 3:
+            result[field] = level
+            if key == "hire":
+                result["recruits"] = max(0, level - 1)
     dormitories = building.get("dormitories")
     if isinstance(dormitories, list):
         levels = [

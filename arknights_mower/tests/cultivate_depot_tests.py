@@ -661,6 +661,7 @@ def test_refresh_fetches_facilities_for_the_same_role_and_keeps_only_conditions(
         assert syncer.start() is True
     saved = json.loads(syncer.record_path.read_text())
     assert saved["_mower_base_conditions"] == {
+        "officeLevel": 1,
         "recruits": 0,
         "power": 2,
         "factories": 5,
@@ -700,7 +701,8 @@ def test_combined_roster_and_facilities_need_no_second_request(syncer):
         assert syncer.start() is True
     assert get.call_count == 1
     assert json.loads(syncer.record_path.read_text())["_mower_base_conditions"] == {
-        "recruits": 2
+        "officeLevel": 3,
+        "recruits": 2,
     }
 
 

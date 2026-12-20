@@ -33,7 +33,7 @@ export function planRecommendationConditions(plan = {}, levels = {}) {
   const meeting = workspace.mainPlan.facilities.meeting
   const office = workspace.mainPlan.facilities.contact
   if (meeting.level) result.reception = meeting.level
-  if (office.level) result.recruits = office.level - 1
+  result.officeLevel = office.level
   if (result.power === 3) result.dormLayout = '三电 · 40%'
   else if (result.power === 2 && dorms.length === 4) {
     const layout = dorms
