@@ -3729,6 +3729,68 @@ def test_missing_border_never_authorizes_same_room_read(staff, monkeypatch):
     staff.enter_room.assert_called_once_with("dormitory_2")
 
 
+@pytest.mark.parametrize(
+    "room,slot", [("dormitory_2", None), ("room_1_2", None), ("train", 0), ("train", 1)]
+)
+@pytest.mark.parametrize(
+    "state", ["fading", "retry", "returned", "popup", "wrong_role"]
+)
+def test_overview_confirmation_follows_current_page(staff, room, slot, state):
+    from arknights_mower.tests.training_selection_identity_tests import selection_frame
+
+    del staff.tap_confirm
+    session = staff._overview
+    session.room = room
+    session.title, overview, count = {
+        "train": ("训练室", right_room("train")[0], 2),
+        "room_1_2": ("制造站1", frame("records"), 3),
+        "dormitory_2": ("宿舍2", frame("dorm"), 5),
+    }[room]
+    session.tab = "rest" if room == "dormitory_2" else "work"
+    staff.task.mood_physical_started = True
+    button = "confirm_train" if slot == 1 else "confirm_blue"
+    selection = selection_frame("trainee_open" if slot == 1 else "support_open")
+    # 普通模板连续两帧命中。只有确认按钮仍静止且岗位一致时才补点。
+    transition = {
+        "fading": selection_frame("blurred"),
+        "retry": selection,
+        "returned": overview,
+        "popup": selection_frame("popup"),
+        "wrong_role": selection_frame("support_open" if slot == 1 else "trainee_open"),
+    }[state]
+    frames = iter([selection, transition, transition, overview])
+
+    def advance(*args, **kwargs):
+        show(staff, next(frames, overview))
+
+    def find(key, **kwargs):
+        if state == "wrong_role" and staff.recog.img is transition:
+            return (1653, 1015) if key in ("confirm_blue", "confirm_train") else None
+        if (
+            key == "arrange_confirm"
+            and state == "popup"
+            and staff.recog.img is transition
+        ):
+            return (1280, 1070)
+        if key == button and (staff.recog.img is not overview or state == "returned"):
+            return (1653, 1015)
+        return None
+
+    staff.recog.update.side_effect = advance
+    staff.tap = Mock(side_effect=advance)
+    staff.find.side_effect = find
+    clicked = staff.tap_confirm(room, training_slot=slot)
+    assert clicked and staff.recog.img is overview
+    assert staff.tap.call_count == 1 + int(state in ("retry", "popup"))
+    if state == "popup":
+        assert staff.tap.call_args.args[0] == (1280, 1070)
+    if state == "returned":
+        staff.sleep.assert_not_called()
+    assert session.read(count, False)
+    staff.enter_room.assert_not_called()
+    staff.back.assert_not_called()
+
+
 @pytest.mark.parametrize("delay", [0, 1, 3, None])
 def test_overview_waits_for_return_after_secondary_confirmation(staff, delay):
     s = staff

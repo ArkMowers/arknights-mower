@@ -145,3 +145,47 @@ def test_training_confirm_rechecks_the_role_on_the_new_frame(index, initial, ref
 
     assert device.screencap.call_count >= 1
     device.tap.assert_not_called()
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("feedback", ["popup", "wrong_role", "retry"])
+def test_direct_training_retry_checks_current_slot_and_late_popup(index, feedback):
+    solver = object.__new__(BaseSchedulerSolver)
+    solver.task = SchedulerTask()
+    solver.op_data = SimpleNamespace(run_order_rooms={})
+    solver.recog = Recognizer(None)
+    selected = selection_frame("trainee_open" if index else "support_open")
+    other = selection_frame("support_closed" if index else "trainee_closed")
+    popup = selection_frame("popup")
+    details = np.zeros_like(selected)
+    transition = {
+        "wrong_role": [other, other],
+        "popup": [selection_frame("blurred"), popup],
+        "retry": [selected, selected],
+    }[feedback]
+    frames = iter([selected, *transition, details])
+
+    def advance(*args, **kwargs):
+        image = next(frames)
+        solver.recog._install_frame(
+            (None, image, cv2.cvtColor(image, cv2.COLOR_RGB2GRAY))
+        )
+
+    def find(key, **kwargs):
+        if key == "arrange_confirm" and solver.recog.img is popup:
+            return (1280, 1070)
+        if key == "room_detail" and solver.recog.img is details:
+            return (30, 300)
+        return None
+
+    solver.recog.update = advance
+    solver.sleep = advance
+    solver.find = find
+    solver.tap = MagicMock(side_effect=advance)
+    assert solver.tap_confirm("train", training_slot=index)
+    assert solver.recog.img is details
+    assert solver.tap.call_count == 1 + int(feedback != "wrong_role")
+    if feedback == "popup":
+        assert solver.tap.call_args.args[0] == (1280, 1070)
+    if feedback == "retry":
+        assert solver.tap.call_args_list[0] == solver.tap.call_args_list[1]
