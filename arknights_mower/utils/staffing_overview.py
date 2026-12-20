@@ -378,6 +378,10 @@ def selection_title(img):
 
 
 def _resident_name(field):
+    return _name_position(field)[0]
+
+
+def _name_position(field):
     """总览只显示 141 像素宽的姓名。长名按可见字形在完整模板中横向定位。"""
     from arknights_mower.utils.character_recognize import OP_SELECT
 
@@ -386,20 +390,22 @@ def _resident_name(field):
         # 姓名淡出时左侧阴影可能比笔画还深。先去掉渐变背景，不能放大空白处的噪点。
         strokes = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((7, 7), np.uint8))
         if strokes.max() < 20:
-            return ""
+            return "", False
         gray = 255 - cv2.normalize(strokes, None, 0, 255, cv2.NORM_MINMAX)
     gray = gray[:, 5:146]
     _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
     left, top, width, height = cv2.boundingRect(ink)
     if not 18 <= height <= 33 or top == 0 or top + height >= len(ink):
-        return ""
+        return "", False
     # 四个汉字约 122 像素。两端的残笔也计入宽度，不能先裁出能匹配短名的部分。
     if width < _LONG_NAME_WIDTH:
         # 静止姓名从左侧留白后开始，右侧也必须留白。
         if not 0 < left <= 7 or left + width >= ink.shape[1]:
-            return ""
+            return "", False
         sample = ink[top : top + height, left : left + width]
-        return _match_short_name(sample.shape, sample.tobytes(), tuple(OP_SELECT))
+        return _match_short_name(
+            sample.shape, sample.tobytes(), tuple(OP_SELECT)
+        ), False
     # 滚动窗口两端可能截断笔画。模板按可见字高缩放，保留一像素高度误差。
     sample = ink[top : top + height, 2:-2]
     return _match_scrolling_name(sample.shape, sample.tobytes(), tuple(OP_SELECT))
@@ -451,13 +457,14 @@ def _match_scrolling_name(shape, pixels, names):
     sample = np.frombuffer(pixels, np.uint8).reshape(shape)
     height = shape[0]
     best = runner_up = 0
-    result = ""
+    result = "", False
     for name in names:
         template = OP_SELECT[name]
         x, y, w, h = cv2.boundingRect(template)
         if not h:
             continue
         score = 0
+        at_end = False
         for target in (height - 1, height, height + 1):
             scale = target / h
             if w * scale < sample.shape[1] - 2:
@@ -466,14 +473,17 @@ def _match_scrolling_name(shape, pixels, names):
                 template[y : y + h, x : x + w], None, fx=scale, fy=scale
             )
             padded = cv2.copyMakeBorder(scaled, 2, 2, 5, 5, cv2.BORDER_CONSTANT)
-            score = max(
-                score, cv2.matchTemplate(padded, sample, cv2.TM_CCORR_NORMED).max()
-            )
+            scores = cv2.matchTemplate(padded, sample, cv2.TM_CCORR_NORMED)
+            _, peak, _, (offset, _) = cv2.minMaxLoc(scores)
+            if peak > score:
+                score = peak
+                # 字模右侧补了 5 像素，样本右侧裁掉 2 像素。末字滚进窗口后即将淡出。
+                at_end = scores.shape[1] - 1 - offset <= 7 and offset > 7
         if score > best:
-            result, runner_up, best = name, best, score
+            result, runner_up, best = (name, at_end), best, score
         else:
             runner_up = max(runner_up, score)
-    return result if best >= 0.80 and best - runner_up >= 0.08 else ""
+    return result if best >= 0.80 and best - runner_up >= 0.08 else ("", False)
 
 
 @register_resource_reload
@@ -500,17 +510,24 @@ def needs_name_refresh(img, title):
 
 def switch_names(img, title):
     """仅用于判断左栏名单是否已随设施切换，不能作为实际驻员。"""
+    return switch_snapshot(img, title)[0]
+
+
+def switch_snapshot(img, title):
+    """返回切房核对用的名单和是否有姓名已滚到末尾。"""
     from arknights_mower.utils.character_recognize import OP_SELECT
 
     names = set()
+    ending = False
     for y in _slot_tops(title):
         field = img[y : y + 42, 40:239]
         if field.min() > 105 and img[y : y + 42, 239:362].min() > 105:
             continue
         # 姓名淡出时不能跳过这个岗位，否则旧名单也可能被当成空房。
-        name = _resident_name(field)
+        name, at_end = _name_position(field)
+        ending |= at_end
         if not name:
-            return None
+            return None, False
         names.add(name)
         # 标题和白框可能先于名单更新。长名滚到只剩短名时，仍可能是上一间的干员。
         names.update(
@@ -520,7 +537,7 @@ def switch_names(img, title):
             and name in other
             and cv2.boundingRect(glyph)[2] >= _LONG_NAME_WIDTH
         )
-    return names
+    return names, ending
 
 
 def _slot(row, dorm):
