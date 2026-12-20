@@ -482,6 +482,10 @@ def webview_window(
     )
     from arknights_mower.utils.webview_response import configure_response_observation
 
+    if backend in ("winforms", "cocoa"):
+        from arknights_mower.utils.plan_file_dialog import expose_plan_file_dialog
+
+        expose_plan_file_dialog(window, backend, url)
     configure_response_observation(window)
     window.events.resized += window_size
     bridge = attach_window_shell(
