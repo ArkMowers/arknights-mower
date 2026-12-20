@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from time import monotonic
 from urllib.parse import urlencode
@@ -134,6 +134,10 @@ def validate_settings(settings, *, partial=False):
     ):
         raise ValueError("更新与维护开关必须是布尔值")
     return result
+
+
+def _device_operation():
+    return mumu_windows.device_operation() if sys.platform == "win32" else nullcontext()
 
 
 class InstanceTargetChangedError(ValueError):
@@ -969,7 +973,8 @@ class InstanceController(ManagerTools):
                 if selected.device.mumu_manual_serial != manual_serial:
                     raise ValueError("请先选择并保存 MuMu 实例，再填写手动连接地址")
                 if manual_serial != baseline.device.mumu_manual_serial:
-                    identity = managed_device.inspect_mumu_identity(selected.device)
+                    with _device_operation():
+                        identity = managed_device.inspect_mumu_identity(selected.device)
                     selected = selected.updated(
                         {
                             "device": {
@@ -1127,11 +1132,12 @@ class InstanceController(ManagerTools):
             configuration = self._with_explicit_device_serial(
                 baseline.updated(patch), patch.get("device", {}).get("last_serial")
             )
-        result = (
-            managed_device.test_connection(configuration)
-            if test_connection
-            else managed_device.discover(configuration)
-        )
+        with _device_operation():
+            result = (
+                managed_device.test_connection(configuration)
+                if test_connection
+                else managed_device.discover(configuration)
+            )
         if not desired and not test_connection:
             result = managed_device.project_shared_candidates(
                 result, current_policy["shared_values"]

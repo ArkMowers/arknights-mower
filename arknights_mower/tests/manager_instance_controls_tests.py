@@ -56,6 +56,46 @@ def test_mumu_change_blocks_starts_in_other_windows(manager, monkeypatch):
     launch.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("method", "adapter"),
+    [
+        ("discover_device_settings", "discover"),
+        ("test_device_settings", "test_connection"),
+    ],
+)
+def test_manager_device_checks_exclude_mumu_changes(
+    manager, monkeypatch, method, adapter
+):
+    from arknights_mower.utils import managed_device
+    from arknights_mower.utils.device import mumu_ads, mumu_windows
+
+    monkeypatch.setattr(controls, "sys", SimpleNamespace(platform="win32"))
+    target = manager.instances[0].copy()
+    settings = manager.get_device_settings(0, target)
+    other = controls.InstanceController(manager._storage_path)
+    check = getattr(manager, method)
+    operation = Mock(return_value={"ok": True})
+    monkeypatch.setattr(mumu_ads, "operate", operation)
+
+    def inspect(configuration):
+        with pytest.raises(mumu_windows.ElevationError, match="设备"):
+            other.mumu_ad_settings("apply_messages")
+        return {"candidates": []}
+
+    device = Mock(side_effect=inspect)
+    monkeypatch.setattr(managed_device, adapter, device)
+    with (
+        mumu_windows.maintenance(),
+        pytest.raises(mumu_windows.ElevationError, match="MuMu"),
+    ):
+        check(0, {}, target, settings["values"])
+    device.assert_not_called()
+    check(0, {}, target, settings["values"])
+    device.assert_called_once()
+    operation.assert_not_called()
+    assert other.mumu_ad_settings("apply_messages") == {"ok": True}
+
+
 def record(manager, **changes):
     return dict(
         id="registered",
