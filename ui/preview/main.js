@@ -40,6 +40,13 @@ const initialPath = location.pathname.startsWith('/preview') ? '/' : location.pa
 history.replaceState(history.state, '', `${initialPath}?${params}${location.hash}`)
 
 const config = createPreviewConfiguration(defaultConfiguration(), params.get('theme'))
+if (params.get('device') === 'mumu') {
+  config.device = {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'adb_gzip',
+    touch_backend: 'scrcpy'
+  }
+}
 if (['copilot', 'paradox'].includes(params.get('queue')))
   config.maa_long_task_type = params.get('queue')
 // ?latency=800 让每个接口晚 800 毫秒响应，用来查看启动过程。

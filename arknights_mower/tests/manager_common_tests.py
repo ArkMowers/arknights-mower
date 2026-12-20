@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 from wsgiref.util import setup_testing_defaults
 
@@ -10,8 +11,10 @@ import pytest
 import yaml
 
 from arknights_mower.utils import manager_common as common
+from arknights_mower.utils import manager_instances as controls
 from arknights_mower.utils import update_runtime as runtime
 from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.device import mumu_ads
 from arknights_mower.utils.manager_instances import InstanceController
 from manager import Api, manager_app
 
@@ -39,6 +42,58 @@ def save(manager, values, original=None, changes=None):
         manager.instances.copy(),
         {"values": values, "original": original or {}},
     )
+
+
+def test_mumu_controls_do_not_write_common_or_instance_values(manager, monkeypatch):
+    monkeypatch.setattr(controls, "sys", SimpleNamespace(platform="win32"))
+    operation = Mock(return_value={"startup": {"state": "applied"}})
+    monkeypatch.setattr(mumu_ads, "operate", operation)
+    settings = manager.get_common_settings()
+    assert settings["mumu_ads_available"]
+    assert "mumu_ads_available" not in settings["values"]
+    operation.assert_not_called()
+    assert manager.mumu_ad_settings("apply_startup") == operation.return_value
+    operation.assert_called_once_with("apply_startup")
+    assert manager.get_common_settings() == settings
+    assert manager.instances == []
+
+
+def test_mumu_controls_require_windows_and_a_named_action(manager, monkeypatch):
+    operation = Mock()
+    monkeypatch.setattr(mumu_ads, "operate", operation)
+    monkeypatch.setattr(controls, "sys", SimpleNamespace(platform="darwin"))
+    assert not manager.get_common_settings()["mumu_ads_available"]
+    with pytest.raises(ValueError, match="Windows"):
+        manager.mumu_ad_settings("status")
+    monkeypatch.setattr(controls, "sys", SimpleNamespace(platform="win32"))
+    for action in ({"action": "status", "path": "other"}, "apply_unknown", None):
+        with pytest.raises(ValueError, match="不支持"):
+            manager.mumu_ad_settings(action)
+    operation.assert_not_called()
+
+
+def test_mumu_controls_are_read_only_while_instances_run(
+    manager, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(controls, "sys", SimpleNamespace(platform="win32"))
+    operation = Mock()
+    monkeypatch.setattr(mumu_ads, "operate", operation)
+    manager._save([{"name": "first", "path": str(tmp_path)}])
+    monkeypatch.setattr(
+        runtime,
+        "instances",
+        lambda **kwargs: [{"kind": "instance", "data_dir": str(tmp_path)}],
+    )
+    manager.mumu_ad_settings("status")
+    for action in (
+        "apply_messages",
+        "restore_channel",
+        "apply_updates",
+        "restore_updates",
+    ):
+        with pytest.raises(ValueError, match="请先停止"):
+            manager.mumu_ad_settings(action)
+    operation.assert_called_once_with("status")
 
 
 def test_common_editor_defaults_match_existing_configuration():

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from time import monotonic
 from urllib.parse import urlencode
@@ -20,6 +20,7 @@ from yamlcore import CoreDumper, CoreLoader
 
 from . import manager_common
 from . import update_runtime as runtime
+from .device import mumu_windows
 from .device_compatibility import omit_empty_mumu_binding_fields
 from .manager_tools import ManagerTools, maintenance_lease
 from .mower_relay import settings as relay_settings
@@ -133,6 +134,10 @@ def validate_settings(settings, *, partial=False):
     ):
         raise ValueError("更新与维护开关必须是布尔值")
     return result
+
+
+def _device_operation():
+    return mumu_windows.device_operation() if sys.platform == "win32" else nullcontext()
 
 
 class InstanceTargetChangedError(ValueError):
@@ -353,7 +358,24 @@ class InstanceController(ManagerTools):
             return {
                 "values": document["values"],
                 "fields": manager_common.fields(),
+                "mumu_ads_available": sys.platform == "win32",
             }
+
+    def mumu_ad_settings(self, action):
+        from .device import mumu_ads
+
+        if sys.platform != "win32":
+            raise ValueError("MuMu 广告设置仅适用于 Windows。")
+        if not isinstance(action, str) or action not in mumu_ads.ACTIONS:
+            raise ValueError("不支持该 MuMu 设置操作。")
+        with ExitStack() as stack:
+            if action != "status":
+                with self._operation():
+                    records = self._records()
+                    if any(self._matching(item, records) for item in self.instances):
+                        raise ValueError("请先停止管理器中的实例并退出 MuMu。")
+                    stack.enter_context(mumu_windows.maintenance())
+            return mumu_ads.operate(action)
 
     def _connection_document(self, *, persist=True, skip_invalid=False):
         from .config import Conf
@@ -951,7 +973,8 @@ class InstanceController(ManagerTools):
                 if selected.device.mumu_manual_serial != manual_serial:
                     raise ValueError("请先选择并保存 MuMu 实例，再填写手动连接地址")
                 if manual_serial != baseline.device.mumu_manual_serial:
-                    identity = managed_device.inspect_mumu_identity(selected.device)
+                    with _device_operation():
+                        identity = managed_device.inspect_mumu_identity(selected.device)
                     selected = selected.updated(
                         {
                             "device": {
@@ -1109,11 +1132,12 @@ class InstanceController(ManagerTools):
             configuration = self._with_explicit_device_serial(
                 baseline.updated(patch), patch.get("device", {}).get("last_serial")
             )
-        result = (
-            managed_device.test_connection(configuration)
-            if test_connection
-            else managed_device.discover(configuration)
-        )
+        with _device_operation():
+            result = (
+                managed_device.test_connection(configuration)
+                if test_connection
+                else managed_device.discover(configuration)
+            )
         if not desired and not test_connection:
             result = managed_device.project_shared_candidates(
                 result, current_policy["shared_values"]
@@ -1239,6 +1263,8 @@ class InstanceController(ManagerTools):
                         raise ValueError("实例尚未就绪，请稍后打开窗口")
                     runtime.send_instance_command(ready, "show")
                     return {"ok": True}
+                if sys.platform == "win32" and mumu_windows.maintenance_active():
+                    raise ValueError("正在修改 MuMu 设置，请稍后启动实例。")
                 settings = self._start_settings(instance, records)
                 self._connection_document()
                 frozen = getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")
