@@ -288,17 +288,13 @@ def test_unknown_game_selected_fill_is_left_for_one_actual_read(solver, monkeypa
     solver.resting = MagicMock(return_value={})
     solver.agent_get_mood = MagicMock(return_value={})
 
-    def fill(plan, time, data, tasks, **kwargs):
-        tasks.append(
-            SchedulerTask(
-                task_type=TaskTypes.FILL_DORM,
-                task_plan={
-                    "dormitory_1": ["Current", "Current", "Free", "Free", "Free"]
-                },
-            )
+    def fill(data, tasks, **kwargs):
+        return SchedulerTask(
+            task_type=TaskTypes.FILL_DORM,
+            task_plan={"dormitory_1": ["Current", "Current", "Free", "Free", "Free"]},
         )
 
-    monkeypatch.setattr(base, "try_add_release_dorm", fill)
+    monkeypatch.setattr(base, "plan_dorm_fill", fill)
     task = SchedulerTask(task_type=TaskTypes.SHIFT_OFF)
     solver._prepare_shift_cycle(task)
     assert task.plan == {"dormitory_1": ["Current", "Current", "Free", "Free", "Free"]}

@@ -322,10 +322,10 @@ def test_arrange_room_resolves_selection_before_recovery_and_after_observation(s
     instance.ensure_dorm_recovery_order = MagicMock(side_effect=recovery)
     instance.agent_arrange_room({}, ROOM, instance.task.plan, get_time=True)
     assert events == ["prepare", "recovery", "prepare"]
-    assert instance.prepare_dorm_selection.call_args.kwargs == {
-        "preserve_dorm_occupants": False,
-        "observed_candidates": (),
-    }
+    assert not instance.prepare_dorm_selection.call_args.kwargs[
+        "preserve_dorm_occupants"
+    ]
+    assert instance.prepare_dorm_selection.call_args.kwargs["review"] is not None
     assert seen == [selected]
     assert selected[-1] == "红"
     instance.tap_confirm.assert_called_once()
@@ -648,3 +648,49 @@ def test_batch_rechecks_observed_arrival_before_reordering(due_rooms):
     assert len(instance.tasks) == 2
     assert instance.tasks[1].type == TaskTypes.RE_ORDER
     assert instance.tasks[1].plan[ROOM][4] == "红"
+
+
+@pytest.mark.parametrize(
+    "block", ["none", "reserved", "product", "claimed", "isolated", "unknown", "retry"]
+)
+def test_release_fills_only_an_available_vacancy_in_the_same_visit(
+    batch_solver, monkeypatch, block
+):
+    instance, _ = batch_solver
+    data = instance.op_data
+    task = instance.task
+    instance.tasks = [task]
+    original = task.time
+    data.update_detail("空爆", 24, "", -1, True)
+    data.operators["红"].mood = 5
+    data.add(Operator("陈", "", mood=10, time_stamp=datetime.now()))
+    monkeypatch.setattr(resting_priority, "agent_list", list(data.operators))
+    if block == "reserved":
+        instance.tasks.append(
+            SchedulerTask(task_plan={ROOM: ["Current"] * 4 + ["Free"]})
+        )
+    elif block == "product":
+        data.reserved_product_beds[ROOM, 4] = "陈"
+    elif block == "claimed":
+        instance.tasks.append(SchedulerTask(task_plan={"meeting": ["陈"]}))
+    elif block == "isolated":
+        config.conf.dorm_isolation = [["陈", "红"]]
+    elif block == "unknown":
+        data.operators["陈"].time_stamp = None
+    elif block == "retry":
+        task.execution_retained = True
+    visits = []
+
+    def visit(new_plan, room, plan, **kwargs):
+        row = plan.pop(room)
+        visits.append((room, row))
+        instance.op_data = data.project_arrangements([{room: row}])
+        return new_plan
+
+    instance.agent_arrange_room = visit
+    instance._read_arrangement_order_times = MagicMock()
+    instance.arrange_release_dorm()
+    expected = ["红", "陈" if block == "none" else "Current"]
+    assert visits == [(ROOM, ["Current"] * 3 + expected)]
+    assert instance.task is task and task.time == original
+    assert all(t.type != TaskTypes.RE_ORDER for t in instance.tasks)
