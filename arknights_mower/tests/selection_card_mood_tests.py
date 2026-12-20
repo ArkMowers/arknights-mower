@@ -741,3 +741,57 @@ def test_unverified_idle_card_does_not_end_mood_search(solver, padding, cached):
         )
     instance.swipe_agent_page.assert_called_once()
     assert not data.idle_dorm_search_exhausted
+
+
+@pytest.mark.parametrize("task_type", [TaskTypes.RE_ORDER, TaskTypes.SHIFT_OFF])
+def test_projected_takeover_keeps_eligible_named_estimate_off_first_page(
+    solver, task_type
+):
+    instance, selected = solver
+    data = instance.op_data
+    data.operators["红"].time_stamp = None
+    data.config.resting_priority_replacement = ["红"]
+    data.dorm_mood_estimates["红"] = (10, datetime.now())
+    data.operators["空爆"].mood = 15
+    data.add(Operator("芬", ""))
+    data.operators["芬"].mood = 12
+    data.operators["芬"].time_stamp = datetime.now()
+    tasks = []
+    try_add_release_dorm({}, None, data, tasks)
+    (instance.task,) = tasks
+    assert instance.task.plan[ROOM][-1] == "红"
+    instance.task.type = task_type
+    plan = instance.task.plan[ROOM]
+    plan[:4] = selected[:4]
+    instance.scan_agent = MagicMock(return_value=([], [("芬", SCOPE)]))
+    instance.observe_agent_moods = MagicMock(return_value=["芬"])
+    observed = instance.refresh_dorm_selection_candidates(plan, ROOM)
+    instance.prepare_dorm_selection(plan, ROOM, observed_candidates=observed)
+    assert plan[-1] == "红"
+
+
+def test_dorm_refresh_cancels_unchanged_selection_when_candidate_is_full(solver):
+    instance, selected = solver
+    data = instance.op_data
+    data.operators["红"].mood = 10
+    data.operators["空爆"].mood = 15
+    tasks = []
+    try_add_release_dorm({}, None, data, tasks)
+    (instance.task,) = tasks
+    instance.task.type = TaskTypes.RE_ORDER
+    plan = instance.task.plan[ROOM]
+    assert plan[-1] == "红"
+    plan[:4] = selected[:4]
+    before = selected.copy()
+
+    def full(*args, **kwargs):
+        data.dorm_mood_estimates["红"] = (24, datetime.now())
+        return ["红"]
+
+    instance.scan_agent = MagicMock(return_value=([], [("红", SCOPE)]))
+    instance.observe_agent_moods = MagicMock(side_effect=full)
+    instance.wait_for_arranged_agents = MagicMock(side_effect=AssertionError)
+    assert instance.choose_agent(plan, ROOM, fresh_room_entry=True) is False
+    assert selected == plan == before
+    instance._cancel_unchanged_dorm_selection.assert_called_once()
+    instance.tap.assert_not_called()

@@ -48,7 +48,7 @@ def occupant(data, room, index):
     return op.name if op else ""
 
 
-def test_arrival_moves_ling_to_earlier_ordinary_bed(residents):
+def test_arrival_keeps_planned_ordinary_bed_and_existing_residents(residents):
     data = residents
     data.operators["令"].current_room, data.operators["令"].current_index = "central", 1
     data.dorm[-2].reset()
@@ -58,7 +58,8 @@ def test_arrival_moves_ling_to_earlier_ordinary_bed(residents):
     result = prioritize_new_dorm_recovery(data, plan)
     projected = data.project_arrangements([result])
 
-    assert "令" in projected.get_current_room("dormitory_2", True)[3:]
+    assert result == plan
+    assert occupant(projected, "dormitory_3", 4) == "令"
     assert occupant(projected, "dormitory_2", 2) == "重岳"
     assert occupant(projected, "dormitory_3", 2) == "夕"
     assert occupant(projected, "dormitory_4", 4) == "乌有"
@@ -175,11 +176,20 @@ def test_explicit_ordinary_group_can_precede_single_targets(residents):
     assert prioritize_new_dorm_recovery(projected, {}, configuration_changed=True) == {}
 
 
-def test_configuration_event_corrects_order_without_an_arrival(residents):
+def test_promoted_ordinary_beds_keep_cross_room_priority(residents):
     data = residents
+    data.config.dorm_order = [
+        "dormitory_2",
+        "dormitory_2_low",
+        "dormitory_3",
+        "dormitory_4",
+    ]
     result = prioritize_new_dorm_recovery(data, {}, configuration_changed=True)
     projected = data.project_arrangements([result])
-    assert "令" in projected.get_current_room("dormitory_2", True)[3:]
+    assert all(
+        resting_tier(projected, n) == RestingTier.MAIN
+        for n in projected.get_current_room("dormitory_2", True)[3:]
+    )
     assert prioritize_new_dorm_recovery(projected, {}, configuration_changed=True) == {}
 
 
@@ -239,17 +249,18 @@ def test_projection_no_op_vacancies_preserve_room_deadlines(residents):
     ]
 
 
-def test_batched_ordinary_clearance_fills_faster_beds_without_moving_targets(residents):
+def test_clearance_keeps_other_rooms_when_ordinary_beds_follow_all_targets(residents):
     data = residents
-    # 两个较快普通床一起清空，只移动令和安哲拉，已有三个单回目标保位。
+    # 两张普通床一起清空，其他房间的住客保留原床。
     plan = {"dormitory_2": ["Current"] * 3 + ["Free", "Free"]}
     result = prioritize_new_dorm_recovery(data, plan)
     projected = data.project_arrangements([result])
-    assert "令" in projected.get_current_room("dormitory_2", True)[3:]
+    assert result == plan
+    assert occupant(projected, "dormitory_3", 4) == "令"
     assert occupant(projected, "dormitory_2", 2) == "重岳"
     assert occupant(projected, "dormitory_3", 2) == "夕"
     assert occupant(projected, "dormitory_4", 4) == "乌有"
-    assert "安哲拉" in projected.get_current_room("dormitory_2", True)[3:]
+    assert occupant(projected, "dormitory_3", 3) == "安哲拉"
     assert {bed.name for bed in projected.dorm if bed.name} == {
         "重岳",
         "夕",
@@ -287,8 +298,18 @@ def test_only_full_fillers_do_not_move_to_empty_faster_beds(residents):
         (RestingTier.MAIN, RestingTier.LOW_MAIN, RestingTier.REPLACEMENT), repeat=4
     ),
 )
-def test_all_tier_combinations_preserve_residents_and_converge(residents, tiers):
+@pytest.mark.parametrize("promoted", [False, True])
+def test_all_tier_combinations_preserve_residents_and_converge(
+    residents, tiers, promoted
+):
     data = residents
+    if promoted:
+        data.config.dorm_order = [
+            "dormitory_2",
+            "dormitory_3",
+            "dormitory_2_low",
+            "dormitory_4",
+        ]
     for name, level in zip(("重岳", "夕", "令", "乌有"), tiers):
         set_tier(data, name, level)
     before = {bed.name for bed in data.dorm}
@@ -299,19 +320,23 @@ def test_all_tier_combinations_preserve_residents_and_converge(residents, tiers)
         for room, index in (("dormitory_2", 2), ("dormitory_3", 2), ("dormitory_4", 4))
     ]
     levels = [resting_tier(projected, name) for name in targets]
-    for room in ("dormitory_2", "dormitory_3"):
-        levels.extend(
-            sorted(
-                resting_tier(projected, name)
-                for name in projected.get_current_room(room, True)[3:]
-            )
+    ordinary = [
+        sorted(
+            resting_tier(projected, name)
+            for name in projected.get_current_room(room, True)[3:]
         )
+        for room in ("dormitory_2", "dormitory_3")
+    ]
+    if promoted:
+        levels = levels[:2] + ordinary[0] + levels[2:] + ordinary[1]
+    else:
+        levels += sorted(ordinary[0] + ordinary[1])
     assert levels == sorted(levels)
     assert {bed.name for bed in projected.dorm} == before
     assert prioritize_new_dorm_recovery(projected, {}, configuration_changed=True) == {}
 
 
-def test_backup_order_only_change_reorders_ordinary_beds_and_keeps_equal_targets(
+def test_backup_reordering_only_single_targets_keeps_ordinary_residents(
     solver,
 ):
     plans = copy.deepcopy(solver.op_data.global_plan)
@@ -348,7 +373,7 @@ def test_backup_order_only_change_reorders_ordinary_beds_and_keeps_equal_targets
     generated = []
     assert solver.backup_plan_solver(generated_tasks=generated)
     projected = solver.op_data.project_arrangements([generated[0].plan])
-    assert projected.operators["野鬃"].current_room == "dormitory_2"
+    assert projected.operators["野鬃"].current_room == "dormitory_1"
     assert occupant(projected, "dormitory_1", 2) == "薇薇安娜"
     assert occupant(projected, "dormitory_2", 2) == "灰毫"
     assert {
@@ -401,33 +426,41 @@ def test_future_release_does_not_reserve_priority_reallocation(residents, kind):
     assert task.__dict__ == before
 
 
-@pytest.mark.parametrize("seconds,skip", [(11, True), (None, False), (300, False)])
-def test_release_avoids_swapping_ordinary_beds_just_before_full(
-    residents, seconds, skip
+@pytest.mark.parametrize("explicit_tail", [False, True])
+def test_release_keeps_ordinary_residents_with_an_earlier_vacancy(
+    residents, explicit_tail
 ):
     data = residents
-    room = "dormitory_2"
+    if explicit_tail:
+        data.config.dorm_order = [f"dormitory_{n}" for n in range(1, 5)] + [
+            "dormitory_2_low"
+        ]
+    room = "dormitory_3"
     before = data.get_current_room(room, True)
-    before[4] = "能天使"
-    data.operators["乌尔比安"].mood = 23
-    previous = {room: before}
-    normal = prioritize_new_dorm_recovery(data, {}, previous_arrangements=previous)
-    assert normal == {
-        room: ["Current"] * 4 + ["令"],
-        "dormitory_3": ["Current"] * 4 + ["乌尔比安"],
-    }
-    reading = [{} for _ in range(4)] + [
-        {"agent": "乌尔比安", "recovery_seconds": seconds}
-    ]
-    result = prioritize_new_dorm_recovery(
-        data, {}, previous_arrangements=previous, release_readings={room: reading}
+    before[3] = "能天使"
+    data.operators["乌尔比安"].current_room = ""
+    data.dorm[2].reset()
+    data.config.resting_standby = ["令"]
+    set_tier(data, "令", RestingTier.STANDBY)
+    assert (
+        prioritize_new_dorm_recovery(data, {}, previous_arrangements={room: before})
+        == {}
     )
-    assert result == ({} if skip else normal)
-    assert occupant(data, room, 4) == "乌尔比安"
-    reading[4]["agent"] = "能天使"
+    set_tier(data, "红", RestingTier.REPLACEMENT)
+    fill = {"dormitory_2": ["Current"] * 4 + ["红"]}
+    assert prioritize_new_dorm_recovery(data, fill) == fill
+    assert occupant(data, room, 4) == "令"
+
+
+def test_release_keeps_two_ordinary_beds_even_without_a_countdown(residents):
+    room = "dormitory_2"
+    before = residents.get_current_room(room, True)
+    before[4] = "能天使"
+    residents.operators["乌尔比安"].mood = 23
     assert (
         prioritize_new_dorm_recovery(
-            data, {}, previous_arrangements=previous, release_readings={room: reading}
+            residents, {}, previous_arrangements={room: before}
         )
-        == normal
+        == {}
     )
+    assert occupant(residents, room, 4) == "乌尔比安"

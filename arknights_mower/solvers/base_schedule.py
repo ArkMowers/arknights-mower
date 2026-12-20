@@ -4948,7 +4948,6 @@ class BaseSchedulerSolver(
                 reserved_slots,
                 reserved_names=reserved_names,
                 previous_arrangements=previous_arrangements,
-                release_readings=readings if completed else None,
             )
             if completed and readings and rearranged and len(rearranged) == 1:
                 room = next(iter(rearranged))
@@ -19389,9 +19388,8 @@ class BaseSchedulerSolver(
             if row is not None:
                 row[:] = original_row
         takeovers = {}
-        if task.type == TaskTypes.NOT_SPECIFIC and room in getattr(
-            task, "dorm_fill_plan", {}
-        ):
+        # 完整换班和副表预演也会带入具名补床，沿用同一接管条件。
+        if room in getattr(task, "dorm_fill_plan", {}):
             recovering = set(snapshot.recovering) | set(snapshot.estimated_recovering)
             for bed in self.op_data.dorm:
                 bed_room, index = bed.position
@@ -19819,6 +19817,19 @@ class BaseSchedulerSolver(
         )
         if not preserve_dorm_occupants:
             self._check_group_shift_targets(agents, room, reason="选人前恢复原任务目标")
+        if (
+            observed_candidates is not None
+            and fast_mode
+            and not choose_error
+            and self._is_ordinary_facility_arrangement(task)
+        ):
+            # 心情升序首屏可能看不到原住客。取消暂选后由换班入口实读核对床位。
+            current = self.op_data.get_current_room(room, True)
+            if current == agents + [""] * (len(current) - len(agents)):
+                self._update_facility_arrangement_log(room, agents)
+                self._cancel_unchanged_dorm_selection()
+                logger.info(f"{room} 补位复核后名单与床位未变，保留原驻员")
+                return False
         fallback_selected = []
         padding_selected = []
         selection_mood_check = (

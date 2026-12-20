@@ -33,6 +33,7 @@ from arknights_mower.utils.operation_timing import (
     estimate_work_minutes,
 )
 from arknights_mower.utils.operators import TRADE_ORDER_AGENTS, Operator, Operators
+from arknights_mower.utils.plan import DEFAULT_DORM_ROOM_ORDER, effective_dorm_order
 from arknights_mower.utils.resting_priority import (
     RestingTier,
     bed_takeover_allowed,
@@ -3232,7 +3233,6 @@ def prioritize_new_dorm_recovery(
     reserved_names=(),
     configuration_changed=False,
     previous_arrangements=None,
-    release_readings=None,
 ):
     """宿舍事件按恢复层级分配单回位及普通位，同级优先保留实际原位。
 
@@ -3300,7 +3300,11 @@ def prioritize_new_dorm_recovery(
     if not configuration_changed and all(previous[b.position] == b.name for b in beds):
         return plan
 
-    # 保留 alpha 显式高优位/低优位的完整顺序；同房普通床为一个同速组。
+    # 低优位排在任一单回位前时，仍按配置逐间分配普通床。
+    order = effective_dorm_order(projected.config.dorm_order)
+    separate_ordinary = any(
+        option.endswith("_low") for option in order[: len(DEFAULT_DORM_ROOM_ORDER)]
+    )
     first = {}
     for bed in sorted(beds, key=lambda bed: bed.position):
         first.setdefault(bed.position[0], bed.position)
@@ -3309,8 +3313,8 @@ def prioritize_new_dorm_recovery(
         if (
             groups
             and bed.position != first[bed.position[0]]
-            and groups[-1][0].position[0] == bed.position[0]
-            and groups[-1][0].position != first[bed.position[0]]
+            and groups[-1][0].position != first[groups[-1][0].position[0]]
+            and (not separate_ordinary or groups[-1][0].position[0] == bed.position[0])
         ):
             groups[-1].append(bed)
         else:
@@ -3498,40 +3502,6 @@ def prioritize_new_dorm_recovery(
             result.setdefault(room, ["Current"] * len(projected.plan[room]))[index] = (
                 name or "Free"
             )
-    # 清退后只剩两间宿舍的普通床对调时，新住客会在一次换人内回满就留在原床。
-    if (
-        release_readings
-        and not plan
-        and len(result) == 2
-        and not (op_data.runtime_conf or config.conf).dorm_isolation
-        and not any(opt.endswith("_low") for opt in op_data.config.dorm_order)
-    ):
-        moves = [pos for pos, name in allocations.items() if name != actual[pos]]
-        if (
-            len(moves) == 2
-            and all(
-                actual[pos]
-                and pos != first[pos[0]]
-                and projected.plan[pos[0]][pos[1]].agent == "Free"
-                and not possible_recovery_provider(projected, actual[pos])
-                for pos in moves
-            )
-            and [allocations[pos] for pos in moves]
-            == [actual[pos] for pos in reversed(moves)]
-        ):
-            for room, index in moves:
-                rows = release_readings.get(room, ())
-                if index >= len(rows) or previous[room, index] == actual[room, index]:
-                    continue
-                row = rows[index]
-                seconds = row.get("recovery_seconds")
-                if (
-                    row.get("agent") == actual[room, index]
-                    and row.get("observed", True)
-                    and seconds is not None
-                    and 0 <= seconds <= estimate_dorm_minutes(room, overview=True) * 60
-                ):
-                    return plan
     return result
 
 

@@ -9,7 +9,7 @@ date: 2026-10-12
 
 ## Contract
 
-[INV-SCHED-20] allocates movable recovering residents by recovery tier at admission, departure and recovery-configuration events. The complete configured high/low position order determines allocation, including ordinary options before high-priority options. Without explicit ordinary options, single-target positions precede ordinary positions in configured room order. Equal-speed positions preserve incumbents where their tiers fit. Mood deficits rank unassigned candidates within a tier and do not relocate compatible incumbents. Mood changes alone produce no arrangement.
+[INV-SCHED-20] allocates movable recovering residents by recovery tier at admission, departure and recovery-configuration events. Each single-target bed takes its own place in the configured order. When all single-target beds come first, ordinary beds share one quota across dormitories. An earlier ordinary vacancy can then take a new arrival without displacing another ordinary resident. When a low-priority option ranks ahead of any single-target bed, ordinary beds receive separate quotas by room in configured order. Each quota preserves compatible incumbents. Mood deficits rank unassigned candidates within a tier and do not relocate compatible incumbents. Mood changes alone produce no arrangement.
 
 Reservations, excluded residents, mandatory personal-limit departures and fixed replacement positions retain protection. Full-mood ordinary residents remain available as fillers without taking recovery precedence. Actual room arrangements invalidate affected recovery deadlines, confirm changed single-target ownership, observe the final roster and rebuild derived return tasks.
 
@@ -21,7 +21,7 @@ Backup preservation checks accept invalidated projected deadlines while still ve
 
 ## Verification
 
-Offline regressions cover Ling entering an ordinary bed behind lower-tier residents, cross-tier target correction, equal-tier retention, default room order, independent ordinary-position order and ordinary options before targets, batched clearances, protected beds, unchanged live observations and repeated allocation. Recovery tests cover single-target confirmation and fresh room timing after ordinary and target changes.
+Offline regressions cover ordinary vacancies and direct filling across dormitories, cross-tier target correction, equal-tier retention, default room order, explicit ordinary options after all targets and before a target, batched clearances, protected beds, unchanged live observations and repeated allocation. Recovery tests cover single-target confirmation and fresh room timing after ordinary and target changes.
 
 Offline regressions exercise cached and projected backup transitions that relocate working covers and replace a dormitory manager together. Affected deadlines become unknown only in the projection, unchanged-room deadlines remain valid, and actual recovery caches remain intact. Pending same-room returns wait for final-roster observations; independent-room returns retain their timing. Device-seam simulations provide final-roster deadlines before checking resumed return and trade-order planning.
 
