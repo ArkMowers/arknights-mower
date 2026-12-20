@@ -159,7 +159,7 @@ def solver(residents, monkeypatch):
     instance._prepare_shift_backup = MagicMock()
     instance.resting = MagicMock(return_value={})
     instance.agent_get_mood = MagicMock(return_value={})
-    monkeypatch.setattr(base, "try_add_release_dorm", lambda *args, **kwargs: None)
+    monkeypatch.setattr(base, "plan_dorm_fill", lambda *args, **kwargs: None)
     return instance
 
 

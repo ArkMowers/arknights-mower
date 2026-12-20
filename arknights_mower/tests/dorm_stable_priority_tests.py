@@ -3,6 +3,7 @@
 import copy
 from datetime import datetime, timedelta
 from itertools import product
+from unittest.mock import patch
 
 import pytest
 
@@ -438,14 +439,22 @@ def test_release_keeps_ordinary_residents_with_an_earlier_vacancy(
     room = "dormitory_3"
     before = data.get_current_room(room, True)
     before[3] = "能天使"
+    # 未开放的动态床位由固定宿管占用，不参与本次分床。
+    manager = data.operators["杜林"]
+    manager.current_room, manager.current_index = "dormitory_2", 0
+    data.dorm.append(Dormitory(("dormitory_2", 0), manager.name))
+    assert not data.is_effective_free_slot(data.dorm[-1])
     data.operators["乌尔比安"].current_room = ""
     data.dorm[2].reset()
-    data.config.resting_standby = ["令"]
     set_tier(data, "令", RestingTier.STANDBY)
-    assert (
-        prioritize_new_dorm_recovery(data, {}, previous_arrangements={room: before})
-        == {}
-    )
+    with patch.object(
+        data, "project_arrangements", wraps=data.project_arrangements
+    ) as project:
+        assert (
+            prioritize_new_dorm_recovery(data, {}, previous_arrangements={room: before})
+            == {}
+        )
+        project.assert_not_called()
     set_tier(data, "红", RestingTier.REPLACEMENT)
     fill = {"dormitory_2": ["Current"] * 4 + ["红"]}
     assert prioritize_new_dorm_recovery(data, fill) == fill
@@ -464,3 +473,36 @@ def test_release_keeps_two_ordinary_beds_even_without_a_countdown(residents):
         == {}
     )
     assert occupant(residents, room, 4) == "乌尔比安"
+
+
+@pytest.mark.parametrize("reserved", [False, True])
+def test_completed_release_ranks_observed_residents_without_moving_reservations(
+    residents, reserved
+):
+    data = residents
+    room = "dormitory_2"
+    data.config.dorm_order = [room, f"{room}_low", "dormitory_3", "dormitory_4"]
+    before = data.get_current_room(room, True)
+    before[4] = "能天使"
+    if reserved:
+        # 待执行的预约与实际住客不同，不能直接拿预约名单分配。
+        set_tier(data, "红", RestingTier.REPLACEMENT)
+        data.dorm[2].name = "红"
+    snapshot = [(b.position, b.name, b.time) for b in data.dorm]
+    with patch.object(
+        data, "project_arrangements", wraps=data.project_arrangements
+    ) as project:
+        result = prioritize_new_dorm_recovery(
+            data, {}, previous_arrangements={room: before}
+        )
+    assert project.call_count == int(reserved)
+    assert [(b.position, b.name, b.time) for b in data.dorm] == snapshot
+    if reserved:
+        assert room not in result
+        assert all("红" not in row for row in result.values())
+    else:
+        projected = data.project_arrangements([result])
+        assert all(
+            resting_tier(projected, n) == RestingTier.MAIN
+            for n in projected.get_current_room(room, True)[3:]
+        )

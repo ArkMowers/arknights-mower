@@ -15,13 +15,15 @@ Reservations, excluded residents, mandatory personal-limit departures and fixed 
 
 ## Implementation
 
-The shared `prioritize_new_dorm_recovery` entry replaces separate arrival-preemption and vacancy loops with one allocation over projected beds. Retaining compatible incumbents before assigning remaining candidates limits relocation and makes repeated allocation stable. Admission, ordinary fill and merged release reuse the same entry. Pre-flight inspection finds no need for another planner, persisted cooldown or recovery-rate prediction; configured order remains the speed preference.
+The scheduler combines ordinary fillers and staffing changes before assigning recovery beds. `prioritize_new_dorm_recovery` uses the configured bed order for admissions, vacancy filling and merged releases. The isolation check uses the same bed groups. Retaining compatible incumbents before assigning remaining candidates limits relocation and makes repeated allocation stable.
+
+The final roster of a completed release already includes any actual moves. When active recovery beds match the occupants, the allocator can read that roster directly. A different bed record may identify a pending reservation, so the scheduler uses an isolated projection in that case. An ordinary release can fill vacancies in the same room with remaining known candidates, subject to reservations and isolation.
 
 Backup preservation checks accept invalidated projected deadlines while still verifying residents and bed positions. Migration planning does not write projected beds or deadlines into actual recovery caches. Clearing an already empty position preserves room timing. Empty ordinary positions do not claim incumbent retention, and displaced full-mood fillers use remaining positions in complete configured order after unfinished residents are assigned.
 
 ## Verification
 
-Offline regressions cover ordinary vacancies and direct filling across dormitories, cross-tier target correction, equal-tier retention, default room order, explicit ordinary options after all targets and before a target, batched clearances, protected beds, unchanged live observations and repeated allocation. Recovery tests cover single-target confirmation and fresh room timing after ordinary and target changes.
+Offline regressions cover ordinary vacancies and direct filling across dormitories, cross-tier target correction, equal-tier retention, default room order, explicit ordinary options after all targets and before a target, batched clearances, protected beds, unchanged live observations and repeated allocation. Recovery tests cover single-target confirmation and fresh room timing after ordinary and target changes. Release tests verify that direct allocation and projected allocation protect reservations and that additional vacancies use only eligible candidates in the same room.
 
 Offline regressions exercise cached and projected backup transitions that relocate working covers and replace a dormitory manager together. Affected deadlines become unknown only in the projection, unchanged-room deadlines remain valid, and actual recovery caches remain intact. Pending same-room returns wait for final-roster observations; independent-room returns retain their timing. Device-seam simulations provide final-roster deadlines before checking resumed return and trade-order planning.
 

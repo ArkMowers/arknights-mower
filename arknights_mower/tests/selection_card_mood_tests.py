@@ -766,7 +766,7 @@ def test_projected_takeover_keeps_eligible_named_estimate_off_first_page(
     instance.scan_agent = MagicMock(return_value=([], [("芬", SCOPE)]))
     instance.observe_agent_moods = MagicMock(return_value=["芬"])
     observed = instance.refresh_dorm_selection_candidates(plan, ROOM)
-    instance.prepare_dorm_selection(plan, ROOM, observed_candidates=observed)
+    instance.prepare_dorm_selection(plan, ROOM, review=observed)
     assert plan[-1] == "红"
 
 
