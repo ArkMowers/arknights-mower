@@ -18,7 +18,6 @@ import {
   collect_plan_operators
 } from '@/utils/plan_edit'
 import { createSaveCoordinator, drainConfigurationSaves } from '@/utils/configPersistence'
-import { CONFIG_GENERATION_HEADER } from '@/composables/configProfiles'
 
 const router = useRouter()
 const config_store = useConfigStore()
@@ -162,17 +161,6 @@ async function returnToSettings() {
     await router.push('/tasks/rescue')
   } catch (error) {
     message.error(error.message || '保存排班失败，请重试')
-  }
-}
-
-async function beforeImport() {
-  if (!requireEditing()) return false
-  try {
-    await import_saves.pauseAndDrain()
-    return true
-  } catch (error) {
-    message.error(error.message || '排班导入前保存失败')
-    return false
   }
 }
 
@@ -557,7 +545,7 @@ function apply_replace() {
 }
 
 import DocumentExport from '@vicons/carbon/es/DocumentExport'
-import DocumentImport from '@vicons/carbon/es/DocumentImport'
+import PlanImportButton from '@/components/PlanImportButton.vue'
 import IosArrowBack from '@vicons/ionicons4/es/IosArrowBack'
 import IosArrowForward from '@vicons/ionicons4/es/IosArrowForward'
 import CodeSlash from '@vicons/ionicons5/es/CodeSlash'
@@ -568,31 +556,6 @@ import RefreshRound from '@vicons/material/es/RefreshRound'
 import PlusRound from '@vicons/material/es/PlusRound'
 import Pencil from '@vicons/tabler/es/Pencil'
 import UndoRound from '@vicons/material/es/UndoRound'
-
-async function import_plan({ event }) {
-  try {
-    const msg = event.target.response
-    if (msg == '排班已加载') {
-      sub_plan.value = 'main'
-      if (!rescue) await config_store.load_config()
-      await load_plan()
-      message.success('成功导入排班表！')
-    } else {
-      message.error(msg)
-    }
-  } catch (error) {
-    message.error(error.message || '导入后读取排班失败')
-  } finally {
-    import_saves.resume()
-  }
-}
-
-function import_error() {
-  import_saves.resume()
-  message.error('排班表上传失败')
-}
-
-const import_url = `${import.meta.env.VITE_HTTP_URL}/import${rescue ? '?rescue=1' : ''}`
 
 const token = inject('token')
 
@@ -871,29 +834,7 @@ function movePlanForward() {
               : {}
           "
         >
-          <n-upload
-            :disabled="edit_locked"
-            :on-before-upload="beforeImport"
-            style="width: auto"
-            :action="import_url"
-            :headers="
-              () => ({
-                token,
-                [CONFIG_GENERATION_HEADER]: axios.defaults.headers.common[CONFIG_GENERATION_HEADER]
-              })
-            "
-            :show-file-list="false"
-            name="img"
-            @finish="import_plan"
-            @error="import_error"
-          >
-            <n-button title="导入排班" :disabled="edit_locked">
-              <template #icon>
-                <n-icon><document-import /></n-icon>
-              </template>
-              导入排班
-            </n-button>
-          </n-upload>
+          <PlanImportButton :rescue="rescue" :disabled="edit_locked" :saves="import_saves" />
         </component>
         <drop-down :select="export_json" :options="export_options">
           <n-button

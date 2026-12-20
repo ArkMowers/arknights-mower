@@ -150,13 +150,19 @@ def choose_directory(window, directory="", title="选择文件夹"):
         return window.create_file_dialog(
             dialog_type=webview.FileDialog.FOLDER, directory=directory
         )
-    from arknights_mower.utils.windows_frameless import _winforms_hwnd, _winforms_window
-
-    form = _winforms_window(window)
+    from arknights_mower.utils.windows_frameless import _winforms_hwnd
 
     def show():
         return _show_windows_folder(_winforms_hwnd(window), directory, title)
 
+    return run_windows_dialog(window, show)
+
+
+def run_windows_dialog(window, show):
+    """Run a single-path picker on the owning WinForms UI thread."""
+    from arknights_mower.utils.windows_frameless import _winforms_window
+
+    form = _winforms_window(window)
     if form.InvokeRequired:
         from System import Func, String
 

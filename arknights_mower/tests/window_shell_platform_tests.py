@@ -481,6 +481,68 @@ def test_desktop_window_keeps_instance_name_out_of_its_url(
     fixture.browser_open.assert_not_called()
 
 
+@pytest.mark.parametrize("backend", ["winforms", "cocoa"])
+def test_desktop_plan_picker_reads_only_the_selected_file(
+    desktop_url_window, backend, tmp_path, monkeypatch
+):
+    import webview
+
+    fixture = desktop_url_window
+    with pytest.raises(SystemExit):
+        fixture.launch(backend)
+    window = fixture.create_window.return_value
+    choose = window.exposed["choose_plan_file"]
+    window.get_current_url = Mock(return_value="http://127.0.0.1:18080/plan-editor")
+    sample = tmp_path / "排班.jpg"
+    sample.write_bytes(b"\xff\xd8\x00")
+    window.create_file_dialog = Mock(side_effect=[None, (str(sample),)])
+    form = Mock(InvokeRequired=True)
+    form.Invoke.side_effect = lambda show: show()
+    monkeypatch.setattr(
+        sys.modules["arknights_mower.utils.windows_frameless"],
+        "_winforms_window",
+        lambda owner: form,
+        raising=False,
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "System",
+        SimpleNamespace(Func={str: lambda show: show}, String=str),
+    )
+    with pytest.raises(TypeError):
+        choose(str(sample))
+    assert choose() is None
+    assert choose() == {"name": "排班.jpg", "content": "/9gA"}
+    assert form.Invoke.call_count == (2 if backend == "winforms" else 0)
+    assert window.create_file_dialog.call_count == 2
+    window.create_file_dialog.assert_called_with(
+        webview.FileDialog.OPEN, allow_multiple=False, file_types=ANY
+    )
+
+
+def test_plan_picker_rejects_navigation_and_oversize_before_returning_data(
+    desktop_url_window, monkeypatch, tmp_path
+):
+    from arknights_mower.utils import config_backup
+
+    monkeypatch.setattr(config_backup, "MAX_BACKUP_BYTES", 1024**2)
+    fixture = desktop_url_window
+    with pytest.raises(SystemExit):
+        fixture.launch("cocoa")
+    window = fixture.create_window.return_value
+    choose = window.exposed["choose_plan_file"]
+    local = fixture.browser_url
+    other = "http://127.0.0.1:18081/"
+    window.get_current_url = Mock(side_effect=[other, local, other, local, local])
+    sample = tmp_path / "plan.zip"
+    sample.write_bytes(b"x" * (1024**2 + 1))
+    window.create_file_dialog = Mock(return_value=str(sample))
+    assert choose() is None
+    window.create_file_dialog.assert_not_called()
+    assert choose() is None
+    assert choose() == {"error": "排班文件不能超过 1 MiB"}
+
+
 @pytest.mark.parametrize("backend", ["winforms", "cocoa", "gtk", "qt", "unknown"])
 def test_desktop_window_start_failure_opens_the_original_browser_url(
     desktop_url_window, backend
