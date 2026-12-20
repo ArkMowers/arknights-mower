@@ -17939,32 +17939,25 @@ class BaseSchedulerSolver(
                 if clicks and overview and overview_tab(self.recog.img):
                     # 先交回总览核对驻员，不能在已返回的画面上补点或退页。
                     return confirmed_at
-                # 已点击后提高按钮清晰度要求，避免再次点击淡出动画里的残影。
-                # 初次按钮沿用原识别规则，兼容不同背景和训练室。
                 if verify_slot and not clicks:
                     pos = self._require_training_selection(training_slot)
+                elif (
+                    clicks
+                    and template != "arrange_confirm"
+                    and (overview or verify_slot)
+                ):
+                    # 补点只核对当前帧。按钮淡出时沿用外层等待，继续观察总览和二次确认。
+                    resource, pos = self._stationary_selection_button()
+                    if resource != template:
+                        pos = None
+                    elif self.find("arrange_confirm"):
+                        break
                 else:
                     pos = (
                         self.find(template, score=0.9)
                         if clicks
                         else self.find(template)
                     )
-                if (
-                    clicks
-                    and pos is not None
-                    and template != "arrange_confirm"
-                    and (overview or verify_slot)
-                ):
-                    if self.find("arrange_confirm"):
-                        break
-                    # 按钮淡出时仍可能命中模板。只核对当前帧，下一帧仍要检查总览和二次确认。
-                    buttons = self._profession_filter_buttons(stationary_only=True)
-                    if len(buttons) != 1 or buttons[0][0] != template:
-                        pos = None
-                    else:
-                        _, x, y = buttons[0]
-                        h, w = loadres(template).shape[:2]
-                        pos = ((x, y), (x + w, y + h))
                 if pos is None:
                     if not clicks:
                         break
@@ -18341,6 +18334,14 @@ class BaseSchedulerSolver(
             and (index == 0 or bool(occupant))
         )
 
+    def _stationary_selection_button(self):
+        buttons = self._profession_filter_buttons(stationary_only=True)
+        if len(buttons) != 1:
+            return None, None
+        resource, x, y = buttons[0]
+        h, w = loadres(resource).shape[:2]
+        return resource, ((x, y), (x + w, y + h))
+
     def _require_training_selection(self, index):
         expected = "confirm_train" if index == 1 else "confirm_blue"
         interval, attempts = self.selection_transition_timing()
@@ -18354,15 +18355,14 @@ class BaseSchedulerSolver(
             if self.recog.img.shape != (1080, 1920, 3):
                 continue
             self.require_agent_selection_page()
-            buttons = self._profession_filter_buttons(stationary_only=True)
-            if len(buttons) == 1:
-                resource, x, y = buttons[0]
-                if resource != expected:
-                    raise AgentSelectionPageChanged(
-                        "训练室选人页与所点岗位不符，返回房间重试"
-                    )
-                h, w = loadres(resource).shape[:2]
-                return ((x, y), (x + w, y + h))
+            resource, pos = self._stationary_selection_button()
+            if resource is None:
+                continue
+            if resource != expected:
+                raise AgentSelectionPageChanged(
+                    "训练室选人页与所点岗位不符，返回房间重试"
+                )
+            return pos
         raise AgentSelectionNotReady("训练室选人页的确认按钮未稳定，返回房间重试")
 
     def choose_train(self, agents: list[str], fast_mode=True, choose_error=0):
