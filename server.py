@@ -1578,30 +1578,35 @@ def device_preflight(provider=None):
     except (ValidationError, ValueError) as exc:
         return {"error": "invalid_configuration", "message": str(exc)}, 400
     try:
-        if payload.get("start_manager"):
-            prepared = device_control.prepare_mumu_pro_manager(configuration)
-            if not prepared.ok:
-                return prepared.to_dict()
-        if discovery:
-            return device_control.discover(configuration).to_dict()
-        if start_bound:
-            return device_control.start_bound(
+        with ExitStack() as operation:
+            if sys.platform == "win32":
+                operation.enter_context(mumu_windows.device_operation())
+            if payload.get("start_manager"):
+                prepared = device_control.prepare_mumu_pro_manager(configuration)
+                if not prepared.ok:
+                    return prepared.to_dict()
+            if discovery:
+                return device_control.discover(configuration).to_dict()
+            if start_bound:
+                return device_control.start_bound(
+                    configuration, confirmed_package=confirmed
+                ).to_dict()
+            if provider is not None:
+                launch = {
+                    "avd": device_control.start_avd,
+                    "redroid": device_control.start_redroid,
+                    "genymotion": device_control.start_genymotion,
+                }[provider]
+                return launch(
+                    configuration,
+                    confirmed_instance=payload["confirmed_instance"],
+                    confirmed_package=confirmed,
+                ).to_dict()
+            return device_control.preflight(
                 configuration, confirmed_package=confirmed
             ).to_dict()
-        if provider is not None:
-            launch = {
-                "avd": device_control.start_avd,
-                "redroid": device_control.start_redroid,
-                "genymotion": device_control.start_genymotion,
-            }[provider]
-            return launch(
-                configuration,
-                confirmed_instance=payload["confirmed_instance"],
-                confirmed_package=confirmed,
-            ).to_dict()
-        return device_control.preflight(
-            configuration, confirmed_package=confirmed
-        ).to_dict()
+    except mumu_windows.ElevationError as exc:
+        return {"message": str(exc)}, 409
     except MowerExit:
         return PreflightResult(
             False,

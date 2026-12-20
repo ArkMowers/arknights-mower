@@ -161,7 +161,7 @@ On Windows, open **MuMu 广告设置** from either of these locations. The [MuMu
 
 Both entry points accept only named actions. Confirm each change separately. Exit MuMu before changing the startup image or hosts entries. Mower applies confirmed changes immediately. Saving or discarding a batch of instance settings leaves them intact.
 
-Mower processes sharing an installation and data root coordinate these operations. While a change is in progress, including the Windows consent prompt, Mower rejects further changes, managed instance launches, task starts, device checks and performance tests. Read-only checks of MuMu settings remain available. Scheduled starts keep their original time and resume when maintenance ends.
+Mower processes sharing an installation and data root coordinate these operations. While a change is in progress, including the Windows consent prompt, Mower rejects further changes, managed instance launches, task starts, device checks and performance tests. A device check or launch already in progress prevents a new change until the device operation returns. Read-only checks of MuMu settings remain available. Scheduled starts keep their original time and resume when maintenance ends.
 
 If the [elevated process](../../arknights_mower/utils/device/mumu_windows.py) takes longer than 30 seconds, the request reports a timeout. Mower checks for process exit before allowing another change or start. When Windows cannot provide a process ID or Mower cannot save it, keep the requesting application open so it can track completion through the original process handle. Check the setting again after the process exits.
 

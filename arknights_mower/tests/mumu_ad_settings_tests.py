@@ -776,6 +776,66 @@ def test_pending_elevation_blocks_restore_until_exit(files, local_mumu, monkeypa
     assert shell.ShellExecuteExW.call_count == 2
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows settings")
+def test_manager_change_during_device_configuration(local_mumu, monkeypatch):
+    from contextlib import ExitStack
+
+    import server
+    from arknights_mower.__main__ import device_control
+
+    client = server.app.test_client()
+    start = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(device_control, "start_bound", start)
+    conf = type(server.config.conf)
+    original = conf.updated
+    with ExitStack() as manager:
+
+        def prepare(settings, changes):
+            manager.enter_context(windows.maintenance())
+            return original(settings, changes)
+
+        monkeypatch.setattr(conf, "updated", prepare)
+        reply = client.post("/device/start", headers={"token": "current"}, json={})
+        assert reply.status_code == 409 and "MuMu" in reply.json["message"]
+        start.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows settings")
+def test_device_start_excludes_manager_changes_until_return(local_mumu, monkeypatch):
+    import server
+    from arknights_mower.__main__ import device_control
+
+    def launch(*args, **kwargs):
+        with pytest.raises(windows.ElevationError, match="设备"), windows.maintenance():
+            pytest.fail("manager admitted a write during launch")
+        return Mock(to_dict=lambda: {"ok": True})
+
+    monkeypatch.setattr(device_control, "start_bound", launch)
+    reply = server.app.test_client().post(
+        "/device/start", headers={"token": "current"}, json={}
+    )
+    assert reply.status_code == 200 and reply.json["ok"]
+    monkeypatch.setattr(ads, "operate", Mock(return_value={"ok": True}))
+    assert local_mumu("apply_updates").status_code == 200
+
+
+def test_device_operations_can_overlap_and_release_on_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(windows.runtime, "state_dir", lambda: tmp_path)
+    with windows.device_operation():
+        with pytest.raises(RuntimeError, match="offline"), windows.device_operation():
+            raise RuntimeError("offline")
+        with pytest.raises(windows.ElevationError, match="设备"), windows.maintenance():
+            pytest.fail("the first device operation is still active")
+    with windows.maintenance():
+        with (
+            pytest.raises(windows.ElevationError, match="MuMu"),
+            windows.device_operation(),
+        ):
+            pytest.fail("the write is still active")
+    with windows.maintenance():
+        assert windows.maintenance_active()
+
+
 def test_managed_instance_rejects_mumu_checks_and_changes(monkeypatch):
     import server
 

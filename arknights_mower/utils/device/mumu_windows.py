@@ -3,6 +3,7 @@
 import ctypes
 import json
 import os
+import tempfile
 from contextlib import ExitStack, contextmanager
 from ctypes import wintypes
 from pathlib import Path
@@ -51,6 +52,10 @@ def maintenance(*, probe=False):
                     encoding="utf-8",
                 )
             stack.callback(active.unlink, missing_ok=True)
+            if not probe and any(directory.glob("device-*.lock")):
+                raise ElevationError(
+                    "正在操作设备，请等待设备操作结束后再修改 MuMu 设置。"
+                )
         except runtime.LockBusyError as exc:
             raise ElevationError("正在修改 MuMu 设置，请稍后重试。") from exc
         except (OSError, ValueError, OverflowError) as exc:
@@ -73,6 +78,27 @@ def maintenance_active() -> bool:
             return False
     except ElevationError:
         return True
+
+
+@contextmanager
+def device_operation():
+    """Allow overlapping device operations, but exclude a settings writer."""
+    with ExitStack() as stack:
+        try:
+            directory = _directory()
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            # Both sides publish before checking. Windows removes this file on close,
+            # including process exit. Separate readers never wait for one another.
+            stack.enter_context(
+                tempfile.NamedTemporaryFile(
+                    dir=directory, prefix="device-", suffix=".lock"
+                )
+            )
+        except OSError as exc:
+            raise ElevationError("无法登记设备操作，请检查运行目录。") from exc
+        if maintenance_active():
+            raise ElevationError("正在修改 MuMu 设置，请稍后操作设备。")
+        yield
 
 
 def system_directory() -> Path:
