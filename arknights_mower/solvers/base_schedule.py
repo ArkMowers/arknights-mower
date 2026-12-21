@@ -4896,30 +4896,89 @@ class BaseSchedulerSolver(
         return reserved_names, reserved_slots
 
     def _allocate_release_batch(self, plan):
-        """只预排已确定入住名单的同批宿舍，其他房间等实读后再分床。"""
+        """先按全部可用床位分配，清退只访问原任务的房间。"""
         if (
             self.task.type != TaskTypes.RELEASE_DORM
             or plan is not self.task.plan
-            or len(plan) < 2
-            or not getattr(self.task, "release_targets", None)
+            or not plan
+            or getattr(self, "_release_dorm_readings", None) is None
             or self.task.retains_execution
             or self.task.strict_mood_limit
+            or getattr(self.task, "product_shift_locked", False)
             or getattr(self.task, "emergency_recovery_release", False)
             or getattr(self.task, "emergency_staffing", False)
+            or getattr(self.task, "dorm_recovery_restore", ())
+            or has_pending_roommate_readback(self.task)
+            or any(_requires_direct_retry(self.task, room) for room in plan)
             or any(name in ("Free", "") for row in plan.values() for name in row)
         ):
             return
         names, slots = self._release_reservations()
+        # 保留已决定不再访问的原床，避免将其重新纳入跨房调床。
         slots.update(
-            bed.position for bed in self.op_data.dorm if bed.position[0] not in plan
+            pos
+            for pos in getattr(self.task, "release_targets", {}).values()
+            if pos[0] not in plan
+        )
+        # 仍有空床的其他宿舍尚需补位，不能预定整间的最终名单。
+        slots.update(
+            pos for pos in vacant_dorm_slots(self.op_data) if pos[0] not in plan
         )
         allocated = prioritize_new_dorm_recovery(
             self.op_data, plan, slots, reserved_names=names
         )
-        if allocated.keys() == plan.keys() and all(
-            "Free" not in row for row in allocated.values()
+        # 单间内部换床先核对实际单回受益人。
+        if len(allocated) == 1:
+            return
+        if any("Free" in row for row in allocated.values()) or all(
+            allocated[room] == row for room, row in plan.items()
         ):
-            plan.update(allocated)
+            return
+        if allocated.keys() != plan.keys() and any(
+            name != "Current"
+            and self.op_data.dorm_isolation_cost(name, room, index, plan=allocated)
+            for room, row in allocated.items()
+            for index, name in enumerate(row)
+        ):
+            return
+        for room in plan:
+            plan[room] = allocated.pop(room)
+        if allocated:
+            # 只执行原任务的房间。其他宿舍等清退读回再派发，不能当作清退重试。
+            projected = self.op_data.project_arrangements([plan])
+            expected = {
+                room: projected.get_current_room(room, True)
+                for room in (*plan, *allocated)
+            }
+            self._release_allocation = expected, allocated
+
+    def _remaining_release_moves(self, allocation, reserved_names, reserved_slots):
+        """清退后的驻员或预约发生变化时，放弃预排并按实读分床。"""
+        if not allocation:
+            return {}
+        expected, remaining = allocation
+        if any(
+            self.op_data.get_current_room(room, True) != row
+            for room, row in expected.items()
+        ) or any(
+            room in remaining
+            for room, _ in reserved_slots | set(self.op_data.reserved_product_beds)
+        ):
+            return {}
+        for room, row in remaining.items():
+            if reserved_names.intersection(expected[room]):
+                return {}
+            for name in row:
+                if name == "Current":
+                    continue
+                op = self.op_data.operators.get(name)
+                if (
+                    name in reserved_names
+                    or op is None
+                    or (op.current_room and op.current_room not in remaining)
+                ):
+                    return {}
+        return remaining
 
     def arrange_release_dorm(self):
         """执行队列中的合并清退；失败只重试尚未完成的房间。"""
@@ -4938,6 +4997,7 @@ class BaseSchedulerSolver(
             return result, get_time
         finally:
             readings = self.__dict__.pop("_release_dorm_readings", {})
+            allocation = self.__dict__.pop("_release_allocation", None)
             # 成功也可能保留原住客；只用已完成房间的前后驻员触发分床。
             previous_arrangements = {
                 room: names
@@ -4953,9 +5013,16 @@ class BaseSchedulerSolver(
                     for index, name in enumerate(names)
                     if name != "Current"
                 )
+            remaining = (
+                self._remaining_release_moves(
+                    allocation, reserved_names, reserved_slots
+                )
+                if completed and previous_arrangements
+                else {}
+            )
             rearranged = prioritize_new_dorm_recovery(
                 self.op_data,
-                {},
+                remaining,
                 reserved_slots,
                 reserved_names=reserved_names,
                 previous_arrangements=previous_arrangements,
