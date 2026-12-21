@@ -912,8 +912,78 @@ def test_fourth_work_deadline_uses_the_capture_with_the_complete_clock(
     s.swipe.assert_called_once()
 
 
+@pytest.fixture
+def resting_status():
+    from pathlib import Path
+
+    path = Path(__file__).parent / "fixtures/selection/room_empty_top_20261020.jpg"
+    return cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)[685:727, 1470:1620]
+
+
+@pytest.mark.parametrize("calculated", [False, True])
+def test_saved_central_frame_skips_only_the_resting_resident_with_a_blank_timer(
+    five_slot_room, resting_status, calculated
+):
+    s, captured, written, names, ready = five_slot_room(True)
+    s.op_data.mood_calculation_enabled = calculated
+    s.op_data.true_exhaust_room = {"central"}
+    s._log_room_mood = Mock()
+    s.recog.gray[664:706, 1470:1620] = resting_status
+    s.recog.gray[668:703, 1650:1780] = 137
+    # 第五岗保留同样的状态文字，但计时栏有白色笔画，仍须读取倒计时。
+    s.recog.gray[873:915, 1470:1620] = resting_status
+    s.recog.gray[883:905, 1662:1665] = 255
+
+    rows = s._read_room_mood("central", force_mood=True)
+
+    assert [row["agent"] for row in rows] == names
+    assert written[3] == (names[3], 14, 3, True)
+    assert "time" not in rows[3]
+    assert rows[4]["time"] == ready + timedelta(hours=1, seconds=5)
+    assert captured == [True, False]
+    s.read_time.assert_not_called()
+
+
+@pytest.mark.parametrize("footer", [False, True])
+def test_resting_central_resident_keeps_mood_without_exhaustion_deadline(
+    central_fourth, resting_status, monkeypatch, footer
+):
+    from arknights_mower.solvers import record
+
+    s, install, upper, lower = central_fourth
+    if not footer:
+        upper[1003:1060, 1595:] = 0
+    lower[664:706, 1470:1620] = resting_status
+    lower[668:703, 1650:1780] = 137
+    lower[615, 1470:1780] = 0
+    lower[615, 1470:1730] = 255
+    install(upper)
+    monkeypatch.setattr(record, "save_agent_action", Mock())
+    s.op_data.update_detail.side_effect = Operators.update_detail.__get__(s.op_data)
+    op = s.op_data.operators["维什戴尔"]
+    op.exhaust_time = op.time_stamp + timedelta(days=2)
+    op.mood, op.depletion_rate = 21, 0.5
+    op.time_stamp -= timedelta(hours=1)
+
+    rows = s._read_room_mood("central", strict_observation=True)
+
+    assert rows[3]["agent"] == op.name
+    assert rows[3]["mood"] == op.mood == pytest.approx(260 * 24 / 310)
+    assert (op.current_room, op.current_index) == ("central", 3)
+    assert op.depletion_rate == 0.5 and not op.work_rate_sample_eligible
+    assert "time" not in rows[3] and op.exhaust_time is None
+    assert all(c.args[1] != 3 for c in s.op_data.refresh_dorm_time.call_args_list)
+    assert all(
+        c.kwargs.get("cord") != ((1650, 668), (1780, 703))
+        for c in s.read_screen.call_args_list
+    )
+    assert rows[2]["time"] > s.recog.capture_started_at
+    s.swipe.assert_called_once()
+
+
 @pytest.mark.parametrize(
-    "footer,outcome", [(True, "changed"), (True, "masked"), (False, "masked")]
+    "footer,outcome",
+    [(True, "changed"), (True, "masked"), (False, "masked"), (False, "blank")],
 )
 def test_unknown_fourth_work_deadline_preserves_the_previous_observation(
     central_fourth, frame, footer, outcome
@@ -923,6 +993,8 @@ def test_unknown_fourth_work_deadline_preserves_the_previous_observation(
         upper[1003:1060, 1595:] = 0
     if outcome == "changed":
         lower[557:612, 1460:1785] = frame("b102-initial")[160:215, 1460:1785]
+    elif outcome == "blank":
+        lower[668:703, 1650:1780] = 137
     else:
         lower[668:703, 1650:1780] = upper[898:933, 1650:1780]
     install(upper)

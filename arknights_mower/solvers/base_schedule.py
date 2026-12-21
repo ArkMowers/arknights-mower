@@ -1413,13 +1413,15 @@ class BaseSchedulerSolver(
         return datetime.now() + timedelta(seconds=remaining)
 
     @staticmethod
-    def _room_slot_distracted(gray, top):
+    def _room_slot_has_status(gray, top, resource, threshold=0.95):
         # 只匹配心情下方的状态文字，排除头像上的同名提示和右侧倒计时。
         status = gray[top + 132 : top + 174, 1470:1620]
-        template = loadres("infra_distracted", gray=True)
+        template = loadres(resource, gray=True)
         if status.shape[0] < template.shape[0] or status.shape[1] < template.shape[1]:
             return False
-        return cv2.matchTemplate(status, template, cv2.TM_CCOEFF_NORMED).max() >= 0.95
+        return (
+            cv2.matchTemplate(status, template, cv2.TM_CCOEFF_NORMED).max() >= threshold
+        )
 
     def read_operator_time(self, room, index, cord):
         """从采集时刻计算倒计时终点。宿舍读时失败时保留待核实的恢复期限。"""
@@ -22197,6 +22199,7 @@ class BaseSchedulerSolver(
             update_time = False
             working_time = None
             slot_deadline = None
+            resting_in_central = False
             unconfirmed_full_mood = False
             if _name != "":
                 if _name not in self.op_data.operators.keys() and _name in agent_list:
@@ -22349,7 +22352,9 @@ class BaseSchedulerSolver(
                 if verify_working_zero:
                     if overview is not None:
                         working_time = read_slot_time(i, _name)
-                    elif self._room_slot_distracted(gray, slot_y[i][0]):
+                    elif self._room_slot_has_status(
+                        gray, slot_y[i][0], "infra_distracted"
+                    ):
                         sampled_at = (
                             lower_captured_at
                             if saved
@@ -22393,7 +22398,19 @@ class BaseSchedulerSolver(
                             needs_time = not retained and (
                                 needs_time or update_time or unconfirmed_full_mood
                             )
-                if needs_time and slot_deadline is None:
+                resting_in_central = (
+                    room == "central"
+                    and detail
+                    and update_time
+                    and 0 < _mood <= 24
+                    and resident_timer_is_blank(
+                        cropimg(gray, time_p[i]), time_p[i][0][1]
+                    )
+                    and self._room_slot_has_status(
+                        gray, slot_y[i][0], "infra_resting", threshold=0.90
+                    )
+                )
+                if needs_time and slot_deadline is None and not resting_in_central:
                     slot_deadline = read_slot_time(
                         i, _name, same_frame_only=edge_fourth
                     )
@@ -22487,7 +22504,9 @@ class BaseSchedulerSolver(
                 )
                 if charge_transition:
                     record_kwargs["preserve_depletion_rate"] = True
-                if overview is not None and update_time:
+                if resting_in_central:
+                    record_kwargs["learn_work_rate"] = False
+                elif overview is not None and update_time:
                     # 整数心情跨档不能证明实际消耗了一整点。
                     record_kwargs["learn_work_rate"] = overview.slots[
                         i
@@ -22577,6 +22596,7 @@ class BaseSchedulerSolver(
                     continue
             if (
                 i in read_time_index
+                and not resting_in_central
                 and _name != ""
                 and room != "recycle"
                 and not (
