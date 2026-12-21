@@ -968,6 +968,20 @@ class Device:
         for marker in ("Application Not Responding: ", "Application Error: "):
             _, error_marker, package = focus.partition(marker)
             if error_marker:
+                # 控件读取和关闭点击都没有指定显示屏，只能在唯一的默认屏上操作。
+                if (
+                    package == "com.android.systemui"
+                    and self.profile.preset_id == "windows.mumu12"
+                    and (
+                        windows[0][0] != "0"
+                        or output.count("Display: mDisplayId=") != 1
+                        or output.count("mCurrentFocus=") != 1
+                        or output.count("mTopFocusedDisplayId=") > 1
+                    )
+                ):
+                    raise DeviceRecoveryError(
+                        "无法确认 MuMu 只有默认显示屏，尚未发送系统界面错误弹窗的关闭点击"
+                    )
                 return error_marker + package
         return focus.split(" ")[-1]
 

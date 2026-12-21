@@ -7,6 +7,8 @@ import {
   editedDevicePatch,
   presetLabels
 } from '../src/utils/deviceSettings.js'
+import SettingsGroup from '../src/configuration/kit/SettingsGroup.vue'
+import SettingsRow from '../src/configuration/kit/SettingsRow.vue'
 import DeviceProfileField from '../src/components/DeviceProfileField.vue'
 import HelpText from '../src/components/HelpText.vue'
 import WaitingSceneEditor from './WaitingSceneEditor.vue'
@@ -27,6 +29,8 @@ const error = ref('')
 const discovery = ref(null)
 const testResult = ref(null)
 const testing = ref(false)
+const detecting = ref(false)
+const saving = ref(false)
 const confirmedSerial = ref(null)
 const manualConfirmation = ref(null)
 const advanced = ref(false)
@@ -114,12 +118,22 @@ const deviceState = computed(() =>
     result:
       testResult.value ||
       (discovery.value ? { ...discovery.value, kind: discovery.value.kind || 'discovery' } : null),
-    busy: pending.value,
+    busy: detecting.value || testing.value,
     advanced: true,
     selectedKey: selectedKey.value,
     confirmedPackage: profile.value.game_package
   })
 )
+const connectionStatus = computed(() => {
+  if (testing.value) return '正在测试连接'
+  if (
+    discovery.value &&
+    !testResult.value &&
+    (preflightResult.value ? confirmedSerial.value : selectedKey.value)
+  )
+    return '已选择，未测试连接'
+  return deviceState.value.statusDisplayLabel
+})
 const profileKeys = computed(
   () =>
     new Set(
@@ -133,12 +147,19 @@ function fieldSource(key) {
   if (overrideKeys.value.includes(key)) return usesLocalValue(key) ? '本实例值' : '来自通用设置'
   return !editableField(key) ? '来自通用设置' : '本实例值'
 }
+const packageOptions = computed(() => {
+  const definition = fields.value.find(({ key }) => key === 'device.game_package')
+  if (!definition || definition.read_only) return []
+  const detected = deviceState.value.fields.find(({ key }) => key === 'game_package')
+  return detected?.options ?? (definition.options ? options(definition) : [])
+})
 const profileFields = computed(() =>
   deviceState.value.fields.flatMap((field) => {
     const definition = fields.value.find(({ key }) => key === `device.${field.key}`)
-    if (!definition || definition.read_only) return []
+    if (!definition || definition.read_only || field.key === 'game_package') return []
     const repair = testResult.value?.error?.fields || discovery.value?.error?.fields || []
-    if (!advanced.value && !['preset_id', ...repair].includes(field.key)) return []
+    const showPreset = field.key === 'preset_id' && !sharedConfiguration.value
+    if (!advanced.value && !showPreset && !repair.includes(field.key)) return []
     return [
       {
         ...field,
@@ -169,6 +190,7 @@ const additionalFields = computed(() =>
     (field) =>
       !profileKeys.value.has(field.key) &&
       ![
+        'device.game_package',
         'device.instance_id',
         'device.mumu_app_index',
         'device.instance_name',
@@ -177,7 +199,25 @@ const additionalFields = computed(() =>
       ].includes(field.key)
   )
 )
-const groups = computed(() => [...new Set(additionalFields.value.map((field) => field.group))])
+const advancedGroups = ['模拟器与设备', '连接恢复', '性能', '运行参数']
+const groups = computed(() => {
+  const grouped = new Map()
+  for (const field of additionalFields.value) {
+    if (!advanced.value && advancedGroups.includes(field.group)) continue
+    if (!grouped.has(field.group)) grouped.set(field.group, [])
+    grouped.get(field.group).push(field)
+  }
+  return Array.from(grouped, ([name, items]) => {
+    const sources = items.map(({ key }) =>
+      overrideKeys.value.includes(key) ? '' : fieldSource(key)
+    )
+    return {
+      name,
+      items,
+      source: sources.every((source) => source === sources[0]) ? sources[0] : ''
+    }
+  })
+})
 const discardedFields = computed(() =>
   fields.value
     .filter(
@@ -427,6 +467,7 @@ async function detect() {
   testResult.value = null
   selectedKey.value = null
   pending.value = true
+  detecting.value = true
   error.value = ''
   discovery.value = null
   try {
@@ -438,6 +479,7 @@ async function detect() {
     error.value = reason?.message || '无法检测设备'
   } finally {
     pending.value = false
+    detecting.value = false
   }
 }
 
@@ -552,6 +594,7 @@ async function confirmManual() {
 
 async function performSave() {
   pending.value = true
+  saving.value = true
   error.value = ''
   try {
     const args = [props.idx, { ...changes.value }, props.target, original.value]
@@ -565,6 +608,7 @@ async function performSave() {
     error.value = reason?.message || '无法保存设备配置'
   } finally {
     pending.value = false
+    saving.value = false
   }
 }
 
@@ -576,108 +620,64 @@ onUnmounted(() => {
 
 <template>
   <div class="device-editor">
-    <div class="device-summary" v-if="original">
-      <div class="device-title-row">
-        <strong>{{ deviceState.presetTitle }}</strong>
-        <n-tag size="small" :type="deviceState.statusTagType">{{
-          selectedKey && !preflightResult && !testResult
-            ? '已选择，未测试连接'
-            : deviceState.statusDisplayLabel
-        }}</n-tag>
-        <n-tag v-if="hasChanges" size="small" type="warning">未保存</n-tag>
-      </div>
-      <p>
-        {{ target.name }} ·
-        {{ profile.instance_name || profile.instance_id || '尚未选择模拟器实例' }}
-      </p>
-      <n-text depth="3"
-        >ADB 地址：{{ testResult?.serial || profile.last_serial || '待连接验证' }}</n-text
-      >
-    </div>
-    <n-text depth="3">配置保存后下次启动生效。检测与选择不会启动模拟器，也不会自动保存。</n-text>
-    <n-alert v-if="draft['device.mumu_manual_serial']" type="warning" :show-icon="false">
-      请确认手动地址属于当前 MuMu
-      实例。端口可能变化或被其他实例复用，地址错误时任务可能操作其他账号。管理器未提供或复用创建时间时，无法识别同名实例被替换；手动地址不能使用
-      MuMu IPC。
-    </n-alert>
-    <n-alert v-if="error" type="error"
-      >{{ error
-      }}<template #action
-        ><n-button :disabled="pending" @click="load">重新加载</n-button></template
-      ></n-alert
-    >
     <n-skeleton v-if="!original && pending" :height="160" />
-    <n-form-item
-      v-if="original && policySupported"
-      label="独立配置"
-      label-placement="left"
-      :show-feedback="false"
-    >
-      <n-switch
-        :value="independentConfiguration"
-        :disabled="disabled"
-        aria-label="独立配置"
-        @update:value="requestIndependent"
-      />
-    </n-form-item>
-    <n-alert
-      v-if="original && policySupported && !independentConfiguration"
-      type="info"
-      :show-icon="false"
-    >
-      连接参数来自通用设置。开启独立配置后，可为此实例单独设置。
-    </n-alert>
-    <n-text v-else-if="original && policySupported" depth="3">
-      连接参数仅应用于此实例，下次启动生效。
-    </n-text>
-    <div v-if="original" class="device-editor-fields">
-      <section class="device-primary-fields" aria-label="设备连接">
-        <n-grid cols="2" :x-gap="16" :y-gap="4">
-          <n-gi v-for="field in profileFields" :key="field.key" :span="field.span || 1"
-            ><DeviceProfileField :field="field" @edit="editProfile" @browse="browseProfile"
-          /></n-gi>
-        </n-grid>
-        <n-alert
-          v-if="testResult"
-          :type="testResult.ok ? 'success' : 'warning'"
-          :show-icon="true"
-          role="status"
+    <div v-if="original" class="device-editor-fields settings-stack">
+      <SettingsGroup title="连接目标">
+        <template v-if="policySupported" #actions>
+          <span>独立配置</span>
+          <HelpText
+            >开启后可为此实例单独设置连接、性能和运行参数。关闭后使用通用设置，仍可单独选择模拟器实例和游戏服务器。</HelpText
+          >
+          <n-switch
+            :value="independentConfiguration"
+            :disabled="disabled"
+            aria-label="独立配置"
+            @update:value="requestIndependent"
+          />
+        </template>
+        <SettingsRow>
+          <template #label>
+            <span class="target-name">{{
+              [deviceState.presetTitle, profile.instance_name || profile.instance_id]
+                .filter(Boolean)
+                .join(' · ')
+            }}</span>
+            <n-tag size="small" :type="deviceState.statusTagType">{{ connectionStatus }}</n-tag>
+            <HelpText
+              >检测与选择不会启动模拟器，也不会自动保存。测试连接前请先启动模拟器。</HelpText
+            >
+          </template>
+          <template #description>
+            {{ sharedConfiguration ? '预设来自通用设置 · ' : '' }}ADB 地址：{{
+              testResult?.serial ||
+              profile.mumu_manual_serial ||
+              profile.last_serial ||
+              '待连接验证'
+            }}
+          </template>
+          <n-button :disabled="disabled" :loading="detecting" @click="detect"
+            >检测可用实例</n-button
+          >
+          <n-button secondary :aria-expanded="advanced" @click="advanced = !advanced">{{
+            advanced ? '收起高级设置' : '高级设置'
+          }}</n-button>
+        </SettingsRow>
+        <SettingsRow
+          v-if="candidateOptions.length"
+          :label="preflightResult ? '选择 ADB 地址' : '选择模拟器实例'"
         >
-          {{
-            testResult.ok
-              ? `连接测试通过。设备、游戏包与截图检查正常。${hasChanges ? '修改仍需手动保存。' : ''}`
-              : ['instance_stopped', 'start_confirmation_required'].includes(testResult.error?.code)
-                ? '所选模拟器实例尚未启动，请在模拟器中启动后再测试连接。'
-                : testResult.error?.message || '连接测试未通过，请检查所选设备。'
-          }}
-        </n-alert>
-        <n-space vertical>
-          <n-space align="center">
-            <n-button type="primary" :disabled="disabled" :loading="pending" @click="detect"
-              >检测可用实例</n-button
-            >
-            <n-button
-              :disabled="disabled || typeof api.test_device_settings !== 'function'"
-              :loading="testing"
-              @click="testConnection"
-              >测试连接</n-button
-            >
-            <n-button quaternary :aria-expanded="advanced" @click="advanced = !advanced">{{
-              advanced ? '收起高级设置' : '高级设置'
-            }}</n-button>
-          </n-space>
           <n-select
-            v-if="candidateOptions.length"
             :value="preflightResult ? confirmedSerial : selectedKey"
-            aria-label="选择实例"
-            :placeholder="preflightResult ? '选择明确的 ADB 连接地址' : '选择明确的模拟器实例'"
+            :aria-label="preflightResult ? '选择 ADB 地址' : '选择模拟器实例'"
+            placeholder="请选择检测结果"
             :disabled="disabled"
             :options="candidateOptions"
+            :consistent-menu-width="false"
             @update:value="selectCandidate"
           />
-          <n-text v-if="discovery?.candidates?.length" depth="3"
-            >选择后仍需保存；检测与选择不会改写配置或启动模拟器。</n-text
-          >
+        </SettingsRow>
+        <n-space vertical class="connection-feedback">
+          <n-text v-if="discovery?.candidates?.length" depth="3">选择后请测试连接并保存。</n-text>
           <n-alert v-if="discovery?.error" type="warning">{{ discovery.error.message }}</n-alert>
           <n-text v-else-if="discovery && !discovery.candidates?.length">{{
             discovery.ok ? '已完成当前设备检测。' : '未找到可选实例，请检查模拟器安装路径。'
@@ -718,126 +718,182 @@ onUnmounted(() => {
             </n-text>
           </n-space>
         </n-space>
-
-        <n-divider title-placement="left">截图与触控</n-divider>
-        <n-grid cols="2" :x-gap="16" :y-gap="4">
-          <n-gi v-for="field in backendFields" :key="field.key" :span="field.span || 1"
-            ><DeviceProfileField :field="field" @edit="editProfile"
-          /></n-gi>
-        </n-grid>
-      </section>
-      <n-collapse :default-expanded-names="['截图与触控', '游戏启动与空闲', '实例启动']">
-        <n-collapse-item
-          v-for="group in groups.filter(
-            (name) => advanced || !['模拟器与设备', '连接恢复', '性能', '运行参数'].includes(name)
-          )"
-          :key="group"
-          :title="group === '截图与触控' ? '更多截图与连接选项' : group"
-          :name="group"
+        <n-form
+          v-if="profileFields.length"
+          class="settings-block device-editor-grid"
+          label-placement="top"
+          :show-feedback="false"
         >
-          <n-form label-placement="top" :show-feedback="false">
-            <div class="device-editor-grid">
-              <n-form-item
-                v-for="field in additionalFields.filter((item) => item.group === group)"
-                :key="field.key"
-                :class="{
-                  'device-editor-wide':
-                    ['file', 'directory', 'waiting_scene'].includes(field.kind) ||
-                    field.key.endsWith('.command')
-                }"
-              >
-                <template #label
-                  ><span>{{ field.label }}</span
-                  ><HelpText v-if="field.help">{{ field.help }}</HelpText></template
-                >
-                <div class="device-editor-field-value">
-                  <n-text v-if="fieldSource(field.key)" depth="3" class="field-source">{{
-                    fieldSource(field.key)
-                  }}</n-text>
-                  <n-select
-                    v-if="overrideKeys.includes(field.key)"
-                    :value="usesLocalValue(field.key) ? 'local' : 'common'"
-                    :options="[
-                      { value: 'common', label: '使用通用设置' },
-                      { value: 'local', label: '使用本实例值' }
-                    ]"
-                    :disabled="disabled"
-                    :aria-label="`${field.label}配置来源`"
-                    @update:value="(value) => setLocalValue(field.key, value === 'local')"
-                  />
-                  <n-select
-                    v-if="field.kind === 'idle_action'"
-                    :value="idleAction(draft)"
-                    :options="idleOptions(draft)"
-                    :consistent-menu-width="false"
-                    :disabled="disabled || !editableField(field.key)"
-                    :aria-label="field.label"
-                    @update:value="editIdleAction"
-                  />
-                  <WaitingSceneEditor
-                    v-else-if="field.kind === 'waiting_scene'"
-                    :field="field"
-                    :value="draft[field.key]"
-                    :disabled="disabled || !editableField(field.key)"
-                    @update:value="(value) => edit(field.key, value)"
-                  />
-                  <n-switch
-                    v-else-if="field.kind === 'boolean'"
-                    :value="draft[field.key]"
-                    :disabled="disabled || !editableField(field.key)"
-                    :aria-label="field.label"
-                    @update:value="(value) => edit(field.key, value)"
-                  />
-                  <n-select
-                    v-else-if="field.kind === 'select'"
-                    :value="draft[field.key]"
-                    :options="options(field)"
-                    :consistent-menu-width="false"
-                    :disabled="disabled || !editableField(field.key)"
-                    :aria-label="field.label"
-                    @update:value="(value) => edit(field.key, value)"
-                  />
-                  <n-input-number
-                    v-else-if="['integer', 'number'].includes(field.kind)"
-                    :value="draft[field.key]"
-                    :min="field.min ?? 0"
-                    :max="field.max"
-                    :precision="field.kind === 'integer' ? 0 : undefined"
-                    :disabled="disabled || !editableField(field.key)"
-                    :aria-label="field.label"
-                    @update:value="(value) => edit(field.key, value)"
-                  />
-                  <n-input-group v-else>
-                    <n-input
-                      :value="draft[field.key]"
-                      :type="field.key.endsWith('.command') ? 'textarea' : 'text'"
-                      :autosize="{ minRows: 1, maxRows: 6 }"
-                      placeholder="未设置"
-                      :disabled="disabled || !editableField(field.key)"
-                      :aria-label="field.label"
-                      @update:value="(value) => edit(field.key, value)"
-                    />
-                    <n-button
-                      v-if="['file', 'directory'].includes(field.kind)"
-                      :disabled="disabled || !editableField(field.key)"
-                      @click="browse(field)"
-                      >选择</n-button
-                    >
-                  </n-input-group>
-                </div>
-              </n-form-item>
-            </div>
-          </n-form>
-        </n-collapse-item>
-      </n-collapse>
+          <DeviceProfileField
+            v-for="field in profileFields"
+            :key="field.key"
+            :class="{ 'device-editor-wide': field.span === 2 }"
+            :field="field"
+            @edit="editProfile"
+            @browse="browseProfile"
+          />
+        </n-form>
+        <div v-if="profile.mumu_manual_serial" class="settings-block">
+          <n-alert type="warning" :show-icon="false">
+            请确认手动地址属于当前 MuMu
+            实例。端口可能变化或被其他实例复用，地址错误时任务可能操作其他账号。管理器未提供或复用创建时间时，无法识别同名实例被替换。手动地址不能使用
+            MuMu IPC。
+          </n-alert>
+        </div>
+        <SettingsRow v-if="packageOptions.length" label="游戏服务器">
+          <n-select
+            aria-label="游戏服务器"
+            :value="profile.game_package || null"
+            :options="packageOptions"
+            :consistent-menu-width="false"
+            :disabled="disabled || !editableField('device.game_package')"
+            @update:value="(value) => editProfile('game_package', value)"
+          />
+        </SettingsRow>
+      </SettingsGroup>
+      <SettingsGroup v-if="backendFields.length" title="截图与触控">
+        <template v-if="backendFields[0].source" #actions
+          ><n-text depth="3">{{ backendFields[0].source }}</n-text></template
+        >
+        <SettingsRow v-for="field in backendFields" :key="field.key">
+          <template #label
+            >{{ field.label }}<HelpText v-if="field.help">{{ field.help }}</HelpText></template
+          >
+          <n-select
+            :aria-label="field.label"
+            :value="field.value"
+            :options="field.options"
+            :consistent-menu-width="false"
+            :disabled="field.disabled"
+            @update:value="(value) => editProfile(field.key, value)"
+          />
+        </SettingsRow>
+      </SettingsGroup>
+      <SettingsGroup
+        v-for="{ name, items, source } in groups"
+        :key="name"
+        :title="name === '截图与触控' ? '更多截图与连接选项' : name"
+      >
+        <template v-if="source" #actions
+          ><n-text depth="3">{{ source }}</n-text></template
+        >
+        <SettingsRow
+          v-for="field in items"
+          :key="field.key"
+          :description="source || overrideKeys.includes(field.key) ? '' : fieldSource(field.key)"
+          :stacked="
+            ['file', 'directory', 'waiting_scene'].includes(field.kind) ||
+            field.key.endsWith('.command')
+          "
+        >
+          <template #label
+            >{{ field.label }}<HelpText v-if="field.help">{{ field.help }}</HelpText></template
+          >
+          <n-select
+            v-if="overrideKeys.includes(field.key)"
+            class="field-source"
+            :consistent-menu-width="false"
+            :value="usesLocalValue(field.key) ? 'local' : 'common'"
+            :options="[
+              { value: 'common', label: '使用通用设置' },
+              { value: 'local', label: '使用本实例值' }
+            ]"
+            :disabled="disabled"
+            :aria-label="`${field.label}配置来源`"
+            @update:value="(value) => setLocalValue(field.key, value === 'local')"
+          />
+          <n-select
+            v-if="field.kind === 'idle_action'"
+            :value="idleAction(draft)"
+            :options="idleOptions(draft)"
+            :consistent-menu-width="false"
+            :disabled="disabled || !editableField(field.key)"
+            :aria-label="field.label"
+            @update:value="editIdleAction"
+          />
+          <WaitingSceneEditor
+            v-else-if="field.kind === 'waiting_scene'"
+            :field="field"
+            :value="draft[field.key]"
+            :disabled="disabled || !editableField(field.key)"
+            @update:value="(value) => edit(field.key, value)"
+          />
+          <n-switch
+            v-else-if="field.kind === 'boolean'"
+            :value="draft[field.key]"
+            :disabled="disabled || !editableField(field.key)"
+            :aria-label="field.label"
+            @update:value="(value) => edit(field.key, value)"
+          />
+          <n-select
+            v-else-if="field.kind === 'select'"
+            :value="draft[field.key]"
+            :options="options(field)"
+            :consistent-menu-width="false"
+            :disabled="disabled || !editableField(field.key)"
+            :aria-label="field.label"
+            @update:value="(value) => edit(field.key, value)"
+          />
+          <n-input-number
+            v-else-if="['integer', 'number'].includes(field.kind)"
+            :value="draft[field.key]"
+            :min="field.min ?? 0"
+            :max="field.max"
+            :precision="field.kind === 'integer' ? 0 : undefined"
+            :disabled="disabled || !editableField(field.key)"
+            :aria-label="field.label"
+            @update:value="(value) => edit(field.key, value)"
+          />
+          <n-input-group v-else>
+            <n-input
+              :value="draft[field.key]"
+              :type="field.key.endsWith('.command') ? 'textarea' : 'text'"
+              :autosize="{ minRows: 1, maxRows: 6 }"
+              placeholder="未设置"
+              :disabled="disabled || !editableField(field.key)"
+              :aria-label="field.label"
+              @update:value="(value) => edit(field.key, value)"
+            />
+            <n-button
+              v-if="['file', 'directory'].includes(field.kind)"
+              :disabled="disabled || !editableField(field.key)"
+              @click="browse(field)"
+              >选择</n-button
+            >
+          </n-input-group>
+        </SettingsRow>
+      </SettingsGroup>
     </div>
-    <div class="device-editor-actions">
-      <n-text depth="3" role="status"
-        >{{ hasChanges ? '有未保存的修改' : '当前显示已保存的配置' }} · 下次启动生效</n-text
-      >
-      <n-button type="primary" :loading="pending" :disabled="disabled || !hasChanges" @click="save"
-        >保存连接与启动配置</n-button
-      >
+    <div v-if="error || testResult" class="device-feedback">
+      <n-alert v-if="error" type="error">
+        {{ error }}
+        <template #action><n-button :disabled="pending" @click="load">重新加载</n-button></template>
+      </n-alert>
+      <n-alert v-else :type="testResult.ok ? 'success' : 'warning'" role="status">
+        {{
+          testResult.ok
+            ? '连接测试通过。设备、游戏包与截图检查正常。'
+            : ['instance_stopped', 'start_confirmation_required'].includes(testResult.error?.code)
+              ? '所选模拟器实例尚未启动，请在模拟器中启动后再测试连接。'
+              : testResult.error?.message || '连接测试未通过，请检查所选设备。'
+        }}
+      </n-alert>
+    </div>
+    <div v-if="original" class="device-editor-actions">
+      <n-text depth="3" role="status">{{
+        hasChanges ? '有未保存的修改，保存后下次启动生效' : '当前显示已保存的配置'
+      }}</n-text>
+      <n-space>
+        <n-button
+          :disabled="disabled || typeof api.test_device_settings !== 'function'"
+          :loading="testing"
+          @click="testConnection"
+          >测试连接</n-button
+        >
+        <n-button type="primary" :loading="saving" :disabled="disabled || !hasChanges" @click="save"
+          >保存连接与启动配置</n-button
+        >
+      </n-space>
     </div>
     <n-modal
       :show="!!manualConfirmation"
@@ -873,73 +929,61 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.device-summary {
-  padding: 16px 20px;
-  border-radius: 12px;
-  background: var(--mower-control-surface);
-}
-.device-summary p {
-  margin: 6px 0;
-}
-.device-title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.device-title-row strong {
-  font-size: 18px;
-}
-.device-primary-fields {
-  padding: 0 12px;
-}
-.field-source {
-  font-size: 12px;
-}
 .device-editor {
+  --settings-row-block: 10px;
+  --settings-row-inline: 16px;
+  --settings-control-width: 17rem;
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 150px);
   gap: 12px;
 }
 .device-editor-fields {
-  flex: 1;
-  min-height: 140px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
+  align-content: start;
+  gap: 18px;
+}
+.connection-feedback:not(:empty) {
+  padding: var(--settings-row-block) var(--settings-row-inline);
+}
+.target-name {
+  overflow-wrap: anywhere;
 }
 .device-editor-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  padding: 4px 2px 16px;
-}
-.device-editor-grid :deep(.n-input-group > .n-input) {
-  flex: 1;
-  min-width: 0;
-}
-.device-editor-grid :deep(.n-input-number) {
-  width: 100%;
-}
-.device-editor-field-value {
-  display: grid;
-  gap: 8px;
-  width: 100%;
+  gap: 12px 16px;
 }
 .device-editor-wide {
   grid-column: 1 / -1;
 }
-.device-editor > :not(.device-editor-fields) {
-  flex-shrink: 0;
+.device-editor-fields :deep(.n-input-group > .n-input) {
+  min-width: 0;
+  flex: 1;
+}
+.device-editor-fields :deep(.settings-row-control > .field-source) {
+  flex: 0 0 9rem;
+  width: 9rem;
+}
+.device-feedback {
+  flex: none;
+  max-height: 22dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .device-editor-actions {
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  padding-top: 16px;
+  gap: 8px 16px;
+  padding-top: 12px;
   border-top: 1px solid var(--mower-divider);
 }
-@media (max-width: 560px) {
+@container settings-group (max-width: 560px) {
   .device-editor-grid {
     grid-template-columns: minmax(0, 1fr);
   }
