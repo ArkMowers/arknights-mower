@@ -208,7 +208,6 @@ class AndroidRuntimeBuildTests(unittest.TestCase):
             "rapidocr/models/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
             "ddddocr/common_det.onnx",
             "ddddocr/common_old.onnx",
-            "pnnx/pnnx",
         )
         unused = (
             "rapidocr/models/PP-OCRv6_det_small.onnx",

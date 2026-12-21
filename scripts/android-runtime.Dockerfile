@@ -7,7 +7,6 @@ COPY scripts/prune_opencv.py /tmp/prune_opencv.py
 RUN python /tmp/gen_server_requirements.py /tmp/requirements.in /tmp/android-requirements.txt \
     && pip install --no-cache-dir -r /tmp/android-requirements.txt "$(grep '^onnxruntime==' /tmp/requirements.txt)" \
     && python -m pip check \
-    && python /tmp/prune_opencv.py \
-    && pip install --no-cache-dir --no-deps pnnx==20260526
+    && python /tmp/prune_opencv.py
 RUN mkdir -p /mower /mower-data /bridge /host-dev /host-proc && chmod 1777 /tmp
 WORKDIR /mower
