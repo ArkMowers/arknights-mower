@@ -244,6 +244,338 @@ class SoftwareAutoUpdateTests(unittest.TestCase):
             scheduler.sleeping = True
             self.assertFalse(update.running_trade_order(thread))
 
+    def test_manual_update_waits_before_stopping_any_instance(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.report = Mock()
+        updater.cancellable = True
+        records = [
+            {"kind": "instance", "id": "one", "running_trade_order": True},
+            {"kind": "instance", "id": "two", "running_trade_order": False},
+        ]
+        sequence = [(True, True), (False, True), (False, False)]
+
+        def advance(_):
+            self.assertFalse((self.state / "shutdown").exists())
+            for record, active in zip(records, sequence.pop(0)):
+                record["running_trade_order"] = active
+
+        with (
+            patch.object(worker, "instances", return_value=records),
+            patch.object(worker.time, "sleep", side_effect=advance),
+        ):
+            updater.wait_for_trade_orders()
+        self.assertFalse(sequence)
+        self.assertEqual(updater.report.call_args.args[0], "waiting_orders")
+        self.assertFalse((self.state / "shutdown").exists())
+
+    def test_manual_wait_accepts_force_only_for_live_waiting_job(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.work = self.state / "job"
+        updater.cancellable = True
+        updater.report = Mock()
+        records = [{"kind": "instance", "id": "mower", "running_trade_order": True}]
+        runtime.write_json(
+            self.state / "active/owner.json", {"id": "manual", "pid": os.getpid()}
+        )
+        with self.assertRaises(ValueError):
+            update.force_restart("manual")
+        runtime.write_json(
+            self.state / "status.json",
+            {"id": "manual", "status": "running", "phase": "waiting_orders"},
+        )
+        with self.assertRaises(ValueError):
+            update.force_restart("previous")
+        self.assertTrue(update.force_restart("manual")["ok"])
+        with (
+            patch.object(worker, "instances", return_value=records),
+            patch.object(worker, "registered_process_alive", return_value=False),
+            patch.object(worker, "wait_for_supervisor_release"),
+        ):
+            updater.wait_for_trade_orders()
+            updater.status = {}
+            updater.begin_install()
+            updater.stop_instances()
+        self.assertEqual(
+            runtime.read_json(self.state / "shutdown/mower.json"),
+            {"job": "manual", "force_restart": True},
+        )
+        self.assertNotIn("force", updater.job)
+
+    def test_force_accepted_after_last_order_is_honored_at_install_boundary(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.cancellable = True
+        updater.status = {}
+        updater.report = Mock()
+        runtime.write_json(
+            self.state / "active/owner.json", {"id": "manual", "pid": os.getpid()}
+        )
+        runtime.write_json(
+            self.state / "status.json",
+            {"id": "manual", "status": "running", "phase": "waiting_orders"},
+        )
+        with patch.object(worker, "instances", return_value=[]):
+            updater.wait_for_trade_orders()
+        update.force_restart("manual")
+        updater.begin_install()
+        self.assertTrue(updater.force_restart)
+        with self.assertRaises(ValueError):
+            update.force_restart("manual")
+
+    def rolling_worker(self):
+        path = self.state / "jobs" / ("a" * 32) / "job.json"
+        runtime.write_json(
+            path,
+            {
+                "id": path.parent.name,
+                "state_dir": str(self.state),
+                "root": str(self.state / "app"),
+                "version": "new",
+                "deployment": "release",
+            },
+        )
+        return worker.Worker(path)
+
+    def test_rolling_requires_multiple_instances_active_order_and_compatible_target(
+        self,
+    ):
+        updater = self.rolling_worker()
+        apps = [{"kind": "instance", "running_trade_order": True}]
+        updater.prepared = self.state / "prepared"
+        marker = updater.prepared / "_internal/arknights_mower/utils/update_runtime.py"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("ROLLING_UPDATE_PROTOCOL = 1")
+        with patch.object(worker, "instances", return_value=apps):
+            updater.prepare_rolling()
+            self.assertIsNone(updater.rolling_root)
+            apps.append({"kind": "instance"})
+            apps[0]["running_trade_order"] = False
+            updater.prepare_rolling()
+            self.assertIsNone(updater.rolling_root)
+            apps[0]["running_trade_order"] = True
+            marker.write_text("legacy")
+            updater.prepare_rolling()
+            self.assertIsNone(updater.rolling_root)
+            marker.write_text("ROLLING_UPDATE_PROTOCOL = 1")
+            updater.prepare_rolling()
+            self.assertTrue(
+                (updater.rolling_root / marker.relative_to(updater.prepared)).is_file()
+            )
+            self.assertEqual(
+                updater.command_for(
+                    {"kind": "instance", "space": "s", "name": "n"}, rolling=True
+                )[1:],
+                ["s", "n"],
+            )
+
+    def test_rolling_force_only_stops_remaining_old_instance_and_its_late_ocr(self):
+        updater = self.rolling_worker()
+        job = updater.job["id"]
+        runtime.write_json(
+            self.state / "active/owner.json", {"id": job, "pid": os.getpid()}
+        )
+        updater.rolling_root = self.state / "copy"
+        updater.begin_install()
+        with self.assertRaises(ValueError):
+            update.cancel(job)
+        old = [
+            {"kind": "instance", "id": name, "space": name}
+            for name in ("first", "last")
+        ]
+        late = {"kind": "ocr-worker", "id": "old-ocr"}
+        new = {"kind": "ocr-worker", "id": "new-ocr", "rolling_job": job}
+        shutdown = self.state / "shutdown"
+        alive = {"last", "old-ocr"}
+
+        def advance(_):
+            if "last" in alive:
+                request = runtime.read_json(shutdown / "last.json")
+                if request.get("force_restart"):
+                    alive.remove("last")
+                else:
+                    update.force_restart(job)
+                self.assertFalse((shutdown / "old-ocr.json").exists())
+            else:
+                self.assertTrue((shutdown / "old-ocr.json").exists())
+                alive.remove("old-ocr")
+
+        with (
+            patch.object(worker, "instances", side_effect=[old.copy(), [late, new]]),
+            patch.object(
+                worker,
+                "registered_process_alive",
+                side_effect=lambda r: r["id"] in alive,
+            ),
+            patch.object(worker, "wait_for_supervisor_release"),
+            patch.object(worker.time, "sleep", side_effect=advance),
+            patch.object(updater, "roll_released"),
+            patch.object(updater, "rolling_instances_ready", return_value=True),
+        ):
+            updater.stop_instances()
+        self.assertNotIn("force_restart", runtime.read_json(shutdown / "first.json"))
+        self.assertFalse((shutdown / "new-ocr.json").exists())
+        with self.assertRaises(ValueError):
+            update.force_restart(job)
+
+    def test_rollback_waits_for_claimed_exit_and_withdraws_unclaimed_order(self):
+        updater = self.rolling_worker()
+        job = updater.job["id"]
+        runtime.write_json(self.state / "active/rolling.json", {"id": job})
+        first, last = [{"id": name, "kind": "instance"} for name in ("first", "last")]
+        updater.original = [first, last]
+
+        def registration(record):
+            request = self.state / "shutdown" / f"{record['id']}.json"
+            runtime.write_json(request, {"job": job})
+            return SimpleNamespace(directory=self.state, request=request)
+
+        stopping = registration(first)
+        running = registration(last)
+        with runtime.submission_lock(self.state):
+            self.assertFalse(runtime.claim_rolling_shutdown(stopping, job))
+        self.assertTrue(runtime.claim_rolling_shutdown(stopping, job))
+        alive = [first, last]
+
+        def complete_exit(_):
+            self.assertTrue(stopping.request.is_file())
+            self.assertFalse(runtime.claim_rolling_shutdown(running, job))
+            self.assertFalse(runtime.claim_rolling_shutdown(running, None))
+            alive.remove(first)
+
+        with (
+            patch.object(
+                worker, "registered_process_alive", side_effect=lambda r: r in alive
+            ),
+            patch.object(worker, "instances", return_value=[]),
+            patch.object(worker, "wait_for_supervisor_release") as release,
+            patch.object(worker.time, "sleep", side_effect=complete_exit),
+        ):
+            updater.stop_rolling_replacements()
+            self.assertEqual(release.call_args.args[0], first)
+            self.assertEqual(updater.released_recovery_records(), ([first], 0))
+        self.assertEqual(alive, [last])
+
+    def test_retire_only_unused_matching_rolling_copies(self):
+        updater = self.rolling_worker()
+        updater.verified_restart = True
+        for key in "abcd":
+            work = self.state / "jobs" / (key * 32)
+            copy = work / "rolling"
+            copy.mkdir(parents=True)
+            info = copy.stat()
+            runtime.write_json(
+                work / "rolling-copy.json",
+                {
+                    "id": work.name,
+                    "root": str(updater.root),
+                    "identity": [info.st_dev, info.st_ino] if key != "c" else [0, 0],
+                },
+            )
+        with patch.object(
+            worker, "instances", return_value=[{"rolling_job": "b" * 32}]
+        ):
+            updater.retire_rolling_copies()
+        self.assertEqual(
+            {p.parent.name for p in (self.state / "jobs").glob("*/rolling")},
+            {"a" * 32, "b" * 32, "c" * 32},
+        )
+
+    def test_force_confirmed_between_poll_and_deadline_wins_in_both_modes(self):
+        for rolling in (False, True):
+            with self.subTest(rolling=rolling):
+                updater = self.rolling_worker()
+                job = updater.job["id"]
+                marker = self.state / "active/force-restart.json"
+                marker.unlink(missing_ok=True)
+                runtime.write_json(
+                    self.state / "active/owner.json", {"id": job, "pid": os.getpid()}
+                )
+                app = {"kind": "instance", "id": "old", "running_trade_order": True}
+                runtime.write_json(self.state / "instances/old.json", app)
+                clock = 0
+
+                def read(path, default=None):
+                    nonlocal clock
+                    result = runtime.read_json(path, default)
+                    if path == marker and not result:
+                        self.assertTrue(update.force_restart(job)["ok"])
+                        clock = 900
+                    return result
+
+                def exiting(_):
+                    return not runtime.read_json(
+                        self.state / "shutdown/old.json", {}
+                    ).get("force_restart")
+
+                if rolling:
+                    updater.rolling_root = self.state / "copy"
+                    updater.begin_install()
+                with (
+                    patch.object(worker, "instances", return_value=[app]),
+                    patch.object(worker, "read_json", side_effect=read),
+                    patch.object(
+                        worker, "registered_process_alive", side_effect=exiting
+                    ),
+                    patch.object(worker, "wait_for_supervisor_release"),
+                    patch.object(
+                        worker,
+                        "time",
+                        SimpleNamespace(
+                            monotonic=lambda: clock,
+                            time=time.time,
+                            sleep=Mock(side_effect=[None, None]),
+                        ),
+                    ),
+                    patch.object(updater, "roll_released"),
+                ):
+                    if not rolling:
+                        updater.wait_for_trade_orders()
+                        updater.begin_install()
+                    updater.stop_instances()
+                self.assertEqual(updater.stopped, [app])
+                self.assertFalse((self.state / "active/orders-expired.json").exists())
+                (self.state / "active/installing.json").unlink()
+                (self.state / "shutdown/old.json").unlink()
+
+    def test_force_after_timeout_is_rejected_before_status_refresh(self):
+        updater = self.rolling_worker()
+        job = updater.job["id"]
+        runtime.write_json(
+            self.state / "active/owner.json", {"id": job, "pid": os.getpid()}
+        )
+        updater.report("waiting_orders", "等待跑单")
+        with self.assertRaisesRegex(RuntimeError, "15 分钟"):
+            updater.confirm_or_expire_order_wait(0)
+        with self.assertRaises(ValueError):
+            update.force_restart(job)
+
+    def test_waiting_can_cancel_or_time_out_before_shutdown(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.cancellable = True
+        updater.report = Mock()
+        records = [{"kind": "instance", "running_trade_order": True}]
+        with (
+            patch.object(worker, "instances", return_value=records),
+            patch.object(
+                worker, "time", SimpleNamespace(monotonic=Mock(side_effect=[0, 900]))
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "15 分钟"):
+                updater.wait_for_trade_orders()
+            runtime.write_json(self.state / "active/cancel.json", {"id": "manual"})
+            with self.assertRaises(worker.UpdateCancelled):
+                updater.wait_for_trade_orders()
+            updater.job["automatic"] = True
+            updater.wait_for_trade_orders()
+        self.assertFalse((self.state / "shutdown").exists())
+
     def test_manual_install_keeps_ocr_alive_during_order_beyond_shutdown_budget(self):
         updater = object.__new__(worker.Worker)
         updater.job = {"id": "manual"}

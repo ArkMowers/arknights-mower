@@ -186,6 +186,32 @@ class ProcessControlTests(unittest.TestCase):
             [record["executable"], *record["argv"][1:]],
         )
 
+    def test_process_restart_preserves_rolling_origin_only_for_same_instance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            job = {"state_dir": directory, "id": "control", "action": "restart"}
+            runtime.write_json(
+                Path(directory) / "jobs/update/job.json",
+                {
+                    "id": "update",
+                    "root": directory,
+                    "data_root": directory,
+                    "commit": "target",
+                },
+            )
+            record = {"rolling_job": "update", "root": directory}
+            env = control.restart_environment(record, job)
+            self.assertEqual(env["MOWER_ROLLING_INSTALL"], directory)
+            self.assertEqual(env["MOWER_ROLLING_COMMIT"], "target")
+            with patch.dict(os.environ, env):
+                self.assertEqual(runtime.update_root(), Path(directory))
+                self.assertFalse(runtime.rolling_tasks_allowed())
+                self.assertFalse(
+                    any(
+                        k.startswith("MOWER_ROLLING_")
+                        for k in runtime.launch_environment({})
+                    )
+                )
+
     def test_restart_resume_uses_saved_task_mode(self):
         record = {"running": True, "background": False}
         resume = control.restart_environment(

@@ -41,14 +41,18 @@ if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
     _install_dir = _internal_dir.parent.resolve()
     _app_dir = _default_frozen_data_dir(_internal_dir)
 else:
-    _app_dir = find_git_root(Path(os.getcwd()).resolve())
+    _app_dir = (
+        Path(__file__).resolve().parents[2]
+        if os.getenv("MOWER_ROLLING_JOB")
+        else find_git_root(Path(os.getcwd()).resolve())
+    )
     if not _app_dir:
         _app_dir = Path(os.getcwd()).resolve()
     _internal_dir = _app_dir
     _install_dir = _internal_dir
 
 # Allow overriding the app data root so all @app paths can live in one bind-mounted folder.
-_data_dir_env = os.getenv("MOWER_DATA_DIR")
+_data_dir_env = os.getenv("MOWER_DATA_DIR") or os.getenv("MOWER_ROLLING_DATA")
 _data_dir = Path(_data_dir_env).expanduser().resolve() if _data_dir_env else _app_dir
 
 

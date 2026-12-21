@@ -47,6 +47,10 @@ const checking = ref(false)
 const error = ref('')
 const disconnected = ref(false)
 const cancelling = ref(false)
+const forcingRestart = ref(false)
+const waitingForOrders = computed(
+  () => job.value.status === 'running' && job.value.phase === 'waiting_orders'
+)
 const progressUrl = computed(() => {
   const token = axios.defaults.headers.common.token || ''
   return `${base}/progress#${new URLSearchParams({ token }).toString()}`
@@ -196,6 +200,8 @@ async function poll() {
     if (disposed) return
     if (!data.ok) throw new Error(data.message)
     if (job.value.id !== data.id || data.status !== 'running') cancelling.value = false
+    if (job.value.id !== data.id || data.phase !== 'waiting_orders' || data.status !== 'running')
+      forcingRestart.value = false
     job.value = data
     showLastCheck(data.last_check)
     disconnected.value = false
@@ -411,6 +417,41 @@ async function cancelUpdate() {
   }
 }
 
+function requestForceRestart() {
+  const id = job.value.id
+  if (!waitingForOrders.value || cancelling.value || forcingRestart.value) return
+  dialogs.warning({
+    title: '跳过跑单等待并重启更新？',
+    content: '将立即重启尚未更新的实例。正在跑单的实例可能漏单，或来不及恢复原班。',
+    positiveText: '确认强制重启',
+    negativeText: '继续等待',
+    autoFocus: false,
+    async onPositiveClick() {
+      if (
+        disposed ||
+        !waitingForOrders.value ||
+        job.value.id !== id ||
+        cancelling.value ||
+        forcingRestart.value
+      )
+        return
+      forcingRestart.value = true
+      try {
+        const { data } = await axios.post(
+          `${base}/force-restart`,
+          { id, confirm: true },
+          { headers, timeout: 5000 }
+        )
+        if (!data.ok) throw new Error(data.message)
+        messages.info(data.message)
+      } catch (err) {
+        forcingRestart.value = false
+        error.value = errorMessage(err)
+      }
+    }
+  })
+}
+
 async function requestForceUpdate() {
   if (!info.value?.force_supported || running.value || checking.value || !checked.value) return
   if (!checked.value.check_id) await checkUpdate()
@@ -563,9 +604,18 @@ onUnmounted(() => {
           >独立更新进度</n-button
         >
         <n-button
+          v-if="waitingForOrders"
+          size="small"
+          type="warning"
+          :disabled="cancelling || forcingRestart"
+          :loading="forcingRestart"
+          @click="requestForceRestart"
+          >强制重启更新</n-button
+        >
+        <n-button
           v-if="job.status === 'running'"
           size="small"
-          :disabled="!job.cancellable || cancelling"
+          :disabled="!job.cancellable || cancelling || forcingRestart"
           :loading="cancelling"
           @click="cancelUpdate"
           >取消更新</n-button
@@ -666,7 +716,7 @@ onUnmounted(() => {
       </n-form-item>
     </n-form>
     <p v-if="!compact && info?.capabilities?.silent_restart !== false" class="update-footnote">
-      软件更新会重启同一安装目录下的全部运行实例；原本运行中的实例保留已保存的心情、位置，以及跑单、专精换人等重要任务和未完成的补偿，按当前版本和排班重新生成普通任务；已停止的实例保持停止。配置、专精计划和数据库记录保留。在线更新和手动安装均使用上方的重启方式。
+      手动更新时，未跑单的实例先重启，跑单中的实例收单并恢复原班后再重启。目标版本不支持滚动更新时统一等待。重启后保留已保存的心情、位置、跑单、专精换人等重要任务和未完成的补偿，按当前版本和排班重新生成普通任务。已停止的实例保持停止。配置、专精计划和数据库记录保留。在线更新和手动安装均使用上方的重启方式。
     </p>
 
     <n-collapse

@@ -833,6 +833,20 @@ class RuntimeRegistrationTests(unittest.TestCase):
         registration.publish()
         self.assertTrue(runtime.read_json(registration.path)["running_trade_order"])
         self.assertFalse(registration.shutdown_requested())
+        job = "a" * 32
+        runtime.write_json(registration.request, {"job": job, "force_restart": True})
+        self.assertFalse(registration.shutdown_requested())
+        runtime.write_json(registration.directory / "active/owner.json", {"id": job})
+        runtime.write_json(
+            registration.directory / "jobs" / job / "job.json", {"id": job}
+        )
+        self.assertFalse(registration.shutdown_requested())
+        runtime.write_json(
+            registration.directory / "active/force-restart.json", {"id": job}
+        )
+        self.assertTrue(registration.shutdown_requested())
+        self.assertTrue(registration.force_restart_requested(job))
+        self.assertFalse(registration.force_restart_requested("b" * 32))
         runtime.write_json(registration.request, {"manager": True})
         self.assertTrue(registration.shutdown_requested())
         runtime.write_json(registration.request, {"job": "manual"})
