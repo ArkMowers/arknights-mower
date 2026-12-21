@@ -80,6 +80,8 @@ def test_launch_focus_and_stop_are_limited_to_one_user(index, user):
     run = d.client.run
     run.side_effect = [
         other,
+        other,
+        other,
         f"package:{GAME}\n".encode(),
         *([b"Success"] if user else []),
         b"Starting",
@@ -88,7 +90,9 @@ def test_launch_focus_and_stop_are_limited_to_one_user(index, user):
         b"",
         b"",
     ]
-    assert d.check_current_focus()
+    with patch("arknights_mower.utils.device.device.budget_sleep") as sleep:
+        assert d.check_current_focus()
+        assert sleep.call_count == 2
     assert not d.check_current_focus()
     d.exit()
     d.exit_after_task_stop()
@@ -98,6 +102,18 @@ def test_launch_focus_and_stop_are_limited_to_one_user(index, user):
         f"am start --user {user} -n {GAME}/{config.APP_ACTIVITY_NAME}",
         *[f"am force-stop --user {user} {GAME}"] * 2,
     ]
+
+
+@pytest.mark.parametrize(("index", "user"), [(0, 0), (2, 11)])
+def test_transient_app_focus_gap_is_rechecked_without_launching(index, user):
+    d = device(index)
+    run = d.client.run
+    run.side_effect = [window(10, 2), window(user, 5)]
+    with patch("arknights_mower.utils.device.device.budget_sleep") as sleep:
+        assert d.check_current_focus()
+        sleep.assert_called_once_with(0.2)
+    assert len(run.call_args_list) == 2
+    assert all(c.args[0].startswith("dumpsys window") for c in run.call_args_list)
 
 
 def test_single_display_or_missing_clone_never_targets_another_app():
@@ -116,16 +132,17 @@ def test_single_display_or_missing_clone_never_targets_another_app():
     d.client.run.assert_not_called()
 
 
-def test_preflight_probes_only_the_selected_user_and_package():
+@pytest.mark.parametrize(("index", "user"), [(0, 0), (3, 12)])
+def test_preflight_probes_only_the_selected_user_and_package(index, user):
     io = PreflightIO()
     io.host = "windows"
     io.targets = [(profile().last_serial, "device")]
     io.packages = Mock(return_value=[GAME + ".bilibili"])
     service = PreflightService(io)
-    assert service.check(profile(3)).error.code == "mumu_app_missing"
+    assert service.check(profile(index)).error.code == "mumu_app_missing"
     io.packages.return_value = [GAME]
-    assert service.check(profile(3)).ok
-    assert io.packages.call_args.kwargs == {"user": 12}
+    assert service.check(profile(index)).ok
+    assert io.packages.call_args.kwargs == {"user": user}
     io = ProductionPreflightIO()
     with patch.object(io, "_adb", return_value=f"package:{GAME}\n".encode()) as adb:
         assert io.packages("adb", "target", user=10) == [GAME]

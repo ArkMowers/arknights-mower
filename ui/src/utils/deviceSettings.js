@@ -867,7 +867,9 @@ export function deviceSettingsState({
           : errors.length
             ? '需要配置 / 修复'
             : result?.ok
-              ? '连接正常'
+              ? profile.mumu_app_index != null
+                ? '实例预检通过'
+                : '连接正常'
               : '尚未检测',
     message: messages.join('\n'),
     manualMumuWarning: manualMumu

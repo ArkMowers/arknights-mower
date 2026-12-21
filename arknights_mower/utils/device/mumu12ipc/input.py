@@ -58,7 +58,7 @@ def _input_worker(root, instance, package, new_coordinates, channel):
         pressed = set()
         channel.send(("ok", "", None))
         while True:
-            event, arguments = channel.recv()
+            event, arguments, *expected_display = channel.recv()
             if event not in _INPUT_EVENTS:
                 raise MuMuIpcError("MuMu IPC 收到未知输入事件")
             # 同一次滑动的连续按下、多指操作和抬起必须落在同一显示屏。
@@ -70,6 +70,10 @@ def _input_worker(root, instance, package, new_coordinates, channel):
                         ipc._display_id = bind_display(
                             ipc._dll, connection, package, require_game=True
                         )
+                        if expected_display and ipc._display_id != expected_display[0]:
+                            raise MuMuIpcError(
+                                "MuMu 应用显示屏已变化，未发送输入，请重新截图。"
+                            )
                     except MuMuIpcError as exc:
                         channel.send(("not_sent", str(exc), exc.return_code))
                         continue
@@ -116,6 +120,7 @@ class MuMuInputSession:
         self._process = None
         self._channel = None
         profile = getattr(device, "profile", config.conf.device).model_copy(deep=True)
+        self._app = MuMuApp.selected(profile)
         root, manager = resolve_mumu_paths(
             profile.installation_path, profile.manager_path
         )
@@ -158,9 +163,7 @@ class MuMuInputSession:
                     args=(
                         root,
                         profile.instance_id,
-                        MuMuApp.selected(profile)
-                        or profile.game_package
-                        or config.conf.APPNAME,
+                        self._app or profile.game_package or config.conf.APPNAME,
                         version >= (4, 1, 21),
                         child,
                     ),
@@ -211,10 +214,17 @@ class MuMuInputSession:
             pass
         try:
             self._check_open()
+            frame = getattr(self.device, "_mumu_frame", None) if self._app else None
             try:
-                self._channel.send((event, args))
+                command = (
+                    (event, args) if frame is None else (event, args, frame.display_id)
+                )
+                self._channel.send(command)
                 self._receive(deadline)
             except _InputNotSent:
+                if frame is not None:
+                    # 即使原显示屏编号再次出现，也要先取得新的画面。
+                    frame.display_id = None
                 raise
             except Exception as exc:
                 if isinstance(

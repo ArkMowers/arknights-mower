@@ -95,6 +95,19 @@ const showMumuApp = computed(
     Object.hasOwn(profile.value, 'mumu_app_index')
 )
 const appSelected = computed(() => profile.value.mumu_app_index != null)
+const appBindingFields = [
+  ...templateFields,
+  ...instanceFields,
+  ...derivedIdentityFields,
+  'device.adb_path',
+  'device.last_serial',
+  'device.screenshot_backend',
+  'device.touch_backend'
+]
+const appBindingChanged = computed(
+  () => appSelected.value && appBindingFields.some((key) => draft.value[key] !== initial.value[key])
+)
+const appTestRequired = computed(() => appBindingChanged.value && testResult.value?.ok !== true)
 const deviceState = computed(() =>
   deviceSettingsState({
     profile: profile.value,
@@ -209,7 +222,8 @@ const changes = computed(() =>
           : initial.value[key]
       return (
         patchField(key) &&
-        (JSON.stringify(value) !== JSON.stringify(baseline) ||
+        ((key === 'device.mumu_app_index' && appBindingChanged.value) ||
+          JSON.stringify(value) !== JSON.stringify(baseline) ||
           (key === 'device.last_serial' && confirmedSerial.value === value))
       )
     })
@@ -511,6 +525,10 @@ async function browse(field) {
 
 async function save() {
   if (disabled.value || !hasChanges.value) return
+  if (appTestRequired.value) {
+    error.value = '请先测试当前应用的连接，预检通过后再保存。'
+    return
+  }
   if (changes.value['device.mumu_manual_serial']?.trim()) {
     manualConfirmation.value = JSON.stringify({ changes: changes.value, policy: requestPolicy() })
     return
@@ -689,7 +707,9 @@ onUnmounted(() => {
             </n-space>
             <n-text v-if="appSelected" depth="3">
               编号只用于此实例。0 代表主应用，1 对应 N1，依此类推。请开启后台保活并重启模拟器，关闭
-              MAA 任务，测试连接后保存。
+              MAA
+              任务。预检只检查游戏安装、后台保活和实例画面。主应用和分身均在运行时检查独立显示屏。
+              <span v-if="appTestRequired">请先测试连接，预检通过后再保存。</span>
             </n-text>
             <n-text v-else-if="profile.screenshot_backend !== 'mumu_ipc'" depth="3">
               先在 MuMu 开启后台保活并重启，再{{

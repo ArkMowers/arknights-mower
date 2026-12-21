@@ -2574,3 +2574,15 @@ it('offers the installed server when a MuMu app is missing the chosen package', 
     { label: 'Bilibili 服', value: 'com.hypergryph.arknights.bilibili' }
   ])
 })
+
+it.each([0, 2])(
+  'distinguishes instance preflight from an independent display for app %i',
+  (index) => {
+    const state = deviceSettingsState({
+      profile: { ...profile, preset_id: 'windows.mumu12', mumu_app_index: index },
+      metadata: { host_platform: 'windows' },
+      result: { ok: true, kind: 'preflight' }
+    })
+    expect(state.statusDisplayLabel).toBe('实例预检通过')
+  }
+)

@@ -1046,3 +1046,54 @@ it('shows the current shared backends as soon as the app binding is cleared', as
   })
   expect(component.changes.value).toEqual({ 'device.mumu_app_index': null })
 })
+
+it('requires a successful preflight for the current app binding before saving', async () => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    mumu_app_index: 1
+  })
+  await loadPolicy()
+  component.editProfile('mumu_app_index', 2)
+  await component.save()
+  expect(component.error.value).toContain('测试')
+  api.test_device_settings = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValue({ ok: true })
+  await component.testConnection()
+  await component.save()
+  expect(api.update_device_settings).not.toHaveBeenCalled()
+  await component.testConnection()
+  expect(component.appTestRequired.value).toBe(false)
+  component.editProfile('mumu_app_index', 0)
+  await component.save()
+  expect(api.update_device_settings).not.toHaveBeenCalled()
+  await component.testConnection()
+  component.editProfile('game_package', 'com.hypergryph.arknights.bilibili')
+  await component.save()
+  expect(api.update_device_settings).not.toHaveBeenCalled()
+  component.editProfile('mumu_app_index', null)
+  await component.save()
+  expect(api.update_device_settings).toHaveBeenCalledOnce()
+})
+
+it('submits a reselected app number explicitly after changing the emulator instance', async () => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    mumu_app_index: 1
+  })
+  await loadPolicy()
+  component.editProfile('instance_id', '2')
+  component.editProfile('mumu_app_index', 1)
+  expect(component.appTestRequired.value).toBe(true)
+  api.test_device_settings = vi.fn(async () => ({ ok: true }))
+  await component.testConnection()
+  await component.save()
+  const tested = api.test_device_settings.mock.calls[0][1]
+  expect(tested).toMatchObject({ 'device.instance_id': '2', 'device.mumu_app_index': 1 })
+  expect(api.update_device_settings.mock.calls[0][1]).toEqual(tested)
+})

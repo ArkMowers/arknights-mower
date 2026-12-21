@@ -45,7 +45,10 @@ def _capture_worker(root, instance, package, frame_buffer, channel):
                 output=output,
                 repeated_capture=repeated_capture,
             )
-            channel.send(("ok", requested_at))
+            if isinstance(package, MuMuApp):
+                channel.send(("ok", requested_at, display))
+            else:
+                channel.send(("ok", requested_at))
             repeated_capture = True
     except (EOFError, BrokenPipeError):
         pass

@@ -933,6 +933,10 @@ class Device:
             capture_started_at=capture_started_at,
             capture_wall_ns=capture_wall_ns,
         )
+        # 恢复探针也会截图，只有交给识别器的画面能确定下一次手势的显示屏。
+        request = CaptureRequest.for_frame(img)
+        if request is not None and request.display_id is not None:
+            self._mumu_frame = request
         return None, img, gray
 
     def current_focus(self) -> str:
@@ -1614,6 +1618,11 @@ class Device:
             if MuMuApp.selected(self.profile):
                 if focus:
                     return False
+                # Activity 切换期间 mFocusedApp 可暂时为空。复查仍限定同一用户和游戏包。
+                for _ in range(2):
+                    budget_sleep(0.2)
+                    if self.current_focus():
+                        return True
                 self.launch()
                 self._wait_window_focus(require_game=True)
                 return True

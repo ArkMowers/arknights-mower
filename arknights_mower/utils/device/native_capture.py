@@ -104,12 +104,12 @@ class NativeCaptureSession:
                     failure.return_code = code
                     failure.actual_size = size
                     raise failure
-                _, requested_at = response
+                request = CaptureRequest(*response[1:])
                 self._remaining(deadline)
                 frame = (
                     np.frombuffer(self._buffer, np.uint8).reshape(1080, 1920, 3).copy()
                 )
-                return CaptureRequest(requested_at).received(frame)
+                return request.received(frame)
             except Exception as exc:
                 if isinstance(exc, (EOFError, BrokenPipeError)):
                     self._failure = self._error_type(
