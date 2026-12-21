@@ -8147,6 +8147,34 @@
         "MATERIAL",
         700199
     ],
+    "p_char_4240_roland": [
+        "p_char_4240_roland",
+        "p_char_4240_roland",
+        "罗兰的信物",
+        "MATERIAL",
+        700200
+    ],
+    "罗兰的信物": [
+        "p_char_4240_roland",
+        "p_char_4240_roland",
+        "罗兰的信物",
+        "MATERIAL",
+        700200
+    ],
+    "p_char_4241_renatu": [
+        "p_char_4241_renatu",
+        "p_char_4241_renatu",
+        "初旬的信物",
+        "MATERIAL",
+        700201
+    ],
+    "初旬的信物": [
+        "p_char_4241_renatu",
+        "p_char_4241_renatu",
+        "初旬的信物",
+        "MATERIAL",
+        700201
+    ],
     "p_char_103_angel": [
         "p_char_103_angel",
         "p_char_103_angel",
@@ -10106,6 +10134,20 @@
         "国度的信物",
         "MATERIAL",
         600140
+    ],
+    "p_char_4152_morphs": [
+        "p_char_4152_morphs",
+        "p_char_4152_morphs",
+        "莫菲丝的信物",
+        "MATERIAL",
+        600141
+    ],
+    "莫菲丝的信物": [
+        "p_char_4152_morphs",
+        "p_char_4152_morphs",
+        "莫菲丝的信物",
+        "MATERIAL",
+        600141
     ],
     "class_p_char_123_fang": [
         "class_p_char_123_fang",
@@ -12738,47 +12780,5 @@
         "温泉度假村体验券",
         "MEMENTO",
         8000806
-    ],
-    "p_char_4240_roland": [
-        "p_char_4240_roland",
-        "p_char_4240_roland",
-        "罗兰的信物",
-        "MATERIAL",
-        700200
-    ],
-    "罗兰的信物": [
-        "p_char_4240_roland",
-        "p_char_4240_roland",
-        "罗兰的信物",
-        "MATERIAL",
-        700200
-    ],
-    "p_char_4241_renatu": [
-        "p_char_4241_renatu",
-        "p_char_4241_renatu",
-        "初旬的信物",
-        "MATERIAL",
-        700201
-    ],
-    "初旬的信物": [
-        "p_char_4241_renatu",
-        "p_char_4241_renatu",
-        "初旬的信物",
-        "MATERIAL",
-        700201
-    ],
-    "p_char_4152_morphs": [
-        "p_char_4152_morphs",
-        "p_char_4152_morphs",
-        "莫菲丝的信物",
-        "MATERIAL",
-        600141
-    ],
-    "莫菲丝的信物": [
-        "p_char_4152_morphs",
-        "p_char_4152_morphs",
-        "莫菲丝的信物",
-        "MATERIAL",
-        600141
     ]
 }
