@@ -3495,6 +3495,13 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
             state["confirmed"] = True
             invalidate()
 
+        def read_roster(names, *, quick_check):
+            self.assertTrue(quick_check)
+            self.assertEqual(names, ["但书"])
+            Clock.current += timedelta(seconds=2)
+            return names
+
+        solver.wait_for_arranged_agents = MagicMock(side_effect=read_roster)
         solver.recog.update.side_effect = invalidate
         solver.scene.return_value = Scene.INFRA_ARRANGE_ORDER
         solver.find.side_effect = find
@@ -3508,6 +3515,7 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
             BaseSchedulerSolver.tap_confirm(solver, room, {room: ["旧干员"]})
 
         self.assertEqual(taps, [confirm_at])
+        solver.wait_for_arranged_agents.assert_called_once()
         self.assertGreater(solver.sleep.call_count, 1)
         self.assertTrue(all(call.args[0] <= 3 for call in solver.sleep.call_args_list))
 

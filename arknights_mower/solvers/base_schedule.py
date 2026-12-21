@@ -18236,7 +18236,10 @@ class BaseSchedulerSolver(
         )
 
     def _wait_for_run_order_selection(self, room, seconds):
-        ready_at = monotonic() + seconds
+        started = monotonic()
+        ready_at = started + seconds
+        recheck_interval = 60
+        recheck_at = started + recheck_interval
         profile = self.performance_profile
         # 截图均值只用于安排确认前的取图，不改变确认时刻。
         capture = min(profile.transition_timeout, (config.screenshot_avg or 0) / 1000)
@@ -18251,22 +18254,45 @@ class BaseSchedulerSolver(
                 and not self.find("double_confirm/main")
                 and not self.find("arrange_confirm")
             ):
-                if deadline is not None:
-                    with self.observation_deadline(deadline):
+                now = monotonic()
+                # 长时间停在选人页时每分钟复核一次，临近确认不再主动发起复核。
+                check_by = now + 3 * profile.transition_timeout
+                periodic = (
+                    deadline is None and now >= recheck_at and check_by < ready_at
+                )
+                if periodic or deadline is not None:
+                    with self.observation_deadline(check_by if periodic else deadline):
                         self.require_agent_selection_page()
                         target = [name for name in self.task.plan[room] if name]
-                        if (
-                            self.wait_for_arranged_agents(target, quick_check=True)
-                            is None
-                        ):
+                        try:
+                            roster = self.wait_for_arranged_agents(
+                                target, quick_check=True
+                            )
+                        except AgentSelectionNotReady:
+                            if not periodic:
+                                raise
+                            # 复核中途可能出现联网遮罩，重新判场景，沿用本轮截止时间。
+                            deadline = check_by
+                            network_scenes = {Scene.CONNECTING, Scene.LOADING}
+                            self.recog.update()
+                            continue
+                        if roster is None:
                             self.choose_agent(
                                 self.task.plan[room], room, fast_mode=False
                             )
                     deadline = None
+                    recheck_at = monotonic() + recheck_interval
+                    if periodic and roster is not None:
+                        # 复核耗时计入本轮等待，避免错过确认前的取图时刻。
+                        pause = min(now + 3, ready_at - capture) - monotonic()
+                        if pause > 0:
+                            self.sleep(pause)
                     continue
-                remaining = ready_at - monotonic()
+                remaining = ready_at - now
                 if remaining <= 0:
                     return
+                # 仅在选人页仍符合预期且尚未到确认时刻时，刷新同场景计时。
+                self.recog.last_scene_time = datetime.now()
                 # 核对提前结束时，等到确认时刻再取新帧，避免按旧画面点击。
                 if remaining > capture:
                     remaining -= capture
@@ -18303,6 +18329,7 @@ class BaseSchedulerSolver(
                     self.task.plan[room], room, fast_mode=False, fresh_room_entry=True
                 )
             deadline = None
+            recheck_at = monotonic() + recheck_interval
 
     def _wait_for_run_order_network(self, scene, deadline, network_scenes):
         # 同一步导航或收单确认共用联网等待，补点和重新读屏不刷新预算。
