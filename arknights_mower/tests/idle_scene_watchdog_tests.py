@@ -328,7 +328,8 @@ def test_idle_lifecycle_uses_replacement_device_for_next_focus_check(
             assert handles[-2].client is None
             clients[-2].run.assert_not_called()
             clients[-1].run.assert_called_once_with(
-                "dumpsys window | grep mCurrentFocus"
+                "dumpsys window | grep -E "
+                "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId='"
             )
             assert not solver.sleeping
             assert not solver._simulator_closed_for_idle

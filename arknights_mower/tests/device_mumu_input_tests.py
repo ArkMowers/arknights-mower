@@ -218,14 +218,17 @@ class MuMuInputSessionTests(unittest.TestCase):
 
 
 class MuMuInputWorkerTests(unittest.TestCase):
-    def run_worker(self, commands, *, version="4.1.21", result=0):
+    def run_worker(self, commands, *, version="4.1.21", result=0, displays=None):
         channel = MagicMock()
         channel.recv.side_effect = [*commands, EOFError()]
         dll = MagicMock()
         dll.nemu_connect.return_value = 7
         dll.nemu_get_display_id.return_value = 0
+        dll.nemu_get_display_id.side_effect = displays
         dll.nemu_input_event_touch_down.return_value = result
         dll.nemu_input_event_touch_up.return_value = 0
+        dll.nemu_input_event_finger_touch_down.return_value = 0
+        dll.nemu_input_event_finger_touch_up.return_value = 0
         dll.nemu_input_event_key_down.return_value = 0
         dll.nemu_input_event_key_up.return_value = 0
         with (
@@ -240,6 +243,52 @@ class MuMuInputWorkerTests(unittest.TestCase):
                 channel,
             )
         return dll, channel
+
+    def test_worker_refreshes_display_between_gestures_only(self):
+        dll, channel = self.run_worker(
+            [
+                ("touch_down", (10, 20)),
+                ("touch_down", (30, 40)),
+                ("touch_up", ()),
+                ("key_down", (1,)),
+                ("key_up", (1,)),
+            ],
+            displays=[-1, 0, 2, 4],
+        )
+        self.assertEqual(channel.send.call_count, 6)
+        self.assertEqual(
+            dll.nemu_input_event_touch_down.call_args_list,
+            [call(7, 2, 10, 20), call(7, 2, 30, 40)],
+        )
+        dll.nemu_input_event_touch_up.assert_called_once_with(7, 2)
+        dll.nemu_input_event_key_down.assert_called_once_with(7, 4, 1)
+        dll.nemu_input_event_key_up.assert_called_once_with(7, 4, 1)
+
+    def test_worker_keeps_display_until_last_finger_lifts(self):
+        dll, _ = self.run_worker(
+            [
+                ("finger_touch_down", (0, 10, 20)),
+                ("finger_touch_down", (1, 30, 40)),
+                ("finger_touch_up", (0,)),
+                ("finger_touch_down", (1, 50, 60)),
+                ("finger_touch_up", (1,)),
+                ("touch_down", (10, 20)),
+                ("touch_up", ()),
+            ],
+            displays=[0, 2, 4],
+        )
+        self.assertEqual(
+            dll.nemu_input_event_finger_touch_up.call_args_list,
+            [call(7, 2, 0), call(7, 2, 1)],
+        )
+        dll.nemu_input_event_touch_up.assert_called_once_with(7, 4)
+
+    def test_worker_does_not_send_input_to_desktop_when_game_display_disappears(self):
+        dll, channel = self.run_worker([("touch_down", (10, 20))], displays=[2, -1, 0])
+        status, _, code = channel.send.call_args.args[0]
+        self.assertEqual((status, code), ("error", -1))
+        dll.nemu_input_event_touch_down.assert_not_called()
+        dll.nemu_disconnect.assert_called_once_with(7)
 
     def test_worker_delivers_native_back_key_down_and_up(self):
         dll, channel = self.run_worker([("key_down", (1,)), ("key_up", (1,))])

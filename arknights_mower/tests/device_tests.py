@@ -237,6 +237,67 @@ def foreground_device(monkeypatch):
     return device, clock
 
 
+@pytest.mark.parametrize("top", [2, 0, 3])
+def test_mumu_foreground_follows_top_display(foreground_device, top):
+    device, _ = foreground_device
+    device._profile.preset_id = "windows.mumu12"
+    game = f"{device.game_package}/Main"
+    launcher = "app.lawnchair/.LawnchairLauncher"
+    device.client.run.return_value = (
+        "  Display: mDisplayId=2 rootTasks=1\n"
+        f"  mCurrentFocus=Window{{abc u0 {game}}}\n"
+        "  Display: mDisplayId=0 rootTasks=4\n"
+        f"  mCurrentFocus=Window{{def u0 {launcher}}}\n"
+        "  Display: mDisplayId=3 rootTasks=0\n"
+        "  mCurrentFocus=null\n"
+        f"  mTopFocusedDisplayId={top}\n"
+    ).encode()
+    assert device.current_focus() == {0: launcher, 2: game, 3: ""}[top]
+    if top == 2:
+        assert device.check_current_focus() is False
+    for entry in device.client.run.call_args_list:
+        command = entry.args[0]
+        assert "mDisplayId" in command and "mTopFocusedDisplayId" in command
+
+
+def test_unfocused_displays_do_not_hide_game_window(foreground_device):
+    device, _ = foreground_device
+    game = f"{device.game_package}/Main"
+    device.client.run.return_value = (
+        "  mCurrentFocus=null\n"
+        f"  mCurrentFocus=Window{{abc u0 {game}}}\n"
+        "  mCurrentFocus=null\n"
+    ).encode()
+    assert device.check_current_focus() is False
+    device.client.run.assert_called_once_with(FOCUS_COMMAND)
+
+
+@pytest.mark.parametrize("main_running", [True, False])
+def test_mumu_restore_requires_more_than_residual_services(
+    foreground_device, monkeypatch, main_running
+):
+    device, _ = foreground_device
+    package = device.game_package
+    game = f"{package}/{config.APP_ACTIVITY_NAME}"
+    launch = config.conf.tap_to_launch_game
+    monkeypatch.setattr(launch, "mode", "custom")
+    monkeypatch.setattr(launch, "command", "monkey -p {package} 1")
+    processes = (
+        f"u0_a40 111 1 S {package}:GP7Service\nu0_a40 222 1 S {package}:GP7Worker\n"
+    )
+    if main_running:
+        processes += f"u0_a40 333 1 S {package}\n"
+    device.client.run.side_effect = [
+        b"mCurrentFocus=Window{foo u0 com.mumu.launcher/.Launcher}\n",
+        processes.encode(),
+        b"",
+        f"mCurrentFocus=Window{{abc u0 {game}}}\n".encode(),
+    ]
+    assert device.check_current_focus() is True
+    expected = f"am start -n {game}" if main_running else f"monkey -p {package} 1"
+    assert device.client.run.call_args_list[2] == call(expected)
+
+
 def test_waits_for_launcher_before_starting_after_bilibili_login(foreground_device):
     device, clock = foreground_device
     app = device.game_package

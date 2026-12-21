@@ -691,11 +691,17 @@ class Device:
         self._input_once(lambda: self.client.run(command), transport="adb")
 
     def is_app_running_in_background(self) -> bool:
-        """检查游戏进程是否存活。"""
+        """判断是否沿用已有游戏的前台恢复路径。"""
         try:
-            # 同一条持久 adb 会话查询
-            output = self.run(f"ps -A | grep {self.game_package} | grep -v grep")
-            return bool(output and output.strip())
+            package = self.game_package
+            output = self.run(f"ps -A | grep {package} | grep -v grep")
+            # 保留推送进程的前台恢复路径，单独残留的其他服务不能代表游戏仍在运行。
+            names = {package.encode(), f"{package}:pushcore".encode()}
+            return any(
+                line.split()[-1] in names
+                for line in output.splitlines()
+                if line.strip()
+            )
         except (MowerExit, DeviceRecoveryError):
             raise
         except Exception as e:
@@ -902,16 +908,34 @@ class Device:
         return None, img, gray
 
     def current_focus(self) -> str:
-        """detect current focus app"""
+        """读取当前获得焦点的窗口，忽略其他显示屏的空焦点。"""
         command = "dumpsys window | grep mCurrentFocus"
-        line = self.run(command).decode("utf8")
-        focus = line.strip().removesuffix("}")
+        if self.profile.preset_id == "windows.mumu12":
+            command = (
+                "dumpsys window | grep -E "
+                "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId='"
+            )
+        output = self.run(command).decode("utf8")
+        display = top = None
+        windows = []
+        for line in output.splitlines():
+            line = line.strip()
+            if line.startswith("Display: mDisplayId="):
+                display = line.partition("=")[2].partition(" ")[0]
+            elif line.startswith("mTopFocusedDisplayId="):
+                top = line.partition("=")[2]
+            elif line.startswith("mCurrentFocus=") and line != "mCurrentFocus=null":
+                windows.append((display, line))
+        if top is not None and display is not None:
+            windows = [entry for entry in windows if entry[0] == top]
+        if len(windows) != 1:
+            return ""
+        focus = windows[0][1].removesuffix("}")
         for marker in ("Application Not Responding: ", "Application Error: "):
             _, error_marker, package = focus.partition(marker)
             if error_marker:
                 return error_marker + package
-        focus = focus.split(" ")[-1]
-        return "" if focus in {"mCurrentFocus=null", "null"} else focus
+        return focus.split(" ")[-1]
 
     def display_frames(self) -> tuple[int, int, int]:
         """get display frames if in compatibility mode"""
@@ -1586,7 +1610,6 @@ class Device:
                 logger.info("游戏不在前台，正在把游戏调到前台...")
                 self.bring_to_foreground()
             else:
-                # 游戏进程未运行，重新启动
                 self.launch()
             self._wait_window_focus(require_game=True)
             return True

@@ -48,11 +48,23 @@ def _input_worker(root, instance, package, new_coordinates, channel):
             )
         ipc._conn = connection
         ipc._display_id = bind_display(ipc._dll, connection, package)
+        pressed = set()
         channel.send(("ok", "", None))
         while True:
             event, arguments = channel.recv()
             if event not in _INPUT_EVENTS:
                 raise MuMuIpcError("MuMu IPC 收到未知输入事件")
+            # 同一次滑动的连续按下、多指操作和抬起必须落在同一显示屏。
+            kind, action = event.rsplit("_", 1)
+            contact = (kind, None if kind == "touch" else arguments[0])
+            if action == "down":
+                if not pressed:
+                    ipc._display_id = bind_display(
+                        ipc._dll, connection, package, require_game=True
+                    )
+                pressed.add(contact)
+            else:
+                pressed.discard(contact)
             getattr(ipc, event)(*arguments)
             channel.send(("ok", "", None))
     except (EOFError, BrokenPipeError):
