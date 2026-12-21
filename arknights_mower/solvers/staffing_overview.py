@@ -333,13 +333,15 @@ class StaffingOverview:
         last_at = None
         refreshed_blank = False
         for index, (img, tap_before) in enumerate(observations):
-            if index and (
-                not self._same_card_positions(rows, cards(img, self.tab))
-                or detail_title(img) != previous
-                or selected(img, self.title, rows[self.title])
-                or (readback and not self._other_selected(img, rows))
-            ):
-                return None
+            if index:
+                current = cards(img, self.tab)
+                if (
+                    not self._same_card_positions(rows, current)
+                    or detail_title(img) != previous
+                    or selected(img, self.title, current[self.title])
+                    or (readback and not self._other_selected(img, current))
+                ):
+                    return None
             prior, prior_at = before_end, last_at
             names, ending, before_end = switch_snapshot(
                 img, previous, target=self.title

@@ -2327,6 +2327,26 @@ def test_dorm_waits_for_scroll_restart_before_switching(staff, readback, phase):
     assert staff.recog.update.call_count < profile.transition_attempts
 
 
+def test_dorm_refresh_checks_white_border_at_current_position(staff):
+    source = frame("dorm")
+    source[847:889, 40:565] = scrolling_row(2)
+    ready = frame("dorm")
+    ready[:, 630:] = np.roll(ready[:, 630:], 1, axis=0)
+    ready[202, 636:645] = 0
+    ready[203:363, 636:645] = 251
+    assert screen.cards(ready, "rest")["宿舍1"] == 183
+    assert not screen.selected(ready, "宿舍1", 182)
+    assert screen.selected(ready, "宿舍1", 183)
+    show(staff, source)
+    staff.recog.update.side_effect = lambda: show(staff, ready)
+    session = staff._overview
+    session.room, session.title, session.tab = "dormitory_1", "宿舍1", "rest"
+    staff.tap = Mock()
+    assert session.locate() is None
+    staff.tap.assert_not_called()
+    staff.recog.update.assert_called_once()
+
+
 @pytest.mark.parametrize("elapsed", [2.49, 2.55])
 def test_active_switch_includes_name_matching_in_deadline(staff, monkeypatch, elapsed):
     from arknights_mower.solvers import staffing_overview
