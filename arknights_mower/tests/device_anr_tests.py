@@ -16,6 +16,10 @@ CLOSE_SYSTEM_DIALOGS = "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALO
 CLOSE_SYSTEM_UI = "input tap 959 565"
 SYSTEM_UI_ANR = "Application Not Responding: com.android.systemui"
 LAUNCHER = "com.mumu.launcher/com.mumu.launcher.Launcher"
+MUMU_FOCUS_COMMAND = (
+    "dumpsys window | grep -E "
+    "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId='"
+)
 SDK_COMMAND = "getprop ro.build.version.sdk"
 USER_COMMAND = "am get-current-user"
 GLOBAL_CONFIG_COMMAND = "dumpsys activity activities 2>/dev/null | grep mGlobalConfig"
@@ -154,7 +158,7 @@ class SystemUiRecoveryResponses:
             if self.cancel_after_dump:
                 config.stop_mower.set()
             return data
-        if command == "dumpsys window | grep mCurrentFocus":
+        if command in ("dumpsys window | grep mCurrentFocus", MUMU_FOCUS_COMMAND):
             if self.launch_started and self.game_wait_error is not None:
                 raise self.game_wait_error
             if (
@@ -169,7 +173,16 @@ class SystemUiRecoveryResponses:
                 and self.clock[0] >= self.after_launch_ready_at
             ):
                 self.focus = self.game_focus
-            return f"mCurrentFocus=Window{{123 u0 {self.focus}}}\n".encode()
+            focus = f"mCurrentFocus=Window{{123 u0 {self.focus}}}\n"
+            if command == MUMU_FOCUS_COMMAND:
+                return (
+                    "  Display: mDisplayId=0 rootTasks=1\n"
+                    f"  mCurrentFocus=Window{{456 u0 {LAUNCHER}}}\n"
+                    "  Display: mDisplayId=2 rootTasks=1\n"
+                    f"  {focus}"
+                    "  mTopFocusedDisplayId=2\n"
+                ).encode()
+            return focus.encode()
         if command == "pidof com.android.systemui":
             if not self.close_sent:
                 return self.old_pid
