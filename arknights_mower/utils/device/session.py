@@ -273,6 +273,7 @@ class DeviceSession:
                 "instance_uuid",
                 "topology_fingerprint",
                 "mumu_created_timestamp",
+                "mumu_app_index",
             )
         )
 
@@ -282,6 +283,7 @@ class DeviceSession:
         profile = self.profile
         return (
             profile is not None
+            and profile.mumu_app_index is None
             and profile.preset_id in MANAGED_INSTANCE_PRESETS
             and profile.preset_id not in CONFIRMED_START_PRESETS
             and (

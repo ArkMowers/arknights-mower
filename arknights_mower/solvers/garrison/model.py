@@ -41,6 +41,8 @@ def identity_key(conf):
             "game_package",
         )
     }
+    if device.get("mumu_app_index") is not None:
+        identity["mumu_app_index"] = device["mumu_app_index"]
     if device.get("preset_id", "").startswith("manual."):
         identity["last_serial"] = device.get("last_serial")
     return hashlib.sha256(

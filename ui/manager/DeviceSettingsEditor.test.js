@@ -29,6 +29,7 @@ beforeEach(async () => {
       touch_backend: 'scrcpy',
       last_serial: 'saved',
       mumu_manual_serial: '',
+      mumu_app_index: null,
       mumu_created_timestamp: '',
       instance_uuid: 'saved-uuid',
       topology_fingerprint: 'saved-fingerprint'
@@ -64,6 +65,7 @@ beforeEach(async () => {
         { key: 'device.screenshot_backend', group: '截图', kind: 'select' },
         { key: 'device.touch_backend', group: '截图', kind: 'select' },
         { key: 'device.last_serial', group: '设备', kind: 'text' },
+        { key: 'device.mumu_app_index', group: '设备', kind: 'integer', nullable: true },
         { key: 'device.mumu_manual_serial', group: '设备', kind: 'text' },
         { key: 'device.mumu_created_timestamp', group: '设备', kind: 'text', read_only: true },
         { key: 'device.instance_uuid', group: '设备', kind: 'text', read_only: true },
@@ -985,4 +987,113 @@ it('asks before discarding independent connection edits and leaves the draft int
   component.confirmIndependentChange()
   expect(component.independentConfiguration.value).toBe(false)
   expect(component.draft.value.performance_mode).toBe('high')
+})
+
+it.each([true, false])('binds one MuMu app with independent settings %s', async (independent) => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc'
+  })
+  await loadPolicy(independent)
+  expect(component.showMumuApp.value).toBe(true)
+  expect(
+    component.additionalFields.value.some((field) => field.key === 'device.mumu_app_index')
+  ).toBe(false)
+  component.editProfile('mumu_app_index', 2)
+  expect(component.changes.value).toEqual({ 'device.mumu_app_index': 2 })
+  expect(component.backendFields.value.every((field) => field.disabled)).toBe(true)
+  component.editProfile('mumu_app_index', 0)
+  expect(component.appSelected.value).toBe(true)
+  api.test_device_settings = vi.fn(async () => ({ ok: true }))
+  await component.testConnection()
+  expect(api.test_device_settings.mock.calls[0][1]).toEqual({ 'device.mumu_app_index': 0 })
+  await component.save()
+  expect(api.update_device_settings.mock.calls[0][1]).toEqual({ 'device.mumu_app_index': 0 })
+})
+
+it('clears a saved app when disabled or another MuMu instance is chosen', async () => {
+  expect(component.showMumuApp.value).toBe(false)
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    mumu_app_index: 3
+  })
+  await loadPolicy()
+  component.editProfile('mumu_app_index', null)
+  expect(component.changes.value).toEqual({ 'device.mumu_app_index': null })
+  component.editProfile('mumu_app_index', 1)
+  component.discovery.value = { candidates: [{ key: 'other', binding: { instance_id: '2' } }] }
+  component.selectCandidate('other')
+  expect(component.changes.value['device.mumu_app_index']).toBeNull()
+})
+
+it('shows the current shared backends as soon as the app binding is cleared', async () => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    mumu_app_index: 2,
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc'
+  })
+  const policy = await loadPolicy()
+  policy.shared_values['device.screenshot_backend'] = 'droidcast'
+  policy.shared_values['device.touch_backend'] = 'scrcpy'
+  component.editProfile('mumu_app_index', null)
+  expect(component.profile.value).toMatchObject({
+    screenshot_backend: 'droidcast',
+    touch_backend: 'scrcpy'
+  })
+  expect(component.changes.value).toEqual({ 'device.mumu_app_index': null })
+})
+
+it('requires a successful preflight for the current app binding before saving', async () => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    mumu_app_index: 1
+  })
+  await loadPolicy()
+  component.editProfile('mumu_app_index', 2)
+  await component.save()
+  expect(component.error.value).toContain('测试')
+  api.test_device_settings = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValue({ ok: true })
+  await component.testConnection()
+  await component.save()
+  expect(api.update_device_settings).not.toHaveBeenCalled()
+  await component.testConnection()
+  expect(component.appTestRequired.value).toBe(false)
+  component.editProfile('mumu_app_index', 0)
+  await component.save()
+  expect(api.update_device_settings).not.toHaveBeenCalled()
+  await component.testConnection()
+  component.editProfile('game_package', 'com.hypergryph.arknights.bilibili')
+  await component.save()
+  expect(api.update_device_settings).not.toHaveBeenCalled()
+  component.editProfile('mumu_app_index', null)
+  await component.save()
+  expect(api.update_device_settings).toHaveBeenCalledOnce()
+})
+
+it('submits a reselected app number explicitly after changing the emulator instance', async () => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    mumu_app_index: 1
+  })
+  await loadPolicy()
+  component.editProfile('instance_id', '2')
+  component.editProfile('mumu_app_index', 1)
+  expect(component.appTestRequired.value).toBe(true)
+  api.test_device_settings = vi.fn(async () => ({ ok: true }))
+  await component.testConnection()
+  await component.save()
+  const tested = api.test_device_settings.mock.calls[0][1]
+  expect(tested).toMatchObject({ 'device.instance_id': '2', 'device.mumu_app_index': 1 })
+  expect(api.update_device_settings.mock.calls[0][1]).toEqual(tested)
 })

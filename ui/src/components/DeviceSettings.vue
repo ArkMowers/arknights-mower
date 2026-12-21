@@ -62,9 +62,13 @@ const bindingIdentityKeys = [
   'instance_name'
 ]
 const sameBinding = (left, right) =>
-  [...bindingIdentityKeys, 'mumu_created_timestamp', 'mumu_manual_serial', 'last_serial'].every(
-    (key) => (left?.[key] ?? '') === (right?.[key] ?? '')
-  )
+  [
+    ...bindingIdentityKeys,
+    'mumu_created_timestamp',
+    'mumu_manual_serial',
+    'last_serial',
+    'mumu_app_index'
+  ].every((key) => (left?.[key] ?? '') === (right?.[key] ?? ''))
 const matchingSavedBinding = computed(() => sameBinding(draft.value, config.device_profile))
 const state = computed(() =>
   deviceSettingsState({
@@ -137,6 +141,7 @@ watch(
         'topology_fingerprint',
         'last_serial',
         'mumu_manual_serial',
+        'mumu_app_index',
         'game_package'
       ].map((key) => draft.value[key])
     ),
@@ -187,6 +192,7 @@ function edit(key, value) {
         'instance_id',
         'instance_name',
         'last_serial',
+        'mumu_app_index',
         'mumu_manual_serial'
       ].includes(key)
     ) {
@@ -194,7 +200,7 @@ function edit(key, value) {
     }
   }
   dirty.value = true
-  if (identityChanged) {
+  if (identityChanged || key === 'mumu_app_index') {
     result.value = null
     if (draft.value.preset_id === 'windows.mumu12') manual.value = false
   } else if (result.value?.ok) result.value = null
@@ -534,6 +540,13 @@ onUnmounted(() => {
                   config.device_profile?.instance_name || config.device_profile?.instance_id
                 }}
               </span>
+              <span v-if="config.device_profile?.mumu_app_index != null">
+                {{
+                  config.device_profile.mumu_app_index === 0
+                    ? '主应用'
+                    : '分身 N' + config.device_profile.mumu_app_index
+                }}
+              </span>
               <span>{{ config.device_profile?.last_serial || '尚无连接地址' }}</span>
             </div>
           </div>
@@ -699,6 +712,39 @@ onUnmounted(() => {
             @update:value="(key) => detect('preflight', key)"
           />
         </SettingsRow>
+        <template v-if="state.showMumuApp">
+          <SettingsRow
+            label="指定 MuMu 应用分身"
+            description="先在 MuMu 开启后台保活并重启实例，再将截图与触控设为 MuMu IPC。测试连接成功后保存。"
+          >
+            <n-switch
+              aria-label="指定 MuMu 应用分身"
+              :value="draft.mumu_app_index != null"
+              :disabled="state.locked || draft.screenshot_backend !== 'mumu_ipc'"
+              @update:value="(enabled) => edit('mumu_app_index', enabled ? 1 : null)"
+            />
+          </SettingsRow>
+          <SettingsRow
+            v-if="draft.mumu_app_index != null"
+            label="应用编号"
+            description="0 代表主应用，1 对应 N1，2 对应 N2，依此类推。"
+          >
+            <n-input-number
+              aria-label="应用编号"
+              :value="draft.mumu_app_index"
+              :min="0"
+              :max="2147483638"
+              :precision="0"
+              :disabled="state.locked"
+              @update:value="(value) => value != null && edit('mumu_app_index', value)"
+            />
+          </SettingsRow>
+          <SettingsNote v-if="draft.mumu_app_index != null">
+            指定应用后，Mower 按编号启动和退出游戏，空闲时不会返回桌面或关闭模拟器。请关闭 MAA
+            任务。更换截图或触控方式前，请先关闭指定分身并测试连接。
+            <br />预检只检查游戏安装、后台保活和实例画面。主应用和分身均在运行时检查独立显示屏。
+          </SettingsNote>
+        </template>
         <SettingsRow v-for="field in state.fields" :key="field.key" :description="field.source">
           <template #label>
             {{ field.label }}
@@ -761,7 +807,12 @@ onUnmounted(() => {
           <n-select
             :value="field.value || null"
             :options="field.options"
-            :disabled="field.disabled"
+            :disabled="
+              field.disabled ||
+              draft.mumu_app_index != null ||
+              (config.device_profile?.mumu_app_index != null &&
+                config.device_profile.preset_id === draft.preset_id)
+            "
             :consistent-menu-width="false"
             :placeholder="field.placeholder || '请选择'"
             :aria-label="field.label"
@@ -795,7 +846,12 @@ onUnmounted(() => {
         </SettingsRow>
       </SettingsGroup>
 
-      <slot name="launch" />
+      <SettingsGroup v-if="draft.mumu_app_index != null" anchor="launch" title="启动游戏">
+        <SettingsNote
+          >指定应用后，Mower 通过 ADB 启动所选应用。点击启动和自定义启动命令暂不生效。</SettingsNote
+        >
+      </SettingsGroup>
+      <slot v-else name="launch" />
       <MumuAdSettings v-if="showMumuAds" :disabled="state.locked || !metadata.host_platform" />
 
       <SettingsGroup anchor="performance" title="设备性能">

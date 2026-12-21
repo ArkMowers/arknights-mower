@@ -2537,3 +2537,52 @@ it('keeps a MuMu Pro instance error visible without hiding other candidates', ()
   expect(state.instances.options[0].label).toContain('操作失败')
   expect(state.instances.options[1].label).toContain('已停止')
 })
+
+it('limits MuMu app selection to a Windows instance and clears it on rebinding', () => {
+  const bound = {
+    ...profile,
+    preset_id: 'windows.mumu12',
+    instance_id: '0',
+    installation_path: 'C:/MuMu',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    mumu_app_index: 2
+  }
+  const visible = (host_platform, manual = false) =>
+    deviceSettingsState({ profile: bound, metadata: { host_platform }, manual }).showMumuApp
+  expect(visible('windows')).toBe(true)
+  expect(visible('linux')).toBe(false)
+  expect(visible('windows', true)).toBe(false)
+  expect(editDeviceDraft(bound, 'instance_id', '1').mumu_app_index).toBeNull()
+  expect(editDeviceDraft(bound, 'preset_id', 'manual.other').mumu_app_index).toBeNull()
+  expect(manualDeviceDraft(bound, 'windows.mumu12').mumu_app_index).toBeNull()
+  expect(isImmediateDeviceField('mumu_app_index')).toBe(false)
+})
+
+it('offers the installed server when a MuMu app is missing the chosen package', () => {
+  const state = deviceSettingsState({
+    profile: { ...profile, preset_id: 'windows.mumu12', mumu_app_index: 2 },
+    advanced: true,
+    metadata: { host_platform: 'windows' },
+    result: {
+      ok: false,
+      packages: ['com.hypergryph.arknights.bilibili'],
+      error: { code: 'mumu_app_missing', fields: ['mumu_app_index', 'game_package'] }
+    }
+  })
+  expect(state.fields.find((field) => field.key === 'game_package').options).toEqual([
+    { label: 'Bilibili 服', value: 'com.hypergryph.arknights.bilibili' }
+  ])
+})
+
+it.each([0, 2])(
+  'distinguishes instance preflight from an independent display for app %i',
+  (index) => {
+    const state = deviceSettingsState({
+      profile: { ...profile, preset_id: 'windows.mumu12', mumu_app_index: index },
+      metadata: { host_platform: 'windows' },
+      result: { ok: true, kind: 'preflight' }
+    })
+    expect(state.statusDisplayLabel).toBe('实例预检通过')
+  }
+)

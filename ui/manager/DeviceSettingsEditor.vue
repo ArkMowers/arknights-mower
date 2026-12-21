@@ -60,6 +60,7 @@ const initialIndependentConfiguration = ref(false)
 const instanceFields = new Set([
   'device.instance_id',
   'device.instance_name',
+  'device.mumu_app_index',
   'device.mumu_manual_serial',
   'device.game_package'
 ])
@@ -87,6 +88,26 @@ const profile = computed(() =>
       .map(([key, value]) => [key.slice(7), value])
   )
 )
+const showMumuApp = computed(
+  () =>
+    profile.value.preset_id === 'windows.mumu12' &&
+    !profile.value.mumu_manual_serial &&
+    Object.hasOwn(profile.value, 'mumu_app_index')
+)
+const appSelected = computed(() => profile.value.mumu_app_index != null)
+const appBindingFields = [
+  ...templateFields,
+  ...instanceFields,
+  ...derivedIdentityFields,
+  'device.adb_path',
+  'device.last_serial',
+  'device.screenshot_backend',
+  'device.touch_backend'
+]
+const appBindingChanged = computed(
+  () => appSelected.value && appBindingFields.some((key) => draft.value[key] !== initial.value[key])
+)
+const appTestRequired = computed(() => appBindingChanged.value && testResult.value?.ok !== true)
 const deviceState = computed(() =>
   deviceSettingsState({
     profile: profile.value,
@@ -134,8 +155,10 @@ const backendFields = computed(() =>
     .filter((field) => fields.value.some(({ key }) => key === `device.${field.key}`))
     .map((field) => ({
       ...field,
-      source: fieldSource(`device.${field.key}`),
-      disabled: disabled.value || !editableField(`device.${field.key}`)
+      source: appSelected.value
+        ? '指定应用时固定使用 MuMu IPC'
+        : fieldSource(`device.${field.key}`),
+      disabled: disabled.value || appSelected.value || !editableField(`device.${field.key}`)
     }))
 )
 const visibleFields = computed(() =>
@@ -147,6 +170,7 @@ const additionalFields = computed(() =>
       !profileKeys.value.has(field.key) &&
       ![
         'device.instance_id',
+        'device.mumu_app_index',
         'device.instance_name',
         'device.config_path',
         'device.manager_path'
@@ -198,7 +222,8 @@ const changes = computed(() =>
           : initial.value[key]
       return (
         patchField(key) &&
-        (JSON.stringify(value) !== JSON.stringify(baseline) ||
+        ((key === 'device.mumu_app_index' && appBindingChanged.value) ||
+          JSON.stringify(value) !== JSON.stringify(baseline) ||
           (key === 'device.last_serial' && confirmedSerial.value === value))
       )
     })
@@ -284,6 +309,10 @@ function edit(key, value) {
       if (Object.hasOwn(draft.value, `device.${field}`)) draft.value[`device.${field}`] = next
     }
   } else draft.value[key] = value
+  if (key === 'device.mumu_app_index' && value === null && sharedConfiguration.value) {
+    for (const backend of ['device.screenshot_backend', 'device.touch_backend'])
+      draft.value[backend] = originalPolicy.value.shared_values[backend]
+  }
   if (managerOnlyKeys.has(key) && usesLocalValue(key))
     instanceOverride.value.manager_values[key] = value
 }
@@ -314,6 +343,10 @@ function setIndependent(value) {
       draft.value['device.last_serial'] = ''
       draft.value['device.instance_uuid'] = ''
       draft.value['device.topology_fingerprint'] = ''
+      if (appSelected.value) draft.value['device.mumu_app_index'] = null
+    } else if (appSelected.value) {
+      draft.value['device.screenshot_backend'] = 'mumu_ipc'
+      draft.value['device.touch_backend'] = 'mumu_ipc'
     }
   }
 }
@@ -461,6 +494,7 @@ function selectCandidate(key) {
     draft.value['device.instance_name'] = ''
   draft.value['device.instance_uuid'] = ''
   draft.value['device.topology_fingerprint'] = ''
+  if (appSelected.value) draft.value['device.mumu_app_index'] = null
   if (Object.hasOwn(draft.value, 'device.mumu_manual_serial'))
     draft.value['device.mumu_manual_serial'] = ''
   if (Object.hasOwn(draft.value, 'device.mumu_created_timestamp'))
@@ -491,6 +525,10 @@ async function browse(field) {
 
 async function save() {
   if (disabled.value || !hasChanges.value) return
+  if (appTestRequired.value) {
+    error.value = '请先测试当前应用的连接，预检通过后再保存。'
+    return
+  }
   if (changes.value['device.mumu_manual_serial']?.trim()) {
     manualConfirmation.value = JSON.stringify({ changes: changes.value, policy: requestPolicy() })
     return
@@ -647,6 +685,38 @@ onUnmounted(() => {
           <n-alert v-if="discovery?.guidance" type="info" :show-icon="false">{{
             discovery.guidance
           }}</n-alert>
+          <n-space v-if="showMumuApp" vertical>
+            <n-space align="center">
+              <n-switch
+                aria-label="指定 MuMu 应用分身"
+                :value="appSelected"
+                :disabled="disabled || profile.screenshot_backend !== 'mumu_ipc'"
+                @update:value="(enabled) => editProfile('mumu_app_index', enabled ? 1 : null)"
+              />
+              <span>指定 MuMu 应用分身</span>
+              <n-input-number
+                v-if="appSelected"
+                :input-props="{ 'aria-label': '应用编号' }"
+                :value="profile.mumu_app_index"
+                :min="0"
+                :max="2147483638"
+                :precision="0"
+                :disabled="disabled"
+                @update:value="(value) => value != null && editProfile('mumu_app_index', value)"
+              />
+            </n-space>
+            <n-text v-if="appSelected" depth="3">
+              编号只用于此实例。0 代表主应用，1 对应 N1，依此类推。请开启后台保活并重启模拟器，关闭
+              MAA
+              任务。预检只检查游戏安装、后台保活和实例画面。主应用和分身均在运行时检查独立显示屏。
+              <span v-if="appTestRequired">请先测试连接，预检通过后再保存。</span>
+            </n-text>
+            <n-text v-else-if="profile.screenshot_backend !== 'mumu_ipc'" depth="3">
+              先在 MuMu 开启后台保活并重启，再{{
+                sharedConfiguration ? '在通用设置中' : ''
+              }}将截图和触控设为 MuMu IPC。
+            </n-text>
+          </n-space>
         </n-space>
 
         <n-divider title-placement="left">截图与触控</n-divider>
