@@ -50,7 +50,7 @@ Use one primary workflow for each responsibility. Repository skills own reposito
 | Prose | [mower-prose-standard](skills/mower-prose-standard/SKILL.md) | General prose skills refine wording after placement, without adding records or invariants. |
 | Writing-session residue in existing text | [mower-trim-cot-leakage](skills/mower-trim-cot-leakage/SKILL.md) | The prose standard owns the repository vantage rule; this skill owns the audit and repair workflow. |
 | UI layout, surfaces and navigation | [mower-ui](skills/mower-ui/SKILL.md) | Generic frontend design skills supply technique; its references own Mower's UI conventions. |
-| RIIC knowledge, read-only plan checks and income simulation or image exchange | [mower-riic](skills/mower-riic/SKILL.md) | Use the workflow for the affected RIIC feature and its focused checks. |
+| Run-order diagnosis, RIIC knowledge, read-only plan checks and income simulation or image exchange | [mower-riic](skills/mower-riic/SKILL.md) | For missed orders, distinguish the order collected from the one starting production. |
 | Update game-version data and resources | [mower-version-update](skills/mower-version-update/SKILL.md) | Use official notices, game tables and the checks for affected resources. |
 | Record transition and pruning | [mower-archive-agent-notes](skills/mower-archive-agent-notes/SKILL.md) | Use for an actual lifecycle change or a record audit; documentation merges can retain state. |
 | Outgoing checks before a push | [mower-pre-push-checks](skills/mower-pre-push-checks/SKILL.md) | Generic verification skills supply technique; this skill maps changed surfaces to project checks and CI jobs. |
