@@ -36,8 +36,8 @@ Contents 写入的 `MOWER_RELEASE_TOKEN`；未配置时，MowerRelease 每五分
 
 主仓随后向 `ALEXsun0/arknights-mower-android` 发送带本次发布标签的 `mower-release`
 通知。主仓的 `ANDROID_RELEASE_TOKEN` 只需对该仓库有 Contents 写权限。
-未配置时跳过通知。Android 仓库没有定时检查，维护者可重新发送通知或手动构建。
-APK 选用的更新包和发布时机见 [Android 分发说明](android-distribution.md)。
+未配置时跳过通知。Android 仓库没有定时检查，请优先重发带原标签的通知。
+手动构建的渠道选择与版本核对步骤见 [Android 分发说明](android-distribution.md)。
 
 这个入口只向当前仓库的 `origin` 写入内容。它不会根据 tag 查找来源分支，也
 不会向其他远端或固定名称的分支推送。

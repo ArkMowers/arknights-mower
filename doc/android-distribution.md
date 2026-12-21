@@ -32,7 +32,9 @@ ARM64 PR CI 与正式发布都真实构建 Python 环境、运行原生依赖导
 
 本仓库每次 Release 都构建并校验 Android Mower 热更新 ZIP，生成的发布说明包含 [Android APK 与 Python 兼容接口下载链接](https://github.com/ALEXsun0/arknights-mower-android/releases)。不下载、转存或附带 APK / Python 兼容 ZIP，也不依赖 Android 仓库接口可用才能完成主仓库发版。
 
-主仓发布完成后向 Android 仓库发送 `mower-release` 通知，用 `client_payload.tag` 指定本次版本。Android 仓库从默认分支构建宿主，使用该标签对应的 Android 完整更新包和 MAA 官方 Android ARM64 组件。若指定版本或附件不可用，构建停止。Android 仓库没有定时检查，通知失败时需重新发送通知或手动构建，详见 [Android 独立发行](https://github.com/ALEXsun0/arknights-mower-android/blob/main/docs/release-ci.md)。
+主仓发布完成后向 Android 仓库发送 `mower-release` 通知，用 `client_payload.tag` 指定本次版本。Android 仓库从默认分支构建宿主，使用该标签对应的 Android 完整更新包和 MAA 官方 Android ARM64 组件。若指定版本或附件不可用，构建停止。Android 仓库没有定时检查。
+
+通知失败时，优先重新发送带原标签的 `mower-release` 通知。若只能手动运行 Android APK 工作流，默认的 `alpha` 会选取 Nightly。请选择 `mower_channel=beta`，先用 `publish=false` 核对构建计划中的 Mower 标签，确认目标仍为主仓最新发行后再用 `publish=true` 发布。手动运行每次都会重新选版。若主仓已有更新的发行，手动选择 `beta` 无法锁定原标签。若最新普通版 APK 已内置更高版本的 Mower，工作流会拒绝旧标签通知。各渠道的选版规则见 [Android 独立发行](https://github.com/ALEXsun0/arknights-mower-android/blob/main/docs/release-ci.md)。
 
 APK 与主仓更新包异步发布。已有兼容宿主的用户可直接更新 Mower。仅内置组件变化时，相同宿主的用户不会收到 APK 升级提示。
 
