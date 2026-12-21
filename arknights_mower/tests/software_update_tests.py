@@ -909,6 +909,26 @@ class AdmissionAndRoutesTests(unittest.TestCase):
             )
             self.assertEqual(list((Path(temporary) / "uploads").iterdir()), [])
 
+    def test_force_restart_requires_confirmation_and_update_header(self):
+        with patch.object(update, "force_restart") as restart:
+            for value in (False, None, 1, "true"):
+                self.assertEqual(
+                    self.client.post(
+                        "/software-update/force-restart",
+                        json={"id": "manual", "confirm": value},
+                        headers={"X-Mower-Update": "1"},
+                    ).status_code,
+                    400,
+                )
+            self.assertEqual(
+                self.client.post(
+                    "/software-update/force-restart",
+                    json={"id": "manual", "confirm": True},
+                ).status_code,
+                403,
+            )
+            restart.assert_not_called()
+
     def test_force_route_requires_explicit_boolean_and_forwards_it(self):
         with patch.object(update, "submit", return_value={"ok": True}) as submit:
             for value in ("false", "true", 1, None):
@@ -1068,6 +1088,7 @@ class AdmissionAndRoutesTests(unittest.TestCase):
         for path, function, payload in (
             ("check", "check", {"channel": "dev"}),
             ("start", "submit", {"check_id": "channel-target"}),
+            ("force-restart", "force_restart", {"id": "manual", "confirm": True}),
         ):
             with (
                 self.subTest(path=path),

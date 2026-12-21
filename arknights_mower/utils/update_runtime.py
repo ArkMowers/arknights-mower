@@ -845,7 +845,11 @@ class RuntimeRegistration:
         if not self.request.exists():
             return False
         request = read_json(self.request, {})
-        if request.get("job") and self.running_trade_order():
+        if (
+            request.get("job")
+            and request.get("force_restart") is not True
+            and self.running_trade_order()
+        ):
             return False
         return (
             not request.get("idle_only")

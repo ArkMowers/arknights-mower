@@ -176,6 +176,15 @@ def progress():
     )
 
 
+@software_update_bp.post("/force-restart")
+@result
+def force_restart():
+    data = request.get_json()
+    if not isinstance(data, dict) or data.get("confirm") is not True:
+        raise ValueError("请确认中断跑单并重启更新")
+    return get_updater().force_restart(data.get("id"))
+
+
 @software_update_bp.post("/cancel")
 @result
 def cancel():

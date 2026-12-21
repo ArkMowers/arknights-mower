@@ -715,6 +715,33 @@ class Worker:
         if self.cancellable and (self.state / "active/cancel.json").exists():
             raise UpdateCancelled("已取消更新，当前实例继续运行")
 
+    def wait_for_trade_orders(self):
+        """手动更新时让所有实例继续运行，避免其他实例在等待期间错过跑单。"""
+        if self.job.get("automatic"):
+            return
+        waiting = False
+        while any(
+            record["kind"] == "instance" and record.get("running_trade_order")
+            for record in instances(self.state)
+        ):
+            self.check_cancelled()
+            if not waiting:
+                self.order_deadline = time.monotonic() + 15 * 60
+                self.report(
+                    "waiting_orders",
+                    "等待跑单和原班恢复完成，所有实例继续运行",
+                )
+                waiting = True
+            if (
+                read_json(self.state / "active/force-restart.json", {}).get("id")
+                == self.job["id"]
+            ):
+                self.force_restart = True
+                return
+            if time.monotonic() >= self.order_deadline:
+                raise RuntimeError("等待跑单结束超过 15 分钟，已取消安装")
+            time.sleep(0.5)
+
     def begin_install(self):
         # Serialize the last cancellation check with the authenticated API.
         deadline = time.monotonic() + 5
@@ -1432,11 +1459,17 @@ class Worker:
             )
         write_json(self.work / "instances-before.json", self.original)
 
+        force_restart = not self.job.get("automatic") and getattr(
+            self, "force_restart", False
+        )
+
         def request_shutdown(records):
             for record in records:
                 request = {"job": self.job["id"]}
                 if self.job.get("automatic"):
                     request["idle_only"] = True
+                elif force_restart:
+                    request["force_restart"] = True
                 write_json(self.state / "shutdown" / f"{record['id']}.json", request)
 
         # 手动更新也先等实例退出，跑单确认和原班恢复期间仍需共享 OCR。
@@ -1448,17 +1481,23 @@ class Worker:
         waiting = False
         while time.monotonic() < deadline:
             self.stopped = [r for r in self.original if not registered_process_alive(r)]
-            if not self.job.get("automatic") and any(
-                r not in self.stopped
-                and read_json(self.state / "instances" / f"{r['id']}.json", {}).get(
-                    "running_trade_order"
+            if (
+                not force_restart
+                and not self.job.get("automatic")
+                and any(
+                    r not in self.stopped
+                    and read_json(self.state / "instances" / f"{r['id']}.json", {}).get(
+                        "running_trade_order"
+                    )
+                    for r in applications
                 )
-                for r in applications
             ):
                 if not waiting:
                     self.report("stopping", "等待正在执行的跑单和原班恢复完成")
                     waiting = True
-                if time.monotonic() - started >= 15 * 60:
+                if time.monotonic() >= getattr(
+                    self, "order_deadline", started + 15 * 60
+                ):
                     raise RuntimeError("等待跑单结束超过 15 分钟，已取消安装")
                 deadline = time.monotonic() + 90
             if remaining and all(r in self.stopped for r in applications):
@@ -1870,6 +1909,7 @@ class Worker:
                 self.prepare_source_payload()
             else:
                 self.prepare_package()
+            self.wait_for_trade_orders()
             self.begin_install()
             self.stop_instances()
             self.start_progress_servers()

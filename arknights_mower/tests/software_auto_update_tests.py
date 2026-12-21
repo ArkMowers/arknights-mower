@@ -244,6 +244,87 @@ class SoftwareAutoUpdateTests(unittest.TestCase):
             scheduler.sleeping = True
             self.assertFalse(update.running_trade_order(thread))
 
+    def test_manual_update_waits_before_stopping_any_instance(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.report = Mock()
+        updater.cancellable = True
+        records = [
+            {"kind": "instance", "id": "one", "running_trade_order": True},
+            {"kind": "instance", "id": "two", "running_trade_order": False},
+        ]
+        sequence = [(True, True), (False, True), (False, False)]
+
+        def advance(_):
+            self.assertFalse((self.state / "shutdown").exists())
+            for record, active in zip(records, sequence.pop(0)):
+                record["running_trade_order"] = active
+
+        with (
+            patch.object(worker, "instances", return_value=records),
+            patch.object(worker.time, "sleep", side_effect=advance),
+        ):
+            updater.wait_for_trade_orders()
+        self.assertFalse(sequence)
+        self.assertEqual(updater.report.call_args.args[0], "waiting_orders")
+        self.assertFalse((self.state / "shutdown").exists())
+
+    def test_manual_wait_accepts_force_only_for_live_waiting_job(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.work = self.state / "job"
+        updater.cancellable = True
+        updater.report = Mock()
+        records = [{"kind": "instance", "id": "mower", "running_trade_order": True}]
+        runtime.write_json(
+            self.state / "active/owner.json", {"id": "manual", "pid": os.getpid()}
+        )
+        with self.assertRaises(ValueError):
+            update.force_restart("manual")
+        runtime.write_json(
+            self.state / "status.json",
+            {"id": "manual", "status": "running", "phase": "waiting_orders"},
+        )
+        with self.assertRaises(ValueError):
+            update.force_restart("previous")
+        self.assertTrue(update.force_restart("manual")["ok"])
+        with (
+            patch.object(worker, "instances", return_value=records),
+            patch.object(worker, "registered_process_alive", return_value=False),
+            patch.object(worker, "wait_for_supervisor_release"),
+        ):
+            updater.wait_for_trade_orders()
+            updater.stop_instances()
+        self.assertEqual(
+            runtime.read_json(self.state / "shutdown/mower.json"),
+            {"job": "manual", "force_restart": True},
+        )
+        self.assertNotIn("force", updater.job)
+
+    def test_waiting_can_cancel_or_time_out_before_shutdown(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.cancellable = True
+        updater.report = Mock()
+        records = [{"kind": "instance", "running_trade_order": True}]
+        with (
+            patch.object(worker, "instances", return_value=records),
+            patch.object(
+                worker, "time", SimpleNamespace(monotonic=Mock(side_effect=[0, 900]))
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "15 分钟"):
+                updater.wait_for_trade_orders()
+            runtime.write_json(self.state / "active/cancel.json", {"id": "manual"})
+            with self.assertRaises(worker.UpdateCancelled):
+                updater.wait_for_trade_orders()
+            updater.job["automatic"] = True
+            updater.wait_for_trade_orders()
+        self.assertFalse((self.state / "shutdown").exists())
+
     def test_manual_install_keeps_ocr_alive_during_order_beyond_shutdown_budget(self):
         updater = object.__new__(worker.Worker)
         updater.job = {"id": "manual"}

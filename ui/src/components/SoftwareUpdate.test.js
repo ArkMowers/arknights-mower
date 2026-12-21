@@ -169,6 +169,31 @@ describe('offline software package installation', () => {
     await nextTick()
   }
 
+  it('仅等待跑单时允许确认强制重启，不覆盖源码或影响后续任务', async () => {
+    component = scope.run(() => SoftwareUpdate.setup({}, { expose: () => {} }))
+    const render = () => renderToString(createSSRApp({ ...SoftwareUpdate, setup: () => component }))
+    component.job.value = { id: 'one', status: 'running', phase: 'preparing' }
+    expect(await render()).not.toContain('强制重启更新')
+    component.job.value.phase = 'waiting_orders'
+    expect(await render()).toContain('强制重启更新')
+    state.buttons.get('强制重启更新').onClick()
+    const dialog = state.warning.mock.calls[0][0]
+    expect(dialog.content).toContain('漏单')
+    expect(state.client.post).not.toHaveBeenCalled()
+    component.job.value.id = 'two'
+    await dialog.onPositiveClick()
+    expect(state.client.post).not.toHaveBeenCalled()
+    state.client.post.mockResolvedValueOnce({ data: { ok: true } })
+    state.buttons.get('强制重启更新').onClick()
+    await state.warning.mock.calls[1][0].onPositiveClick()
+    expect(state.client.post).toHaveBeenCalledWith(
+      '/software-update/force-restart',
+      { id: 'two', confirm: true },
+      { headers: { 'X-Mower-Update': '1' }, timeout: 5000 }
+    )
+    expect(state.client.post).toHaveBeenCalledTimes(1)
+  })
+
   it('首次读取软件信息失败后结束占位，支持从错误提示重试', async () => {
     component = scope.run(() => SoftwareUpdate.setup({}, { expose: () => {} }))
     const render = () => renderToString(createSSRApp({ ...SoftwareUpdate, setup: () => component }))

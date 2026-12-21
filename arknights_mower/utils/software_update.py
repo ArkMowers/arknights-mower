@@ -1504,6 +1504,27 @@ def status():
     return read_status(runtime.state_dir())
 
 
+def force_restart(job_id):
+    """仅允许当前处于等待跑单阶段的手动更新跳过等待。"""
+    state = runtime.state_dir()
+    with runtime.submission_lock(state):
+        owner = runtime.read_json(state / "active/owner.json", {})
+        current = runtime.read_json(state / "status.json", {})
+        if (
+            not job_id
+            or job_id != owner.get("id")
+            or not runtime.active_job(state)
+            or job_id != current.get("id")
+            or current.get("status") != "running"
+            or current.get("phase") != "waiting_orders"
+            or (state / "active/installing.json").exists()
+            or (state / "active/cancel.json").exists()
+        ):
+            raise ValueError("更新任务未在等待跑单，请刷新状态")
+        runtime.write_json(state / "active/force-restart.json", {"id": job_id})
+    return {"ok": True, "message": "已请求跳过跑单等待并重启更新"}
+
+
 def cancel(job_id):
     from arknights_mower.utils.software_update_progress import cancel_update
 

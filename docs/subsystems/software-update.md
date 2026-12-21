@@ -75,7 +75,11 @@ Automatic shutdown requests also require the receiving instance's current idle v
 
 ### Active Trade Orders During Manual Installation
 
-An instance defers a manual software update shutdown while its scheduler executes a trade order, including order collection and original-roster restoration. A future appointment does not defer shutdown. The installer keeps the manager and shared OCR processes available until all instances exit. While an instance reports an active order, the installer reserves the ordinary 90-second shutdown budget for after the order. If an order is still active 15 minutes after shutdown begins, installation fails without replacing program files. Explicit user stops remain available. A separate [restart rule](base-scheduler.md#run-order-confirmation-restart) covers an interruption during the Grandet confirmation wait.
+Before a manual update sends any shutdown requests, the installer waits for all reported trade orders to finish, including collection and original-roster restoration. All instances continue running during the wait. An order that starts on another instance during that wait also holds installation. A future appointment alone does not defer shutdown. Each instance rechecks its active order when the shutdown request arrives.
+
+During this wait the user can cancel the update or confirm 强制重启更新 in the software update panel. The authenticated local request applies only to the current waiting job. It skips both order checks and can interrupt collection or roster restoration. It grants no permission to overwrite local source changes. Automatic updates retain their idle checks.
+
+The installer keeps the manager and shared OCR processes available until all instances exit. While an instance reports an active order, the installer reserves the ordinary 90-second shutdown budget for after the order. If an order is still active 15 minutes after the installer first starts waiting or begins shutdown, whichever comes first, installation fails without replacing program files. Explicit user stops remain available. A separate [restart rule](base-scheduler.md#run-order-confirmation-restart) covers an interruption during the Grandet confirmation wait.
 
 <a id="scheduled-start-handoff"></a>
 ### Scheduled Start Handoff
