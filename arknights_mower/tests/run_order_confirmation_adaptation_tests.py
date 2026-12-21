@@ -262,20 +262,23 @@ def test_network_overlay_during_final_wait_requires_fresh_selection(
         solver.sleep(0.6)
         return True
 
+    def read_roster(names, *, ordered, slot_numbers, quick_check):
+        assert names == ui.selected and not ordered and quick_check
+        if retained:
+            slot_numbers.update({name: i for i, name in enumerate(ui.selected, 1)})
+            return ui.selected
+        return None
+
     solver.recog.update.side_effect = refresh
     solver.scene.side_effect = observe
     solver.waiting_solver = MagicMock(side_effect=reconnect)
     solver.require_agent_selection_page = MagicMock()
-    solver.wait_for_arranged_agents = MagicMock(
-        return_value=ui.selected if retained else None
-    )
+    solver.wait_for_arranged_agents = MagicMock(side_effect=read_roster)
 
     solver.tap_confirm(ROOM, {ROOM: ORIGINAL.copy()})
 
     solver.waiting_solver.assert_called_once_with()
-    solver.wait_for_arranged_agents.assert_called_once_with(
-        ui.selected, quick_check=True
-    )
+    solver.wait_for_arranged_agents.assert_called_once()
     assert solver.choose_agent.call_count == int(not retained)
     assert ui.first_submission == pytest.approx(15.6)
     assert len(ui.clicks) == 1

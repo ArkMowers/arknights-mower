@@ -18235,6 +18235,21 @@ class BaseSchedulerSolver(
             - run_order_buffer_seconds(task, config.conf)
         )
 
+    def _run_order_selection_matches(self, target, *, periodic):
+        # 卡片显示顺序不代表进驻顺序。多人跑单按卡片上的岗位序号核对。
+        slots = {}
+        options = {"ordered": False, "slot_numbers": slots} if len(target) > 1 else {}
+        actual = self.wait_for_arranged_agents(target, quick_check=True, **options)
+        if actual is None:
+            return False
+        if len(target) <= 1:
+            return True
+        # 原页复核只在读到错位时重选。中断后须重新确认全部岗位。
+        return all(
+            slots.get(name, index if periodic else None) == index
+            for index, name in enumerate(target, 1)
+        )
+
     def _wait_for_run_order_selection(self, room, seconds):
         started = monotonic()
         ready_at = started + seconds
@@ -18265,8 +18280,8 @@ class BaseSchedulerSolver(
                         self.require_agent_selection_page()
                         target = [name for name in self.task.plan[room] if name]
                         try:
-                            roster = self.wait_for_arranged_agents(
-                                target, quick_check=True
+                            matches = self._run_order_selection_matches(
+                                target, periodic=periodic
                             )
                         except AgentSelectionNotReady:
                             if not periodic:
@@ -18276,13 +18291,13 @@ class BaseSchedulerSolver(
                             network_scenes = {Scene.CONNECTING, Scene.LOADING}
                             self.recog.update()
                             continue
-                        if roster is None:
+                        if not matches:
                             self.choose_agent(
                                 self.task.plan[room], room, fast_mode=False
                             )
                     deadline = None
                     recheck_at = monotonic() + recheck_interval
-                    if periodic and roster is not None:
+                    if periodic and matches:
                         # 复核耗时计入本轮等待，避免错过确认前的取图时刻。
                         pause = min(now + 3, ready_at - capture) - monotonic()
                         if pause > 0:

@@ -146,6 +146,47 @@ def test_network_during_periodic_roster_check_resumes_with_original_deadline(
     solver.choose_agent.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "slots,reselect",
+    [
+        ({"但书": 1, "龙舌兰": 2, "深巡": 3}, False),
+        ({"深巡": 3}, False),
+        ({"深巡": 1, "龙舌兰": 2, "但书": 3}, True),
+    ],
+)
+def test_periodic_check_uses_slot_numbers_instead_of_card_order(
+    trade, monkeypatch, slots, reselect
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    monkeypatch.setattr(base.config, "screenshot_avg", 0)
+    target = ["但书", "龙舌兰", "深巡"]
+    solver.task.plan[ROOM] = target
+
+    def read_roster(names, *, ordered, slot_numbers, quick_check):
+        assert names == target and not ordered and quick_check
+        slot_numbers.update(slots)
+        return ["深巡", "龙舌兰", "但书"]
+
+    solver.wait_for_arranged_agents = Mock(side_effect=read_roster)
+    solver.choose_agent = Mock()
+    solver._wait_for_run_order_selection(ROOM, 90)
+
+    solver.wait_for_arranged_agents.assert_called_once()
+    if reselect:
+        solver.choose_agent.assert_called_once_with(target, ROOM, fast_mode=False)
+    else:
+        solver.choose_agent.assert_not_called()
+    assert state.now == 90
+
+
+def test_interrupted_selection_requires_all_slot_numbers(trade):
+    solver, _ = trade
+    target = ["但书", "龙舌兰", "深巡"]
+    solver.wait_for_arranged_agents = Mock(return_value=target)
+    assert not solver._run_order_selection_matches(target, periodic=False)
+
+
 def test_selection_wait_reenters_and_reselects_with_original_confirmation_time(
     trade, monkeypatch
 ):
