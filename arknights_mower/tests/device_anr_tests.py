@@ -66,6 +66,8 @@ class SystemUiRecoveryResponses:
         self.include_color_scheme = True
         self.ui_states = None
         self.focus_before_click = None
+        self.mumu_display = 0
+        self.mumu_other_display = None
         self.cancel_after_dump = False
         self.dump_error = None
         self.focus = SYSTEM_UI_ANR
@@ -175,12 +177,18 @@ class SystemUiRecoveryResponses:
                 self.focus = self.game_focus
             focus = f"mCurrentFocus=Window{{123 u0 {self.focus}}}\n"
             if command == MUMU_FOCUS_COMMAND:
+                if self.mumu_display is None:
+                    return focus.encode()
+                other = ""
+                if self.mumu_other_display is not None:
+                    other = (
+                        f"  Display: mDisplayId={self.mumu_other_display} rootTasks=1\n"
+                        "  mCurrentFocus=null\n"
+                    )
                 return (
-                    "  Display: mDisplayId=0 rootTasks=1\n"
-                    f"  mCurrentFocus=Window{{456 u0 {LAUNCHER}}}\n"
-                    "  Display: mDisplayId=2 rootTasks=1\n"
+                    f"{other}  Display: mDisplayId={self.mumu_display} rootTasks=1\n"
                     f"  {focus}"
-                    "  mTopFocusedDisplayId=2\n"
+                    f"  mTopFocusedDisplayId={self.mumu_display}\n"
                 ).encode()
             return focus.encode()
         if command == "pidof com.android.systemui":
@@ -270,6 +278,55 @@ def test_system_ui_close_clicks_only_verified_error_dialog(system_ui_recovery):
     assert UI_DUMP_COMMAND not in [
         call.args[0] for call in device.client.run.call_args_list
     ]
+
+
+@pytest.mark.parametrize(
+    "title", [SYSTEM_UI_ANR, "Application Error: com.android.systemui"]
+)
+@pytest.mark.parametrize("display,other", [(2, 0), (0, 2), (2, None), (None, None)])
+def test_mumu_system_ui_requires_one_confirmed_default_display(
+    system_ui_recovery, title, display, other
+):
+    device, responses, _ = system_ui_recovery
+    device._profile.preset_id = "windows.mumu12"
+    responses.focus = title
+    responses.mumu_display = display
+    responses.mumu_other_display = other
+
+    with pytest.raises(DeviceRecoveryError, match="显示屏"):
+        device.check_current_focus()
+
+    assert UI_DUMP_COMMAND not in responses.commands
+    assert not any(
+        command.startswith(("input ", "am start")) for command in responses.commands
+    )
+    device._connect_once.assert_not_called()
+
+
+@pytest.mark.parametrize("change_display", [False, True])
+def test_mumu_system_ui_rechecks_display_after_hierarchy(
+    system_ui_recovery, change_display
+):
+    device, responses, _ = system_ui_recovery
+    device._profile.preset_id = "windows.mumu12"
+
+    def dump(args):
+        data = responses.run(args[1])
+        if change_display:
+            responses.mumu_display = 2
+        return data
+
+    device.client.cmd.side_effect = dump
+    if change_display:
+        with pytest.raises(DeviceRecoveryError, match="显示屏"):
+            device.check_current_focus()
+        assert not any(
+            command.startswith(("input ", "am start")) for command in responses.commands
+        )
+    else:
+        assert device.check_current_focus()
+        assert responses.commands.count(CLOSE_SYSTEM_UI) == 1
+    assert responses.commands.count(UI_DUMP_COMMAND) == 1
 
 
 def test_system_ui_close_waits_for_initially_disabled_button(system_ui_recovery):
