@@ -12,9 +12,11 @@ from arknights_mower.utils.device.manager_io import MAX_OUTPUT, run_command
 from arknights_mower.utils.device.mumu12ipc.core import (
     MuMu12IPC,
     MuMuIpcError,
+    bind_app_display,
     bind_display,
 )
 from arknights_mower.utils.device.mumu12ipc.paths import resolve_mumu_paths
+from arknights_mower.utils.device.mumu_app import MuMuApp
 from arknights_mower.utils.device.owned import close_process
 from arknights_mower.utils.log import logger
 
@@ -29,6 +31,10 @@ _INPUT_EVENTS = frozenset(
         "finger_touch_up",
     )
 )
+
+
+class _InputNotSent(MuMuIpcError):
+    input_not_sent = True
 
 
 def _input_worker(root, instance, package, new_coordinates, channel):
@@ -47,12 +53,32 @@ def _input_worker(root, instance, package, new_coordinates, channel):
                 return_code=connection,
             )
         ipc._conn = connection
-        ipc._display_id = bind_display(ipc._dll, connection, package)
+        app = package if isinstance(package, MuMuApp) else None
+        pressed = set()
+        if app is None:
+            ipc._display_id = bind_display(ipc._dll, connection, package)
         channel.send(("ok", "", None))
         while True:
             event, arguments = channel.recv()
             if event not in _INPUT_EVENTS:
                 raise MuMuIpcError("MuMu IPC 收到未知输入事件")
+            if app is not None:
+                # 重开应用会分配新屏。一次手势的所有触点必须留在同一块屏上。
+                kind, phase = event.rsplit("_", 1)
+                contact = (kind, None if kind == "touch" else arguments[0])
+                if phase == "up" and contact not in pressed:
+                    channel.send(("not_sent", "MuMu 分身没有对应的按下事件", None))
+                    continue
+                if not pressed:
+                    try:
+                        ipc._display_id = bind_app_display(ipc._dll, connection, app)
+                    except MuMuIpcError as exc:
+                        channel.send(("not_sent", str(exc), exc.return_code))
+                        continue
+                if phase == "down":
+                    pressed.add(contact)
+                else:
+                    pressed.remove(contact)
             getattr(ipc, event)(*arguments)
             channel.send(("ok", "", None))
     except (EOFError, BrokenPipeError):
@@ -132,7 +158,9 @@ class MuMuInputSession:
                     args=(
                         root,
                         profile.instance_id,
-                        profile.game_package or config.conf.APPNAME,
+                        MuMuApp.selected(profile)
+                        or profile.game_package
+                        or config.conf.APPNAME,
                         version >= (4, 1, 21),
                         child,
                     ),
@@ -170,6 +198,8 @@ class MuMuInputSession:
             pass
         self._check_open()
         status, message, code = self._channel.recv()
+        if status == "not_sent":
+            raise _InputNotSent(message, return_code=code)
         if status != "ok":
             raise MuMuIpcError(message, return_code=code)
 
@@ -184,6 +214,8 @@ class MuMuInputSession:
             try:
                 self._channel.send((event, args))
                 self._receive(deadline)
+            except _InputNotSent:
+                raise
             except Exception as exc:
                 if isinstance(
                     exc, (EOFError, BrokenPipeError, OSError)

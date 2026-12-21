@@ -77,6 +77,33 @@ class MuMuInputSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(MuMuIpcError, "关闭"):
             session.tap(20, 30)
 
+    def test_clone_lookup_failure_does_not_replay_or_poison_the_next_gesture(self):
+        profile = config.conf.device.model_copy(
+            update={
+                "mumu_app_index": 2,
+                "touch_backend": "mumu_ipc",
+                "screenshot_backend": "mumu_ipc",
+            }
+        )
+        session = MuMuInputSession(MagicMock(profile=profile))
+        self.addCleanup(session.close)
+        app = self.context.Process.call_args.kwargs["args"][2]
+        self.assertEqual((app.index, app.package), (2, profile.game_package))
+        self.channel.recv.return_value = ("not_sent", "分身显示屏不可用", -1)
+        with self.assertRaises(MuMuIpcError) as raised:
+            session.tap(20, 30)
+        self.assertTrue(raised.exception.input_not_sent)
+        self.channel.send.assert_called_once_with(("touch_down", (20, 30)))
+        self.channel.recv.return_value = ("ok", "", None)
+        session.tap(40, 50, hold_time=0)
+        self.assertEqual(
+            self.channel.send.call_args_list[1:],
+            [
+                call(("touch_down", (40, 50))),
+                call(("touch_up", ())),
+            ],
+        )
+
     def test_worker_failure_keeps_native_code_and_prevents_replay(self):
         session = self.session()
         self.channel.recv.return_value = ("error", "touch_down failed: -5", -5)

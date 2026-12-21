@@ -100,6 +100,7 @@ export function editDeviceDraft(profile, key, value) {
   if (
     ['preset_id', 'installation_path', 'manager_path', 'config_path', 'instance_id'].includes(key)
   ) {
+    if ('mumu_app_index' in draft) draft.mumu_app_index = null
     draft.last_serial = ''
     if ('mumu_manual_serial' in draft) draft.mumu_manual_serial = ''
     if ('mumu_created_timestamp' in draft) draft.mumu_created_timestamp = ''
@@ -110,6 +111,7 @@ export function editDeviceDraft(profile, key, value) {
   }
   if (['preset_id', 'installation_path', 'manager_path'].includes(key)) draft.config_path = ''
   if (key === 'instance_name') {
+    if ('mumu_app_index' in draft) draft.mumu_app_index = null
     if ('mumu_manual_serial' in draft) draft.mumu_manual_serial = ''
     if ('mumu_created_timestamp' in draft) draft.mumu_created_timestamp = ''
     draft.last_serial = ''
@@ -119,7 +121,7 @@ export function editDeviceDraft(profile, key, value) {
     draft.last_serial = ''
     draft.game_package_confirmed = false
   }
-  if (key === 'last_serial') draft.game_package_confirmed = false
+  if (['last_serial', 'mumu_app_index'].includes(key)) draft.game_package_confirmed = false
   if (key === 'screenshot_backend') {
     if (value === 'mumu_ipc') draft.touch_backend = 'mumu_ipc'
     else if (profile.touch_backend === 'mumu_ipc') draft.touch_backend = 'scrcpy'
@@ -138,6 +140,7 @@ export function editDeviceDraft(profile, key, value) {
 export function manualDeviceDraft(profile, preset, observedMumuCreated = '') {
   const backends = nativeCapturePresets[profile.screenshot_backend]
     ? {
+        ...('mumu_app_index' in profile ? { mumu_app_index: null } : {}),
         screenshot_backend: 'droidcast',
         touch_backend: profile.touch_backend === 'mumu_ipc' ? 'scrcpy' : profile.touch_backend
       }
@@ -344,6 +347,7 @@ export async function saveDiscoveredDevice({ config, profile, result, key }) {
     topology_fingerprint: '',
     ...('mumu_manual_serial' in profile ? { mumu_manual_serial: '' } : {}),
     ...('mumu_created_timestamp' in profile ? { mumu_created_timestamp: '' } : {}),
+    ...('mumu_app_index' in profile ? { mumu_app_index: null } : {}),
     ...candidate.binding,
     last_serial: '',
     game_package_confirmed: false
@@ -737,7 +741,12 @@ export function deviceSettingsState({
   )
   const repairFields = errors.flatMap((error) => error.fields || [])
   const visible = advanced
-    ? Object.keys(fieldLabels).filter((key) => key !== 'game_package' || packages.length > 1)
+    ? Object.keys(fieldLabels).filter(
+        (key) =>
+          key !== 'game_package' ||
+          packages.length > 1 ||
+          (profile.mumu_app_index != null && packages.length === 1 && repairFields.includes(key))
+      )
     : errors.length
       ? repairFields
       : manual
@@ -821,6 +830,11 @@ export function deviceSettingsState({
     ? connectionBackendKeys.filter((key) => key in fieldLabels).map(buildField)
     : []
   return {
+    showMumuApp:
+      profile.preset_id === 'windows.mumu12' &&
+      presetPrefix === 'windows' &&
+      !manualMumu &&
+      boundInstance,
     hostLabel:
       { windows: 'Windows', win32: 'Windows', darwin: 'macOS', macos: 'macOS', linux: 'Linux' }[
         host

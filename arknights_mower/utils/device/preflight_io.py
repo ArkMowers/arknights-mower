@@ -5,6 +5,7 @@ recovery. Capture helpers belong to this invocation and are closed on exit.
 """
 
 import ctypes
+import json
 import multiprocessing
 import os
 import platform
@@ -314,10 +315,13 @@ class ProductionPreflightIO:
             "utf-8", "replace"
         )
 
-    def packages(self, adb_path: str, serial: str) -> list[str]:
-        output = self._adb(
-            adb_path, serial, ["shell", "pm", "list", "packages"]
-        ).decode("utf-8", "replace")
+    def packages(
+        self, adb_path: str, serial: str, *, user: int | None = None
+    ) -> list[str]:
+        command = ["shell", "pm", "list", "packages"]
+        if user is not None:
+            command.extend(["--user", str(user)])
+        output = self._adb(adb_path, serial, command).decode("utf-8", "replace")
         return [
             line.removeprefix("package:").strip()
             for line in output.splitlines()
@@ -389,6 +393,30 @@ class ProductionPreflightIO:
             )
         # 身份已经核验，后续截图失败仍保留本次实例的创建时间。
         self.mumu_created_timestamp = created
+        selected_app = getattr(profile, "mumu_app_index", None) is not None
+        if selected_app:
+            try:
+                settings = json.loads(
+                    self._run([manager, "setting", "-v", actual_instance_id, "-a"])
+                )
+            except (TimeoutError, subprocess.TimeoutExpired) as exc:
+                raise ManagerQueryTimeout(
+                    "MuMu 后台保活设置查询超时，请稍后重试。"
+                ) from exc
+            except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+                raise InstanceBindingError(
+                    "mumu_settings_unavailable",
+                    "无法读取 MuMu 后台保活设置，请检查管理程序。",
+                    ["manager_path"],
+                ) from exc
+            if not isinstance(settings, dict) or str(
+                settings.get("app_keptlive")
+            ).lower() not in ("true", "1"):
+                raise InstanceBindingError(
+                    "mumu_keep_alive_required",
+                    "使用应用分身前，请在 MuMu 中开启后台保活并重启该实例。",
+                    ["mumu_app_index"],
+                )
         context = multiprocessing.get_context("spawn")
         frame_buffer = context.RawArray(ctypes.c_ubyte, 1920 * 1080 * 3)
         succeeded = context.RawValue(ctypes.c_bool, False)
@@ -398,7 +426,8 @@ class ProductionPreflightIO:
             args=(
                 root,
                 actual_instance_id,
-                profile.game_package,
+                # 只读预检不启动分身，仅检查实例画面尺寸，禁止改查主应用。
+                "" if selected_app else profile.game_package,
                 frame_buffer,
                 succeeded,
                 error,

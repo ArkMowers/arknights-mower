@@ -366,6 +366,7 @@ def fields():
             "device.instance_uuid": "实例 UUID",
             "device.topology_fingerprint": "实例拓扑指纹",
             "device.last_serial": "ADB 连接地址",
+            "device.mumu_app_index": "MuMu 应用分身编号",
             "device.mumu_manual_serial": "MuMu 手动连接地址",
             "device.mumu_created_timestamp": "MuMu 实例创建时间",
             "device.game_package": "游戏包名",

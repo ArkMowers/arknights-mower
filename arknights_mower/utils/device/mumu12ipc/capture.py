@@ -8,10 +8,12 @@ import numpy as np
 from arknights_mower.utils.device.mumu12ipc.core import (
     MuMu12IPC,
     MuMuIpcError,
+    bind_app_display,
     bind_display,
     capture_native_frame,
 )
 from arknights_mower.utils.device.mumu12ipc.paths import resolve_mumu_paths
+from arknights_mower.utils.device.mumu_app import MuMuApp
 from arknights_mower.utils.device.native_capture import NativeCaptureSession
 
 
@@ -30,11 +32,15 @@ def _capture_worker(root, instance, package, frame_buffer, channel):
                 return_code=connection,
             )
         ipc._conn = connection
-        display = bind_display(ipc._dll, connection, package)
+        app = package if isinstance(package, MuMuApp) else None
+        if app is None:
+            display = bind_display(ipc._dll, connection, package)
         buffer = (ctypes.c_ubyte * (1920 * 1080 * 4))()
         output = np.frombuffer(frame_buffer, np.uint8).reshape(1080, 1920, 3)
         repeated_capture = False
         while channel.recv() == "capture":
+            if app is not None:
+                display = bind_app_display(ipc._dll, connection, app)
             requested_at = datetime.now()
             capture_native_frame(
                 ipc._dll,
@@ -75,7 +81,11 @@ class MuMuCaptureSession(NativeCaptureSession):
         root, _ = resolve_mumu_paths(profile.installation_path, profile.manager_path)
         super().__init__(
             _capture_worker,
-            (root, profile.instance_id, profile.game_package),
+            (
+                root,
+                profile.instance_id,
+                MuMuApp.selected(profile) or profile.game_package,
+            ),
             label="MuMu IPC",
             error_type=MuMuIpcError,
         )

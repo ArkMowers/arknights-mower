@@ -890,6 +890,7 @@ class DeviceControl(Generic[D]):
             conf = self._read_configuration()
             if (
                 not conf.close_simulator_when_idle
+                or conf.device.mumu_app_index is not None
                 or is_android_runtime()
                 or conf.device.preset_id
                 not in MANAGED_INSTANCE_PRESETS | CONFIRMED_START_PRESETS

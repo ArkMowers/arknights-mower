@@ -90,6 +90,11 @@ def test_device_binding_changes_but_capture_settings_do_not_change_identity():
     original = model.identity_key(conf)
     conf.device.recovery_timeout += 10
     assert model.identity_key(conf) == original
+    conf.device.mumu_app_index = 0
+    main = model.identity_key(conf)
+    conf.device.mumu_app_index = 1
+    assert model.identity_key(conf) != main != original
+    conf.device.mumu_app_index = None
     conf.device.instance_id = "different"
     assert model.identity_key(conf) != original
 

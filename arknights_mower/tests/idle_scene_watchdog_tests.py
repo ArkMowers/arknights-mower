@@ -106,6 +106,20 @@ def idle_scheduler(monkeypatch, offline_maintenance):
     return SimpleNamespace(solver=solver, clock=Clock, release_ocr=release_ocr)
 
 
+@pytest.mark.parametrize("index", [0, 2])
+def test_selected_mumu_app_preserves_the_shared_instance(idle_scheduler, index):
+    solver = idle_scheduler.solver
+    config.conf.device.mumu_app_index = index
+    config.conf.return_home_when_idle = True
+    config.conf.close_simulator_when_idle = True
+    config.conf.exit_game_when_idle = False
+    assert solver._get_idle_action(3600) == "idle"
+    config.conf.exit_game_when_idle = True
+    assert solver._get_idle_action(3600) == "exit"
+    with pytest.raises(RuntimeError, match="MAA 无法指定"):
+        solver.initialize_maa()
+
+
 @pytest.fixture
 def production_idle_scheduler(idle_scheduler, monkeypatch):
     solver, clock = idle_scheduler.solver, idle_scheduler.clock
