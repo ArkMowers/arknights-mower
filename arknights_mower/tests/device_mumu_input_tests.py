@@ -7,8 +7,10 @@ from unittest.mock import MagicMock, call, patch
 
 from arknights_mower.utils import config
 from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.device.device import Device
 from arknights_mower.utils.device.mumu12ipc.core import MuMuIpcError
 from arknights_mower.utils.device.mumu12ipc.input import MuMuInputSession, _input_worker
+from arknights_mower.utils.device.touch_backend import TouchFailure
 
 
 class MuMuInputSessionTests(unittest.TestCase):
@@ -76,6 +78,46 @@ class MuMuInputSessionTests(unittest.TestCase):
         self.child.close.assert_called_once_with()
         with self.assertRaisesRegex(MuMuIpcError, "关闭"):
             session.tap(20, 30)
+
+    def device_with_input_session(self):
+        profile = config.conf.device
+        profile.screenshot_backend = profile.touch_backend = "mumu_ipc"
+        device = object.__new__(Device)
+        device.control = control = object.__new__(Device.Control)
+        control.scrcpy = control.maatouch = None
+        control.close = MagicMock()
+        control.mumu12IPC = self.session()
+        return device, control
+
+    def test_device_reports_display_lookup_rejection_before_delivery(self):
+        device, control = self.device_with_input_session()
+        self.channel.recv.return_value = ("not_sent", "游戏显示屏不可用", -1)
+        with self.assertRaises(TouchFailure) as caught:
+            device.tap((20, 30))
+        self.assertEqual(caught.exception.code, "touch_preparation_failed")
+        self.assertFalse(caught.exception.delivery_unknown)
+        self.assertFalse(caught.exception.retryable)
+        self.assertEqual(caught.exception.__cause__.return_code, -1)
+        control.close.assert_not_called()
+        self.channel.send.assert_called_once_with(("touch_down", (20, 30)))
+
+    def test_device_still_reports_unknown_delivery_after_touch_down(self):
+        device, control = self.device_with_input_session()
+        self.channel.recv.side_effect = [
+            ("ok", "", None),
+            ("error", "touch_up failed: -5", -5),
+        ]
+        with self.assertRaises(TouchFailure) as caught:
+            device.tap((40, 50))
+        self.assertTrue(caught.exception.delivery_unknown)
+        control.close.assert_called_once_with()
+        self.assertEqual(
+            self.channel.send.call_args_list,
+            [
+                call(("touch_down", (40, 50))),
+                call(("touch_up", ())),
+            ],
+        )
 
     def test_worker_failure_keeps_native_code_and_prevents_replay(self):
         session = self.session()
@@ -284,10 +326,14 @@ class MuMuInputWorkerTests(unittest.TestCase):
         dll.nemu_input_event_touch_up.assert_called_once_with(7, 4)
 
     def test_worker_does_not_send_input_to_desktop_when_game_display_disappears(self):
-        dll, channel = self.run_worker([("touch_down", (10, 20))], displays=[2, -1, 0])
-        status, _, code = channel.send.call_args.args[0]
-        self.assertEqual((status, code), ("error", -1))
-        dll.nemu_input_event_touch_down.assert_not_called()
+        dll, channel = self.run_worker(
+            [("touch_down", (10, 20)), ("touch_down", (30, 40)), ("touch_up", ())],
+            displays=[2, -1, 4],
+        )
+        status, _, code = channel.send.call_args_list[1].args[0]
+        self.assertEqual((status, code), ("not_sent", -1))
+        dll.nemu_input_event_touch_down.assert_called_once_with(7, 4, 30, 40)
+        dll.nemu_input_event_touch_up.assert_called_once_with(7, 4)
         dll.nemu_disconnect.assert_called_once_with(7)
 
     def test_worker_delivers_native_back_key_down_and_up(self):
