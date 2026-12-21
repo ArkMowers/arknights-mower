@@ -189,6 +189,9 @@ def validate_patch(values):
     for key, value in values.items():
         field = definitions[key]
         kind = field["kind"]
+        if key == "device.mumu_app_index" and value is None:
+            patch.setdefault("device", {})["mumu_app_index"] = None
+            continue
         if kind == "waiting_scene":
             patch[key] = validate_waiting_scene(value)
             continue
@@ -425,6 +428,11 @@ def fields():
             field = dict(key=key, label=label, group=group)
             if key in {f"device.{name}" for name in DERIVED_IDENTITY_FIELDS}:
                 field["read_only"] = True
+            if key == "device.mumu_app_index":
+                schema = next(
+                    item for item in schema["anyOf"] if item.get("type") == "integer"
+                )
+                field["nullable"] = True
             kind = schema.get("type", "string")
             field["kind"] = {
                 "boolean": "boolean",

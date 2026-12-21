@@ -78,6 +78,7 @@ def test_common_schema_excludes_instance_binding_and_includes_connection_command
         "device.instance_uuid",
         "device.topology_fingerprint",
         "device.last_serial",
+        "device.mumu_app_index",
         "device.mumu_manual_serial",
         "device.game_package",
     ):
@@ -96,6 +97,85 @@ def test_common_schema_excludes_instance_binding_and_includes_connection_command
     ):
         assert fields[key]["shared_connection"] is True
         assert key in schema["values"]
+
+
+@pytest.mark.parametrize("independent", [False, True])
+def test_mumu_app_is_bound_to_one_manager_instance(
+    manager, tmp_path, monkeypatch, independent
+):
+    key = "device.mumu_app_index"
+    paths = [
+        add_instance(
+            manager,
+            tmp_path,
+            f"client-{i}",
+            {"device": {"preset_id": "windows.mumu12", "instance_id": "0"}},
+        )[1]
+        for i in range(3)
+    ]
+    edit_common(
+        manager,
+        **{"device.screenshot_backend": "mumu_ipc", "device.touch_backend": "mumu_ipc"},
+    )
+    observed = []
+    backends = []
+
+    def check(conf):
+        backends.append(conf.device.screenshot_backend)
+        observed.append((conf.device.instance_id, conf.device.mumu_app_index))
+        return {"ok": True}
+
+    monkeypatch.setattr(managed_device, "test_connection", check)
+    for idx in range(3):
+        if independent:
+            set_independent(manager, True, idx)
+        target, state = editor(manager, idx)
+        field = next(f for f in state["fields"] if f["key"] == key)
+        assert field["kind"] == "integer" and field["nullable"]
+        patch = {key: idx + 1}
+        before = paths[idx].read_bytes()
+        assert manager.test_device_settings(idx, patch, target, state["values"])["ok"]
+        assert paths[idx].read_bytes() == before
+        manager.update_device_settings(idx, patch, target, state["values"])
+    assert observed == [("0", 1), ("0", 2), ("0", 3)]
+    for idx, path in enumerate(paths):
+        stored = Conf(**yaml.safe_load(path.read_text()))
+        assert stored.device.mumu_app_index == idx + 1
+        assert (
+            stored.device.screenshot_backend
+            == stored.device.touch_backend
+            == "mumu_ipc"
+        )
+    edit_common(
+        manager,
+        **{"device.screenshot_backend": "droidcast", "device.touch_backend": "scrcpy"},
+    )
+
+    def indices():
+        return [
+            editor(manager, i)[1]["values"]["device"]["mumu_app_index"]
+            for i in range(3)
+        ]
+
+    assert indices() == [1, 2, 3]
+    for value in (0, None):
+        target, state = editor(manager)
+        manager.test_device_settings(0, {key: value}, target, state["values"])
+        assert backends[-1] == (
+            "mumu_ipc" if independent or value is not None else "droidcast"
+        )
+        manager.update_device_settings(0, {key: value}, target, state["values"])
+        assert indices() == [value, 2, 3]
+    if not independent:
+        assert (
+            editor(manager)[1]["values"]["device"]["screenshot_backend"] == "droidcast"
+        )
+
+
+@pytest.mark.parametrize("invalid", [-1, True, "1", 1.2])
+def test_manager_rejects_invalid_mumu_app_index(invalid):
+    with pytest.raises(ValueError, match="分身编号"):
+        managed_device.validate_patch({"device.mumu_app_index": invalid})
 
 
 def test_manual_mumu_address_is_per_instance_in_shared_mode(

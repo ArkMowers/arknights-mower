@@ -60,6 +60,7 @@ const initialIndependentConfiguration = ref(false)
 const instanceFields = new Set([
   'device.instance_id',
   'device.instance_name',
+  'device.mumu_app_index',
   'device.mumu_manual_serial',
   'device.game_package'
 ])
@@ -87,6 +88,13 @@ const profile = computed(() =>
       .map(([key, value]) => [key.slice(7), value])
   )
 )
+const showMumuApp = computed(
+  () =>
+    profile.value.preset_id === 'windows.mumu12' &&
+    !profile.value.mumu_manual_serial &&
+    Object.hasOwn(profile.value, 'mumu_app_index')
+)
+const appSelected = computed(() => profile.value.mumu_app_index != null)
 const deviceState = computed(() =>
   deviceSettingsState({
     profile: profile.value,
@@ -134,8 +142,10 @@ const backendFields = computed(() =>
     .filter((field) => fields.value.some(({ key }) => key === `device.${field.key}`))
     .map((field) => ({
       ...field,
-      source: fieldSource(`device.${field.key}`),
-      disabled: disabled.value || !editableField(`device.${field.key}`)
+      source: appSelected.value
+        ? '指定应用时固定使用 MuMu IPC'
+        : fieldSource(`device.${field.key}`),
+      disabled: disabled.value || appSelected.value || !editableField(`device.${field.key}`)
     }))
 )
 const visibleFields = computed(() =>
@@ -147,6 +157,7 @@ const additionalFields = computed(() =>
       !profileKeys.value.has(field.key) &&
       ![
         'device.instance_id',
+        'device.mumu_app_index',
         'device.instance_name',
         'device.config_path',
         'device.manager_path'
@@ -284,6 +295,10 @@ function edit(key, value) {
       if (Object.hasOwn(draft.value, `device.${field}`)) draft.value[`device.${field}`] = next
     }
   } else draft.value[key] = value
+  if (key === 'device.mumu_app_index' && value === null && sharedConfiguration.value) {
+    for (const backend of ['device.screenshot_backend', 'device.touch_backend'])
+      draft.value[backend] = originalPolicy.value.shared_values[backend]
+  }
   if (managerOnlyKeys.has(key) && usesLocalValue(key))
     instanceOverride.value.manager_values[key] = value
 }
@@ -314,6 +329,10 @@ function setIndependent(value) {
       draft.value['device.last_serial'] = ''
       draft.value['device.instance_uuid'] = ''
       draft.value['device.topology_fingerprint'] = ''
+      if (appSelected.value) draft.value['device.mumu_app_index'] = null
+    } else if (appSelected.value) {
+      draft.value['device.screenshot_backend'] = 'mumu_ipc'
+      draft.value['device.touch_backend'] = 'mumu_ipc'
     }
   }
 }
@@ -461,6 +480,7 @@ function selectCandidate(key) {
     draft.value['device.instance_name'] = ''
   draft.value['device.instance_uuid'] = ''
   draft.value['device.topology_fingerprint'] = ''
+  if (appSelected.value) draft.value['device.mumu_app_index'] = null
   if (Object.hasOwn(draft.value, 'device.mumu_manual_serial'))
     draft.value['device.mumu_manual_serial'] = ''
   if (Object.hasOwn(draft.value, 'device.mumu_created_timestamp'))
@@ -649,6 +669,36 @@ onUnmounted(() => {
           }}</n-alert>
         </n-space>
 
+        <n-space v-if="showMumuApp" class="mumu-app" vertical>
+          <n-space align="center">
+            <n-switch
+              aria-label="指定 MuMu 应用分身"
+              :value="appSelected"
+              :disabled="disabled || profile.screenshot_backend !== 'mumu_ipc'"
+              @update:value="(enabled) => editProfile('mumu_app_index', enabled ? 1 : null)"
+            />
+            <span>指定 MuMu 应用分身</span>
+            <n-input-number
+              v-if="appSelected"
+              aria-label="应用编号"
+              :value="profile.mumu_app_index"
+              :min="0"
+              :max="2147483638"
+              :precision="0"
+              :disabled="disabled"
+              @update:value="(value) => value != null && editProfile('mumu_app_index', value)"
+            />
+          </n-space>
+          <n-text v-if="appSelected" depth="3">
+            编号只用于此实例。0 代表主应用，1 对应 N1，依此类推。请开启后台保活并重启模拟器，关闭
+            MAA 任务，测试连接后保存。
+          </n-text>
+          <n-text v-else-if="profile.screenshot_backend !== 'mumu_ipc'" depth="3">
+            先在 MuMu 开启后台保活并重启，再{{
+              sharedConfiguration ? '在通用设置中' : ''
+            }}将截图和触控设为 MuMu IPC。
+          </n-text>
+        </n-space>
         <n-divider title-placement="left">截图与触控</n-divider>
         <n-grid cols="2" :x-gap="16" :y-gap="4">
           <n-gi v-for="field in backendFields" :key="field.key" :span="field.span || 1"
@@ -822,6 +872,9 @@ onUnmounted(() => {
 }
 .device-primary-fields {
   padding: 0 12px;
+}
+.mumu-app {
+  margin-top: 16px;
 }
 .field-source {
   font-size: 12px;

@@ -1013,6 +1013,12 @@ class InstanceController(ManagerTools):
                 for name in (
                     manager_common.SHARED_CONNECTION_KEYS - manager_common.TEMPLATE_KEYS
                 ):
+                    # 分身编号与 IPC 必须成对落盘，否则实例配置无法独立加载。
+                    if selected.device.mumu_app_index is not None and name in {
+                        "device.screenshot_backend",
+                        "device.touch_backend",
+                    }:
+                        continue
                     parts = name.split(".")
                     source, destination_values = stored, proposed
                     for part in parts[:-1]:
@@ -1132,6 +1138,15 @@ class InstanceController(ManagerTools):
             configuration = self._with_explicit_device_serial(
                 baseline.updated(patch), patch.get("device", {}).get("last_serial")
             )
+            if (
+                not desired
+                and baseline.device.mumu_app_index is not None
+                and configuration.device.mumu_app_index is None
+            ):
+                # 取消指定时，连接测试要使用下次托管启动将恢复的通用后端。
+                configuration = manager_common.apply_settings(
+                    configuration, current_policy["shared_values"]
+                )
         with _device_operation():
             result = (
                 managed_device.test_connection(configuration)

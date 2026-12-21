@@ -596,6 +596,13 @@ def apply_settings(conf, values, *, independent=False):
             patch[key] = value
     if any(key in values for key in TEMPLATE_KEYS):
         patch.setdefault("device", {})["instance_name"] = conf.device.instance_name
+    if conf.device.mumu_app_index is not None and all(
+        values[key] == getattr(conf.device, key.removeprefix("device."))
+        for key in TEMPLATE_KEYS.intersection(values)
+    ):
+        # 同一实例的分身必须保留独立显示屏，通用设置不能把它切回全局输入。
+        for key in _BACKENDS:
+            patch.get("device", {}).pop(key.removeprefix("device."), None)
     return conf.updated(patch) if patch else conf
 
 
