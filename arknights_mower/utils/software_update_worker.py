@@ -805,8 +805,27 @@ class Worker:
             ):
                 return
             if time.monotonic() >= self.order_deadline:
-                raise RuntimeError("等待跑单结束超过 15 分钟，已取消安装")
+                self.confirm_or_expire_order_wait(self.order_deadline)
+                return
             time.sleep(0.5)
+
+    def confirm_or_expire_order_wait(self, deadline):
+        """超时与强制确认共用提交锁，先受理的确认必须生效。"""
+        active = self.state / "active"
+        while True:
+            try:
+                with submission_lock(self.state):
+                    if (
+                        read_json(active / "force-restart.json", {}).get("id")
+                        == self.job["id"]
+                    ):
+                        return
+                    write_json(active / "orders-expired.json", {"id": self.job["id"]})
+                    raise RuntimeError("等待跑单结束超过 15 分钟，已取消安装")
+            except LockBusyError:
+                if time.monotonic() >= deadline + 5:
+                    raise
+                time.sleep(0.05)
 
     def begin_install(self):
         # Serialize the last cancellation check with the authenticated API.
@@ -1601,10 +1620,11 @@ class Worker:
                 if not waiting and not rolling:
                     self.report("stopping", "等待正在执行的跑单和原班恢复完成")
                     waiting = True
-                if time.monotonic() >= getattr(
-                    self, "order_deadline", started + 15 * 60
-                ):
-                    raise RuntimeError("等待跑单结束超过 15 分钟，已取消安装")
+                order_deadline = getattr(self, "order_deadline", started + 15 * 60)
+                if time.monotonic() >= order_deadline:
+                    self.confirm_or_expire_order_wait(order_deadline)
+                    force_restart = True
+                    request_shutdown([r for r in applications if r not in self.stopped])
                 deadline = time.monotonic() + 90
             if (collecting_ocr or remaining) and all(
                 r in self.stopped for r in applications
@@ -2001,11 +2021,30 @@ class Worker:
             )
         )
 
+    def withdraw_unclaimed_shutdowns(self, deadline):
+        """已开始停任务的实例必须完成退出，才能由安装器恢复。"""
+        while True:
+            try:
+                with submission_lock(self.state):
+                    claimed = []
+                    for record in self.original:
+                        name = f"{record['id']}.json"
+                        if (self.state / "active/claimed" / name).is_file():
+                            claimed.append(record)
+                        else:
+                            request = self.state / "shutdown" / name
+                            if read_json(request, {}).get("job") == self.job["id"]:
+                                request.unlink(missing_ok=True)
+                    return claimed
+            except LockBusyError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+
     def stop_rolling_replacements(self):
         """撤回尚未执行的退出请求。只回收本次启动的进程，保留仍在跑单的旧实例。"""
-        for record in self.original:
-            (self.state / "shutdown" / f"{record['id']}.json").unlink(missing_ok=True)
         deadline = time.monotonic() + 90
+        claimed = self.withdraw_unclaimed_shutdowns(deadline)
         order_deadline = time.monotonic() + 15 * 60
         requested = {}
         while time.monotonic() < deadline:
@@ -2014,23 +2053,34 @@ class Worker:
                 for r in instances(self.state)
                 if r.get("restart_job") == self.job["id"]
             ]
-            if (
+            exiting = [r for r in claimed if registered_process_alive(r)]
+            if time.monotonic() < order_deadline and (
                 any(r.get("running_trade_order") for r in current)
-                and time.monotonic() < order_deadline
+                or any(
+                    read_json(self.state / "instances" / f"{r['id']}.json", {}).get(
+                        "running_trade_order"
+                    )
+                    for r in exiting
+                )
             ):
                 deadline = time.monotonic() + 90
-            for record in current:
+            apps = [r for r in current if r["kind"] == "instance"]
+            for record in apps or current:
                 if record["id"] not in requested:
                     requested[record["id"]] = record
                     write_json(
                         self.state / "shutdown" / f"{record['id']}.json",
                         {"job": self.job["id"]},
                     )
-            if not current and all(
-                p.poll() is not None
-                for p in self.rolling_processes + self.new_processes
+            if (
+                not exiting
+                and not current
+                and all(
+                    p.poll() is not None
+                    for p in self.rolling_processes + self.new_processes
+                )
             ):
-                for record in requested.values():
+                for record in [*requested.values(), *claimed]:
                     wait_for_supervisor_release(record, deadline)
                 self.stopped = [
                     r for r in self.original if not registered_process_alive(r)
@@ -2038,7 +2088,9 @@ class Worker:
                 self.rolling_processes.clear()
                 return
             time.sleep(0.5)
-        raise RuntimeError("滚动更新实例仍在运行，已保留程序文件和备份，请检查重启日志")
+        raise RuntimeError(
+            "滚动更新期间仍有进程未退出，已保留程序文件和备份，请检查重启日志"
+        )
 
     def retire_rolling_copies(self):
         """旧实例及其 OCR 全部退出且新版本验证成功后，再清理上次使用的副本。"""

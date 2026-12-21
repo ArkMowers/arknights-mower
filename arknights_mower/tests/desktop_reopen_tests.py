@@ -12,7 +12,8 @@ from arknights_mower.tests.manager_instance_controls_tests import manager as man
 from arknights_mower.tests.manager_instance_controls_tests import record
 from arknights_mower.utils import instance_supervisor as supervisor
 from arknights_mower.utils import manager_instances as controls
-from arknights_mower.utils import path
+from arknights_mower.utils import path, software_update
+from arknights_mower.utils import software_update_worker as installer
 from arknights_mower.utils import update_runtime as runtime
 
 
@@ -58,14 +59,24 @@ def test_background_desktop_processes_show_requests_without_replacing_window(
 ):
     import webview_ui
     from arknights_mower import utils
-    from arknights_mower.utils import crash_recovery, lifecycle, log, network
+    from arknights_mower.utils import (
+        config_backup,
+        config_profiles,
+        crash_recovery,
+        lifecycle,
+        log,
+        network,
+    )
 
     conf = SimpleNamespace(
         webview=SimpleNamespace(tray=False, token="", port=0),
         start_automatically=False,
         resource_update=SimpleNamespace(enable=False),
     )
+    monkeypatch.setattr(software_update, "instance_idle", lambda _: True)
     config = Mock(conf=conf, stop_mower=Event(), updates_enabled=False)
+    monkeypatch.setattr(config_backup, "config", config)
+    monkeypatch.setattr(config_profiles, "config", config)
     monkeypatch.setattr(utils, "config", config, raising=False)
     monkeypatch.setattr(path, "global_space", None)
     monkeypatch.setattr(path, "_data_dir", tmp_path)
@@ -107,7 +118,24 @@ def test_background_desktop_processes_show_requests_without_replacing_window(
     )
     messages = [["show"], ["show"]]
     registration.take_commands.side_effect = lambda: messages.pop(0)
-    registration.shutdown_requested.side_effect = lambda: not messages
+    registration.shutdown_requested.side_effect = lambda: (
+        not messages and registration.request.exists()
+    )
+    if updating:
+        runtime.write_json(state / "active/rolling.json", {"id": job})
+        updater = installer.Worker.__new__(installer.Worker)
+        updater.state = state
+        updater.job = {"id": job}
+        original = {"id": "instance", "kind": "instance"}
+        updater.original = [original]
+
+        def rollback_during_stop(**kwargs):
+            # 旧实例已停止任务，尚未复查退出请求。这时回滚必须等它退出。
+            assert updater.withdraw_unclaimed_shutdowns(deadline=0) == [original]
+            assert registration.request.exists()
+            return "true"
+
+        server.stop.side_effect = rollback_during_stop
     monkeypatch.setattr(runtime, "RuntimeRegistration", lambda *a, **kw: registration)
     monkeypatch.setattr(runtime, "active_job", lambda: False)
     monkeypatch.setattr(runtime, "state_dir", lambda: tmp_path / "runtime")

@@ -1270,6 +1270,9 @@ def _run_desktop():
                     sleep(0.5)
                     continue
                 update_job = registration.software_update_shutdown_job()
+                if not runtime.claim_rolling_shutdown(registration, update_job):
+                    sleep(0.5)
+                    continue
                 with server.app.test_request_context(headers={"token": runtime_token}):
                     stopped = (
                         server.stop(

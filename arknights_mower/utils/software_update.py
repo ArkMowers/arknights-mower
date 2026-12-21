@@ -1539,6 +1539,7 @@ def force_restart(job_id):
             or current.get("status") != "running"
             or current.get("phase") != "waiting_orders"
             or (state / "active/installing.json").exists()
+            or (state / "active/orders-expired.json").exists()
             or (state / "active/cancel.json").exists()
         ):
             raise ValueError("更新任务未在等待跑单，请刷新状态")

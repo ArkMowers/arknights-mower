@@ -525,6 +525,24 @@ def submission_lock(directory):
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 
+def claim_rolling_shutdown(registration, job):
+    """停任务前认领退出请求，与安装器撤回请求互斥。"""
+    request = registration.request
+    if not job:
+        return request.is_file()
+    active = registration.directory / "active"
+    if read_json(active / "rolling.json", {}).get("id") != job:
+        return request.is_file()
+    try:
+        with submission_lock(registration.directory):
+            if read_json(request, {}).get("job") != job:
+                return False
+            write_json(active / "claimed" / request.name, {"job": job})
+            return True
+    except LockBusyError:
+        return False
+
+
 @contextmanager
 def manager_maintenance_lock(directory=None):
     """Keep software replacement separate from native manager maintenance."""

@@ -85,7 +85,7 @@ The initiating installer and the target must both support [rolling updates](../.
 
 Users can cancel before shutdown begins. During an order wait, the software update panel offers 强制重启更新. Confirmation applies only to the current job and skips the order check for remaining old instances. It can interrupt collection or roster restoration. The separate permission to overwrite local source changes remains unchanged.
 
-The installer allows up to 15 minutes for orders and reserves the ordinary 90-second shutdown budget for process exit. On failure it withdraws pending shutdown requests and stops replacements from this job before restoring released instances. If a replacement cannot exit safely, the installer retains its files and reports the recovery failure. A separate [restart rule](base-scheduler.md#run-order-confirmation-restart) covers an interruption during the Grandet confirmation wait.
+The installer allows up to 15 minutes for orders and reserves the ordinary 90-second shutdown budget for process exit. Before stopping its tasks, each old instance claims its shutdown request under the submission lock. On failure the installer withdraws unclaimed requests under the same lock. It waits for instances that claimed a request to exit and release their configuration spaces, stops this job's replacements and restores released instances. If a replacement cannot exit safely, the installer retains its files and reports the recovery failure. A separate [restart rule](base-scheduler.md#run-order-confirmation-restart) covers an interruption during the Grandet confirmation wait.
 
 <a id="scheduled-start-handoff"></a>
 ### Scheduled Start Handoff

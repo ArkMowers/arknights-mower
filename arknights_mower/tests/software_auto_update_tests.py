@@ -422,6 +422,44 @@ class SoftwareAutoUpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             update.force_restart(job)
 
+    def test_rollback_waits_for_claimed_exit_and_withdraws_unclaimed_order(self):
+        updater = self.rolling_worker()
+        job = updater.job["id"]
+        runtime.write_json(self.state / "active/rolling.json", {"id": job})
+        first, last = [{"id": name, "kind": "instance"} for name in ("first", "last")]
+        updater.original = [first, last]
+
+        def registration(record):
+            request = self.state / "shutdown" / f"{record['id']}.json"
+            runtime.write_json(request, {"job": job})
+            return SimpleNamespace(directory=self.state, request=request)
+
+        stopping = registration(first)
+        running = registration(last)
+        with runtime.submission_lock(self.state):
+            self.assertFalse(runtime.claim_rolling_shutdown(stopping, job))
+        self.assertTrue(runtime.claim_rolling_shutdown(stopping, job))
+        alive = [first, last]
+
+        def complete_exit(_):
+            self.assertTrue(stopping.request.is_file())
+            self.assertFalse(runtime.claim_rolling_shutdown(running, job))
+            self.assertFalse(runtime.claim_rolling_shutdown(running, None))
+            alive.remove(first)
+
+        with (
+            patch.object(
+                worker, "registered_process_alive", side_effect=lambda r: r in alive
+            ),
+            patch.object(worker, "instances", return_value=[]),
+            patch.object(worker, "wait_for_supervisor_release") as release,
+            patch.object(worker.time, "sleep", side_effect=complete_exit),
+        ):
+            updater.stop_rolling_replacements()
+            self.assertEqual(release.call_args.args[0], first)
+            self.assertEqual(updater.released_recovery_records(), ([first], 0))
+        self.assertEqual(alive, [last])
+
     def test_retire_only_unused_matching_rolling_copies(self):
         updater = self.rolling_worker()
         updater.verified_restart = True
@@ -446,6 +484,75 @@ class SoftwareAutoUpdateTests(unittest.TestCase):
             {p.parent.name for p in (self.state / "jobs").glob("*/rolling")},
             {"a" * 32, "b" * 32, "c" * 32},
         )
+
+    def test_force_confirmed_between_poll_and_deadline_wins_in_both_modes(self):
+        for rolling in (False, True):
+            with self.subTest(rolling=rolling):
+                updater = self.rolling_worker()
+                job = updater.job["id"]
+                marker = self.state / "active/force-restart.json"
+                marker.unlink(missing_ok=True)
+                runtime.write_json(
+                    self.state / "active/owner.json", {"id": job, "pid": os.getpid()}
+                )
+                app = {"kind": "instance", "id": "old", "running_trade_order": True}
+                runtime.write_json(self.state / "instances/old.json", app)
+                clock = 0
+
+                def read(path, default=None):
+                    nonlocal clock
+                    result = runtime.read_json(path, default)
+                    if path == marker and not result:
+                        self.assertTrue(update.force_restart(job)["ok"])
+                        clock = 900
+                    return result
+
+                def exiting(_):
+                    return not runtime.read_json(
+                        self.state / "shutdown/old.json", {}
+                    ).get("force_restart")
+
+                if rolling:
+                    updater.rolling_root = self.state / "copy"
+                    updater.begin_install()
+                with (
+                    patch.object(worker, "instances", return_value=[app]),
+                    patch.object(worker, "read_json", side_effect=read),
+                    patch.object(
+                        worker, "registered_process_alive", side_effect=exiting
+                    ),
+                    patch.object(worker, "wait_for_supervisor_release"),
+                    patch.object(
+                        worker,
+                        "time",
+                        SimpleNamespace(
+                            monotonic=lambda: clock,
+                            time=time.time,
+                            sleep=Mock(side_effect=[None, None]),
+                        ),
+                    ),
+                    patch.object(updater, "roll_released"),
+                ):
+                    if not rolling:
+                        updater.wait_for_trade_orders()
+                        updater.begin_install()
+                    updater.stop_instances()
+                self.assertEqual(updater.stopped, [app])
+                self.assertFalse((self.state / "active/orders-expired.json").exists())
+                (self.state / "active/installing.json").unlink()
+                (self.state / "shutdown/old.json").unlink()
+
+    def test_force_after_timeout_is_rejected_before_status_refresh(self):
+        updater = self.rolling_worker()
+        job = updater.job["id"]
+        runtime.write_json(
+            self.state / "active/owner.json", {"id": job, "pid": os.getpid()}
+        )
+        updater.report("waiting_orders", "等待跑单")
+        with self.assertRaisesRegex(RuntimeError, "15 分钟"):
+            updater.confirm_or_expire_order_wait(0)
+        with self.assertRaises(ValueError):
+            update.force_restart(job)
 
     def test_waiting_can_cancel_or_time_out_before_shutdown(self):
         updater = object.__new__(worker.Worker)
