@@ -1,5 +1,8 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import SettingsChoice from '@/components/SettingsChoice.vue'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 import { managerCall } from './bridge'
 import ManagerResourceUpdate from './ManagerResourceUpdate.vue'
 import ManagerSoftwareUpdate from './ManagerSoftwareUpdate.vue'
@@ -11,9 +14,21 @@ const error = ref('')
 const notice = ref('')
 const network = ref({ http_proxy: '', github_proxy: '', github_token: '' })
 const originalNetwork = ref(null)
+const networkDirty = computed(
+  () =>
+    !!originalNetwork.value &&
+    Object.keys(network.value).some((key) => network.value[key] !== originalNetwork.value[key])
+)
+const updatePanel = ref(null)
+const pending = computed(() => busy.value || !!updatePanel.value?.busy)
+defineExpose({ busy: pending, networkDirty })
 const groups = ref([])
 const groupErrors = ref([])
 const selectedTarget = ref(null)
+const maaChannels = [
+  { label: '正式版', value: 'stable' },
+  { label: '公测版', value: 'beta' }
+]
 const channel = ref('stable')
 const component = ref('core')
 const job = ref({ status: 'idle' })
@@ -22,6 +37,11 @@ const cleanup = ref(null)
 const days = ref(7)
 const categories = ref(['log', 'screenshot'])
 const group = computed(() => groups.value.find((item) => item.target === selectedTarget.value))
+const configuredChannels = computed(() =>
+  group.value?.channels
+    .map((value) => maaChannels.find((item) => item.value === value)?.label || value)
+    .join('、')
+)
 const canUpdate = computed(
   () =>
     job.value.status === 'completed' &&
@@ -139,12 +159,12 @@ async function clean() {
   })
 }
 function changeTab(value) {
-  if (busy.value) return
+  if (pending.value) return
   tab.value = value
   error.value = notice.value = ''
   if (value === 'maa') loadMaa()
   else if (value === 'storage') loadStorage()
-  else if (value === 'network') loadNetwork()
+  else if (value === 'network' && !networkDirty.value) loadNetwork()
 }
 onMounted(loadNetwork)
 onUnmounted(() => {
@@ -154,7 +174,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="manager-tools" :aria-busy="busy">
+  <div class="manager-tools" :aria-busy="pending">
     <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
     <n-alert v-if="notice" type="success" role="status">{{ notice }}</n-alert>
     <n-tabs
@@ -163,24 +183,41 @@ onUnmounted(() => {
       :theme-overrides="{ tabGapMediumLine: '18px' }"
       @update:value="changeTab"
     >
-      <n-tab-pane name="network" tab="网络代理" :disabled="busy">
-        <p class="description">同一数据目录下的实例共用这些设置。保存后用于后续请求。</p>
-        <n-form label-placement="top">
-          <n-form-item label="HTTP 代理">
+      <n-tab-pane name="network" tab="网络代理" :disabled="pending">
+        <SettingsGroup
+          title="代理与下载"
+          description="同一数据目录下的实例共用这些设置。保存后用于后续请求。"
+        >
+          <template #actions>
+            <n-tag v-if="networkDirty" size="small" :bordered="false" type="warning">未保存</n-tag>
+          </template>
+          <SettingsRow
+            label="全局网络代理"
+            description="支持 HTTP(S) 和 SOCKS5。留空时沿用启动环境的设置。"
+          >
             <n-input
               v-model:value="network.http_proxy"
-              placeholder="例如 http://127.0.0.1:7890，留空使用系统环境"
+              :input-props="{ 'aria-label': '全局网络代理', spellcheck: false }"
+              placeholder="例如 http://127.0.0.1:7890"
               :disabled="busy"
             />
-          </n-form-item>
-          <n-form-item label="GitHub 下载代理">
+          </SettingsRow>
+          <SettingsRow
+            label="GitHub 下载代理"
+            description="留空时先直连 GitHub，失败后自动尝试镜像站点。"
+          >
             <n-input
               v-model:value="network.github_proxy"
-              placeholder="代理地址，留空直连"
+              :input-props="{ 'aria-label': 'GitHub 下载代理', spellcheck: false }"
+              placeholder="下载代理地址"
               :disabled="busy"
             />
-          </n-form-item>
-          <n-form-item label="GitHub Token">
+          </SettingsRow>
+          <SettingsRow
+            label="GitHub Token"
+            stacked
+            description="填写后，检查和下载会绕过 GitHub 下载代理，全局网络代理仍生效。"
+          >
             <n-input
               v-model:value="network.github_token"
               type="password"
@@ -190,23 +227,27 @@ onUnmounted(() => {
                 autocomplete: 'off',
                 spellcheck: false
               }"
-              placeholder="可选，填写后直接访问 GitHub 官方地址"
+              placeholder="可选"
               :disabled="busy"
               clearable
             />
-          </n-form-item>
-          <p class="hint">
+          </SettingsRow>
+          <template #footer>
             <a
+              class="settings-link"
               href="https://github.com/settings/personal-access-tokens/new"
               target="_blank"
               rel="noopener noreferrer"
               >创建 GitHub Token</a
-            >： 设置名称和有效期，选择 Public repositories，不添加额外权限。填写后 GitHub
-            检查与下载绕过下载代理站点，全局网络代理仍生效。
-          </p>
-        </n-form>
+            >
+            时设置名称和有效期，选择 Public repositories，无需添加额外权限。Token
+            保存在本机共享配置中，请勿分享。
+          </template>
+        </SettingsGroup>
         <div class="actions">
-          <n-button :disabled="busy" @click="loadNetwork">重新加载</n-button>
+          <n-button :disabled="busy" @click="loadNetwork">{{
+            networkDirty ? '放弃修改并重新加载' : '重新加载'
+          }}</n-button>
           <n-button
             type="primary"
             :loading="busy"
@@ -216,60 +257,70 @@ onUnmounted(() => {
           >
         </div>
       </n-tab-pane>
-      <n-tab-pane name="mower" tab="Mower 更新" :disabled="busy">
-        <manager-software-update :api="api" :disabled="job.status === 'running'" />
+      <n-tab-pane name="mower" tab="Mower 更新" :disabled="pending">
+        <manager-software-update
+          ref="updatePanel"
+          :api="api"
+          :disabled="job.status === 'running'"
+        />
       </n-tab-pane>
-      <n-tab-pane name="resource" tab="资源更新" :disabled="busy">
-        <manager-resource-update :api="api" :disabled="job.status === 'running'" />
+      <n-tab-pane name="resource" tab="资源更新" :disabled="pending">
+        <manager-resource-update
+          ref="updatePanel"
+          :api="api"
+          :disabled="job.status === 'running'"
+        />
       </n-tab-pane>
-      <n-tab-pane name="maa" tab="MAA 更新" :disabled="busy">
-        <p class="description">
-          在“更新内容”中选择“MAA 本体”或“MAA
-          资源”。更新前请停止使用所选目录的所有实例，无需开启实例的“更新与维护”。维护期间关闭窗口会收起到托盘，完成后可退出管理器。
-        </p>
+      <n-tab-pane name="maa" tab="MAA 更新" :disabled="pending">
         <n-alert v-for="message in groupErrors" :key="message" type="warning">{{
           message
         }}</n-alert>
-        <n-empty v-if="!groups.length" description="尚无已配置目录的实例" />
+        <n-empty v-if="!groups.length" description="尚无配置了 MAA 安装目录的实例">
+          <template #extra>
+            <n-button :disabled="busy" @click="loadMaa">刷新状态</n-button>
+          </template>
+        </n-empty>
         <template v-else>
-          <n-form label-placement="top">
-            <n-form-item label="MAA 安装目录">
+          <SettingsGroup
+            title="本次更新"
+            description="使用 GitHub 官方源。本次选择不会改写实例的更新偏好。"
+          >
+            <SettingsRow label="MAA 安装目录" stacked>
+              <template #description>
+                {{ group?.instances.join('、') }} 使用此目录。已配置的更新通道为
+                {{ configuredChannels }}。
+              </template>
               <n-select
                 v-model:value="selectedTarget"
+                aria-label="MAA 安装目录"
                 :options="groups.map((item) => ({ label: item.target, value: item.target }))"
                 :disabled="busy || job.status === 'running'"
                 :consistent-menu-width="false"
               />
-            </n-form-item>
-            <p class="description">
-              使用实例：{{ group?.instances.join('、') }}；实例配置的更新通道：{{
-                group?.channels.join('、')
-              }}
-            </p>
-            <div class="form-grid">
-              <n-form-item label="更新内容">
-                <n-select
-                  v-model:value="component"
-                  :options="[
-                    { label: 'MAA 本体', value: 'core' },
-                    { label: 'MAA 资源', value: 'resource' }
-                  ]"
-                  :disabled="busy || job.status === 'running'"
-                />
-              </n-form-item>
-              <n-form-item v-if="component === 'core'" label="本次更新通道">
-                <n-select
-                  v-model:value="channel"
-                  :options="[
-                    { label: '正式版', value: 'stable' },
-                    { label: '公测版', value: 'beta' }
-                  ]"
-                  :disabled="busy || job.status === 'running'"
-                />
-              </n-form-item>
-            </div>
-          </n-form>
-          <p class="description">使用 GitHub 官方源；本次选择不改写实例的更新偏好。</p>
+            </SettingsRow>
+            <SettingsRow label="更新内容">
+              <SettingsChoice
+                label="更新内容"
+                v-model:value="component"
+                :options="[
+                  { label: 'MAA 本体', value: 'core' },
+                  { label: 'MAA 资源', value: 'resource' }
+                ]"
+                :disabled="busy || job.status === 'running'"
+              />
+            </SettingsRow>
+            <SettingsRow v-if="component === 'core'" label="本次更新通道">
+              <SettingsChoice
+                label="本次更新通道"
+                v-model:value="channel"
+                :options="maaChannels"
+                :disabled="busy || job.status === 'running'"
+              />
+            </SettingsRow>
+            <template #footer
+              >更新前请停止使用此目录的所有实例，无需开启实例的“更新与维护”。维护期间关闭窗口会将管理器收起到托盘。</template
+            >
+          </SettingsGroup>
           <n-alert
             v-if="job.status !== 'idle'"
             :type="job.status === 'failed' ? 'error' : 'info'"
@@ -277,9 +328,9 @@ onUnmounted(() => {
           >
             {{ job.message }}
             <p v-if="job.result?.latest">
-              当前：{{ job.result.current || '未安装或版本未知' }} → 最新：{{
-                job.result.latest
-              }}；{{ job.result.available ? '可更新' : '未发现可更新版本' }}
+              当前版本 {{ job.result.current || '未安装或版本未知' }}，最新版本
+              {{ job.result.latest }}。
+              {{ job.result.available ? '可更新' : '未发现可更新版本' }}
             </p>
             <n-progress
               v-if="job.status === 'running' && job.progress != null"
@@ -296,48 +347,66 @@ onUnmounted(() => {
               >更新所选目录</n-button
             >
           </div>
-          <p v-if="group?.running" class="description">有实例正在运行，停止后刷新状态即可更新。</p>
+          <p v-if="group?.running" class="description">有实例正在运行，停止后请刷新状态。</p>
         </template>
       </n-tab-pane>
-      <n-tab-pane name="storage" tab="存储清理" :disabled="busy">
-        <p class="description">
-          统计日志、日常截图和报错归档。清理仅处理已停止实例，不删除配置、排班和数据库。
-        </p>
-        <div class="form-grid">
-          <n-form-item label="清理范围"
-            ><n-checkbox-group v-model:value="categories"
-              ><n-checkbox value="log">日志</n-checkbox
-              ><n-checkbox value="screenshot">截图与报错归档</n-checkbox></n-checkbox-group
-            ></n-form-item
+      <n-tab-pane name="storage" tab="存储清理" :disabled="pending">
+        <SettingsGroup
+          title="清理范围"
+          description="仅清理已停止实例的文件，保留配置、排班和数据库。"
+        >
+          <SettingsRow label="文件类型">
+            <n-checkbox-group v-model:value="categories" :disabled="busy" aria-label="文件类型">
+              <n-space>
+                <n-checkbox value="log">日志</n-checkbox>
+                <n-checkbox value="screenshot">截图与报错归档</n-checkbox>
+              </n-space>
+            </n-checkbox-group>
+          </SettingsRow>
+          <SettingsRow
+            label="保留天数"
+            description="删除更早的文件。填 0 会删除所选类型的全部文件。"
           >
-          <n-form-item label="删除多少天前的文件（0 表示全部）"
-            ><n-input-number v-model:value="days" :min="0" :max="3650" :precision="0"
-          /></n-form-item>
-        </div>
-        <div class="actions">
-          <n-button :loading="busy" :disabled="busy" @click="loadStorage">刷新占用</n-button>
-        </div>
-        <n-empty v-if="!storage.length" description="暂无实例" />
-        <div v-for="row in storage" :key="row.idx" class="storage-row">
-          <div>
-            <strong>{{ row.name }}</strong>
-            <p>日志 {{ bytes(row.log) }} · 截图 {{ bytes(row.screenshot) }}</p>
-            <p v-if="row.warning">{{ row.warning }}</p>
-            <p v-if="row.clean_reason">{{ row.clean_reason }}</p>
-          </div>
-          <n-button
-            :disabled="
-              busy ||
-              !row.path ||
-              !row.can_clean ||
-              !!row.warning ||
-              !categories.length ||
-              days == null
-            "
-            @click="cleanup = row"
-            >清理…</n-button
-          >
-        </div>
+            <n-input-number
+              v-model:value="days"
+              :min="0"
+              :max="3650"
+              :precision="0"
+              :disabled="busy"
+              :input-props="{ 'aria-label': '保留天数' }"
+            >
+              <template #suffix>天</template>
+            </n-input-number>
+          </SettingsRow>
+        </SettingsGroup>
+        <SettingsGroup title="实例占用">
+          <template #actions>
+            <n-button :loading="busy" :disabled="busy" @click="loadStorage">刷新占用</n-button>
+          </template>
+          <n-empty v-if="!storage.length" class="settings-block" description="暂无实例" />
+          <SettingsRow v-for="row in storage" :key="row.idx" :label="row.name">
+            <template #description>
+              日志 {{ bytes(row.log) }} · 截图与报错归档 {{ bytes(row.screenshot) }}
+              <div v-if="row.warning">
+                <n-text type="warning">{{ row.warning }}</n-text>
+              </div>
+              <div v-if="row.clean_reason">{{ row.clean_reason }}</div>
+            </template>
+            <n-button
+              :aria-label="row.name + ' 清理文件'"
+              :disabled="
+                busy ||
+                !row.path ||
+                !row.can_clean ||
+                !!row.warning ||
+                !categories.length ||
+                days == null
+              "
+              @click="cleanup = row"
+              >清理…</n-button
+            >
+          </SettingsRow>
+        </SettingsGroup>
       </n-tab-pane>
     </n-tabs>
     <n-modal
@@ -380,10 +449,11 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+.manager-tools :deep(.n-tab-pane) {
+  padding-top: 18px;
+}
+.manager-tools :deep(.n-tab-pane > .n-alert) {
+  margin-block: 12px;
 }
 .actions {
   display: flex;
@@ -391,23 +461,5 @@ onUnmounted(() => {
   flex-wrap: wrap;
   justify-content: flex-end;
   margin: 12px 0;
-}
-.storage-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 0;
-  border-bottom: 1px solid #eee;
-  font-variant-numeric: tabular-nums;
-}
-.storage-row p {
-  margin: 4px 0 0;
-  color: #666;
-}
-@media (max-width: 640px) {
-  .form-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

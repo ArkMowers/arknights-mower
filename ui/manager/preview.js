@@ -120,7 +120,7 @@ const fields = [
   ),
   textField('maa_path', 'MAA 安装目录', 'MAA', 'directory')
 ]
-const shared = {
+let shared = {
   'device.preset_id': windowsMumu ? 'windows.mumu12' : 'macos.mumu_pro',
   'device.installation_path': windowsMumu ? 'C:/MuMuPlayer' : '/Applications/MuMuPlayer.app',
   'device.manager_path': '',
@@ -138,6 +138,45 @@ const shared = {
   startup_mode: 'window',
   maa_path: windowsMumu ? 'C:/MAA' : '/Applications/MAA.app'
 }
+const commonGroups = {
+  'device.preset_id': '模拟器模板',
+  'device.config_path': '模拟器模板',
+  模拟器与设备: '程序位置',
+  截图与触控: '连接方式',
+  MAA: '程序位置'
+}
+const commonFields = fields
+  .filter(({ key }) => Object.hasOwn(shared, key))
+  .map((field) => ({
+    ...field,
+    group: commonGroups[field.key] ?? commonGroups[field.group] ?? field.group,
+    shared_connection: !['startup_mode', 'maa_path'].includes(field.key),
+    default: shared[field.key]
+  }))
+commonFields.push(
+  {
+    ...select(
+      'instance_page_mode',
+      '实例页面打开方式',
+      [
+        ['browser', '外部默认浏览器'],
+        ['webview', '内置 WebView']
+      ],
+      '实例启动'
+    ),
+    default: 'browser'
+  },
+  textField('screenshot', '截图保存时间（小时）', '截图保存', 'number', {
+    default: 1,
+    min: 0,
+    max: 8760
+  }),
+  textField('screenshot_archive_limit_mb', '截图存档上限（MB/实例）', '截图保存', 'integer', {
+    default: 5120,
+    min: 0,
+    max: 1048576
+  })
+)
 const values = rows.map((row, idx) => ({
   ...clone(shared),
   'device.instance_id': String(idx),
@@ -171,8 +210,13 @@ function previewResourceInstall() {
   }, 1500)
   return resourceJob
 }
+let network = { http_proxy: '', github_proxy: '', github_token: '' }
 const api = {
-  get_network_settings: async () => ({ http_proxy: '', github_proxy: '', github_token: '' }),
+  get_network_settings: async () => clone(network),
+  save_network_settings: async (draft) => {
+    network = clone(draft)
+    return clone(network)
+  },
   get_resource_version: async (local) => ({
     current_display: resourceInstalled ? '示例活动 · 第二期' : '示例活动 · 第一期',
     current_version: resourceInstalled ? 'v2026.12.15-bbbbbbb' : 'v2026.12.01-aaaaaaa',
@@ -320,13 +364,27 @@ const api = {
   get_common_settings: async () => ({
     mumu_ads_available: windowsMumu,
     values: clone(shared),
-    fields: clone(fields.filter((field) => Object.hasOwn(shared, field.key)))
+    fields: clone(commonFields)
   }),
   mumu_ad_settings: createMumuAdPreview(),
   preview_common_settings: async () => ({
     rows: rows.map((row, idx) => ({ idx, name: row.name, fields: [], warnings: [] }))
   }),
-  update_all_settings: async () => ({ ok: true, results: [] }),
+  update_all_settings: async (changes, targets, common) => {
+    if (common) shared = clone(common.values)
+    const results = changes.map(({ idx, settings }) => {
+      const row = rows[idx]
+      const editable = row.editable && row.path && row.path === targets[idx].path
+      if (editable) Object.assign(row, settings)
+      return {
+        idx,
+        name: row.name,
+        status: editable ? 'updated' : 'skipped',
+        message: editable ? '已更新' : '实例不可编辑'
+      }
+    })
+    return { ok: true, results, common_saved: Boolean(common) }
+  },
   select_device_path: async () => null,
   select_common_path: async () => null,
   start: async (idx) => {
@@ -363,7 +421,7 @@ window.pywebview = {
 }
 createApp({
   render: () =>
-    h('div', [
+    h('div', { style: 'height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);' }, [
       h(
         'div',
         {

@@ -176,38 +176,72 @@ it('searches waiting scene labels and keeps the six rows together', () => {
   expect(field.scenes).toHaveLength(6)
 })
 
-it('renders connection settings in one open board with continuous subsections', async () => {
-  const { props } = setup()
+it('groups shared fields by purpose and keeps optional fields in their own category', async () => {
+  const { props, component, emit } = setup({}, true)
   props.fields.push(
-    { key: 'device.preset_id', label: '模拟器预设', group: '模拟器模板', default: 'manual.other' },
-    { key: 'device.adb_path', label: 'ADB 程序', group: '程序位置', default: '' },
-    { key: 'performance_mode', label: '设备性能适配', group: '性能', default: 'auto' },
-    { key: 'device.recovery_timeout', label: '恢复总时限', group: '连接恢复', default: 180 },
     {
-      key: 'tap_to_launch_game.mode',
-      label: '启动游戏方式',
-      group: '游戏启动与空闲',
-      default: 'adb'
+      key: 'device.preset_id',
+      label: '模拟器预设',
+      group: '模拟器模板',
+      default: 'manual.other',
+      shared_connection: true
+    },
+    {
+      key: 'device.adb_path',
+      label: 'ADB 程序',
+      group: '程序位置',
+      default: '',
+      shared_connection: true
+    },
+    { key: 'maa_path', label: 'MAA 安装目录', group: '程序位置', default: '@app/MAA' },
+    {
+      key: 'device.recovery_timeout',
+      label: '恢复总时限',
+      group: '连接恢复',
+      default: 180,
+      shared_connection: true
     },
     waitingField()
   )
   const html = await renderToString(createSSRApp(CommonSettings, props))
-  const boards = [...html.matchAll(/<details\b[^>]*class="common-group"[^>]*>/g)]
-  expect(boards).toHaveLength(2)
-  expect(boards[0][0]).toContain(' open')
-  const headings = [...html.matchAll(/<h3\b[^>]*>([^<]+)<\/h3>/g)].map((match) => match[1])
-  expect(headings).toEqual([
-    '模拟器模板',
-    '程序位置',
-    '连接方式',
-    '性能',
-    '连接恢复',
-    '游戏启动与空闲',
-    '运行参数',
-    '实例启动'
-  ])
-  expect(html).toContain('连接与启动')
-  expect(html).not.toContain('邮件发信人')
+  expect(html).not.toContain('<details')
+  expect(html).toContain('settings-row')
+  expect(html).toContain('ADB 程序')
+  expect(html).not.toContain('MAA 安装目录')
+  expect(component.available.value).toEqual(['设备连接', '启动与恢复', '性能与等待', '可选设置'])
+  const groups = () => component.sections.value.map((section) => section.name)
+  expect(groups()).toEqual(['模拟器模板', '程序位置', '连接方式'])
+  component.selectCategory('可选设置')
+  expect(groups()).toEqual(['实例启动', '程序位置', '截图保存'])
+  expect(component.sections.value[1].fields.map(({ key }) => key)).toEqual(['maa_path'])
+  component.search.value = '代理作战'
+  expect(groups()).toEqual(['运行参数'])
+  component.search.value = ''
+  expect(groups()).toEqual(['实例启动', '程序位置', '截图保存'])
+  component.search.value = '找不到的设置'
+  expect(groups()).toEqual([])
+  component.selectCategory('启动与恢复')
+  expect(component.search.value).toBe('')
+  expect(groups()).toEqual(['连接恢复'])
+  expect(emit).not.toHaveBeenCalled()
+})
+
+it('matches preset names across categories without searching saved paths', () => {
+  const { props, component } = setup({ maa_path: '/MuMu/MAA' }, true)
+  props.fields.push(
+    {
+      key: 'device.preset_id',
+      group: '模拟器模板',
+      options: [['windows.mumu12', 'windows.mumu12']],
+      shared_connection: true
+    },
+    { key: 'maa_path', label: 'MAA 安装目录', group: '程序位置' }
+  )
+  component.selectCategory('可选设置')
+  component.search.value = '  mumu 12 '
+  expect(component.sections.value.map(({ name }) => name)).toEqual(['模拟器模板'])
+  component.search.value = '/MuMu/MAA'
+  expect(component.sections.value).toEqual([])
 })
 
 it('searches the combined connection board without including unrelated settings', () => {
@@ -220,7 +254,7 @@ it('searches the combined connection board without including unrelated settings'
     'startup_mode',
     'waiting_scene'
   ])
-  expect(component.groups.value).toEqual(['连接与启动'])
+  expect(component.sections.value.flatMap(({ fields }) => fields)).toHaveLength(4)
 })
 
 const idleFields = [
@@ -338,8 +372,11 @@ it('shows only applicable connection details and keeps their values across paren
 it('renders shared connection labels without forced checkboxes while keeping opt-in checkboxes', async () => {
   const { props } = setup({}, true)
   const html = await renderToString(createSSRApp(CommonSettings, props))
+  expect(html).toContain('截图方式')
   expect(html).not.toContain('aria-label="统一设置截图方式"')
-  expect(html).toContain('aria-label="统一设置截图保存时间"')
+  props.fields = props.fields.filter((field) => !field.shared_connection)
+  const optional = await renderToString(createSSRApp(CommonSettings, props))
+  expect(optional).toContain('aria-label="统一设置截图保存时间"')
 })
 
 it('finds the combined idle selector by its individual actions', () => {

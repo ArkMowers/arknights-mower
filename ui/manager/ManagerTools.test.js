@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { setup as setupCssRenderSsr } from '@css-render/vue3-ssr'
 import { parse } from '@vue/compiler-sfc'
 import { renderToString } from 'vue/server-renderer'
 import { compile, createSSRApp, effectScope } from 'vue'
@@ -14,7 +15,7 @@ vi.mock('vue', async (original) => ({
 }))
 
 describe('manager maintenance tools', () => {
-  let scope, component, api
+  let scope, component, api, exposed
   beforeEach(async () => {
     vi.useFakeTimers()
     hooks.mounted = []
@@ -41,13 +42,64 @@ describe('manager maintenance tools', () => {
       clean_instance_storage: vi.fn(async () => ({ ok: true, deleted: 2, freed: 1024, errors: [] }))
     }
     scope = effectScope()
-    component = scope.run(() => ManagerTools.setup({ api }, { expose() {} }))
+    component = scope.run(() =>
+      ManagerTools.setup(
+        { api },
+        {
+          expose(value) {
+            exposed = value
+          }
+        }
+      )
+    )
     await Promise.all(hooks.mounted.map((callback) => callback()))
   })
   afterEach(() => {
     hooks.unmounted.forEach((callback) => callback())
     scope.stop()
     vi.useRealTimers()
+  })
+  async function renderTools() {
+    const app = createSSRApp({ ...ManagerTools, setup: () => component }, { api })
+    setupCssRenderSsr(app)
+    return renderToString(app)
+  }
+  it('keeps proxy edits when returning from another tab until the user reloads', async () => {
+    expect(exposed.networkDirty.value).toBe(false)
+    component.network.value.github_proxy = 'https://proxy.example/'
+    component.changeTab('storage')
+    expect(exposed.busy.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    component.changeTab('network')
+    expect(exposed.busy.value).toBe(false)
+    expect(exposed.networkDirty.value).toBe(true)
+    expect(component.network.value.github_proxy).toBe('https://proxy.example/')
+    expect(api.get_network_settings).toHaveBeenCalledTimes(1)
+    expect(await renderTools()).toContain('放弃修改并重新加载')
+    await component.loadNetwork()
+    expect(component.network.value.github_proxy).toBe('')
+    expect(exposed.networkDirty.value).toBe(false)
+  })
+  it('keeps an update panel open until its request settles', () => {
+    component.changeTab('resource')
+    component.updatePanel.value = { busy: true }
+    component.changeTab('network')
+    expect(exposed.busy.value).toBe(true)
+    expect(component.tab.value).toBe('resource')
+    component.updatePanel.value.busy = false
+    expect(exposed.busy.value).toBe(false)
+    component.changeTab('mower')
+    expect(component.tab.value).toBe('mower')
+  })
+  it('shows the selected MAA directory owners and hides the release channel for resource updates', async () => {
+    component.changeTab('maa')
+    await vi.advanceTimersByTimeAsync(0)
+    const core = await renderTools()
+    expect(core).toContain('one、two')
+    expect(core).toContain('正式版')
+    expect(core).toContain('本次更新通道')
+    component.component.value = 'resource'
+    expect(await renderTools()).not.toContain('本次更新通道')
   })
   it('saves proxy edits against their opening snapshot and reports failure without claiming success', async () => {
     component.network.value.http_proxy = 'http://127.0.0.1:7890'
