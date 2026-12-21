@@ -1051,7 +1051,7 @@ def _run_desktop():
     instance_path = path.get_path("@app", space=path.global_space).resolve()
     identity = sha256(
         (
-            os.path.normcase(str(runtime.installation_root().resolve()))
+            os.path.normcase(str(runtime.update_root().resolve()))
             + "\0"
             + os.path.normcase(str(instance_path))
         ).encode("utf-8")
@@ -1163,13 +1163,15 @@ def _run_desktop():
 
     def resume_after_update():
         while not startup_cancelled() and runtime.active_job():
+            if runtime.rolling_tasks_allowed():
+                break
             sleep(0.5)
         if startup_cancelled():
             return
         with server.app.test_request_context(
             method="POST", headers={"token": runtime_token}, json={"background": True}
         ):
-            if auto_resource:
+            if auto_resource and not runtime.rolling_tasks_allowed():
                 try:
                     info = server.get_resource_version()
                     if info.get("update_available") is True:

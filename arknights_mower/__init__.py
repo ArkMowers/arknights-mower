@@ -32,6 +32,6 @@ else:
 
     from arknights_mower.utils.git_rev import revision_info
 
-    __version__ += "+" + revision_info()[:7]
+    __version__ += "+" + (os.environ.get("MOWER_ROLLING_COMMIT") or revision_info())[:7]
 
 __system__ = platform.system().lower()

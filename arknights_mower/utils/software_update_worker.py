@@ -683,6 +683,9 @@ class Worker:
         )
         self.replacements = []
         self.new_processes = []
+        self.rolling_root = None
+        self.rolling_processes = []
+        self.rolling_ready = {}
         self.recovery_processes = []
         self.venv_dir = self.job.get("venv_dir", ".venv")
         self.environment = self.root / self.venv_dir
@@ -714,6 +717,70 @@ class Worker:
     def check_cancelled(self):
         if self.cancellable and (self.state / "active/cancel.json").exists():
             raise UpdateCancelled("已取消更新，当前实例继续运行")
+
+    def prepare_rolling(self):
+        """准备可独立运行的目标版本。旧版实例清空前不改动安装目录。"""
+        if self.job.get("automatic"):
+            return
+        apps = [r for r in instances(self.state) if r["kind"] == "instance"]
+        if len(apps) < 2 or not any(r.get("running_trade_order") for r in apps):
+            return
+
+        source = self.job["deployment"] == "source"
+        mac = self.root.suffix == ".app"
+        payload = self.source_stage if source else self.prepared
+        internal = (
+            payload
+            if source
+            else payload / ("Contents/Resources" if mac else "_internal")
+        )
+        marker = internal / "arknights_mower/utils/update_runtime.py"
+        if (
+            not marker.is_file()
+            or b"ROLLING_UPDATE_PROTOCOL = 1" not in marker.read_bytes().splitlines()
+        ):
+            return
+
+        self.report("preparing", "准备滚动更新，当前实例继续运行")
+        directory = self.work / "rolling"
+        program = directory / ("mower.app" if mac else "mower")
+        shutil.copytree(
+            payload,
+            program,
+            symlinks=True,
+            copy_function=self.copy_package_file,
+            ignore=shutil.ignore_patterns(".git", "node_modules", "__pycache__")
+            if source
+            else None,
+        )
+        if source:
+            self.rolling_python = self.job["python"]
+            if self.dependencies_changed:
+                venv = directory / "venv"
+                self.create_environment(venv)
+                self.rolling_python = str(
+                    venv
+                    / (
+                        "Scripts/python.exe"
+                        if sys.platform == "win32"
+                        else "bin/python"
+                    )
+                )
+                self.install_dependencies(
+                    prepared=True, python=self.rolling_python, cwd=program
+                )
+        elif mac:
+            self.verify_macos_signature(program)
+        value = directory.lstat()
+        write_json(
+            self.work / "rolling-copy.json",
+            {
+                "id": self.job["id"],
+                "root": str(self.root),
+                "identity": [value.st_dev, value.st_ino],
+            },
+        )
+        self.rolling_root = program
 
     def wait_for_trade_orders(self):
         """手动更新时让所有实例继续运行，避免其他实例在等待期间错过跑单。"""
@@ -758,10 +825,20 @@ class Worker:
                     )
                     self.cancellable = False
                     self.status["cancellable"] = False
-                    write_json(
-                        self.state / "active/installing.json", {"id": self.job["id"]}
-                    )
-                    self.report("prepared", "准备完成，开始保存任务并重启全部实例")
+                    if getattr(self, "rolling_root", None):
+                        write_json(
+                            self.state / "active/rolling.json", {"id": self.job["id"]}
+                        )
+                        self.report(
+                            "waiting_orders",
+                            "正在滚动更新，跑单实例将在收单并恢复原班后重启",
+                        )
+                    else:
+                        write_json(
+                            self.state / "active/installing.json",
+                            {"id": self.job["id"]},
+                        )
+                        self.report("prepared", "准备完成，开始保存任务并重启全部实例")
                 return
             except ValueError:
                 if time.monotonic() >= deadline:
@@ -1151,6 +1228,8 @@ class Worker:
         self.payload_ready = True
 
     def cleanup_preparation(self):
+        if not self.rolling_processes and (self.work / "rolling").exists():
+            shutil.rmtree(self.work / "rolling", ignore_errors=True)
         if self.stage_attempted or self.source_stage.exists():
             try:
                 self.run_command(
@@ -1198,11 +1277,11 @@ class Worker:
         if self.job["deployment"] == "release" and self.status["status"] == "cancelled":
             (self.work / self.job["asset"]["name"]).unlink(missing_ok=True)
 
-    def create_environment(self):
+    def create_environment(self, target=None):
         args = [self.job["base_python"], "-m", "venv"]
         if self.job.get("system_site_packages"):
             args.append("--system-site-packages")
-        args.append(str(self.environment))
+        args.append(str(target or self.environment))
         self.run_command(args)
 
     def target_uses_lfs(self):
@@ -1450,9 +1529,12 @@ class Worker:
             ) from error
 
     def stop_instances(self):
-        self.report(
-            "stopping", "保存任务状态并关闭同一安装目录下的 Mower 实例与共享 OCR 进程"
-        )
+        rolling = bool(getattr(self, "rolling_root", None))
+        if not rolling:
+            self.report(
+                "stopping",
+                "保存任务状态并关闭同一安装目录下的 Mower 实例与共享 OCR 进程",
+            )
         self.original = instances(self.state)
         if self.job.get("automatic") and not automatic_update_idle(self.original):
             self.original = []
@@ -1482,12 +1564,29 @@ class Worker:
         # 手动更新也先等实例退出，跑单确认和原班恢复期间仍需共享 OCR。
         applications = [r for r in self.original if r["kind"] == "instance"]
         remaining = [r for r in self.original if r["kind"] != "instance"]
+        if rolling and len({registration_key(r) for r in applications}) != len(
+            applications
+        ):
+            raise RuntimeError("实例身份重复，无法分别重启")
         request_shutdown(applications)
+        collecting_ocr = rolling
         started = time.monotonic()
         deadline = started + 90
         waiting = False
         while time.monotonic() < deadline:
             self.stopped = [r for r in self.original if not registered_process_alive(r)]
+            if rolling:
+                if (
+                    not force_restart
+                    and read_json(self.state / "active/force-restart.json", {}).get(
+                        "id"
+                    )
+                    == self.job["id"]
+                ):
+                    force_restart = True
+                    request_shutdown([r for r in applications if r not in self.stopped])
+                    deadline = time.monotonic() + 90
+                self.roll_released(applications, deadline)
             if (
                 not force_restart
                 and not self.job.get("automatic")
@@ -1499,7 +1598,7 @@ class Worker:
                     for r in applications
                 )
             ):
-                if not waiting:
+                if not waiting and not rolling:
                     self.report("stopping", "等待正在执行的跑单和原班恢复完成")
                     waiting = True
                 if time.monotonic() >= getattr(
@@ -1507,18 +1606,76 @@ class Worker:
                 ):
                     raise RuntimeError("等待跑单结束超过 15 分钟，已取消安装")
                 deadline = time.monotonic() + 90
-            if remaining and all(r in self.stopped for r in applications):
+            if (collecting_ocr or remaining) and all(
+                r in self.stopped for r in applications
+            ):
+                if collecting_ocr:
+                    try:
+                        with submission_lock(self.state):
+                            write_json(
+                                self.state / "active/installing.json",
+                                {"id": self.job["id"]},
+                            )
+                    except LockBusyError:
+                        time.sleep(0.1)
+                        continue
+                    collecting_ocr = False
+                    self.report("stopping", "旧版实例已退出，核对新版实例")
+                    # 旧实例等单时可能按需启动 OCR。封闭准入后补入名单，保留新版服务。
+                    known = {r["id"] for r in self.original}
+                    late = [
+                        r
+                        for r in instances(self.state)
+                        if r["kind"] in {"ocr-service", "ocr-worker"}
+                        and r["id"] not in known
+                        and r.get("rolling_job") != self.job["id"]
+                    ]
+                    self.original.extend(late)
+                    remaining.extend(late)
                 request_shutdown(remaining)
                 remaining = []
             if len(self.stopped) == len(self.original):
                 for record in self.original:
-                    wait_for_supervisor_release(record, deadline)
+                    if not rolling or record["kind"] != "instance":
+                        wait_for_supervisor_release(record, deadline)
+                if rolling:
+                    while not self.rolling_instances_ready():
+                        time.sleep(0.5)
                 return
             time.sleep(0.5)
         raise RuntimeError(
             "部分 Mower 实例或共享 OCR 进程未能在 90 秒内退出，已取消安装。"
             "请检查正在执行的任务后重试"
         )
+
+    def roll_released(self, applications, deadline):
+        """每个原进程只交接一次，不等待同批其他实例收单。"""
+        for record in applications:
+            key = registration_key(record)
+            if record not in self.stopped or key in self.rolling_ready:
+                continue
+            wait_for_supervisor_release(record, deadline)
+            self.restart([record], verify=False, rolling=True)
+            self.rolling_ready[key] = time.monotonic() + 120
+            self.report(
+                "waiting_orders",
+                f"滚动更新已启动 {len(self.rolling_ready)}/{len(applications)} 个新版实例，等待其余实例退出",
+            )
+        if self.rolling_ready:
+            self.rolling_instances_ready()
+
+    def rolling_instances_ready(self):
+        ready = {
+            registration_key(r)
+            for r in instances(self.state)
+            if r.get("ready")
+            and r.get("rolling_job") == self.job["id"]
+            and r.get("restart_job") == self.job["id"]
+        }
+        missing = self.rolling_ready.keys() - ready
+        if any(time.monotonic() >= self.rolling_ready[key] for key in missing):
+            raise RuntimeError("滚动更新实例未就绪，准备恢复原版本")
+        return not missing
 
     def released_recovery_records(self):
         released = []
@@ -1602,11 +1759,12 @@ class Worker:
             )
         return env
 
-    def install_dependencies(self, *, prepared=False):
+    def install_dependencies(self, *, prepared=False, python=None, cwd=None):
+        python = python or self.job["python"]
         if self.job.get("uv"):
-            command = [self.job["uv"], "pip", "install", "--python", self.job["python"]]
+            command = [self.job["uv"], "pip", "install", "--python", python]
         else:
-            command = [self.job["python"], "-m", "pip", "install"]
+            command = [python, "-m", "pip", "install"]
         arguments = ["-r", "requirements.in"]
         if prepared:
             if self.wheels:
@@ -1619,7 +1777,7 @@ class Worker:
                 ]
             elif self.job.get("uv"):
                 arguments = ["--offline", *arguments]
-        self.run_command(command + arguments, env=self.pip_environment())
+        self.run_command(command + arguments, env=self.pip_environment(), cwd=cwd)
 
     def install_package(self):
         self.report("installing", "替换程序，保留用户数据和原版本")
@@ -1662,7 +1820,22 @@ class Worker:
                 if new.exists():
                     os.replace(new, old)
 
-    def command_for(self, record, *, recovery=False):
+    def command_for(self, record, *, recovery=False, rolling=False):
+        if self.job["deployment"] == "source" and (
+            rolling or record.get("rolling_job")
+        ):
+            # 上一次分批启动的实例登记的是副本路径，常规重启和回滚均回到安装目录。
+            root = self.rolling_root if rolling else self.root
+            args = (
+                record["argv"][1:]
+                if record.get("argv")
+                else [record["space"], record["name"]]
+            )
+            return [
+                self.rolling_python if rolling else self.job["python"],
+                str(root / "webview_ui.py"),
+                *args,
+            ]
         if self.job["deployment"] == "source":
             if recovery and record.get("argv"):
                 return [
@@ -1680,9 +1853,8 @@ class Worker:
             ] + (
                 [] if record["kind"] == "manager" else [record["space"], record["name"]]
             )
-        directory = (
-            self.root / "Contents/MacOS" if self.root.suffix == ".app" else self.root
-        )
+        root = self.rolling_root if rolling else self.root
+        directory = root / "Contents/MacOS" if root.suffix == ".app" else root
         name = (
             "mower"
             if record["kind"] == "instance"
@@ -1694,24 +1866,28 @@ class Worker:
             [] if record["kind"] == "manager" else [record["space"], record["name"]]
         )
 
-    def restart(self, records, verify=True, *, recovery=False):
+    def restart(self, records, verify=True, *, recovery=False, rolling=False):
         # 按需计算服务参与更新前关闭；由恢复后的实例按需重建。
         records = [
             record
             for record in records
             if record.get("kind") not in ("ocr-service", "ocr-worker")
         ]
-        self.report(
-            "restarting",
-            "恢复原版本实例，等待网页服务就绪"
-            if recovery
-            else "恢复实例，等待网页服务就绪",
-        )
-        processes = []
-        if recovery:
-            self.recovery_processes = processes
+        if not rolling:
+            self.report(
+                "restarting",
+                "恢复原版本实例，等待网页服务就绪"
+                if recovery
+                else "恢复实例，等待网页服务就绪",
+            )
+        if rolling:
+            processes = self.rolling_processes
         else:
-            self.new_processes = processes
+            processes = []
+            if recovery:
+                self.recovery_processes = processes
+            else:
+                self.new_processes = processes
         for record in records:
             stop = task_stop_request(record, self.job["id"], self.state)
             if stop is not None:
@@ -1736,10 +1912,23 @@ class Worker:
                 env.pop("MOWER_UPDATE_REPLAN", None)
             if self.job.get("tool_path"):
                 env["PATH"] = self.job["tool_path"]
+            cwd = (
+                self.root
+                if record.get("rolling_job")
+                else record.get("cwd") or self.root
+            )
+            if rolling:
+                cwd = self.rolling_root
+                env.update(
+                    MOWER_ROLLING_JOB=self.job["id"],
+                    MOWER_ROLLING_INSTALL=str(self.root),
+                    MOWER_ROLLING_COMMIT=self.job.get("commit", ""),
+                    MOWER_ROLLING_DATA=self.job["data_root"],
+                )
             with (self.work / "restart.log").open("ab") as log:
                 process = subprocess.Popen(
-                    self.command_for(record, recovery=recovery),
-                    cwd=record.get("cwd") or self.root,
+                    self.command_for(record, recovery=recovery, rolling=rolling),
+                    cwd=cwd,
                     env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=log,
@@ -1812,6 +2001,73 @@ class Worker:
             )
         )
 
+    def stop_rolling_replacements(self):
+        """撤回尚未执行的退出请求。只回收本次启动的进程，保留仍在跑单的旧实例。"""
+        for record in self.original:
+            (self.state / "shutdown" / f"{record['id']}.json").unlink(missing_ok=True)
+        deadline = time.monotonic() + 90
+        order_deadline = time.monotonic() + 15 * 60
+        requested = {}
+        while time.monotonic() < deadline:
+            current = [
+                r
+                for r in instances(self.state)
+                if r.get("restart_job") == self.job["id"]
+            ]
+            if (
+                any(r.get("running_trade_order") for r in current)
+                and time.monotonic() < order_deadline
+            ):
+                deadline = time.monotonic() + 90
+            for record in current:
+                if record["id"] not in requested:
+                    requested[record["id"]] = record
+                    write_json(
+                        self.state / "shutdown" / f"{record['id']}.json",
+                        {"job": self.job["id"]},
+                    )
+            if not current and all(
+                p.poll() is not None
+                for p in self.rolling_processes + self.new_processes
+            ):
+                for record in requested.values():
+                    wait_for_supervisor_release(record, deadline)
+                self.stopped = [
+                    r for r in self.original if not registered_process_alive(r)
+                ]
+                self.rolling_processes.clear()
+                return
+            time.sleep(0.5)
+        raise RuntimeError("滚动更新实例仍在运行，已保留程序文件和备份，请检查重启日志")
+
+    def retire_rolling_copies(self):
+        """旧实例及其 OCR 全部退出且新版本验证成功后，再清理上次使用的副本。"""
+        if not self.verified_restart:
+            return
+        live = {r.get("rolling_job") for r in instances(self.state)}
+        for marker in (self.state / "jobs").glob("*/rolling-copy.json"):
+            work = marker.parent
+            if (
+                work == self.work
+                or work.name in live
+                or not re.fullmatch("[0-9a-f]{32}", work.name)
+                or work.is_symlink()
+            ):
+                continue
+            path = work / "rolling"
+            record = read_json(marker, {})
+            if record.get("root") != str(self.root) or record.get("id") != work.name:
+                continue
+            if path.exists():
+                value = path.lstat()
+                if path.is_symlink() or record.get("identity") != [
+                    value.st_dev,
+                    value.st_ino,
+                ]:
+                    continue
+                shutil.rmtree(path)
+            marker.unlink(missing_ok=True)
+
     def rollback(self):
         self.report("rollback", "安装未完成，恢复原版本")
         if self.job["deployment"] == "source":
@@ -1842,12 +2098,17 @@ class Worker:
                 if backup.exists():
                     os.replace(backup, target)
 
+    def final_records(self):
+        if self.rolling_root:
+            return [r for r in self.original if r["kind"] != "instance"]
+        return self.original
+
     def start_progress_servers(self):
         if __package__:
             from .software_update_progress import ProgressServers
         else:
             from software_update_progress import ProgressServers
-        self.progress_servers = ProgressServers(self.state, self.original)
+        self.progress_servers = ProgressServers(self.state, self.final_records())
         self.progress_servers.start()
 
     def close_progress_servers(self):
@@ -1916,7 +2177,9 @@ class Worker:
                 self.prepare_source_payload()
             else:
                 self.prepare_package()
-            self.wait_for_trade_orders()
+            self.prepare_rolling()
+            if not self.rolling_root:
+                self.wait_for_trade_orders()
             self.begin_install()
             self.stop_instances()
             self.start_progress_servers()
@@ -1925,9 +2188,14 @@ class Worker:
             else:
                 self.install_package()
             self.close_progress_servers()
-            self.restart(self.original)
+            self.restart(self.final_records())
+            if self.rolling_ready:
+                if not self.rolling_instances_ready():
+                    raise RuntimeError("新版实例在安装期间退出，准备恢复原版本")
+                self.verified_restart = True
             self.report("done", "更新成功，实例已恢复", "succeeded")
             try:
+                self.retire_rolling_copies()
                 self.cleanup_verified_backups()
             except Exception:
                 # The healthy replacement is committed. A cleanup failure must
@@ -1945,6 +2213,11 @@ class Worker:
                 traceback.print_exc()
                 message = str(exc)
                 try:
+                    if self.rolling_root and self.original:
+                        self.report(
+                            "rollback", "滚动更新未完成，正在停止本次启动的新版实例"
+                        )
+                        self.stop_rolling_replacements()
                     # Refuse rollback over a process still using the replacement.
                     if any(p.poll() is None for p in self.new_processes):
                         raise RuntimeError(

@@ -327,6 +327,126 @@ class SoftwareAutoUpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             update.force_restart("manual")
 
+    def rolling_worker(self):
+        path = self.state / "jobs" / ("a" * 32) / "job.json"
+        runtime.write_json(
+            path,
+            {
+                "id": path.parent.name,
+                "state_dir": str(self.state),
+                "root": str(self.state / "app"),
+                "version": "new",
+                "deployment": "release",
+            },
+        )
+        return worker.Worker(path)
+
+    def test_rolling_requires_multiple_instances_active_order_and_compatible_target(
+        self,
+    ):
+        updater = self.rolling_worker()
+        apps = [{"kind": "instance", "running_trade_order": True}]
+        updater.prepared = self.state / "prepared"
+        marker = updater.prepared / "_internal/arknights_mower/utils/update_runtime.py"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("ROLLING_UPDATE_PROTOCOL = 1")
+        with patch.object(worker, "instances", return_value=apps):
+            updater.prepare_rolling()
+            self.assertIsNone(updater.rolling_root)
+            apps.append({"kind": "instance"})
+            apps[0]["running_trade_order"] = False
+            updater.prepare_rolling()
+            self.assertIsNone(updater.rolling_root)
+            apps[0]["running_trade_order"] = True
+            marker.write_text("legacy")
+            updater.prepare_rolling()
+            self.assertIsNone(updater.rolling_root)
+            marker.write_text("ROLLING_UPDATE_PROTOCOL = 1")
+            updater.prepare_rolling()
+            self.assertTrue(
+                (updater.rolling_root / marker.relative_to(updater.prepared)).is_file()
+            )
+            self.assertEqual(
+                updater.command_for(
+                    {"kind": "instance", "space": "s", "name": "n"}, rolling=True
+                )[1:],
+                ["s", "n"],
+            )
+
+    def test_rolling_force_only_stops_remaining_old_instance_and_its_late_ocr(self):
+        updater = self.rolling_worker()
+        job = updater.job["id"]
+        runtime.write_json(
+            self.state / "active/owner.json", {"id": job, "pid": os.getpid()}
+        )
+        updater.rolling_root = self.state / "copy"
+        updater.begin_install()
+        with self.assertRaises(ValueError):
+            update.cancel(job)
+        old = [
+            {"kind": "instance", "id": name, "space": name}
+            for name in ("first", "last")
+        ]
+        late = {"kind": "ocr-worker", "id": "old-ocr"}
+        new = {"kind": "ocr-worker", "id": "new-ocr", "rolling_job": job}
+        shutdown = self.state / "shutdown"
+        alive = {"last", "old-ocr"}
+
+        def advance(_):
+            if "last" in alive:
+                request = runtime.read_json(shutdown / "last.json")
+                if request.get("force_restart"):
+                    alive.remove("last")
+                else:
+                    update.force_restart(job)
+                self.assertFalse((shutdown / "old-ocr.json").exists())
+            else:
+                self.assertTrue((shutdown / "old-ocr.json").exists())
+                alive.remove("old-ocr")
+
+        with (
+            patch.object(worker, "instances", side_effect=[old.copy(), [late, new]]),
+            patch.object(
+                worker,
+                "registered_process_alive",
+                side_effect=lambda r: r["id"] in alive,
+            ),
+            patch.object(worker, "wait_for_supervisor_release"),
+            patch.object(worker.time, "sleep", side_effect=advance),
+            patch.object(updater, "roll_released"),
+            patch.object(updater, "rolling_instances_ready", return_value=True),
+        ):
+            updater.stop_instances()
+        self.assertNotIn("force_restart", runtime.read_json(shutdown / "first.json"))
+        self.assertFalse((shutdown / "new-ocr.json").exists())
+        with self.assertRaises(ValueError):
+            update.force_restart(job)
+
+    def test_retire_only_unused_matching_rolling_copies(self):
+        updater = self.rolling_worker()
+        updater.verified_restart = True
+        for key in "abcd":
+            work = self.state / "jobs" / (key * 32)
+            copy = work / "rolling"
+            copy.mkdir(parents=True)
+            info = copy.stat()
+            runtime.write_json(
+                work / "rolling-copy.json",
+                {
+                    "id": work.name,
+                    "root": str(updater.root),
+                    "identity": [info.st_dev, info.st_ino] if key != "c" else [0, 0],
+                },
+            )
+        with patch.object(
+            worker, "instances", return_value=[{"rolling_job": "b" * 32}]
+        ):
+            updater.retire_rolling_copies()
+        self.assertEqual(
+            {p.parent.name for p in (self.state / "jobs").glob("*/rolling")},
+            {"a" * 32, "b" * 32, "c" * 32},
+        )
+
     def test_waiting_can_cancel_or_time_out_before_shutdown(self):
         updater = object.__new__(worker.Worker)
         updater.job = {"id": "manual"}

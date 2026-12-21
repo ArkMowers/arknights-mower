@@ -35,10 +35,32 @@ def installation_root():
     return executable.parent
 
 
+# 打包版和源码版均携带此文件。旧目标缺少协议标记时沿用统一重启。
+ROLLING_UPDATE_PROTOCOL = 1
+
+
+def update_root():
+    """更新、实例登记和配置共享安装身份，代码与 OCR 使用实际运行目录。"""
+    root = os.environ.get("MOWER_ROLLING_INSTALL")
+    return Path(root) if root else installation_root()
+
+
+def rolling_tasks_allowed():
+    """仅放行已由本次滚动更新启动的实例，其他维护操作仍受更新锁保护。"""
+    job = os.environ.get("MOWER_ROLLING_JOB")
+    if not job or job != os.environ.get("MOWER_RESTART_JOB"):
+        return False
+    active = state_dir() / "active"
+    return (
+        read_json(active / "owner.json", {}).get("id") == job
+        and read_json(active / "rolling.json", {}).get("id") == job
+    )
+
+
 def state_dir(root=None):
     from .path import get_path
 
-    root = Path(root or installation_root()).resolve()
+    root = Path(root or update_root()).resolve()
     key = hashlib.sha256(os.fsencode(root)).hexdigest()[:20]
     return get_path("@app/tmp/updates", space="") / key
 
@@ -759,7 +781,8 @@ class RuntimeRegistration:
             "space": str(space or ""),
             "name": name,
             "port": port,
-            "root": str(installation_root()),
+            "root": str(update_root()),
+            "rolling_job": os.environ.get("MOWER_ROLLING_JOB", ""),
             "data_dir": os.environ.get("MOWER_DATA_DIR", ""),
             "executable": sys.executable,
             "argv": list(sys.argv),
@@ -939,6 +962,13 @@ def hidden_console_options():
 
 def launch_environment(record, job_id="", background=False):
     env = os.environ.copy()
+    for key in (
+        "MOWER_ROLLING_JOB",
+        "MOWER_ROLLING_INSTALL",
+        "MOWER_ROLLING_COMMIT",
+        "MOWER_ROLLING_DATA",
+    ):
+        env.pop(key, None)
     env.pop("MOWER_RECOVERY_RUN", None)
     env.pop("MOWER_UPDATE_REPLAN", None)
     env.pop("MOWER_UPDATE_TASK_STOPPED", None)

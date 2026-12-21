@@ -68,6 +68,7 @@ from arknights_mower.utils.resource_update_job import ResourceUpdateJob
 from arknights_mower.utils.update_runtime import (
     active_job,
     hidden_console_options,
+    rolling_tasks_allowed,
     state_dir,
     write_json,
 )
@@ -235,6 +236,10 @@ def _mumu_maintenance_active():
     return sys.platform == "win32" and mumu_windows.maintenance_active()
 
 
+def _update_blocks_task_start():
+    return active_job() and not rolling_tasks_allowed()
+
+
 def _run_scheduled_start(timer, generation, start_type="2", startup_ready=None):
     from arknights_mower.utils.config_backup import LocalConfigError
     from arknights_mower.utils.config_profiles import ProfileConflict, check_generation
@@ -256,7 +261,7 @@ def _run_scheduled_start(timer, generation, start_type="2", startup_ready=None):
         if (
             (startup_ready is not None and not startup_ready.is_set())
             or _mumu_maintenance_active()
-            or active_job()
+            or _update_blocks_task_start()
             or _job_running(maa_update_job)
             or _job_running(maa_resource_update_job)
             or resource_update.running()
@@ -274,7 +279,7 @@ def _run_scheduled_start(timer, generation, start_type="2", startup_ready=None):
         if started:
             _cancel_scheduled_start()
             logger.info("预约时间已到，Mower 开始执行")
-        elif active_job() or _mumu_maintenance_active():
+        elif _update_blocks_task_start() or _mumu_maintenance_active():
             _arm_scheduled_start(
                 scheduled_start_at, generation, start_type, 1, startup_ready
             )
@@ -2728,11 +2733,15 @@ def _start_mower(
     if recovery_state is not None and not crash_recovery.status().get("automatic"):
         return False
 
-    if shutdown.closing or active_job():
+    if shutdown.closing or _update_blocks_task_start():
         return False
 
     with maa_maintenance_lock:
-        if shutdown.closing or active_job() or _mumu_maintenance_active():
+        if (
+            shutdown.closing
+            or _update_blocks_task_start()
+            or _mumu_maintenance_active()
+        ):
             return False
         if automatic and crash_recovery.cancelled():
             return False
@@ -2835,7 +2844,7 @@ def _retry_after_process_crash(*, preparation_serial=None):
         if (
             (mower_thread and mower_thread.is_alive())
             or shutdown.closing
-            or active_job()
+            or _update_blocks_task_start()
             or _mumu_maintenance_active()
             or not crash_recovery.status().get("automatic")
         ):

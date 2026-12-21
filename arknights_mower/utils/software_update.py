@@ -424,7 +424,7 @@ def resolve_source_remote(remote=None):
         try:
             url = subprocess.check_output(
                 [git, "remote", "get-url", remote],
-                cwd=runtime.installation_root(),
+                cwd=runtime.update_root(),
                 text=True,
                 encoding="utf-8",
                 stderr=subprocess.PIPE,
@@ -465,7 +465,7 @@ def remember_source_remote(value):
 def source_repository():
     if runtime.frozen():
         raise ValueError("版本管理仅支持源码部署")
-    root = runtime.installation_root()
+    root = runtime.update_root()
     git = shutil.which("git", path=source_tool_path())
     if not git or not (root / ".git").exists():
         raise ValueError("版本管理需要 Git 检出目录和 Git 工具")
@@ -1005,8 +1005,23 @@ def source_tools(root):
         raise ValueError(
             "自动源码更新需要 Git 检出目录；下载的 Source code 压缩包不支持 Git 更新"
         )
+    python = sys.executable
     environment = Path(sys.prefix).resolve()
-    base_python = getattr(sys, "_base_executable", None) or sys.executable
+    previous = {}
+    # 分批启动时可能使用临时虚拟环境，下次更新仍须维护原安装的解释器。
+    if rolling := os.environ.get("MOWER_ROLLING_JOB"):
+        previous = runtime.read_json(
+            runtime.state_dir() / "jobs" / rolling / "job.json", {}
+        )
+        if previous.get("id") != rolling or previous.get("root") != str(root):
+            raise ValueError("无法确认滚动更新的原始安装目录")
+        python = previous["python"]
+        environment = Path(previous["python_prefix"])
+    base_python = (
+        previous.get("base_python")
+        or getattr(sys, "_base_executable", None)
+        or sys.executable
+    )
     # Rebuild a project-owned venv at its existing path, regardless of its name.
     # Other environments are updated through the running interpreter's pip.
     # Never require users to rename, move or recreate their Python environment.
@@ -1038,7 +1053,9 @@ def source_tools(root):
             )
             + "，请安装对应工具并检查启动环境的 PATH"
         )
-    pip_available = importlib.util.find_spec("pip") is not None
+    pip_available = previous.get(
+        "pip_available", importlib.util.find_spec("pip") is not None
+    )
     uv = (
         shutil.which(
             "uv",
@@ -1057,9 +1074,10 @@ def source_tools(root):
         "git": git,
         "npm": npm,
         "tool_path": tool_path,
-        "python": sys.executable,
+        "python": python,
+        "python_prefix": str(environment),
         "base_python": base_python,
-        "original_python": sys.executable,
+        "original_python": python,
         "in_place_environment": not local_environment or not pip_available,
         "pip_available": pip_available,
         "uv": uv,
@@ -1074,7 +1092,7 @@ def source_tools(root):
 
 
 def info():
-    root = runtime.installation_root()
+    root = runtime.update_root()
     deployment = "release" if runtime.frozen() else "source"
     blockers = []
     source_changes = ""
@@ -1221,7 +1239,7 @@ def check(channel, proxy=None):
     if deployment == "source":
         current = subprocess.check_output(
             ["git", "rev-parse", "HEAD"],
-            cwd=runtime.installation_root(),
+            cwd=runtime.update_root(),
             text=True,
             encoding="utf-8",
             timeout=10,
@@ -1360,7 +1378,7 @@ def _start_job(plan, background=False, uploaded=None, *, force=False, automatic=
     if details["blockers"] and not (force and details.get("force_supported", False)):
         raise ValueError("；".join(details["blockers"]))
     network_settings.apply_http_proxy()
-    root = runtime.installation_root()
+    root = runtime.update_root()
     tools = source_tools(root) if plan["deployment"] == "source" else {}
     if tools:
         require_clean_source(
@@ -1393,6 +1411,7 @@ def _start_job(plan, background=False, uploaded=None, *, force=False, automatic=
             "id": job_id,
             "root": str(root),
             "state_dir": str(state),
+            "data_root": str(get_path("@app", space="").resolve()),
             "background": bool(background),
             "force": force,
             "automatic": automatic,
@@ -1468,7 +1487,9 @@ def _start_job(plan, background=False, uploaded=None, *, force=False, automatic=
                 runner.mkdir(parents=True)
                 shutil.copytree(root / "_internal", runner / "_internal", symlinks=True)
                 shutil.copy2(sys.executable, runner / Path(sys.executable).name)
-            executable = runner / Path(sys.executable).resolve().relative_to(root)
+            executable = runner / Path(sys.executable).resolve().relative_to(
+                runtime.installation_root()
+            )
             command = [str(executable), "--software-update-worker", str(job_path)]
         with (work / "update.log").open("ab") as log:
             process = subprocess.Popen(

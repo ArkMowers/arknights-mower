@@ -422,7 +422,7 @@ function requestForceRestart() {
   if (!waitingForOrders.value || cancelling.value || forcingRestart.value) return
   dialogs.warning({
     title: '跳过跑单等待并重启更新？',
-    content: '将立即重启同一安装目录下的所有实例。正在跑单的实例可能漏单，或来不及恢复原班。',
+    content: '将立即重启尚未更新的实例。正在跑单的实例可能漏单，或来不及恢复原班。',
     positiveText: '确认强制重启',
     negativeText: '继续等待',
     autoFocus: false,
@@ -716,7 +716,7 @@ onUnmounted(() => {
       </n-form-item>
     </n-form>
     <p v-if="!compact && info?.capabilities?.silent_restart !== false" class="update-footnote">
-      软件更新会重启同一安装目录下的全部运行实例；原本运行中的实例保留已保存的心情、位置，以及跑单、专精换人等重要任务和未完成的补偿，按当前版本和排班重新生成普通任务；已停止的实例保持停止。配置、专精计划和数据库记录保留。在线更新和手动安装均使用上方的重启方式。
+      手动更新时，未跑单的实例先重启，跑单中的实例收单并恢复原班后再重启。目标版本不支持滚动更新时统一等待。重启后保留已保存的心情、位置、跑单、专精换人等重要任务和未完成的补偿，按当前版本和排班重新生成普通任务。已停止的实例保持停止。配置、专精计划和数据库记录保留。在线更新和手动安装均使用上方的重启方式。
     </p>
 
     <n-collapse
