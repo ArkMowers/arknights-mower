@@ -667,38 +667,38 @@ onUnmounted(() => {
           <n-alert v-if="discovery?.guidance" type="info" :show-icon="false">{{
             discovery.guidance
           }}</n-alert>
+          <n-space v-if="showMumuApp" vertical>
+            <n-space align="center">
+              <n-switch
+                aria-label="指定 MuMu 应用分身"
+                :value="appSelected"
+                :disabled="disabled || profile.screenshot_backend !== 'mumu_ipc'"
+                @update:value="(enabled) => editProfile('mumu_app_index', enabled ? 1 : null)"
+              />
+              <span>指定 MuMu 应用分身</span>
+              <n-input-number
+                v-if="appSelected"
+                :input-props="{ 'aria-label': '应用编号' }"
+                :value="profile.mumu_app_index"
+                :min="0"
+                :max="2147483638"
+                :precision="0"
+                :disabled="disabled"
+                @update:value="(value) => value != null && editProfile('mumu_app_index', value)"
+              />
+            </n-space>
+            <n-text v-if="appSelected" depth="3">
+              编号只用于此实例。0 代表主应用，1 对应 N1，依此类推。请开启后台保活并重启模拟器，关闭
+              MAA 任务，测试连接后保存。
+            </n-text>
+            <n-text v-else-if="profile.screenshot_backend !== 'mumu_ipc'" depth="3">
+              先在 MuMu 开启后台保活并重启，再{{
+                sharedConfiguration ? '在通用设置中' : ''
+              }}将截图和触控设为 MuMu IPC。
+            </n-text>
+          </n-space>
         </n-space>
 
-        <n-space v-if="showMumuApp" class="mumu-app" vertical>
-          <n-space align="center">
-            <n-switch
-              aria-label="指定 MuMu 应用分身"
-              :value="appSelected"
-              :disabled="disabled || profile.screenshot_backend !== 'mumu_ipc'"
-              @update:value="(enabled) => editProfile('mumu_app_index', enabled ? 1 : null)"
-            />
-            <span>指定 MuMu 应用分身</span>
-            <n-input-number
-              v-if="appSelected"
-              aria-label="应用编号"
-              :value="profile.mumu_app_index"
-              :min="0"
-              :max="2147483638"
-              :precision="0"
-              :disabled="disabled"
-              @update:value="(value) => value != null && editProfile('mumu_app_index', value)"
-            />
-          </n-space>
-          <n-text v-if="appSelected" depth="3">
-            编号只用于此实例。0 代表主应用，1 对应 N1，依此类推。请开启后台保活并重启模拟器，关闭
-            MAA 任务，测试连接后保存。
-          </n-text>
-          <n-text v-else-if="profile.screenshot_backend !== 'mumu_ipc'" depth="3">
-            先在 MuMu 开启后台保活并重启，再{{
-              sharedConfiguration ? '在通用设置中' : ''
-            }}将截图和触控设为 MuMu IPC。
-          </n-text>
-        </n-space>
         <n-divider title-placement="left">截图与触控</n-divider>
         <n-grid cols="2" :x-gap="16" :y-gap="4">
           <n-gi v-for="field in backendFields" :key="field.key" :span="field.span || 1"
@@ -872,9 +872,6 @@ onUnmounted(() => {
 }
 .device-primary-fields {
   padding: 0 12px;
-}
-.mumu-app {
-  margin-top: 16px;
 }
 .field-source {
   font-size: 12px;
