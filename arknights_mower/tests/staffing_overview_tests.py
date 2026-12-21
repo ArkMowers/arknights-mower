@@ -2270,7 +2270,9 @@ def test_dorm_waits_for_previous_name_before_tapping(staff, monkeypatch, previou
 
 
 @pytest.mark.parametrize("readback", [False, True])
-@pytest.mark.parametrize("phase", ["restart", "blank", "stuck", "moved"])
+@pytest.mark.parametrize(
+    "phase", ["restart", "blank", "stuck", "moved", "drift", "shift"]
+)
 def test_dorm_waits_for_scroll_restart_before_switching(staff, readback, phase):
     from arknights_mower.utils.performance import PERFORMANCE_PRESETS
 
@@ -2287,6 +2289,8 @@ def test_dorm_waits_for_scroll_restart_before_switching(staff, readback, phase):
     end = source(2)
     ready = source(0)
     frames = [end, source(4) if phase == "blank" else source(3)]
+    if phase in ("drift", "shift"):
+        ready[:, 630:] = np.roll(ready[:, 630:], 1 if phase == "drift" else 2, axis=0)
     if phase == "moved":
         ready[120:390, 630:] = 190
     if readback:
@@ -2313,7 +2317,7 @@ def test_dorm_waits_for_scroll_restart_before_switching(staff, readback, phase):
         else next(pending, end if phase == "stuck" else ready),
     )
     y = session.locate(readback=readback)
-    if phase in ("restart", "blank"):
+    if phase in ("restart", "blank", "drift"):
         assert y == 182
         staff.tap.assert_called_once_with((720, 218), interval=0 if readback else 0.4)
         assert session.read(5, False).slots[0].name == "砾"
@@ -2321,6 +2325,26 @@ def test_dorm_waits_for_scroll_restart_before_switching(staff, readback, phase):
         assert y is None
         staff.tap.assert_not_called()
     assert staff.recog.update.call_count < profile.transition_attempts
+
+
+def test_dorm_refresh_checks_white_border_at_current_position(staff):
+    source = frame("dorm")
+    source[847:889, 40:565] = scrolling_row(2)
+    ready = frame("dorm")
+    ready[:, 630:] = np.roll(ready[:, 630:], 1, axis=0)
+    ready[202, 636:645] = 0
+    ready[203:363, 636:645] = 251
+    assert screen.cards(ready, "rest")["宿舍1"] == 183
+    assert not screen.selected(ready, "宿舍1", 182)
+    assert screen.selected(ready, "宿舍1", 183)
+    show(staff, source)
+    staff.recog.update.side_effect = lambda: show(staff, ready)
+    session = staff._overview
+    session.room, session.title, session.tab = "dormitory_1", "宿舍1", "rest"
+    staff.tap = Mock()
+    assert session.locate() is None
+    staff.tap.assert_not_called()
+    staff.recog.update.assert_called_once()
 
 
 @pytest.mark.parametrize("elapsed", [2.49, 2.55])
@@ -2802,6 +2826,50 @@ def test_scroll_observes_old_frame_and_one_pixel_drift_before_tapping(staff):
     staff.enter_room.assert_not_called()
 
 
+@pytest.mark.parametrize("case", ["fresh", "stale", "held", "fading", "other"])
+def test_dorm_scroll_uses_adjacent_settled_frame_only(staff, monkeypatch, case):
+    from arknights_mower.solvers import staffing_overview
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls):
+            return SAMPLED
+
+    monkeypatch.setattr(staffing_overview, "datetime", Clock)
+    image = dorm_overview()
+    show(staff, image)
+    session = staff._overview
+    session.room, session.title, session.tab = "dormitory_4", "宿舍4", "rest"
+    first = image.copy()
+    first[120:1040, 636:] = image[160:, 636:]
+    first[1040:, 636:] = 190
+    first[1040:1058, 651:660] = 64
+    first[:, :565] = frame("dorm")[:, :565]
+    first[847:889, 40:565] = scrolling_row(2 if case == "held" else 1)
+    if case == "other":
+        first[847:889, 40:239] = next(name_windows("焰狐龙梓兰", 29))
+    last = first.copy()
+    last[847:889, 40:565] = scrolling_row(3 if case == "fading" else 2)
+
+    def scroll(*args, **kwargs):
+        show(staff, first)
+        staff.recog.capture_started_at = SAMPLED - timedelta(
+            seconds=0.8 if case == "stale" else 0.5
+        )
+
+    staff.swipe_noinertia = Mock(side_effect=scroll)
+    staff.recog.update.side_effect = lambda: show(staff, last)
+    staff.tap = Mock()
+    session._wait_selected = Mock(return_value=857)
+    if case == "fresh":
+        assert session.locate() == 857
+        staff.tap.assert_called_once_with((720, 893), interval=0.4)
+        staff.recog.update.assert_called_once()
+    else:
+        assert session.locate() is None
+        staff.tap.assert_not_called()
+
+
 def test_expired_map_capture_cannot_supply_room_coordinates(staff, monkeypatch):
     from arknights_mower.solvers import staffing_overview
 
@@ -2969,7 +3037,7 @@ def test_scroll_deadline_allows_two_slow_frames_but_never_renews(
 
     staff.recog.start = capture
     staff.recog.update.side_effect = staff.recog.clear
-    rows = session._after_scroll(screen.cards(frame("work"), "work"))
+    rows, _ = session._after_scroll(screen.cards(frame("work"), "work"))
     assert rows == ({} if late else screen.cards(frame("gold"), "work"))
     staff.recog.update.assert_called_once()
 

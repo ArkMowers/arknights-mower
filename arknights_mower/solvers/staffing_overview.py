@@ -281,9 +281,15 @@ class StaffingOverview:
             previous = rows
         return False
 
+    @staticmethod
+    def _same_card_positions(previous, current):
+        return previous.keys() == current.keys() and all(
+            abs(current[key] - previous[key]) <= 1 for key in previous
+        )
+
     def _after_scroll(self, previous, gesture=None):
         # 抬手后可能仍在滚动。用同一张卡片的连续位置核实停稳，避免点到“添加队列”。
-        last = None
+        last = prior_frame = None
         was_selected = False
         unchanged = 0
         for img in self._transition_frames(scrolling=True):
@@ -307,30 +313,35 @@ class StaffingOverview:
             if last and last.keys() == rows.keys():
                 # 只拖动了列表，不能同时发生目标房间的选中状态变化。
                 if highlighted != was_selected:
-                    return {}
-                if all(abs(rows[key] - last[key]) <= 1 for key in rows):
-                    return rows
+                    return {}, None
+                if self._same_card_positions(last, rows):
+                    return rows, prior_frame
             was_selected = highlighted
             last = rows
-        return {}
+            prior_frame = (img, self.solver.recog.capture_started_at)
+        return {}, None
 
     def _other_selected(self, img, rows):
         return any(
             selected(img, name, top) for name, top in rows.items() if name != self.title
         )
 
-    def _before_switch(self, previous, rows, observations, *, readback=False):
+    def _before_switch(
+        self, previous, rows, observations, *, readback=False, settled_from=None
+    ):
         before_end = set()
         last_at = None
         refreshed_blank = False
         for index, (img, tap_before) in enumerate(observations):
-            if index and (
-                cards(img, self.tab) != rows
-                or detail_title(img) != previous
-                or selected(img, self.title, rows[self.title])
-                or (readback and not self._other_selected(img, rows))
-            ):
-                return None
+            if index:
+                current = cards(img, self.tab)
+                if (
+                    not self._same_card_positions(rows, current)
+                    or detail_title(img) != previous
+                    or selected(img, self.title, current[self.title])
+                    or (readback and not self._other_selected(img, current))
+                ):
+                    return None
             prior, prior_at = before_end, last_at
             names, ending, before_end = switch_snapshot(
                 img, previous, target=self.title
@@ -344,6 +355,15 @@ class StaffingOverview:
             if index and not names:
                 return None
             # 末尾约停留一秒才淡出。只用相邻帧确认刚到末尾，给点击留出余量。
+            if not index and ending and settled_from is not None:
+                # 只在停稳的第二帧碰到长名末尾时，复用第一帧核对同一岗位的滚动进度。
+                earlier, prior_at = settled_from
+                if (
+                    prior_at is not None
+                    and 0 <= (datetime.now() - prior_at).total_seconds() < 0.8
+                    and detail_title(earlier) == previous
+                ):
+                    prior = switch_snapshot(earlier, previous, target=self.title)[2]
             if ending and not (
                 prior_at is not None
                 and last_at is not None
@@ -467,6 +487,7 @@ class StaffingOverview:
         solver = self.solver
         visited = set()
         last_direction = None
+        settled_from = None
         rows = cards(solver.recog.img, self.tab)
         if readback and not rows:
             return self._wait_selected(readback=True)
@@ -491,9 +512,15 @@ class StaffingOverview:
                 ):
                     # 白框和标题可能先于名单切换。复用点击前的截图核对上一间的名单。
                     before = self._before_switch(
-                        previous, rows, self._transition_observations()
+                        previous,
+                        rows,
+                        self._transition_observations(),
+                        settled_from=settled_from,
                     )
                     if before is None:
+                        logger.debug(
+                            "进驻总览切换到 %s 前未确认原名单或卡片位置", self.title
+                        )
                         return None
                 solver.tap((720, y + 36), interval=0.4)
                 return self._wait_selected(before)
@@ -511,7 +538,7 @@ class StaffingOverview:
             gesture = self._scroll_gesture(rows, toward_top, correcting)
             last_direction = toward_top
             solver.swipe_noinertia(*gesture, interval=0.35)
-            rows = self._after_scroll(rows, gesture)
+            rows, settled_from = self._after_scroll(rows, gesture)
         return None
 
     def open_card_scan(self, room):
