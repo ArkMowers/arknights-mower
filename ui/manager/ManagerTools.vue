@@ -14,6 +14,7 @@ const error = ref('')
 const notice = ref('')
 const network = ref({ http_proxy: '', github_proxy: '', github_token: '' })
 const originalNetwork = ref(null)
+const networkDisabled = computed(() => busy.value || !originalNetwork.value)
 const networkDirty = computed(
   () =>
     !!originalNetwork.value &&
@@ -199,7 +200,7 @@ onUnmounted(() => {
               v-model:value="network.http_proxy"
               :input-props="{ 'aria-label': '全局网络代理', spellcheck: false }"
               placeholder="例如 http://127.0.0.1:7890"
-              :disabled="busy"
+              :disabled="networkDisabled"
             />
           </SettingsRow>
           <SettingsRow
@@ -210,7 +211,7 @@ onUnmounted(() => {
               v-model:value="network.github_proxy"
               :input-props="{ 'aria-label': 'GitHub 下载代理', spellcheck: false }"
               placeholder="下载代理地址"
-              :disabled="busy"
+              :disabled="networkDisabled"
             />
           </SettingsRow>
           <SettingsRow
@@ -228,7 +229,7 @@ onUnmounted(() => {
                 spellcheck: false
               }"
               placeholder="可选"
-              :disabled="busy"
+              :disabled="networkDisabled"
               clearable
             />
           </SettingsRow>
@@ -248,11 +249,7 @@ onUnmounted(() => {
           <n-button :disabled="busy" @click="loadNetwork">{{
             networkDirty ? '放弃修改并重新加载' : '重新加载'
           }}</n-button>
-          <n-button
-            type="primary"
-            :loading="busy"
-            :disabled="busy || !originalNetwork"
-            @click="saveNetwork"
+          <n-button type="primary" :loading="busy" :disabled="networkDisabled" @click="saveNetwork"
             >保存网络配置</n-button
           >
         </div>

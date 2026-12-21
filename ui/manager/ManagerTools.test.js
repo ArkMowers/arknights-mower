@@ -18,7 +18,6 @@ describe('manager maintenance tools', () => {
   let scope, component, api, exposed
   beforeEach(async () => {
     vi.useFakeTimers()
-    hooks.mounted = []
     hooks.unmounted = []
     api = {
       get_network_settings: vi.fn(async () => ({ http_proxy: '', github_proxy: '' })),
@@ -42,6 +41,10 @@ describe('manager maintenance tools', () => {
       clean_instance_storage: vi.fn(async () => ({ ok: true, deleted: 2, freed: 1024, errors: [] }))
     }
     scope = effectScope()
+    await mountTools()
+  })
+  async function mountTools() {
+    hooks.mounted = []
     component = scope.run(() =>
       ManagerTools.setup(
         { api },
@@ -53,7 +56,7 @@ describe('manager maintenance tools', () => {
       )
     )
     await Promise.all(hooks.mounted.map((callback) => callback()))
-  })
+  }
   afterEach(() => {
     hooks.unmounted.forEach((callback) => callback())
     scope.stop()
@@ -64,6 +67,30 @@ describe('manager maintenance tools', () => {
     setupCssRenderSsr(app)
     return renderToString(app)
   }
+  function expectNetworkInputs(html, disabled) {
+    const inputs = html.match(/<input\b[^>]*>/g)
+    expect(inputs).toHaveLength(3)
+    for (const input of inputs) expect(/\sdisabled\b/.test(input)).toBe(disabled)
+  }
+  it('locks network fields after an initial read failure until returning to the tab succeeds', async () => {
+    api.get_network_settings.mockClear().mockRejectedValueOnce(new Error('network read failed'))
+    await mountTools()
+    const failed = await renderTools()
+    expect(failed).toContain('network read failed')
+    const buttons = failed.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)
+    expect(buttons.find((button) => button.includes('重新加载'))).not.toMatch(/ disabled\b/)
+    expect(buttons.find((button) => button.includes('保存网络配置'))).toMatch(/ disabled\b/)
+    expectNetworkInputs(failed, true)
+    component.changeTab('storage')
+    await vi.advanceTimersByTimeAsync(0)
+    component.changeTab('network')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.get_network_settings).toHaveBeenCalledTimes(2)
+    const recovered = await renderTools()
+    expect(recovered).not.toContain('network read failed')
+    expectNetworkInputs(recovered, false)
+    expect(recovered).not.toMatch(/<button\b[^>]* disabled\b/)
+  })
   it('keeps proxy edits when returning from another tab until the user reloads', async () => {
     expect(exposed.networkDirty.value).toBe(false)
     component.network.value.github_proxy = 'https://proxy.example/'
@@ -113,7 +140,7 @@ describe('manager maintenance tools', () => {
     expect(component.error.value).toBe('changed')
     expect(component.notice.value).toBe('')
   })
-  it('disables the Token input while saving so a response cannot discard an edit', async () => {
+  it('disables all network inputs while saving so a response cannot discard an edit', async () => {
     let finishSave
     api.save_network_settings.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -122,37 +149,13 @@ describe('manager maintenance tools', () => {
     )
     component.network.value.github_token = 'synthetic_token'
     const saving = component.saveNetwork()
-    const { descriptor } = parse(
-      readFileSync(new URL('./ManagerTools.vue', import.meta.url), 'utf8')
-    )
-    const tokenInput = descriptor.template.content
-      .match(/<n-input\b[\s\S]*?\/>/g)
-      .find((input) => input.includes('network.github_token'))
-    async function inputDisabled() {
-      let disabled
-      await renderToString(
-        createSSRApp({
-          setup: () => ({ ...component }),
-          render: compile(tokenInput),
-          components: {
-            NInput: {
-              setup(_props, { attrs }) {
-                disabled = attrs.disabled
-                return () => null
-              }
-            }
-          }
-        })
-      )
-      return disabled
-    }
     try {
-      expect(await inputDisabled()).toBe(true)
+      expectNetworkInputs(await renderTools(), true)
     } finally {
       finishSave({ ...component.network.value })
       await saving
     }
-    expect(await inputDisabled()).toBe(false)
+    expectNetworkInputs(await renderTools(), false)
     expect(component.network.value.github_token).toBe('synthetic_token')
   })
   it('keeps the current tab during a network read and loads MAA after the read finishes', async () => {
