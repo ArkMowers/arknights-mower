@@ -31,6 +31,10 @@ _INPUT_EVENTS = frozenset(
 )
 
 
+class _InputNotSent(MuMuIpcError):
+    input_not_sent = True
+
+
 def _input_worker(root, instance, package, new_coordinates, channel):
     """Vendor handles stay in this process, including a blocking disconnect."""
     ipc = object.__new__(MuMu12IPC)
@@ -48,11 +52,27 @@ def _input_worker(root, instance, package, new_coordinates, channel):
             )
         ipc._conn = connection
         ipc._display_id = bind_display(ipc._dll, connection, package)
+        pressed = set()
         channel.send(("ok", "", None))
         while True:
             event, arguments = channel.recv()
             if event not in _INPUT_EVENTS:
                 raise MuMuIpcError("MuMu IPC 收到未知输入事件")
+            # 同一次滑动的连续按下、多指操作和抬起必须落在同一显示屏。
+            kind, action = event.rsplit("_", 1)
+            contact = (kind, None if kind == "touch" else arguments[0])
+            if action == "down":
+                if not pressed:
+                    try:
+                        ipc._display_id = bind_display(
+                            ipc._dll, connection, package, require_game=True
+                        )
+                    except MuMuIpcError as exc:
+                        channel.send(("not_sent", str(exc), exc.return_code))
+                        continue
+                pressed.add(contact)
+            else:
+                pressed.discard(contact)
             getattr(ipc, event)(*arguments)
             channel.send(("ok", "", None))
     except (EOFError, BrokenPipeError):
@@ -170,6 +190,8 @@ class MuMuInputSession:
             pass
         self._check_open()
         status, message, code = self._channel.recv()
+        if status == "not_sent":
+            raise _InputNotSent(message, return_code=code)
         if status != "ok":
             raise MuMuIpcError(message, return_code=code)
 
@@ -184,6 +206,8 @@ class MuMuInputSession:
             try:
                 self._channel.send((event, args))
                 self._receive(deadline)
+            except _InputNotSent:
+                raise
             except Exception as exc:
                 if isinstance(
                     exc, (EOFError, BrokenPipeError, OSError)
