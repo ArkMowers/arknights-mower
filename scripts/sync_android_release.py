@@ -17,7 +17,7 @@ def append_download_link(body: Path) -> None:
         "供已安装的 Android 宿主导入或在线更新。\n\n"
         f"APK 与 MAA Python 兼容接口请前往 [Mower Android 下载页面]"
         f"(https://github.com/{REPO}/releases)。"
-        "Android 仓库定期检测新的 Mower / MAA 发行，独立构建并发布 APK；"
+        "Android 仓库收到主仓通知后按发布标签选取 Mower 更新包，按需构建 APK。"
         "构建完成时间与本次 Mower 发版不同步。"
         "已有兼容宿主可直接更新 Mower，无需等待新 APK。\n"
     )
