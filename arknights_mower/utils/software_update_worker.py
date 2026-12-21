@@ -736,7 +736,6 @@ class Worker:
                 read_json(self.state / "active/force-restart.json", {}).get("id")
                 == self.job["id"]
             ):
-                self.force_restart = True
                 return
             if time.monotonic() >= self.order_deadline:
                 raise RuntimeError("等待跑单结束超过 15 分钟，已取消安装")
@@ -749,6 +748,14 @@ class Worker:
             try:
                 with submission_lock(self.state):
                     self.check_cancelled()
+                    # 最后一单结束与用户确认可能同时发生。持锁读取，确保已受理的确认生效。
+                    self.force_restart = (
+                        not self.job.get("automatic")
+                        and read_json(self.state / "active/force-restart.json", {}).get(
+                            "id"
+                        )
+                        == self.job["id"]
+                    )
                     self.cancellable = False
                     self.status["cancellable"] = False
                     write_json(

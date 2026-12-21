@@ -2949,7 +2949,7 @@ def stop_after_round():
 @app.route("/stop")
 @require_token
 @save_state
-def stop(*, user_requested=True, for_update=False):
+def stop(*, user_requested=True, for_update=False, force_restart=False):
     reservation_cancelled = True
     if user_requested:
         from arknights_mower.utils.update_runtime import record_task_stop
@@ -2969,7 +2969,9 @@ def stop(*, user_requested=True, for_update=False):
             except Exception:
                 logger.exception("记录进程替换期间的停止选择失败，继续停止当前任务")
     stopped = (
-        _wait_mower_stop() if user_requested else _stop_mower(for_update=for_update)
+        _wait_mower_stop()
+        if user_requested
+        else _stop_mower(for_update=for_update, force_restart=force_restart)
     )
     if not reservation_cancelled:
         return {
@@ -3039,14 +3041,16 @@ def _request_mower_stop(*, preserve_run_intent=False, keep_game=False):
                 logger.exception("记录自动恢复取消失败，当前进程已停止后台重试")
 
 
-def _stop_mower(timeout=10, *, preserve_run_intent=False, for_update=False):
+def _stop_mower(
+    timeout=10, *, preserve_run_intent=False, for_update=False, force_restart=False
+):
     """Let the worker's run boundary restore preparation before it exits."""
     with scheduled_start_lock:
         if for_update:
             from arknights_mower.utils.software_update import running_trade_order
 
             with config.run_order_dispatch_lock:
-                if running_trade_order(mower_thread):
+                if not force_restart and running_trade_order(mower_thread):
                     return False
                 _request_mower_stop(preserve_run_intent=preserve_run_intent)
         else:

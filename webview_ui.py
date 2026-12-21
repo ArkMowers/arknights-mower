@@ -1273,6 +1273,10 @@ def _run_desktop():
                         server.stop(
                             user_requested=False,
                             for_update=bool(update_job),
+                            force_restart=registration.force_restart_requested(
+                                update_job
+                            )
+                            is True,
                         )
                         == "true"
                     )

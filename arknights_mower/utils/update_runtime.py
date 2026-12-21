@@ -847,14 +847,29 @@ class RuntimeRegistration:
         request = read_json(self.request, {})
         if (
             request.get("job")
-            and request.get("force_restart") is not True
             and self.running_trade_order()
+            and not (
+                request.get("force_restart") is True
+                and self.force_restart_requested(self.software_update_shutdown_job())
+            )
         ):
             return False
         return (
             not request.get("idle_only")
             or self.record["kind"] != "instance"
             or bool(self.idle())
+        )
+
+    def force_restart_requested(self, job):
+        if not job:
+            return False
+        request = read_json(self.request, {})
+        return (
+            request.get("job") == job
+            and request.get("force_restart") is True
+            and not request.get("idle_only")
+            and read_json(self.directory / "active/force-restart.json", {}).get("id")
+            == job
         )
 
     def automatic_shutdown_requested(self):

@@ -296,12 +296,36 @@ class SoftwareAutoUpdateTests(unittest.TestCase):
             patch.object(worker, "wait_for_supervisor_release"),
         ):
             updater.wait_for_trade_orders()
+            updater.status = {}
+            updater.begin_install()
             updater.stop_instances()
         self.assertEqual(
             runtime.read_json(self.state / "shutdown/mower.json"),
             {"job": "manual", "force_restart": True},
         )
         self.assertNotIn("force", updater.job)
+
+    def test_force_accepted_after_last_order_is_honored_at_install_boundary(self):
+        updater = object.__new__(worker.Worker)
+        updater.job = {"id": "manual"}
+        updater.state = self.state
+        updater.cancellable = True
+        updater.status = {}
+        updater.report = Mock()
+        runtime.write_json(
+            self.state / "active/owner.json", {"id": "manual", "pid": os.getpid()}
+        )
+        runtime.write_json(
+            self.state / "status.json",
+            {"id": "manual", "status": "running", "phase": "waiting_orders"},
+        )
+        with patch.object(worker, "instances", return_value=[]):
+            updater.wait_for_trade_orders()
+        update.force_restart("manual")
+        updater.begin_install()
+        self.assertTrue(updater.force_restart)
+        with self.assertRaises(ValueError):
+            update.force_restart("manual")
 
     def test_waiting_can_cancel_or_time_out_before_shutdown(self):
         updater = object.__new__(worker.Worker)

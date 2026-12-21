@@ -73,6 +73,26 @@ class DeviceShutdownTests(unittest.TestCase):
             wait.assert_called_once()
             cancel.assert_not_called()
 
+    def test_confirmed_restart_stops_active_order_without_cancelling_reservation(self):
+        with (
+            self.server.app.test_request_context(headers=self.headers),
+            patch(
+                "arknights_mower.utils.software_update.running_trade_order",
+                return_value=True,
+            ),
+            patch.object(self.server, "_wait_mower_stop", return_value=True) as wait,
+            patch.object(self.server, "_cancel_scheduled_start") as cancel,
+        ):
+            self.assertEqual(
+                self.server.stop(
+                    user_requested=False, for_update=True, force_restart=True
+                ),
+                "true",
+            )
+            self.assertTrue(config.stop_mower.is_set())
+            wait.assert_called_once()
+            cancel.assert_not_called()
+
     def test_process_exit_rejects_new_and_scheduled_starts(self):
         shutdown = Shutdown()
         shutdown.request("tray")

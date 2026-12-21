@@ -50,9 +50,11 @@ def test_manager_does_not_reopen_unavailable_instance(manager, monkeypatch, stat
 
 
 @pytest.mark.parametrize("managed", [False, True])
-@pytest.mark.parametrize("updating", [False, True])
+@pytest.mark.parametrize(
+    "updating, force", [(False, False), (True, False), (True, True)]
+)
 def test_background_desktop_processes_show_requests_without_replacing_window(
-    tmp_path, monkeypatch, managed, updating
+    tmp_path, monkeypatch, managed, updating, force
 ):
     import webview_ui
     from arknights_mower import utils
@@ -88,11 +90,17 @@ def test_background_desktop_processes_show_requests_without_replacing_window(
     registration.request = state / "shutdown" / "instance.json"
     job = "a" * 32
     if updating:
-        runtime.write_json(registration.request, {"job": job})
+        runtime.write_json(registration.request, {"job": job, "force_restart": force})
+        if force:
+            runtime.write_json(state / "active/force-restart.json", {"id": job})
         runtime.write_json(state / "active/owner.json", {"id": job})
         runtime.write_json(state / "jobs" / job / "job.json", {"id": job})
     else:
         runtime.write_json(registration.request, {"manager": True})
+    force_check = runtime.RuntimeRegistration.force_restart_requested
+    registration.force_restart_requested.side_effect = lambda job: force_check(
+        registration, job
+    )
     shutdown_job = runtime.RuntimeRegistration.software_update_shutdown_job
     registration.software_update_shutdown_job.side_effect = lambda: shutdown_job(
         registration
@@ -137,7 +145,9 @@ def test_background_desktop_processes_show_requests_without_replacing_window(
     assert [call.args[0] for call in children.call_args_list].count("window") == 1
     connection.send.assert_called_once_with("show")
     server.start.assert_not_called()
-    server.stop.assert_called_once_with(user_requested=False, for_update=updating)
+    server.stop.assert_called_once_with(
+        user_requested=False, for_update=updating, force_restart=force
+    )
     if updating:
         server._shutdown_for_software_update.assert_called_once_with(job)
     else:
