@@ -243,20 +243,17 @@ class MuMuDisplayBindingTests(unittest.TestCase):
 
     PACKAGE = "com.hypergryph.arknights"
 
-    def test_instance_display_is_preferred_over_the_game_package(self):
+    def test_game_display_is_preferred_when_available(self):
         dll = MagicMock()
-        dll.nemu_get_display_id.side_effect = [0, 5]
-        self.assertEqual(bind_display(dll, 7, self.PACKAGE), 0)
-        self.assertEqual(dll.nemu_get_display_id.call_count, 1)
-        self.assertEqual(dll.nemu_get_display_id.call_args.args, (7, b"", 0))
-
-    def test_game_package_remains_the_fallback(self):
-        dll = MagicMock()
-        dll.nemu_get_display_id.side_effect = [-1, 5]
+        dll.nemu_get_display_id.return_value = 5
         self.assertEqual(bind_display(dll, 7, self.PACKAGE), 5)
-        self.assertEqual(
-            dll.nemu_get_display_id.call_args.args, (7, self.PACKAGE.encode(), 0)
-        )
+        dll.nemu_get_display_id.assert_called_once_with(7, self.PACKAGE.encode(), 0)
+
+    def test_closed_game_uses_the_instance_display(self):
+        dll = MagicMock()
+        dll.nemu_get_display_id.side_effect = [-1, 0]
+        self.assertEqual(bind_display(dll, 7, self.PACKAGE), 0)
+        self.assertEqual(dll.nemu_get_display_id.call_args.args, (7, b"", 0))
 
     def test_no_available_display_reports_both_codes(self):
         dll = MagicMock()
@@ -334,12 +331,15 @@ class MuMuCaptureWorkerTests(unittest.TestCase):
             _capture_worker("MuMu", "3", "com.hypergryph.arknights", shared, channel)
         return shared, dll
 
-    def test_worker_binds_the_instance_display_not_the_game_package(self):
+    def test_capture_follows_game_launch_and_display_replacement(self):
         renderer = NativeRenderer()
+        renderer.nemu_get_display_id = MagicMock(side_effect=[-1, 0, 2, 4])
         channel = MagicMock()
-        channel.recv.side_effect = ["capture", EOFError()]
+        channel.recv.side_effect = ["capture", "capture", "capture", "close"]
         _, dll = self.run_worker(renderer, channel)
-        self.assertEqual(dll.nemu_get_display_id.call_args_list[0].args[1], b"")
+        displays = [entry.args[1] for entry in dll.nemu_capture_display.call_args_list]
+        self.assertEqual(displays, [0, 2, 4])
+        self.assertEqual(renderer.connect_calls, 1)
 
     def test_native_worker_reuses_connection_for_black_and_color_frames(self):
         import cv2

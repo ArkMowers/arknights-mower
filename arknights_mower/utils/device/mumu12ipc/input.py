@@ -12,7 +12,6 @@ from arknights_mower.utils.device.manager_io import MAX_OUTPUT, run_command
 from arknights_mower.utils.device.mumu12ipc.core import (
     MuMu12IPC,
     MuMuIpcError,
-    bind_app_display,
     bind_display,
 )
 from arknights_mower.utils.device.mumu12ipc.paths import resolve_mumu_paths
@@ -53,32 +52,33 @@ def _input_worker(root, instance, package, new_coordinates, channel):
                 return_code=connection,
             )
         ipc._conn = connection
-        app = package if isinstance(package, MuMuApp) else None
-        pressed = set()
-        if app is None:
+        # 初始化时分身可能还未启动，只在首次按下时绑定分身屏幕。
+        if not isinstance(package, MuMuApp):
             ipc._display_id = bind_display(ipc._dll, connection, package)
+        pressed = set()
         channel.send(("ok", "", None))
         while True:
             event, arguments = channel.recv()
             if event not in _INPUT_EVENTS:
                 raise MuMuIpcError("MuMu IPC 收到未知输入事件")
-            if app is not None:
-                # 重开应用会分配新屏。一次手势的所有触点必须留在同一块屏上。
-                kind, phase = event.rsplit("_", 1)
-                contact = (kind, None if kind == "touch" else arguments[0])
-                if phase == "up" and contact not in pressed:
-                    channel.send(("not_sent", "MuMu 分身没有对应的按下事件", None))
-                    continue
+            # 同一次滑动的连续按下、多指操作和抬起必须落在同一显示屏。
+            kind, action = event.rsplit("_", 1)
+            contact = (kind, None if kind == "touch" else arguments[0])
+            if action == "down":
                 if not pressed:
                     try:
-                        ipc._display_id = bind_app_display(ipc._dll, connection, app)
+                        ipc._display_id = bind_display(
+                            ipc._dll, connection, package, require_game=True
+                        )
                     except MuMuIpcError as exc:
                         channel.send(("not_sent", str(exc), exc.return_code))
                         continue
-                if phase == "down":
-                    pressed.add(contact)
-                else:
-                    pressed.remove(contact)
+                pressed.add(contact)
+            elif isinstance(package, MuMuApp) and contact not in pressed:
+                channel.send(("not_sent", "MuMu 分身没有对应的按下事件", None))
+                continue
+            else:
+                pressed.discard(contact)
             getattr(ipc, event)(*arguments)
             channel.send(("ok", "", None))
     except (EOFError, BrokenPipeError):
