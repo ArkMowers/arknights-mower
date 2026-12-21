@@ -57,6 +57,11 @@ const fields = [
   textField('device.adb_path', 'ADB 程序', '模拟器与设备', 'file'),
   textField('device.instance_id', '模拟器实例编号'),
   textField('device.instance_name', '模拟器实例名称'),
+  textField('device.mumu_app_index', 'MuMu 应用分身编号', '模拟器与设备', 'integer', {
+    nullable: true,
+    min: 0,
+    max: 2147483638
+  }),
   textField('device.last_serial', 'ADB 连接地址'),
   select('device.game_package', '游戏包名', [
     ['com.hypergryph.arknights', '官服'],
@@ -70,6 +75,7 @@ const fields = [
     '截图后端',
     [
       ['droidcast', 'DroidCast'],
+      ['mumu_ipc', 'MuMu 截图增强'],
       ['adb', 'ADB'],
       ['custom', '自定义命令']
     ],
@@ -80,6 +86,7 @@ const fields = [
     '触控后端',
     [
       ['scrcpy', 'scrcpy'],
+      ['mumu_ipc', 'MuMu 自带触控'],
       ['adb', 'ADB']
     ],
     '截图与触控'
@@ -126,8 +133,8 @@ let shared = {
   'device.manager_path': '',
   'device.config_path': '',
   'device.adb_path': '',
-  'device.screenshot_backend': 'droidcast',
-  'device.touch_backend': 'scrcpy',
+  'device.screenshot_backend': windowsMumu ? 'mumu_ipc' : 'droidcast',
+  'device.touch_backend': windowsMumu ? 'mumu_ipc' : 'scrcpy',
   'device.recovery_timeout': 180,
   'device.recovery_attempts': 3,
   'droidcast.rotate': false,
@@ -180,6 +187,7 @@ commonFields.push(
 const values = rows.map((row, idx) => ({
   ...clone(shared),
   'device.instance_id': String(idx),
+  'device.mumu_app_index': null,
   'device.instance_name': `MuMu ${idx + 1}`,
   'device.game_package': 'com.hypergryph.arknights',
   'device.last_serial': '',
@@ -250,6 +258,7 @@ const api = {
     values.push({
       ...clone(shared),
       'device.instance_id': '',
+      'device.mumu_app_index': null,
       'device.instance_name': '',
       'device.game_package': 'com.hypergryph.arknights',
       'device.last_serial': '',

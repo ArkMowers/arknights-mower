@@ -26984,6 +26984,12 @@ class BaseSchedulerSolver(
         return cached if isinstance(cached, dict) and cached else None
 
     def initialize_maa(self, *, on_task_event=None):
+        if (
+            getattr(getattr(config.conf, "device", None), "mumu_app_index", None)
+            is not None
+        ):
+            raise RuntimeError("MAA 无法指定 MuMu 应用分身，请关闭由 MAA 执行的任务。")
+
         from arknights_mower.utils.maa_backup import (
             MaaCallError,
             VerifiedAsst,
@@ -29483,14 +29489,19 @@ class BaseSchedulerSolver(
         self.check_current_focus()
 
     def _get_idle_action(self, remaining_time=0):
+        shared = (
+            getattr(getattr(config.conf, "device", None), "mumu_app_index", None)
+            is not None
+        )
         if (
-            config.conf.close_simulator_when_idle
+            not shared
+            and config.conf.close_simulator_when_idle
             and remaining_time > _LONG_IDLE_SECONDS
         ):
             return "close"
         if config.conf.exit_game_when_idle and remaining_time > _LONG_IDLE_SECONDS:
             return "exit"
-        if config.conf.return_home_when_idle:
+        if not shared and config.conf.return_home_when_idle:
             return "home"
         return "idle"
 

@@ -19,6 +19,7 @@ from arknights_mower.utils.device.mumu12ipc.paths import (
     renderer_candidates,
     resolve_mumu_paths,
 )
+from arknights_mower.utils.device.mumu_app import MuMuApp
 from arknights_mower.utils.device.native_capture import bottom_up_to_rgb
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.update_runtime import hidden_console_options
@@ -32,9 +33,19 @@ class MuMuIpcError(RuntimeError):
 
 
 def bind_display(
-    dll, connection: int, package: str = "", *, require_game: bool = False
+    dll, connection: int, package: str | MuMuApp = "", *, require_game: bool = False
 ) -> int:
     """优先使用游戏所在的显示屏，游戏未渲染时仍可连接模拟器。"""
+    if isinstance(package, MuMuApp):
+        display = dll.nemu_get_display_id(
+            connection, package.package.encode(), package.index
+        )
+        if display <= 0:
+            raise MuMuIpcError(
+                f"MuMu 应用编号 {package.index} 的独立显示屏不可用，请检查后台保活和游戏窗口。",
+                return_code=display,
+            )
+        return display
     bound = -1
     if package:
         bound = dll.nemu_get_display_id(connection, package.encode("utf-8"), 0)

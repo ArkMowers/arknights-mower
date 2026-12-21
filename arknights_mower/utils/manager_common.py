@@ -580,7 +580,19 @@ def instance_values(document, path, *, values=None):
     )
 
 
-def apply_settings(conf, values, *, independent=False):
+def validate_mumu_template(profile, values, instance_name=""):
+    if profile.mumu_app_index is not None and any(
+        values[key] != getattr(profile, key.removeprefix("device."))
+        for key in TEMPLATE_KEYS.intersection(values)
+    ):
+        instance = f"实例“{instance_name}”" if instance_name else "当前实例"
+        raise ValueError(
+            f"{instance}已指定 MuMu 应用分身，模拟器预设或路径与通用设置不一致。"
+            "请先在“连接与启动”中取消指定分身或启用独立配置"
+        )
+
+
+def apply_settings(conf, values, *, independent=False, preserve_mumu_template=False):
     """Apply a launch snapshot using Conf's existing target and legacy rules."""
     values = effective_values(validate_settings(values), independent=independent)
     if not values:
@@ -596,6 +608,12 @@ def apply_settings(conf, values, *, independent=False):
             patch[key] = value
     if any(key in values for key in TEMPLATE_KEYS):
         patch.setdefault("device", {})["instance_name"] = conf.device.instance_name
+    if conf.device.mumu_app_index is not None:
+        if not preserve_mumu_template:
+            validate_mumu_template(conf.device, values)
+        # 迁移和编辑已有配置时保留原绑定，供用户切换到独立配置或取消指定分身。
+        for key in _BACKENDS | TEMPLATE_KEYS:
+            patch.get("device", {}).pop(key.removeprefix("device."), None)
     return conf.updated(patch) if patch else conf
 
 

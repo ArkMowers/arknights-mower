@@ -299,7 +299,7 @@ const sectionDefinitions = [
         id: 'target',
         title: '模拟器与设备',
         keywords:
-          'MuMu 雷电 夜神 BlueStacks AVD Waydroid redroid Genymotion 实体设备 检测实例 测试连接 选择实例 安装目录 多开 ADB 地址 端口 服务器 官服 B服 Bilibili'
+          'MuMu 应用分身 分身编号 后台保活 雷电 夜神 BlueStacks AVD Waydroid redroid Genymotion 实体设备 检测实例 测试连接 选择实例 安装目录 多开 ADB 地址 端口 服务器 官服 B服 Bilibili'
       },
       {
         id: 'mumu-ads',
