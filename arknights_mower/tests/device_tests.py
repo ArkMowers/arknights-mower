@@ -473,6 +473,34 @@ def test_mumu_rechecks_after_process_query(mumu_desktop, change):
     )
 
 
+@pytest.mark.parametrize("running", [False, True])
+@pytest.mark.parametrize("stop_during", ["ps -A", "dumpsys activity", "dumpsys window"])
+def test_mumu_stop_during_recheck_prevents_game_start(
+    mumu_desktop, running, stop_during
+):
+    device, state = mumu_desktop
+    if running:
+        state.processes = f"u0_a40 333 1 S {device.game_package}\n".encode()
+    run = device.client.run.side_effect
+    queried = False
+
+    def stop_during_recheck(command):
+        nonlocal queried
+        result = run(command)
+        if command.startswith("ps -A"):
+            queried = True
+        if queried and command.startswith(stop_during):
+            config.stop_mower.set()
+        return result
+
+    device.client.run.side_effect = stop_during_recheck
+    with pytest.raises(MowerExit):
+        device.check_current_focus()
+    assert state.starts == []
+    assert device.client.run.call_args.args[0].startswith(stop_during)
+    device._connect_once.assert_not_called()
+
+
 @pytest.mark.parametrize("regains_focus", [True, False])
 def test_mumu_first_capture_after_external_control(mumu_desktop, regains_focus):
     device, state = mumu_desktop

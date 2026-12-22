@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 
+from arknights_mower.utils.device.io_budget import budget_sleep
 from arknights_mower.utils.device.mumu_popup import is_mumu_launcher
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.log import logger
@@ -20,9 +21,11 @@ def _component(record: str) -> str:
 
 def can_restore_mumu_game(run, game: str) -> bool:
     """单屏无焦点时，仅允许从已确认的桌面或目标游戏请求恢复前台。"""
+    budget_sleep(0)
     activities = run(
         "dumpsys activity activities | grep -E '^[[:space:]]*(m|top)?ResumedActivity[:=]'"
     ).decode("utf-8")
+    budget_sleep(0)
     resumed = set()
     for line in activities.splitlines():
         match = re.fullmatch(r"\s*(?:m|top)?ResumedActivity[:=]\s*(.+)", line)
@@ -45,6 +48,7 @@ def can_restore_mumu_game(run, game: str) -> bool:
         "dumpsys window | grep -E "
         "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId=|mFocusedApp='"
     ).decode("utf-8")
+    budget_sleep(0)
     lines = [line.strip() for line in windows.splitlines()]
     if not (
         len(lines) == 4
