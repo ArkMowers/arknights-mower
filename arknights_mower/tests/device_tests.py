@@ -433,6 +433,46 @@ def test_mumu_recovers_from_persistent_null_focus(mumu_desktop, running):
     assert len(state.starts) == 1
 
 
+@pytest.mark.parametrize("change", ["game", "dialog", "display", "activity"])
+def test_mumu_rechecks_after_process_query(mumu_desktop, change):
+    device, state = mumu_desktop
+    run = device.client.run.side_effect
+    queried = False
+
+    def change_during_ps(command):
+        nonlocal queried
+        if command.startswith("ps -A"):
+            queried = True
+        if queried and command.startswith("dumpsys window"):
+            if change == "game":
+                return state.window.replace(
+                    b"mCurrentFocus=null",
+                    f"mCurrentFocus=Window{{abc u0 {device.game_package}/Main}}".encode(),
+                )
+            if change == "dialog":
+                return state.window.replace(
+                    b"null", b"Window{abc u0 Application Error: com.android.systemui}"
+                )
+            if change == "display":
+                return state.window + b"Display: mDisplayId=2 rootTasks=1\n"
+        if queried and change == "activity" and command.startswith("dumpsys activity"):
+            return b"mResumedActivity: ActivityRecord{a u0 other/.App t2}\n"
+        return run(command)
+
+    device.client.run.side_effect = change_during_ps
+    if change == "game":
+        assert device.check_current_focus() is True
+    else:
+        with pytest.raises(DeviceRecoveryError):
+            device.check_current_focus()
+    assert queried
+    assert state.starts == []
+    assert all(
+        c.args[0].startswith(("dumpsys ", "ps -A"))
+        for c in device.client.run.call_args_list
+    )
+
+
 @pytest.mark.parametrize("regains_focus", [True, False])
 def test_mumu_first_capture_after_external_control(mumu_desktop, regains_focus):
     device, state = mumu_desktop

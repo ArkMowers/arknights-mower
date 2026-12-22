@@ -1685,8 +1685,17 @@ class Device:
             # 前台判定：package 前缀匹配（游戏包下任何界面都算前台，免疫新 activity）
             if focus.startswith(self.game_package + "/"):
                 return update
-            if self.is_app_running_in_background():
-                logger.info("游戏不在前台，正在把游戏调到前台...")
+            running = self.is_app_running_in_background()
+            if not focus:
+                # 查询进程期间，游戏可能自行恢复，也可能有弹窗或其他显示屏置顶。
+                game = f"{self.game_package}/{config.APP_ACTIVITY_NAME}"
+                if not can_restore_mumu_game(self.run, game):
+                    if self.current_focus().startswith(self.game_package + "/"):
+                        return True
+                    raise DeviceRecoveryError("MuMu 前台信息已变化，取消本次游戏启动")
+            if running:
+                if focus:
+                    logger.info("游戏不在前台，正在把游戏调到前台...")
                 self.bring_to_foreground()
             else:
                 self.launch()
