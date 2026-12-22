@@ -11,6 +11,7 @@ scipy/skimage/sklearn 是待移除的运行依赖，仅在开发环境可导入�
 
 import lzma
 import pickle
+import tracemalloc
 import unittest
 
 import numpy as np
@@ -86,6 +87,34 @@ class TestArgRelMaxMinEquivalence(unittest.TestCase):
 
 
 class TestSsimEquivalence(unittest.TestCase):
+    def test_confirm_bar_ssim_stays_below_ten_mib(self):
+        a = np.full((114, 1920), 40, dtype=np.uint8)
+        b = np.full_like(a, 80)
+        a.flags.writeable = b.flags.writeable = False
+        tracemalloc.start()
+        try:
+            score = vision_np.ssim(a, b)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        # 两张纯色图的方差和协方差均为零，只剩亮度项。
+        c1 = (0.01 * 255) ** 2
+        self.assertAlmostEqual(score, (2 * 40 * 80 + c1) / (40**2 + 80**2 + c1))
+        self.assertLess(peak, 10 * 1024 * 1024)
+
+    def test_ssim_large_window_preserves_bright_image(self):
+        bright = np.full((192, 192), 255, dtype=np.uint8)
+        self.assertAlmostEqual(vision_np.ssim(bright, bright, win_size=183), 1.0)
+
+    @unittest.skipUnless(HAS_SKIMAGE, "skimage 未安装")
+    def test_ssim_strided_float_inputs_and_custom_window(self):
+        image = np.random.default_rng(5).random((48, 105))
+        original = image.copy()
+        a, b = image[:, :-1:2], image[:, 1::2]
+        expected = skimage_ssim(a, b, data_range=np.ptp(image[:, :-1]), win_size=5)
+        self.assertAlmostEqual(vision_np.ssim(a, b, win_size=5), expected)
+        np.testing.assert_array_equal(image, original)
+
     @unittest.skipUnless(HAS_SKIMAGE, "skimage 未安装")
     def test_ssim_matches_skimage_default(self):
         rng = np.random.default_rng(0)
