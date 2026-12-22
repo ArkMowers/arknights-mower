@@ -17,6 +17,7 @@ import unittest
 import numpy as np
 
 from arknights_mower import __rootdir__
+from arknights_mower.tests.memory_test_support import rerun_if_tracing
 from arknights_mower.utils import vision_np
 
 try:
@@ -88,6 +89,9 @@ class TestArgRelMaxMinEquivalence(unittest.TestCase):
 
 class TestSsimEquivalence(unittest.TestCase):
     def test_confirm_bar_ssim_stays_below_ten_mib(self):
+        test_id = f"arknights_mower.tests.vision_np_tests.{type(self).__name__}.{self._testMethodName}"
+        if rerun_if_tracing("unittest", test_id):
+            return
         a = np.full((114, 1920), 40, dtype=np.uint8)
         b = np.full_like(a, 80)
         a.flags.writeable = b.flags.writeable = False
