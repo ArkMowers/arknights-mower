@@ -23,4 +23,4 @@ description: 为 Arknights Mower 编写或更新中文 PR 标题和正文，从�
 
 用指向审阅版本的可访问链接引用仓库文件。创建或编辑 PR 前按[检查表](../mower-pre-push-checks/SKILL.md#2-select-checks-by-surface)校验标题与正文。格式检查无法判断事实是否完整。
 
-用户或当前环境未指定 PR 状态时，默认发布为可审阅状态。回读远端标题、正文及 head，核对与成稿一致并复查元数据。按[验证与报告要求](../../AGENTS.md#4-verification-and-reporting)确认当前 CI 与评审状态。
+用户和当前环境都未指定 PR 状态时，默认发布为可审阅状态。回读远端标题、正文及 head，核对与成稿一致并复查元数据。按[验证与报告要求](../../AGENTS.md#4-verification-and-reporting)确认当前 CI 与评审状态。

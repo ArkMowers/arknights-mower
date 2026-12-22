@@ -5,7 +5,9 @@ Start with the request and the affected files. Read the relevant subtree instruc
 ## 1. Authoritative Context Pointers
 
 - [Arknights Mower Coding Standards](CODING_STANDARDS.md) define shared behavior, resource lifecycles and verification requirements.
-- [Arknights Mower System Architecture](docs/architecture.md) maps subsystems to implementation and verification owners. See [subsystem descriptions](docs/subsystems/) for behavior, [developer guides](docs/cookbook/) for procedures and [postmortems](docs/postmortem/) for incidents.
+- [Arknights Mower System Architecture](docs/architecture.md) maps subsystems to implementation and verification owners.
+- [Arknights Mower Subsystem Descriptions](docs/subsystems/) define behavior and interfaces.
+- [Arknights Mower Development and Troubleshooting Guide](docs/cookbook/) covers procedures. See [Incident Postmortems](docs/postmortem/) for past failures.
 - [Arknights Mower Domain Glossary](CONTEXT.md) ([中文](CONTEXT.zh.md)) defines project terms and document names.
 
 ## 2. Subtree Local Contracts
