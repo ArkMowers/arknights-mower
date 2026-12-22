@@ -45,6 +45,18 @@ def test_real_hog_with_shipped_models_matches_independent_euclidean_distances(mo
     )
 
 
+def test_depot_icon_features_stay_below_two_mib():
+    image = np.random.default_rng(2).integers(0, 256, (213, 213, 3), dtype=np.uint8)
+    tracemalloc.start()
+    try:
+        features = 提取特征点(image)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert features.shape == (15 * 15 * 4 * 18,)
+    assert peak < 2 * 1024 * 1024
+
+
 def test_shipped_model_prediction_stays_below_four_mib_of_temporary_arrays(model):
     query = model["X"][0].astype(np.float64)
     tracemalloc.start()

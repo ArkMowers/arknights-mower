@@ -129,6 +129,25 @@ class TestSsimEquivalence(unittest.TestCase):
 
 
 class TestHogEquivalence(unittest.TestCase):
+    def test_tied_color_gradients_use_the_first_channel(self):
+        # 两个通道的梯度大小相同，方向分别为竖直和水平。
+        ramp = np.arange(16, dtype=np.uint8) ** 2
+        image = np.zeros((16, 16, 3), dtype=np.uint8)
+        image[:, :, 0] = ramp[:, None]
+        image[:, :, 1] = ramp
+        features = vision_np.hog(image).reshape(4, 18)
+        # 上下边缘只有水平梯度，其余像素均选中第一通道。
+        self.assertTrue(np.all(features[:, 9] > features[:, 0]))
+        self.assertTrue(np.all(features[:, 0] > 0))
+        self.assertEqual(np.count_nonzero(features), 8)
+
+    @unittest.skipUnless(HAS_SKIMAGE, "skimage 未安装")
+    def test_hog_non_square_blocks_keep_cell_and_bin_order(self):
+        image = np.random.default_rng(3).integers(0, 256, (43, 53, 3), dtype=np.uint8)
+        params = dict(orientations=9, pixels_per_cell=(6, 8), cells_per_block=(2, 3))
+        expected = skimage_hog(image, **params, transform_sqrt=True, channel_axis=-1)
+        np.testing.assert_allclose(vision_np.hog(image, **params), expected, atol=1e-4)
+
     @unittest.skipUnless(HAS_SKIMAGE, "skimage 未安装")
     def test_hog_matches_skimage_depotREC_params(self):
         # depotREC.py 参数：18 ori / 8x8 / 2x2 / L2-Hys / transform_sqrt / 彩色最佳通道
