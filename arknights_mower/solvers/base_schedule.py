@@ -301,7 +301,10 @@ from arknights_mower.utils.staffing_overview import (
     overview_tab,
     selection_title,
 )
-from arknights_mower.utils.station_filter import station_filter_shows_all
+from arknights_mower.utils.station_filter import (
+    station_filter_on_entry,
+    station_filter_shows_all,
+)
 from arknights_mower.utils.task_presentation import (
     backup_changes,
     build_task_presentation,
@@ -19811,6 +19814,17 @@ class BaseSchedulerSolver(
         )
         return True
 
+    def _prepare_named_station_filter(self) -> str | None:
+        """“未进驻”可能让名单为空，须在清空暂选和读卡之前处理。"""
+        frame = getattr(getattr(self, "recog", None), "_img", None)
+        current = station_filter_on_entry(frame, self.read_screen)
+        if current != "未进驻":
+            return current
+        self.require_agent_selection_page()
+        if self.find("connecting") or not self.find("confirm_blue"):
+            raise AgentSelectionNotReady("选人页尚未就绪，无法解除进驻筛选")
+        return self.agent_station_filter("全部")
+
     @timed_step("selection")
     @fixed_selection_profile
     def choose_agent(
@@ -19845,6 +19859,9 @@ class BaseSchedulerSolver(
         )
         if getattr(task, "emergency_staffing", False):
             fast_mode = False
+        station_filter = None
+        if any(name not in ("", "Free", "Current") for name in agents):
+            station_filter = self._prepare_named_station_filter()
         review = (
             self.refresh_dorm_selection_candidates(agents, room)
             if not preserve_dorm_occupants and not recovery_padding
@@ -20122,7 +20139,6 @@ class BaseSchedulerSolver(
         probed_pages = set()
         ranked_targets = set()
         active_branch = None
-        station_filter_recovered = False
 
         def target_profession(name):
             profession = agent_profession.get(name)
@@ -20190,12 +20206,12 @@ class BaseSchedulerSolver(
             return True
 
         def recover_station_filter(restrictions):
-            nonlocal station_filter_recovered, right_swipe, observation, previous_page
-            if station_filter_recovered:
+            nonlocal station_filter, right_swipe, observation, previous_page
+            if station_filter == "全部":
                 return False
             self.recog.update()
             self.require_agent_selection_page()
-            if not self.find("confirm_blue"):
+            if self.find("connecting") or not self.find("confirm_blue"):
                 return False
             try:
                 current = self.agent_station_filter()
@@ -20205,11 +20221,12 @@ class BaseSchedulerSolver(
                 return False
             if current not in restrictions:
                 return False
-            self.agent_station_filter("全部")
-            station_filter_recovered = True
+            station_filter = self.agent_station_filter("全部")
             previous_page = observation = None
             if right_swipe or not fresh_room_entry:
-                right_swipe, observation = self.swipe_left(1, "ALL", return_page=True)
+                right_swipe, observation = self.swipe_left(
+                    1, last_special_filter, return_page=True
+                )
             logger.debug(f"已解除进驻筛选“{current}”，继续查找{agent}")
             return True
 
@@ -20291,16 +20308,12 @@ class BaseSchedulerSolver(
                 self.profession_filter()
                 sidebar_covers_cards = False
                 assistant_page = None
-            if (
-                production
-                and any(
-                    (op := self.op_data.operators.get(name)) is not None
-                    and getattr(op, "current_room", "") not in ("", room)
-                    and getattr(op, "current_index", -1) >= 0
-                    for name in agent
-                )
-                and recover_station_filter(("未进驻",))
-            ):
+            if any(
+                (op := self.op_data.operators.get(name)) is not None
+                and getattr(op, "current_room", "") not in ("", room)
+                and getattr(op, "current_index", -1) >= 0
+                for name in agent
+            ) and recover_station_filter(("未进驻",)):
                 scan_named()
                 observation = None
         while agent:
@@ -20679,7 +20692,8 @@ class BaseSchedulerSolver(
                 if search_branches and profession != "ALL":
                     broaden_search(target)
                     continue
-                if production and recover_station_filter(("未进驻", "宿舍锁定")):
+                restrictions = ("未进驻", "宿舍锁定") if production else ("未进驻",)
+                if recover_station_filter(restrictions):
                     continue
                 self.choose_error.add(target)
                 if choose_error >= 2 and room == "train":
@@ -23550,6 +23564,7 @@ class BaseSchedulerSolver(
                     # 首次点按可能被线索弹窗或过渡帧吞掉；ctap 的 10 秒去重
                     # 会使后续循环完全没有重试操作。
                     self.tap((self.recog.w * 0.82, self.recog.h * 0.2))
+                self._prepare_named_station_filter()
                 review = self.refresh_dorm_selection_candidates(agents, room)
                 if review is not None:
                     self.prepare_dorm_selection(agents, room, review=review)

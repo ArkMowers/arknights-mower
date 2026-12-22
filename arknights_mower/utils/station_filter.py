@@ -11,6 +11,7 @@ from arknights_mower import __rootdir__
 _TITLES = ("进驻状态", "宿舍锁定", "未进驻")
 _MENU_ITEM = "全部"
 _TITLE_SCOPE = ((1600, 35), (1715, 82))
+_TITLE_REGION = np.s_[35:82, 1600:1711]
 _MENU_SCOPE = ((1645, 115), (1710, 163))
 _ATLAS = __rootdir__ / "resources/room/station_filter_glyphs.png"
 
@@ -68,18 +69,22 @@ def _word(sample, templates, names):
     return scores[0][1]
 
 
+def _standard_frame(frame):
+    return (
+        isinstance(frame, np.ndarray)
+        and frame.dtype == np.uint8
+        and frame.shape == (1080, 1920, 3)
+    )
+
+
 def _match(frame):
-    if (
-        not isinstance(frame, np.ndarray)
-        or frame.dtype != np.uint8
-        or frame.shape != (1080, 1920, 3)
-    ):
+    if not _standard_frame(frame):
         return None
     templates = _templates()
     if templates is None:
         return None
     words, arrows = templates
-    title = _word(_ink(frame[35:82, 1600:1711, 2]), words, _TITLES)
+    title = _word(_ink(frame[_TITLE_REGION][:, :, 2]), words, _TITLES)
     if title is None:
         return None
     arrow = _ink(frame[35:82, 1711:1745, 2])
@@ -101,6 +106,8 @@ def _read_title_and_menu(frame, read_screen, *, menu):
     if match is not None:
         title, opened = match
         return title, menu and opened
+    if read_screen is None:
+        return None, False
     title = read_screen(frame, type="text", cord=_TITLE_SCOPE)
     if title not in (*_TITLES, _MENU_ITEM):
         return None, False
@@ -112,6 +119,17 @@ def read_station_filter(frame, read_screen, *, menu=True) -> tuple[str | None, b
     """字模无法判定时，用原读屏函数在同一帧读取标题和所需的菜单项。"""
     title, opened = _read_title_and_menu(frame, read_screen, menu=menu)
     return (_MENU_ITEM if title == "进驻状态" else title), opened
+
+
+def station_filter_on_entry(frame, read_screen) -> str | None:
+    """入口帧优先匹配字模。只有标题带蓝色高亮时才补读 OCR。"""
+    if not _standard_frame(frame):
+        return None
+    title = frame[_TITLE_REGION]
+    highlighted = np.any(cv2.subtract(title[:, :, 2], title[:, :, 0]) >= 100)
+    reader = read_screen if highlighted else None
+    current, _ = read_station_filter(frame, reader, menu=False)
+    return current
 
 
 def station_filter_shows_all(frame, read_screen) -> bool:

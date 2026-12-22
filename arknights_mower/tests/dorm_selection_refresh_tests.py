@@ -313,10 +313,15 @@ def test_page_exit_preserves_original_task_identity_and_named_plan(solver, monke
 
 
 @pytest.mark.parametrize("previous_mood", [None, 18])
-@pytest.mark.parametrize("priority_target", [False, True])
+@pytest.mark.parametrize(
+    "priority_target, station",
+    [(False, "全部"), (True, "全部"), (True, "未进驻")],
+)
 def test_recovery_preparation_observes_candidates_with_tier_appropriate_confirmation(
-    solver, monkeypatch, previous_mood, priority_target
+    solver, monkeypatch, previous_mood, priority_target, station
 ):
+    from arknights_mower.solvers import base_schedule
+
     instance, selected = solver
     cached_idle(instance, monkeypatch)
     data = instance.op_data
@@ -343,6 +348,19 @@ def test_recovery_preparation_observes_candidates_with_tier_appropriate_confirma
     )
     instance.back = MagicMock()
     instance.tap_confirm = MagicMock()
+
+    def set_filter(value):
+        nonlocal station
+        station = value
+        return value
+
+    def reset_list(*args, **kwargs):
+        assert station == "全部", "单回补位复核前须解除未进驻筛选"
+        return 0
+
+    monkeypatch.setattr(base_schedule, "station_filter_on_entry", lambda *_: station)
+    instance.agent_station_filter = MagicMock(side_effect=set_filter)
+    instance.swipe_left.side_effect = reset_list
 
     recovery_ordered = instance.ensure_dorm_recovery_order(ROOM, plan)
     if priority_target:
