@@ -502,12 +502,20 @@ def test_mumu_stop_during_recheck_prevents_game_start(
 
 
 @pytest.mark.parametrize("regains_focus", [True, False])
-def test_mumu_first_capture_after_external_control(mumu_desktop, regains_focus):
+@pytest.mark.parametrize("focused_app", [True, False])
+def test_mumu_first_capture_after_external_control(
+    mumu_desktop, regains_focus, focused_app
+):
     device, state = mumu_desktop
     game = f"{device.game_package}/{config.APP_ACTIVITY_NAME}"
     record = f"ActivityRecord{{abc u0 {game} t4}}".encode()
     state.activity = b"  mResumedActivity: " + record + b"\n"
-    state.window = MUMU_NULL_FOCUS + b"  mFocusedApp=" + record + b"\n"
+    if focused_app:
+        state.window = MUMU_NULL_FOCUS + b"  mFocusedApp=" + record + b"\n"
+    else:
+        state.window = (
+            MUMU_NULL_FOCUS + b"mFocusedApp=null\n" + _fullscreen_window(game)
+        )
     state.processes = f"u0_a40 333 1 S {device.game_package}\n".encode()
     state.game_visible = regains_focus
     device.check_ui_responsive = MagicMock()
@@ -524,6 +532,14 @@ def test_mumu_first_capture_after_external_control(mumu_desktop, regains_focus):
             _ = recog.screencap
         device.screencap.assert_not_called()
     assert state.starts == [pytest.approx(15, abs=0.2)]
+    if not focused_app:
+        assert (
+            sum(
+                "mTopFullscreenOpaque" in c.args[0]
+                for c in device.client.run.call_args_list
+            )
+            == 2
+        )
 
 
 @pytest.mark.parametrize("focused_app", ["null", "other", "clone"])
@@ -541,6 +557,114 @@ def test_mumu_game_activity_alone_cannot_trigger_start(mumu_desktop, focused_app
     with pytest.raises(DeviceRecoveryError, match="窗口获得焦点超时"):
         device.check_current_focus()
     assert state.starts == []
+
+
+@pytest.mark.parametrize("fullscreen_first", [False, True])
+def test_mumu_focused_app_recovers_during_existing_wait(
+    mumu_desktop, foreground_device, fullscreen_first
+):
+    device, state = mumu_desktop
+    _, clock = foreground_device
+    game = f"{device.game_package}/{config.APP_ACTIVITY_NAME}"
+    record = f"ActivityRecord{{abc u0 {game} t4}}".encode()
+    run = device.client.run.side_effect
+
+    def respond(command):
+        app = b"null" if clock[0] < 17 else record
+        state.window = MUMU_NULL_FOCUS + b"mFocusedApp=" + app + b"\n"
+        state.activity = b"mResumedActivity: " + record + b"\n"
+        if fullscreen_first:
+            state.window += _fullscreen_window(game)
+            if clock[0] < 17:
+                state.activity = b""
+        return run(command)
+
+    device.client.run.side_effect = respond
+    assert device.check_current_focus() is True
+    assert state.starts == [pytest.approx(17, abs=0.2)]
+    assert (
+        sum(
+            c.args[0].startswith("dumpsys activity")
+            for c in device.client.run.call_args_list
+        )
+        == 3
+    )
+
+
+def _fullscreen_window(component):
+    window = f"Window{{abc u0 {component}}}"
+    return (
+        f"mTopFullscreenOpaqueWindowState={window}\n"
+        f"mTopFullscreenOpaqueOrDimmingWindowState={window}\n"
+    ).encode()
+
+
+@pytest.mark.parametrize("app", [b"null", MUMU_HOME])
+def test_mumu_launcher_short_name_is_accepted(mumu_desktop, app):
+    device, state = mumu_desktop
+    state.window = MUMU_NULL_FOCUS + b"mFocusedApp=" + app + b"\n"
+    state.window += _fullscreen_window("com.mumu.launcher/.Launcher")
+    assert device.check_current_focus() is True
+    assert len(state.starts) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "dialog",
+        "focused_dialog",
+        "user",
+        "component",
+        "missing",
+        "duplicate",
+        "during_ps",
+        "display",
+        "unknown",
+    ],
+)
+def test_mumu_conflicting_fullscreen_window_blocks_restore(mumu_desktop, change):
+    device, state = mumu_desktop
+    game = f"{device.game_package}/{config.APP_ACTIVITY_NAME}"
+    state.processes = f"u0_a40 333 1 S {device.game_package}\n".encode()
+    state.activity = f"mResumedActivity: ActivityRecord{{abc u0 {game} t4}}\n".encode()
+    app = (
+        f"ActivityRecord{{abc u0 {game} t4}}" if change == "focused_dialog" else "null"
+    )
+    state.window = MUMU_NULL_FOCUS + f"mFocusedApp={app}\n".encode()
+    fullscreen = _fullscreen_window(game)
+    opaque, dimming = fullscreen.splitlines(keepends=True)
+    if change in {"dialog", "focused_dialog"}:
+        fullscreen = (
+            opaque + b"mTopFullscreenOpaqueOrDimmingWindowState=Window{def u0 Dialog}\n"
+        )
+    if change == "user":
+        fullscreen = fullscreen.replace(b"u0", b"u10")
+    if change == "component":
+        fullscreen = _fullscreen_window(f"{device.game_package}/.Other")
+    if change == "missing":
+        fullscreen = opaque
+    if change == "duplicate":
+        fullscreen += opaque
+    state.window += fullscreen
+    if change == "display":
+        state.window += b"Display: mDisplayId=2 rootTasks=1\n"
+    if change == "unknown":
+        state.window += b"unexpected=1\n"
+    run = device.client.run.side_effect
+
+    def respond(command):
+        if change == "during_ps" and command.startswith("ps -A"):
+            state.window = state.window.replace(dimming, b"")
+        return run(command)
+
+    device.client.run.side_effect = respond
+    error = "前台信息已变化" if change == "during_ps" else "窗口获得焦点超时"
+    with pytest.raises(DeviceRecoveryError, match=error):
+        device.check_current_focus()
+    assert state.starts == []
+    assert any(
+        c.args[0].startswith("ps -A") for c in device.client.run.call_args_list
+    ) is (change == "during_ps")
 
 
 def test_mumu_desktop_does_not_confirm_game_or_repeat_start(mumu_desktop):
@@ -593,16 +717,16 @@ def test_mumu_unconfirmed_desktop_blocks_launch(mumu_desktop, activity, window):
         state.activity = activity
     if window is not None:
         state.window = window
-    with pytest.raises(DeviceRecoveryError, match="窗口获得焦点超时"):
+    error = (
+        "错误弹窗" if window and b"Application Error" in window else "窗口获得焦点超时"
+    )
+    with pytest.raises(DeviceRecoveryError, match=error):
         device.check_current_focus()
     assert state.starts == []
-    assert (
-        sum(
-            c.args[0].startswith("dumpsys activity")
-            for c in device.client.run.call_args_list
-        )
-        == 1
-    )
+    assert sum(
+        c.args[0].startswith("dumpsys activity")
+        for c in device.client.run.call_args_list
+    ) == (1 if window is None else 0)
     assert all(
         c.args[0].startswith("dumpsys ") for c in device.client.run.call_args_list
     )
