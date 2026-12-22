@@ -1,12 +1,16 @@
 """A partial login prefix retains the full connected progress row."""
 
+import tracemalloc
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
-from arknights_mower.solvers.event_sign_in_recognition import detect_progress
+from arknights_mower.solvers.event_sign_in_recognition import (
+    _colored_centers,
+    detect_progress,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures/event_sign_in"
 
@@ -19,6 +23,31 @@ def frame(name):
     image = np.zeros((1080, 1920, 3), np.uint8)
     image[205 : 205 + crop.shape[0], 650 : 650 + crop.shape[1]] = crop
     return image
+
+
+def test_colored_centers_keep_brightness_and_channel_range_thresholds():
+    canvas = np.zeros((346, 1920, 3), np.uint8)
+    band = canvas[:, 480:1882]
+    for x, color in (
+        (10, (140, 70, 90)),
+        (50, (90, 140, 70)),
+        (90, (0, 0, 255)),
+        (130, (139, 0, 0)),
+        (170, (71, 140, 90)),
+        (210, (255, 255, 255)),
+    ):
+        band[20:32, x : x + 12] = color
+    band.flags.writeable = False
+
+    tracemalloc.start()
+    try:
+        centers = _colored_centers(band, (480, 108))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert sorted(centers) == [(496, 134), (536, 134), (576, 134)]
+    assert peak < 4 * 1024 * 1024
 
 
 @pytest.mark.parametrize("page", ["left", "right"])
