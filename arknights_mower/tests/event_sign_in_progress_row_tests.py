@@ -11,6 +11,7 @@ from arknights_mower.solvers.event_sign_in_recognition import (
     _colored_centers,
     detect_progress,
 )
+from arknights_mower.tests.memory_test_support import rerun_if_tracing
 
 FIXTURES = Path(__file__).parent / "fixtures/event_sign_in"
 
@@ -25,7 +26,9 @@ def frame(name):
     return image
 
 
-def test_colored_centers_keep_brightness_and_channel_range_thresholds():
+def test_colored_centers_keep_brightness_and_channel_range_thresholds(request):
+    if rerun_if_tracing("pytest", f"{request.node.path}::{request.node.name}"):
+        return
     canvas = np.zeros((346, 1920, 3), np.uint8)
     band = canvas[:, 480:1882]
     for x, color in (
