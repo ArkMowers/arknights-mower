@@ -1,9 +1,60 @@
-"""MuMu 应用分身的 Android 用户与显示屏。"""
+"""MuMu 的应用、Android 用户与显示屏。"""
 
 import re
 from dataclasses import dataclass
 
+from arknights_mower.utils.device.mumu_popup import is_mumu_launcher
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
+
+
+def _launcher_component(record: str) -> str:
+    match = re.fullmatch(r"ActivityRecord\{\S+ u0 (\S+) [^}]+\}", record)
+    if not match:
+        return ""
+    component = match[1]
+    if is_mumu_launcher(component):
+        return "app.lawnchair/.LawnchairLauncher"
+    if component in {
+        "com.mumu.launcher/.Launcher",
+        "com.mumu.launcher/com.mumu.launcher.Launcher",
+    }:
+        return "com.mumu.launcher/.Launcher"
+    return ""
+
+
+def unfocused_mumu_launcher(run) -> str:
+    """只有唯一的默认显示屏仍无焦点且桌面正在运行时，才返回桌面组件。"""
+    activities = run(
+        "dumpsys activity activities | grep -E '^[[:space:]]*(m|top)?ResumedActivity[:=]'"
+    ).decode("utf-8")
+    resumed = set()
+    for line in activities.splitlines():
+        match = re.fullmatch(r"\s*(?:m|top)?ResumedActivity[:=]\s*(.+)", line)
+        if not match:
+            return ""
+        resumed.add(_launcher_component(match[1]))
+    if len(resumed) != 1 or "" in resumed:
+        return ""
+    launcher = resumed.pop()
+
+    windows = run(
+        "dumpsys window | grep -E "
+        "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId=|mFocusedApp='"
+    ).decode("utf-8")
+    lines = [line.strip() for line in windows.splitlines()]
+    if not (
+        len(lines) == 4
+        and "mCurrentFocus=null" in lines
+        and "mTopFocusedDisplayId=0" in lines
+        and any(re.match(r"Display: mDisplayId=0\b", line) for line in lines)
+    ):
+        return ""
+    for line in lines:
+        if line.startswith("mFocusedApp="):
+            app = line.removeprefix("mFocusedApp=")
+            if app == "null" or _launcher_component(app) == launcher:
+                return launcher
+    return ""
 
 
 def android_user(index: int) -> int:
