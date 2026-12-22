@@ -2209,6 +2209,52 @@ describe('log page', () => {
     }
   )
 
+  it('queues one direct ten-minute pause starting at the time of the click', async () => {
+    state.mower.refs.running.value = true
+    const page = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
+    const option = () => page.stop_options.value.find((item) => item.label === '立即暂停')
+    const pending = Promise.withResolvers()
+    state.client.post.mockReturnValueOnce(pending.promise)
+    vi.setSystemTime(new Date('2026-10-26T09:30:00Z'))
+    const request = page.select_stop_action(option().key)
+    expect(option().disabled).toBe(true)
+    await page.select_stop_action(option().key)
+    expect(state.client.post).toHaveBeenCalledExactlyOnceWith(
+      '/task',
+      {
+        task: {
+          time: new Date('2026-10-26T09:30:00Z'),
+          task_type: '计划暂停',
+          duration_minutes: 10,
+          maintenance_mode: 'pause',
+          plan: {},
+          meta_data: ''
+        }
+      },
+      { timeout: 30000 }
+    )
+    pending.resolve({ data: '添加任务成功！' })
+    await request
+    expect(state.mower.get_tasks).toHaveBeenCalledOnce()
+    expect(state.mower.get_running).toHaveBeenCalledOnce()
+    expect(state.taskVisibility.value).toBe(false)
+    expect(state.error).not.toHaveBeenCalled()
+  })
+
+  it('reports rejected pause requests and allows another attempt', async () => {
+    state.mower.refs.running.value = true
+    const page = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
+    const option = () => page.stop_options.value.find((item) => item.label === '立即暂停')
+    state.client.post.mockResolvedValueOnce({ data: '找到同时间任务请勿重复添加' })
+    await page.select_stop_action(option().key)
+    expect(state.error).toHaveBeenCalledWith('找到同时间任务请勿重复添加')
+    state.client.post.mockRejectedValueOnce(new Error('网络中断'))
+    await page.select_stop_action(option().key)
+    expect(state.error).toHaveBeenLastCalledWith(expect.stringContaining('网络中断'))
+    expect(option().disabled).toBe(false)
+    expect(state.mower.get_tasks).not.toHaveBeenCalled()
+  })
+
   it('replaces the Stop button with cancellation and keeps immediate Stop in the menu', async () => {
     state.mower.refs.running.value = true
     state.mower.refs.maintenance_pause.value = {
@@ -2226,6 +2272,7 @@ describe('log page', () => {
     expect(all().filter((node) => node.props.onClick === page.cancel_pause)).toHaveLength(1)
     expect(all().some((node) => node.props.onClick === page.stop)).toBe(false)
     expect(page.stop_options.find((option) => option.key === 'immediate').label).toBe('立即停止')
+    expect(page.stop_options.some((option) => option.label === '立即暂停')).toBe(false)
     const request = button.props.onClick()
     await nextTick()
     await page.cancel_pause()
@@ -2239,6 +2286,7 @@ describe('log page', () => {
     expect(all().some((node) => node.text.includes('计划暂停中'))).toBe(false)
     expect(find((node) => node.props.onClick === page.stop).props.disabled).toBe(false)
     expect(page.stop_options.some((option) => option.key === 'immediate')).toBe(false)
+    expect(page.stop_options.some((option) => option.label === '立即暂停')).toBe(true)
   })
 
   it('keeps the flash pause visible and reports a failed cancellation', async () => {
@@ -2325,7 +2373,8 @@ describe('log page', () => {
       '本轮结束后停止',
       '停止MAA',
       '应用排班',
-      '重启续接'
+      '重启续接',
+      '立即暂停'
     ])
     expect(
       component.stop_options.value.find((option) => option.key === 'apply_schedule').disabled
