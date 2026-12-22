@@ -2225,6 +2225,7 @@ describe('log page', () => {
         task: {
           time: new Date('2026-10-26T09:30:00Z'),
           task_type: '计划暂停',
+          quick_pause: true,
           duration_minutes: 10,
           maintenance_mode: 'pause',
           plan: {},
@@ -2241,6 +2242,50 @@ describe('log page', () => {
     expect(state.error).not.toHaveBeenCalled()
   })
 
+  it.each(['accepted', 'unconfirmed'])(
+    'blocks another quick pause after an %s POST until the queue releases it',
+    async (outcome) => {
+      const stale = Promise.withResolvers()
+      const fresh = Promise.withResolvers()
+      const planned = {
+        time: '2026-10-26T19:00:00',
+        maintenance_mode: 'pause',
+        duration_minutes: 10
+      }
+      const queued = { ...planned, time: '2026-10-26T17:30:00', quick_pause: true }
+      state.client.get.mockImplementation(async (url) => {
+        if (url.endsWith('/status')) return { data: { status: 'working', plan_condition: [] } }
+        return { data: url.endsWith('/task') ? [planned] : {} }
+      })
+      const page = await mountWithStore()
+      const option = () => page.stop_options.value.find((item) => item.key === 'pause')
+      state.client.get.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise)
+      const oldRead = state.mower.get_tasks()
+      if (outcome === 'accepted')
+        state.client.post.mockResolvedValueOnce({ data: '添加任务成功！' })
+      else state.client.post.mockRejectedValueOnce(new Error('网络中断'))
+      await page.select_stop_action('pause')
+      stale.resolve({ data: [planned] })
+      await oldRead
+      await vi.advanceTimersByTimeAsync(2000)
+      await page.select_stop_action('pause')
+      expect(state.client.post).toHaveBeenCalledOnce()
+      expect(option().disabled).toBe(true)
+      fresh.resolve({ data: [queued, planned] })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state.mower.task_list).toEqual([queued, planned])
+      await page.select_stop_action('pause')
+      expect(state.client.post).toHaveBeenCalledOnce()
+      state.mower.maintenance_pause = { id: 'quick' }
+      expect(option()).toBeUndefined()
+      state.client.delete.mockResolvedValueOnce({ data: { maintenance_pause: null } })
+      await page.cancel_pause()
+      expect(state.mower.task_list).toEqual([planned])
+      expect(option().disabled).toBe(false)
+      onUnmounted.mock.lastCall[0]()
+    }
+  )
+
   it('reports rejected pause requests and allows another attempt', async () => {
     state.mower.refs.running.value = true
     const page = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
@@ -2248,11 +2293,14 @@ describe('log page', () => {
     state.client.post.mockResolvedValueOnce({ data: '找到同时间任务请勿重复添加' })
     await page.select_stop_action(option().key)
     expect(state.error).toHaveBeenCalledWith('找到同时间任务请勿重复添加')
+    state.mower.refs.task_list.value = []
     state.client.post.mockRejectedValueOnce(new Error('网络中断'))
     await page.select_stop_action(option().key)
     expect(state.error).toHaveBeenLastCalledWith(expect.stringContaining('网络中断'))
+    expect(option().disabled).toBe(true)
+    state.mower.refs.task_list.value = []
     expect(option().disabled).toBe(false)
-    expect(state.mower.get_tasks).not.toHaveBeenCalled()
+    expect(state.mower.get_tasks).toHaveBeenCalledWith({ fresh: true })
   })
 
   it('replaces the Stop button with cancellation and keeps immediate Stop in the menu', async () => {

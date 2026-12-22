@@ -113,27 +113,44 @@ const { clear_legacy_logs, get_tasks, get_running, start_task_polling, stop_task
   mower_store
 const axios = inject('axios')
 const submitting_pause = ref(false)
+const checking_pause = ref(false)
+const pause_pending = computed(
+  () =>
+    submitting_pause.value ||
+    checking_pause.value ||
+    task_list.value.some((task) => task.quick_pause)
+)
+watch(
+  task_list,
+  () => {
+    checking_pause.value = false
+  },
+  { flush: 'sync' }
+)
 const cancelling_pause = ref(false)
 const pause_end = computed(() =>
   maintenance_pause.value?.end ? new Date(maintenance_pause.value.end).toLocaleTimeString() : ''
 )
 
 async function pause_now() {
-  if (!running.value || waiting.value || maintenance_pause.value || submitting_pause.value) return
+  if (!running.value || waiting.value || maintenance_pause.value || pause_pending.value) return
   submitting_pause.value = true
   try {
     const result = await submitManualTask(axios, {
       ...defaultPause,
+      quick_pause: true,
       time: new Date(),
       plan: {},
       meta_data: ''
     })
+    // 请求结果不明时也要读取提交后的队列，避免旧响应放开重复提交。
+    checking_pause.value = true
+    void get_tasks({ fresh: true })
     if (!result.success) {
       db_message.error(result.message)
       return
     }
     db_message.success(`已添加 ${defaultPause.duration_minutes} 分钟的暂停任务`)
-    void get_tasks()
     void get_running()
   } finally {
     submitting_pause.value = false
@@ -1344,7 +1361,7 @@ const stop_options = computed(() => [
         {
           label: '立即暂停',
           key: 'pause',
-          disabled: submitting_pause.value || waiting.value,
+          disabled: pause_pending.value || waiting.value,
           props: { title: `直接暂停 ${defaultPause.duration_minutes} 分钟，不提前跑单或换人。` }
         }
       ])
