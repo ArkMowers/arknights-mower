@@ -128,16 +128,33 @@ def load_maa_with_navigation(target, callback, download):
             logger.info("MAA 活动导航本轮不刷新，继续使用现有资源")
             logger.debug("MAA 活动导航刷新条件不满足：%s", error)
             return load_maa_process(target, callback)
-        previous = None
-        if path.is_file():
-            with path.open("rb") as stream:
-                previous = stream.read(4 * 1024 * 1024 + 1)
-            if len(previous) > 4 * 1024 * 1024:
+        previous = written = None
+        try:
+            if path.is_file():
+                with path.open("rb") as stream:
+                    previous = stream.read(4 * 1024 * 1024 + 1)
+                if len(previous) > 4 * 1024 * 1024:
+                    raise MaaCallError(
+                        "load", detail="活动导航缓存超过大小限制，请检查缓存文件"
+                    )
+        except PermissionError as exc:
+            from arknights_mower.utils import config
+            from arknights_mower.utils.log import logger
+
+            # 干员培养会在加载资源前把保护任务写入同一份缓存。
+            if config.conf.maa_growth_enabled:
                 raise MaaCallError(
-                    "load", detail="活动导航缓存超过大小限制，请检查缓存文件"
-                )
-        download(path)
-        written = identity(path)
+                    "load",
+                    detail="读取活动导航缓存 tasks.json 被拒绝，无法为干员培养保留回滚副本。"
+                    "请检查文件占用和读取权限",
+                ) from exc
+            logger.warning(
+                "读取 MAA 活动导航缓存 tasks.json 被拒绝，本次跳过刷新，尝试加载现有资源。"
+                "请检查文件是否被占用或当前用户是否有读取权限"
+            )
+        else:
+            download(path)
+            written = identity(path)
         try:
             if not shared_destination:
                 # Keep client exclusion during shared resource loading when available.

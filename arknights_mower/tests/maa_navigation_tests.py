@@ -266,6 +266,89 @@ def test_other_mower_reader_skips_navigation_download_and_allows_connection(runt
     runtime.asst.return_value.connect.assert_called_once()
 
 
+@pytest.mark.parametrize("reject_load", [False, True])
+def test_denied_navigation_snapshot_skips_refresh_and_checks_resources(
+    runtime, monkeypatch, reject_load
+):
+    from arknights_mower.utils.maa_process import installation_lease, navigation_lease
+    from arknights_mower.utils.maa_update import MaaUpdateError
+
+    previous = b'{"YW-8": {"algorithm": "JustReturn"}}'
+    runtime.navigation.write_bytes(previous)
+    original_open = Path.open
+    original_load = runtime.asst.load.side_effect
+
+    def deny_snapshot(path, mode="r", *args, **kwargs):
+        if path == runtime.navigation and mode == "rb":
+            raise PermissionError(13, "denied", str(path))
+        return original_open(path, mode, *args, **kwargs)
+
+    def load(**kwargs):
+        with pytest.raises(MaaUpdateError, match="其他实例"):
+            navigation_lease(runtime.target)
+        with pytest.raises(MaaUpdateError, match="其他实例"):
+            installation_lease(runtime.target, exclusive=True)
+        return not reject_load and original_load(**kwargs)
+
+    runtime.asst.load.side_effect = load
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", deny_snapshot)
+        if reject_load:
+            with pytest.raises(RuntimeError, match="MAA.*资源加载失败"):
+                runtime.solver.initialize_maa()
+            runtime.guard.assert_not_called()
+            runtime.asst.return_value.connect.assert_not_called()
+        else:
+            runtime.solver.initialize_maa()
+            runtime.solver.append_maa_task("Fight")
+            assert runtime.solver.stages == ["YW-8"]
+            runtime.asst.return_value.connect.assert_called_once()
+            runtime.solver.release_maa()
+
+    runtime.asst.load.assert_called_once()
+    runtime.get.assert_not_called()
+    assert runtime.navigation.read_bytes() == previous
+    with (
+        navigation_lease(runtime.target),
+        installation_lease(runtime.target, exclusive=True),
+    ):
+        pass
+
+
+def test_denied_snapshot_prevents_growth_task_rewrite(runtime, monkeypatch):
+    from arknights_mower.utils.maa_backup import MaaCallError
+    from arknights_mower.utils.maa_process import installation_lease, navigation_lease
+
+    monkeypatch.setattr(base_schedule.config.conf, "maa_growth_enable", True)
+    previous = b'{"YW-8": {"algorithm": "JustReturn"}}'
+    runtime.navigation.write_bytes(previous)
+    original_open = Path.open
+    denied = False
+
+    def deny_once(path, mode="r", *args, **kwargs):
+        nonlocal denied
+        if path == runtime.navigation and mode == "rb" and not denied:
+            denied = True
+            raise PermissionError(13, "denied", str(path))
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_once)
+    with pytest.raises(MaaCallError, match="干员培养"):
+        runtime.solver.initialize_maa()
+
+    assert denied
+    assert runtime.navigation.read_bytes() == previous
+    runtime.get.assert_not_called()
+    runtime.asst.load.assert_not_called()
+    runtime.guard.assert_not_called()
+    runtime.asst.return_value.connect.assert_not_called()
+    with (
+        navigation_lease(runtime.target),
+        installation_lease(runtime.target, exclusive=True),
+    ):
+        pass
+
+
 def test_loaded_client_allows_private_navigation_refresh_and_dispatch(
     runtime, monkeypatch
 ):
