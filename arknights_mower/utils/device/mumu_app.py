@@ -5,25 +5,21 @@ from dataclasses import dataclass
 
 from arknights_mower.utils.device.mumu_popup import is_mumu_launcher
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
+from arknights_mower.utils.log import logger
 
 
-def _launcher_component(record: str) -> str:
+def _component(record: str) -> str:
     match = re.fullmatch(r"ActivityRecord\{\S+ u0 (\S+) [^}]+\}", record)
     if not match:
         return ""
-    component = match[1]
-    if is_mumu_launcher(component):
-        return "app.lawnchair/.LawnchairLauncher"
-    if component in {
-        "com.mumu.launcher/.Launcher",
-        "com.mumu.launcher/com.mumu.launcher.Launcher",
-    }:
-        return "com.mumu.launcher/.Launcher"
-    return ""
+    package, _, activity = match[1].partition("/")
+    if activity.startswith("."):
+        activity = package + activity
+    return f"{package}/{activity}"
 
 
-def unfocused_mumu_launcher(run) -> str:
-    """只有唯一的默认显示屏仍无焦点且桌面正在运行时，才返回桌面组件。"""
+def can_restore_mumu_game(run, game: str) -> bool:
+    """单屏无焦点时，仅允许从已确认的桌面或目标游戏请求恢复前台。"""
     activities = run(
         "dumpsys activity activities | grep -E '^[[:space:]]*(m|top)?ResumedActivity[:=]'"
     ).decode("utf-8")
@@ -31,11 +27,19 @@ def unfocused_mumu_launcher(run) -> str:
     for line in activities.splitlines():
         match = re.fullmatch(r"\s*(?:m|top)?ResumedActivity[:=]\s*(.+)", line)
         if not match:
-            return ""
-        resumed.add(_launcher_component(match[1]))
+            return False
+        resumed.add(_component(match[1]))
     if len(resumed) != 1 or "" in resumed:
-        return ""
-    launcher = resumed.pop()
+        logger.debug("MuMu 未找到唯一的主用户前台活动")
+        return False
+    active = resumed.pop()
+    launcher = (
+        is_mumu_launcher(active)
+        or active == "com.mumu.launcher/com.mumu.launcher.Launcher"
+    )
+    if not launcher and active != game:
+        logger.debug("MuMu 前台活动不属于已知桌面或目标游戏的启动界面")
+        return False
 
     windows = run(
         "dumpsys window | grep -E "
@@ -48,13 +52,18 @@ def unfocused_mumu_launcher(run) -> str:
         and "mTopFocusedDisplayId=0" in lines
         and any(re.match(r"Display: mDisplayId=0\b", line) for line in lines)
     ):
-        return ""
+        logger.debug("MuMu 复查时未确认只有默认屏且窗口焦点仍为空")
+        return False
     for line in lines:
         if line.startswith("mFocusedApp="):
             app = line.removeprefix("mFocusedApp=")
-            if app == "null" or _launcher_component(app) == launcher:
-                return launcher
-    return ""
+            if (launcher and app == "null") or _component(app) == active:
+                logger.debug(
+                    "MuMu 已确认桌面" if launcher else "MuMu 已确认目标游戏活动"
+                )
+                return True
+    logger.debug("MuMu 窗口信息与前台活动不符")
+    return False
 
 
 def android_user(index: int) -> int:

@@ -144,9 +144,14 @@ The exact game process name or its `:pushcore` process selects foreground restor
 
 An empty focus response or `mCurrentFocus=null` starts a read-only observation lasting up to 30 seconds within the caller's remaining I/O budget. If the game regains focus on its own, the check reports recovery so recognition refreshes its observations.
 
-On Windows MuMu 12 with ADB launch and no app number selected, Mower checks for the desktop once after 15 seconds without focus. The resumed activities must identify a single supported launcher for Android user 0. A fresh window dump must show only display 0, with that display on top, `mCurrentFocus=null` and `mFocusedApp` either null or the same launcher. This allows Mower to check the game process and restore or launch the game through ADB. If the desktop is unconfirmed, Mower continues waiting for window focus until the original deadline.
+On Windows MuMu 12 with ADB launch and no app number selected, Mower checks Android's resumed activities once after 15 seconds without focus. They must identify one component for Android user 0. A fresh window dump must show only display 0, with that display on top and `mCurrentFocus=null`. Mower can check the game process and request foreground recovery through ADB in either case:
 
-An unresolved observation ends with an error before any restore or launch command. After a restore or launch, Mower requires the game window to gain focus within 30 seconds and the caller's remaining budget. The desktop check cannot satisfy this confirmation. The [device foreground tests](../../arknights_mower/tests/device_tests.py) cover these decisions using ADB responses.
+- A supported launcher is active and `mFocusedApp` is null or identifies the same launcher.
+- The configured game's launch activity is active and `mFocusedApp` identifies that same activity for user 0.
+
+If neither condition holds, Mower continues waiting for window focus until the original deadline.
+
+An unresolved observation ends with an error before any restore or launch command. After a restore or launch, Mower requires the game window to gain focus within 30 seconds and the caller's remaining budget. Activity records alone cannot satisfy this confirmation. The [device foreground tests](../../arknights_mower/tests/device_tests.py) cover these decisions using ADB responses.
 
 The click-to-launch path checks for the confirmed MuMu launcher advertisement before sending the configured game-icon coordinates. Recognition requires the launcher foreground and the advertisement's `pic`, `member`, `memberText` and `close` controls in the captured UI hierarchy. The close-button bounds must belong to their observed parent. MuMu acquisition uses `uiautomator dump /proc/self/fd/1` with bounded standard output and preserves command failures and diagnostic output. One ADB close click uses the existing input-delivery boundary, followed by a read-only confirmation that the advertisement disappeared. UI inspection and closure share a ten-second deadline and the caller's remaining I/O budget.
 
