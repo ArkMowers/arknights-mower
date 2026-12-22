@@ -1,10 +1,11 @@
 """复刻 scipy/scikit-image/scikit-learn 被用到的函数（纯 numpy + opencv，与上游数值等价）。
 
 对齐版本：scipy 1.13.0 / scikit-image 0.23.2 / scikit-learn 1.4.2。
-SSIM 的 7x7 均值窗用 cv2.blur（cv2 为本项目保留依赖，比 numpy 积分图快 1.5-2x，偏差 2.5e-8）。
+SSIM 的均值窗使用 OpenCV 的方框滤波，均值和平方均值均以 float64 输出。
 HOG 的 cell 直方图用 np.add.at 向量化（比 skimage 的 Cython 更快，偏差 1.3e-6）。
 """
 
+from operator import index
 from typing import TypedDict
 
 import cv2
@@ -49,15 +50,36 @@ def argrelmin(data, order=1):
     return _extrema(data, order, pick_max=False)
 
 
+def _ssim_input(img, size):
+    # sqrBoxFilter 对 uint8 输入用 int32 累加平方和，大窗口先转为双精度。
+    if img.dtype == np.uint8 and size * size * 255**2 <= np.iinfo(np.int32).max:
+        return img
+    return img.astype(np.float64, copy=False)
+
+
 def _box(img, size):
-    """均值窗：cv2.blur 复刻 scipy.ndimage.uniform_filter(mode='reflect')。"""
-    return cv2.blur(
-        img.astype(np.float64, copy=False), (size, size), borderType=cv2.BORDER_REFLECT
-    )
+    """均值窗的边界与 scipy.ndimage.uniform_filter(mode='reflect') 一致。"""
+    return cv2.boxFilter(img, cv2.CV_64F, (size, size), borderType=cv2.BORDER_REFLECT)
+
+
+def _ssim_moments(img, mean, size, correction):
+    """返回均值的平方和样本方差，复用不再单独使用的均值数组。"""
+    if img.dtype == np.uint8:
+        variance = cv2.sqrBoxFilter(
+            img, cv2.CV_64F, (size, size), borderType=cv2.BORDER_REFLECT
+        )
+    else:
+        variance = _box(np.square(img), size)
+    mean *= mean
+    variance -= mean
+    variance *= correction
+    return mean, variance
 
 
 def ssim(im1, im2, win_size=7, K1=0.01, K2=0.03):
     """复刻 skimage 0.23.2 默认路径：uniform 窗、data_range 由 dtype 推导、裁剪边框取均值。"""
+    # 用 Python 整数计算面积，避免 NumPy 定长整数在检查平方和上限前溢出。
+    win_size = index(win_size)
     dr = (
         255.0
         if im1.dtype == np.uint8
@@ -65,19 +87,32 @@ def ssim(im1, im2, win_size=7, K1=0.01, K2=0.03):
     )
     C1 = (K1 * dr) ** 2
     C2 = (K2 * dr) ** 2
-    ux, uy = _box(im1, win_size), _box(im2, win_size)
-    vx = _box(im1.astype(float) ** 2, win_size) - ux * ux
-    vy = _box(im2.astype(float) ** 2, win_size) - uy * uy
-    vxy = _box(im1.astype(float) * im2.astype(float), win_size) - ux * uy
+    im1, im2 = _ssim_input(im1, win_size), _ssim_input(im2, win_size)
     cn = win_size * win_size / (win_size * win_size - 1)
-    vx *= cn
-    vy *= cn
+    ux, uy = _box(im1, win_size), _box(im2, win_size)
+
+    # 先算分子 (2 ux uy + C1)(2 vxy + C2)，再复用均值数组计算分母。
+    vxy = _box(np.multiply(im1, im2, dtype=np.float64), win_size)
+    numerator = ux * uy
+    vxy -= numerator
     vxy *= cn
-    s = ((2 * ux * uy + C1) * (2 * vxy + C2)) / (
-        (ux * ux + uy * uy + C1) * (vx + vy + C2)
-    )
+    numerator *= 2
+    numerator += C1
+    vxy *= 2
+    vxy += C2
+    numerator *= vxy
+    del vxy
+
+    ux2, vx = _ssim_moments(im1, ux, win_size, cn)
+    uy2, vy = _ssim_moments(im2, uy, win_size, cn)
+    ux2 += uy2
+    ux2 += C1
+    vx += vy
+    vx += C2
+    ux2 *= vx
+    numerator /= ux2
     p = win_size // 2
-    return float(s[p:-p, p:-p].mean())
+    return float(numerator[p:-p, p:-p].mean())
 
 
 def _grad(channel):
