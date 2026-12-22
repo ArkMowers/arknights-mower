@@ -158,6 +158,96 @@ def test_filter_entry_reads_switches_and_closes(
     solver.sleep.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "room",
+    [
+        "room_1_2",
+        "central",
+        "dormitory_1",
+        "meeting",
+        "contact",
+        "factory",
+        "recycle",
+        "train",
+    ],
+)
+def test_manual_idle_filter_is_cleared_before_reading_named_cards(
+    station_frames, monkeypatch, room
+):
+    from arknights_mower.tests.choose_agent_filter_tests import selection_solver
+
+    solver, selected = selection_solver(monkeypatch, residents=[])
+    solver.find.side_effect = lambda name: (
+        ((1724, 990), (1810, 1041)) if name == "confirm_blue" else None
+    )
+    solver.read_screen = Mock(side_effect=AssertionError("完整字模不需要 OCR"))
+    solver.recog.img = solver.recog._img = station_frames[2]
+
+    def tap(pos, **kwargs):
+        screen = {(1675, 60): 5, (1675, 137): 0}[pos]
+        solver.recog.img = solver.recog._img = station_frames[screen]
+
+    def scan(remaining, **kwargs):
+        assert solver.recog.img is station_frames[0], "未进驻筛选下没有可读卡片"
+        selected.append(remaining.pop(0))
+        return selected.copy(), []
+
+    solver.tap.side_effect = tap
+    solver.scan_agent.side_effect = scan
+    solver.wait_for_arranged_agents = Mock(side_effect=lambda *a, **kw: selected.copy())
+    solver.choose_agent(["能天使"], room, fresh_room_entry=True)
+
+    assert selected == ["能天使"]
+    assert [call.args[0] for call in solver.tap.call_args_list] == [
+        (1675, 60),
+        (1675, 137),
+    ]
+    solver.swipe_agent_page.assert_not_called()
+    solver.read_screen.assert_not_called()
+
+
+def test_damaged_arrow_uses_ocr_before_clearing_cards(station_frames, monkeypatch):
+    from arknights_mower.tests.choose_agent_filter_tests import selection_solver
+
+    solver, selected = selection_solver(monkeypatch, residents=[])
+    frame = station_frames[2].copy()
+    frame[35:82, 1711:1745] = 0
+    solver.recog.img = solver.recog._img = frame
+    solver.find.side_effect = lambda name: name == "confirm_blue"
+    solver.read_screen = Mock(return_value="未进驻")
+    solver.agent_station_filter = Mock(return_value="全部")
+    solver.wait_for_arranged_agents = Mock(return_value=selected)
+
+    def clear(room):
+        solver.agent_station_filter.assert_called_once_with("全部")
+
+    solver.clear_agent_selection = Mock(side_effect=clear)
+    solver.choose_agent(["能天使"], "contact", fast_mode=False)
+    solver.clear_agent_selection.assert_called_once_with("contact")
+    assert selected == ["能天使"]
+
+
+@pytest.mark.parametrize(
+    "visible",
+    [
+        {"confirm_blue", "connecting"},
+        {"confirm_train"},
+        {"confirm_blue", "arrange_check_in_on"},
+    ],
+)
+def test_idle_title_alone_cannot_authorize_input(station_frames, monkeypatch, visible):
+    from arknights_mower.solvers.base_mixin import AgentSelectionNotReady
+    from arknights_mower.tests.choose_agent_filter_tests import selection_solver
+
+    solver, _ = selection_solver(monkeypatch, residents=[])
+    solver.recog.img = solver.recog._img = station_frames[2]
+    solver.find.side_effect = visible.__contains__
+    with pytest.raises(AgentSelectionNotReady):
+        solver.choose_agent(["能天使"], "contact", fast_mode=False)
+    solver.tap.assert_not_called()
+    solver.profession_filter.assert_not_called()
+
+
 def test_filter_entry_falls_back_twice_on_one_frame(station_frames, monkeypatch):
     frame = station_frames[1].copy()
     frame[35:82, 1715:1745] = 0

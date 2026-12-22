@@ -1701,6 +1701,8 @@ class BaseMixin:
             if config.stop_mower.is_set():
                 raise MowerExit
             self.require_agent_selection_page()
+            if self.find("connecting"):
+                return None, False
             return read_station_filter(self.recog.img, self.read_screen, menu=menu)
 
         poll_interval, max_attempts = self.selection_transition_timing()
