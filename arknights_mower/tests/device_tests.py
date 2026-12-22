@@ -591,6 +591,44 @@ def test_mumu_focused_app_recovers_during_existing_wait(
     )
 
 
+@pytest.mark.parametrize("activity_returns", [True, False])
+def test_mumu_window_after_dialog_can_be_checked_once_more(
+    mumu_desktop, foreground_device, activity_returns
+):
+    device, state = mumu_desktop
+    _, clock = foreground_device
+    game = f"{device.game_package}/{config.APP_ACTIVITY_NAME}"
+    record = f"ActivityRecord{{abc u0 {game} t4}}".encode()
+    run = device.client.run.side_effect
+    checks = []
+
+    def respond(command):
+        if "mFocusedApp=" in command:
+            state.window = MUMU_NULL_FOCUS + b"mFocusedApp=" + record + b"\n"
+            if int(clock[0]) % 2 == 0:
+                state.window += (
+                    b"mTopFullscreenOpaqueOrDimmingWindowState=Window{def u0 Dialog}\n"
+                )
+        if command.startswith("dumpsys activity"):
+            checks.append(clock[0])
+            state.activity = b""
+            if activity_returns and clock[0] >= 17:
+                state.activity = b"mResumedActivity: " + record + b"\n"
+        return run(command)
+
+    device.client.run.side_effect = respond
+    if activity_returns:
+        assert device.check_current_focus() is True
+        assert state.starts == [pytest.approx(17, abs=0.2)]
+        assert checks == pytest.approx([15, 17, 17], abs=0.21)
+    else:
+        with pytest.raises(DeviceRecoveryError, match="窗口获得焦点超时"):
+            device.check_current_focus()
+        assert clock[0] == pytest.approx(30)
+        assert checks == pytest.approx([15, 17], abs=0.21)
+        assert state.starts == []
+
+
 def _fullscreen_window(component):
     window = f"Window{{abc u0 {component}}}"
     return (

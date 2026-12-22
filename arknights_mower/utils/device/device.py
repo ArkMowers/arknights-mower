@@ -1606,14 +1606,20 @@ class Device:
             and self.profile.preset_id == "windows.mumu12"
             and config.conf.tap_to_launch_game.mode == "adb"
         )
-        checked = set()
+        checks = {}
+        previous = None
 
         def can_restore(window):
+            nonlocal previous
             game = f"{self.game_package}/{config.APP_ACTIVITY_NAME}"
             candidate = mumu_restore_candidate(window, game)
-            if candidate in checked:
+            changed = previous != candidate
+            previous = candidate
+            count = checks.get(candidate, 0)
+            # 弹窗消失后可重新核对原窗口。每种组合在等待期间最多查两次。
+            if count >= 2 or (count and (not changed or candidate is None)):
                 return False
-            checked.add(candidate)
+            checks[candidate] = count + 1
             if candidate is not None:
                 focused, fullscreen = candidate
                 logger.debug(
