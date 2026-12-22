@@ -15,6 +15,7 @@ def station_ui(monkeypatch):
     monkeypatch.setattr(config.stop_mower, "is_set", lambda: False)
     solver = object.__new__(BaseMixin)
     solver.recog = SimpleNamespace(img=None)
+    solver.find = MagicMock(return_value=None)
     solver.require_agent_selection_page = MagicMock()
     solver.selection_transition_timing = MagicMock(return_value=(0.1, 4))
     state = {"status": "全部", "opened": False, "delay": 0, "lost": None}
@@ -75,6 +76,43 @@ def test_unacknowledged_filter_input_is_not_repeated(station_ui, lost):
     taps = [item.args[0] for item in solver.tap.call_args_list]
     assert taps == ([(1675, 60)] if lost == "open" else [(1675, 60), (1675, 289)])
     assert solver.sleep.call_count <= 8
+
+
+@pytest.mark.parametrize("after_open", [False, True])
+def test_connecting_blocks_filter_input_even_when_menu_is_visible(
+    station_ui, after_open
+):
+    solver, state = station_ui
+    state["status"] = "未进驻"
+    solver.find.side_effect = lambda name: (
+        name == "connecting" and (not after_open or state["opened"])
+    )
+    with pytest.raises(AgentSelectionNotReady):
+        solver.agent_station_filter("全部")
+    taps = [item.args[0] for item in solver.tap.call_args_list]
+    assert taps == ([(1675, 60)] if after_open else [])
+    assert state["status"] == "未进驻"
+
+
+def test_filter_uses_a_new_menu_observation_after_connecting(station_ui):
+    solver, state = station_ui
+    state["status"] = "未进驻"
+    tap = solver.tap.side_effect
+
+    def tap_when_ready(pos, **kwargs):
+        if pos == (1675, 137):
+            assert solver.sleep.call_count >= 2, "菜单刚展开时仍在连接"
+        tap(pos, **kwargs)
+
+    solver.tap.side_effect = tap_when_ready
+    solver.find.side_effect = lambda name: (
+        name == "connecting" and solver.sleep.call_count == 1
+    )
+    assert solver.agent_station_filter("全部") == "全部"
+    assert [item.args[0] for item in solver.tap.call_args_list] == [
+        (1675, 60),
+        (1675, 137),
+    ]
 
 
 def test_unknown_title_does_not_trigger_filter_input(station_ui):
