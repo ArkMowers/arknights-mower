@@ -34,7 +34,7 @@ from arknights_mower.utils.device.maatouch import MaaTouch
 from arknights_mower.utils.device.manager_io import run_command
 from arknights_mower.utils.device.mumu12ipc.capture import MuMuCaptureSession
 from arknights_mower.utils.device.mumu12ipc.input import MuMuInputSession as MuMu12IPC
-from arknights_mower.utils.device.mumu_app import MuMuApp
+from arknights_mower.utils.device.mumu_app import MuMuApp, can_restore_mumu_game
 from arknights_mower.utils.device.mumu_popup import (
     MUMU_UI_DUMP_COMMAND,
     UI_DUMP_COMMAND,
@@ -1591,7 +1591,9 @@ class Device:
                 "系统界面错误弹窗恢复失败，尚未恢复游戏前台"
             ) from exc
 
-    def _wait_window_focus(self, *, require_game: bool) -> str:
+    def _wait_window_focus(
+        self, *, require_game: bool, probe_mumu: bool = False
+    ) -> str:
         deadline = time.monotonic() + 30
         target = "游戏窗口恢复前台" if require_game else "窗口获得焦点"
 
@@ -1615,6 +1617,18 @@ class Device:
                     ):
                         raise DeviceRecoveryError(
                             "等待游戏前台期间出现错误弹窗，停止本次画面识别"
+                        )
+                    if probe_mumu and not require_game and remaining() <= 15:
+                        probe_mumu = False
+                        game = f"{self.game_package}/{config.APP_ACTIVITY_NAME}"
+                        if can_restore_mumu_game(self.run, game):
+                            # 活动信息只允许请求恢复，不代表游戏窗口已获得焦点。
+                            logger.info(
+                                "MuMu 窗口持续无焦点，尝试通过 ADB 恢复游戏前台"
+                            )
+                            return ""
+                        logger.warning(
+                            "MuMu 窗口持续无焦点，无法确认前台应用，继续等待窗口恢复"
                         )
                     budget_sleep(0.2)
         except (MowerExit, DeviceRecoveryError):
@@ -1641,7 +1655,13 @@ class Device:
                 self._wait_window_focus(require_game=True)
                 return True
             if not focus:
-                focus = self._wait_window_focus(require_game=False)
+                focus = self._wait_window_focus(
+                    require_game=False,
+                    probe_mumu=(
+                        self.profile.preset_id == "windows.mumu12"
+                        and config.conf.tap_to_launch_game.mode == "adb"
+                    ),
+                )
                 update = True
             if focus in {
                 "Application Not Responding: com.android.systemui",
@@ -1665,8 +1685,17 @@ class Device:
             # 前台判定：package 前缀匹配（游戏包下任何界面都算前台，免疫新 activity）
             if focus.startswith(self.game_package + "/"):
                 return update
-            if self.is_app_running_in_background():
-                logger.info("游戏不在前台，正在把游戏调到前台...")
+            running = self.is_app_running_in_background()
+            if not focus:
+                # 查询进程期间，游戏可能自行恢复，也可能有弹窗或其他显示屏置顶。
+                game = f"{self.game_package}/{config.APP_ACTIVITY_NAME}"
+                if not can_restore_mumu_game(self.run, game):
+                    if self.current_focus().startswith(self.game_package + "/"):
+                        return True
+                    raise DeviceRecoveryError("MuMu 前台信息已变化，取消本次游戏启动")
+            if running:
+                if focus:
+                    logger.info("游戏不在前台，正在把游戏调到前台...")
                 self.bring_to_foreground()
             else:
                 self.launch()
