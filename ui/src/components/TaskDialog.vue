@@ -12,6 +12,7 @@ import { usePlanStore } from '@/stores/plan'
 import { useConfigStore } from '@/stores/config'
 import axios from 'axios'
 import { useMessage } from 'naive-ui'
+import { defaultPause, submitManualTask, taskSubmissionError } from '@/utils/manualTask'
 import { masteryScheduleContext, masteryTraineeWarning } from '@/utils/masterySupport'
 const message = useMessage()
 const config_store = useConfigStore()
@@ -113,8 +114,8 @@ function update_group_task(index, changes) {
 }
 const task_time = ref(new Date().getTime())
 const task_type = ref('空任务')
-const duration_minutes = ref(10)
-const maintenance_mode = ref('prepare')
+const duration_minutes = ref(defaultPause.duration_minutes)
+const maintenance_mode = ref(defaultPause.maintenance_mode)
 const isMaintenance = computed(() => ['计划暂停', '计划停止'].includes(task_type.value))
 const daily_task = ref('日常任务')
 const saving = ref(false)
@@ -127,8 +128,8 @@ const msg = ref('')
 const error = ref(false)
 const task_help = [
   '只能增，不能删！！写错了可以【载入心情数据】启动',
-  '新增加工材料或分解家具任务会唤醒调度器，按任务时间执行',
-  '其他新增任务不会主动唤醒调度器，休眠期间添加的任务可能延后执行',
+  '新增计划暂停、计划停止、加工材料或分解家具任务会唤醒调度器，按任务时间执行',
+  '新增空任务不会主动唤醒调度器，休眠期间添加的空任务可能延后执行',
   '添加完任务可以【载入心情任务】启动',
   '空任务可安排房间干员。填写干员后须选择房间，并按房间岗位数填写。',
   '专精任务，UI有详细说明；新增完毕，UI上面的表会实时反馈',
@@ -203,8 +204,8 @@ function clear() {
   task_list.value = []
   task_time.value = new Date().getTime()
   task_type.value = '空任务'
-  duration_minutes.value = 10
-  maintenance_mode.value = 'prepare'
+  duration_minutes.value = defaultPause.duration_minutes
+  maintenance_mode.value = defaultPause.maintenance_mode
   daily_task.value = '日常任务'
   mastery_target_level.value = 1
   mastery_operator.value = ''
@@ -262,30 +263,13 @@ async function saveTasks() {
   }
   saving.value = true
   try {
-    msg.value = (
-      await axios.post(`${import.meta.env.VITE_HTTP_URL}/task`, { task }, { timeout: 30000 })
-    ).data
-    if (msg.value != '添加任务成功！') {
-      error.value = true
-    } else {
-      error.value = false
-      get_tasks()
-    }
-  } catch (e) {
-    showSubmissionError(e)
+    const result = await submitManualTask(axios, task)
+    msg.value = result.message
+    error.value = !result.success
+    if (result.success) get_tasks()
   } finally {
     saving.value = false
   }
-}
-
-function showSubmissionError(e) {
-  const detail = e.response?.data
-  if ((detail?.code || detail?.error) === 'configuration_changed') {
-    msg.value = detail.message || '当前配置已切换，请刷新页面后再操作'
-  } else {
-    msg.value = `未确认提交结果：${detail?.message || detail?.error || e.message}，请刷新计划和任务队列后重试`
-  }
-  error.value = true
 }
 
 async function saveMasteryTask() {
@@ -333,7 +317,8 @@ async function saveMasteryTask() {
       error.value = true
     }
   } catch (e) {
-    showSubmissionError(e)
+    msg.value = taskSubmissionError(e)
+    error.value = true
   }
 }
 

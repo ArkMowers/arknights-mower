@@ -386,7 +386,10 @@ describe('manual task dialog', () => {
     expect(axios.post.mock.calls[0][1].task.plan).toEqual({ train: ['陈'] })
   })
 
-  it.each(['计划暂停', '计划停止'])('submits %s with a default ten minute window', async (kind) => {
+  it.each([
+    ['计划暂停', 'pause'],
+    ['计划停止', 'prepare']
+  ])('submits %s with a default ten minute window', async (kind, mode) => {
     component.task_type.value = kind
     component.task_list.value = [{ room: 'train', operators: ['陈'] }]
     await component.saveTasks()
@@ -395,22 +398,22 @@ describe('manual task dialog', () => {
       plan: {},
       meta_data: '',
       duration_minutes: 10,
-      maintenance_mode: 'prepare'
+      maintenance_mode: mode
     })
   })
 
-  it('submits direct pause and resets the inputs to defaults', async () => {
+  it('honors preparation for a pause and resets to direct pause when cleared', async () => {
     component.task_type.value = '计划暂停'
     component.duration_minutes.value = 25
-    component.maintenance_mode.value = 'pause'
+    component.maintenance_mode.value = 'prepare'
     await component.saveTasks()
     expect(axios.post.mock.calls[0][1].task).toMatchObject({
       duration_minutes: 25,
-      maintenance_mode: 'pause'
+      maintenance_mode: 'prepare'
     })
     component.clear()
     expect(component.duration_minutes.value).toBe(10)
-    expect(component.maintenance_mode.value).toBe('prepare')
+    expect(component.maintenance_mode.value).toBe('pause')
   })
 
   it('always uses maintenance backups for server updates after choosing direct flash pause', async () => {
