@@ -69,7 +69,7 @@ class DockerDependencyInstallTests(unittest.TestCase):
         smoke = dockerfile.index("python /tmp/prune_opencv.py")
         self.assertLess(install, check)
         self.assertLess(check, smoke)
-        self.assertIn("--no-deps pnnx==20260526", dockerfile)
+        self.assertNotIn("pnnx", dockerfile)
 
     def test_server_installs_filtered_roots_with_locked_version_constraints(self):
         dockerfile = (REPO_ROOT / "docker/Dockerfile").read_text(encoding="utf-8")

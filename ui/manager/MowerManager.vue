@@ -4,16 +4,24 @@ import MoreIcon from '@vicons/ionicons5/es/EllipsisHorizontal'
 import PlusIcon from '@vicons/ionicons5/es/Add'
 import PlayIcon from '@vicons/ionicons5/es/Play'
 import StopIcon from '@vicons/ionicons5/es/Stop'
-import SettingsIcon from '@vicons/ionicons5/es/SettingsOutline'
 import WarningIcon from '@vicons/ionicons5/es/WarningOutline'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { initializeManager, managerCall } from './bridge.js'
 
 import CommonSettings from './CommonSettings.vue'
+import MumuAdSettings from '@/components/MumuAdSettings.vue'
+import ManagerNavigation from './ManagerNavigation.vue'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 import ManagerTools from './ManagerTools.vue'
 import DeviceSettingsEditor from './DeviceSettingsEditor.vue'
 
 const toolsOpen = ref(false)
+const toolsLoaded = ref(false)
+const tools = ref(null)
+const settingsPage = ref('common')
+const pendingPage = ref(null)
+const content = ref(null)
 const deviceEditor = ref(null)
 const preview = ref(null)
 const previewLoading = ref(false)
@@ -167,6 +175,11 @@ watch(
   editing,
   (editor) => {
     if (editor) displayedEditing.value = editor
+    else if (displayedEditing.value?.kind === 'batch') {
+      displayedEditing.value = null
+      batchDraft.value = []
+      pendingPage.value = null
+    }
   },
   { flush: 'sync' }
 )
@@ -198,6 +211,9 @@ const batchResult = ref(null)
 const commonDraft = ref({})
 const commonOriginal = ref({})
 const commonFields = ref([])
+const mumuAdsAvailable = ref(false)
+const mumuPending = ref(false)
+const instancesActive = computed(() => instances.value.some((row) => row.state !== 'stopped'))
 watch(
   commonDraft,
   () => {
@@ -234,7 +250,9 @@ const batchSummary = computed(() => {
 const assistantConfirmation = ref(null)
 const riskAcknowledged = ref(false)
 const riskSeconds = ref(5)
-const unavailable = computed(() => loading.value || !ready.value || !connected.value || busy.value)
+const unavailable = computed(
+  () => loading.value || !ready.value || !connected.value || busy.value || mumuPending.value
+)
 const riskReady = computed(
   () =>
     Boolean(assistantConfirmation.value) &&
@@ -345,7 +363,7 @@ function acceptInstances(loaded) {
     ) {
       editing.value = null
       cancelAssistantConfirmation()
-      error.value = '实例列表已变化，请重新打开配置管理'
+      error.value = '实例列表已变化，请重新打开通用设置或批量配置'
     }
   } else if (editing.value) {
     const current = loaded[editing.value.idx]
@@ -479,6 +497,52 @@ function clearClosedEditor() {
   if (!editing.value) displayedEditing.value = null
 }
 
+const editingBatch = computed(() => editing.value?.kind === 'batch')
+const page = computed(() =>
+  editingBatch.value ? settingsPage.value : toolsOpen.value ? 'tools' : 'instances'
+)
+const navigationLocked = computed(
+  () =>
+    busy.value ||
+    mumuPending.value ||
+    !!assistantConfirmation.value ||
+    (toolsOpen.value && !!tools.value?.busy)
+)
+const hasPendingSettings = computed(
+  () => editingBatch.value && (commonChanged.value || !!batchChanges.value.length)
+)
+
+watch(
+  page,
+  () => {
+    if (content.value) content.value.scrollTop = 0
+  },
+  { flush: 'post' }
+)
+
+async function navigate(destination) {
+  if (navigationLocked.value || page.value === destination) return
+  if (destination !== 'instances' && unavailable.value) return
+  if (destination === 'common' || destination === 'batch') {
+    settingsPage.value = destination
+    if (editingBatch.value) return
+    toolsOpen.value = false
+    return editBatch()
+  }
+  if (hasPendingSettings.value) {
+    pendingPage.value = destination
+    return
+  }
+  openPage(destination)
+}
+
+function openPage(destination) {
+  pendingPage.value = null
+  if (editingBatch.value) editing.value = null
+  toolsOpen.value = destination === 'tools'
+  if (toolsOpen.value) toolsLoaded.value = true
+}
+
 async function editBatch() {
   if (unavailable.value) return
   error.value = ''
@@ -499,6 +563,7 @@ async function editBatch() {
   preview.value = null
   commonDraft.value = {}
   commonOriginal.value = {}
+  mumuAdsAvailable.value = false
   commonError.value = ''
   await loadCommon()
 }
@@ -540,10 +605,23 @@ async function loadCommon() {
     commonOriginal.value = structuredClone(result.values)
     commonDraft.value = structuredClone(result.values)
     commonFields.value = result.fields
+    mumuAdsAvailable.value = result.mumu_ads_available === true
   } catch (failure) {
     if (editing.value === editor) commonError.value = failure?.message || '无法加载通用设置'
   } finally {
     if (editing.value === editor) commonLoading.value = false
+  }
+}
+
+async function operateMumuAds(action) {
+  if (unavailable.value || editing.value?.kind !== 'batch' || !mumuAdsAvailable.value) {
+    throw new Error('管理器暂时无法访问 MuMu 设置，请重新打开通用设置。')
+  }
+  mumuPending.value = true
+  try {
+    return await managerCall(() => api().mumu_ad_settings(action), 90000)
+  } finally {
+    mumuPending.value = false
   }
 }
 
@@ -586,7 +664,7 @@ async function save() {
         : await api().update_all_settings(changes, targets)
       if (result?.ok !== false) {
         if (!Array.isArray(result?.results))
-          throw new Error('配置管理结果格式不正确，请刷新后检查各实例')
+          throw new Error('保存结果格式不正确，请刷新后检查各实例')
         batchResult.value = result
       }
       return result
@@ -802,458 +880,397 @@ function addInstance() {
 </script>
 
 <template>
-  <div class="mower-list" :data-manager-ready="ready">
-    <div v-if="initializationError || error || batchResult || pageResult" class="manager-feedback">
-      <n-alert v-if="initializationError" type="error">
-        <div>{{ initializationError }}</div>
-        <n-button size="small" @click="initialize">重新加载</n-button>
-      </n-alert>
-      <n-alert v-if="error" type="warning" closable @close="error = ''">{{ error }}</n-alert>
-      <n-alert
-        v-if="pageResult"
-        :title="pageSummary"
-        :type="pageResult.some((item) => item.status === 'failed') ? 'error' : 'info'"
-        closable
-        @close="pageResult = null"
-      >
-        <ul v-if="pageResult.some((item) => item.status !== 'opened')" class="batch-results">
-          <li v-for="item in pageResult.filter((item) => item.status !== 'opened')" :key="item.idx">
-            {{ item.name }}：{{ item.message }}
-          </li>
-        </ul>
-      </n-alert>
-      <n-alert
-        v-if="batchResult"
-        :title="batchSummary"
-        :type="
-          batchResult.results.some((item) => item.status === 'failed')
-            ? 'error'
-            : batchResult.results.some((item) => item.status === 'skipped')
-              ? 'warning'
-              : 'success'
-        "
-        closable
-        @close="batchResult = null"
-      >
-        <ul
-          v-if="batchResult.results.some((item) => item.status !== 'updated')"
-          class="batch-results"
-        >
-          <li
-            v-for="item in batchResult.results.filter((item) => item.status !== 'updated')"
-            :key="item.idx"
-          >
-            {{ item.name }}：{{ item.message }}
-          </li>
-        </ul>
-      </n-alert>
-    </div>
-    <n-alert v-if="savedNotice" type="success" closable @close="savedNotice = ''">{{
-      savedNotice
-    }}</n-alert>
-    <div class="manager-heading">
-      <div>
-        <div class="manager-brand">
-          <img src="/favicon.ico" alt="" /><span>ARKNIGHTS MOWER</span>
-        </div>
-        <h1>多开管理器</h1>
-        <p v-if="ready">
-          {{ instances.length }} 个实例 ·
-          {{ instances.filter((item) => item.state === 'running').length }} 个运行中
-        </p>
-        <p v-else>{{ loading ? '正在加载实例列表…' : '实例列表未加载' }}</p>
-      </div>
-      <div class="heading-actions">
-        <slot name="appearance" />
-        <n-button type="primary" :disabled="unavailable" @click="addInstance"
-          ><template #icon
-            ><n-icon><plus-icon /></n-icon></template
-          >添加实例</n-button
-        >
-      </div>
-    </div>
-    <div class="workspace-toolbar">
-      <n-input
-        v-model:value="search"
-        class="instance-search"
-        clearable
-        placeholder="搜索实例名称、目录或端口"
-        aria-label="搜索实例"
-      >
-        <template #prefix
-          ><n-icon><SearchIcon /></n-icon
-        ></template>
-      </n-input>
-      <n-button :disabled="unavailable" @click="editBatch"
-        ><template #icon
-          ><n-icon><settings-icon /></n-icon></template
-        >配置管理</n-button
-      >
-      <n-button :disabled="unavailable" @click="toolsOpen = true">维护工具</n-button>
-      <n-dropdown
-        trigger="click"
-        :options="[
-          {
-            label: '启动全部可启动实例',
-            key: 'start',
-            disabled: unavailable || !instances.some((item) => item.can_start)
-          },
-          {
-            label: '打开全部实例页面',
-            key: 'pages',
-            disabled: unavailable || !instances.some((item) => item.can_open_browser)
-          },
-          {
-            label: '停止全部运行实例',
-            key: 'stop',
-            disabled: unavailable || !instances.some((item) => item.can_stop)
-          }
-        ]"
-        @select="handleGlobalAction"
-      >
-        <n-button :disabled="unavailable" aria-label="全部实例操作"
-          ><template #icon
-            ><n-icon><MoreIcon /></n-icon></template
-        ></n-button>
-      </n-dropdown>
-    </div>
-    <div class="instance-filters" role="group" aria-label="筛选实例状态">
-      <n-button
-        v-for="filter in [
-          { key: 'all', label: '全部', count: instances.length },
-          {
-            key: 'running',
-            label: '运行中',
-            count: instances.filter((item) => item.state === 'running').length
-          },
-          {
-            key: 'stopped',
-            label: '已停止',
-            count: instances.filter((item) => item.state === 'stopped').length
-          },
-          {
-            key: 'attention',
-            label: '需处理',
-            count: instances.filter(needsAttention).length
-          }
-        ]"
-        :key="filter.key"
-        size="small"
-        :type="stateFilter === filter.key ? 'primary' : 'default'"
-        :quaternary="stateFilter !== filter.key"
-        :aria-pressed="stateFilter === filter.key"
-        @click="stateFilter = filter.key"
-      >
-        {{ filter.label }} <span class="filter-count">{{ filter.count }}</span>
-      </n-button>
-      <span class="visible-count">显示 {{ visibleInstances.length }} 个实例</span>
-    </div>
-    <div class="selection-toolbar">
-      <n-checkbox
-        :checked="allVisibleSelected"
-        :indeterminate="visibleSelectedCount > 0 && !allVisibleSelected"
-        :disabled="unavailable || !visibleInstances.length"
-        aria-label="全选当前筛选的实例"
-        @update:checked="selectVisible"
-        >全选当前列表</n-checkbox
-      >
-      <template v-if="selectedInstances.length">
-        <span class="selection-count"
-          >已选 {{ selectedInstances.length }} 项<span
-            v-if="selectedInstances.length > visibleSelectedCount"
-            >（{{ selectedInstances.length - visibleSelectedCount }} 项在筛选外）</span
-          ></span
-        >
-        <n-button
-          size="small"
-          :disabled="
-            unavailable ||
-            !selectedInstances.some((item) => item.can_start) ||
-            typeof api()?.control_instances !== 'function'
-          "
-          @click="confirmSelected('start')"
-          >启动所选</n-button
-        >
-        <n-button
-          size="small"
-          :disabled="
-            unavailable ||
-            !selectedInstances.some((item) => item.can_stop) ||
-            typeof api()?.control_instances !== 'function'
-          "
-          @click="confirmSelected('stop')"
-          >停止所选</n-button
-        >
-        <n-button text size="small" :disabled="unavailable" @click="selectedKeys = []"
-          >清除选择</n-button
-        >
-      </template>
-      <n-text v-else depth="3" class="selection-hint">勾选实例后可批量启动或停止</n-text>
-    </div>
-    <n-alert
-      v-if="selectedResult"
-      :type="selectedResult.results.some((row) => row.status === 'failed') ? 'warning' : 'success'"
-      :title="selectionSummary"
-      closable
-      @close="selectedResult = null"
+  <div class="manager-layout" :data-manager-ready="ready">
+    <ManagerNavigation
+      :page="page"
+      :disabled="navigationLocked"
+      :unavailable="unavailable"
+      :common-changed="editingBatch && commonChanged"
+      :batch-changed="editingBatch && !!batchChanges.length"
+      :tools-changed="!!tools?.networkDirty"
+      @navigate="navigate"
     >
-      <ul class="batch-results">
-        <li v-for="row in selectedResult.results" :key="row.idx">
-          {{ row.name }}：{{ row.message }}
-        </li>
-      </ul>
-    </n-alert>
-    <n-skeleton v-if="loading" :height="140" />
-    <div v-else-if="visibleInstances.length" class="instance-list" aria-label="实例列表">
-      <div class="instance-list-header" aria-hidden="true">
-        <span></span><span>实例 / 保存目录</span><span>状态</span><span>运行配置</span
-        ><span class="actions-column">操作</span>
-      </div>
-      <article
-        v-for="{ instance, idx } in visibleInstances"
-        :key="instanceKey(instance)"
-        class="instance-row"
-        :class="{ 'instance-row-selected': selectedKeys.includes(instanceKey(instance)) }"
-        :aria-label="instance.name"
-      >
-        <n-checkbox
-          :checked="selectedKeys.includes(instanceKey(instance))"
-          :disabled="unavailable"
-          :aria-label="`选择 ${instance.name}`"
-          @update:checked="(checked) => selectInstance(instance, checked)"
-        />
-        <div class="instance-identity">
-          <strong class="instance-name">{{ instance.name }}</strong>
-          <span class="folder-content" :title="instance.path">{{
-            instance.path || '未选择保存目录'
-          }}</span>
-          <n-a
-            v-if="instance.relay_url"
-            :href="instance.relay_url"
-            target="_blank"
-            rel="noopener noreferrer"
-            >中转已连接 · 打开链接</n-a
+      <template #appearance><slot name="appearance" /></template>
+    </ManagerNavigation>
+    <main ref="content" class="manager-content">
+      <div class="mower-list">
+        <div
+          v-if="initializationError || error || batchResult || pageResult"
+          class="manager-feedback"
+        >
+          <n-alert v-if="initializationError" type="error">
+            <div>{{ initializationError }}</div>
+            <n-button size="small" @click="initialize">重新加载</n-button>
+          </n-alert>
+          <n-alert v-if="error" type="warning" closable @close="error = ''">{{ error }}</n-alert>
+          <n-alert
+            v-if="pageResult"
+            :title="pageSummary"
+            :type="pageResult.some((item) => item.status === 'failed') ? 'error' : 'info'"
+            closable
+            @close="pageResult = null"
           >
-          <span v-else-if="instance.relay?.enabled" class="relay-notice">{{
-            relayNotice(instance)
-          }}</span>
-          <div v-if="needsAttention(instance) && instance.reason" class="reason">
-            {{ instance.reason }}
-          </div>
-        </div>
-        <div class="instance-status">
-          <n-tag
-            size="small"
-            :bordered="false"
+            <ul v-if="pageResult.some((item) => item.status !== 'opened')" class="batch-results">
+              <li
+                v-for="item in pageResult.filter((item) => item.status !== 'opened')"
+                :key="item.idx"
+              >
+                {{ item.name }}：{{ item.message }}
+              </li>
+            </ul>
+          </n-alert>
+          <n-alert
+            v-if="batchResult"
+            :title="batchSummary"
             :type="
-              needsAttention(instance)
-                ? 'warning'
-                : instance.state === 'running'
-                  ? 'success'
-                  : 'default'
+              batchResult.results.some((item) => item.status === 'failed')
+                ? 'error'
+                : batchResult.results.some((item) => item.status === 'skipped')
+                  ? 'warning'
+                  : 'success'
             "
-            >{{ statuses[instance.state] || '状态未知' }}</n-tag
+            closable
+            @close="batchResult = null"
           >
+            <ul
+              v-if="batchResult.results.some((item) => item.status !== 'updated')"
+              class="batch-results"
+            >
+              <li
+                v-for="item in batchResult.results.filter((item) => item.status !== 'updated')"
+                :key="item.idx"
+              >
+                {{ item.name }}：{{ item.message }}
+              </li>
+            </ul>
+          </n-alert>
         </div>
-        <div class="instance-meta">
-          <span>端口 {{ instance.port || '随机' }}</span
-          ><span>{{ instance.start_automatically ? '启动后自动执行' : '手动开始任务' }}</span>
-        </div>
-        <div class="instance-actions">
-          <n-button
-            size="small"
-            :disabled="unavailable || !instance.can_open_browser"
-            :aria-label="`${instance.name} 打开实例页面`"
-            @click="openInstancePage(idx)"
-            >打开页面</n-button
-          >
-          <n-button
-            :type="instance.state === 'stopped' ? 'primary' : 'default'"
-            size="small"
-            :disabled="
-              unavailable ||
-              (instance.state === 'stopped' ? !instance.can_start : !instance.can_stop)
+        <n-alert v-if="savedNotice" type="success" closable @close="savedNotice = ''">{{
+          savedNotice
+        }}</n-alert>
+        <template v-if="page === 'instances'">
+          <div class="manager-heading">
+            <div class="heading-copy">
+              <h1>实例列表</h1>
+              <p v-if="ready">
+                {{ instances.length }} 个实例 ·
+                {{ instances.filter((item) => item.state === 'running').length }} 个运行中
+              </p>
+              <p v-else>{{ loading ? '正在加载实例列表…' : '实例列表未加载' }}</p>
+            </div>
+            <div class="heading-actions">
+              <n-button type="primary" :disabled="unavailable" @click="addInstance"
+                ><template #icon
+                  ><n-icon><plus-icon /></n-icon></template
+                >添加实例</n-button
+              >
+            </div>
+          </div>
+          <div class="list-controls">
+            <div class="workspace-toolbar">
+              <n-input
+                v-model:value="search"
+                class="instance-search"
+                clearable
+                placeholder="搜索实例名称、目录或端口"
+                aria-label="搜索实例"
+              >
+                <template #prefix
+                  ><n-icon><SearchIcon /></n-icon
+                ></template>
+              </n-input>
+              <n-dropdown
+                trigger="click"
+                :options="[
+                  {
+                    label: '启动全部可启动实例',
+                    key: 'start',
+                    disabled: unavailable || !instances.some((item) => item.can_start)
+                  },
+                  {
+                    label: '打开全部实例页面',
+                    key: 'pages',
+                    disabled: unavailable || !instances.some((item) => item.can_open_browser)
+                  },
+                  {
+                    label: '停止全部运行实例',
+                    key: 'stop',
+                    disabled: unavailable || !instances.some((item) => item.can_stop)
+                  }
+                ]"
+                @select="handleGlobalAction"
+              >
+                <n-button :disabled="unavailable" aria-label="全部实例操作"
+                  ><template #icon
+                    ><n-icon><MoreIcon /></n-icon></template
+                  >全部操作</n-button
+                >
+              </n-dropdown>
+            </div>
+            <div class="instance-filters" role="group" aria-label="筛选实例状态">
+              <n-button
+                v-for="filter in [
+                  { key: 'all', label: '全部', count: instances.length },
+                  {
+                    key: 'running',
+                    label: '运行中',
+                    count: instances.filter((item) => item.state === 'running').length
+                  },
+                  {
+                    key: 'stopped',
+                    label: '已停止',
+                    count: instances.filter((item) => item.state === 'stopped').length
+                  },
+                  {
+                    key: 'attention',
+                    label: '需处理',
+                    count: instances.filter(needsAttention).length
+                  }
+                ]"
+                :key="filter.key"
+                size="small"
+                :type="stateFilter === filter.key ? 'primary' : 'default'"
+                :secondary="stateFilter === filter.key"
+                :quaternary="stateFilter !== filter.key"
+                :aria-pressed="stateFilter === filter.key"
+                @click="stateFilter = filter.key"
+              >
+                {{ filter.label }} <span class="filter-count">{{ filter.count }}</span>
+              </n-button>
+              <span class="visible-count">显示 {{ visibleInstances.length }} 个实例</span>
+            </div>
+          </div>
+          <div class="selection-toolbar">
+            <n-checkbox
+              :checked="allVisibleSelected"
+              :indeterminate="visibleSelectedCount > 0 && !allVisibleSelected"
+              :disabled="unavailable || !visibleInstances.length"
+              aria-label="全选当前筛选的实例"
+              @update:checked="selectVisible"
+              >全选当前列表</n-checkbox
+            >
+            <template v-if="selectedInstances.length">
+              <span class="selection-count"
+                >已选 {{ selectedInstances.length }} 项<span
+                  v-if="selectedInstances.length > visibleSelectedCount"
+                  >（{{ selectedInstances.length - visibleSelectedCount }} 项在筛选外）</span
+                ></span
+              >
+              <n-button
+                size="small"
+                :disabled="
+                  unavailable ||
+                  !selectedInstances.some((item) => item.can_start) ||
+                  typeof api()?.control_instances !== 'function'
+                "
+                @click="confirmSelected('start')"
+                >启动所选</n-button
+              >
+              <n-button
+                size="small"
+                :disabled="
+                  unavailable ||
+                  !selectedInstances.some((item) => item.can_stop) ||
+                  typeof api()?.control_instances !== 'function'
+                "
+                @click="confirmSelected('stop')"
+                >停止所选</n-button
+              >
+              <n-button text size="small" :disabled="unavailable" @click="selectedKeys = []"
+                >清除选择</n-button
+              >
+            </template>
+            <n-text v-else depth="3" class="selection-hint">勾选实例后可批量启动或停止</n-text>
+          </div>
+          <n-alert
+            v-if="selectedResult"
+            :type="
+              selectedResult.results.some((row) => row.status === 'failed') ? 'warning' : 'success'
             "
-            :aria-label="`${instance.state === 'stopped' ? '启动' : '停止'} ${instance.name}`"
-            @click="lifecycle(idx)"
+            :title="selectionSummary"
+            closable
+            @close="selectedResult = null"
           >
-            <template #icon
-              ><n-icon><play-icon v-if="instance.state === 'stopped'" /><stop-icon v-else /></n-icon
-            ></template>
-            {{ instance.state === 'stopped' ? '启动' : '停止' }}
-          </n-button>
-          <n-button
-            v-if="deviceSettingsAvailable()"
-            size="small"
-            :disabled="unavailable || !instance.editable || !instance.path"
-            :title="
-              instance.editable ? '配置设备连接与启动方式' : '请先停止此 Mower 实例，再修改连接配置'
+            <ul class="batch-results">
+              <li v-for="row in selectedResult.results" :key="row.idx">
+                {{ row.name }}：{{ row.message }}
+              </li>
+            </ul>
+          </n-alert>
+          <n-skeleton v-if="loading" :height="140" />
+          <div v-else-if="visibleInstances.length" class="instance-list" aria-label="实例列表">
+            <div class="instance-list-header" aria-hidden="true">
+              <span></span><span>实例 / 保存目录</span><span>状态</span><span>运行配置</span
+              ><span class="actions-column">操作</span>
+            </div>
+            <article
+              v-for="{ instance, idx } in visibleInstances"
+              :key="instanceKey(instance)"
+              class="instance-row"
+              :class="{ 'instance-row-selected': selectedKeys.includes(instanceKey(instance)) }"
+              :aria-label="instance.name"
+            >
+              <n-checkbox
+                :checked="selectedKeys.includes(instanceKey(instance))"
+                :disabled="unavailable"
+                :aria-label="`选择 ${instance.name}`"
+                @update:checked="(checked) => selectInstance(instance, checked)"
+              />
+              <div class="instance-identity">
+                <strong class="instance-name">{{ instance.name }}</strong>
+                <span class="folder-content" :title="instance.path">{{
+                  instance.path || '未选择保存目录'
+                }}</span>
+                <n-a
+                  v-if="instance.relay_url"
+                  :href="instance.relay_url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >中转已连接 · 打开链接</n-a
+                >
+                <span v-else-if="instance.relay?.enabled" class="relay-notice">{{
+                  relayNotice(instance)
+                }}</span>
+                <div v-if="needsAttention(instance) && instance.reason" class="reason">
+                  {{ instance.reason }}
+                </div>
+              </div>
+              <div class="instance-status">
+                <n-tag
+                  size="small"
+                  :bordered="false"
+                  :type="
+                    needsAttention(instance)
+                      ? 'warning'
+                      : instance.state === 'running'
+                        ? 'success'
+                        : 'default'
+                  "
+                  >{{ statuses[instance.state] || '状态未知' }}</n-tag
+                >
+              </div>
+              <div class="instance-meta">
+                <span>端口 {{ instance.port || '随机' }}</span
+                ><span>{{ instance.start_automatically ? '启动后自动执行' : '手动开始任务' }}</span>
+              </div>
+              <div class="instance-actions">
+                <n-button
+                  size="small"
+                  :disabled="unavailable || !instance.can_open_browser"
+                  :aria-label="`${instance.name} 打开实例页面`"
+                  @click="openInstancePage(idx)"
+                  >打开页面</n-button
+                >
+                <n-button
+                  :type="instance.state === 'stopped' ? 'primary' : 'default'"
+                  :secondary="instance.state === 'stopped'"
+                  size="small"
+                  :disabled="
+                    unavailable ||
+                    (instance.state === 'stopped' ? !instance.can_start : !instance.can_stop)
+                  "
+                  :aria-label="`${instance.state === 'stopped' ? '启动' : '停止'} ${instance.name}`"
+                  @click="lifecycle(idx)"
+                >
+                  <template #icon
+                    ><n-icon
+                      ><play-icon v-if="instance.state === 'stopped'" /><stop-icon v-else /></n-icon
+                  ></template>
+                  {{ instance.state === 'stopped' ? '启动' : '停止' }}
+                </n-button>
+                <n-button
+                  v-if="deviceSettingsAvailable()"
+                  size="small"
+                  :disabled="unavailable || !instance.editable || !instance.path"
+                  :title="
+                    instance.editable
+                      ? '配置设备连接与启动方式'
+                      : '请先停止此 Mower 实例，再修改连接配置'
+                  "
+                  @click="editDevice(idx)"
+                  >连接与启动</n-button
+                >
+                <n-dropdown
+                  trigger="click"
+                  :options="instanceMenu(instance)"
+                  @select="(key) => handleInstanceMenu(key, idx)"
+                >
+                  <n-button
+                    quaternary
+                    size="small"
+                    :disabled="unavailable"
+                    :aria-label="`${instance.name} 更多操作`"
+                    ><template #icon
+                      ><n-icon><MoreIcon /></n-icon></template
+                  ></n-button>
+                </n-dropdown>
+              </div>
+            </article>
+          </div>
+          <n-empty
+            v-else-if="ready"
+            class="instance-empty"
+            :description="
+              instances.length ? '没有符合条件的实例' : '添加第一个实例，开始管理设备与任务'
             "
-            @click="editDevice(idx)"
-            >连接与启动</n-button
           >
-          <n-dropdown
-            trigger="click"
-            :options="instanceMenu(instance)"
-            @select="(key) => handleInstanceMenu(key, idx)"
-          >
+            <template #extra
+              ><n-button v-if="instances.length" @click="clearFilters">清除筛选</n-button
+              ><n-button v-else type="primary" :disabled="unavailable" @click="addInstance"
+                >添加实例</n-button
+              ></template
+            >
+          </n-empty>
+        </template>
+        <template v-else-if="editingBatch">
+          <div class="manager-heading">
+            <div class="heading-copy" v-if="page === 'common'">
+              <h1>通用设置</h1>
+              <p>下次启动实例时生效。实例单独设置的参数优先。</p>
+            </div>
+            <div class="heading-copy" v-else>
+              <h1>批量配置</h1>
+              <p>
+                共
+                {{ displayedEditing.targets.length }}
+                个实例。勾选表头可批量修改，保存时跳过运行中的实例。
+              </p>
+            </div>
             <n-button
-              quaternary
-              size="small"
-              :disabled="unavailable"
-              :aria-label="`${instance.name} 更多操作`"
-              ><template #icon
-                ><n-icon><MoreIcon /></n-icon></template
-            ></n-button>
-          </n-dropdown>
-        </div>
-      </article>
-    </div>
-    <n-empty
-      v-else-if="ready"
-      class="instance-empty"
-      :description="instances.length ? '没有符合条件的实例' : '添加第一个实例，开始管理设备与任务'"
-    >
-      <template #extra
-        ><n-button v-if="instances.length" @click="clearFilters">清除筛选</n-button
-        ><n-button v-else type="primary" :disabled="unavailable" @click="addInstance"
-          >添加实例</n-button
-        ></template
-      >
-    </n-empty>
-    <n-modal
-      :show="!!selectedConfirmation"
-      preset="dialog"
-      :title="displayedSelection?.action === 'start' ? '启动所选实例？' : '停止所选实例？'"
-      positive-text="确认操作"
-      negative-text="取消"
-      @positive-click="applySelected"
-      @negative-click="selectedConfirmation = null"
-      @close="selectedConfirmation = null"
-      @update:show="
-        (show) => {
-          if (!show) selectedConfirmation = null
-        }
-      "
-    >
-      <p>
-        仅操作以下 {{ displayedSelection?.targets.length }} 个实例{{
-          displayedSelection?.action === 'stop'
-            ? '，停止会结束这些实例正在进行的自动化'
-            : '，不符合启动条件的实例将跳过'
-        }}。
-      </p>
-      <ul class="batch-results">
-        <li v-for="target in displayedSelection?.targets" :key="target.idx">{{ target.name }}</li>
-      </ul>
-    </n-modal>
-    <n-modal
-      :show="!!deviceEditor"
-      preset="card"
-      :title="`${deviceEditor?.target.name || ''} · 连接与启动`"
-      :style="{ width: 'min(960px, calc(100vw - 24px))' }"
-      @update:show="
-        (show) => {
-          if (!show) closeDevice()
-        }
-      "
-    >
-      <device-settings-editor
-        v-if="deviceEditor"
-        :key="`${deviceEditor.target.name}:${deviceEditor.target.path}`"
-        :api="api()"
-        :idx="deviceEditor.idx"
-        :target="deviceEditor.target"
-        @saved="deviceSaved"
-      />
-    </n-modal>
-    <n-modal
-      :show="toolsOpen"
-      preset="card"
-      title="维护工具"
-      :style="{ width: 'min(840px, calc(100vw - 24px))' }"
-      @update:show="(show) => (toolsOpen = show)"
-    >
-      <div class="settings-content"><manager-tools v-if="toolsOpen" :api="api()" /></div>
-    </n-modal>
-    <n-modal
-      :show="!!confirmation"
-      preset="dialog"
-      :title="confirmation === 'start' ? '打开全部可启动实例？' : '关闭全部运行实例？'"
-      positive-text="确认"
-      negative-text="取消"
-      @positive-click="applyBulk"
-      @negative-click="confirmation = null"
-      @close="confirmation = null"
-      @update:show="
-        (show) => {
-          if (!show) confirmation = null
-        }
-      "
-    >
-      {{
-        confirmation === 'start'
-          ? '仅启动当前允许启动的实例；运行中、未选择目录或端口不可用的实例不会启动。'
-          : '运行中的实例将退出，正在进行的自动化也会停止。'
-      }}
-    </n-modal>
-    <n-modal
-      :show="!!deleting"
-      preset="dialog"
-      type="error"
-      title="删除实例"
-      positive-text="删除"
-      negative-text="取消"
-      @positive-click="applyDelete"
-      @negative-click="deleting = null"
-      @close="deleting = null"
-      @update:show="
-        (show) => {
-          if (!show) deleting = null
-        }
-      "
-    >
-      <p class="delete-notice">是否确认删除“{{ deleting?.name }}”？</p>
-      <p>仅从多开管理器移除该实例，不删除保存目录中的文件。</p>
-    </n-modal>
-    <n-modal
-      :show="!!editing"
-      preset="card"
-      :title="
-        displayedEditing?.kind === 'name'
-          ? '实例名称'
-          : displayedEditing?.kind === 'batch'
-            ? '配置管理'
-            : '实例配置'
-      "
-      class="settings-dialog"
-      :style="{
-        width:
-          displayedEditing?.kind === 'batch'
-            ? 'min(920px, calc(100vw - 24px))'
-            : 'min(420px, calc(100vw - 24px))'
-      }"
-      :mask-closable="!busy && !assistantConfirmation"
-      :closable="!busy && !assistantConfirmation"
-      @after-leave="clearClosedEditor"
-      @update:show="
-        (show) => {
-          if (!show) editing = null
-        }
-      "
-    >
-      <div class="settings-content">
-        <n-alert v-if="error" type="error" class="dialog-error">{{ error }}</n-alert>
-        <n-form v-if="displayedEditing" label-placement="top">
-          <n-form-item v-if="displayedEditing.kind === 'name'" label="实例名称"
-            ><n-input v-model:value="draft.name" :disabled="unavailable"
-          /></n-form-item>
-          <template v-else-if="displayedEditing.kind === 'batch'">
-            <n-skeleton v-if="commonLoading" :height="44" />
-            <n-alert v-else-if="commonError" type="error">
-              {{ commonError }}
-              <template #action><n-button @click="loadCommon">重新加载</n-button></template>
-            </n-alert>
+              v-if="page === 'common'"
+              :disabled="unavailable || commonLoading || !!commonError || previewLoading"
+              :loading="previewLoading"
+              @click="previewCommon"
+              >预览生效范围</n-button
+            >
+          </div>
+          <n-skeleton v-if="commonLoading" :height="44" />
+          <n-alert v-else-if="commonError" type="error">
+            {{ commonError }}
+            <template #action><n-button @click="loadCommon">重新加载</n-button></template>
+          </n-alert>
+
+          <div v-show="page === 'common'" class="manager-settings settings-shell">
+            <div v-if="preview" class="preview-results" aria-live="polite">
+              <span>当前 {{ displayedEditing.targets.length }} 个实例及以后新增的实例</span>
+
+              <p>
+                以下通用值在下次受管理启动时生效；独立配置保留本实例的连接和页面等待参数，已运行实例保留当前值。
+              </p>
+              <details v-for="row in preview.rows" :key="row.idx" :open="row.warnings.length > 0">
+                <summary>
+                  {{ row.name }} · {{ row.fields.length }} 项<span v-if="row.warnings.length">
+                    · 需要检查</span
+                  >
+                </summary>
+                <p v-for="message in row.warnings" :key="message" class="reason">{{ message }}</p>
+                <ul>
+                  <li v-for="field in row.fields" :key="field.label">
+                    {{ field.label }}：{{ field.before ?? '实例默认值' }} → {{ field.after }}
+                  </li>
+                </ul>
+              </details>
+            </div>
             <common-settings
               v-if="!commonLoading && !commonError"
               v-model:values="commonDraft"
@@ -1261,42 +1278,18 @@ function addInstance() {
               :disabled="unavailable || !!assistantConfirmation"
               @browse="browseCommon"
             />
-            <div class="preview-section">
-              <n-button
-                :disabled="unavailable || commonLoading || !!commonError || previewLoading"
-                :loading="previewLoading"
-                @click="previewCommon"
-                >预览生效范围</n-button
-              >
-              <span>当前 {{ displayedEditing.targets.length }} 个实例及以后新增的实例</span>
-              <div v-if="preview" class="preview-results" aria-live="polite">
-                <p>
-                  以下通用值在下次受管理启动时生效；独立配置保留本实例的连接和页面等待参数，已运行实例保留当前值。
-                </p>
-                <details v-for="row in preview.rows" :key="row.idx" :open="row.warnings.length > 0">
-                  <summary>
-                    {{ row.name }} · {{ row.fields.length }} 项<span v-if="row.warnings.length">
-                      · 需要检查</span
-                    >
-                  </summary>
-                  <p v-for="message in row.warnings" :key="message" class="reason">{{ message }}</p>
-                  <ul>
-                    <li v-for="field in row.fields" :key="field.label">
-                      {{ field.label }}：{{ field.before ?? '实例默认值' }} → {{ field.after }}
-                    </li>
-                  </ul>
-                </details>
-              </div>
-            </div>
-            <h2 class="section-title">逐实例配置</h2>
-            <p class="section-description">
-              共
-              {{ displayedEditing.targets.length }}
-              个实例。勾选表头可批量设置可编辑实例；只保存修改过的单元格，运行中的实例会跳过。
-            </p>
-            <p class="section-description">
-              “更新与维护”在下次启动时生效，控制实例页面的“网络与更新”和“数据与维护”两组及对应操作权限。关闭后隐藏这两组并禁止对应操作，管理器仍可执行维护。
-            </p>
+            <details v-if="mumuAdsAvailable" class="global-settings">
+              <summary>MuMu 全局设置（确认后立即生效）</summary>
+              <n-dialog-provider>
+                <MumuAdSettings
+                  :operate="operateMumuAds"
+                  :disabled="unavailable || instancesActive || !!assistantConfirmation"
+                  :description="instancesActive ? '请先停止管理器中的实例并退出 MuMu。' : ''"
+                />
+              </n-dialog-provider>
+            </details>
+          </div>
+          <div v-show="page === 'batch'" class="batch-settings">
             <div class="batch-table-scroll">
               <table class="batch-table">
                 <colgroup>
@@ -1341,7 +1334,9 @@ function addInstance() {
                         show-password-on="click"
                         placeholder="未设置"
                         :disabled="unavailable || !batchEditable(idx)"
-                        :aria-label="`${displayedEditing.targets[idx].name} Token`"
+                        :input-props="{
+                          'aria-label': `${displayedEditing.targets[idx].name} Token`
+                        }"
                       />
                     </td>
                     <td>
@@ -1353,7 +1348,9 @@ function addInstance() {
                         placeholder="随机"
                         clearable
                         :disabled="unavailable || !batchEditable(idx)"
-                        :aria-label="`${displayedEditing.targets[idx].name} 端口`"
+                        :input-props="{
+                          'aria-label': `${displayedEditing.targets[idx].name} 端口`
+                        }"
                       />
                     </td>
                     <td>
@@ -1386,128 +1383,308 @@ function addInstance() {
                 </tbody>
               </table>
             </div>
-          </template>
-          <template v-else>
-            <n-form-item label="Token"
-              ><n-input
-                v-model:value="draft.token"
-                type="password"
-                show-password-on="click"
-                placeholder="未设置"
-                :disabled="unavailable"
-            /></n-form-item>
-            <n-form-item label="端口"
-              ><n-input-number
-                v-model:value="draft.port"
-                :min="1"
-                :max="65535"
-                :precision="0"
-                placeholder="随机"
-                clearable
-                :disabled="unavailable"
-            /></n-form-item>
-            <n-form-item label="远程访问（中转）">
-              <n-switch
-                @update:value="draft.relayEnabled = $event"
-                :value="!!draft.token && draft.relayEnabled"
-                aria-label="启用中转"
-                :disabled="unavailable || !draft.token"
-              />
-              <n-text v-if="!draft.token" depth="3">请先设置 Token。</n-text>
-            </n-form-item>
-            <template v-if="draft.token && draft.relayEnabled">
-              <n-form-item label="中转凭据">
-                <n-input
-                  v-model:value="draft.relayCredential"
-                  type="password"
-                  show-password-on="click"
-                  :placeholder="
-                    displayedEditing.originalRelay.credential_saved
-                      ? '留空继续使用已保存凭据'
-                      : '管理员发放的中转凭据'
-                  "
-                  :disabled="unavailable"
-                />
-              </n-form-item>
-              <n-form-item label="登录用户名">
-                <n-input
-                  v-model:value="draft.relayUsername"
-                  :maxlength="64"
-                  :disabled="unavailable"
-                />
-              </n-form-item>
-              <n-form-item label="登录密码">
-                <n-input
-                  v-model:value="draft.relayPassword"
-                  type="password"
-                  show-password-on="click"
-                  :input-props="{ autocomplete: 'new-password' }"
-                  :placeholder="
-                    displayedEditing.originalRelay.password_saved
-                      ? '留空继续使用已保存密码'
-                      : '设置登录密码'
-                  "
-                  :disabled="unavailable"
-                />
-              </n-form-item>
-            </template>
-            <n-form-item label="Mower AI 助手">
-              <n-switch
-                :value="draft.ai_assistant_enabled"
-                aria-label="Mower AI 助手"
-                :disabled="unavailable || !!assistantConfirmation"
-                @update:value="changeAssistant"
-              />
-            </n-form-item>
-            <n-form-item label="启动后自动开始任务"
-              ><n-switch
-                v-model:value="draft.start_automatically"
-                aria-label="启动后自动开始任务"
-                :disabled="unavailable || !!assistantConfirmation"
-            /></n-form-item>
-            <n-form-item label="更新与维护">
-              <n-space vertical>
-                <n-switch
-                  v-model:value="draft.extra_settings_visible"
-                  aria-label="更新与维护"
-                  :disabled="unavailable || !!assistantConfirmation"
-                />
-                <n-text depth="3">
-                  下次启动时生效。此权限也适用于中转访问。开启后，实例页面显示“网络与更新”和“数据与维护”，并允许对应操作；关闭后隐藏这两组并禁止对应操作。管理器仍可执行维护。
-                </n-text>
-              </n-space>
-            </n-form-item>
-            <n-form-item v-if="deviceSettingsAvailable()" label="连接与启动">
-              <n-button
-                :disabled="unavailable || !!assistantConfirmation"
-                @click="editDevice(displayedEditing.idx)"
-                >配置连接、启动与运行参数</n-button
-              >
-            </n-form-item>
-            <n-alert v-if="draft.token" type="warning"
-              >设置 Token 后将允许远程连接，请妥善保管。</n-alert
+
+            <p class="section-description">
+              「更新与维护」控制实例页面的网络、更新与数据维护权限，下次启动生效。管理器保留维护权限。
+            </p>
+          </div>
+          <footer class="settings-save">
+            <span class="batch-change-count" aria-live="polite">
+              <template v-if="hasPendingSettings">
+                {{ commonChanged ? '通用设置已修改' : ''
+                }}{{ commonChanged && batchChanges.length ? ' · ' : ''
+                }}{{ batchChanges.length ? '已修改 ' + batchChanges.length + ' 个实例' : '' }}
+              </template>
+              <template v-else>暂无修改</template>
+            </span>
+            <n-button :disabled="navigationLocked" @click="navigate('instances')"
+              >返回列表</n-button
             >
+            <n-button
+              type="primary"
+              :loading="busy"
+              :disabled="
+                unavailable ||
+                !!assistantConfirmation ||
+                commonLoading ||
+                !!commonError ||
+                !hasPendingSettings
+              "
+              @click="save"
+              >保存修改</n-button
+            >
+          </footer>
+        </template>
+        <section
+          v-if="toolsLoaded"
+          v-show="page === 'tools'"
+          class="manager-settings settings-shell"
+        >
+          <div class="manager-heading">
+            <div class="heading-copy">
+              <h1>维护工具</h1>
+              <p>管理网络代理、软件和资源更新，清理实例文件。</p>
+            </div>
+          </div>
+          <manager-tools ref="tools" :api="api()" />
+        </section>
+      </div>
+    </main>
+    <n-modal
+      :show="!!pendingPage"
+      preset="dialog"
+      title="放弃未保存的修改？"
+      positive-text="放弃修改"
+      negative-text="继续编辑"
+      @positive-click="openPage(pendingPage)"
+      @negative-click="pendingPage = null"
+      @update:show="
+        (show) => {
+          if (!show) pendingPage = null
+        }
+      "
+    >
+      通用设置和批量配置共用一次保存。离开前请确认是否放弃这两页的修改。
+    </n-modal>
+    <n-modal
+      :show="!!selectedConfirmation"
+      preset="dialog"
+      :title="displayedSelection?.action === 'start' ? '启动所选实例？' : '停止所选实例？'"
+      positive-text="确认操作"
+      negative-text="取消"
+      @positive-click="applySelected"
+      @negative-click="selectedConfirmation = null"
+      @close="selectedConfirmation = null"
+      @update:show="
+        (show) => {
+          if (!show) selectedConfirmation = null
+        }
+      "
+    >
+      <p>
+        仅操作以下 {{ displayedSelection?.targets.length }} 个实例{{
+          displayedSelection?.action === 'stop'
+            ? '，停止会结束这些实例正在进行的自动化'
+            : '，不符合启动条件的实例将跳过'
+        }}。
+      </p>
+      <ul class="batch-results">
+        <li v-for="target in displayedSelection?.targets" :key="target.idx">{{ target.name }}</li>
+      </ul>
+    </n-modal>
+    <n-modal
+      :show="!!deviceEditor"
+      preset="card"
+      class="settings-shell"
+      :title="`${deviceEditor?.target.name || ''} · 连接与启动`"
+      :style="{ width: 'min(960px, calc(100vw - 24px))' }"
+      @update:show="
+        (show) => {
+          if (!show) closeDevice()
+        }
+      "
+    >
+      <device-settings-editor
+        v-if="deviceEditor"
+        :key="`${deviceEditor.target.name}:${deviceEditor.target.path}`"
+        :api="api()"
+        :idx="deviceEditor.idx"
+        :target="deviceEditor.target"
+        @saved="deviceSaved"
+      />
+    </n-modal>
+    <n-modal
+      :show="!!confirmation"
+      preset="dialog"
+      :title="confirmation === 'start' ? '打开全部可启动实例？' : '关闭全部运行实例？'"
+      positive-text="确认"
+      negative-text="取消"
+      @positive-click="applyBulk"
+      @negative-click="confirmation = null"
+      @close="confirmation = null"
+      @update:show="
+        (show) => {
+          if (!show) confirmation = null
+        }
+      "
+    >
+      {{
+        confirmation === 'start'
+          ? '仅启动当前允许启动的实例；运行中、未选择目录或端口不可用的实例不会启动。'
+          : '运行中的实例将退出，正在进行的自动化也会停止。'
+      }}
+    </n-modal>
+    <n-modal
+      :show="!!deleting"
+      preset="dialog"
+      type="error"
+      title="删除实例"
+      positive-text="删除"
+      negative-text="取消"
+      @positive-click="applyDelete"
+      @negative-click="deleting = null"
+      @close="deleting = null"
+      @update:show="
+        (show) => {
+          if (!show) deleting = null
+        }
+      "
+    >
+      <p class="delete-notice">是否确认删除“{{ deleting?.name }}”？</p>
+      <p>仅从多开管理器移除该实例，不删除保存目录中的文件。</p>
+    </n-modal>
+    <n-modal
+      :show="!!editing && !editingBatch"
+      preset="card"
+      :title="
+        displayedEditing?.kind === 'name'
+          ? '实例名称'
+          : (displayedEditing?.target?.name || '') + ' · 实例配置'
+      "
+      class="settings-dialog"
+      :style="{
+        width:
+          displayedEditing?.kind === 'name'
+            ? 'min(460px, calc(100vw - 24px))'
+            : 'min(680px, calc(100vw - 24px))'
+      }"
+      :mask-closable="!busy && !mumuPending && !assistantConfirmation"
+      :closable="!busy && !mumuPending && !assistantConfirmation"
+      :close-on-esc="!busy && !mumuPending && !assistantConfirmation"
+      @after-leave="clearClosedEditor"
+      @update:show="
+        (show) => {
+          if (!show) editing = null
+        }
+      "
+    >
+      <div class="settings-content">
+        <n-alert v-if="error" type="error" class="dialog-error">{{ error }}</n-alert>
+        <n-form v-if="displayedEditing && displayedEditing.kind !== 'batch'" label-placement="top">
+          <n-form-item v-if="displayedEditing.kind === 'name'" label="实例名称"
+            ><n-input v-model:value="draft.name" :disabled="unavailable"
+          /></n-form-item>
+          <template v-else>
+            <div class="settings-shell settings-stack">
+              <SettingsGroup title="访问设置">
+                <SettingsRow
+                  label="Token"
+                  :description="draft.token ? '设置后允许远程连接，请妥善保管。' : ''"
+                  ><n-input
+                    v-model:value="draft.token"
+                    :input-props="{ 'aria-label': 'Token' }"
+                    type="password"
+                    show-password-on="click"
+                    placeholder="未设置"
+                    :disabled="unavailable"
+                /></SettingsRow>
+                <SettingsRow label="端口"
+                  ><n-input-number
+                    v-model:value="draft.port"
+                    :input-props="{ 'aria-label': '端口' }"
+                    :min="1"
+                    :max="65535"
+                    :precision="0"
+                    placeholder="随机"
+                    clearable
+                    :disabled="unavailable"
+                /></SettingsRow>
+                <SettingsRow
+                  label="远程访问（中转）"
+                  :description="draft.token ? '' : '请先设置 Token。'"
+                >
+                  <n-switch
+                    @update:value="draft.relayEnabled = $event"
+                    :value="!!draft.token && draft.relayEnabled"
+                    aria-label="启用中转"
+                    :disabled="unavailable || !draft.token"
+                  />
+                </SettingsRow>
+                <template v-if="draft.token && draft.relayEnabled">
+                  <SettingsRow label="中转凭据">
+                    <n-input
+                      v-model:value="draft.relayCredential"
+                      :input-props="{ 'aria-label': '中转凭据' }"
+                      type="password"
+                      show-password-on="click"
+                      :placeholder="
+                        displayedEditing.originalRelay.credential_saved
+                          ? '留空继续使用已保存凭据'
+                          : '管理员发放的中转凭据'
+                      "
+                      :disabled="unavailable"
+                    />
+                  </SettingsRow>
+                  <SettingsRow label="登录用户名">
+                    <n-input
+                      v-model:value="draft.relayUsername"
+                      :input-props="{ 'aria-label': '登录用户名' }"
+                      :maxlength="64"
+                      :disabled="unavailable"
+                    />
+                  </SettingsRow>
+                  <SettingsRow label="登录密码">
+                    <n-input
+                      v-model:value="draft.relayPassword"
+                      type="password"
+                      show-password-on="click"
+                      :input-props="{ autocomplete: 'new-password', 'aria-label': '登录密码' }"
+                      :placeholder="
+                        displayedEditing.originalRelay.password_saved
+                          ? '留空继续使用已保存密码'
+                          : '设置登录密码'
+                      "
+                      :disabled="unavailable"
+                    />
+                  </SettingsRow>
+                </template>
+              </SettingsGroup>
+              <SettingsGroup title="运行与权限">
+                <SettingsRow label="Mower AI 助手">
+                  <n-switch
+                    :value="draft.ai_assistant_enabled"
+                    aria-label="Mower AI 助手"
+                    :disabled="unavailable || !!assistantConfirmation"
+                    @update:value="changeAssistant"
+                  />
+                </SettingsRow>
+                <SettingsRow label="启动后自动开始任务"
+                  ><n-switch
+                    v-model:value="draft.start_automatically"
+                    aria-label="启动后自动开始任务"
+                    :disabled="unavailable || !!assistantConfirmation"
+                /></SettingsRow>
+                <SettingsRow
+                  label="更新与维护"
+                  description="下次启动时生效。开启后，实例页面和中转访问均可使用网络、更新与数据维护功能。关闭后仅管理器可执行维护。"
+                >
+                  <n-switch
+                    v-model:value="draft.extra_settings_visible"
+                    aria-label="更新与维护"
+                    :disabled="unavailable || !!assistantConfirmation"
+                  />
+                </SettingsRow>
+                <SettingsRow v-if="deviceSettingsAvailable()" label="连接与启动">
+                  <n-button
+                    :disabled="unavailable || !!assistantConfirmation"
+                    @click="editDevice(displayedEditing.idx)"
+                    >配置连接、启动与运行参数</n-button
+                  >
+                </SettingsRow>
+              </SettingsGroup>
+            </div>
           </template>
         </n-form>
       </div>
       <template #footer
         ><div class="dialog-actions">
-          <span v-if="displayedEditing?.kind === 'batch'" class="batch-change-count"
-            >{{ commonChanged ? '通用设置已修改；' : '' }}已修改
-            {{ batchChanges.length }} 个实例</span
-          >
-          <n-button :disabled="busy" @click="editing = null">取消</n-button
-          ><n-button
+          <n-button :disabled="busy || mumuPending" @click="editing = null">取消</n-button>
+          <n-button
             type="primary"
-            :disabled="
-              unavailable ||
-              !!assistantConfirmation ||
-              (displayedEditing?.kind === 'batch' &&
-                (commonLoading || !!commonError || (!batchChanges.length && !commonChanged)))
-            "
+            :disabled="unavailable || !!assistantConfirmation"
             :loading="busy"
             @click="save"
-            >{{ displayedEditing?.kind === 'batch' ? '保存修改' : '保存' }}</n-button
+            >保存</n-button
           >
         </div></template
       >
@@ -1528,7 +1705,7 @@ function addInstance() {
         }
       "
     >
-      <p>请选择本次打开方式。勾选“记住我的选择”后，下次直接使用，也可在“配置管理”中修改。</p>
+      <p>请选择本次打开方式。勾选“记住我的选择”后，下次直接使用，也可在“通用设置”中修改。</p>
       <n-radio-group v-model:value="pageMode" aria-label="实例页面打开方式">
         <n-space vertical>
           <n-radio value="browser">外部默认浏览器</n-radio>
@@ -1587,16 +1764,85 @@ function addInstance() {
 </template>
 
 <style scoped>
+.manager-layout {
+  display: grid;
+  height: 100%;
+  grid-template-columns: 192px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  color: var(--mower-text);
+  background: var(--mower-surface);
+}
+.manager-content {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-bottom: 100px;
+  min-width: 0;
+  min-height: 0;
+}
 .mower-list {
   box-sizing: border-box;
   width: 100%;
-  max-width: 1120px;
+  max-width: 1220px;
   margin: 0 auto;
-  padding: 24px clamp(16px, 4vw, 48px);
+  padding: 28px clamp(20px, 3vw, 44px) 0;
   -webkit-font-smoothing: antialiased;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+.manager-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 16px;
+}
+.settings-save {
+  position: sticky;
+  z-index: 5;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--mower-border);
+  background: var(--mower-surface);
+}
+.list-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.batch-settings {
+  min-width: 0;
+}
+.batch-settings .section-description {
+  margin-top: 14px;
+  font-size: 13px;
+}
+@media (max-width: 1040px) {
+  .manager-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .mower-list {
+    padding-top: 20px;
+  }
+}
+@media (max-width: 750px) {
+  .mower-list {
+    padding: 16px 14px 0;
+    gap: 12px;
+  }
+  .list-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .settings-save {
+    gap: 6px;
+  }
 }
 .manager-feedback {
   display: grid;
@@ -1606,11 +1852,6 @@ function addInstance() {
   display: flex;
   margin-top: 16px;
 }
-.bulk-actions,
-.instance-heading,
-.instance-toolbar,
-.instance-tools,
-.connection-info,
 .dialog-actions {
   display: flex;
   align-items: center;
@@ -1623,31 +1864,14 @@ function addInstance() {
   gap: 16px;
   padding-bottom: 8px;
 }
-.manager-brand {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 8px;
-  font-size: 11px;
-  letter-spacing: 1.4px;
-  color: var(--mower-text-muted);
-}
-.manager-brand img {
-  width: 22px;
-  height: 22px;
-}
 .heading-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.bulk-actions {
-  padding: 12px 0 20px;
-  border-bottom: 1px solid var(--mower-divider);
-}
 .manager-heading h1 {
   margin: 0;
-  font-size: 21px;
+  font-size: 23px;
   font-weight: 600;
   text-wrap: balance;
 }
@@ -1656,25 +1880,27 @@ function addInstance() {
   color: var(--mower-text-muted);
   font-variant-numeric: tabular-nums;
 }
-.section-title {
-  font-size: 16px;
-  margin: 20px 0 6px;
-}
 .section-description {
   margin: 0 0 14px;
   color: var(--mower-text-muted);
 }
-.preview-section {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
+.global-settings {
+  padding: 16px 0;
+  border-top: 1px solid var(--mower-divider);
 }
-.preview-section > span {
+.global-settings summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.global-settings[open] summary {
+  margin-bottom: 16px;
+}
+.preview-results > span {
   color: var(--mower-text-muted);
   font-size: 12px;
 }
 .preview-results {
+  box-sizing: border-box;
   width: 100%;
   padding: 12px;
   background: var(--mower-control-surface);
@@ -1694,11 +1920,13 @@ function addInstance() {
   gap: 10px;
 }
 .workspace-toolbar {
-  margin: 4px 0;
+  order: 2;
+  flex: 1;
+  justify-content: flex-end;
 }
 .instance-search {
-  max-width: 440px;
-  margin-right: auto;
+  max-width: 290px;
+  min-width: 146px;
 }
 .instance-filters {
   flex-wrap: wrap;
@@ -1710,12 +1938,12 @@ function addInstance() {
   font-variant-numeric: tabular-nums;
 }
 .visible-count {
-  margin-left: auto;
-  color: var(--mower-text-muted);
   font-size: 12px;
+  color: var(--mower-text-muted);
+  margin-left: 6px;
 }
 .selection-toolbar {
-  min-height: 36px;
+  min-height: 28px;
   flex-wrap: wrap;
   font-size: 12px;
 }
@@ -1728,7 +1956,8 @@ function addInstance() {
 }
 .instance-list {
   isolation: isolate;
-  max-height: calc(100dvh - 320px);
+  margin-bottom: 24px;
+  max-height: max(340px, calc(100dvh - 220px));
   border: 1px solid var(--mower-border);
   border-radius: 12px;
   overflow: auto;
@@ -1737,9 +1966,9 @@ function addInstance() {
 .instance-list-header,
 .instance-row {
   display: grid;
-  grid-template-columns: 24px minmax(140px, 1fr) 80px 124px 300px;
+  grid-template-columns: 24px minmax(130px, 1fr) 80px 110px 294px;
   align-items: center;
-  column-gap: 16px;
+  column-gap: 12px;
 }
 .instance-list-header {
   position: sticky;
@@ -1799,7 +2028,7 @@ function addInstance() {
   gap: 6px;
 }
 .actions-column {
-  min-width: 300px;
+  min-width: 286px;
   text-align: right;
 }
 .instance-empty {
@@ -1807,7 +2036,17 @@ function addInstance() {
   border: 1px dashed var(--mower-border);
   border-radius: 12px;
 }
-@media (max-width: 900px) {
+@media (max-width: 1040px) {
+  .instance-list {
+    max-height: max(300px, calc(100dvh - 270px));
+  }
+}
+@media (max-width: 910px) {
+  .visible-count {
+    display: none;
+  }
+}
+@media (max-width: 800px) {
   .instance-list {
     max-height: none;
   }
@@ -1829,30 +2068,51 @@ function addInstance() {
     justify-content: start;
   }
 }
-@media (max-width: 420px) {
-  .instance-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 600px) {
-  .workspace-toolbar {
-    flex-wrap: wrap;
-  }
+@media (max-width: 750px) {
   .instance-search {
     max-width: none;
-    flex-basis: 100%;
   }
   .selection-hint {
     display: none;
   }
+  .workspace-toolbar {
+    order: 0;
+  }
+  .instance-filters {
+    gap: 2px;
+  }
+  .instance-actions {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(85px, 1.2fr) 32px;
+  }
+  .instance-row {
+    padding: 14px;
+    row-gap: 6px;
+  }
   .manager-heading {
-    align-items: flex-start;
+    gap: 6px;
   }
-  .heading-actions {
+  .manager-heading h1 {
+    font-size: 20px;
+  }
+  .manager-heading p {
+    font-size: 12px;
+  }
+}
+@media (max-width: 410px) {
+  .filter-count {
+    margin-left: 3px;
+  }
+  .instance-filters :deep(.n-button) {
+    padding-inline: 6px;
+  }
+  .instance-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .settings-save {
     flex-wrap: wrap;
-    justify-content: flex-end;
   }
-  .visible-count {
+  .batch-change-count {
     width: 100%;
   }
 }
@@ -1884,12 +2144,13 @@ function addInstance() {
 }
 .batch-table-scroll {
   isolation: isolate;
-  max-height: min(440px, calc(100dvh - 260px));
+  max-height: max(300px, calc(100dvh - 300px));
+  border-radius: 12px;
   overflow: auto;
   border: 1px solid var(--mower-border);
 }
 .settings-content {
-  max-height: calc(100dvh - 200px);
+  max-height: calc(100dvh - 190px);
   overflow-y: auto;
 }
 .dialog-error {
@@ -1897,26 +2158,26 @@ function addInstance() {
 }
 .batch-table {
   width: 100%;
-  min-width: 1020px;
+  min-width: 848px;
   table-layout: fixed;
   border-spacing: 0;
   font-size: 13px;
 }
 .batch-name-col {
-  width: 160px;
+  width: 142px;
 }
 .batch-token-col {
-  width: 220px;
+  width: 160px;
 }
 .batch-port-col {
-  width: 180px;
+  width: 136px;
 }
 .batch-ai-col,
 .batch-autostart-col {
-  width: 160px;
+  width: 142px;
 }
 .batch-updates-col {
-  width: 140px;
+  width: 126px;
 }
 .batch-table th,
 .batch-table td {

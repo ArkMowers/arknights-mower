@@ -1,6 +1,9 @@
 """集中恢复剩余空床复用统一候选，未知心情交给游戏选人确认。"""
 
 from datetime import datetime
+from unittest.mock import patch
+
+import pytest
 
 from arknights_mower.tests import dorm_release_tests
 from arknights_mower.utils import resting_priority, scheduler_task
@@ -126,3 +129,41 @@ def test_rescue_metadata_drops_filling_when_primary_later_reserves_same_bed(
 
     assert primary in rebuilt
     assert fill not in rebuilt
+
+
+@pytest.mark.parametrize("vacancy", [False, True])
+def test_shift_fill_defers_allocation_without_changing_the_queue(
+    op_data, monkeypatch, vacancy
+):
+    data = op_data
+    if vacancy:
+        open_bed(data, monkeypatch)
+    else:
+        monkeypatch.setattr(resting_priority, "agent_list", list(data.operators))
+    unrelated = SchedulerTask(task_plan={"office": ["Current"]})
+    tasks = [unrelated]
+    before = [(bed.name, bed.time) for bed in data.dorm]
+    with (
+        patch.object(
+            scheduler_task,
+            "prioritize_new_dorm_recovery",
+            wraps=scheduler_task.prioritize_new_dorm_recovery,
+        ) as allocate,
+        patch.object(
+            scheduler_task,
+            "plan_dorm_isolation",
+            wraps=scheduler_task.plan_dorm_isolation,
+        ) as isolate,
+    ):
+        planned = scheduler_task.plan_dorm_fill(data, tasks, defer_allocation=True)
+        assert tasks == [unrelated]
+        assert planned.plan == {ROOM: ["Current"] * 4 + ["红"]}
+        assert planned.dorm_fill_plan == planned.plan
+        allocate.assert_not_called()
+        isolate.assert_not_called()
+        scheduler_task.try_add_release_dorm({}, None, data, tasks)
+        assert len(tasks) == 2 and tasks[0] is unrelated
+        assert tasks[1].plan == planned.plan
+        allocate.assert_called_once()
+        isolate.assert_called_once()
+    assert [(bed.name, bed.time) for bed in data.dorm] == before

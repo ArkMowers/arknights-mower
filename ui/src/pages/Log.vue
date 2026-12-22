@@ -57,6 +57,7 @@ import mastery2 from '@/assets/growth/mastery-2.png?url&no-inline'
 import mastery3 from '@/assets/growth/mastery-3.png?url&no-inline'
 import { usePlanStore } from '@/stores/plan'
 import { queueTaskRoom, queueTaskRows } from '@/utils/taskPresentation'
+import { defaultPause, submitManualTask } from '@/utils/manualTask'
 import { publicAsset } from '@/utils/publicAsset'
 import { useResolvedTheme } from '@/composables/theme'
 import { getDailyStatusItems, hasDailyStatusTasks } from '@/configuration/dailyStatus'
@@ -111,10 +112,50 @@ function set_task_date_hint(key, show) {
 const { clear_legacy_logs, get_tasks, get_running, start_task_polling, stop_task_polling } =
   mower_store
 const axios = inject('axios')
+const submitting_pause = ref(false)
+const checking_pause = ref(false)
+const pause_pending = computed(
+  () =>
+    submitting_pause.value ||
+    checking_pause.value ||
+    task_list.value.some((task) => task.quick_pause)
+)
+watch(
+  task_list,
+  () => {
+    checking_pause.value = false
+  },
+  { flush: 'sync' }
+)
 const cancelling_pause = ref(false)
 const pause_end = computed(() =>
   maintenance_pause.value?.end ? new Date(maintenance_pause.value.end).toLocaleTimeString() : ''
 )
+
+async function pause_now() {
+  if (!running.value || waiting.value || maintenance_pause.value || pause_pending.value) return
+  submitting_pause.value = true
+  try {
+    const result = await submitManualTask(axios, {
+      ...defaultPause,
+      quick_pause: true,
+      time: new Date(),
+      plan: {},
+      meta_data: ''
+    })
+    // 请求结果不明时也要读取提交后的队列，避免旧响应放开重复提交。
+    checking_pause.value = true
+    void get_tasks({ fresh: true })
+    if (!result.success) {
+      db_message.error(result.message)
+      return
+    }
+    db_message.success(`已添加 ${defaultPause.duration_minutes} 分钟的暂停任务`)
+    void get_running()
+  } finally {
+    submitting_pause.value = false
+  }
+}
 
 async function cancel_pause() {
   const id = maintenance_pause.value?.id
@@ -1313,12 +1354,23 @@ const stop_options = computed(() => [
     key: 'restart_resume',
     disabled: !process_control.value?.canRunProcessAction,
     props: { title: '保存配置并重启当前实例，保留原任务队列继续运行。' }
-  }
+  },
+  ...(maintenance_pause.value
+    ? []
+    : [
+        {
+          label: '立即暂停',
+          key: 'pause',
+          disabled: pause_pending.value || waiting.value,
+          props: { title: `直接暂停 ${defaultPause.duration_minutes} 分钟，不提前跑单或换人。` }
+        }
+      ])
 ])
 
 function select_stop_action(key) {
   if (key === 'immediate') return stop()
   if (key === 'after_round') return toggle_round_stop()
+  if (key === 'pause') return pause_now()
   if (key === 'maa') return stop_maa()
   if (key === 'apply_schedule') {
     if (process_control.value?.canApplySchedule) return process_control.value.applySchedule()

@@ -1314,6 +1314,7 @@ class Conf(
             for key in (*identity_fields, "instance_name")
         )
         if identity_changed:
+            profile["mumu_app_index"] = explicit_profile.get("mumu_app_index")
             profile["mumu_manual_serial"] = ""
             profile["mumu_created_timestamp"] = (
                 explicit_profile.get(
@@ -1363,6 +1364,7 @@ class Conf(
             for key in (
                 *identity_fields,
                 "last_serial",
+                "mumu_app_index",
                 "mumu_manual_serial",
                 "mumu_created_timestamp",
             )

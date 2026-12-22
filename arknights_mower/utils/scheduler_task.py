@@ -2,6 +2,7 @@ import copy
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from enum import Enum
+from itertools import groupby
 from typing import Literal
 
 from arknights_mower.solvers.record import get_inventory_counts
@@ -13,6 +14,7 @@ from arknights_mower.utils.dorm_candidates import (
     retained_task_reservations,
     vacant_dorm_slots,
 )
+from arknights_mower.utils.dorm_filling import DormFillPool
 from arknights_mower.utils.dorm_recovery import (
     continuing_roommate,
     has_pending_roommate_readback,
@@ -35,9 +37,7 @@ from arknights_mower.utils.operation_timing import (
 from arknights_mower.utils.operators import TRADE_ORDER_AGENTS, Operator, Operators
 from arknights_mower.utils.resting_priority import (
     RestingTier,
-    bed_takeover_allowed,
     busy_resting_names,
-    crafting_rest_candidates,
     crafting_rest_order,
     has_resting_mood,
     is_full_dorm_filler,
@@ -3223,6 +3223,199 @@ def plan_mood_limit_releases(
     return result
 
 
+def _dorm_bed_groups(beds, locked_rooms=()):
+    """按已开放的床位判断低优位是否提前，临时预约只限制实际分配。"""
+    first = {}
+    for bed in sorted(beds, key=lambda bed: bed.position):
+        first.setdefault(bed.position[0], bed.position)
+    # ordered_dorms 已按生效顺序排好。每间有床的宿舍只贡献一个单回位。
+    separate = any(bed.position != first[bed.position[0]] for bed in beds[: len(first)])
+    for room in locked_rooms:
+        first.pop(room, None)
+
+    def group(bed):
+        room = bed.position[0]
+        if bed.position == first[room]:
+            return room
+        return f"{room}_low" if separate else "ordinary"
+
+    movable = (bed for bed in beds if bed.position[0] in first)
+    return first, [list(group_beds) for _, group_beds in groupby(movable, group)]
+
+
+# 满心情垫位者与空床同级，不为填满前方空床而搬动满心情住客。
+_FILLER_TIER = (int(RestingTier.EXCLUDED) + 1, 0)
+
+
+def _dorm_recovery_rank(data, name, now):
+    if not name:
+        return _FILLER_TIER
+    op = data.operators[name]
+    if (
+        not data.is_free_room_excluded(name)
+        and has_resting_mood(op, now)
+        and resting_mood(op, now) >= op.upper_limit
+    ):
+        return _FILLER_TIER
+    return resting_key(data, name, now)[:2]
+
+
+def _dorm_roster_observed(data):
+    """只在实际驻员和开放床位的恢复记录一致时复用清退后的阵容。"""
+    for bed in data.dorm:
+        if not data.is_effective_free_slot(bed):
+            continue
+        current = data.get_current_operator(*bed.position)
+        name = (
+            current.name if current and data.is_recovery_dorm(bed, current.name) else ""
+        )
+        if bed.name != name:
+            return False
+    return True
+
+
+def _allocate_dorm_beds(projected, beds, actual, previous, first, groups):
+    """先按生效床序分配各组的恢复名额，再在同一组内尽量保留原住客。"""
+    now = getattr(projected, "_projection_now", None) or datetime.now()
+    ranks = {bed.name: _dorm_recovery_rank(projected, bed.name, now) for bed in beds}
+    ranks[""] = _FILLER_TIER
+
+    names = [bed.name for bed in beds if bed.name]
+    names.sort(key=lambda name: resting_key(projected, name, now))
+    names = crafting_rest_order(projected, names)
+    desired = sorted(ranks[bed.name] for bed in beds)
+    allocations = {}
+    quotas = []
+    offset = 0
+    for group in groups:
+        quotas.append(Counter(desired[offset : offset + len(group)]))
+        offset += len(group)
+
+    def retain(group, quota, *, completed_only=False):
+        for bed in group:
+            if bed.position in allocations:
+                continue
+            level = ranks[bed.name]
+            if completed_only and (not bed.name or level != _FILLER_TIER):
+                continue
+            if (
+                bed.name
+                and actual[bed.position] == bed.name
+                and bed.name in names
+                and quota[level]
+            ):
+                allocations[bed.position] = bed.name
+                quota[level] -= 1
+                names.remove(bed.name)
+
+    def fill(group, quota, *, include_fillers=False):
+        vacant = iter(bed for bed in group if bed.position not in allocations)
+        for level, count in sorted(quota.items()):
+            if level == _FILLER_TIER and not include_fillers:
+                continue
+            for _ in range(count):
+                bed = next(vacant)
+                name = next((name for name in names if ranks[name] == level), "")
+                allocations[bed.position] = name
+                quota[level] -= 1
+                if name:
+                    names.remove(name)
+
+    targets = [
+        i
+        for i, group in enumerate(groups)
+        if group[0].position == first[group[0].position[0]]
+    ]
+    ordinary = [i for i in range(len(groups)) if i not in targets]
+    # 满心情住客先保留可用原位，不参与快床补位；更高层级仍可让其让床。
+    for group, quota in zip(groups, quotas):
+        retain(group, quota, completed_only=True)
+    # 配额已经遵循完整配置顺序；同级单回保位，余下目标先于普通床保位补齐。
+    for indices in (targets, ordinary):
+        for index in indices:
+            retain(groups[index], quotas[index])
+        for index in indices:
+            fill(groups[index], quotas[index])
+    # 被未恢复者挤出的满心情垫位者按完整顺序补空，不优先搬去后续单回位。
+    for group, quota in zip(groups, quotas):
+        fill(group, quota, include_fillers=True)
+    if any(allocations[position] != previous[position] for position in first.values()):
+        # 单回归属改变时，高优恢复者按名单顺序，其余同级按缺口重新分配。
+        # 满心情垫位保留兼容原位。
+        remaining = [
+            bed.name for bed in beds if bed.name and ranks[bed.name] != _FILLER_TIER
+        ]
+        allocations = {
+            position: name
+            for position, name in allocations.items()
+            if ranks[name] == _FILLER_TIER
+        }
+        for group in groups:
+            slots = [bed for bed in group if bed.position not in allocations]
+            residents = {actual[bed.position] for bed in slots}
+            remaining.sort(
+                key=lambda name: (
+                    *resting_key(projected, name, now),
+                    name not in residents,
+                )
+            )
+            remaining = crafting_rest_order(projected, remaining)
+            selected, remaining = remaining[: len(slots)], remaining[len(slots) :]
+            for bed in slots:
+                name = actual[bed.position]
+                if name in selected:
+                    allocations[bed.position] = name
+                    selected.remove(name)
+            for bed in slots:
+                if bed.position not in allocations:
+                    allocations[bed.position] = selected.pop(0)
+
+    _prefer_ordinary_provider_beds(projected, beds, allocations, ranks, now)
+    return allocations
+
+
+def _prefer_ordinary_provider_beds(projected, beds, allocations, ranks, now):
+    """同层级交换时尽量让单回提供者避开需要指定目标的床位。"""
+    from arknights_mower.utils.dorm_recovery import (
+        possible_recovery_provider,
+        single_recovery_bed_cost,
+    )
+
+    all_beds = [bed for bed in projected.dorm if projected.is_effective_free_slot(bed)]
+    providers = [
+        name
+        for name in allocations.values()
+        if name
+        and ranks[name] != _FILLER_TIER
+        and possible_recovery_provider(projected, name)
+    ]
+    providers.sort(key=lambda name: resting_key(projected, name, now))
+    placed = set()
+    for name in providers:
+        source = next(bed for bed in beds if allocations[bed.position] == name)
+        destination = next(
+            (
+                bed
+                for bed in beds
+                if allocations[bed.position] not in placed
+                and single_recovery_bed_cost(bed, all_beds)
+                < single_recovery_bed_cost(source, all_beds)
+                and (
+                    not allocations[bed.position]
+                    or resting_tier(projected, allocations[bed.position])
+                    == resting_tier(projected, name)
+                )
+            ),
+            None,
+        )
+        if destination is not None:
+            allocations[source.position], allocations[destination.position] = (
+                allocations[destination.position],
+                name,
+            )
+        placed.add(name)
+
+
 def prioritize_new_dorm_recovery(
     op_data,
     plan,
@@ -3239,19 +3432,16 @@ def prioritize_new_dorm_recovery(
     执行后传入变化房间的原驻员，以当前实读阵容分床，不重放离宿意图。
     只修改投影计划，保留住客集合、预约和真实恢复标记。
     """
-    from arknights_mower.utils.dorm_recovery import (
-        possible_recovery_provider,
-        single_recovery_bed_cost,
-    )
-
-    if (
-        not plan
-        and not preceding_plan
-        and not configuration_changed
-        and not previous_arrangements
-    ):
+    observed = not plan and not preceding_plan and not configuration_changed
+    if observed and not previous_arrangements:
         return plan
-    projected = op_data.project_arrangements([preceding_plan or {}, plan])
+    # 清退已实读，无待执行变更时只读当前阵容。仍有床位预约或记录不同步时
+    # 沿用隔离预演来恢复实际占床，避免把预约人选当成住客。
+    projected = (
+        op_data
+        if observed and _dorm_roster_observed(op_data)
+        else op_data.project_arrangements([preceding_plan or {}, plan])
+    )
     beds = [
         bed
         for bed in projected.ordered_dorms()
@@ -3283,7 +3473,8 @@ def prioritize_new_dorm_recovery(
             or resting_tier(projected, bed.name) == RestingTier.EXCLUDED
         ):
             locked_rooms.add(bed.position[0])
-    beds = [bed for bed in beds if bed.position[0] not in locked_rooms]
+    first, groups = _dorm_bed_groups(beds, locked_rooms)
+    beds = [bed for group in groups for bed in group]
     actual = {
         bed.position: old.name
         if (old := op_data.get_current_operator(*bed.position))
@@ -3299,169 +3490,7 @@ def prioritize_new_dorm_recovery(
     if not configuration_changed and all(previous[b.position] == b.name for b in beds):
         return plan
 
-    # 保留 alpha 显式高优位/低优位的完整顺序；同房普通床为一个同速组。
-    first = {}
-    for bed in sorted(beds, key=lambda bed: bed.position):
-        first.setdefault(bed.position[0], bed.position)
-    groups = []
-    for bed in beds:
-        if (
-            groups
-            and bed.position != first[bed.position[0]]
-            and groups[-1][0].position[0] == bed.position[0]
-            and groups[-1][0].position != first[bed.position[0]]
-        ):
-            groups[-1].append(bed)
-        else:
-            groups.append([bed])
-    now = datetime.now()
-    # 满心情垫位者与空床同级，不能仅为填满前方空床而搬动满心情住客。
-    filler_tier = (int(RestingTier.EXCLUDED) + 1, 0)
-
-    def tier(name):
-        if not name:
-            return filler_tier
-        op = projected.operators[name]
-        if (
-            not projected.is_free_room_excluded(name)
-            and has_resting_mood(op, now)
-            and resting_mood(op, now) >= op.upper_limit
-        ):
-            return filler_tier
-        # 高优名单内的先后也决定单回配额，不能被已有单回位保位覆盖。
-        return resting_key(projected, name, now)[:2]
-
-    names = [bed.name for bed in beds if bed.name]
-    names.sort(key=lambda name: resting_key(projected, name, now))
-    names = crafting_rest_order(projected, names)
-    desired = sorted(tier(bed.name) for group in groups for bed in group)
-    allocations = {}
-    quotas = []
-    offset = 0
-    for group in groups:
-        quotas.append(Counter(desired[offset : offset + len(group)]))
-        offset += len(group)
-
-    def retain(group, quota, *, completed_only=False):
-        for bed in group:
-            if bed.position in allocations:
-                continue
-            level = tier(bed.name)
-            if completed_only and (not bed.name or level != filler_tier):
-                continue
-            if (
-                bed.name
-                and actual[bed.position] == bed.name
-                and bed.name in names
-                and quota[level]
-            ):
-                allocations[bed.position] = bed.name
-                quota[level] -= 1
-                if bed.name:
-                    names.remove(bed.name)
-
-    def fill(group, quota, *, include_fillers=False):
-        vacant = iter(bed for bed in group if bed.position not in allocations)
-        for level, count in sorted(quota.items()):
-            if level == filler_tier and not include_fillers:
-                continue
-            for _ in range(count):
-                bed = next(vacant)
-                name = next((name for name in names if tier(name) == level), "")
-                allocations[bed.position] = name
-                quota[level] -= 1
-                if name:
-                    names.remove(name)
-
-    targets = [
-        i
-        for i, group in enumerate(groups)
-        if group[0].position == first[group[0].position[0]]
-    ]
-    ordinary = [i for i in range(len(groups)) if i not in targets]
-    # 满心情住客先保留可用原位，不参与快床补位；更高层级仍可让其让床。
-    for group, quota in zip(groups, quotas):
-        retain(group, quota, completed_only=True)
-    # 配额已经遵循完整配置顺序；同级单回保位，余下目标先于普通床保位补齐。
-    for index in targets:
-        retain(groups[index], quotas[index])
-    for index in targets:
-        fill(groups[index], quotas[index])
-    for index in ordinary:
-        retain(groups[index], quotas[index])
-    for index in ordinary:
-        fill(groups[index], quotas[index])
-    # 被未恢复者挤出的满心情垫位者按完整顺序补空，不优先搬去后续单回位。
-    for group, quota in zip(groups, quotas):
-        fill(group, quota, include_fillers=True)
-    if any(
-        allocations[groups[index][0].position] != previous[groups[index][0].position]
-        for index in targets
-    ):
-        # 单回归属改变时，高优恢复者按名单顺序，其余同级按缺口重新分配。
-        # 满心情垫位保留兼容原位。
-        remaining = [
-            bed.name for bed in beds if bed.name and tier(bed.name) != filler_tier
-        ]
-        allocations = {
-            position: name
-            for position, name in allocations.items()
-            if tier(name) == filler_tier
-        }
-        for group in groups:
-            slots = [bed for bed in group if bed.position not in allocations]
-            residents = {actual[bed.position] for bed in slots}
-            remaining.sort(
-                key=lambda name: (
-                    *resting_key(projected, name, now),
-                    name not in residents,
-                )
-            )
-            remaining = crafting_rest_order(projected, remaining)
-            selected, remaining = remaining[: len(slots)], remaining[len(slots) :]
-            for bed in slots:
-                name = actual[bed.position]
-                if name in selected:
-                    allocations[bed.position] = name
-                    selected.remove(name)
-            for bed in slots:
-                if bed.position not in allocations:
-                    allocations[bed.position] = selected.pop(0)
-
-    all_beds = [bed for bed in projected.dorm if projected.is_effective_free_slot(bed)]
-    providers = [
-        name
-        for name in allocations.values()
-        if name
-        and tier(name) != filler_tier
-        and possible_recovery_provider(projected, name)
-    ]
-    providers.sort(key=lambda name: resting_key(projected, name, now))
-    placed = set()
-    for name in providers:
-        source = next(bed for bed in beds if allocations[bed.position] == name)
-        destination = next(
-            (
-                bed
-                for bed in beds
-                if allocations[bed.position] not in placed
-                and single_recovery_bed_cost(bed, all_beds)
-                < single_recovery_bed_cost(source, all_beds)
-                and (
-                    not allocations[bed.position]
-                    or resting_tier(projected, allocations[bed.position])
-                    == resting_tier(projected, name)
-                )
-            ),
-            None,
-        )
-        if destination is not None:
-            allocations[source.position], allocations[destination.position] = (
-                allocations[destination.position],
-                name,
-            )
-        placed.add(name)
-
+    allocations = _allocate_dorm_beds(projected, beds, actual, previous, first, groups)
     if (
         not configuration_changed
         and not (op_data.runtime_conf or config.conf).dorm_isolation
@@ -3523,11 +3552,7 @@ def plan_dorm_isolation(
         for bed in projected.ordered_dorms()
         if projected.is_effective_free_slot(bed)
     ]
-    first_positions = {}
-    for bed in beds:
-        first_positions[bed.position[0]] = min(
-            first_positions.get(bed.position[0], bed.position), bed.position
-        )
+    first_positions, allocation_groups = _dorm_bed_groups(beds)
     reserved = set(reserved_slots) | set(op_data.reserved_product_beds)
     protected_names = set(reserved_names)
     explicit_names = {name for row in plan.values() for name in row}
@@ -3572,35 +3597,19 @@ def plan_dorm_isolation(
             for group in config.conf.dorm_isolation
         )
 
-    allocation_groups = []
-    for bed in beds:
-        if (
-            allocation_groups
-            and bed.position != first_positions[bed.position[0]]
-            and allocation_groups[-1][0].position[0] == bed.position[0]
-            and allocation_groups[-1][0].position != first_positions[bed.position[0]]
-        ):
-            allocation_groups[-1].append(bed)
-        else:
-            allocation_groups.append([bed])
-    now = datetime.now()
-
-    def recovery_rank(bed):
-        op = projected.operators.get(bed.name)
-        if (
-            op is None
-            or not projected.is_free_room_excluded(bed.name)
-            and has_resting_mood(op, now)
-            and resting_mood(op, now) >= op.upper_limit
-        ):
-            return int(RestingTier.EXCLUDED) + 1
-        return resting_tier(projected, bed.name)
+    now = getattr(projected, "_projection_now", None) or datetime.now()
+    # 隔离只比较层级，不撤销单回提供者在同层级内为避开目标床所做的交换。
+    ranks = {
+        bed.name: _dorm_recovery_rank(projected, bed.name, now)[0]
+        for bed in beds
+        if bed.name in projected.operators
+    }
 
     def recovery_score():
         return tuple(
             rank
             for group in allocation_groups
-            for rank in sorted(recovery_rank(bed) for bed in group)
+            for rank in sorted(ranks.get(bed.name, _FILLER_TIER[0]) for bed in group)
         )
 
     # 先减少同宿，再按恢复层级选择可行的单回对象；同速普通位不因心情换床。
@@ -3822,6 +3831,142 @@ def try_workshop_tasks(op_data, tasks, *, minimum_mood=22, completed_task=None):
             logger.info("尚无仓库读数，无法核验加工原料及成品库存，跳过任务生成")
 
 
+def plan_dorm_fill(
+    op_data,
+    tasks,
+    *,
+    empty_only=False,
+    reserved_names=(),
+    reserved_slots=(),
+    defer_allocation=False,
+):
+    """生成本轮可执行的补位，不向队列添加任务或修改已有任务。"""
+    now = getattr(op_data, "_projection_now", None) or datetime.now()
+    task_names, task_slots = dorm_task_reservations(op_data, tasks)
+    reserved_names = set(reserved_names)
+    candidate_reserved_names = reserved_names | task_names
+    reserved_slots = set(reserved_slots) | task_slots
+    vacancies = vacant_dorm_slots(op_data, reserved_slots)
+    priority_only = empty_only and not vacancies
+    candidates = dorm_candidates(op_data, candidate_reserved_names, now=now)
+    pool = DormFillPool(op_data, candidates, now)
+    if priority_only:
+        pool.names = [
+            name
+            for name in pool.names
+            if resting_tier(op_data, name) <= RestingTier.PRIORITY_REPLACEMENT
+        ]
+        if not pool.names:
+            return
+    recovery_names = set(pool.names)
+    search_unknown = bool(candidates.unknown) and not priority_only
+    if not pool.names and (not vacancies or not candidates.filling):
+        return
+
+    filling_vacancies = bool(vacancies)
+    arrangement = {}
+    # 先让实读回满者腾床，再按恢复层级从低到高选择让床者。
+    beds_to_visit = sorted(
+        op_data.ordered_dorms(),
+        key=lambda bed: (
+            not is_full_dorm_filler(op_data, bed.name, now),
+            -resting_tier(op_data, bed.name, now) if not filling_vacancies else 0,
+        ),
+    )
+    for bed in beds_to_visit:
+        room, index = bed.position
+        if room in arrangement and arrangement[room][index] != "Current":
+            continue
+        if bed.position in reserved_slots or not op_data.is_effective_free_slot(bed):
+            continue
+        if filling_vacancies and bed.position not in vacancies:
+            continue
+        if not filling_vacancies and not bed.name:
+            continue
+        waiting = pool.pick(
+            bed.position, arrangement, occupied=None if filling_vacancies else bed
+        )
+        if waiting is not None:
+            incoming = waiting
+            pool.names.remove(incoming)
+        elif not filling_vacancies:
+            continue
+        elif search_unknown:
+            # 未知心情统一通过游戏心情升序选人，不能把默认 24 当实读。
+            incoming = "Free"
+        else:
+            incoming = pool.pick_full(bed.position, arrangement)
+            if incoming is None:
+                continue
+            if incoming in op_data.operators:
+                op_data.operators[incoming].dorm_mood_fallback = bed.position[0]
+            else:
+                # 未登记卡片不能成为换班预演的明确姓名；实际选人再登记。
+                incoming = "Free"
+        if filling_vacancies and config.conf.dorm_isolation and incoming != "Free":
+            available = [
+                candidate
+                for candidate in op_data.dorm
+                if candidate.position in vacancies
+                and arrangement.get(
+                    candidate.position[0],
+                    ["Current"] * len(op_data.plan[candidate.position[0]]),
+                )[candidate.position[1]]
+                == "Current"
+            ]
+            selected = min(
+                available,
+                key=lambda candidate: op_data.dorm_isolation_cost(
+                    incoming, *candidate.position, plan=arrangement
+                ),
+            )
+            if selected is not bed:
+                beds_to_visit.append(bed)
+            room, index = selected.position
+            if incoming not in recovery_names:
+                op_data.operators[incoming].dorm_mood_fallback = room
+        arrangement.setdefault(room, ["Current"] * len(op_data.plan[room]))[index] = (
+            incoming
+        )
+
+    if not arrangement:
+        return
+    task = SchedulerTask(
+        time=now,
+        task_plan=arrangement,
+        task_type=TaskTypes.FILL_DORM if filling_vacancies else TaskTypes.NOT_SPECIFIC,
+    )
+    task.dorm_fill_plan = copy.deepcopy(arrangement)
+    if defer_allocation:
+        # 完整换班在合并副表和预约后统一分床，接管和补空床都只交付人选。
+        return task
+    if filling_vacancies:
+        simplify_dorm_fill(task, tasks, now, op_data)
+    if not getattr(task, "simple_dorm_fill", False):
+        task.plan = prioritize_new_dorm_recovery(
+            op_data, task.plan, reserved_slots, reserved_names=reserved_names
+        )
+    isolated = plan_dorm_isolation(
+        op_data, task.plan, reserved_slots, reserved_names=candidate_reserved_names
+    )
+    if isolated != task.plan:
+        fill_names = {name for row in task.dorm_fill_plan.values() for name in row} - {
+            "Current",
+            "Free",
+            "",
+        }
+        task.dorm_fill_plan = {
+            room: [
+                name if name in fill_names or name == "Free" else "Current"
+                for name in row
+            ]
+            for room, row in isolated.items()
+            if room.startswith("dorm")
+        }
+    task.plan = isolated
+    return task
+
+
 def try_add_release_dorm(
     plan,
     time,
@@ -3831,7 +3976,6 @@ def try_add_release_dorm(
     empty_only=False,
     reserved_names=(),
     reserved_slots=(),
-    defer_vacancy_allocation=False,
 ):
     """共用空床与层级接管；不养闲人只控制满心情清退任务创建。"""
     if plan:
@@ -3844,202 +3988,24 @@ def try_add_release_dorm(
         return
 
     try:
-        now = datetime.now()
-        task_names, task_slots = dorm_task_reservations(op_data, tasks)
-        reserved_names = set(reserved_names)
-        candidate_reserved_names = reserved_names | task_names
-        reserved_slots = set(reserved_slots) | task_slots
-        vacancies = vacant_dorm_slots(op_data, reserved_slots)
-        priority_only = empty_only and not vacancies
-        logger.info("检查宿舍空床与恢复接管")
-        candidates = dorm_candidates(op_data, candidate_reserved_names, now=now)
-        recovery_names = sorted(
-            candidates.recovering
-            + [
-                name
-                for name in candidates.estimated_recovering
-                if name in op_data.operators
-            ],
-            key=lambda name: resting_key(op_data, name, now),
+        task = plan_dorm_fill(
+            op_data,
+            tasks,
+            empty_only=empty_only,
+            reserved_names=reserved_names,
+            reserved_slots=reserved_slots,
         )
-        recovery_names = crafting_rest_order(op_data, recovery_names)
-        if priority_only:
-            recovery_names = [
-                name
-                for name in recovery_names
-                if resting_tier(op_data, name) <= RestingTier.PRIORITY_REPLACEMENT
-            ]
-            if not recovery_names:
-                return
-        recovering = recovery_names.copy()
-        estimated_crafters = set(
-            crafting_rest_candidates(op_data, candidates.estimated_recovering)
-        )
-        waiting = next(iter(recovering), None)
-        full = [
-            name
-            for name in candidates.filling
-            if name not in candidates.recovering and name not in candidates.unknown
-        ]
-        search_unknown = bool(candidates.unknown) and not priority_only
-        if waiting is None and not candidates.filling:
+        if task is None:
             return
-
-        filling_vacancies = bool(vacancies)
-        arrangement = {}
-        # 先让实读回满者腾床，再按恢复层级从低到高选择让床者。
-        beds_to_visit = sorted(
-            op_data.ordered_dorms(),
-            key=lambda bed: (
-                not is_full_dorm_filler(op_data, bed.name, now),
-                -resting_tier(op_data, bed.name, now) if not filling_vacancies else 0,
-            ),
-        )
-        for bed in beds_to_visit:
-            room, index = bed.position
-            if room in arrangement and arrangement[room][index] != "Current":
-                continue
-            if bed.position in reserved_slots or not op_data.is_effective_free_slot(
-                bed
-            ):
-                continue
-            if filling_vacancies:
-                if bed.position not in vacancies:
-                    continue
-                occupant = None
-                waiting = next(
-                    (
-                        name
-                        for name in recovering
-                        if op_data.dorm_capacity_allows(
-                            name, bed.position, plan=arrangement
-                        )
-                    ),
-                    None,
-                )
-            else:
-                occupant = op_data.operators.get(bed.name)
-                if (
-                    occupant is None
-                    or (occupant.current_room, occupant.current_index) != bed.position
-                    or op_data.is_free_room_excluded(occupant.name)
-                ):
-                    continue
-                waiting = next(
-                    (
-                        name
-                        for name in recovering
-                        if (
-                            name in candidates.recovering
-                            or name in estimated_crafters
-                            or resting_tier(op_data, name)
-                            <= RestingTier.PRIORITY_REPLACEMENT
-                            or is_full_dorm_filler(op_data, occupant.name, now)
-                        )
-                        and bed_takeover_allowed(op_data, name, occupant.name)
-                        and op_data._slot_takable(bed, requester=name, plan=arrangement)
-                    ),
-                    None,
-                )
-                if waiting is None:
-                    continue
-
-            if waiting is not None:
-                incoming = waiting
-                recovering.remove(incoming)
-                waiting = next(iter(recovering), None)
-            elif search_unknown:
-                # 未知心情统一通过游戏心情升序选人，不能把默认 24 当实读。
-                incoming = "Free"
-            else:
-                incoming = next(
-                    (
-                        name
-                        for name in full
-                        if op_data.dorm_capacity_allows(
-                            name, bed.position, plan=arrangement
-                        )
-                    ),
-                    None,
-                )
-                if incoming is None:
-                    continue
-                full.remove(incoming)
-                if incoming in op_data.operators:
-                    op_data.operators[incoming].dorm_mood_fallback = bed.position[0]
-                else:
-                    # 未登记卡片不能成为换班预演的明确姓名；实际选人再登记。
-                    incoming = "Free"
-            if filling_vacancies and config.conf.dorm_isolation and incoming != "Free":
-                available = [
-                    candidate
-                    for candidate in op_data.dorm
-                    if candidate.position in vacancies
-                    and arrangement.get(
-                        candidate.position[0],
-                        ["Current"] * len(op_data.plan[candidate.position[0]]),
-                    )[candidate.position[1]]
-                    == "Current"
-                ]
-                selected = min(
-                    available,
-                    key=lambda candidate: op_data.dorm_isolation_cost(
-                        incoming, *candidate.position, plan=arrangement
-                    ),
-                )
-                if selected is not bed:
-                    beds_to_visit.append(bed)
-                room, index = selected.position
-                if incoming not in recovery_names:
-                    op_data.operators[incoming].dorm_mood_fallback = room
-            arrangement.setdefault(room, ["Current"] * len(op_data.plan[room]))[
-                index
-            ] = incoming
-
-        if not arrangement:
-            return
-        task = SchedulerTask(
-            time=now,
-            task_plan=arrangement,
-            task_type=TaskTypes.FILL_DORM
-            if filling_vacancies
-            else TaskTypes.NOT_SPECIFIC,
-        )
-        task.dorm_fill_plan = copy.deepcopy(arrangement)
-        if filling_vacancies and defer_vacancy_allocation:
-            # 完整换班在下一轮连同副表和预约分床，此处只交付实际补位意图。
-            tasks.append(task)
-            return
-        if filling_vacancies:
-            simplify_dorm_fill(task, tasks, now, op_data)
-        if not getattr(task, "simple_dorm_fill", False):
-            task.plan = prioritize_new_dorm_recovery(
-                op_data, task.plan, reserved_slots, reserved_names=reserved_names
-            )
-        isolated = plan_dorm_isolation(
-            op_data, task.plan, reserved_slots, reserved_names=candidate_reserved_names
-        )
-        if isolated != task.plan:
-            fill_names = {
-                name for row in task.dorm_fill_plan.values() for name in row
-            } - {"Current", "Free", ""}
-            task.dorm_fill_plan = {
-                room: [
-                    name if name in fill_names or name == "Free" else "Current"
-                    for name in row
-                ]
-                for room, row in isolated.items()
-                if room.startswith("dorm")
-            }
-        task.plan = isolated
         tasks.append(task)
+        filling_vacancies = task.type == TaskTypes.FILL_DORM
         from arknights_mower.utils.task_presentation import (
             build_task_presentation,
             format_task_log_message,
         )
 
         snapshot = build_task_presentation(task, op_data)
-        if not filling_vacancies and not priority_only:
+        if not filling_vacancies and not empty_only:
             header = f"当前没有可用空床，已生成宿舍调整任务「{snapshot['title']}」，执行时间 {task.time}"
         else:
             purpose = "宿舍补位" if filling_vacancies else "高优恢复"
@@ -4107,6 +4073,61 @@ def set_type_enum(value):
     return TaskTypes.NOT_SPECIFIC
 
 
+def _ordinary_room_release(task, targets):
+    return (
+        task.type == TaskTypes.RELEASE_DORM
+        and not getattr(task, "strict_mood_limit", False)
+        and not getattr(task, "product_shift_locked", False)
+        and not task.retains_execution
+        and len(task.plan) == 1
+        and bool(targets)
+        and all(
+            name in ("Current", "Free") for row in task.plan.values() for name in row
+        )
+        and len(targets) == sum(row.count("Free") for row in task.plan.values())
+    )
+
+
+def combine_due_dorm_releases(task, tasks, now, op_data):
+    """只在派发时合并队首同批普通清退，未来任务仍按房间保留预约。"""
+    if len(tasks) < 2 or tasks[0] is not task or task.time > now:
+        return
+    targets, plan = {}, {}
+    for pending in tasks:
+        members = pending.release_dorm_targets()
+        if (
+            pending.time != task.time
+            or not _is_dorm_only_task(pending)
+            or not _ordinary_room_release(pending, members)
+            or _task_has_phase_state(
+                pending, ignored=("release_start", "release_targets")
+            )
+            or any(
+                (op := op_data.operators.get(name)) is None
+                or (op.current_room, op.current_index) != position
+                for name, position in members.items()
+            )
+            or targets.keys() & members.keys()
+            or plan.keys() & pending.plan.keys()
+        ):
+            break
+        targets.update(members)
+        plan.update(pending.plan)
+    if len(plan) < 2:
+        return
+    if _priority_tasks(tasks, op_data):
+        minutes = sum(
+            estimate_dorm_task_minutes(pending, next(iter(pending.plan)), op_data)
+            for pending in tasks[: len(plan)]
+        )
+        if _dorm_deadline(task, tasks, now + timedelta(minutes=minutes), now, op_data):
+            return
+    del tasks[1 : len(plan)]
+    task.plan = plan
+    task.release_targets = targets
+    task.meta_data = ",".join(targets)
+
+
 def merge_release_dorm(tasks, merge_interval, *, previous_tasks=None):
     """同一时间窗口按宿舍合并清退，逐人保留原床位身份。"""
 
@@ -4140,20 +4161,7 @@ def merge_release_dorm(tasks, merge_interval, *, previous_tasks=None):
 
     for task in reversed(tasks):
         targets = task.release_dorm_targets()
-        ordinary = (
-            task.type == TaskTypes.RELEASE_DORM
-            and not getattr(task, "strict_mood_limit", False)
-            and not getattr(task, "product_shift_locked", False)
-            and not task.retains_execution
-            and len(task.plan) == 1
-            and targets
-            and all(
-                name in ("Current", "Free")
-                for row in task.plan.values()
-                for name in row
-            )
-            and len(targets) == sum(row.count("Free") for row in task.plan.values())
-        )
+        ordinary = _ordinary_room_release(task, targets)
         if not ordinary:
             flush()
             chunks.append([task])

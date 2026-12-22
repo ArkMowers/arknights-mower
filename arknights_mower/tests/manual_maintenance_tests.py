@@ -1,7 +1,7 @@
 """手动维护复用公告维护的避让、副表和等待流程，不访问设备或网络。"""
 
 import pickle
-from datetime import timedelta
+from datetime import timedelta, timezone
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock
@@ -102,6 +102,61 @@ def test_authenticated_route_creates_window_without_roster_and_wakes(
     maintenance.io.assert_not_called()
 
 
+def test_quick_pause_is_unique_until_cancelled_and_keeps_planned_pauses(
+    maintenance, monkeypatch
+):
+    from arknights_mower.views import task as route
+
+    app = Flask(__name__)
+    app.token = "test-token"
+    app.register_blueprint(route.task_bp)
+    monkeypatch.setattr(route, "mower_thread", Mock(is_alive=Mock(return_value=True)))
+    client = app.test_client()
+    headers = {"token": "test-token"}
+    solver = maintenance.solver
+    start = maintenance.clock.now()
+
+    def submit(seconds, quick=True, auth=headers):
+        task = {
+            "time": (start + timedelta(seconds=seconds))
+            .astimezone(timezone.utc)
+            .isoformat(timespec="milliseconds"),
+            "task_type": "计划暂停",
+            "duration_minutes": 10,
+            "maintenance_mode": "pause",
+            "plan": {},
+            "meta_data": "",
+        }
+        if quick:
+            task["quick_pause"] = True
+        return client.post("/task", json={"task": task}, headers=auth)
+
+    for auth in ({}, {"token": "wrong"}):
+        assert submit(0, auth=auth).status_code == 403
+        assert solver.tasks == []
+    assert submit(0).text == "添加任务成功！"
+    (first,) = solver.tasks
+    maintenance.clock.current += timedelta(seconds=2)
+    assert submit(2).text != "添加任务成功！"
+    assert solver.tasks == [first]
+    assert first.time == start
+    assert submit(1800, quick=False).text == "添加任务成功！"
+    planned = solver.tasks[-1]
+    queued = client.get("/task", headers=headers).json
+    assert [task.get("quick_pause", False) for task in queued] == [True, False]
+
+    solver.handle_idle_action = Mock()
+    solver._idle_sleep = Mock(
+        side_effect=lambda *args, **kwargs: maintenance.main.cancel_manual_pause(
+            first.maintenance_info.announcement_id
+        )
+    )
+    maintenance.main._handle_maintenance(first.maintenance_info, solver)
+    assert solver.tasks == [planned]
+    assert submit(4).text == "添加任务成功！"
+    assert len(solver.tasks) == 2
+
+
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -112,6 +167,7 @@ def test_authenticated_route_creates_window_without_roster_and_wakes(
         ("duration_minutes", "10"),
         ("duration_minutes", 10081),
         ("maintenance_mode", "unknown"),
+        ("quick_pause", True),
     ],
 )
 def test_route_rejects_invalid_window_without_queue_mutation(

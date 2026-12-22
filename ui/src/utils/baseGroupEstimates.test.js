@@ -159,6 +159,19 @@ describe('基建组合效率估算', () => {
     expect(value(full, '通用制造生产力')).toBe(69)
     expect(full.metrics.some((metric) => /训练|副产品/.test(metric.label))).toBe(false)
   })
+  it.each([
+    [0, 0],
+    [1, 0],
+    [2, 10],
+    [3, 20]
+  ])('%i级办公室下桑葚和絮雨分别提供%i点人间烟火和感知信息', (officeLevel, points) => {
+    const smoke = estimate('smoke', ['桑葚'], { officeLevel })
+    const perception = estimate('perception', ['絮雨'], { officeLevel })
+    expect(value(smoke, '人间烟火')).toBe(points)
+    expect(value(perception, '感知信息')).toBe(points)
+    for (const result of [smoke, perception])
+      expect(value(result, '公招联络速度')).toBe(officeLevel ? 20 : undefined)
+  })
   it('感知信息的来源、转化和公招独立，令夕使用相反心情条件', () => {
     const result = estimate('perception', [
       '迷迭香',
@@ -174,8 +187,18 @@ describe('基建组合效率估算', () => {
     expect(value(result, '感知信息')).toBe(82)
     expect(value(result, '通用制造生产力')).toBe(82)
     expect(value(result, '无声共鸣')).toBe(87)
+    expect(value(result, '塑心·宿舍全员心情恢复')).toBeCloseTo(0.37)
     expect(value(result, '贸易订单效率')).toBe(43)
     expect(value(result, '公招联络速度')).toBe(40)
+  })
+  it('塑心未精二仍为黑键提供无声共鸣，精二群回只按每满5点计算', () => {
+    const locked = estimate('perception', ['黑键', '塑心'], {}, { 塑心: 1 })
+    expect(value(locked, '无声共鸣')).toBe(25)
+    expect(value(locked, '塑心·宿舍全员心情恢复')).toBeUndefined()
+    const alone = estimate('perception', ['塑心', '迷迭香'], { roomResidents: 4 })
+    expect(value(alone, '无声共鸣')).toBe(4)
+    expect(value(alone, '塑心·宿舍全员心情恢复')).toBeCloseTo(0.2)
+    expect(value(estimate('perception', ['塑心']), '塑心·宿舍全员心情恢复')).toBeCloseTo(0.21)
   })
   it('森空岛练度只启用已解锁技能，升级版本不重复计入', () => {
     expect(
@@ -222,7 +245,7 @@ describe('基建组合效率估算', () => {
       trade: 1,
       factories: 5,
       power: 3,
-      recruits: 0,
+      officeLevel: 1,
       dorm: 16,
       sui: 3
     })
@@ -330,6 +353,24 @@ describe('基建组合效率估算', () => {
     expect(value(result, '贸易订单效率')).toBe(129)
     expect(result.details).toContain('孑精一及以上，使用未拥有满练度假设')
   })
+  it.each([
+    [2, 0, '无', 5, 0.35],
+    [3, 0, '无', 6, 0.4],
+    [3, 2, '无', 6, 0.45],
+    [2, 1, '有', 4, 0.3]
+  ])(
+    '%i间实体发电站、精%i流明、其他发电站%s作业平台时按%i间计算群回',
+    (power, phase, platforms, count, recovery) => {
+      const result = estimate(
+        'automation',
+        ['流明', '森蚺', 'Lancet-2', '承曦格雷伊'],
+        { power, platforms },
+        { 流明: phase }
+      )
+      expect(value(result, '计入技能的发电站')).toBe(count)
+      expect(value(result, '流明·宿舍全员心情恢复')).toBeCloseTo(recovery)
+    }
+  )
   it('森蚺只能选一处设施，制造站模式不同时提供中枢的虚拟发电站', () => {
     const names = ['森蚺', '温蒂', '清流', '承曦格雷伊', 'Lancet-2']
     const result = estimate('automation', names, { eunectesRoom: '制造站' })
@@ -536,7 +577,7 @@ describe('基建组合效率估算', () => {
     for (const item of builtinGroups) {
       const names = [...item.core, ...item.support, ...item.accessory]
       const items = roster(names)
-      const input = { dorm: 999, recruits: -5, hours: 'invalid', catRoom: '非法设施' }
+      const input = { dorm: 999, officeLevel: -5, hours: 'invalid', catRoom: '非法设施' }
       const previous = JSON.stringify({ names, items, input })
       const result = estimateGroup(item, names, input, items)
       expect(result.metrics.every((metric) => Number.isFinite(metric.value))).toBe(true)

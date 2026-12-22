@@ -41,6 +41,7 @@ from arknights_mower.utils.config.plan_advanced import (
 from arknights_mower.utils.config_backup import MAX_BACKUP_BYTES, backup_lock
 from arknights_mower.utils.csv_utils import EmptyDataError, parse_cell_num, read_dicts
 from arknights_mower.utils.datetime import get_server_time
+from arknights_mower.utils.device import mumu_windows
 from arknights_mower.utils.device.manager_io import run_command
 from arknights_mower.utils.diagnostic_version import MissingMowerVersionError
 from arknights_mower.utils.diagnostics import (
@@ -67,6 +68,7 @@ from arknights_mower.utils.resource_update_job import ResourceUpdateJob
 from arknights_mower.utils.update_runtime import (
     active_job,
     hidden_console_options,
+    rolling_tasks_allowed,
     state_dir,
     write_json,
 )
@@ -230,6 +232,14 @@ def _cancel_scheduled_start():
         return True
 
 
+def _mumu_maintenance_active():
+    return sys.platform == "win32" and mumu_windows.maintenance_active()
+
+
+def _update_blocks_task_start():
+    return active_job() and not rolling_tasks_allowed()
+
+
 def _run_scheduled_start(timer, generation, start_type="2", startup_ready=None):
     from arknights_mower.utils.config_backup import LocalConfigError
     from arknights_mower.utils.config_profiles import ProfileConflict, check_generation
@@ -250,7 +260,8 @@ def _run_scheduled_start(timer, generation, start_type="2", startup_ready=None):
             return
         if (
             (startup_ready is not None and not startup_ready.is_set())
-            or active_job()
+            or _mumu_maintenance_active()
+            or _update_blocks_task_start()
             or _job_running(maa_update_job)
             or _job_running(maa_resource_update_job)
             or resource_update.running()
@@ -268,7 +279,7 @@ def _run_scheduled_start(timer, generation, start_type="2", startup_ready=None):
         if started:
             _cancel_scheduled_start()
             logger.info("预约时间已到，Mower 开始执行")
-        elif active_job():
+        elif _update_blocks_task_start() or _mumu_maintenance_active():
             _arm_scheduled_start(
                 scheduled_start_at, generation, start_type, 1, startup_ready
             )
@@ -1143,6 +1154,10 @@ def serialize_configuration_requests():
             "/depot/readdepot",
         }
     )
+    # A UAC prompt must not hold the configuration lock. These operations
+    # have no profile data and serialize independently of configuration edits.
+    if request.endpoint == "mumu_ad_settings":
+        return
     refreshes_skland_rewards = request.endpoint == "skland.refresh_rewards"
     if (
         (changes_configuration and not refreshes_skland_rewards)
@@ -1395,6 +1410,54 @@ def not_found(e):
     return {"error": "Not Found"}, 404
 
 
+@app.post("/admin/mumu-ads")
+@require_token
+def mumu_ad_settings():
+    if (
+        not getattr(app, "token", "")
+        or request.environ.get("mower.relay")
+        or request.remote_addr not in {"127.0.0.1", "::1"}
+        or urlparse(request.host_url).hostname not in {"127.0.0.1", "localhost", "::1"}
+        or not request.headers.get("Origin")
+        or not _diagnostic_delete_origin_allowed(request.headers["Origin"])
+    ):
+        abort(403)
+    from arknights_mower.utils.managed_device import settings_managed
+
+    if settings_managed():
+        abort(403)
+    if sys.platform != "win32":
+        return {"message": "仅支持 Windows 版 MuMu。"}, 400
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"action"}:
+        return {"message": "请选择 MuMu 广告操作。"}, 400
+    from arknights_mower.utils.device import mumu_ads
+
+    action = payload["action"]
+    if action not in mumu_ads.ACTIONS:
+        return {"message": "不支持该操作。"}, 400
+
+    try:
+        with ExitStack() as stack:
+            if action != "status":
+                from arknights_mower.__main__ import device_control
+
+                with (
+                    backup_lock,
+                    maa_maintenance_lock,
+                    device_control.configuration_lock,
+                ):
+                    if device_control.active or (
+                        mower_thread and mower_thread.is_alive()
+                    ):
+                        return {"message": "请先停止 Mower 任务并退出 MuMu。"}, 409
+                    stack.enter_context(mumu_windows.maintenance())
+            return mumu_ads.operate(action)
+    except (mumu_ads.AdSettingsError, mumu_windows.ElevationError) as exc:
+        return {"message": str(exc)}, 409
+
+
 @app.route("/device/status", methods=["GET"])
 @require_token
 def device_status():
@@ -1487,6 +1550,8 @@ def device_preflight(provider=None):
                 "error": "manager_owned_setting",
                 "message": "设备连接与性能设置只能在多开管理器中修改",
             }, 403
+    if _mumu_maintenance_active():
+        return {"message": "正在修改 MuMu 设置，请稍后操作设备。"}, 409
     if mower_thread and mower_thread.is_alive():
         return {
             **device_control.settings_status(),
@@ -1518,30 +1583,35 @@ def device_preflight(provider=None):
     except (ValidationError, ValueError) as exc:
         return {"error": "invalid_configuration", "message": str(exc)}, 400
     try:
-        if payload.get("start_manager"):
-            prepared = device_control.prepare_mumu_pro_manager(configuration)
-            if not prepared.ok:
-                return prepared.to_dict()
-        if discovery:
-            return device_control.discover(configuration).to_dict()
-        if start_bound:
-            return device_control.start_bound(
+        with ExitStack() as operation:
+            if sys.platform == "win32":
+                operation.enter_context(mumu_windows.device_operation())
+            if payload.get("start_manager"):
+                prepared = device_control.prepare_mumu_pro_manager(configuration)
+                if not prepared.ok:
+                    return prepared.to_dict()
+            if discovery:
+                return device_control.discover(configuration).to_dict()
+            if start_bound:
+                return device_control.start_bound(
+                    configuration, confirmed_package=confirmed
+                ).to_dict()
+            if provider is not None:
+                launch = {
+                    "avd": device_control.start_avd,
+                    "redroid": device_control.start_redroid,
+                    "genymotion": device_control.start_genymotion,
+                }[provider]
+                return launch(
+                    configuration,
+                    confirmed_instance=payload["confirmed_instance"],
+                    confirmed_package=confirmed,
+                ).to_dict()
+            return device_control.preflight(
                 configuration, confirmed_package=confirmed
             ).to_dict()
-        if provider is not None:
-            launch = {
-                "avd": device_control.start_avd,
-                "redroid": device_control.start_redroid,
-                "genymotion": device_control.start_genymotion,
-            }[provider]
-            return launch(
-                configuration,
-                confirmed_instance=payload["confirmed_instance"],
-                confirmed_package=confirmed,
-            ).to_dict()
-        return device_control.preflight(
-            configuration, confirmed_package=confirmed
-        ).to_dict()
+    except mumu_windows.ElevationError as exc:
+        return {"message": str(exc)}, 409
     except MowerExit:
         return PreflightResult(
             False,
@@ -1586,6 +1656,7 @@ def device_performance_test():
         if (
             shutdown.closing
             or active_job()
+            or _mumu_maintenance_active()
             or device_control.active
             or (mower_thread and mower_thread.is_alive())
             or _job_running(maa_update_job)
@@ -2662,11 +2733,15 @@ def _start_mower(
     if recovery_state is not None and not crash_recovery.status().get("automatic"):
         return False
 
-    if shutdown.closing or active_job():
+    if shutdown.closing or _update_blocks_task_start():
         return False
 
     with maa_maintenance_lock:
-        if shutdown.closing or active_job():
+        if (
+            shutdown.closing
+            or _update_blocks_task_start()
+            or _mumu_maintenance_active()
+        ):
             return False
         if automatic and crash_recovery.cancelled():
             return False
@@ -2769,7 +2844,8 @@ def _retry_after_process_crash(*, preparation_serial=None):
         if (
             (mower_thread and mower_thread.is_alive())
             or shutdown.closing
-            or active_job()
+            or _update_blocks_task_start()
+            or _mumu_maintenance_active()
             or not crash_recovery.status().get("automatic")
         ):
             return False
@@ -2882,7 +2958,7 @@ def stop_after_round():
 @app.route("/stop")
 @require_token
 @save_state
-def stop(*, user_requested=True, preserve_scheduled_start=False):
+def stop(*, user_requested=True, for_update=False, force_restart=False):
     reservation_cancelled = True
     if user_requested:
         from arknights_mower.utils.update_runtime import record_task_stop
@@ -2904,7 +2980,7 @@ def stop(*, user_requested=True, preserve_scheduled_start=False):
     stopped = (
         _wait_mower_stop()
         if user_requested
-        else _stop_mower(preserve_scheduled_start=preserve_scheduled_start)
+        else _stop_mower(for_update=for_update, force_restart=force_restart)
     )
     if not reservation_cancelled:
         return {
@@ -2975,13 +3051,21 @@ def _request_mower_stop(*, preserve_run_intent=False, keep_game=False):
 
 
 def _stop_mower(
-    timeout=10, *, preserve_run_intent=False, preserve_scheduled_start=False
+    timeout=10, *, preserve_run_intent=False, for_update=False, force_restart=False
 ):
     """Let the worker's run boundary restore preparation before it exits."""
     with scheduled_start_lock:
-        _request_mower_stop(preserve_run_intent=preserve_run_intent)
-        if not preserve_run_intent and not preserve_scheduled_start:
-            _cancel_scheduled_start()
+        if for_update:
+            from arknights_mower.utils.software_update import running_trade_order
+
+            with config.run_order_dispatch_lock:
+                if not force_restart and running_trade_order(mower_thread):
+                    return False
+                _request_mower_stop(preserve_run_intent=preserve_run_intent)
+        else:
+            _request_mower_stop(preserve_run_intent=preserve_run_intent)
+            if not preserve_run_intent:
+                _cancel_scheduled_start()
     return _wait_mower_stop(timeout, preserve_run_intent=preserve_run_intent)
 
 

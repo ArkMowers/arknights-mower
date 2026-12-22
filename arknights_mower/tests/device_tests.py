@@ -9,7 +9,9 @@ import pytest
 from arknights_mower.utils import config
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.device.io_budget import device_io_budget
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
+from arknights_mower.utils.recognize import Recognizer
 
 FOCUS_COMMAND = "dumpsys window | grep mCurrentFocus"
 
@@ -237,6 +239,67 @@ def foreground_device(monkeypatch):
     return device, clock
 
 
+@pytest.mark.parametrize("top", [2, 0, 3])
+def test_mumu_foreground_follows_top_display(foreground_device, top):
+    device, _ = foreground_device
+    device._profile.preset_id = "windows.mumu12"
+    game = f"{device.game_package}/Main"
+    launcher = "app.lawnchair/.LawnchairLauncher"
+    device.client.run.return_value = (
+        "  Display: mDisplayId=2 rootTasks=1\n"
+        f"  mCurrentFocus=Window{{abc u0 {game}}}\n"
+        "  Display: mDisplayId=0 rootTasks=4\n"
+        f"  mCurrentFocus=Window{{def u0 {launcher}}}\n"
+        "  Display: mDisplayId=3 rootTasks=0\n"
+        "  mCurrentFocus=null\n"
+        f"  mTopFocusedDisplayId={top}\n"
+    ).encode()
+    assert device.current_focus() == {0: launcher, 2: game, 3: ""}[top]
+    if top == 2:
+        assert device.check_current_focus() is False
+    for entry in device.client.run.call_args_list:
+        command = entry.args[0]
+        assert "mDisplayId" in command and "mTopFocusedDisplayId" in command
+
+
+def test_unfocused_displays_do_not_hide_game_window(foreground_device):
+    device, _ = foreground_device
+    game = f"{device.game_package}/Main"
+    device.client.run.return_value = (
+        "  mCurrentFocus=null\n"
+        f"  mCurrentFocus=Window{{abc u0 {game}}}\n"
+        "  mCurrentFocus=null\n"
+    ).encode()
+    assert device.check_current_focus() is False
+    device.client.run.assert_called_once_with(FOCUS_COMMAND)
+
+
+@pytest.mark.parametrize("main_running", [True, False])
+def test_mumu_restore_requires_more_than_residual_services(
+    foreground_device, monkeypatch, main_running
+):
+    device, _ = foreground_device
+    package = device.game_package
+    game = f"{package}/{config.APP_ACTIVITY_NAME}"
+    launch = config.conf.tap_to_launch_game
+    monkeypatch.setattr(launch, "mode", "custom")
+    monkeypatch.setattr(launch, "command", "monkey -p {package} 1")
+    processes = (
+        f"u0_a40 111 1 S {package}:GP7Service\nu0_a40 222 1 S {package}:GP7Worker\n"
+    )
+    if main_running:
+        processes += f"u0_a40 333 1 S {package}\n"
+    device.client.run.side_effect = [
+        b"mCurrentFocus=Window{foo u0 com.mumu.launcher/.Launcher}\n",
+        processes.encode(),
+        b"",
+        f"mCurrentFocus=Window{{abc u0 {game}}}\n".encode(),
+    ]
+    assert device.check_current_focus() is True
+    expected = f"am start -n {game}" if main_running else f"monkey -p {package} 1"
+    assert device.client.run.call_args_list[2] == call(expected)
+
+
 def test_waits_for_launcher_before_starting_after_bilibili_login(foreground_device):
     device, clock = foreground_device
     app = device.game_package
@@ -310,6 +373,276 @@ def test_unresolved_window_times_out_without_starting(foreground_device):
         FOCUS_COMMAND
     }
     device._connect_once.assert_not_called()
+
+
+MUMU_NULL_FOCUS = (
+    b"  Display: mDisplayId=0 rootTasks=5\n"
+    b"  mCurrentFocus=null\n"
+    b"  mTopFocusedDisplayId=0\n"
+)
+MUMU_HOME = b"ActivityRecord{123 u0 com.mumu.launcher/.Launcher t4}"
+
+
+@pytest.fixture
+def mumu_desktop(foreground_device):
+    device, clock = foreground_device
+    device._profile.preset_id = "windows.mumu12"
+    state = SimpleNamespace(
+        window=MUMU_NULL_FOCUS + b"  mFocusedApp=" + MUMU_HOME + b"\n",
+        activity=b"  mResumedActivity: " + MUMU_HOME + b"\n",
+        processes=b"",
+        starts=[],
+        game_visible=True,
+    )
+
+    def run(command):
+        if command.startswith("dumpsys activity activities"):
+            return state.activity
+        if command.startswith("dumpsys window"):
+            if "mFocusedApp" in command:
+                return state.window
+            if state.starts and state.game_visible:
+                return f"mCurrentFocus=Window{{abc u0 {device.game_package}/Main}}\n".encode()
+            return MUMU_NULL_FOCUS
+        if command.startswith("ps -A"):
+            return state.processes
+        if command == f"am start -n {device.game_package}/{config.APP_ACTIVITY_NAME}":
+            state.starts.append(clock[0])
+            return b"Starting: Intent\n"
+        raise AssertionError(command)
+
+    device.client.run.side_effect = run
+    return device, state
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_mumu_recovers_from_persistent_null_focus(mumu_desktop, running):
+    device, state = mumu_desktop
+    if running:
+        state.processes = f"u0_a40 333 1 S {device.game_package}\n".encode()
+        state.window = MUMU_NULL_FOCUS + b"  mFocusedApp=null\n"
+        state.activity = b"  topResumedActivity=" + MUMU_HOME + b"\n"
+    else:
+        state.activity = state.activity.replace(
+            b"/.Launcher", b"/com.mumu.launcher.Launcher"
+        )
+
+    assert device.check_current_focus() is True
+    assert state.starts == [pytest.approx(15, abs=0.2)]
+    assert device.check_current_focus() is False
+    assert len(state.starts) == 1
+
+
+@pytest.mark.parametrize("change", ["game", "dialog", "display", "activity"])
+def test_mumu_rechecks_after_process_query(mumu_desktop, change):
+    device, state = mumu_desktop
+    run = device.client.run.side_effect
+    queried = False
+
+    def change_during_ps(command):
+        nonlocal queried
+        if command.startswith("ps -A"):
+            queried = True
+        if queried and command.startswith("dumpsys window"):
+            if change == "game":
+                return state.window.replace(
+                    b"mCurrentFocus=null",
+                    f"mCurrentFocus=Window{{abc u0 {device.game_package}/Main}}".encode(),
+                )
+            if change == "dialog":
+                return state.window.replace(
+                    b"null", b"Window{abc u0 Application Error: com.android.systemui}"
+                )
+            if change == "display":
+                return state.window + b"Display: mDisplayId=2 rootTasks=1\n"
+        if queried and change == "activity" and command.startswith("dumpsys activity"):
+            return b"mResumedActivity: ActivityRecord{a u0 other/.App t2}\n"
+        return run(command)
+
+    device.client.run.side_effect = change_during_ps
+    if change == "game":
+        assert device.check_current_focus() is True
+    else:
+        with pytest.raises(DeviceRecoveryError):
+            device.check_current_focus()
+    assert queried
+    assert state.starts == []
+    assert all(
+        c.args[0].startswith(("dumpsys ", "ps -A"))
+        for c in device.client.run.call_args_list
+    )
+
+
+@pytest.mark.parametrize("running", [False, True])
+@pytest.mark.parametrize("stop_during", ["ps -A", "dumpsys activity", "dumpsys window"])
+def test_mumu_stop_during_recheck_prevents_game_start(
+    mumu_desktop, running, stop_during
+):
+    device, state = mumu_desktop
+    if running:
+        state.processes = f"u0_a40 333 1 S {device.game_package}\n".encode()
+    run = device.client.run.side_effect
+    queried = False
+
+    def stop_during_recheck(command):
+        nonlocal queried
+        result = run(command)
+        if command.startswith("ps -A"):
+            queried = True
+        if queried and command.startswith(stop_during):
+            config.stop_mower.set()
+        return result
+
+    device.client.run.side_effect = stop_during_recheck
+    with pytest.raises(MowerExit):
+        device.check_current_focus()
+    assert state.starts == []
+    assert device.client.run.call_args.args[0].startswith(stop_during)
+    device._connect_once.assert_not_called()
+
+
+@pytest.mark.parametrize("regains_focus", [True, False])
+def test_mumu_first_capture_after_external_control(mumu_desktop, regains_focus):
+    device, state = mumu_desktop
+    game = f"{device.game_package}/{config.APP_ACTIVITY_NAME}"
+    record = f"ActivityRecord{{abc u0 {game} t4}}".encode()
+    state.activity = b"  mResumedActivity: " + record + b"\n"
+    state.window = MUMU_NULL_FOCUS + b"  mFocusedApp=" + record + b"\n"
+    state.processes = f"u0_a40 333 1 S {device.game_package}\n".encode()
+    state.game_visible = regains_focus
+    device.check_ui_responsive = MagicMock()
+    device.screencap = MagicMock(return_value=(b"fresh", object(), object()))
+    recog = Recognizer(device)
+    recog.set_frame((b"old", object(), object()))
+    recog.reset_after_external_control()
+
+    if regains_focus:
+        assert recog.screencap == b"fresh"
+        device.screencap.assert_called_once()
+    else:
+        with pytest.raises(DeviceRecoveryError, match="游戏窗口恢复前台超时"):
+            _ = recog.screencap
+        device.screencap.assert_not_called()
+    assert state.starts == [pytest.approx(15, abs=0.2)]
+
+
+@pytest.mark.parametrize("focused_app", ["null", "other", "clone"])
+def test_mumu_game_activity_alone_cannot_trigger_start(mumu_desktop, focused_app):
+    device, state = mumu_desktop
+    game = f"{device.game_package}/{config.APP_ACTIVITY_NAME}"
+    record = f"ActivityRecord{{abc u0 {game} t4}}".encode()
+    state.activity = b"  mResumedActivity: " + record + b"\n"
+    app = {
+        "null": b"null",
+        "other": MUMU_HOME,
+        "clone": record.replace(b" u0 ", b" u10 "),
+    }[focused_app]
+    state.window = MUMU_NULL_FOCUS + b"  mFocusedApp=" + app + b"\n"
+    with pytest.raises(DeviceRecoveryError, match="窗口获得焦点超时"):
+        device.check_current_focus()
+    assert state.starts == []
+
+
+def test_mumu_desktop_does_not_confirm_game_or_repeat_start(mumu_desktop):
+    device, state = mumu_desktop
+    state.game_visible = False
+
+    with pytest.raises(DeviceRecoveryError, match="游戏窗口恢复前台超时"):
+        device.check_current_focus()
+    assert state.starts == [pytest.approx(15, abs=0.2)]
+
+
+@pytest.mark.parametrize(
+    "activity,window",
+    [
+        (b"", None),
+        (
+            b"mResumedActivity: "
+            + MUMU_HOME
+            + b"\ntopResumedActivity=ActivityRecord{abc u0 other/.App t4}",
+            None,
+        ),
+        (
+            b"mResumedActivity: ActivityRecord{123 u10 com.mumu.launcher/.Launcher t4}",
+            None,
+        ),
+        (
+            b"mResumedActivity: ActivityRecord{123 u0 com.android.settings/.Settings t4}",
+            None,
+        ),
+        (None, MUMU_NULL_FOCUS + b"mFocusedApp=ActivityRecord{12 u0 other/.App t1}\n"),
+        (None, MUMU_NULL_FOCUS + b"mFocusedApp=null\nDisplay: mDisplayId=2\n"),
+        (
+            None,
+            MUMU_NULL_FOCUS.replace(b"DisplayId=0\n", b"DisplayId=2\n")
+            + b"mFocusedApp=null\n",
+        ),
+        (
+            None,
+            MUMU_NULL_FOCUS.replace(
+                b"null", b"Window{ab u0 Application Error: com.android.systemui}"
+            )
+            + b"mFocusedApp=null\n",
+        ),
+        (None, b""),
+    ],
+)
+def test_mumu_unconfirmed_desktop_blocks_launch(mumu_desktop, activity, window):
+    device, state = mumu_desktop
+    if activity is not None:
+        state.activity = activity
+    if window is not None:
+        state.window = window
+    with pytest.raises(DeviceRecoveryError, match="窗口获得焦点超时"):
+        device.check_current_focus()
+    assert state.starts == []
+    assert (
+        sum(
+            c.args[0].startswith("dumpsys activity")
+            for c in device.client.run.call_args_list
+        )
+        == 1
+    )
+    assert all(
+        c.args[0].startswith("dumpsys ") for c in device.client.run.call_args_list
+    )
+
+
+@pytest.mark.parametrize("mode", ["custom", "tap"])
+def test_mumu_null_focus_never_runs_custom_command_or_tap(
+    mumu_desktop, monkeypatch, mode
+):
+    device, state = mumu_desktop
+    monkeypatch.setattr(config.conf.tap_to_launch_game, "mode", mode)
+    with pytest.raises(DeviceRecoveryError, match="窗口获得焦点超时"):
+        device.check_current_focus()
+    assert state.starts == []
+    assert all(
+        c.args[0].startswith("dumpsys window") for c in device.client.run.call_args_list
+    )
+
+
+def test_mumu_shorter_caller_deadline_blocks_desktop_recovery(
+    mumu_desktop, foreground_device
+):
+    device, state = mumu_desktop
+    _, clock = foreground_device
+
+    def remaining():
+        if clock[0] >= 10:
+            raise DeviceRecoveryError("调用方超时")
+        return 10 - clock[0]
+
+    with (
+        pytest.raises(DeviceRecoveryError, match="调用方超时"),
+        device_io_budget(remaining),
+    ):
+        device.check_current_focus()
+    assert clock[0] == pytest.approx(10)
+    assert state.starts == []
+    assert all(
+        c.args[0].startswith("dumpsys window") for c in device.client.run.call_args_list
+    )
 
 
 class TestDroidCastConnectionOrdering(unittest.TestCase):

@@ -218,16 +218,18 @@ def test_base_conditions_use_facility_counts_office_and_highest_dorm_level():
         "trade": 2,
         "factories": 5,
         "power": 2,
+        "officeLevel": 2,
         "recruits": 1,
         "reception": 3,
         "dormLevel": 3,
     }
 
 
-@pytest.mark.parametrize("level,slots", [(1, 0), (2, 1), (3, 2)])
+@pytest.mark.parametrize("level,slots", [(0, 0), (1, 0), (2, 1), (3, 2)])
 def test_extra_recruitment_slots_exclude_initial_slots(level, slots):
     assert module.parse_base_conditions({"hire": {"level": level}}) == {
-        "recruits": slots
+        "officeLevel": level,
+        "recruits": slots,
     }
 
 

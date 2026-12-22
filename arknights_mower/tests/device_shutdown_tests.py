@@ -3,7 +3,8 @@
 import importlib
 import unittest
 from threading import Event
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from arknights_mower.solvers import record
 from arknights_mower.utils import config, crash_recovery
@@ -28,6 +29,69 @@ class DeviceShutdownTests(unittest.TestCase):
             response = self.client.get("/stop", headers=self.headers)
             self.assertEqual(response.get_data(as_text=True), "true")
             self.assertTrue(config.stop_mower.is_set())
+
+    def test_stop_requires_instance_token_before_snapshot_or_cancellation(self):
+        with patch.object(self.server.app, "token", "current", create=True):
+            for headers in ({}, {"token": "other"}):
+                self.assertEqual(
+                    self.client.get("/stop", headers=headers).status_code, 403
+                )
+            record.current_state.assert_not_called()
+            self.assertFalse(config.stop_mower.is_set())
+            response = self.client.get("/stop", headers={"token": "current"})
+            self.assertEqual(response.get_data(as_text=True), "true")
+            self.assertTrue(config.stop_mower.is_set())
+
+    def test_order_dispatched_after_update_poll_defers_stop_until_restored(self):
+        from arknights_mower import __main__ as main
+        from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+        from arknights_mower.utils.software_update import running_trade_order
+
+        order = SchedulerTask(task_type=TaskTypes.RUN_ORDER)
+        scheduler = SimpleNamespace(task=order, sleeping=True)
+        thread = self.server.mower_thread = Mock(is_alive=lambda: True)
+        with (
+            patch.object(main, "base_scheduler", scheduler),
+            self.server.app.test_request_context(headers=self.headers),
+            patch.object(self.server, "_wait_mower_stop", return_value=True) as wait,
+            patch.object(self.server, "_cancel_scheduled_start") as cancel,
+        ):
+            self.assertFalse(running_trade_order(thread))
+            scheduler.sleeping = False
+            for restoring in (False, True):
+                order.run_order_restore_pending = restoring
+                self.assertEqual(
+                    self.server.stop(user_requested=False, for_update=True), "false"
+                )
+                self.assertFalse(config.stop_mower.is_set())
+                wait.assert_not_called()
+            scheduler.task = None
+            self.assertEqual(
+                self.server.stop(user_requested=False, for_update=True), "true"
+            )
+            self.assertTrue(config.stop_mower.is_set())
+            wait.assert_called_once()
+            cancel.assert_not_called()
+
+    def test_confirmed_restart_stops_active_order_without_cancelling_reservation(self):
+        with (
+            self.server.app.test_request_context(headers=self.headers),
+            patch(
+                "arknights_mower.utils.software_update.running_trade_order",
+                return_value=True,
+            ),
+            patch.object(self.server, "_wait_mower_stop", return_value=True) as wait,
+            patch.object(self.server, "_cancel_scheduled_start") as cancel,
+        ):
+            self.assertEqual(
+                self.server.stop(
+                    user_requested=False, for_update=True, force_restart=True
+                ),
+                "true",
+            )
+            self.assertTrue(config.stop_mower.is_set())
+            wait.assert_called_once()
+            cancel.assert_not_called()
 
     def test_process_exit_rejects_new_and_scheduled_starts(self):
         shutdown = Shutdown()

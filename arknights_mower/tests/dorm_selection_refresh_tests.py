@@ -9,7 +9,8 @@ from arknights_mower.solvers import base_mixin
 from arknights_mower.solvers.base_mixin import AgentSelectionPageChanged
 from arknights_mower.tests import dorm_empty_release_tests
 from arknights_mower.utils import resting_priority
-from arknights_mower.utils.operators import Operator
+from arknights_mower.utils.operators import Dormitory, Operator
+from arknights_mower.utils.plan import Room
 from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
@@ -382,3 +383,224 @@ def test_planned_trade_operator_replaced_when_selection_card_crosses_entry_limit
 
     assert plan == selected and plan[-1] == "陈"
     assert data.dorm_mood_estimates["但书"][0] == 21
+
+
+def test_first_page_does_not_unreserve_live_task(solver, monkeypatch):
+    from arknights_mower.solvers import base_schedule
+
+    instance, _ = solver
+    instance.op_data.operators["红"].mood = 8
+    tasks = []
+    try_add_release_dorm({}, None, instance.op_data, tasks)
+    (instance.task,) = tasks
+    row = instance.task.plan[ROOM]
+    assert row[4] == "红"
+    instance.tasks = [instance.task]
+    reserve = base_schedule.dorm_task_reservations
+
+    def check_plan(*args, **kwargs):
+        assert instance.task.plan[ROOM][4] == "红"
+        return reserve(*args, **kwargs)
+
+    monkeypatch.setattr(base_schedule, "dorm_task_reservations", check_plan)
+    first_page(instance, monkeypatch, {"红": 7})
+    review = instance.refresh_dorm_selection_candidates(row, ROOM)
+    assert review is not None
+    instance.prepare_dorm_selection(row, ROOM, review=review)
+    assert row[4] == "红"
+
+
+@pytest.mark.parametrize(
+    "protected", ["backup", "moved", "fixed", "leaving", "transfer"]
+)
+def test_named_arrangement_is_not_a_fill_candidate(solver, monkeypatch, protected):
+    instance, selected = solver
+    cached_idle(instance, monkeypatch)
+    row = selected[:4] + ["陈"]
+    task = SchedulerTask(task_type=TaskTypes.SHIFT_OFF, task_plan={ROOM: row})
+    instance.task = task
+    if protected == "backup":
+        task.dorm_fill_plan = {ROOM: row.copy()}
+        task.backup_explicit_slots = {(ROOM, 4)}
+    elif protected == "moved":
+        task.dorm_fill_plan = {ROOM: ["Current"] * 4 + ["红"]}
+    elif protected in {"leaving", "transfer"}:
+        source = "meeting" if protected == "leaving" else "dormitory_2"
+        op = instance.op_data.operators["陈"]
+        op.current_room, op.current_index = source, 0
+        task.plan[source] = ["银灰" if protected == "leaving" else "Free"]
+        task.dorm_fill_plan = {ROOM: row.copy()}
+    first_page(instance, monkeypatch, {"伊芙利特": 1, "陈": 10})
+    assert instance.refresh_dorm_selection_candidates(row, ROOM) is None
+    assert row[4] == "陈"
+    instance.scan_agent.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "reason", ["reserved", "expired", "full", "working", "exhausted"]
+)
+def test_shift_rejects_stale_named_takeover_without_another_measured_candidate(
+    solver, reason
+):
+    instance, selected = solver
+    data = instance.op_data
+    data.operators["红"].time_stamp = None
+    data.config.resting_priority_replacement = ["红"]
+    data.dorm_mood_estimates["红"] = (8, datetime.now())
+    data.operators["空爆"].mood = 8
+    tasks = []
+    try_add_release_dorm({}, None, data, tasks)
+    (instance.task,) = tasks
+    instance.task.type = TaskTypes.SHIFT_OFF
+    row = instance.task.plan[ROOM]
+    row[:4] = selected[:4]
+    assert row[-1] == "红"
+    if reason == "reserved":
+        instance.tasks = [instance.task, SchedulerTask(task_plan={"meeting": ["红"]})]
+    elif reason in {"expired", "exhausted"}:
+        data.idle_dorm_search_exhausted = reason == "exhausted"
+        data.dorm_mood_estimates["红"] = (8, datetime.now() - timedelta(hours=2))
+    elif reason == "working":
+        data.operators["红"].current_room = "room_1_1"
+    else:
+        data.dorm_mood_estimates["红"] = (24, datetime.now())
+    review = instance.refresh_dorm_selection_candidates(row, ROOM)
+    instance.prepare_dorm_selection(row, ROOM, review=review)
+    assert row == selected
+    instance.scan_agent.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["none", "reserve", "readback", "new_idle", "lost_sample", "retry", "page_exit"],
+)
+def test_batch_reuses_only_eligible_first_page_candidates(solver, monkeypatch, change):
+    instance, _ = solver
+    data = instance.op_data
+    cached_idle(instance, monkeypatch)
+    data.update_detail("空爆", 24, "", -1, True)
+    second = "dormitory_2"
+    data.plan[second] = [Room("Free", "", [])]
+    data.dorm.append(Dormitory((second, 0)))
+    data.add(Operator("梅", "", mood=12, time_stamp=datetime.now()))
+    monkeypatch.setattr(
+        resting_priority, "agent_list", [*data.operators, "伊芙利特", "夜刀"]
+    )
+    task = SchedulerTask(
+        task_type=TaskTypes.SHIFT_OFF,
+        task_plan={ROOM: ["Current"] * 4 + ["陈"], second: ["梅"]},
+    )
+    task.dorm_fill_plan = {room: names.copy() for room, names in task.plan.items()}
+    instance.task, instance.tasks = task, [task]
+    instance._read_arrangement_order_times = MagicMock()
+    moods = {"伊芙利特": 1, "夜刀": 2}
+    pages = first_page(instance, monkeypatch, moods)
+    visited = []
+
+    def arrange(new_plan, room, plan, **kwargs):
+        row = plan[room]
+        review = instance.refresh_dorm_selection_candidates(row, room)
+        if room == second and change == "page_exit":
+            raise AgentSelectionPageChanged("离开选人页")
+        if room == second and change == "retry":
+            assert pages.count([]) == 1
+            moods["夜刀"] = 24
+            review = instance.refresh_dorm_selection_candidates(row, room)
+        instance.prepare_dorm_selection(row, room, review=review)
+        name = row[-1]
+        visited.append(name)
+        data.update_detail(name, len(visited), room, len(row) - 1, True)
+        del plan[room]
+        if len(visited) == 1:
+            if change == "reserve":
+                instance.tasks.append(SchedulerTask(task_plan={"meeting": ["夜刀"]}))
+            elif change == "readback":
+                data.update_detail("夜刀", 24, "", -1, True)
+                moods["夜刀"] = 24
+            elif change == "new_idle":
+                data.update_detail("红", 1, "", -1, True)
+            elif change == "lost_sample":
+                data.dorm_mood_estimates.pop("夜刀")
+                moods["夜刀"] = 24
+        return new_plan
+
+    instance.agent_arrange_room = arrange
+    if change == "page_exit":
+        with pytest.raises(AgentSelectionPageChanged):
+            instance.agent_arrange(task.plan)
+        assert not hasattr(instance, "_dorm_fill_page")
+        assert task.plan == {second: ["梅"]}
+        assert instance.tasks == [task]
+        change = "resume"
+        instance.agent_arrange(task.plan)
+        assert pages.count([]) == 2
+        assert not task.plan
+        return
+    instance.agent_arrange(task.plan)
+    assert not hasattr(instance, "_dorm_fill_page")
+    # 首床实际选了伊芙利特，空出的陈比梅更需要恢复。
+    expected = {"none": "夜刀", "new_idle": "红"}.get(change, "陈")
+    assert visited == ["伊芙利特", expected]
+    assert pages.count([]) == (1 if change == "none" else 2)
+    assert not task.plan
+
+
+def test_later_explicit_assignment_does_not_inherit_old_fill_slot(solver, monkeypatch):
+    instance, selected = solver
+    cached_idle(instance, monkeypatch)
+    row = instance.task.plan[ROOM]
+    instance.preserve_resting_crafters(row, ROOM)
+    assert row[-1] == "陈"
+    instance.op_data.add(Operator("梅", "", mood=9, time_stamp=datetime.now()))
+    row[-1] = "梅"
+    first_page(instance, monkeypatch, {"伊芙利特": 1})
+    assert instance.refresh_dorm_selection_candidates(row, ROOM) is None
+    assert row == [*selected[:4], "梅"]
+    instance.scan_agent.assert_not_called()
+
+
+@pytest.mark.parametrize("first", ["vacant", "occupied"])
+def test_free_slot_cannot_take_a_planned_candidate_from_another_bed(
+    solver, monkeypatch, first
+):
+    instance, selected = solver
+    data = instance.op_data
+    data.plan[ROOM][3] = Room("Free", "", [])
+    resident = data.operators["桃金娘"]
+    resident.operator_type = "low"
+    resident.room = ""
+    if first == "vacant":
+        resident.current_room, resident.current_index = "", -1
+    data.dorm.append(Dormitory((ROOM, 3), "桃金娘" if first == "occupied" else ""))
+    data.config.resting_priority_replacement = ["红"]
+    data.operators["红"].mood = 10
+    data.operators["空爆"].mood = 8
+    data.add(Operator("陈", "", mood=12, time_stamp=datetime.now()))
+    row = [*selected[:3], "陈", "红"]
+    task = SchedulerTask(task_type=TaskTypes.SHIFT_OFF, task_plan={ROOM: row})
+    task.dorm_fill_plan = {ROOM: ["Current"] * 3 + ["陈", "红"]}
+    instance.task, instance.tasks = task, [task]
+    first_page(instance, monkeypatch, {"红": 8, "陈": 10})
+    review = instance.refresh_dorm_selection_candidates(row, ROOM)
+    instance.prepare_dorm_selection(row, ROOM, review=review)
+    assert row[3:] == ["陈", "红"]
+    assert task.plan[ROOM] == row
+
+
+def test_reallocated_vacancy_rechecks_original_filler_by_name(solver, monkeypatch):
+    instance, _ = solver
+    cached_idle(instance, monkeypatch)
+    data = instance.op_data
+    data.update_detail("空爆", 24, "", -1, True)
+    row = ["Current"] * 4 + ["陈"]
+    instance.task = SchedulerTask(task_type=TaskTypes.FILL_DORM, task_plan={ROOM: row})
+    # 优先级分配把计划补入另一间宿舍的陈调到这里，简化补位仍需原名单。
+    original = {"dormitory_2": ["Current"] * 4 + ["陈"]}
+    instance.task.dorm_fill_plan = {
+        room: names.copy() for room, names in original.items()
+    }
+    first_page(instance, monkeypatch, {"伊芙利特": 1})
+    review = instance.refresh_dorm_selection_candidates(row, ROOM)
+    instance.prepare_dorm_selection(row, ROOM, review=review)
+    assert row[-1] == "伊芙利特"
+    assert instance.task.dorm_fill_plan == original

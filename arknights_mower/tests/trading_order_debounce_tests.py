@@ -104,6 +104,27 @@ def test_accept_order_passes_known_room_and_device_to_order_recognition(
     )
 
 
+def test_collection_only_rechecks_first_order_and_collects_remaining_orders():
+    solver = object.__new__(base.BaseSchedulerSolver)
+    solver.task = SimpleNamespace(
+        type=TaskTypes.RUN_ORDER, meta_data="room_1_1", run_order_collect_only=True
+    )
+    solver._cache_facility_state_from_current_page = MagicMock()
+    solver.recog = MagicMock(w=1920, h=1080)
+    solver.order_reader = MagicMock()
+    solver.tap = MagicMock()
+    solver.sleep = MagicMock()
+    ready = (500, 700)
+    solver.find = MagicMock(side_effect=[ready, None, ready, ready, ready, None])
+
+    assert solver.accept_order() is True
+
+    solver.sleep.assert_called_once_with(0.5)
+    assert solver.tap.call_count == 2
+    solver.recog.save_screencap.assert_not_called()
+    solver.order_reader.save.assert_not_called()
+
+
 def test_accept_order_accepts_drone_room_without_run_order_task():
     solver = object.__new__(base.BaseSchedulerSolver)
     solver.task = None

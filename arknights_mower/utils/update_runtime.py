@@ -35,10 +35,32 @@ def installation_root():
     return executable.parent
 
 
+# 打包版和源码版均携带此文件。旧目标缺少协议标记时沿用统一重启。
+ROLLING_UPDATE_PROTOCOL = 1
+
+
+def update_root():
+    """更新、实例登记和配置共享安装身份，代码与 OCR 使用实际运行目录。"""
+    root = os.environ.get("MOWER_ROLLING_INSTALL")
+    return Path(root) if root else installation_root()
+
+
+def rolling_tasks_allowed():
+    """仅放行已由本次滚动更新启动的实例，其他维护操作仍受更新锁保护。"""
+    job = os.environ.get("MOWER_ROLLING_JOB")
+    if not job or job != os.environ.get("MOWER_RESTART_JOB"):
+        return False
+    active = state_dir() / "active"
+    return (
+        read_json(active / "owner.json", {}).get("id") == job
+        and read_json(active / "rolling.json", {}).get("id") == job
+    )
+
+
 def state_dir(root=None):
     from .path import get_path
 
-    root = Path(root or installation_root()).resolve()
+    root = Path(root or update_root()).resolve()
     key = hashlib.sha256(os.fsencode(root)).hexdigest()[:20]
     return get_path("@app/tmp/updates", space="") / key
 
@@ -503,6 +525,24 @@ def submission_lock(directory):
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 
+def claim_rolling_shutdown(registration, job):
+    """停任务前认领退出请求，与安装器撤回请求互斥。"""
+    request = registration.request
+    if not job:
+        return request.is_file()
+    active = registration.directory / "active"
+    if read_json(active / "rolling.json", {}).get("id") != job:
+        return request.is_file()
+    try:
+        with submission_lock(registration.directory):
+            if read_json(request, {}).get("job") != job:
+                return False
+            write_json(active / "claimed" / request.name, {"job": job})
+            return True
+    except LockBusyError:
+        return False
+
+
 @contextmanager
 def manager_maintenance_lock(directory=None):
     """Keep software replacement separate from native manager maintenance."""
@@ -748,6 +788,7 @@ class RuntimeRegistration:
         self.request = self.directory / "shutdown" / f"{self.id}.json"
         self.running = running or (lambda: False)
         self.idle = lambda: False
+        self.running_trade_order = lambda: False
         self.relay_status = None
         self.closed = threading.Event()
         self._publication_lock = threading.Lock()
@@ -758,7 +799,8 @@ class RuntimeRegistration:
             "space": str(space or ""),
             "name": name,
             "port": port,
-            "root": str(installation_root()),
+            "root": str(update_root()),
+            "rolling_job": os.environ.get("MOWER_ROLLING_JOB", ""),
             "data_dir": os.environ.get("MOWER_DATA_DIR", ""),
             "executable": sys.executable,
             "argv": list(sys.argv),
@@ -804,6 +846,7 @@ class RuntimeRegistration:
             self.record.update(
                 running=bool(self.running()),
                 idle=bool(self.idle()),
+                running_trade_order=bool(self.running_trade_order()),
                 heartbeat=time.time(),
             )
             if self.relay_status is not None:
@@ -843,10 +886,31 @@ class RuntimeRegistration:
         if not self.request.exists():
             return False
         request = read_json(self.request, {})
+        if (
+            request.get("job")
+            and self.running_trade_order()
+            and not (
+                request.get("force_restart") is True
+                and self.force_restart_requested(self.software_update_shutdown_job())
+            )
+        ):
+            return False
         return (
             not request.get("idle_only")
             or self.record["kind"] != "instance"
             or bool(self.idle())
+        )
+
+    def force_restart_requested(self, job):
+        if not job:
+            return False
+        request = read_json(self.request, {})
+        return (
+            request.get("job") == job
+            and request.get("force_restart") is True
+            and not request.get("idle_only")
+            and read_json(self.directory / "active/force-restart.json", {}).get("id")
+            == job
         )
 
     def automatic_shutdown_requested(self):
@@ -916,6 +980,13 @@ def hidden_console_options():
 
 def launch_environment(record, job_id="", background=False):
     env = os.environ.copy()
+    for key in (
+        "MOWER_ROLLING_JOB",
+        "MOWER_ROLLING_INSTALL",
+        "MOWER_ROLLING_COMMIT",
+        "MOWER_ROLLING_DATA",
+    ):
+        env.pop(key, None)
     env.pop("MOWER_RECOVERY_RUN", None)
     env.pop("MOWER_UPDATE_REPLAN", None)
     env.pop("MOWER_UPDATE_TASK_STOPPED", None)

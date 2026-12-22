@@ -232,6 +232,45 @@ def test_order_wait_reopens_after_late_map_and_during_countdown_then_collects(tr
     assert state.scene == Scene.ORDER_LIST
 
 
+@pytest.mark.parametrize("stabilizes", [True, False])
+def test_order_collection_rechecks_flickering_ready_before_recording(trade, stabilizes):
+    solver, state = trade
+    state.scene = Scene.ORDER_LIST
+    solver.recog.gray = Mock(shape=(1080, 1920))
+    solver.digit_reader = Mock()
+    solver.digit_reader.get_time.return_value = "00:00:05"
+    find = solver.find
+    frames = []
+
+    def observe(name, **kwargs):
+        if name == "order_ready":
+            if solver.tap.called:
+                return None
+            frames.append(solver.recog.update.call_count)
+            state.ready = len(frames) % 2 == 1 or (stabilizes and state.now >= 1)
+        return find(name, **kwargs)
+
+    solver.find = observe
+    solver.tap = Mock()
+    solver.order_reader.has_distinct_buff.return_value = True
+
+    assert solver.accept_order(verify=True) is stabilizes
+
+    if stabilizes:
+        assert state.now == 1
+        solver.tap.assert_called_once_with((480, 270), interval=0.5)
+        solver.recog.save_screencap.assert_called_once_with("run_order")
+        solver.order_reader.save.assert_called_once()
+        solver.digit_reader.get_time.assert_not_called()
+    else:
+        assert state.now == 3.5
+        solver.tap.assert_not_called()
+        solver.recog.save_screencap.assert_not_called()
+        solver.order_reader.save.assert_not_called()
+        solver.digit_reader.get_time.assert_called_once()
+    assert frames[0] < frames[1]
+
+
 def test_order_collection_does_not_click_an_unverified_room(trade):
     solver, state = trade
     state.scene = Scene.ORDER_LIST

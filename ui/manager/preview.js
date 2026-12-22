@@ -1,11 +1,15 @@
 import { createApp, h } from 'vue'
 import ManagerApp from './ManagerApp.vue'
+import { createMumuAdPreview } from '../preview/mumuAds'
 
 if (!import.meta.env.DEV || import.meta.env.MODE !== 'manager-preview') {
   throw new Error('管理器示例仅供本地 manager-preview 模式使用')
 }
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
+const params = new URLSearchParams(location.search)
+const windowsMumu = params.get('device') === 'mumu'
+const running = params.get('run') === 'idle' ? [] : [1, 3, 4]
 const rows = [
   '日常基建',
   '小号 · 官服',
@@ -20,11 +24,11 @@ const rows = [
   path: idx === 7 ? '' : `/Mower/instances/account-${idx + 1}`,
   token: '',
   port: 5800 + idx,
-  state: [1, 3, 4].includes(idx) ? 'running' : 'stopped',
-  editable: ![1, 3, 4].includes(idx),
-  can_start: ![1, 3, 4, 7].includes(idx),
-  can_stop: [1, 3, 4].includes(idx),
-  can_open_browser: [1, 3, 4].includes(idx),
+  state: running.includes(idx) ? 'running' : 'stopped',
+  editable: !running.includes(idx),
+  can_start: !running.includes(idx) && idx !== 7,
+  can_stop: running.includes(idx),
+  can_open_browser: running.includes(idx),
   reason: idx === 7 ? '尚未选择保存目录' : '',
   start_automatically: idx < 5
 }))
@@ -38,8 +42,12 @@ const textField = (key, label, group = '模拟器与设备', kind = 'text', extr
 const select = (key, label, options, group) => textField(key, label, group, 'select', { options })
 const fields = [
   select('device.preset_id', '模拟器预设', [
-    ['macos.mumu_pro', 'MuMu Pro'],
-    ['macos.bluestacks_air', 'BlueStacks Air'],
+    ...(windowsMumu
+      ? [['windows.mumu12', 'MuMu 12']]
+      : [
+          ['macos.mumu_pro', 'MuMu Pro'],
+          ['macos.bluestacks_air', 'BlueStacks Air']
+        ]),
     ['manual.other', '其他模拟器'],
     ['manual.physical', '实体设备']
   ]),
@@ -49,6 +57,11 @@ const fields = [
   textField('device.adb_path', 'ADB 程序', '模拟器与设备', 'file'),
   textField('device.instance_id', '模拟器实例编号'),
   textField('device.instance_name', '模拟器实例名称'),
+  textField('device.mumu_app_index', 'MuMu 应用分身编号', '模拟器与设备', 'integer', {
+    nullable: true,
+    min: 0,
+    max: 2147483638
+  }),
   textField('device.last_serial', 'ADB 连接地址'),
   select('device.game_package', '游戏包名', [
     ['com.hypergryph.arknights', '官服'],
@@ -62,6 +75,7 @@ const fields = [
     '截图后端',
     [
       ['droidcast', 'DroidCast'],
+      ['mumu_ipc', 'MuMu 截图增强'],
       ['adb', 'ADB'],
       ['custom', '自定义命令']
     ],
@@ -72,6 +86,7 @@ const fields = [
     '触控后端',
     [
       ['scrcpy', 'scrcpy'],
+      ['mumu_ipc', 'MuMu 自带触控'],
       ['adb', 'ADB']
     ],
     '截图与触控'
@@ -112,14 +127,14 @@ const fields = [
   ),
   textField('maa_path', 'MAA 安装目录', 'MAA', 'directory')
 ]
-const shared = {
-  'device.preset_id': 'macos.mumu_pro',
-  'device.installation_path': '/Applications/MuMuPlayer.app',
+let shared = {
+  'device.preset_id': windowsMumu ? 'windows.mumu12' : 'macos.mumu_pro',
+  'device.installation_path': windowsMumu ? 'C:/MuMuPlayer' : '/Applications/MuMuPlayer.app',
   'device.manager_path': '',
   'device.config_path': '',
   'device.adb_path': '',
-  'device.screenshot_backend': 'droidcast',
-  'device.touch_backend': 'scrcpy',
+  'device.screenshot_backend': windowsMumu ? 'mumu_ipc' : 'droidcast',
+  'device.touch_backend': windowsMumu ? 'mumu_ipc' : 'scrcpy',
   'device.recovery_timeout': 180,
   'device.recovery_attempts': 3,
   'droidcast.rotate': false,
@@ -128,11 +143,51 @@ const shared = {
   'tap_to_launch_game.mode': 'adb',
   close_simulator_when_idle: false,
   startup_mode: 'window',
-  maa_path: '/Applications/MAA.app'
+  maa_path: windowsMumu ? 'C:/MAA' : '/Applications/MAA.app'
 }
+const commonGroups = {
+  'device.preset_id': '模拟器模板',
+  'device.config_path': '模拟器模板',
+  模拟器与设备: '程序位置',
+  截图与触控: '连接方式',
+  MAA: '程序位置'
+}
+const commonFields = fields
+  .filter(({ key }) => Object.hasOwn(shared, key))
+  .map((field) => ({
+    ...field,
+    group: commonGroups[field.key] ?? commonGroups[field.group] ?? field.group,
+    shared_connection: !['startup_mode', 'maa_path'].includes(field.key),
+    default: shared[field.key]
+  }))
+commonFields.push(
+  {
+    ...select(
+      'instance_page_mode',
+      '实例页面打开方式',
+      [
+        ['browser', '外部默认浏览器'],
+        ['webview', '内置 WebView']
+      ],
+      '实例启动'
+    ),
+    default: 'browser'
+  },
+  textField('screenshot', '截图保存时间（小时）', '截图保存', 'number', {
+    default: 1,
+    min: 0,
+    max: 8760
+  }),
+  textField('screenshot_archive_limit_mb', '截图存档上限（MB/实例）', '截图保存', 'integer', {
+    default: 5120,
+    min: 0,
+    max: 1048576
+  })
+)
 const values = rows.map((row, idx) => ({
   ...clone(shared),
   'device.instance_id': String(idx),
+  'device.mumu_app_index': null,
   'device.instance_name': `MuMu ${idx + 1}`,
   'device.game_package': 'com.hypergryph.arknights',
   'device.last_serial': '',
@@ -163,8 +218,13 @@ function previewResourceInstall() {
   }, 1500)
   return resourceJob
 }
+let network = { http_proxy: '', github_proxy: '', github_token: '' }
 const api = {
-  get_network_settings: async () => ({ http_proxy: '', github_proxy: '', github_token: '' }),
+  get_network_settings: async () => clone(network),
+  save_network_settings: async (draft) => {
+    network = clone(draft)
+    return clone(network)
+  },
   get_resource_version: async (local) => ({
     current_display: resourceInstalled ? '示例活动 · 第二期' : '示例活动 · 第一期',
     current_version: resourceInstalled ? 'v2026.12.15-bbbbbbb' : 'v2026.12.01-aaaaaaa',
@@ -198,6 +258,7 @@ const api = {
     values.push({
       ...clone(shared),
       'device.instance_id': '',
+      'device.mumu_app_index': null,
       'device.instance_name': '',
       'device.game_package': 'com.hypergryph.arknights',
       'device.last_serial': '',
@@ -275,18 +336,18 @@ const api = {
   discover_device_settings: async () => ({
     kind: 'discovery',
     ok: true,
-    host_platform: 'macos',
+    host_platform: windowsMumu ? 'windows' : 'macos',
     guidance: '检测结果为示例数据。选择具体实例后保存，实际连接将在启动时验证。',
     candidates: rows.map((row, idx) => ({
       key: String(idx),
-      preset_id: 'macos.mumu_pro',
+      preset_id: shared['device.preset_id'],
       instance_name: `MuMu ${idx + 1}`,
       instance_id: String(idx),
       state: 'stopped',
       shared_template_matches: true,
       binding: {
-        preset_id: 'macos.mumu_pro',
-        installation_path: '/Applications/MuMuPlayer.app',
+        preset_id: shared['device.preset_id'],
+        installation_path: shared['device.installation_path'],
         manager_path: '',
         config_path: '',
         instance_id: String(idx),
@@ -299,7 +360,7 @@ const api = {
   test_device_settings: async () => ({
     kind: 'preflight',
     ok: true,
-    host_platform: 'macos',
+    host_platform: windowsMumu ? 'windows' : 'macos',
     status: 'ready',
     serial: '127.0.0.1:16384',
     game_package: 'com.hypergryph.arknights'
@@ -310,13 +371,29 @@ const api = {
     return { ok: true }
   },
   get_common_settings: async () => ({
+    mumu_ads_available: windowsMumu,
     values: clone(shared),
-    fields: clone(fields.filter((field) => Object.hasOwn(shared, field.key)))
+    fields: clone(commonFields)
   }),
+  mumu_ad_settings: createMumuAdPreview(),
   preview_common_settings: async () => ({
     rows: rows.map((row, idx) => ({ idx, name: row.name, fields: [], warnings: [] }))
   }),
-  update_all_settings: async () => ({ ok: true, results: [] }),
+  update_all_settings: async (changes, targets, common) => {
+    if (common) shared = clone(common.values)
+    const results = changes.map(({ idx, settings }) => {
+      const row = rows[idx]
+      const editable = row.editable && row.path && row.path === targets[idx].path
+      if (editable) Object.assign(row, settings)
+      return {
+        idx,
+        name: row.name,
+        status: editable ? 'updated' : 'skipped',
+        message: editable ? '已更新' : '实例不可编辑'
+      }
+    })
+    return { ok: true, results, common_saved: Boolean(common) }
+  },
   select_device_path: async () => null,
   select_common_path: async () => null,
   start: async (idx) => {
@@ -353,7 +430,7 @@ window.pywebview = {
 }
 createApp({
   render: () =>
-    h('div', [
+    h('div', { style: 'height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);' }, [
       h(
         'div',
         {

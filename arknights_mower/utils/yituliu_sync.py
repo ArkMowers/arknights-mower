@@ -95,8 +95,10 @@ def build_upload_payload(snapshot, definitions):
         raise ValueError("缓存中的游戏 UID 无效，请重新同步森空岛")
     data = snapshot.get("data")
     chars = data.get("characters") if isinstance(data, dict) else None
-    if not isinstance(chars, list) or not 1 <= len(chars) <= 2000:
+    if not isinstance(chars, list) or not chars:
         raise ValueError("干员缓存为空或无效，请重新同步森空岛")
+    if len(chars) > 1000:
+        raise ValueError("干员数量超过一图流单次上传上限（1000 名），请重新同步森空岛")
     rows, seen = [], set()
     for char in chars:
         if not isinstance(char, dict) or not isinstance(char.get("id"), str):
@@ -144,6 +146,7 @@ def build_upload_payload(snapshot, definitions):
             row[f"equip{branch}"] = max(row[f"equip{branch}"], level)
         rows.append(row)
     return {
+        "source": "skland",
         "playerInfo": {"akUid": uid},
         "operators": rows,
     }
@@ -178,11 +181,16 @@ def _upload(payload, token):
     if not isinstance(result, dict) or type(result.get("code")) is not int:
         raise ValueError("一图流返回无效响应，同步结果尚未确认")
     if result["code"] != 200:
+        if result["code"] == 10002 and result.get("msg") == "source 不能为空":
+            raise ValueError(
+                "一图流未收到森空岛来源字段 source（10002），请更新 Mower 后重新同步"
+            )
         messages = {
             80001: "一图流令牌无效或已失效，请重新生成并保存干员只写 PAT",
             80008: "一图流令牌缺少 arknights-data.write 权限，请生成并保存干员只写 PAT",
-            10002: "一图流拒绝上传字段，请更新资源并重新同步森空岛",
+            10002: "一图流拒绝上传字段（10002），请更新 Mower 和资源后重新同步森空岛",
             30006: "一图流上传过于频繁，请稍后手动重试",
+            30008: "一图流上传繁忙，请稍后手动重试",
             40003: "一图流限流服务暂不可用，请稍后手动重试",
             40004: "一图流数据保存冲突，请稍后重新同步",
             40001: "一图流服务繁忙，请稍后手动重试",

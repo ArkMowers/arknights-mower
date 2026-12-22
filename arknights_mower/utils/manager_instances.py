@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from time import monotonic
 from urllib.parse import urlencode
@@ -20,6 +20,7 @@ from yamlcore import CoreDumper, CoreLoader
 
 from . import manager_common
 from . import update_runtime as runtime
+from .device import mumu_windows
 from .device_compatibility import omit_empty_mumu_binding_fields
 from .manager_tools import ManagerTools, maintenance_lease
 from .mower_relay import settings as relay_settings
@@ -135,6 +136,43 @@ def validate_settings(settings, *, partial=False):
     return result
 
 
+def _stored_mumu_app(raw):
+    from .config import Conf
+
+    device = raw.get("device")
+    if isinstance(device, dict) and device.get("mumu_app_index") is not None:
+        return Conf(**raw).device
+    return None
+
+
+def _mumu_app_target(profile):
+    if profile.mumu_app_index is None:
+        return None
+    return profile.model_dump(
+        include={
+            "preset_id",
+            "installation_path",
+            "manager_path",
+            "config_path",
+            "adb_path",
+            "instance_id",
+            "instance_name",
+            "instance_uuid",
+            "topology_fingerprint",
+            "last_serial",
+            "mumu_created_timestamp",
+            "mumu_app_index",
+            "game_package",
+            "screenshot_backend",
+            "touch_backend",
+        }
+    )
+
+
+def _device_operation():
+    return mumu_windows.device_operation() if sys.platform == "win32" else nullcontext()
+
+
 class InstanceTargetChangedError(ValueError):
     """The submitted instance identity no longer matches the shared list."""
 
@@ -147,6 +185,7 @@ class InstanceController(ManagerTools):
         self._maintenance_job = {"status": "idle"}
         self._resource_update = ResourceUpdateJob(install_guard=maintenance_lease)
         self._maa_check = {}
+        self._mumu_app_tests = {}
         self._storage_path = (
             Path(storage_path)
             if storage_path is not None
@@ -189,6 +228,7 @@ class InstanceController(ManagerTools):
     def _save(self, instances):
         runtime.write_json(self._storage_path, instances, sync=True)
         self.instances = instances
+        self._mumu_app_tests.clear()
 
     def _records(self):
         records = runtime.instances(timeout=0)
@@ -243,7 +283,13 @@ class InstanceController(ManagerTools):
         if self._matching(instance, records):
             raise ValueError("实例正在运行或启动中，不能重复启动")
         self._check_maintenance_start(instance)
-        _, _, settings = read_webview(instance["path"])
+        _, raw, settings = read_webview(instance["path"])
+        if profile := _stored_mumu_app(raw):
+            document = manager_common.read_document(self._common_path)
+            values = manager_common.instance_values(
+                document, instance_directory(instance["path"])
+            )
+            manager_common.validate_mumu_template(profile, values)
         if port := settings["port"]:
             if any(r.get("port") == port for r in records):
                 raise ValueError(f"端口 {port} 已被其他实例使用")
@@ -353,7 +399,24 @@ class InstanceController(ManagerTools):
             return {
                 "values": document["values"],
                 "fields": manager_common.fields(),
+                "mumu_ads_available": sys.platform == "win32",
             }
+
+    def mumu_ad_settings(self, action):
+        from .device import mumu_ads
+
+        if sys.platform != "win32":
+            raise ValueError("MuMu 广告设置仅适用于 Windows。")
+        if not isinstance(action, str) or action not in mumu_ads.ACTIONS:
+            raise ValueError("不支持该 MuMu 设置操作。")
+        with ExitStack() as stack:
+            if action != "status":
+                with self._operation():
+                    records = self._records()
+                    if any(self._matching(item, records) for item in self.instances):
+                        raise ValueError("请先停止管理器中的实例并退出 MuMu。")
+                    stack.enter_context(mumu_windows.maintenance())
+            return mumu_ads.operate(action)
 
     def _connection_document(self, *, persist=True, skip_invalid=False):
         from .config import Conf
@@ -393,7 +456,7 @@ class InstanceController(ManagerTools):
                 )
                 if upgrading_shared:
                     configuration = manager_common.apply_settings(
-                        configuration, document["values"]
+                        configuration, document["values"], preserve_mumu_template=True
                     )
             except (OSError, ValueError, yaml.YAMLError):
                 if skip_invalid:
@@ -455,9 +518,13 @@ class InstanceController(ManagerTools):
                     continue
                 baseline = candidate
                 break
-            template_baseline = (
-                baseline.updated(legacy_patch) if legacy_patch else baseline
-            )
+            template_baseline = baseline
+            if legacy_patch:
+                if baseline.device.mumu_app_index is not None:
+                    template_baseline = baseline.updated(
+                        {"device": {"mumu_app_index": None}}
+                    )
+                template_baseline = template_baseline.updated(legacy_patch)
             for key in sorted(shared):
                 source = (
                     template_baseline
@@ -474,7 +541,10 @@ class InstanceController(ManagerTools):
             raw,
             upgrading_shared,
         ) in configurations:
-            if legacy_patch:
+            migrate_binding = (
+                legacy_patch and configuration.device.mumu_app_index is None
+            )
+            if migrate_binding:
                 previous = configuration.updated(legacy_patch)
                 data = configuration.model_dump()
                 for name, selected in previous.device.model_dump().items():
@@ -499,7 +569,7 @@ class InstanceController(ManagerTools):
             except ValueError:
                 independent = True
             document["independent_instances"][key] = independent
-            if independent and (legacy_patch or upgrading_shared):
+            if independent and (migrate_binding or upgrading_shared):
                 from . import managed_device
 
                 preserved = copy.deepcopy(raw)
@@ -560,7 +630,9 @@ class InstanceController(ManagerTools):
         shared_values = copy.deepcopy(document["values"])
         stored = Conf(**raw)
         effective = manager_common.apply_settings(
-            stored, manager_common.instance_values(document, key)
+            stored,
+            manager_common.instance_values(document, key),
+            preserve_mumu_template=True,
         )
         policy = dict(
             independent_configuration=independent,
@@ -864,13 +936,49 @@ class InstanceController(ManagerTools):
             return configuration.updated({"device": {"last_serial": serial}})
         return configuration
 
+    def _device_draft(self, current, raw, desired, current_policy, override, patch):
+        from . import managed_device
+        from .config import Conf
+
+        device = patch.get("device", {})
+        explicit_serial = device.get("last_serial")
+        baseline = current
+        if not desired:
+            baseline = Conf(**raw)
+            # 取消指定后，测试与保存都使用下次托管启动的通用模板和后端。
+            if "mumu_app_index" in device and device["mumu_app_index"] is None:
+                baseline = baseline.updated({"device": {"mumu_app_index": None}})
+            baseline = manager_common.apply_settings(
+                baseline,
+                manager_common.effective_values(
+                    current_policy["shared_values"], override=override
+                ),
+            )
+        if (
+            "instance_name" in device
+            and device["instance_name"] != baseline.device.instance_name
+        ):
+            device["last_serial"] = ""
+            for name in managed_device.DERIVED_IDENTITY_FIELDS:
+                if name != "mumu_created_timestamp":
+                    device.setdefault(name, "")
+        selected = self._with_explicit_device_serial(
+            baseline.updated(patch), explicit_serial
+        )
+        if (
+            current.device.mumu_app_index is not None
+            and selected.device.mumu_app_index is None
+            and "mumu_app_index" not in device
+        ):
+            raise ValueError("模拟器实例已变更，请重新指定 MuMu 应用分身或取消指定")
+        return baseline, selected
+
     def update_device_settings(self, idx, changes, target, original, policy=None):
         from . import managed_device
         from .config import Conf
 
         self._validate_device_policy(policy)
         manager_changes, ordinary_changes, patch = self._device_changes(changes)
-        explicit_serial = patch.get("device", {}).get("last_serial")
         if not changes and policy is None:
             raise ValueError("请选择需要保存的设备配置")
         derived = managed_device.DERIVED_IDENTITY_FIELDS
@@ -926,32 +1034,16 @@ class InstanceController(ManagerTools):
                 manager_common.SHARED_CONNECTION_KEYS | {"device.last_serial"}
             ):
                 raise ValueError("共享连接参数只能在公共配置中修改，请先启用独立配置")
-            baseline = (
-                current
-                if desired
-                else manager_common.apply_settings(
-                    Conf(**raw),
-                    manager_common.effective_values(
-                        current_policy["shared_values"], override=override
-                    ),
-                )
-            )
-            if "instance_name" in patch.get("device", {}) and (
-                patch["device"]["instance_name"] != baseline.device.instance_name
-            ):
-                patch["device"]["last_serial"] = ""
-                for name in derived:
-                    if name != "mumu_created_timestamp":
-                        patch["device"].setdefault(name, "")
-            selected = self._with_explicit_device_serial(
-                baseline.updated(patch), explicit_serial
+            baseline, selected = self._device_draft(
+                current, raw, desired, current_policy, override, patch
             )
             manual_serial = patch.get("device", {}).get("mumu_manual_serial")
             if manual_serial:
                 if selected.device.mumu_manual_serial != manual_serial:
                     raise ValueError("请先选择并保存 MuMu 实例，再填写手动连接地址")
                 if manual_serial != baseline.device.mumu_manual_serial:
-                    identity = managed_device.inspect_mumu_identity(selected.device)
+                    with _device_operation():
+                        identity = managed_device.inspect_mumu_identity(selected.device)
                     selected = selected.updated(
                         {
                             "device": {
@@ -959,6 +1051,16 @@ class InstanceController(ManagerTools):
                             }
                         }
                     )
+            app_target = _mumu_app_target(selected.device)
+            if (
+                app_target is not None
+                and app_target != _mumu_app_target(current.device)
+                and self._mumu_app_tests.get((idx, instance["name"], destination))
+                != app_target
+            ):
+                raise ValueError(
+                    "请先对所选 MuMu 应用分身进行连接测试，测试通过后再保存"
+                )
             proposed = self._settings_snapshot(selected)
             if submitted_identity:
                 ordinary_patch = copy.deepcopy(patch)
@@ -990,6 +1092,12 @@ class InstanceController(ManagerTools):
                 for name in (
                     manager_common.SHARED_CONNECTION_KEYS - manager_common.TEMPLATE_KEYS
                 ):
+                    # 分身编号与 IPC 必须成对落盘，否则实例配置无法独立加载。
+                    if selected.device.mumu_app_index is not None and name in {
+                        "device.screenshot_backend",
+                        "device.touch_backend",
+                    }:
+                        continue
                     parts = name.split(".")
                     source, destination_values = stored, proposed
                     for part in parts[:-1]:
@@ -1046,6 +1154,7 @@ class InstanceController(ManagerTools):
                         "配置保存失败且无法完整恢复，请检查文件权限"
                     ) from failures[0]
                 raise
+            self._mumu_app_tests.pop((idx, instance["name"], destination), None)
             return {"ok": True}
 
     def discover_device_settings(self, idx, changes, target, original, policy=None):
@@ -1061,15 +1170,19 @@ class InstanceController(ManagerTools):
     ):
         from . import managed_device
 
-        self._validate_device_policy(policy)
-        manager_changes, ordinary_changes, patch = self._device_changes(changes)
         with self._operation():
             instance = self._target(idx, target)
             self._editable(instance, self._records())
             if not instance["path"]:
                 raise ValueError("请先选择实例保存目录")
             document = self._connection_document()
-            _, raw = read_instance_config(instance["path"])
+            destination, raw = read_instance_config(instance["path"])
+            if test_connection:
+                test_key = (idx, instance["name"], destination)
+                pending = object()
+                self._mumu_app_tests[test_key] = pending
+            self._validate_device_policy(policy)
+            manager_changes, ordinary_changes, patch = self._device_changes(changes)
             current, independent, current_policy = self._connection_state(
                 instance, raw, document
             )
@@ -1096,31 +1209,45 @@ class InstanceController(ManagerTools):
                 manager_common.SHARED_CONNECTION_KEYS | {"device.last_serial"}
             ):
                 raise ValueError("共享连接参数只能在公共配置中修改，请先启用独立配置")
-            baseline = (
-                current
-                if desired
-                else manager_common.apply_settings(
-                    current,
-                    manager_common.effective_values(
-                        current_policy["shared_values"], override=override
-                    ),
-                )
+            _, configuration = self._device_draft(
+                current, raw, desired, current_policy, override, patch
             )
-            configuration = self._with_explicit_device_serial(
-                baseline.updated(patch), patch.get("device", {}).get("last_serial")
+            app_target = _mumu_app_target(configuration.device)
+        with _device_operation():
+            result = (
+                managed_device.test_connection(configuration)
+                if test_connection
+                else managed_device.discover(configuration)
             )
-        result = (
-            managed_device.test_connection(configuration)
-            if test_connection
-            else managed_device.discover(configuration)
-        )
         if not desired and not test_connection:
             result = managed_device.project_shared_candidates(
                 result, current_policy["shared_values"]
             )
         with self._operation():
             self._editable(self._target(idx, target), self._records())
+            # 设备检查期间不持有管理器锁，过期的测试结果不能覆盖新结果。
+            if test_connection and self._mumu_app_tests.get(test_key) is pending:
+                if result.get("ok") is True and app_target is not None:
+                    self._mumu_app_tests[test_key] = app_target
+                else:
+                    self._mumu_app_tests.pop(test_key)
         return result
+
+    def _validate_shared_mumu_templates(self, document, values):
+        if not any(
+            values.get(key) != document["values"].get(key)
+            for key in manager_common.TEMPLATE_KEYS
+        ):
+            return
+        for instance in self.instances:
+            if not instance["path"]:
+                continue
+            key = instance_key(instance["path"])
+            if document["independent_instances"].get(key, False):
+                continue
+            _, raw = read_instance_config(instance["path"])
+            if profile := _stored_mumu_app(raw):
+                manager_common.validate_mumu_template(profile, values, instance["name"])
 
     def update_all_settings(self, changes, targets, common=None):
         if not isinstance(changes, list) or (not changes and common is None):
@@ -1167,10 +1294,13 @@ class InstanceController(ManagerTools):
                     document = self._connection_document()
                     for key in manager_common.SHARED_CONNECTION_KEYS:
                         common_values.setdefault(key, document["values"][key])
-                    document["values"] = common_values
-                    runtime.write_json(self._common_path, document, sync=True)
-                else:
-                    runtime.write_json(self._common_path, common_values, sync=True)
+                self._validate_shared_mumu_templates(document, common_values)
+                document["values"] = common_values
+                runtime.write_json(
+                    self._common_path,
+                    document if document["version"] else common_values,
+                    sync=True,
+                )
             blocked = ""
             for position, (idx, settings) in enumerate(sorted(selected.items())):
                 instance = self.instances[idx]
@@ -1239,6 +1369,8 @@ class InstanceController(ManagerTools):
                         raise ValueError("实例尚未就绪，请稍后打开窗口")
                     runtime.send_instance_command(ready, "show")
                     return {"ok": True}
+                if sys.platform == "win32" and mumu_windows.maintenance_active():
+                    raise ValueError("正在修改 MuMu 设置，请稍后启动实例。")
                 settings = self._start_settings(instance, records)
                 self._connection_document()
                 frozen = getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")

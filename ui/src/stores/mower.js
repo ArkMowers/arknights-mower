@@ -289,7 +289,7 @@ export const useMowerStore = defineStore('mower', () => {
     if (revision !== runningRevision) return
     runningRevision += 1
     if (maintenance_pause.value?.id === pauseId) maintenance_pause.value = null
-    await get_tasks()
+    await get_tasks({ fresh: true })
   }
 
   async function set_stop_after_round(enabled) {
@@ -303,8 +303,9 @@ export const useMowerStore = defineStore('mower', () => {
     stop_after_round.value = running.value && data.stop_after_round === true
   }
 
-  function get_tasks() {
+  function get_tasks({ fresh = false } = {}) {
     if (!taskPolling || !running.value) return Promise.resolve()
+    if (fresh) cancel_task_poll()
     if (taskRequest) return taskRequest.promise
     clearTimeout(taskTimer)
     taskTimer = null

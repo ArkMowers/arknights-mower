@@ -878,14 +878,6 @@ def test_branch_selection_preserves_order_and_recovers_to_profession(
         pages["凝滞师"] = [["但书"], ["真理"]]
         pages["SUPPORT"][1] = ["真理"]
 
-        def jump_to_end(*args, **kwargs):
-            nonlocal current_page
-            assert active_filter == "SUPPORT"
-            events.append(("tail", active_filter))
-            current_page = 1
-
-        solver.swipe_noinertia.side_effect = jump_to_end
-
     def filter_profession(profession=None):
         nonlocal active_filter, current_page
         events.append(("profession", profession))
@@ -945,8 +937,12 @@ def test_branch_selection_preserves_order_and_recovers_to_profession(
         assert events.index(("selected", "真理")) < events.index(("branch", "削弱者"))
         assert events.count(("branch", "削弱者")) == 1
     elif branch_result == "resting":
-        assert events.index(("selected", "但书")) < events.index(("tail", "SUPPORT"))
-        assert events.index(("tail", "SUPPORT")) < events.index(("selected", "真理"))
+        start = events.index(("branch", "凝滞师"))
+        assert events[start + 1 : start + 3] == [
+            ("selected", "但书"),
+            ("selected", "真理"),
+        ]
+        solver.resting_tail_page.assert_not_called()
     elif branch_result != "found":
         attempt = events.index(("branch", "凝滞师"))
         assert events[attempt + 1 : attempt + 3] == [

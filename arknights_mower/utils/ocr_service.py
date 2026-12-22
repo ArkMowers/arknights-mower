@@ -225,6 +225,19 @@ def _serve(
                 decision_deadline = monotonic() + RECYCLE_DECISION_TIMEOUT
 
 
+def _update_allows_ocr(state):
+    """调用方持有提交锁。旧实例跑单时仍可启动模型，封存旧进程名单后停止准入。"""
+    if not runtime.active_job(state):
+        return True
+    active = Path(state) / "active"
+    job = runtime.read_json(active / "owner.json", {}).get("id")
+    return job == os.environ.get("MOWER_RESTART_JOB") or (
+        bool(job)
+        and runtime.read_json(active / "rolling.json", {}).get("id") == job
+        and not (active / "installing.json").exists()
+    )
+
+
 def _register(kind, state, model_directory, timeout=0.0):
     state = Path(state).resolve()
     deadline = monotonic() + timeout
@@ -232,11 +245,7 @@ def _register(kind, state, model_directory, timeout=0.0):
     while True:
         try:
             with runtime.submission_lock(state):
-                owner = runtime.read_json(state / "active/owner.json", {})
-                busy = runtime.active_job(state) and owner.get("id") != os.environ.get(
-                    "MOWER_RESTART_JOB"
-                )
-                if not busy:
+                if _update_allows_ocr(state):
                     registration = runtime.RuntimeRegistration(
                         kind, directory=state, maintenance=False
                     )
@@ -477,11 +486,7 @@ def _recycle_allowed(state):
     """回收前确认更新或进程操作没有占用准入，与工作进程登记共用提交锁。"""
     try:
         with runtime.submission_lock(state):
-            owner = runtime.read_json(Path(state) / "active/owner.json", {})
-            return not (
-                runtime.active_job(state)
-                and owner.get("id") != os.environ.get("MOWER_RESTART_JOB")
-            )
+            return _update_allows_ocr(state)
     except runtime.LockBusyError:
         return False
 

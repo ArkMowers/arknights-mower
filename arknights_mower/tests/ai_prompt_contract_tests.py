@@ -184,11 +184,12 @@ class AIPromptContractTests(unittest.TestCase):
             ),
             patch.object(submit_issue, "Email") as email,
         ):
+            email.return_value.send.return_value = {}
             result = submit_issue.submit_issue("实际无法启动，期望正常启动", **values)
         self.assertEqual(result, "邮件发送成功！")
         email.assert_called_once()
         email.return_value.send.assert_called_once_with(
-            ["354013233@qq.com", "1273725854@qq.com"]
+            ["354013233@qq.com", "1273725854@qq.com", "mower@dotmail.com"]
         )
         start = datetime.strptime(values["start_time"], "%Y-%m-%d %H:%M:%S")
         end = datetime.strptime(values["end_time"], "%Y-%m-%d %H:%M:%S")

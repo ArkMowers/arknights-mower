@@ -16,6 +16,7 @@ from arknights_mower.utils.device.endpoint_identity import (
     InstanceBindingError,
     ManagerQueryTimeout,
 )
+from arknights_mower.utils.device.mumu_app import android_user
 from arknights_mower.utils.device.screenshot_backend import (
     ScreenshotFailure,
     ScreenshotSession,
@@ -45,7 +46,9 @@ class PreflightIO(Protocol):
     def capture_frame(
         self, adb_path: str, serial: str, profile: DeviceProfile
     ) -> np.ndarray: ...
-    def packages(self, adb_path: str, serial: str) -> list[str]: ...
+    def packages(
+        self, adb_path: str, serial: str, *, user: int | None = None
+    ) -> list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -326,12 +329,31 @@ class PreflightService:
             override=dimensions.get("Override"),
             effective=dimensions.get("Override", dimensions["Physical"]),
         )
+        app = profile.mumu_app_index
         packages = self._observe(
-            lambda: self._io.packages(result.adb_path, result.serial),
+            lambda: (
+                self._io.packages(result.adb_path, result.serial)
+                if app is None
+                else self._io.packages(
+                    result.adb_path, result.serial, user=android_user(app)
+                )
+            ),
             "package_probe_failed",
             "无法读取目标设备的游戏包，请等待系统就绪后重试。",
         )
         result.packages = [package for package in GAME_PACKAGES if package in packages]
+        if (
+            app is not None
+            and (confirmed_package or profile.game_package) not in result.packages
+        ):
+            return self._fail(
+                result,
+                "mumu_app_missing",
+                f"MuMu 应用编号 {app} 下未找到所选游戏，请核对服务器和分身编号。",
+                ["mumu_app_index", "game_package"]
+                if result.packages
+                else ["mumu_app_index"],
+            )
         if not result.packages:
             return self._fail(
                 result,

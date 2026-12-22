@@ -154,6 +154,12 @@ from arknights_mower.utils.dorm_candidates import (
     unstarted_product_wait,
     vacant_dorm_slots,
 )
+from arknights_mower.utils.dorm_filling import (
+    DormFillPool,
+    DormFillReview,
+    DormMoodPage,
+    ordinary_fill_slots,
+)
 from arknights_mower.utils.dorm_recovery import (
     DirectDormArrival,
     DormRecoveryPaddingUnavailable,
@@ -224,9 +230,7 @@ from arknights_mower.utils.resident_timer import resident_timer_is_blank
 from arknights_mower.utils.resource_pkg import refresh_resource_at_boundary
 from arknights_mower.utils.resting_priority import (
     RestingTier,
-    bed_takeover_allowed,
     crafting_rest_candidates,
-    crafting_rest_order,
     has_resting_mood,
     resting_key,
     resting_mood,
@@ -257,11 +261,13 @@ from arknights_mower.utils.scheduler_task import (
     adjust_run_order_for_maintenance,
     blocked_run_order_ids,
     blocking_staffing_priority,
+    combine_due_dorm_releases,
     defer_dorm_before_priority_task,
     dorm_rebalance_signature,
     estimate_task_duration,
     fiammetta_charge_target,
     find_next_task,
+    plan_dorm_fill,
     plan_dorm_isolation,
     plan_metadata,
     prioritize_new_dorm_recovery,
@@ -1407,13 +1413,15 @@ class BaseSchedulerSolver(
         return datetime.now() + timedelta(seconds=remaining)
 
     @staticmethod
-    def _room_slot_distracted(gray, top):
+    def _room_slot_has_status(gray, top, resource, threshold=0.95):
         # 只匹配心情下方的状态文字，排除头像上的同名提示和右侧倒计时。
         status = gray[top + 132 : top + 174, 1470:1620]
-        template = loadres("infra_distracted", gray=True)
+        template = loadres(resource, gray=True)
         if status.shape[0] < template.shape[0] or status.shape[1] < template.shape[1]:
             return False
-        return cv2.matchTemplate(status, template, cv2.TM_CCOEFF_NORMED).max() >= 0.95
+        return (
+            cv2.matchTemplate(status, template, cv2.TM_CCOEFF_NORMED).max() >= threshold
+        )
 
     def read_operator_time(self, room, index, cord):
         """从采集时刻计算倒计时终点。宿舍读时失败时保留待核实的恢复期限。"""
@@ -2537,6 +2545,13 @@ class BaseSchedulerSolver(
         if self.task is not None and self.task.time > datetime.now():
             self.task = None
 
+    def _check_run_order_dispatch(self):
+        if getattr(self.task, "type", None) == TaskTypes.RUN_ORDER:
+            # 当前任务已对更新线程可见。若更新先取得退出权，保留队列并停止派发。
+            with config.run_order_dispatch_lock:
+                if config.stop_mower.is_set():
+                    raise MowerExit
+
     def run(self) -> None:
         """
         :param clue_collect: bool, 是否收取线索
@@ -2599,6 +2614,7 @@ class BaseSchedulerSolver(
                 self.task = None
                 break
             if reschedule_time <= 0:
+                self._check_run_order_dispatch()
                 break
             logger.info(f"出现任务调度情况休息{reschedule_time}秒等待下一个任务开始")
             # 休眠可能被新增任务唤醒；返回后重新排序、选择并检查到期时间。
@@ -4852,7 +4868,13 @@ class BaseSchedulerSolver(
             and not getattr(self.task, "emergency_staffing", False)
         )
         targets = self.task.release_dorm_targets() if release else {}
-        unknown = self.preserve_resting_crafters(row, room)
+        unknown = self.preserve_resting_crafters(
+            row,
+            room,
+            fill_vacancies=bool(targets)
+            and not getattr(self.task, "product_shift_locked", False)
+            and not getattr(self.task, "emergency_recovery_release", False),
+        )
         if not targets or unknown:
             return
         # 仅跳过原床保留。仍需到选人页查找的 Free 和其他具名安排必须执行。
@@ -4864,23 +4886,120 @@ class BaseSchedulerSolver(
         ):
             del plan[room]
 
+    def _release_reservations(self):
+        reserved_names, reserved_slots, _, _ = self._dorm_recovery_reservations(
+            [
+                pending
+                for pending in self.tasks
+                if pending is not self.task
+                and (pending.type != TaskTypes.SHIFT_ON or pending.retains_execution)
+            ],
+        )
+        return reserved_names, reserved_slots
+
+    def _allocate_release_batch(self, plan):
+        """先按全部可用床位分配，清退只访问原任务的房间。"""
+        if (
+            self.task.type != TaskTypes.RELEASE_DORM
+            or plan is not self.task.plan
+            or not plan
+            or getattr(self, "_release_dorm_readings", None) is None
+            or self.task.retains_execution
+            or self.task.strict_mood_limit
+            or getattr(self.task, "product_shift_locked", False)
+            or getattr(self.task, "emergency_recovery_release", False)
+            or getattr(self.task, "emergency_staffing", False)
+            or getattr(self.task, "dorm_recovery_restore", ())
+            or has_pending_roommate_readback(self.task)
+            or any(_requires_direct_retry(self.task, room) for room in plan)
+            or any(name in ("Free", "") for row in plan.values() for name in row)
+        ):
+            return
+        names, slots = self._release_reservations()
+        # 保留已决定不再访问的原床，避免将其重新纳入跨房调床。
+        slots.update(
+            pos
+            for pos in getattr(self.task, "release_targets", {}).values()
+            if pos[0] not in plan
+        )
+        # 仍有空床的其他宿舍尚需补位，不能预定整间的最终名单。
+        slots.update(
+            pos for pos in vacant_dorm_slots(self.op_data) if pos[0] not in plan
+        )
+        allocated = prioritize_new_dorm_recovery(
+            self.op_data, plan, slots, reserved_names=names
+        )
+        # 单间内部换床先核对实际单回受益人。
+        if len(allocated) == 1:
+            return
+        if any("Free" in row for row in allocated.values()) or all(
+            allocated[room] == row for room, row in plan.items()
+        ):
+            return
+        if allocated.keys() != plan.keys() and any(
+            name != "Current"
+            and self.op_data.dorm_isolation_cost(name, room, index, plan=allocated)
+            for room, row in allocated.items()
+            for index, name in enumerate(row)
+        ):
+            return
+        for room in plan:
+            plan[room] = allocated.pop(room)
+        if allocated:
+            # 只执行原任务的房间。其他宿舍等清退读回再派发，不能当作清退重试。
+            projected = self.op_data.project_arrangements([plan])
+            expected = {
+                room: projected.get_current_room(room, True)
+                for room in (*plan, *allocated)
+            }
+            self._release_allocation = expected, allocated
+
+    def _remaining_release_moves(self, allocation, reserved_names, reserved_slots):
+        """清退后的驻员或预约发生变化时，放弃预排并按实读分床。"""
+        if not allocation:
+            return {}
+        expected, remaining = allocation
+        if any(
+            self.op_data.get_current_room(room, True) != row
+            for room, row in expected.items()
+        ) or any(
+            room in remaining
+            for room, _ in reserved_slots | set(self.op_data.reserved_product_beds)
+        ):
+            return {}
+        for room, row in remaining.items():
+            if reserved_names.intersection(expected[room]):
+                return {}
+            for name in row:
+                if name == "Current":
+                    continue
+                op = self.op_data.operators.get(name)
+                if (
+                    name in reserved_names
+                    or op is None
+                    or (op.current_room and op.current_room not in remaining)
+                ):
+                    return {}
+        return remaining
+
     def arrange_release_dorm(self):
         """执行队列中的合并清退；失败只重试尚未完成的房间。"""
         task = self.task
+        combine_due_dorm_releases(task, self.tasks, datetime.now(), self.op_data)
         get_time = self.prepare_release_dorm(task)
         original_plan = copy.deepcopy(task.plan)
         before = {
             room: self.op_data.get_current_room(room, True) for room in original_plan
         }
         completed = False
-        if len(original_plan) == 1:
-            self._release_dorm_readings = {}
+        self._release_dorm_readings = {}
         try:
             result = self.agent_arrange(task.plan, get_time)
             completed = result is not False
             return result, get_time
         finally:
             readings = self.__dict__.pop("_release_dorm_readings", {})
+            allocation = self.__dict__.pop("_release_allocation", None)
             # 成功也可能保留原住客；只用已完成房间的前后驻员触发分床。
             previous_arrangements = {
                 room: names
@@ -4888,16 +5007,7 @@ class BaseSchedulerSolver(
                 if (completed or room not in task.plan)
                 and names != self.op_data.get_current_room(room, True)
             }
-            reserved_names, reserved_slots, _, _ = self._dorm_recovery_reservations(
-                [
-                    pending
-                    for pending in self.tasks
-                    if pending is not task
-                    and (
-                        pending.type != TaskTypes.SHIFT_ON or pending.retains_execution
-                    )
-                ],
-            )
+            reserved_names, reserved_slots = self._release_reservations()
             if not completed:
                 reserved_slots.update(
                     (room, index)
@@ -4905,9 +5015,16 @@ class BaseSchedulerSolver(
                     for index, name in enumerate(names)
                     if name != "Current"
                 )
+            remaining = (
+                self._remaining_release_moves(
+                    allocation, reserved_names, reserved_slots
+                )
+                if completed and previous_arrangements
+                else {}
+            )
             rearranged = prioritize_new_dorm_recovery(
                 self.op_data,
-                {},
+                remaining,
                 reserved_slots,
                 reserved_names=reserved_names,
                 previous_arrangements=previous_arrangements,
@@ -5124,6 +5241,8 @@ class BaseSchedulerSolver(
                 returning = mood_limit_group_return(self.op_data, self.task, self.tasks)
                 if returning is not None:
                     self.task = returning
+            # 进基建后可能因初始化或纠错重新选中到期跑单。
+            self._check_run_order_dispatch()
             product_tasks = []
             remove_current_task = True
             arrangement_deferred = False
@@ -8230,6 +8349,41 @@ class BaseSchedulerSolver(
         elif "train" in getattr(self, "_initial_mood_refresh_rooms", ()):
             self._read_agent_mood(rooms={"train"} | set(self.op_data.run_order_rooms))
 
+    def _resume_waiting_run_orders(self):
+        """只续接停在葛朗台确认前的普通跑单，已提交或旧存档仍走原班恢复。"""
+        for task in self.tasks:
+            waiting = task.__dict__.pop("run_order_waiting", None)
+            if not waiting or task.type != TaskTypes.RUN_ORDER:
+                continue
+            room, due = waiting
+            pending = getattr(task, "run_order_confirmation_pending", None)
+            if (
+                not getattr(task, "run_order_restore_pending", False)
+                or room not in getattr(task, "run_order_original_roster", {})
+                or (pending and pending["submitted"])
+                or getattr(task, "execution_failure", None)
+            ):
+                continue
+            # 暂选尚未改变实际驻员。沿用任务和时间，入场后重新实读原班和订单。
+            del task.run_order_restore_pending
+            del task.run_order_original_roster
+            task.__dict__.pop("run_order_confirmation_pending", None)
+            task.meta_data = room
+            if (
+                due <= datetime.now()
+                or room not in self.op_data.run_order_rooms
+                or not config.conf.run_order_buffer_time
+            ):
+                task.type = TaskTypes.REFRESH_TIME
+                task.plan = {}
+                logger.info("%s 确认前中断的跑单已过期或模式已改变，重新读单", room)
+            else:
+                task.plan = {room: self.op_data.run_order_plan(room)}
+                task.run_order_collect_only = self.op_data.is_order_collection_room(
+                    room
+                )
+                logger.info("%s 跑单在确认前中断，重新核对驻员和订单倒计时", room)
+
     def _check_startup_run_orders(self):
         """启动时检查一次订单；临时读数只发布保护窗口内的跑单任务。"""
         if not getattr(self, "_startup_run_order_check_pending", False):
@@ -8467,6 +8621,31 @@ class BaseSchedulerSolver(
             and not getattr(task, "dorm_recovery_restore", [])
         )
 
+    def _arrangement_priority_window(self, room, plan):
+        task = self.task
+        now = datetime.now()
+        has_dorm = room.startswith("dormitory_")
+        finish = now + self._arrangement_room_budget(room, plan)
+        ready = base_ready_for_run_order(staffing_recognizer(self), now, config.conf)
+        deadline = blocking_staffing_priority(
+            task, self._arrangement_priority_tasks(), finish, now, has_dorm, ready
+        )
+        return deadline, finish
+
+    def _can_correct_dorm_recovery(self, room, plan):
+        # 最终名单已经到位。只判断能否再调床，不把已完成的房间重新排队。
+        if not self._is_ordinary_facility_arrangement(self.task):
+            return True
+        deadline, _ = self._arrangement_priority_window(room, plan)
+        if deadline is None:
+            return True
+        logger.info(
+            "%s 已按最终阵容入住，跳过单回调整，优先执行%s",
+            facility_label(room, self.op_data),
+            deadline.type.display_value,
+        )
+        return False
+
     def _defer_arrangement_for_priority_task(self, room, plan):
         """下一房操作可能挤占关键任务时，保留原安排并让出调度。"""
         if getattr(self, "_product_batch_active", False):
@@ -8481,20 +8660,14 @@ class BaseSchedulerSolver(
             return False
         if not self._can_defer_arrangement():
             return False
-        now = datetime.now()
-        has_dorm = room.startswith("dormitory_")
-        finish = now + self._arrangement_room_budget(room, plan)
-        ready = base_ready_for_run_order(staffing_recognizer(self), now, config.conf)
-        deadline = blocking_staffing_priority(
-            task, self._arrangement_priority_tasks(), finish, now, has_dorm, ready
-        )
+        deadline, finish = self._arrangement_priority_window(room, plan)
         if deadline is None:
             return False
         task.execution_retained = True
         if getattr(task, "emergency_takeover", False):
             task.emergency_priority_yield = (
                 deadline,
-                finish + timedelta(seconds=60 if has_dorm else 15),
+                finish + timedelta(seconds=60 if room.startswith("dormitory_") else 15),
             )
         self._protect_priority_tasks()
         logger.info(
@@ -12661,22 +12834,27 @@ class BaseSchedulerSolver(
                     if any(name != "Current" for name in names)
                 }
             if not rest:
-                # 所有可下班组已安排后才补最终空床；补床触发的副表继续参与收敛。
+                # 各组下班后按常规规则补空床或接管床位，换人触发的副表继续参与收敛。
                 simulation.tasks, simulation.waiting_group_shifts = copy.deepcopy(
                     (pending, list(waiting_shifts))
                 )
-                count = len(simulation.tasks)
-                try_add_release_dorm(
-                    {},
-                    None,
+                # 本轮下班主班还未实际入住，沿用其床位预约，避免拆分换班时丢失恢复位置。
+                departure_slots = {
+                    bed.position
+                    for bed in simulation.op_data.dorm
+                    if (op := simulation.op_data.get_current_operator(*bed.position))
+                    and op.is_high()
+                    and (actual := self.op_data.operators.get(op.name)) is not None
+                    and not actual.is_resting()
+                }
+                fill = plan_dorm_fill(
                     simulation.op_data,
                     simulation.tasks,
-                    empty_only=True,
                     reserved_names=waiting_names,
-                    reserved_slots=waiting_slots | explicit_slots,
-                    defer_vacancy_allocation=True,
+                    reserved_slots=waiting_slots | explicit_slots | departure_slots,
+                    defer_allocation=True,
                 )
-                for fill in simulation.tasks[count:]:
+                if fill is not None:
                     _merge_shift_transition(rest, fill.plan, simulation.op_data)
                     _merge_dorm_arrangement(ordinary_fill, fill.plan)
             # 不重复预演无法缓存的游戏选人，留给最终换人时一次读取。
@@ -13757,17 +13935,15 @@ class BaseSchedulerSolver(
             reserved_names, reserved_slots, _, _ = (
                 simulation._dorm_recovery_reservations(simulation.tasks)
             )
-            count = len(simulation.tasks)
-            try_add_release_dorm(
-                {},
-                None,
+            fill = plan_dorm_fill(
                 projected,
                 simulation.tasks,
                 empty_only=True,
                 reserved_names=reserved_names,
                 reserved_slots=reserved_slots,
+                defer_allocation=True,
             )
-            for fill in simulation.tasks[count:]:
+            if fill is not None:
                 _merge_shift_transition(early.plan, fill.plan, projected)
             early.plan = prioritize_new_dorm_recovery(
                 projected, early.plan, reserved_slots, reserved_names=reserved_names
@@ -13830,7 +14006,7 @@ class BaseSchedulerSolver(
             remaining.ordinary_coordination = bool(remaining.coordination_request_names)
             simulation.task = remaining
             simulation.tasks = [
-                pending for pending in simulation.tasks[:count] if pending is not early
+                pending for pending in simulation.tasks if pending is not early
             ]
             simulation._prepare_group_shift(remaining)
             simulation._prepare_shift_backup(remaining)
@@ -17848,15 +18024,34 @@ class BaseSchedulerSolver(
             and len(new_plan) == 1
             and config.conf.run_order_buffer_time > 0
         ):
-            wait_confirm = (
-                self._run_order_confirm_at() - datetime.now()
-            ).total_seconds()
+            confirm_at = self._run_order_confirm_at()
+            wait_confirm = (confirm_at - datetime.now()).total_seconds()
             if wait_confirm > 0:
                 logger.info(f"等待跑单 {wait_confirm:.1f} 秒")
-                self._wait_for_run_order_selection(room, wait_confirm)
+                if getattr(self.task, "run_order_restore_pending", False):
+                    # 只有尚未点过确认的暂选可以在重启后续跑。
+                    self.task.run_order_waiting = (
+                        room,
+                        confirm_at
+                        + timedelta(
+                            seconds=run_order_buffer_seconds(self.task, config.conf)
+                        ),
+                    )
+                    if save_current_state() is False:
+                        logger.warning("未能保存跑单等待状态，继续本轮跑单")
+                    wait_confirm = max(0, (confirm_at - datetime.now()).total_seconds())
+                try:
+                    self._wait_for_run_order_selection(room, wait_confirm)
+                except MowerExit:
+                    raise
+                except BaseException:
+                    self.task.__dict__.pop("run_order_waiting", None)
+                    raise
         templates = ("confirm_blue", "confirm_train", "arrange_confirm")
         if training_slot is not None:
             templates = (templates[training_slot], "arrange_confirm")
+        elif active_overview(self, room):
+            templates = ("confirm_blue", "arrange_confirm")
         confirmed_at = None
         for template in templates:
             verify_slot = training_slot is not None and template != "arrange_confirm"
@@ -17877,10 +18072,23 @@ class BaseSchedulerSolver(
                         # 联网超时已重启游戏；先完成登录，调用方再实读驻员。
                         self.back_to_infrastructure()
                         raise RecognizeError("干员确认联网等待超时，返回房间重试")
-                # 已点击后提高按钮清晰度要求，避免再次点击淡出动画里的残影。
-                # 初次按钮沿用原识别规则，兼容不同背景和训练室。
+                overview = active_overview(self, room)
+                if clicks and overview and overview_tab(self.recog.img):
+                    # 先交回总览核对驻员，不能在已返回的画面上补点或退页。
+                    return confirmed_at
                 if verify_slot and not clicks:
                     pos = self._require_training_selection(training_slot)
+                elif (
+                    clicks
+                    and template != "arrange_confirm"
+                    and (overview or verify_slot)
+                ):
+                    # 补点只核对当前帧。按钮淡出时沿用外层等待，继续观察总览和二次确认。
+                    resource, pos = self._stationary_selection_button()
+                    if resource != template:
+                        pos = None
+                    elif self.find("arrange_confirm"):
+                        break
                 else:
                     pos = (
                         self.find(template, score=0.9)
@@ -17891,15 +18099,9 @@ class BaseSchedulerSolver(
                     if not clicks:
                         break
                     # 总览换班二次确认后，选人页按钮可能短暂重现。继续等总览，不能提前读驻员。
-                    if not (
-                        template == "arrange_confirm" and active_overview(self, room)
-                    ) and any(
+                    if not (template == "arrange_confirm" and overview) and any(
                         self.find(destination)
-                        for destination in (
-                            "confirm_blue",
-                            "confirm_train",
-                            "arrange_confirm",
-                        )
+                        for destination in templates
                         if destination != template
                     ):
                         break
@@ -17910,8 +18112,6 @@ class BaseSchedulerSolver(
                     ):
                         self._return_from_run_order_selection(room, observation)
                         break
-                    if active_overview(self, room) and overview_tab(self.recog.img):
-                        return confirmed_at
                     if any(
                         self.find(destination)
                         for destination in (
@@ -17952,13 +18152,15 @@ class BaseSchedulerSolver(
                         break
                     raise RecognizeError("干员确认点击未生效，返回房间重试")
                 if verify_slot and clicks:
-                    pos = self._require_training_selection(training_slot)
+                    self.require_agent_selection_page()
                 target = (
                     (self.recog.w // 3 * 2, self.recog.h - 10)
                     if template == "arrange_confirm"
                     else pos
                 )
-                # tap 自己完成一次等待及缓存失效，不再叠加 sleep(0.5)。
+                # 首次提交前撤销可续跑标记，复用换班或联网确认的存档。
+                waiting = self.task.__dict__.pop("run_order_waiting", None)
+                pending = getattr(self.task, "run_order_confirmation_pending", None)
                 if (
                     getattr(self.op_data, "mood_calculation_enabled", False)
                     or getattr(self.task, "exhaust_support", False)
@@ -17975,7 +18177,8 @@ class BaseSchedulerSolver(
                         self.task.mood_physical_started = False
                         self.task.execution_retained = retained
                         raise
-                pending = getattr(self.task, "run_order_confirmation_pending", None)
+                elif waiting and not pending and save_current_state() is False:
+                    raise RecognizeError("无法保存跑单确认提交状态，取消本次提交")
                 if pending and not pending["submitted"]:
                     pending["submitted"] = True
                     try:
@@ -18271,6 +18474,14 @@ class BaseSchedulerSolver(
             and (index == 0 or bool(occupant))
         )
 
+    def _stationary_selection_button(self):
+        buttons = self._profession_filter_buttons(stationary_only=True)
+        if len(buttons) != 1:
+            return None, None
+        resource, x, y = buttons[0]
+        h, w = loadres(resource).shape[:2]
+        return resource, ((x, y), (x + w, y + h))
+
     def _require_training_selection(self, index):
         expected = "confirm_train" if index == 1 else "confirm_blue"
         interval, attempts = self.selection_transition_timing()
@@ -18284,15 +18495,14 @@ class BaseSchedulerSolver(
             if self.recog.img.shape != (1080, 1920, 3):
                 continue
             self.require_agent_selection_page()
-            buttons = self._profession_filter_buttons(stationary_only=True)
-            if len(buttons) == 1:
-                resource, x, y = buttons[0]
-                if resource != expected:
-                    raise AgentSelectionPageChanged(
-                        "训练室选人页与所点岗位不符，返回房间重试"
-                    )
-                h, w = loadres(resource).shape[:2]
-                return ((x, y), (x + w, y + h))
+            resource, pos = self._stationary_selection_button()
+            if resource is None:
+                continue
+            if resource != expected:
+                raise AgentSelectionPageChanged(
+                    "训练室选人页与所点岗位不符，返回房间重试"
+                )
+            return pos
         raise AgentSelectionNotReady("训练室选人页的确认按钮未稳定，返回房间重试")
 
     def choose_train(self, agents: list[str], fast_mode=True, choose_error=0):
@@ -18591,10 +18801,25 @@ class BaseSchedulerSolver(
         )
         return candidates.filling if include_full else candidates.recovering
 
-    def get_dorm_candidates(self, agents=(), *, current_resident="", room=None):
-        excluded, _ = dorm_task_reservations(
-            self.op_data, [self.task, *getattr(self, "tasks", [])], agents
-        )
+    def get_dorm_candidates(
+        self, agents=(), *, current_resident="", room=None, fill_slots=()
+    ):
+        current = self.task
+        if fill_slots and room in current.plan:
+            # 只在候选快照中解除本房普通补位的预约，保留其他任务与确认目标。
+            current = copy.copy(current)
+            current.plan = {
+                **current.plan,
+                room: [
+                    "Free" if index in fill_slots else name
+                    for index, name in enumerate(current.plan[room])
+                ],
+            }
+        tasks = [
+            current,
+            *(t for t in getattr(self, "tasks", ()) if t is not self.task),
+        ]
+        excluded, _ = dorm_task_reservations(self.op_data, tasks, agents)
         waiting_names, _ = self._waiting_shift_reservations(
             current_task=getattr(self, "task", None)
         )
@@ -18779,15 +19004,25 @@ class BaseSchedulerSolver(
                 if all(target == "Current" for target in task.plan[room]):
                     del task.plan[room]
 
-    def preserve_resting_crafters(self, agents, room, *, observed_candidates=()):
-        """按统一层级解析 Free，并让实际选人遵守正在休息者的接管规则。"""
-        if not room.startswith("dorm") or (
-            getattr(getattr(self, "task", None), "type", None) == TaskTypes.FIAMMETTA
-        ):
-            return
-        capacity_plan = dict(getattr(self.task, "plan", {}) or {})
-        capacity_plan[room] = agents
-        group_transitions = self._execution_group_transitions(capacity_plan)
+    def _release_vacancies(self, room, row):
+        """普通清退只顺带填同房已开放、无人且未被其他任务预约的空床。"""
+        vacancies = {
+            position
+            for position in vacant_dorm_slots(
+                self.op_data, self.op_data.reserved_product_beds
+            )
+            if position[0] == room and row[position[1]] == "Current"
+        }
+        if not vacancies:
+            return ()
+        _, reserved, _, _ = self._dorm_recovery_reservations(
+            [t for t in self.tasks if t is not self.task], current_task=self.task
+        )
+        return sorted(index for _, index in vacancies - reserved)
+
+    def _protect_dorm_residents(self, room, capacity_plan, group_transitions):
+        """先核对具名安排和必须保留的住客，再决定哪些床可用于补位。"""
+        agents = capacity_plan[room]
         self._cancel_dorm_recovery_targets(capacity_plan, group_transitions)
         # 补床任务入队后名单也可能改变；执行时重新检查明确写入的姓名。
         for index, name in enumerate(agents):
@@ -18821,7 +19056,7 @@ class BaseSchedulerSolver(
         moving = (
             {
                 name
-                for target_room, names in self.task.plan.items()
+                for target_room, names in capacity_plan.items()
                 for target_index, name in enumerate(names)
                 if name not in ("Current", "Free", "")
                 and (
@@ -18855,21 +19090,33 @@ class BaseSchedulerSolver(
             current = self.op_data.get_current_operator(room, index)
             if (
                 current is not None
-                and current.name not in (set(agents) | moving)
+                and current.name not in agents
+                and current.name not in moving
                 and self.op_data.is_free_room_excluded(current.name)
                 and self.op_data.is_dynamic_dorm_position(
                     room, index, current.name, group_transitions=group_transitions
                 )
             ):
                 agents[index] = current.name
+        return moving, departing
+
+    def preserve_resting_crafters(
+        self, agents, room, *, review=None, fill_vacancies=False
+    ):
+        """按统一层级解析 Free，并让实际选人遵守正在休息者的接管规则。"""
+        if not room.startswith("dorm") or (
+            getattr(getattr(self, "task", None), "type", None) == TaskTypes.FIAMMETTA
+        ):
+            return
+        capacity_plan = dict(getattr(self.task, "plan", {}) or {})
+        capacity_plan[room] = agents
+        group_transitions = self._execution_group_transitions(capacity_plan)
+        moving, departing = self._protect_dorm_residents(
+            room, capacity_plan, group_transitions
+        )
         if "Free" not in agents:
             return
-        if self.task is not None:
-            slots = getattr(self.task, "dorm_selection_free_slots", {})
-            slots.setdefault(room, set()).update(
-                index for index, name in enumerate(agents) if name == "Free"
-            )
-            self.task.dorm_selection_free_slots = slots
+        free = [index for index, name in enumerate(agents) if name == "Free"]
         now = datetime.now()
         current_resident = (
             self.task.meta_data
@@ -18877,132 +19124,98 @@ class BaseSchedulerSolver(
             else ""
         )
         candidates = self.get_dorm_candidates(
-            agents, current_resident=current_resident, room=room
+            agents,
+            current_resident=current_resident,
+            room=room,
+            fill_slots=review.slots if review else (),
         )
         mood_fallback = self.dorm_mood_fallback_candidates(agents, room, candidates)
-        replacements = [
-            self.op_data.operators[name]
-            for name in dict.fromkeys([*candidates.recovering, *observed_candidates])
-            if name in candidates.filling
-            and name in self.op_data.operators
-            and not self.op_data.operators[name].current_room
-        ]
-        if observed_candidates:
-            names = crafting_rest_order(
-                self.op_data,
-                sorted(
-                    [op.name for op in replacements],
-                    key=lambda name: resting_key(self.op_data, name, now),
-                ),
-            )
-            replacements = [self.op_data.operators[name] for name in names]
-            if replacements:
-                mood_fallback = []
-        for index, name in enumerate(agents):
-            if name != "Free":
-                continue
-            current = self.op_data.get_current_operator(room, index)
+        pool = DormFillPool(
+            self.op_data,
+            candidates,
+            now,
+            estimates=(*review.observed, *review.slots.values()) if review else (),
+            rejected=review.rejected if review else (),
+        )
+        if review and pool.names and (review.observed or any(review.slots.values())):
+            mood_fallback = []
+        if review:
+            free = review.ordered_slots(self.op_data, room, free, pool)
+        beds = {bed.position: bed for bed in self.op_data.dorm}
+        targets = self.task.release_dorm_targets() if current_resident else {}
+        strict = getattr(self.task, "strict_mood_limit", False)
+        for index in free:
+            position = (room, index)
+            current = self.op_data.get_current_operator(*position)
             if (
                 current is not None
-                and resting_tier(self.op_data, current.name) == RestingTier.EXCLUDED
+                and resting_tier(self.op_data, current.name, now)
+                == RestingTier.EXCLUDED
             ):
-                # 满员兜底也不能重新安排被排除的原住者。
                 current = None
-            eligible = [
-                candidate
-                for candidate in replacements
-                if self.op_data.dorm_capacity_allows(
-                    candidate.name,
-                    (room, index),
-                    plan=capacity_plan,
-                    group_transitions=group_transitions,
-                )
-            ]
-            replacement = next(iter(eligible), None)
-            if (
+            measured_full = (
                 current is not None
-                and self.op_data.is_dynamic_dorm_position(
-                    room, index, current.name, group_transitions=group_transitions
-                )
-                and current.name not in (set(agents) | moving)
-                and not (
-                    getattr(self.task, "strict_mood_limit", False)
-                    and self.task.meta_data == current.name
-                )
-                and not self.op_data.rest_mood_complete(current.name)
-                and not (
-                    getattr(self.task, "type", None) == TaskTypes.RELEASE_DORM
-                    and self.task.release_dorm_targets().get(current.name)
-                    == (room, index)
-                )
-            ):
-                replacement = next(
-                    (
-                        candidate
-                        for candidate in eligible
-                        if bed_takeover_allowed(
-                            self.op_data, candidate.name, current.name
-                        )
-                    ),
-                    None,
-                )
-                if replacement is None:
-                    agents[index] = current.name
-                    continue
-            if mood_fallback and (
-                current is None
-                or has_resting_mood(current, now)
+                and has_resting_mood(current, now)
                 and resting_mood(current, now) >= current.upper_limit
+            )
+            # 按原床判断能否留给选人页搜索。救急离宿时须先用已知候选补齐菲亚梅塔前的床。
+            search = mood_fallback and (
+                current is None
+                or measured_full
                 and not self.op_data.is_free_room_excluded(current.name)
-            ):
-                # 保留 Free，实际选人时从心情升序列表第一页开始找。
-                continue
-            if (
-                current is not None
-                and getattr(self.task, "strict_mood_limit", False)
+            )
+            if current is not None and (
+                current.name in moving
+                or current.name in agents
+                or strict
                 and self.task.meta_data == current.name
                 and self.op_data.has_rest_mood_limit(current.name)
                 and not self.op_data.is_free_room_excluded(current.name)
             ):
-                # 上限释放必须真正换出本人，不能被主班床位保护抵消。
+                # 已另有去向或确需离宿的人不能被满员兜底选回原床。
                 current = None
-            if current is not None and current.name in (set(agents) | moving):
-                current = None
+            occupied = None
             if current is not None:
-                mood = resting_mood(current, now)
-                bed = next(
-                    (d for d in self.op_data.dorm if d.position == (room, index)),
-                    None,
+                bed = beds.get(position)
+                full = measured_full or (
+                    bed is not None and bed.time is not None and bed.time <= now
                 )
-                full = (
-                    has_resting_mood(current, now) and mood >= current.upper_limit
-                ) or (bed is not None and bed.time is not None and bed.time <= now)
-                slot = self.op_data.plan[room][index]
                 if (
-                    current.is_high()
-                    and not full
+                    not full
+                    and current.is_high()
+                    and self.op_data.plan[room][index].agent == current.name
                     and self.op_data.is_auto_free_dorm_slot(
                         room, index, group_transitions=group_transitions
                     )
-                    and slot.agent == current.name
                 ):
                     continue
-                if not full:
-                    if (
-                        replacement is None
-                        or bed is None
-                        or not self.op_data._slot_takable(
-                            bed,
-                            requester=replacement.name,
-                            plan=capacity_plan,
-                            group_transitions=group_transitions,
-                        )
-                    ):
+                # 普通接管必须保护原住客。清退仍须核实已回满或计时到期。
+                if not full or (
+                    targets.get(current.name) != position
+                    and not self.op_data.rest_mood_complete(current.name)
+                    and self.op_data.is_dynamic_dorm_position(
+                        room, index, current.name, group_transitions=group_transitions
+                    )
+                ):
+                    if bed is None:
                         agents[index] = current.name
                         continue
+                    occupied = bed
+            replacement = pool.pick(
+                position,
+                capacity_plan,
+                occupied=occupied,
+                preferred=review.slots.get(index) if review else None,
+                group_transitions=group_transitions,
+            )
+            if occupied is not None and replacement is None:
+                agents[index] = current.name
+                continue
+            if search:
+                continue
             if replacement is not None:
-                agents[index] = replacement.name
-                replacements.remove(replacement)
+                agents[index] = replacement
+                pool.names.remove(replacement)
             elif (
                 current is not None
                 and self.op_data.is_dynamic_dorm_position(
@@ -19012,31 +19225,16 @@ class BaseSchedulerSolver(
             ):
                 # 无人需要接替时保留原住者，满心情本身不应制造空床。
                 agents[index] = current.name
-                if has_resting_mood(current, now) and mood >= current.upper_limit:
+                if measured_full:
                     current.dorm_mood_fallback = room
                     logger.info(
                         f"{room} 保留满心情干员 {current.name}："
                         "没有缓存有效且需要恢复的空闲候选，优先保持宿舍满员"
                     )
             else:
-                full_candidates = [
-                    name
-                    for name in candidates.filling
-                    if name not in candidates.recovering
-                    and name not in candidates.unknown
-                    and name not in agents
-                    and self.op_data.dorm_capacity_allows(
-                        name,
-                        (room, index),
-                        plan=capacity_plan,
-                        group_transitions=group_transitions,
-                    )
-                    and (
-                        name not in self.op_data.operators
-                        or not self.op_data.operators[name].current_room
-                    )
-                ]
-                known = next(iter(full_candidates), None)
+                known = pool.pick_full(
+                    (room, index), capacity_plan, group_transitions=group_transitions
+                )
                 if known is not None:
                     if known in self.op_data.operators:
                         agents[index] = known
@@ -19046,7 +19244,27 @@ class BaseSchedulerSolver(
                 else:
                     # 未知心情统一交给游戏页面，不能直接按默认24指定姓名。
                     agents[index] = "Free" if candidates.unknown else ""
+        if fill_vacancies and pool.names and not mood_fallback and "Free" not in agents:
+            # 只使用本轮清退剩下的已知候选，不为额外空床开启搜索或新增房间。
+            for index in self._release_vacancies(room, agents):
+                incoming = pool.pick(
+                    (room, index), capacity_plan, group_transitions=group_transitions
+                )
+                if incoming is None or self.op_data.dorm_isolation_cost(
+                    incoming, room, index, plan=capacity_plan
+                ):
+                    continue
+                agents[index] = incoming
+                pool.names.remove(incoming)
+                free.append(index)
         self._check_group_shift_targets(agents, room, reason="补位后恢复原任务目标")
+        if self.task is not None:
+            # 只跟踪本次 Free 解析出的姓名。后续换班在同一位置写入的其他人仍是明确安排。
+            fillers = getattr(self.task, "dorm_selection_fillers", {})
+            fillers.setdefault(room, {}).update(
+                {index: agents[index] for index in free}
+            )
+            self.task.dorm_selection_fillers = fillers
         if (
             departing
             and "菲亚梅塔" in agents
@@ -19133,7 +19351,7 @@ class BaseSchedulerSolver(
         return True
 
     def prepare_dorm_selection(
-        self, agents, room, *, preserve_dorm_occupants=False, observed_candidates=()
+        self, agents, room, *, preserve_dorm_occupants=False, review=None
     ):
         """执行边界统一解析名单；解析结果同时交给单回排序和实际选人。"""
         # 充能和归位均使用肥鸭任务的明确名单；不养闲人、上限清退及
@@ -19141,6 +19359,9 @@ class BaseSchedulerSolver(
         if getattr(getattr(self, "task", None), "type", None) == TaskTypes.FIAMMETTA:
             return []
         task = getattr(self, "task", None)
+        if review:
+            original = agents
+            agents = review.open_row(agents)
         for (target_room, index), expected in getattr(
             task, "backup_retention_empty_slots", {}
         ).items():
@@ -19154,11 +19375,10 @@ class BaseSchedulerSolver(
                 or self.op_data.operators[current.name].room
             ):
                 agents[index] = current.name
-        plan = dict(getattr(task, "plan", {}) or {})
-        plan[room] = agents
-        group_transitions = self._execution_group_transitions(plan)
-        if not preserve_dorm_occupants:
-            self._cancel_dorm_recovery_targets(plan, group_transitions)
+        if preserve_dorm_occupants:
+            plan = dict(getattr(task, "plan", {}) or {})
+            plan[room] = agents
+            group_transitions = self._execution_group_transitions(plan)
         current_list = set()
         for idx, n in enumerate(agents):
             if getattr(getattr(self, "task", None), "simple_dorm_fill", False):
@@ -19184,12 +19404,7 @@ class BaseSchedulerSolver(
                 agents[idx] = "Free"
                 logger.info("检测个人心情上限释放休息位")
         if not preserve_dorm_occupants:
-            fallback = (
-                self.preserve_resting_crafters(
-                    agents, room, observed_candidates=observed_candidates
-                )
-                or []
-            )
+            fallback = self.preserve_resting_crafters(agents, room, review=review) or []
             expected = getattr(getattr(self, "task", None), "group_shift_expected", {})
             relocated = {}
             for slot, name in list(expected.items()):
@@ -19201,6 +19416,13 @@ class BaseSchedulerSolver(
             self._check_group_shift_targets(
                 agents, room, reason="执行边界准入与床位整理"
             )
+            if review:
+                original[:] = agents
+                row = task.plan.get(room)
+                if row is not None and row is not original:
+                    for index in review.slots:
+                        if index < len(row):
+                            row[index] = agents[index]
             return fallback
         return []
 
@@ -19211,69 +19433,42 @@ class BaseSchedulerSolver(
             not room.startswith("dorm")
             or task is None
             or task.type == TaskTypes.FIAMMETTA
-            or getattr(self.op_data, "idle_dorm_search_exhausted", False)
         ):
             return None
-        slots = set(getattr(task, "dorm_selection_free_slots", {}).get(room, ()))
-        slots.update(
-            index
-            for index, name in enumerate(
-                getattr(task, "dorm_fill_plan", {}).get(room, ())
-            )
-            if name != "Current"
-        )
-        slots.update(index for index, name in enumerate(agents) if name == "Free")
-        expected = getattr(task, "group_shift_expected", {})
-        slots = {
-            index
-            for index in slots
-            if index < len(agents)
-            and (room, index) not in expected
-            and (
-                agents[index] == "Free"
-                or (op := self.op_data.operators.get(agents[index])) is not None
-                and not op.is_high()
-                and not op.current_room
-            )
-        }
+        slots = ordinary_fill_slots(self.op_data, task, room, agents)
         if not slots:
             return None
-        original = agents.copy()
-        row = task.plan.get(room)
-        original_row = row.copy() if row is not None else None
-        try:
-            # 清除本次普通补位的临时具名预约，再用共享规则筛选页面候选。
-            for index in slots:
-                agents[index] = "Free"
-                if row is not None:
-                    row[index] = "Free"
-            snapshot = self.get_dorm_candidates(agents, room=room)
-        finally:
-            agents[:] = original
-            if row is not None:
-                row[:] = original_row
-        takeovers = {}
-        if task.type == TaskTypes.NOT_SPECIFIC and room in getattr(
-            task, "dorm_fill_plan", {}
+        planned = {name for name in slots.values() if name}
+        if getattr(self.op_data, "idle_dorm_search_exhausted", False):
+            # 搜索已结束时不再翻页，具名接管仍须通过当前准入条件。
+            return DormFillReview(slots) if planned else None
+        unreserved = [name for index, name in enumerate(agents) if index not in slots]
+        snapshot = self.get_dorm_candidates(unreserved, room=room, fill_slots=slots)
+        previous = getattr(self, "_dorm_fill_page", None)
+        if previous is not None:
+            remaining = previous.remaining(self.op_data, room, snapshot, len(slots))
+            if remaining:
+                # 本房重试不能将刚使用过的证据当作另一间宿舍的新首屏。
+                self._dorm_fill_page = replace(previous, room=room)
+                return DormFillReview(slots, remaining)
+        if not snapshot.recovering and not planned.intersection(
+            snapshot.estimated_recovering
         ):
-            recovering = set(snapshot.recovering) | set(snapshot.estimated_recovering)
-            for bed in self.op_data.dorm:
-                bed_room, index = bed.position
-                if (
-                    bed_room == room
-                    and index in slots
-                    and bed.name
-                    and original[index] in recovering
-                ):
-                    takeovers[index] = bed
-        if not snapshot.recovering and not takeovers:
+            if planned.difference(snapshot.filling) or any(
+                name and self.op_data.get_current_operator(room, index)
+                for index, name in slots.items()
+            ):
+                return DormFillReview(slots)
             return None
-        candidates = snapshot.filling
         self.switch_arrange_order("心情", room, True, refresh=False)
         self.swipe_left(1, "ALL")
         _, page = self.scan_agent([], full_scan=True)
         eligible = self.observe_agent_moods(
-            page, candidates, self.op_data.dorm_mood_estimates, False, verify_idle=True
+            page,
+            snapshot.filling,
+            self.op_data.dorm_mood_estimates,
+            False,
+            verify_idle=True,
         )
         observed = []
         for name, _ in page:
@@ -19287,40 +19482,24 @@ class BaseSchedulerSolver(
             if name not in self.op_data.operators:
                 self.op_data.add(Operator(name, ""))
             observed.append(name)
-        page_names = {name for name, _ in page}
-        ranked = sorted(observed, key=lambda name: resting_key(self.op_data, name))
-        for index in sorted(slots):
-            target = "Free"
-            planned = original[index]
-            if index in takeovers and (
-                planned in observed or planned not in page_names
-            ):
-                tier = resting_tier(self.op_data, planned)
-                preferred = [
+        rejected = frozenset(name for name, _ in page if name not in eligible)
+        if "_dorm_fill_page" in self.__dict__:
+            estimates = self.op_data.dorm_mood_estimates
+            self._dorm_fill_page = DormMoodPage(
+                room,
+                frozenset(name for name, _ in page),
+                {
+                    name: estimates[name]
+                    for name, _ in page
+                    if name in eligible and name in estimates
+                },
+                frozenset(
                     name
-                    for name in ranked
-                    if name not in agents and resting_tier(self.op_data, name) < tier
-                ]
-                preferred.append(planned)
-                plan = {**task.plan, room: agents}
-                transitions = self._execution_group_transitions(plan)
-                target = next(
-                    (
-                        name
-                        for name in preferred
-                        if self.op_data._slot_takable(
-                            takeovers[index],
-                            requester=name,
-                            plan=plan,
-                            group_transitions=transitions,
-                        )
-                    ),
-                    "Free",
-                )
-            agents[index] = target
-            if row is not None:
-                row[index] = target
-        return observed
+                    for name, op in self.op_data.operators.items()
+                    if op.current_room
+                ),
+            )
+        return DormFillReview(slots, tuple(observed), rejected)
 
     def _check_workshop_selection_mood(self, name, mood):
         """选择加工干员前复用当前卡片，低心情取消换入，未知沿用入站实读。"""
@@ -19666,7 +19845,7 @@ class BaseSchedulerSolver(
         )
         if getattr(task, "emergency_staffing", False):
             fast_mode = False
-        observed_candidates = (
+        review = (
             self.refresh_dorm_selection_candidates(agents, room)
             if not preserve_dorm_occupants and not recovery_padding
             else None
@@ -19676,13 +19855,26 @@ class BaseSchedulerSolver(
                 agents,
                 room,
                 preserve_dorm_occupants=preserve_dorm_occupants,
-                observed_candidates=observed_candidates or (),
+                review=review,
             )
-            if dorm_mood_candidates is None or observed_candidates is not None
+            if dorm_mood_candidates is None or review is not None
             else dorm_mood_candidates
         )
         if not preserve_dorm_occupants:
             self._check_group_shift_targets(agents, room, reason="选人前恢复原任务目标")
+        if (
+            review is not None
+            and fast_mode
+            and not choose_error
+            and self._is_ordinary_facility_arrangement(task)
+        ):
+            # 心情升序首屏可能看不到原住客。取消暂选后由换班入口实读核对床位。
+            current = self.op_data.get_current_room(room, True)
+            if current == agents + [""] * (len(current) - len(agents)):
+                self._update_facility_arrangement_log(room, agents)
+                self._cancel_unchanged_dorm_selection()
+                logger.info(f"{room} 补位复核后名单与床位未变，保留原驻员")
+                return False
         fallback_selected = []
         padding_selected = []
         selection_mood_check = (
@@ -20124,10 +20316,9 @@ class BaseSchedulerSolver(
 
             target = agent[0]
             profession = target_profession(target)
-            tail_search = uses_tail_search(target)
             branch = (
                 agent_branch.get(target)
-                if search_branches and profession != "ALL" and not tail_search
+                if search_branches and profession != "ALL"
                 else None
             )
             if active_branch and (
@@ -20149,6 +20340,18 @@ class BaseSchedulerSolver(
                 and right_swipe == 0
             )
             selected = set(agents) - set(agent) - {"", "Free", "Current"}
+            # 侧栏前能完整显示五列。扣除已选卡片后，小分支直接筛选。
+            tail_search = (
+                uses_tail_search(target)
+                and not active_branch
+                and not (
+                    branch
+                    and not choose_error
+                    and sum(label == branch for label in agent_branch.values())
+                    + len(selected)
+                    <= 10
+                )
+            )
             if (
                 use_rank
                 and order != search_order
@@ -20280,16 +20483,26 @@ class BaseSchedulerSolver(
             if profession != last_special_filter:
                 set_search_profession(profession)
 
+            if (
+                tail_search
+                and observation
+                and any(name == target for name, _ in observation.page)
+            ):
+                tail_search = False
             if tail_search:
-                # 低帧率设备逐页确认，普通设备保留休息干员的末页快路。
-                swipe_map = [20, 3, 5, 3, 3, 3, 3, 3, 3]
-                right_swipe = swipe_map[self.profession_labels.index(profession)]
-                for _ in range(right_swipe):
-                    self.swipe_noinertia(
-                        (0.8 * self.recog.w, 0.5 * self.recog.h), (-1900, 0), interval=0
-                    )
-                observation = None
-                self.sleep(0.5 if self.performance_profile.mode == "high" else 1)
+                before = observation.page if observation else last_scanned_page
+                right_swipe = 1
+                try:
+                    observation = self.resting_tail_page(target, before)
+                except AgentCardObservationNotReady:
+                    # 尚未点选卡片，确认仍在选人页才允许重置职业筛选。
+                    self.recog.update()
+                    self.require_agent_selection_page()
+                    if self.find("connecting") or not self.find("confirm_blue"):
+                        raise
+                    self.choose_error.add(target)
+                    set_search_profession(profession, clear_branch=True)
+                    continue
             try:
                 changed, ret = scan_named()
             except AgentCardObservationNotReady:
@@ -21986,6 +22199,7 @@ class BaseSchedulerSolver(
             update_time = False
             working_time = None
             slot_deadline = None
+            resting_in_central = False
             unconfirmed_full_mood = False
             if _name != "":
                 if _name not in self.op_data.operators.keys() and _name in agent_list:
@@ -22138,7 +22352,9 @@ class BaseSchedulerSolver(
                 if verify_working_zero:
                     if overview is not None:
                         working_time = read_slot_time(i, _name)
-                    elif self._room_slot_distracted(gray, slot_y[i][0]):
+                    elif self._room_slot_has_status(
+                        gray, slot_y[i][0], "infra_distracted"
+                    ):
                         sampled_at = (
                             lower_captured_at
                             if saved
@@ -22182,7 +22398,19 @@ class BaseSchedulerSolver(
                             needs_time = not retained and (
                                 needs_time or update_time or unconfirmed_full_mood
                             )
-                if needs_time and slot_deadline is None:
+                resting_in_central = (
+                    room == "central"
+                    and detail
+                    and update_time
+                    and 0 < _mood <= 24
+                    and resident_timer_is_blank(
+                        cropimg(gray, time_p[i]), time_p[i][0][1]
+                    )
+                    and self._room_slot_has_status(
+                        gray, slot_y[i][0], "infra_resting", threshold=0.90
+                    )
+                )
+                if needs_time and slot_deadline is None and not resting_in_central:
                     slot_deadline = read_slot_time(
                         i, _name, same_frame_only=edge_fourth
                     )
@@ -22276,7 +22504,9 @@ class BaseSchedulerSolver(
                 )
                 if charge_transition:
                     record_kwargs["preserve_depletion_rate"] = True
-                if overview is not None and update_time:
+                if resting_in_central:
+                    record_kwargs["learn_work_rate"] = False
+                elif overview is not None and update_time:
                     # 整数心情跨档不能证明实际消耗了一整点。
                     record_kwargs["learn_work_rate"] = overview.slots[
                         i
@@ -22366,6 +22596,7 @@ class BaseSchedulerSolver(
                     continue
             if (
                 i in read_time_index
+                and not resting_in_central
                 and _name != ""
                 and room != "recycle"
                 and not (
@@ -23065,7 +23296,7 @@ class BaseSchedulerSolver(
         continued=None,
         get_time=True,
     ) -> bool | list[dict] | DirectDormArrival:
-        """先确认单回目标的入驻顺序，再由原任务恢复完整阵容。
+        """确定是否直接入住，或用临时阵容锁定单回目标。
 
         中间名单只用于这次点击，不能覆盖持久化任务中的完整恢复名单。
         完整读回的临时阵容可供随后补位复用。没有可复用的读数时，
@@ -23197,6 +23428,16 @@ class BaseSchedulerSolver(
             slot = observed[current.index(target.name)]
             if slot.get("measured_mood") == 24 and slot.get("recovery_seconds") is None:
                 return observed
+        if (
+            allow_direct
+            and room not in pending
+            and current != agents
+            and active_overview(self, room)
+            and self._is_ordinary_facility_arrangement(self.task)
+            and all(name and name not in ("Free", "Current") for name in agents)
+        ):
+            # 总览换班后会实读整房倒计时。原阵容的单回归属不能证明新阵容需要调床。
+            return DirectDormArrival(observed)
         stages = known_operator_stages(self.op_data)
         managers = recovery_managers(
             self.op_data, room, agents, update_cache=False, stages=stages
@@ -23309,13 +23550,9 @@ class BaseSchedulerSolver(
                     # 首次点按可能被线索弹窗或过渡帧吞掉；ctap 的 10 秒去重
                     # 会使后续循环完全没有重试操作。
                     self.tap((self.recog.w * 0.82, self.recog.h * 0.2))
-                observed_candidates = self.refresh_dorm_selection_candidates(
-                    agents, room
-                )
-                if observed_candidates is not None:
-                    self.prepare_dorm_selection(
-                        agents, room, observed_candidates=observed_candidates
-                    )
+                review = self.refresh_dorm_selection_candidates(agents, room)
+                if review is not None:
+                    self.prepare_dorm_selection(agents, room, review=review)
                     retained = recovery_order_plan(
                         self.op_data,
                         room,
@@ -24162,7 +24399,7 @@ class BaseSchedulerSolver(
                                 ),
                                 can_repair=allow_direct_recovery,
                                 continued=continued,
-                            ):
+                            ) and self._can_correct_dorm_recovery(room, plan):
                                 allow_direct_recovery = False
                                 correction_observation = observed
                                 skip_enter = True
@@ -24867,7 +25104,7 @@ class BaseSchedulerSolver(
                         can_repair=can_correct_recovery,
                         attempted=room
                         in getattr(self.task, "dorm_recovery_restore", ()),
-                    ):
+                    ) and self._can_correct_dorm_recovery(room, plan):
                         # 读数能证明单回给错了人才修复；一次最终安排最多补一次常规排序。
                         allow_direct_recovery = False
                         correction_observation = final_observation
@@ -25147,6 +25384,28 @@ class BaseSchedulerSolver(
         self._reach_run_order_trade_page(room, order_list=True, deadline=deadline)
         return True
 
+    def _confirm_order_ready(self, room, scope, *, verify, record):
+        if not self.find("order_ready", scope=scope):
+            return False
+
+        # 用新画面复核可交付标记。等待订单加成动画时已更新的画面可直接复用。
+        scores = self.order_reader.get_buff_scores(self.recog.img) if record else None
+        if record and not self.order_reader.has_distinct_buff(scores):
+            for _ in range(2):
+                self.sleep(0.15)
+                new_scores = self.order_reader.get_buff_scores(self.recog.img)
+                if self.order_reader.has_distinct_buff(
+                    new_scores
+                ) or self.order_reader.is_stable(scores, new_scores):
+                    break
+                scores = new_scores
+        else:
+            self.recog.update()
+
+        if verify:
+            self._reach_run_order_trade_page(room, order_list=True)
+        return bool(self.find("order_ready", scope=scope))
+
     def accept_order(self, *, room=None, verify=False):
         task = getattr(self, "task", None)
         if task is not None and task.type == TaskTypes.RUN_ORDER and task.meta_data:
@@ -25173,36 +25432,27 @@ class BaseSchedulerSolver(
         wait = 0
         order_scope = ((450, 675), (600, 750))
         refresh_available = verify
-        # 等待订单完成
-        while self.find("order_ready", scope=order_scope) is None:
-            if wait > 6:
+        record = not getattr(task, "run_order_collect_only", False)
+        while True:
+            ready = self._confirm_order_ready(
+                room, order_scope, verify=verify, record=record
+            )
+            if ready:
+                break
+            if wait >= 7:
                 if not refresh_available or not self._refresh_run_order_at_zero(room):
                     break
                 refresh_available = False
                 wait = 0
                 continue
-            self.recog.update()
             self.sleep(0.5)
             if verify:
                 self._reach_run_order_trade_page(room, order_list=True)
             wait += 1
-        not_take = not getattr(task, "run_order_collect_only", False)
-        collected = False
-        while self.find("order_ready", scope=order_scope) is not None:
-            if not_take:
-                # 动画过渡防抖：若首帧已充分定格则直接放行，否则最多等待 2 次采样 (~0.3s)
-                scores = self.order_reader.get_buff_scores(self.recog.img)
-                if not self.order_reader.has_distinct_buff(scores):
-                    for _ in range(2):
-                        self.sleep(0.15)
-                        self.recog.update()
-                        new_scores = self.order_reader.get_buff_scores(self.recog.img)
-                        if self.order_reader.has_distinct_buff(
-                            new_scores
-                        ) or self.order_reader.is_stable(scores, new_scores):
-                            break
-                        scores = new_scores
 
+        collected = False
+        while ready:
+            if record:
                 self.recog.save_screencap("run_order")
                 if room:
                     room_label = (
@@ -25218,11 +25468,7 @@ class BaseSchedulerSolver(
                     )
                 else:
                     self.order_reader.save(self.recog.img, log_group="base-scheduler")
-                not_take = False
-            if verify:
-                self._reach_run_order_trade_page(room, order_list=True)
-                if not self.find("order_ready", scope=order_scope):
-                    break
+                record = False
             if not collected:
                 logger.info(f"{label}：正在收取订单", extra=log_extra)
             self.tap((self.recog.w * 0.25, self.recog.h * 0.25), interval=0.5)
@@ -25242,6 +25488,9 @@ class BaseSchedulerSolver(
                             break
                         self.sleep(self.performance_profile.poll_interval)
             collected = True
+            if verify:
+                break
+            ready = self.find("order_ready", scope=order_scope) is not None
         logger.info(
             f"{label}：" + ("已收取订单" if collected else "未识别到可收取订单"),
             extra=log_extra,
@@ -25665,24 +25914,18 @@ class BaseSchedulerSolver(
             )
             and not self._emergency_frozen()
         ):
-            # 排队期间身份和恢复层级可以变化；复用分床规划器重新准入。
-            pending = copy.deepcopy(
-                [task for task in self.tasks if task is not self.task]
-            )
-            existing = {id(task): task for task in pending}
+            # 复核排队期间的身份、心情和预约变化，沿用原任务及其时间。
+            pending = [task for task in self.tasks if task is not self.task]
             projected = self.op_data.project_arrangements([{}])
             _, _, reserved_names, reserved_slots = self._dorm_recovery_reservations(
                 pending, op_data=projected, current_task=self.task
             )
-            try_add_release_dorm(
-                {},
-                None,
+            updated = plan_dorm_fill(
                 projected,
                 pending,
                 reserved_names=reserved_names,
                 reserved_slots=reserved_slots,
             )
-            updated = next((task for task in pending if id(task) not in existing), None)
             self.task.plan.clear()
             self.task.plan.update(updated.plan if updated is not None else {})
             if updated is not None:
@@ -25690,6 +25933,7 @@ class BaseSchedulerSolver(
             for attribute in (
                 "dorm_fill_plan",
                 "dorm_mood_residents",
+                "dorm_selection_fillers",
                 "simple_dorm_fill",
             ):
                 if hasattr(updated, attribute):
@@ -25753,6 +25997,7 @@ class BaseSchedulerSolver(
             for dorm_room in list(plan):
                 if dorm_room.startswith("dorm"):
                     self._resolve_dorm_arrangement(plan, dorm_room)
+            self._allocate_release_batch(plan)
         if not self._prepare_run_order_dorm_departures(plan):
             return False
         overview = self._arrangement_overview()
@@ -25829,6 +26074,11 @@ class BaseSchedulerSolver(
             else:
                 room_args["overview_route"] = "first"
         pending_rooms = deque(rooms)
+        dorm_page = None
+        share_page = (
+            "facility_observations" in room_args
+            and sum(room.startswith("dorm") for room in rooms) > 1
+        )
         while pending_rooms:
             room = pending_rooms.popleft()
             if room in blocked:
@@ -25856,9 +26106,13 @@ class BaseSchedulerSolver(
                 else None
             )
             try:
+                if share_page and room.startswith("dorm"):
+                    self._dorm_fill_page = dorm_page
+                dorm_page = None
                 new_plan = self.agent_arrange_room(
                     new_plan, room, plan, get_time=get_time, **room_args
                 )
+                dorm_page = getattr(self, "_dorm_fill_page", None)
             except OverviewEntryUnavailable:
                 rooms = switch_to_direct_entry()
                 pending_rooms = deque(rooms)
@@ -25890,6 +26144,7 @@ class BaseSchedulerSolver(
                     )
                 raise
             finally:
+                self.__dict__.pop("_dorm_fill_page", None)
                 if room_args.get("overview_route") == "first":
                     room_args.pop("overview_route")
             if new_plan is False or new_plan is None:
@@ -26729,6 +26984,12 @@ class BaseSchedulerSolver(
         return cached if isinstance(cached, dict) and cached else None
 
     def initialize_maa(self, *, on_task_event=None):
+        if (
+            getattr(getattr(config.conf, "device", None), "mumu_app_index", None)
+            is not None
+        ):
+            raise RuntimeError("MAA 无法指定 MuMu 应用分身，请关闭由 MAA 执行的任务。")
+
         from arknights_mower.utils.maa_backup import (
             MaaCallError,
             VerifiedAsst,
@@ -29228,14 +29489,19 @@ class BaseSchedulerSolver(
         self.check_current_focus()
 
     def _get_idle_action(self, remaining_time=0):
+        shared = (
+            getattr(getattr(config.conf, "device", None), "mumu_app_index", None)
+            is not None
+        )
         if (
-            config.conf.close_simulator_when_idle
+            not shared
+            and config.conf.close_simulator_when_idle
             and remaining_time > _LONG_IDLE_SECONDS
         ):
             return "close"
         if config.conf.exit_game_when_idle and remaining_time > _LONG_IDLE_SECONDS:
             return "exit"
-        if config.conf.return_home_when_idle:
+        if not shared and config.conf.return_home_when_idle:
             return "home"
         return "idle"
 

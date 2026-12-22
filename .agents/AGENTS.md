@@ -22,7 +22,8 @@ Apply [Concept Impact Review](../CODING_STANDARDS.md#concept-impact-review) when
 Choose by task. Reuse work across skills and read references on demand.
 
 - Review and design — [code review](skills/mower-code-review/SKILL.md), [simplification](skills/mower-find-simplifications/SKILL.md), [guarantees and tests](skills/mower-define-invariant/SKILL.md), [retrospective](skills/mower-retro/SKILL.md).
-- Implementation — [authentication for remotely callable interfaces](skills/mower-api-auth/SKILL.md), [UI](skills/mower-ui/SKILL.md), [RIIC](skills/mower-riic/SKILL.md), [game version updates](skills/mower-version-update/SKILL.md).
+- Implementation — [authentication for remotely callable interfaces](skills/mower-api-auth/SKILL.md), [UI](skills/mower-ui/SKILL.md), [game version updates](skills/mower-version-update/SKILL.md).
+- [RIIC](skills/mower-riic/SKILL.md) — Base knowledge, read-only plan checks, income simulation and image exchange. For [run-order diagnosis](skills/mower-riic/references/run-order.md), distinguish the order collected from the one starting production.
 - Documentation — [placement](skills/mower-doc/SKILL.md), [record transitions and pruning](skills/mower-archive-agent-notes/SKILL.md), [prose](skills/mower-prose-standard/SKILL.md), [audit of existing text](skills/mower-trim-cot-leakage/SKILL.md).
 - Delivery — [commits and merges](skills/mower-commit/SKILL.md), [outgoing checks](skills/mower-pre-push-checks/SKILL.md), [PR text](skills/mower-pr/SKILL.md).
 

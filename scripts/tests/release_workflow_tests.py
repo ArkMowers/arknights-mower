@@ -326,6 +326,20 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("release-assets/arknights-mower_*", publish["with"]["files"])
         self.assertIn("release-assets/SHA256SUMS", publish["with"]["files"])
 
+    def test_android_dispatch_forwards_the_published_tag(self):
+        step = find_step(self.jobs["release"], "Request Android APK packaging")
+        self.assertEqual(step["env"]["RELEASE_TAG"], TAG_NAME)
+        self.assertIn("event_type=mower-release", step["run"])
+        self.assertIn('"client_payload[tag]=$RELEASE_TAG"', step["run"])
+        notice = subprocess.check_output(
+            ["bash", "-c", step["run"]],
+            env={**os.environ, "GH_TOKEN": "", "RELEASE_TAG": "v4.1.6-alpha.17"},
+            text=True,
+        )
+        self.assertNotIn("scheduled check", notice)
+        self.assertIn("Resend mower-release with tag v4.1.6-alpha.17", notice)
+        self.assertIn("mower_channel=beta", notice)
+
     def test_android_links_to_host_downloads_without_mirroring_binaries(self):
         commands = all_run_commands(self.workflow)
         self.assertNotIn("gradlew", commands)

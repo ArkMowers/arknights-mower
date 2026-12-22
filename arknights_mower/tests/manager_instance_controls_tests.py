@@ -2,6 +2,7 @@ import hashlib
 import inspect
 import json
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -29,6 +30,70 @@ def manager(tmp_path, monkeypatch):
     api = Api(tmp_path / "instances.json")
     api.add("first", str(tmp_path / "first"))
     return api
+
+
+def test_mumu_change_blocks_starts_in_other_windows(manager, monkeypatch):
+    from arknights_mower.utils.device import mumu_ads
+
+    other = controls.InstanceController(manager._storage_path)
+    monkeypatch.setattr(
+        controls, "sys", SimpleNamespace(platform="win32", executable=sys.executable)
+    )
+    launch = controls.subprocess.Popen
+
+    def change(action):
+        assert other.get_common_settings()["mumu_ads_available"]
+        for result in (other.start(0), other.start_all()):
+            assert not result["ok"] and "MuMu" in result["message"]
+        launch.assert_not_called()
+        raise mumu_ads.AdSettingsError("已取消管理员授权")
+
+    monkeypatch.setattr(mumu_ads, "operate", change)
+    with pytest.raises(mumu_ads.AdSettingsError, match="已取消"):
+        manager.mumu_ad_settings("apply_messages")
+    monkeypatch.setattr(controls, "sys", sys)
+    assert other.start(0)["ok"]
+    launch.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("method", "adapter"),
+    [
+        ("discover_device_settings", "discover"),
+        ("test_device_settings", "test_connection"),
+    ],
+)
+def test_manager_device_checks_exclude_mumu_changes(
+    manager, monkeypatch, method, adapter
+):
+    from arknights_mower.utils import managed_device
+    from arknights_mower.utils.device import mumu_ads, mumu_windows
+
+    monkeypatch.setattr(controls, "sys", SimpleNamespace(platform="win32"))
+    target = manager.instances[0].copy()
+    settings = manager.get_device_settings(0, target)
+    other = controls.InstanceController(manager._storage_path)
+    check = getattr(manager, method)
+    operation = Mock(return_value={"ok": True})
+    monkeypatch.setattr(mumu_ads, "operate", operation)
+
+    def inspect(configuration):
+        with pytest.raises(mumu_windows.ElevationError, match="设备"):
+            other.mumu_ad_settings("apply_messages")
+        return {"candidates": []}
+
+    device = Mock(side_effect=inspect)
+    monkeypatch.setattr(managed_device, adapter, device)
+    with (
+        mumu_windows.maintenance(),
+        pytest.raises(mumu_windows.ElevationError, match="MuMu"),
+    ):
+        check(0, {}, target, settings["values"])
+    device.assert_not_called()
+    check(0, {}, target, settings["values"])
+    device.assert_called_once()
+    operation.assert_not_called()
+    assert other.mumu_ad_settings("apply_messages") == {"ok": True}
 
 
 def record(manager, **changes):

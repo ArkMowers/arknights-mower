@@ -36,7 +36,7 @@ describe('推荐条件使用当前主排班', () => {
       dormLevel: 3,
       dormLevels: 6,
       reception: 2,
-      recruits: 0,
+      officeLevel: 1,
       formulaKinds: 2,
       goldLines: 1,
       dormLayout: '二电 · 3111宿舍 · 30%'
@@ -45,6 +45,7 @@ describe('推荐条件使用当前主排班', () => {
   })
   it('显式未建造设施不计数，未知排班不补造条件', () => {
     expect(planRecommendationConditions()).toEqual({})
+    expect(planRecommendationConditions(plan(), { contact: 0 }).officeLevel).toBe(0)
     expect(planRecommendationConditions(plan(), { ...levels, room_1_1: 0 })).toMatchObject({
       factories: 1,
       goldLines: 0,

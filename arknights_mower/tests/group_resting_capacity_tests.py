@@ -770,8 +770,9 @@ def test_full_standby_does_not_refill_vacant_bed(solver):
     ],
 )
 @pytest.mark.parametrize("revalidate", [False, True])
+@pytest.mark.parametrize("promoted", [False, True])
 def test_grouped_candidate_fills_vacancy_without_changing_return_time(
-    solver, waiting_target, vacant_target, revalidate
+    solver, waiting_target, vacant_target, revalidate, promoted
 ):
     occupy_beds(solver, "high")
     shift_off(solver)
@@ -780,6 +781,8 @@ def test_grouped_candidate_fills_vacancy_without_changing_return_time(
     assert data.is_standby(candidate)
 
     data.config.free_room = True
+    if promoted:
+        data.config.dorm_order.insert(2, "dormitory_1_low")
     baseline_tasks = plan_metadata(data, [])
     baseline_return_time = min(
         task.time for task in baseline_tasks if task.type == TaskTypes.SHIFT_ON
@@ -847,9 +850,19 @@ def test_grouped_candidate_fills_vacancy_without_changing_return_time(
     room, index = bed.position
     projected = data.project_arrangements([fill_tasks[0].plan])
     assert projected.operators[candidate].is_resting()
-    # 先将已有更高层级住客补到快床，候补使用后续床位。
+    assert (room, index) == ("dormitory_1", 3)
     preferred = projected.get_current_operator(room, index).name
-    assert resting_tier(projected, preferred) < resting_tier(projected, candidate)
+    if promoted:
+        # 普通床排在第三间单回位前，优先给更高层级的住客。
+        assert resting_tier(projected, preferred) < resting_tier(projected, candidate)
+    else:
+        # 所有单回位在前，候补直接补空床，其他宿舍不调床。
+        assert preferred == candidate
+        assert all(
+            projected.get_current_operator(*other.position).name == other.name
+            for other in data.dorm
+            if other.name
+        )
     assert data.operators[candidate].current_room == ""
     assert abs(
         min(task.time for task in return_tasks) - baseline_return_time

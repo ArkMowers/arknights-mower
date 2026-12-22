@@ -40,6 +40,7 @@ onUnmounted(() => media.removeEventListener('change', followSystem))
 <template>
   <n-config-provider
     class="provider manager-provider"
+    :class="{ 'provider--dark': dark }"
     :locale="zhCN"
     :date-locale="dateZhCN"
     :theme="dark ? darkTheme : undefined"
@@ -65,11 +66,15 @@ onUnmounted(() => media.removeEventListener('change', followSystem))
 </template>
 
 <style>
-body {
+html,
+body,
+#app {
+  height: 100%;
   margin: 0;
 }
 .manager-provider {
-  min-height: 100dvh;
+  height: 100%;
+  min-height: 0;
   font-family:
     v-sans,
     system-ui,

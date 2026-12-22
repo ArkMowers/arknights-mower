@@ -20,7 +20,7 @@ if sys.platform == "win32":
     ):
         os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
-__version__ = "4.1.6-alpha.16"
+__version__ = "4.1.6-alpha.17"
 __release_system__ = ""
 __release_arch__ = ""
 __release_archive__ = ""
@@ -32,6 +32,6 @@ else:
 
     from arknights_mower.utils.git_rev import revision_info
 
-    __version__ += "+" + revision_info()[:7]
+    __version__ += "+" + (os.environ.get("MOWER_ROLLING_COMMIT") or revision_info())[:7]
 
 __system__ = platform.system().lower()

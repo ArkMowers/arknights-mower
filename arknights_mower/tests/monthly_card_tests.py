@@ -99,18 +99,67 @@ def test_warning_reminder_is_deduplicated_across_scheduler_restart(
     restarted = monthly_card.MonthlyCardReminder()
     restarted.observe(Scene.INDEX, recognizer)
     reminder_threads[-1].join(5)
+    assert scans.call_count == 1
     assert mail.call_count == 1
+    restarted.observe(Scene.INFRA_MAIN, recognizer)
+    restarted.observe(Scene.INDEX, recognizer)
+    reminder_threads[-1].join(5)
+    assert scans.call_count == 1
+    assert mail.call_count == 1
+
     now = now.replace(day=25)
     restarted.observe(Scene.INDEX, recognizer)
     reminder_threads[-1].join(5)
+    assert scans.call_count == 2
     assert mail.call_count == 2
+
+
+@pytest.mark.parametrize("claim_during_ocr", [False, True])
+def test_other_claim_skips_ocr_until_revoked(
+    income_db, monkeypatch, reminder_threads, claim_during_ocr
+):
+    from arknights_mower.solvers import record
+
+    now = datetime(2026, 11, 24, 12)
+
+    def scan(region):
+        if claim_during_ocr and scans.call_count == 1:
+            record.claim_monthly_card_reminder(now.date())
+        return True
+
+    if not claim_during_ocr:
+        assert record.claim_monthly_card_reminder(now.date())[0]
+    scans = Mock(side_effect=scan)
+    mail = Mock()
+    monkeypatch.setattr(monthly_card, "get_server_time", lambda: now)
+    monkeypatch.setattr(monthly_card, "expiry_visible", scans)
+    monkeypatch.setattr(monthly_card, "send_message", mail)
+    reminder = monthly_card.MonthlyCardReminder()
+    recognizer = Mock(img=home_frame())
+
+    def visit_home():
+        reminder.observe(Scene.INFRA_MAIN, recognizer)
+        reminder.observe(Scene.INDEX, recognizer)
+        reminder_threads[-1].join(5)
+
+    visit_home()
+    visit_home()
+    expected_scans = 1 if claim_during_ocr else 0
+    assert scans.call_count == expected_scans
+    mail.assert_not_called()
+    record.restore_monthly_card_reminder(now.date(), None)
+    visit_home()
+    assert scans.call_count == expected_scans + 1
+    mail.assert_called_once()
 
 
 def test_waits_for_another_home_visit_after_an_unreadable_badge(
     income_db, monkeypatch, reminder_threads
 ):
+    lookup = Mock(wraps=monthly_card.has_monthly_card_reminder)
     scans = Mock(side_effect=[RuntimeError("OCR unavailable"), True])
     mail = Mock()
+    monkeypatch.setattr(monthly_card, "has_monthly_card_reminder", lookup)
     monkeypatch.setattr(monthly_card, "expiry_visible", scans)
     monkeypatch.setattr(monthly_card, "send_message", mail)
     recognizer = Mock(img=home_frame())
@@ -124,6 +173,7 @@ def test_waits_for_another_home_visit_after_an_unreadable_badge(
     reminder.observe(Scene.INFRA_MAIN, recognizer)
     reminder.observe(Scene.INDEX, recognizer)
     reminder_threads[-1].join(5)
+    lookup.assert_called_once()
     mail.assert_called_once()
 
 

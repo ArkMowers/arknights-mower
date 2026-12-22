@@ -133,11 +133,17 @@ def dorm_selection_x(img, y):
     return None
 
 
+def _facility_key(title):
+    if title in FACILITY_ORDER:
+        return _FACILITIES[title.rstrip("123456789")][0]
+    return None
+
+
 def empty_room_card(img, title, y):
     """左栏名单为空时，用目标卡片核实所有开放岗位。"""
-    if title not in FACILITY_ORDER:
+    key = _facility_key(title)
+    if key is None:
         return False
-    key = _FACILITIES[title.rstrip("123456789")][0]
     capacity = _SLOT_LIMITS[key]
     locked = False
     for i in range(capacity):
@@ -378,6 +384,10 @@ def selection_title(img):
 
 
 def _resident_name(field):
+    return _name_position(field)[0]
+
+
+def _name_position(field):
     """总览只显示 141 像素宽的姓名。长名按可见字形在完整模板中横向定位。"""
     from arknights_mower.utils.character_recognize import OP_SELECT
 
@@ -386,20 +396,22 @@ def _resident_name(field):
         # 姓名淡出时左侧阴影可能比笔画还深。先去掉渐变背景，不能放大空白处的噪点。
         strokes = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((7, 7), np.uint8))
         if strokes.max() < 20:
-            return ""
+            return "", False
         gray = 255 - cv2.normalize(strokes, None, 0, 255, cv2.NORM_MINMAX)
     gray = gray[:, 5:146]
     _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
     left, top, width, height = cv2.boundingRect(ink)
     if not 18 <= height <= 33 or top == 0 or top + height >= len(ink):
-        return ""
+        return "", False
     # 四个汉字约 122 像素。两端的残笔也计入宽度，不能先裁出能匹配短名的部分。
     if width < _LONG_NAME_WIDTH:
         # 静止姓名从左侧留白后开始，右侧也必须留白。
         if not 0 < left <= 7 or left + width >= ink.shape[1]:
-            return ""
+            return "", False
         sample = ink[top : top + height, left : left + width]
-        return _match_short_name(sample.shape, sample.tobytes(), tuple(OP_SELECT))
+        return _match_short_name(
+            sample.shape, sample.tobytes(), tuple(OP_SELECT)
+        ), False
     # 滚动窗口两端可能截断笔画。模板按可见字高缩放，保留一像素高度误差。
     sample = ink[top : top + height, 2:-2]
     return _match_scrolling_name(sample.shape, sample.tobytes(), tuple(OP_SELECT))
@@ -451,13 +463,14 @@ def _match_scrolling_name(shape, pixels, names):
     sample = np.frombuffer(pixels, np.uint8).reshape(shape)
     height = shape[0]
     best = runner_up = 0
-    result = ""
+    result = "", False
     for name in names:
         template = OP_SELECT[name]
         x, y, w, h = cv2.boundingRect(template)
         if not h:
             continue
         score = 0
+        at_end = False
         for target in (height - 1, height, height + 1):
             scale = target / h
             if w * scale < sample.shape[1] - 2:
@@ -466,14 +479,17 @@ def _match_scrolling_name(shape, pixels, names):
                 template[y : y + h, x : x + w], None, fx=scale, fy=scale
             )
             padded = cv2.copyMakeBorder(scaled, 2, 2, 5, 5, cv2.BORDER_CONSTANT)
-            score = max(
-                score, cv2.matchTemplate(padded, sample, cv2.TM_CCORR_NORMED).max()
-            )
+            scores = cv2.matchTemplate(padded, sample, cv2.TM_CCORR_NORMED)
+            _, peak, _, (offset, _) = cv2.minMaxLoc(scores)
+            if peak > score:
+                score = peak
+                # 字模右侧补了 5 像素，样本右侧裁掉 2 像素。末字滚进窗口后即将淡出。
+                at_end = scores.shape[1] - 1 - offset <= 7 and offset > 7
         if score > best:
-            result, runner_up, best = name, best, score
+            result, runner_up, best = (name, at_end), best, score
         else:
             runner_up = max(runner_up, score)
-    return result if best >= 0.80 and best - runner_up >= 0.08 else ""
+    return result if best >= 0.80 and best - runner_up >= 0.08 else ("", False)
 
 
 @register_resource_reload
@@ -486,30 +502,47 @@ def clear_overview_templates():
     _match_scrolling_name.cache_clear()
 
 
+def _faded_name(img, y):
+    # 空位的“未进驻”为浅色。姓名淡出时，残留笔画会比同一行的心情数字浅。
+    mood_min = int(img[y : y + 42, 239:362].min())
+    return mood_min <= 105 and img[y : y + 42, 40:239].min() > min(105, mood_min + 25)
+
+
 def needs_name_refresh(img, title):
-    for y in _slot_tops(title):
-        # 姓名消失时心情数字仍为深色，空位的“未进驻”为浅色。
-        if img[y : y + 42, 239:362].min() > 105:
-            continue
-        field = img[y : y + 42, 40:239]
-        if field.min() > 105 and not _resident_name(field):
-            return True
-    return False
+    return any(
+        _faded_name(img, y) and not _resident_name(img[y : y + 42, 40:239])
+        for y in _slot_tops(title)
+    )
 
 
 def switch_names(img, title):
     """仅用于判断左栏名单是否已随设施切换，不能作为实际驻员。"""
+    return switch_snapshot(img, title)[0]
+
+
+def switch_snapshot(img, title, *, target=None):
+    """返回完整旧名单，并按岗位记录已到末尾和未到末尾的姓名。"""
     from arknights_mower.utils.character_recognize import OP_SELECT
 
     names = set()
-    for y in _slot_tops(title):
+    ending = set()
+    before_end = set()
+    # 只有同一行会受姓名淡出影响。例如从中枢切到贸易站时，不必等后两行。
+    capacity = _SLOT_LIMITS.get(_facility_key(target), 5)
+    for index, y in enumerate(_slot_tops(title)):
         field = img[y : y + 42, 40:239]
         if field.min() > 105 and img[y : y + 42, 239:362].min() > 105:
             continue
         # 姓名淡出时不能跳过这个岗位，否则旧名单也可能被当成空房。
-        name = _resident_name(field)
+        name, at_end = _name_position(field)
         if not name:
-            return None
+            # 整份名单失效。仍记录其他行的位置，供下一帧判断滚动进度。
+            names = None
+            continue
+        if index < capacity:
+            (ending if at_end else before_end).add((y, name))
+        if names is None:
+            continue
         names.add(name)
         # 标题和白框可能先于名单更新。长名滚到只剩短名时，仍可能是上一间的干员。
         names.update(
@@ -519,7 +552,12 @@ def switch_names(img, title):
             and name in other
             and cv2.boundingRect(glyph)[2] >= _LONG_NAME_WIDTH
         )
-    return names
+    return names, ending, before_end
+
+
+def just_reached_scroll_end(previous, img, ending):
+    """同一行的同一人刚到末尾，且姓名尚未淡出。"""
+    return ending <= previous and not any(_faded_name(img, y) for y, _ in ending)
 
 
 def _slot(row, dorm):

@@ -102,12 +102,28 @@ describe('基建组合只读浏览', () => {
     const { page, scope, props } = setup([], { power: 3, factories: 4, recruits: 0, dormLevel: 2 })
     const smoke = page.groups.find((group) => group.title === '人间烟火')
     const perception = page.groups.find((group) => group.title === '感知信息')
-    expect(page.conditions.value[smoke.id]).toMatchObject({ power: 3, factories: 4, recruits: 0 })
+    expect(page.conditions.value[smoke.id]).toMatchObject({
+      power: 3,
+      factories: 4,
+      officeLevel: 1
+    })
     expect(page.conditions.value[perception.id].dormLevel).toBe(2)
+    for (const group of [smoke, perception]) {
+      expect(page.visibleEstimateFields(group)).toContainEqual({
+        key: 'officeLevel',
+        label: '办公室等级',
+        min: 0,
+        max: 3,
+        value: 3
+      })
+    }
+    page.conditions.value[smoke.id].officeLevel = 2
     page.conditions.value['single-玛露西尔'].cuisineDorm = 5
-    props.baseConditions = { power: 2, dormLevel: 4 }
+    props.baseConditions = { power: 2, dormLevel: 4, officeLevel: 0, recruits: 2 }
     await nextTick()
     expect(page.conditions.value[smoke.id].power).toBe(2)
+    expect(page.conditions.value[smoke.id].officeLevel).toBe(2)
+    expect(page.conditions.value[perception.id].officeLevel).toBe(0)
     expect(page.conditions.value[perception.id].dormLevel).toBe(4)
     expect(page.conditions.value['single-莱欧斯-会客'].cuisineDorm).toBe(4)
     expect(page.conditions.value['single-玛露西尔'].cuisineDorm).toBe(5)

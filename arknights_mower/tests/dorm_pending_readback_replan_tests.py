@@ -3,7 +3,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from arknights_mower.tests import dorm_recovery_evidence_tests
+from arknights_mower.tests import (
+    dorm_recovery_evidence_tests,
+    dorm_selection_refresh_tests,
+)
 from arknights_mower.tests.dorm_recovery_continuation_tests import (
     MANAGERS,
     NEW,
@@ -86,7 +89,7 @@ def submit_before_readback(dispatch, scheduler, monkeypatch, kind, cached):
     return original, final, scheduled
 
 
-def run_earlier_reorder(dispatch, scheduled, monkeypatch):
+def run_earlier_reorder(dispatch, scheduled, monkeypatch, *, expected_room=None):
     worker = dispatch.op_data.operators["米格鲁"]
     worker.current_room, worker.current_index = "meeting", 0
     earlier = SchedulerTask(
@@ -94,7 +97,8 @@ def run_earlier_reorder(dispatch, scheduled, monkeypatch):
     )
     dispatch.task = None
     dispatch.tasks.append(earlier)
-    cached = dispatch.op_data.get_current_room(ROOM, True)
+    if expected_room is None:
+        expected_room = dispatch.op_data.get_current_room(ROOM, True)
     read_dorm = dispatch.get_agent_from_room.side_effect
     plan_metadata = dispatch.plan_metadata
     replanned = []
@@ -106,7 +110,7 @@ def run_earlier_reorder(dispatch, scheduled, monkeypatch):
 
     def replan():
         replanned.append(dispatch.task)
-        assert dispatch.op_data.get_current_room(ROOM, True) == cached
+        assert dispatch.op_data.get_current_room(ROOM, True) == expected_room
         return plan_metadata()
 
     with monkeypatch.context() as work:
@@ -161,17 +165,66 @@ def test_other_due_task_preserves_submitted_dorm_readback(
     scheduler.io.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "resident_mood, incoming_mood, takeover",
+    [(9, 12, False), (24, 24, False), (24, 12, True)],
+)
+@pytest.mark.parametrize("free_room", [False, True])
 def test_unsubmitted_fill_expires_when_its_bed_is_taken(
-    dispatch, scheduler, monkeypatch
+    dispatch, scheduler, monkeypatch, free_room, resident_mood, incoming_mood, takeover
 ):
+    dispatch.op_data.config.free_room = free_room
+    dispatch.op_data.global_plan["default_plan"].config.free_room = free_room
     original, _ = queue_arrangement(
         dispatch, TaskTypes.FILL_DORM, scheduler.clock.now()
     )
     dispatch.physical[4] = OTHER
+    dispatch.op_data.operators[OTHER].mood = resident_mood
+    dispatch.op_data.operators[NEW].mood = incoming_mood
     dispatch.get_agent_from_room(ROOM, read_dorm_evidence=True)
-    run_earlier_reorder(dispatch, original.time, monkeypatch)
+
+    # 旧补床目标已失效，以相同驻员和心情单独核对常规接管安排。
+    regular = []
+    scheduler_task.try_add_release_dorm(
+        {}, None, dispatch.op_data.project_arrangements([]), regular
+    )
+    if takeover:
+        (adjustment,) = regular
+        assert adjustment.plan == {ROOM: ["Current", "Current", VIP, NEW, PEER]}
+        expected = [*MANAGERS, VIP, NEW, PEER]
+        dispatch.switch_arrange_order = Mock()
+        dispatch.swipe_left = Mock()
+        dispatch.scan_agent = Mock(side_effect=lambda *args, **kwargs: ([], []))
+        dorm_selection_refresh_tests.first_page(
+            dispatch, monkeypatch, {NEW: incoming_mood}
+        )
+    else:
+        assert not regular
+        expected = dispatch.physical.copy()
+
+    run_earlier_reorder(dispatch, original.time, monkeypatch, expected_room=expected)
     assert all(task is not original for task in dispatch.tasks)
-    assert dispatch.physical[4] == OTHER and not dispatch.confirms
+    assert dispatch.physical == expected
+    expected_confirms = [[*MANAGERS, VIP, "", ""], expected] if takeover else []
+    assert dispatch.confirms == expected_confirms
+
+    dispatch.tap_confirm.reset_mock()
+    if free_room and resident_mood == incoming_mood == 24:
+        # 首次清退检查确认没有人需要恢复，保留原住客，后续不再派发清退。
+        (release,) = [t for t in dispatch.tasks if t.type == TaskTypes.RELEASE_DORM]
+        assert release.meta_data == OTHER
+        dispatch.run()
+        assert release not in dispatch.tasks
+        assert dispatch.op_data.is_full_dorm_fallback(OTHER)
+    for _ in range(3):
+        run_earlier_reorder(dispatch, original.time, monkeypatch)
+        assert dispatch._plan_dorm_recovery(scan_moods=False)
+        assert all(
+            task.type == TaskTypes.NOT_SPECIFIC and not task.plan
+            for task in dispatch.tasks
+        )
+        assert dispatch.physical == expected
+    dispatch.tap_confirm.assert_not_called()
     scheduler.io.assert_not_called()
 
 

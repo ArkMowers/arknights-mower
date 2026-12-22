@@ -75,7 +75,7 @@ def test_main_plan_projection_ignores_old_backup_exhaust_deadline(
     observations = []
     fill_observations = []
     resting = backup.base.BaseSchedulerSolver.resting
-    fill = backup.base.try_add_release_dorm
+    fill = backup.base.plan_dorm_fill
 
     def observe(trial, **kwargs):
         if trial.op_data.plan_condition == [False]:
@@ -84,15 +84,15 @@ def test_main_plan_projection_ignores_old_backup_exhaust_deadline(
             )
         return resting(trial, **kwargs)
 
-    def observe_fill(plan, time, data, tasks, **kwargs):
+    def observe_fill(data, tasks, **kwargs):
         if data.plan_condition == [False]:
             fill_observations.append(
                 [t.meta_data for t in tasks if t.type == TaskTypes.EXHAUST_OFF]
             )
-        return fill(plan, time, data, tasks, **kwargs)
+        return fill(data, tasks, **kwargs)
 
     monkeypatch.setattr(backup.base.BaseSchedulerSolver, "resting", observe)
-    monkeypatch.setattr(backup.base, "try_add_release_dorm", observe_fill)
+    monkeypatch.setattr(backup.base, "plan_dorm_fill", observe_fill)
     for _ in range(2):
         solver._prepare_shift_cycle(task)
 

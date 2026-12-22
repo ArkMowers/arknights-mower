@@ -442,6 +442,15 @@ def save_current_state():
     return save_state_to_db(current_state())
 
 
+def has_monthly_card_reminder(day: date) -> bool:
+    return bool(
+        _fetchall(
+            "SELECT 1 FROM monthly_card_reminder WHERE id = 1 AND game_day >= ?",
+            day.isoformat(),
+        )
+    )
+
+
 def claim_monthly_card_reminder(day: date) -> tuple[bool, str | None]:
     with _conn() as connection:
         connection.execute("BEGIN IMMEDIATE")

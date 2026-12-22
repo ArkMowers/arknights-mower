@@ -482,6 +482,10 @@ def webview_window(
     )
     from arknights_mower.utils.webview_response import configure_response_observation
 
+    if backend in ("winforms", "cocoa"):
+        from arknights_mower.utils.plan_file_dialog import expose_plan_file_dialog
+
+        expose_plan_file_dialog(window, backend, url)
     configure_response_observation(window)
     window.events.resized += window_size
     bridge = attach_window_shell(
@@ -1047,7 +1051,7 @@ def _run_desktop():
     instance_path = path.get_path("@app", space=path.global_space).resolve()
     identity = sha256(
         (
-            os.path.normcase(str(runtime.installation_root().resolve()))
+            os.path.normcase(str(runtime.update_root().resolve()))
             + "\0"
             + os.path.normcase(str(instance_path))
         ).encode("utf-8")
@@ -1159,13 +1163,15 @@ def _run_desktop():
 
     def resume_after_update():
         while not startup_cancelled() and runtime.active_job():
+            if runtime.rolling_tasks_allowed():
+                break
             sleep(0.5)
         if startup_cancelled():
             return
         with server.app.test_request_context(
             method="POST", headers={"token": runtime_token}, json={"background": True}
         ):
-            if auto_resource:
+            if auto_resource and not runtime.rolling_tasks_allowed():
                 try:
                     info = server.get_resource_version()
                     if info.get("update_available") is True:
@@ -1215,7 +1221,9 @@ def _run_desktop():
         startup_thread.start()
     else:
         startup_ready.set()
-    from arknights_mower.utils.software_update import instance_idle
+    from arknights_mower.utils.software_update import instance_idle, running_trade_order
+
+    registration.running_trade_order = lambda: running_trade_order(server.mower_thread)
 
     registration.idle = lambda: bool(
         not shutdown.closing
@@ -1262,11 +1270,18 @@ def _run_desktop():
                     sleep(0.5)
                     continue
                 update_job = registration.software_update_shutdown_job()
+                if not runtime.claim_rolling_shutdown(registration, update_job):
+                    sleep(0.5)
+                    continue
                 with server.app.test_request_context(headers={"token": runtime_token}):
                     stopped = (
                         server.stop(
                             user_requested=False,
-                            preserve_scheduled_start=bool(update_job),
+                            for_update=bool(update_job),
+                            force_restart=registration.force_restart_requested(
+                                update_job
+                            )
+                            is True,
                         )
                         == "true"
                     )

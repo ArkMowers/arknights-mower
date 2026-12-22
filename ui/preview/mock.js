@@ -1,4 +1,5 @@
 import axios, { AxiosError } from 'axios'
+import { createMumuAdPreview } from './mumuAds'
 import { items as materialCatalog } from '../../arknights_mower/data/skill_data.json'
 import workshopFormula from '../../arknights_mower/data/workshop_formula.json'
 import screenshot from './screenshot.svg?raw'
@@ -984,6 +985,7 @@ export function createPreviewAdapter(data, requests = []) {
   }
   let logBackground = null
   let growthChipFarming = null
+  const mumuAds = createMumuAdPreview()
   // 刷理智方案：离线预览在内存中保存各方案的周计划，并提供一期示例活动；
   // 方案包含示例活动关卡时，活动结束时间为预览打开约三天半之后。
   const weeklyPlans = {}
@@ -1563,6 +1565,12 @@ export function createPreviewAdapter(data, requests = []) {
         fail(config, '已存在同名配置')
       profile.name = body.name.trim()
       result = profileList()
+    } else if (method === 'POST' && path === '/admin/mumu-ads') {
+      try {
+        result = mumuAds(body.action)
+      } catch (error) {
+        fail(config, error.message)
+      }
     } else if (method === 'POST' && path === '/device/preflight')
       result = unavailableDevicePreview()
     else if (method === 'PATCH' && path === '/conf') result = clone(merge(data.config, body))

@@ -45,6 +45,7 @@ def save_override(
 def test_instance_conf_overrides_win_at_launch_and_common_edits_keep_local_values(
     manager, tmp_path, monkeypatch
 ):
+    instance_maa = str(tmp_path / "instance" / "maa")
     _, path = add_instance(
         manager,
         tmp_path,
@@ -61,7 +62,7 @@ def test_instance_conf_overrides_win_at_launch_and_common_edits_keep_local_value
         state,
         target,
         changes={
-            "maa_path": "/instance/maa",
+            "maa_path": instance_maa,
             "screenshot": 8,
             "screenshot_archive_limit_mb": 456,
         },
@@ -82,13 +83,13 @@ def test_instance_conf_overrides_win_at_launch_and_common_edits_keep_local_value
         launched.maa_path,
         launched.screenshot,
         launched.screenshot_archive_limit_mb,
-    ) == ("/instance/maa", 8, 456)
-    assert manager.get_maa_installations()["groups"][0]["target"] == "/instance/maa"
+    ) == (instance_maa, 8, 456)
+    assert manager.get_maa_installations()["groups"][0]["target"] == instance_maa
     target, state = editor(manager)
     save_override(manager, state, target)
     launched = common.for_launch(Conf(**yaml.safe_load(path.read_text())), managed=True)
     assert (launched.maa_path, launched.screenshot) == ("/new/common", 3)
-    assert yaml.safe_load(path.read_text())["maa_path"] == "/instance/maa"
+    assert yaml.safe_load(path.read_text())["maa_path"] == instance_maa
 
 
 def test_manager_only_overrides_never_enter_conf_and_survive_global_save(
@@ -198,15 +199,23 @@ def test_manager_start_uses_local_background_mode(manager, tmp_path, monkeypatch
     assert spawned.call_args.kwargs["env"]["MOWER_BACKGROUND"] == "1"
 
 
-def test_maintenance_admission_and_preview_use_local_maa_path(manager, tmp_path):
-    add_instance(manager, tmp_path, "one", {"maa_path": "/instance/maa"})
+def test_maintenance_admission_and_preview_use_local_maa_path(
+    manager, tmp_path, monkeypatch
+):
+    instance_maa = str(tmp_path / "instance" / "maa")
+    spawn = Mock(side_effect=AssertionError("unexpected instance launch"))
+    monkeypatch.setattr(
+        "arknights_mower.utils.manager_instances.subprocess.Popen", spawn
+    )
+    add_instance(manager, tmp_path, "one", {"maa_path": instance_maa})
     edit_common(manager, maa_path="/common/maa", screenshot=2)
     target, state = editor(manager)
     save_override(manager, state, target, local_keys=["maa_path", "screenshot"])
     manager._maintenance_job = dict(
-        status="running", action="update", target="/instance/maa"
+        status="running", action="update", target=instance_maa
     )
     result = manager.start(0, target)
+    spawn.assert_not_called()
     assert not result["ok"] and "MAA 正在更新" in result["message"]
     values = manager.get_common_settings()["values"]
     result = manager.preview_common_settings(

@@ -32,11 +32,12 @@ Linux x64、Linux ARM64 与 macOS ARM64 产物，另生成供现有 Android 宿�
 每个版本无须另开 OTA 发布 PR。OTA 仅为 Windows x64 和 Android ARM64 生成，包含 Nightly。
 Linux 与 macOS ARM64 使用完整包。即时跨仓库触发需要主仓配置仅授权 MowerRelease
 Contents 写入的 `MOWER_RELEASE_TOKEN`；未配置时，MowerRelease 每五分钟
-自动检查最新 Release 并补发 OTA。主仓随后向 Android 仓库发送 `mower-release`
-事件，提醒其检查新版本并按需打包 APK；这需要主仓配置仅授权
-`ALEXsun0/arknights-mower-android`、具有 Contents 写权限的
-`ANDROID_RELEASE_TOKEN`。未配置时，Android 仓库的定时检查仍会发现新版本；
-已有组件没有变化时不会重复发布 APK。正式版没有完整安装包时会跳过镜像。
+自动检查最新 Release 并补发 OTA。正式版没有完整安装包时会跳过镜像。
+
+主仓随后向 `ALEXsun0/arknights-mower-android` 发送带本次发布标签的 `mower-release`
+通知。主仓的 `ANDROID_RELEASE_TOKEN` 只需对该仓库有 Contents 写权限。
+未配置时跳过通知。Android 仓库没有定时检查，请优先重发带原标签的通知。
+手动构建的渠道选择与版本核对步骤见 [Android 分发说明](android-distribution.md)。
 
 这个入口只向当前仓库的 `origin` 写入内容。它不会根据 tag 查找来源分支，也
 不会向其他远端或固定名称的分支推送。
