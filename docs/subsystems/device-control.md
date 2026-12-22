@@ -144,12 +144,13 @@ The exact game process name or its `:pushcore` process selects foreground restor
 
 An empty focus response or `mCurrentFocus=null` starts a read-only observation lasting up to 30 seconds within the caller's remaining I/O budget. If the game regains focus on its own, the check reports recovery so recognition refreshes its observations.
 
-On Windows MuMu 12 with ADB launch and no app number selected, Mower checks Android's resumed activities after 15 seconds without focus. They must identify one component for Android user 0. A fresh window dump must show only display 0, with that display on top and `mCurrentFocus=null`. Mower can check the game process and request foreground recovery through ADB in either case:
+On Windows MuMu 12 with ADB launch and no app number selected, Mower includes the focused app and fullscreen windows in its existing window queries after 15 seconds without focus. Only display 0 may be present, with that display on top and `mCurrentFocus=null`. Android's resumed activities must identify one component for user 0.
 
-- A supported launcher is active and `mFocusedApp` is null or identifies the same launcher.
-- The configured game's launch activity is active and `mFocusedApp` identifies that same activity for user 0.
+- For a supported launcher, `mFocusedApp` may be null or identify that launcher.
+- For the configured game's launch activity, `mFocusedApp` must identify that activity. If it is null, both `mTopFullscreenOpaqueWindowState` and `mTopFullscreenOpaqueOrDimmingWindowState` must identify the same window for that activity and user.
+- When either fullscreen record identifies a window, both must agree on the window and match the resumed component. A conflicting dialog, another user or a second display prevents recovery.
 
-If neither condition holds, Mower continues waiting for window focus until the original deadline. After checking the game process, Mower verifies the recovery conditions again before sending the ADB command. If the conditions no longer hold, Mower accepts a game window that has regained focus or ends the check with an error without sending the command.
+During the original 30-second observation, Mower checks the resumed activity when an eligible combination of focused app and fullscreen component first appears. If the combination changes or becomes invalid and then returns, Mower may check that combination once more. Unchanged window information does not trigger repeated activity queries. After a match and a game process check, Mower reads the activities and windows again before sending the ADB command. If the conditions no longer hold, Mower accepts a game window that has regained focus or ends the check with an error without sending the command.
 
 An unresolved observation ends with an error before any restore or launch command. After a restore or launch, Mower requires the game window to gain focus within 30 seconds and the caller's remaining budget. Activity records alone cannot satisfy this confirmation. The [device foreground tests](../../arknights_mower/tests/device_tests.py) cover these decisions using ADB responses.
 

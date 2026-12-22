@@ -11,16 +11,75 @@ from arknights_mower.utils.log import logger
 
 def _component(record: str) -> str:
     match = re.fullmatch(r"ActivityRecord\{\S+ u0 (\S+) [^}]+\}", record)
-    if not match:
-        return ""
-    package, _, activity = match[1].partition("/")
+    return _expand_component(match[1]) if match else ""
+
+
+def _expand_component(component: str) -> str:
+    package, _, activity = component.partition("/")
     if activity.startswith("."):
         activity = package + activity
     return f"{package}/{activity}"
 
 
-def can_restore_mumu_game(run, game: str) -> bool:
-    """单屏无焦点时，仅允许从已确认的桌面或目标游戏请求恢复前台。"""
+def read_mumu_window(run) -> str:
+    output = run(
+        "dumpsys window | grep -E "
+        "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId=|mFocusedApp="
+        "|mTopFullscreenOpaque(OrDimming)?WindowState='"
+    ).decode("utf-8")
+    budget_sleep(0)
+    return output
+
+
+def _launcher(component: str) -> bool:
+    return (
+        is_mumu_launcher(component)
+        or component == "com.mumu.launcher/com.mumu.launcher.Launcher"
+    )
+
+
+def mumu_restore_candidate(output: str, game: str) -> tuple[str, str] | None:
+    """返回主用户的焦点应用和全屏窗口。空值表示缺少该项，冲突时拒绝恢复。"""
+    fields = {}
+    for line in output.splitlines():
+        key, sep, value = line.strip().partition("=")
+        if not sep or key in fields:
+            return None
+        fields[key] = value
+    opaque = fields.pop("mTopFullscreenOpaqueWindowState", "null")
+    dimming = fields.pop("mTopFullscreenOpaqueOrDimmingWindowState", "null")
+    if (
+        len(fields) != 4
+        or fields.get("mCurrentFocus") != "null"
+        or fields.get("mTopFocusedDisplayId") != "0"
+        or not re.match(r"0(?:\s|$)", fields.get("Display: mDisplayId", ""))
+    ):
+        return None
+    app = fields.get("mFocusedApp", "")
+    focused = _component(app)
+    if app != "null" and focused != game and not _launcher(focused):
+        return None
+
+    # 全屏窗口上方若有使背景变暗的弹窗，两条记录会指向不同的窗口。
+    if opaque != dimming:
+        return None
+    if opaque == "null":
+        return focused, ""
+    match = re.fullmatch(r"Window\{\S+ u0 (\S+)\}", opaque)
+    if not match:
+        return None
+    fullscreen = _expand_component(match[1])
+    if focused and focused != fullscreen:
+        return None
+    if fullscreen != game and not _launcher(fullscreen):
+        return None
+    return focused, fullscreen
+
+
+def can_restore_mumu_game(
+    run, game: str, *, candidate: tuple[str, str] | None = None
+) -> bool:
+    """在查进程前后分别核对前台活动和窗口，最后一次读取窗口。"""
     budget_sleep(0)
     activities = run(
         "dumpsys activity activities | grep -E '^[[:space:]]*(m|top)?ResumedActivity[:=]'"
@@ -36,36 +95,22 @@ def can_restore_mumu_game(run, game: str) -> bool:
         logger.debug("MuMu 未找到唯一的主用户前台活动")
         return False
     active = resumed.pop()
-    launcher = (
-        is_mumu_launcher(active)
-        or active == "com.mumu.launcher/com.mumu.launcher.Launcher"
-    )
+    launcher = _launcher(active)
     if not launcher and active != game:
         logger.debug("MuMu 前台活动不属于已知桌面或目标游戏的启动界面")
         return False
 
-    windows = run(
-        "dumpsys window | grep -E "
-        "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId=|mFocusedApp='"
-    ).decode("utf-8")
-    budget_sleep(0)
-    lines = [line.strip() for line in windows.splitlines()]
-    if not (
-        len(lines) == 4
-        and "mCurrentFocus=null" in lines
-        and "mTopFocusedDisplayId=0" in lines
-        and any(re.match(r"Display: mDisplayId=0\b", line) for line in lines)
-    ):
-        logger.debug("MuMu 复查时未确认只有默认屏且窗口焦点仍为空")
+    if candidate is None:
+        candidate = mumu_restore_candidate(read_mumu_window(run), game)
+    if candidate is None:
+        logger.debug("MuMu 无法确认单屏无焦点窗口所属的应用")
         return False
-    for line in lines:
-        if line.startswith("mFocusedApp="):
-            app = line.removeprefix("mFocusedApp=")
-            if (launcher and app == "null") or _component(app) == active:
-                logger.debug(
-                    "MuMu 已确认桌面" if launcher else "MuMu 已确认目标游戏活动"
-                )
-                return True
+    focused, fullscreen = candidate
+    if active == (focused or fullscreen) or (
+        launcher and not focused and not fullscreen
+    ):
+        logger.debug("MuMu 已确认桌面" if launcher else "MuMu 已确认目标游戏活动")
+        return True
     logger.debug("MuMu 窗口信息与前台活动不符")
     return False
 
