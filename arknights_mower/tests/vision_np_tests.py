@@ -104,7 +104,12 @@ class TestSsimEquivalence(unittest.TestCase):
 
     def test_ssim_large_window_preserves_bright_image(self):
         bright = np.full((192, 192), 255, dtype=np.uint8)
-        self.assertAlmostEqual(vision_np.ssim(bright, bright, win_size=183), 1.0)
+        # 181 是全白窗口的平方和仍能用 int32 表示的最大边长。
+        for size in (181, 182, 183, np.int16(182), np.int32(182)):
+            with self.subTest(size=size, dtype=type(size)), np.errstate(over="raise"):
+                self.assertAlmostEqual(
+                    vision_np.ssim(bright, bright, win_size=size), 1.0
+                )
 
     @unittest.skipUnless(HAS_SKIMAGE, "skimage 未安装")
     def test_ssim_strided_float_inputs_and_custom_window(self):

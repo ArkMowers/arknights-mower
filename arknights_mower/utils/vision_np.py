@@ -5,6 +5,7 @@ SSIM 的均值窗使用 OpenCV 的方框滤波，均值和平方均值均以 flo
 HOG 的 cell 直方图用 np.add.at 向量化（比 skimage 的 Cython 更快，偏差 1.3e-6）。
 """
 
+from operator import index
 from typing import TypedDict
 
 import cv2
@@ -77,6 +78,8 @@ def _ssim_moments(img, mean, size, correction):
 
 def ssim(im1, im2, win_size=7, K1=0.01, K2=0.03):
     """复刻 skimage 0.23.2 默认路径：uniform 窗、data_range 由 dtype 推导、裁剪边框取均值。"""
+    # 用 Python 整数计算面积，避免 NumPy 定长整数在检查平方和上限前溢出。
+    win_size = index(win_size)
     dr = (
         255.0
         if im1.dtype == np.uint8
