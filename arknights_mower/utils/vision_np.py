@@ -82,12 +82,25 @@ def ssim(im1, im2, win_size=7, K1=0.01, K2=0.03):
 
 def _grad(channel):
     """复刻 skimage._hog_channel_gradient：中心差分，边界置零。"""
-    h, w = channel.shape
     g_row = np.zeros_like(channel)
     g_col = np.zeros_like(channel)
-    g_row[1:-1, :] = channel[2:, :] - channel[:-2, :]
-    g_col[:, 1:-1] = channel[:, 2:] - channel[:, :-2]
+    np.subtract(channel[2:, :], channel[:-2, :], out=g_row[1:-1, :])
+    np.subtract(channel[:, 2:], channel[:, :-2], out=g_col[:, 1:-1])
     return g_row, g_col
+
+
+def _hog_gradients(img):
+    """逐像素保留幅值最大的梯度。幅值相同时沿用较早的通道。"""
+    gx, gy = _grad(np.sqrt(img[..., 0], dtype=np.float64))
+    mag = np.hypot(gx, gy)
+    for c in range(1, img.shape[2]):
+        gr, gc = _grad(np.sqrt(img[..., c], dtype=np.float64))
+        candidate = np.hypot(gr, gc)
+        stronger = candidate > mag
+        np.copyto(gx, gr, where=stronger)
+        np.copyto(gy, gc, where=stronger)
+        np.maximum(mag, candidate, out=mag)
+    return gx, gy, mag
 
 
 def hog(img, orientations=18, pixels_per_cell=(8, 8), cells_per_block=(2, 2)):
@@ -97,45 +110,32 @@ def hog(img, orientations=18, pixels_per_cell=(8, 8), cells_per_block=(2, 2)):
     用 float32 会让 arctan2 的舍入在方向落在分箱边界时跳到相邻箱，个别 block
     的能量整体错位，最大偏差可达 5e-2。
     """
-    dt = np.float64
-    src = np.sqrt(img.astype(dt))
-    h, w, ch = src.shape
-    gxs, gys, mags = [], [], np.zeros((h, w, ch), dt)
-    for c in range(ch):
-        gr, gc = _grad(src[..., c])
-        gxs.append(gr)
-        gys.append(gc)
-        mags[..., c] = np.hypot(gr, gc)
-    gx = np.stack(gxs, -1)
-    gy = np.stack(gys, -1)
-    best = mags.argmax(axis=2)
-    gx_b = np.take_along_axis(gx, best[..., None], -1)[..., 0]
-    gy_b = np.take_along_axis(gy, best[..., None], -1)[..., 0]
-    mag = np.hypot(gx_b, gy_b).astype(np.float64)
-    ori = np.degrees(np.arctan2(gx_b, gy_b)) % 180.0
-    step = 180.0 / orientations
-    bin_id = np.floor(ori / step).astype(int) % orientations
+    h, w, _ = img.shape
+    gx, gy, mag = _hog_gradients(img)
     c_row, c_col = pixels_per_cell
     ncr, ncc = h // c_row, w // c_col
     # 只统计完整 cell 覆盖的像素（与 skimage 一致，超出的边缘像素忽略）
     mr, mc = ncr * c_row, ncc * c_col
-    mag = mag[:mr, :mc]
-    bin_id = bin_id[:mr, :mc]
+    ori = np.degrees(np.arctan2(gx[:mr, :mc], gy[:mr, :mc])) % 180.0
+    step = 180.0 / orientations
+    bin_id = np.floor(ori / step).astype(int) % orientations
     hist = np.zeros((ncr, ncc, orientations))
-    rr = (np.arange(mr) // c_row)[:, None] * np.ones((1, mc), int)
-    cc = np.ones((mr, 1), int) * (np.arange(mc) // c_col)
-    np.add.at(hist, (rr.ravel(), cc.ravel(), bin_id.ravel()), mag.ravel())
+    rr = (np.arange(mr) // c_row)[:, None]
+    cc = np.arange(mc) // c_col
+    np.add.at(hist, (rr, cc, bin_id), mag[:mr, :mc])
     hist /= c_row * c_col
+
     nbr, nbc = cells_per_block
-    feat, eps = [], 1e-5
-    for r in range(ncr - nbr + 1):
-        for c in range(ncc - nbc + 1):
-            b = hist[r : r + nbr, c : c + nbc].ravel()
-            b = b / np.sqrt(np.sum(b**2) + eps)
-            b = np.clip(b, 0, 0.2)
-            b = b / np.sqrt(np.sum(b**2) + eps)
-            feat.append(b)
-    return np.concatenate(feat)
+    windows = np.lib.stride_tricks.sliding_window_view(hist, (nbr, nbc), axis=(0, 1))
+    # 每行一个独立的 block，按 cell 行、列、方向排列，避免归一化改动相邻窗口。
+    blocks = (
+        windows.transpose(0, 1, 3, 4, 2).copy().reshape(-1, nbr * nbc * orientations)
+    )
+    eps = 1e-5
+    blocks /= np.sqrt(np.sum(blocks**2, axis=1, keepdims=True) + eps)
+    np.clip(blocks, 0, 0.2, out=blocks)
+    blocks /= np.sqrt(np.sum(blocks**2, axis=1, keepdims=True) + eps)
+    return blocks.ravel()
 
 
 def linear_svc_predict(x, w, b):
