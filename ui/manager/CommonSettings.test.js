@@ -270,6 +270,21 @@ const idleFields = [
   shared_connection: true
 }))
 
+it('finds the device desktop action by its current and previous labels', () => {
+  const { props, component } = setup()
+  props.fields.push(...idleFields)
+  expect(component.idleOptions(props.values)).toContainEqual({
+    value: 'home',
+    label: '返回设备桌面'
+  })
+  for (const label of ['返回设备桌面', '返回首页']) {
+    component.search.value = label
+    const [field] = component.visibleFields.value
+    expect(field.kind).toBe('idle_action')
+    expect(field.help).toContain('返回设备桌面')
+  }
+})
+
 it.each([
   ['idle', false, false, false],
   ['home', false, false, true],

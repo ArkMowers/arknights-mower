@@ -338,7 +338,7 @@ FIELDS.extend(
             for key, label in [
                 ("close_simulator_when_idle", "空闲时关闭模拟器"),
                 ("exit_game_when_idle", "空闲时退出游戏"),
-                ("return_home_when_idle", "空闲时返回首页"),
+                ("return_home_when_idle", "空闲时返回设备桌面"),
                 ("fix_mumu12_adb_disconnect", "关闭 MuMu 12 时断开当前 ADB 连接"),
             ]
         ],

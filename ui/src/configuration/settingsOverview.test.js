@@ -67,6 +67,11 @@ describe('settings overview', () => {
     expect(settingsAttention(current, direct)).toEqual([])
   })
 
+  it('names the device desktop in the idle action summary', () => {
+    const current = config({ return_home_when_idle: true })
+    expect(sectionSummary('intervals', current, direct).lines[1]).toContain('空闲时返回设备桌面')
+  })
+
   it('lists what keeps tasks from running, with a direct way to fix each one', () => {
     const current = config({
       device_profile: null,

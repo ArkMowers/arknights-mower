@@ -191,6 +191,13 @@ describe('run category', () => {
     expect(closing).toContain('关闭 MuMu 12 时断开该实例的 ADB 连接')
   })
 
+  it('explains that the home action returns to the device desktop even for short breaks', async () => {
+    state.config.return_home_when_idle = true
+    const html = await render(RunSection)
+    expect(html).toContain('返回设备桌面')
+    expect(html).toContain('即使空闲不足 5 分钟')
+  })
+
   it('keeps only the daily interval and continuation for a managed instance', async () => {
     state.config.manager_owned_device = true
     const html = await render(RunSection)

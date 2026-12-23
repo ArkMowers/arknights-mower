@@ -402,11 +402,14 @@ const sectionDefinitions = [
         id: 'idle',
         title: '任务之间',
         rows: [
-          { label: '任务结束后', keywords: '空闲动作 返回首页 退出游戏 关闭模拟器 省电' },
+          {
+            label: '任务结束后',
+            keywords: '空闲动作 返回设备桌面 返回桌面 返回首页 退出游戏 关闭模拟器 省电'
+          },
           '关闭 MuMu 12 时断开该实例的 ADB 连接'
         ],
         keywords:
-          '任务结束后 空闲动作 空闲 返回首页 退出游戏 关闭模拟器 省电 功耗 关闭MuMu模拟器12时断开该实例的adb连接 adb disconnect',
+          '任务结束后 空闲动作 空闲 返回设备桌面 返回桌面 返回首页 退出游戏 关闭模拟器 省电 功耗 关闭MuMu模拟器12时断开该实例的adb连接 adb disconnect',
         when: ({ managed, android }) => !managed && !android
       },
       {

@@ -91,7 +91,7 @@ function idleLabel(config) {
   const lifecycle = config.device_profile?.preset_id !== 'manual.physical'
   if (config.close_simulator_when_idle && lifecycle) return '空闲时关闭模拟器'
   if (config.exit_game_when_idle) return '空闲时退出游戏'
-  if (config.return_home_when_idle) return '空闲时返回首页'
+  if (config.return_home_when_idle) return '空闲时返回设备桌面'
   return '空闲时保持游戏画面'
 }
 
