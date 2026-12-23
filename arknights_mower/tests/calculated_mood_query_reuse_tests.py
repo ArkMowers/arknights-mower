@@ -243,6 +243,29 @@ def test_idle_target_does_not_forecast_other_rooms_until_exhaustion(monkeypatch)
     assert value.deadline("令", 12, NOW) > NOW
 
 
+def test_restored_forecast_skips_idle_mood_bands_before_first_rate(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {"room_1_1": {"roster": ["芬"], "facility": "trade", "level": 3}}
+    value.moods = {"芬": 23, "陈": 8}
+    # 恢复已保存的时间线时保留分段阈值，速率缓存则从空开始。
+    value.thresholds = [0, 4, 8, 12, 16, 18, 20, 24]
+    bands = calculated_mood._rate_bands
+
+    def active_only(source, *args):
+        assert "陈" not in source
+        return bands(source, *args)
+
+    monkeypatch.setattr(calculated_mood, "_rate_bands", active_only)
+    before = pickle.dumps(value)
+    for seconds in (0, 1, 2):
+        moods, rates = value.snapshot(NOW + timedelta(seconds=seconds))
+        assert moods["芬"] == pytest.approx(23 - seconds / 3600)
+        assert moods["陈"] == 8 and rates["陈"] == 0
+    assert pickle.dumps(value) == before
+
+
 def test_forecasts_reuse_constant_work_rates_across_unrelated_thresholds(monkeypatch):
     monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
     value = calculated_mood.CalculatedMood()

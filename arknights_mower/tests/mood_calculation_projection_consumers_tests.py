@@ -298,6 +298,51 @@ def test_bed_search_retries_group_after_another_recall(recall_solver, monkeypatc
     assert plan == {"room_2_2": ["苍苔"], "contact": ["絮雨"], "meeting": ["能天使"]}
 
 
+@pytest.mark.parametrize("moods", [(18, 12), (12, 18)])
+def test_recall_order_preserves_the_reserved_bed(solver, monkeypatch, moods):
+    from arknights_mower.utils.exhaust_replacement import plan_exhaust_support
+
+    residents, workers = PRIMARY[:2], PRIMARY[2:]
+    data = solver.op_data.project_arrangements(
+        [
+            {
+                "room_1_1": [COVERS[0]],
+                "room_1_2": [COVERS[1]],
+                "dormitory_1": ["Current", "Current", *residents, "Free"],
+            }
+        ],
+        now=NOW,
+    )
+    for name, group, mood in zip(residents, ("甲", "乙"), moods):
+        data.operators[name].group = group
+        data.groups[group] = [name]
+        data.operators[name].mood = mood
+    for name, mood in zip(workers, (0, 1)):
+        data.operators[name].mood = mood
+    # 两张可用床中，第一张专门留给后分床的干员。
+    first, second, blocked = (bed.position for bed in data.dorm)
+    data.reserved_product_beds[first] = workers[1]
+    enable(data, NOW, monkeypatch)
+    attempts = []
+
+    def admit(state):
+        attempts.append([n for n in residents if state.operators[n].is_working()])
+        beds = state.assign_dorm_group(workers, reserved_slots={blocked})
+        if beds is None:
+            return False
+        assert {bed.position: bed.name for bed in beds} == {
+            first: workers[1],
+            second: workers[0],
+        }
+        return True
+
+    plan = plan_exhaust_support(data, workers, admit, lambda name: False)
+    assert attempts == [[], [residents[moods.index(18)]], residents]
+    assert plan == {"room_1_1": [residents[0]], "room_1_2": [residents[1]]}
+    assert [bed.name for bed in data.dorm] == [*residents, ""]
+    assert data.reserved_product_beds == {first: workers[1]}
+
+
 def test_ordinary_recall_reads_request_and_returning_group_together(
     recall_solver, monkeypatch
 ):

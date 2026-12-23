@@ -456,9 +456,12 @@ class CalculatedMood:
 
     def _rates(self, moods=None):
         source = self._known_moods() if moods is None else moods
-        signature = self._signature(source)
-        if signature == getattr(self, "_rate_signature", None):
-            return self._cached_rates
+        # 刚恢复的模型没有缓存可查。等技能引擎给出速率阈值后再计算分段。
+        signature = None
+        if hasattr(self, "_rate_signature"):
+            signature = self._signature(source)
+            if signature == self._rate_signature:
+                return self._cached_rates
         result = _roster_rates(
             {
                 "moods": source,
@@ -485,7 +488,8 @@ class CalculatedMood:
             logger.warning("心情演算含未量化技能：" + "；".join(new_warnings))
         self._warnings = warnings
         inputs_changed = (
-            self.automatic_targets != result["automaticTargets"]
+            signature is None
+            or self.automatic_targets != result["automaticTargets"]
             or getattr(self, "thresholds", ()) != result["thresholds"]
             or getattr(self, "_rate_thresholds", None) != result.get("rateThresholds")
         )
@@ -618,9 +622,9 @@ class CalculatedMood:
             self.advance(max(datetime.now(), self.at or datetime.min))
             moods = self._known_moods()
             return moods, self._rates(moods)
-        if now == self.at:
+        if now == self.at and hasattr(self, "_rate_signature"):
             moods = self._known_moods()
-            if self._signature(moods) == getattr(self, "_rate_signature", None):
+            if self._signature(moods) == self._rate_signature:
                 return moods, self._cached_rates
         if not hasattr(_runtime, "future_values"):
             _runtime.future_values = OrderedDict()
