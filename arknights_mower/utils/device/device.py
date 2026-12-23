@@ -24,6 +24,7 @@ from arknights_mower.utils.device.adb_client.core import Client as ADBClient
 from arknights_mower.utils.device.adb_client.server import guard_adb
 from arknights_mower.utils.device.capture_time import CaptureRequest, with_capture_time
 from arknights_mower.utils.device.droidcast import DroidCastSession
+from arknights_mower.utils.device.game_exit import report_game_exit
 from arknights_mower.utils.device.io_budget import (
     budget_sleep,
     device_io_budget,
@@ -81,6 +82,8 @@ class _PreparedTouch(NamedTuple):
 
 class Device:
     """Android Device"""
+
+    _last_game_focus = None
 
     class Control:
         """Android Device Control"""
@@ -658,6 +661,7 @@ class Device:
         self._stop_game(self.run)
 
     def _stop_game(self, run):
+        self._last_game_focus = None
         if app := MuMuApp.selected(self.profile):
             app.stop(run)
         else:
@@ -735,6 +739,7 @@ class Device:
         except (MowerExit, DeviceRecoveryError):
             raise
         except Exception as e:
+            self._last_game_focus = None
             logger.debug(f"检查应用是否在后台运行时出错：{e}")
             return False
 
@@ -1710,6 +1715,12 @@ class Device:
             if focus.startswith(self.game_package + "/"):
                 return update
             running = self.is_app_running_in_background()
+            previous = self._last_game_focus
+            if not running and previous is not None:
+                self._last_game_focus = None
+                client, package, seen_at = previous
+                if client is self.client and package == self.game_package:
+                    report_game_exit(client, package, seen_at)
             if not focus:
                 # 查询进程期间，游戏可能自行恢复，也可能有弹窗或其他显示屏置顶。
                 game = f"{self.game_package}/{config.APP_ACTIVITY_NAME}"
@@ -1726,7 +1737,10 @@ class Device:
             self._wait_window_focus(require_game=True)
             return True
 
-        return self.recover(check)
+        changed = self.recover(check)
+        if not MuMuApp.selected(self.profile):
+            self._last_game_focus = (self.client, self.game_package, time.monotonic())
+        return changed
 
     def check_resolution(self) -> bool:
         """检查分辨率"""
