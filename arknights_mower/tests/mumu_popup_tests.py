@@ -659,6 +659,24 @@ def test_normal_mumu_desktop_only_taps_the_configured_icon(android):
     assert responses.commands.count(ICON_COMMAND) == 1
 
 
+def test_game_resumes_during_process_query_without_an_icon_tap(android):
+    device, responses, conf = android
+    conf.tap_to_launch_game.mode = "tap"
+    responses.running = "pushcore"
+
+    def run(command):
+        result = responses.run(command)
+        if command.startswith("ps -A "):
+            responses.focus = responses.game_focus
+        return result
+
+    device.client.run.side_effect = run
+    assert device.check_current_focus() is True
+    assert ICON_COMMAND not in responses.commands
+    assert DUMP_COMMAND not in responses.commands
+    assert responses.start_command not in responses.commands
+
+
 def test_game_foreground_confirmed_after_close_returns_without_an_icon_tap(android):
     device, responses, _ = android
 

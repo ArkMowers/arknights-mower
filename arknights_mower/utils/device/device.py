@@ -541,6 +541,8 @@ class Device:
 
         if mode == "tap":
             focus = self.current_focus()
+            if focus.startswith(self.game_package + "/"):
+                return
             if is_mumu_launcher(focus):
                 if self.recover(lambda: self._prepare_mumu_tap_launch(focus)):
                     return
