@@ -9,7 +9,10 @@ from arknights_mower.solvers.record import get_inventory_counts
 from arknights_mower.utils import config
 from arknights_mower.utils.datetime import the_same_time
 from arknights_mower.utils.dorm_candidates import (
+    dorm_candidate_mood,
     dorm_candidates,
+    dorm_mood_snapshot,
+    dorm_mood_time,
     dorm_task_reservations,
     retained_task_reservations,
     vacant_dorm_slots,
@@ -2534,6 +2537,8 @@ def sync_fiammetta_recovery(op_data, tasks, now=None):
         sync_model(op_data, now).revision += 1
         if getattr(op_data, "_projection_deadlines", None):
             op_data._projection_deadlines.clear()
+        return True
+    return False
 
 
 def plan_metadata(
@@ -3251,12 +3256,16 @@ def _dorm_recovery_rank(data, name, now):
     if not name:
         return _FILLER_TIER
     op = data.operators[name]
-    if (
-        not data.is_free_room_excluded(name)
-        and has_resting_mood(op, now)
-        and resting_mood(op, now) >= op.upper_limit
-    ):
-        return _FILLER_TIER
+    if not data.is_free_room_excluded(name):
+        if (
+            getattr(data, "mood_calculation_enabled", False)
+            and op.current_room != "train"
+        ):
+            mood = dorm_candidate_mood(data, name, now)
+        else:
+            mood = resting_mood(op, now) if has_resting_mood(op, now) else None
+        if mood is not None and mood >= op.upper_limit:
+            return _FILLER_TIER
     return resting_key(data, name, now)[:2]
 
 
@@ -3276,7 +3285,7 @@ def _dorm_roster_observed(data):
 
 def _allocate_dorm_beds(projected, beds, actual, previous, first, groups):
     """先按生效床序分配各组的恢复名额，再在同一组内尽量保留原住客。"""
-    now = getattr(projected, "_projection_now", None) or datetime.now()
+    now = dorm_mood_time(projected) or datetime.now()
     ranks = {bed.name: _dorm_recovery_rank(projected, bed.name, now) for bed in beds}
     ranks[""] = _FILLER_TIER
 
@@ -3464,33 +3473,39 @@ def prioritize_new_dorm_recovery(
             and (op.current_room, op.current_index) != bed.position
         ):
             locked_rooms.add(bed.position[0])
-    for bed in beds:
-        if bed.name and (
-            bed.name not in op_data.operators
-            or bed.name in reserved_names
-            or projected.rest_mood_complete(bed.name)
-            and not projected.is_free_room_excluded(bed.name)
-            or resting_tier(projected, bed.name) == RestingTier.EXCLUDED
+    now = getattr(projected, "_projection_now", None) or datetime.now()
+    with dorm_mood_snapshot(projected, now):
+        for bed in beds:
+            if bed.name and (
+                bed.name not in op_data.operators
+                or bed.name in reserved_names
+                or projected.rest_mood_complete(bed.name)
+                and not projected.is_free_room_excluded(bed.name)
+                or resting_tier(projected, bed.name) == RestingTier.EXCLUDED
+            ):
+                locked_rooms.add(bed.position[0])
+        first, groups = _dorm_bed_groups(beds, locked_rooms)
+        beds = [bed for group in groups for bed in group]
+        actual = {
+            bed.position: old.name
+            if (old := op_data.get_current_operator(*bed.position))
+            else ""
+            for bed in beds
+        }
+        previous = {
+            bed.position: previous_arrangements[bed.position[0]][bed.position[1]]
+            if previous_arrangements and bed.position[0] in previous_arrangements
+            else actual[bed.position]
+            for bed in beds
+        }
+        if not configuration_changed and all(
+            previous[b.position] == b.name for b in beds
         ):
-            locked_rooms.add(bed.position[0])
-    first, groups = _dorm_bed_groups(beds, locked_rooms)
-    beds = [bed for group in groups for bed in group]
-    actual = {
-        bed.position: old.name
-        if (old := op_data.get_current_operator(*bed.position))
-        else ""
-        for bed in beds
-    }
-    previous = {
-        bed.position: previous_arrangements[bed.position[0]][bed.position[1]]
-        if previous_arrangements and bed.position[0] in previous_arrangements
-        else actual[bed.position]
-        for bed in beds
-    }
-    if not configuration_changed and all(previous[b.position] == b.name for b in beds):
-        return plan
+            return plan
 
-    allocations = _allocate_dorm_beds(projected, beds, actual, previous, first, groups)
+        allocations = _allocate_dorm_beds(
+            projected, beds, actual, previous, first, groups
+        )
     if (
         not configuration_changed
         and not (op_data.runtime_conf or config.conf).dorm_isolation

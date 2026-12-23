@@ -9,7 +9,7 @@ from collections import Counter, defaultdict, deque
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from functools import cache, partial, wraps
+from functools import cache, lru_cache, partial, wraps
 from tempfile import TemporaryDirectory
 from time import monotonic, perf_counter
 from typing import TYPE_CHECKING, Literal, Optional
@@ -145,6 +145,7 @@ from arknights_mower.utils.digit_reader import DigitReader
 from arknights_mower.utils.dorm_candidates import (
     dorm_candidate_mood,
     dorm_candidates,
+    dorm_mood_snapshot,
     dorm_task_reservations,
     product_wait_resting_replacements,
     retained_task_reservations,
@@ -3246,6 +3247,8 @@ class BaseSchedulerSolver(
             self.op_data, candidates, self.tasks, getattr(self, "task", None)
         )
 
+        # 召回筛选和最终分床检查共用刚验证的预演。改变安排会生成新的预演对象。
+        @lru_cache(maxsize=1)
         def can_rest(data):
             admitted = self._coordination_admission(
                 data, candidates, request_names=request_names
@@ -3514,6 +3517,7 @@ class BaseSchedulerSolver(
             return
         from arknights_mower.utils.backup_group_tasks import forced_work_return
         from arknights_mower.utils.calculated_mood import sync_model
+        from arknights_mower.utils.group_recovery import group_recovery_deadline
         from arknights_mower.utils.recovery_execution import (
             arrangement_recovery_required_members,
         )
@@ -3549,6 +3553,7 @@ class BaseSchedulerSolver(
                 self._ordinary_coordination_needed(names) for names in groups
             ):
                 raise MoodArrangementChanged("心情观测已改变普通下班条件")
+        group_deadline = cache(partial(group_recovery_deadline, self.op_data, now=now))
         for room, names in task.plan.items():
             if room.startswith("dorm"):
                 continue
@@ -3568,6 +3573,7 @@ class BaseSchedulerSolver(
                     != name,
                     bypass_automatic_wait=task.type == TaskTypes.EXHAUST_OFF
                     or getattr(task, "exhaust_support", False),
+                    group_deadline=group_deadline,
                 )
                 if any(
                     (mood := self.op_data.calculated_mood(member, now)) is None
@@ -5055,10 +5061,10 @@ class BaseSchedulerSolver(
         """从基建首页或已确认的进驻总览派发任务。"""
         self._discard_legacy_mood_control_tasks()
         if getattr(self.op_data, "mood_calculation_enabled", False):
-            from arknights_mower.utils.calculated_mood import sync_model
+            from arknights_mower.utils.calculated_mood import sync_dispatch_model
 
-            sync_fiammetta_recovery(self.op_data, self.tasks)
-            sync_model(self.op_data)
+            synced = sync_fiammetta_recovery(self.op_data, self.tasks)
+            sync_dispatch_model(self.op_data, already_synced=synced)
             finish_mood_calculation()
         if not from_overview and self.find("control_central") is None:
             self.back()
@@ -9105,9 +9111,8 @@ class BaseSchedulerSolver(
         # 候补均属于宿舍分床规则，不能让仍有心情的组抢走红脸组的替班。
         calculated = getattr(self.op_data, "mood_calculation_enabled", False)
         if calculated:
-            moods = self.op_data.calculated_moods(
-                (op.name for op in self.total_agent), now
-            )
+            # 候选人和当前住客共用本轮读数，床位预约仍按规划进度判断。
+            moods = self.op_data.calculated_moods(self.op_data.operators, now)
         else:
             moods = {
                 op.name: dorm_candidate_mood(self.op_data, op.name, now)
@@ -9132,14 +9137,15 @@ class BaseSchedulerSolver(
         self.plan_metadata()
         # 理想休息人数只描述主力轮休；低优占床另由 available_free("low")
         # 管理，不能抬高这里的当前人数或挡住可接管床位上的大组。
-        current_resting = self.op_data.active_high_resting_count()
+        with dorm_mood_snapshot(self.op_data, now, moods=moods):
+            current_resting = self.op_data.active_high_resting_count()
         effective_dorm_count = sum(
             1 for dorm in self.op_data.dorm if self.op_data.is_effective_free_slot(dorm)
         )
         # 阈值暂定为 0.5；理想休息人数不能超过当前副表下真实可用床位。
         self.ideal_resting_count = (
             min(4, effective_dorm_count)
-            if self.op_data.average_mood()
+            if self.op_data.average_mood(moods=moods if calculated else None)
             > self.op_data.config.resting_threshold
             * (self.op_data.runtime_conf or config.conf).rescue_threshold
             else effective_dorm_count
@@ -9168,32 +9174,32 @@ class BaseSchedulerSolver(
             if op.name in _replacement:
                 # 本轮已接工作替班的人不能又预约休息床位。
                 continue
-            if self._resting_tier(op) == RestingTier.EXCLUDED:
-                continue
             if op.name in reserved_names:
                 continue
-            standby_scope = self.op_data.groups[op.group] if op.group else [op.name]
-            can_standby = self.op_data.standby_candidates(standby_scope)
-            can_preempt = self._resting_tier(op) <= RestingTier.LOW_MAIN and any(
-                bed.name
-                and resting_tier(self.op_data, bed.name) > self._resting_tier(op)
-                and self.op_data._slot_takable(bed, requester=op.name)
-                for bed in self.op_data.dorm
-            )
-            has_group_dorm_bed = op.group and self.op_data.group_dorm_bed_count(
-                op.group
-            )
-            if _high_done and not (can_standby or can_preempt or has_group_dorm_bed):
-                continue
-            if (
-                not can_standby
-                and not can_preempt
-                and not has_group_dorm_bed
-                and current_resting + len(_replacement) >= self.ideal_resting_count
-                and self.op_data.available_free() == 0
-            ):
-                _high_done = True
-                continue
+            with dorm_mood_snapshot(self.op_data, now, moods=moods):
+                tier = self._resting_tier(op)
+                if tier == RestingTier.EXCLUDED:
+                    continue
+                standby_scope = self.op_data.groups[op.group] if op.group else [op.name]
+                needs_bed = not (
+                    self.op_data.standby_candidates(standby_scope)
+                    or op.group
+                    and self.op_data.group_dorm_bed_count(op.group)
+                )
+                if needs_bed and (
+                    _high_done
+                    or current_resting + len(_replacement) >= self.ideal_resting_count
+                    and self.op_data.available_free() == 0
+                ):
+                    can_preempt = tier <= RestingTier.LOW_MAIN and any(
+                        bed.name
+                        and resting_tier(self.op_data, bed.name) > tier
+                        and self.op_data._slot_takable(bed, requester=op.name)
+                        for bed in self.op_data.dorm
+                    )
+                    if not can_preempt:
+                        _high_done = True
+                        continue
             if op.name in self.op_data.workaholic_agent:
                 continue
             if (

@@ -498,6 +498,13 @@ def _display_snapshots(record, message, *existing):
                         for key in ("type", "id", "phase", "anchor", "summary")
                     },
                     **({"label": event["label"]} if mood else {}),
+                    **(
+                        {"elapsed_us": event["elapsed_us"]}
+                        if mood
+                        and phase in ("completed", "failed")
+                        and count_field(event.get("elapsed_us"))
+                        else {}
+                    ),
                 },
             )
     elif isinstance(event, dict) and event.get("type") == "production-switch":

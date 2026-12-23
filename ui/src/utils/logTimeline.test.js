@@ -21,6 +21,43 @@ function renderTimeline(records) {
 }
 
 describe('running log timeline', () => {
+  it('keeps slow, interrupted and unrelated mood batches separate from short runs', () => {
+    const batch = (id, at, { label = '基建调度', phase = 'completed', ms = 1 } = {}) =>
+      ['started', phase].map((state, index) => ({
+        id: `${id}-${state}`,
+        at: at + index * ms,
+        text: `20:35:08 INFO ${state}`,
+        event: {
+          type: 'mood-calculation',
+          id,
+          label,
+          phase: state,
+          anchor: !index,
+          summary: state
+        }
+      }))
+    const summaries = (lines) =>
+      renderTimeline(lines)
+        .items.filter((item) => item.calculation)
+        .map((item) => item.calculation.summary)
+    const first = batch('a', 100)
+    const second = batch('b', 200)
+    expect(summaries([...first, ...second])).toEqual(['基建调度：完成 2 次心情推算'])
+    for (const other of [
+      batch('b', 5200),
+      batch('b', 10),
+      batch('b', 200, { label: '换班规划' }),
+      batch('b', 200, { ms: 500 }),
+      batch('b', 200, { phase: 'failed' })
+    ]) {
+      expect(summaries([...first, ...other])).toHaveLength(2)
+    }
+    const warning = { id: 'warning', text: '20:35:08 WARNING 读数不确定' }
+    expect(summaries([...first, warning, ...second])).toHaveLength(2)
+    expect(summaries([...first, second[0], warning, second[1]])).toHaveLength(2)
+    expect(summaries([first[1], ...second])).toEqual(['completed'])
+  })
+
   it('updates the original facility heading and shows an ordinary row if the anchor is evicted', () => {
     const arrangement = {
       type: 'facility-arrangement',

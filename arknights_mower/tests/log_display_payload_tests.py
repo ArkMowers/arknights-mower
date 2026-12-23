@@ -81,6 +81,7 @@ def test_mood_calculation_retains_progress_and_result_in_one_history_entry():
         }
         for phase, summary in summaries
     ]
+    events[-1]["elapsed_us"] = 8_754_000
     handler = log.LiveQueueHandler(Queue())
     for event in events:
         prepared = handler.prepare(record_with(event["summary"], log_event=event))
@@ -92,6 +93,13 @@ def test_mood_calculation_retains_progress_and_result_in_one_history_entry():
         f"2026-11-05 11:06:30,123 INFO {summary}" for _, summary in summaries
     ]
 
+    for elapsed in (True, -1, 0.1, "8000"):
+        malformed = {**events[-1], "elapsed_us": elapsed}
+        event = log._build_log_record(
+            record_with(malformed["summary"], log_event=malformed),
+            malformed["summary"],
+        )["event"]
+        assert "elapsed_us" not in event
     invalid_event = {**events[-1], "phase": "waiting"}
     fallback = log._build_log_record(
         record_with(invalid_event["summary"], log_event=invalid_event),

@@ -10,6 +10,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from functools import wraps
+from itertools import pairwise
 from pathlib import Path
 from time import perf_counter
 from types import MappingProxyType
@@ -31,19 +32,25 @@ def _log_mood_timing(timing, phase, status):
 
     message = f"{timing['label']}：{status}"
     parent = timing["parent"]
+    event = {
+        **parent,
+        "label": timing["label"],
+        "phase": phase,
+        "anchor": phase == "started",
+        "summary": message,
+    }
+    if phase != "started":
+        event["elapsed_us"] = round(sum(timing["elapsed"].values()) * 1_000_000)
     logger.info(
         message,
-        extra={
-            "log_parent": parent,
-            "log_event": {
-                **parent,
-                "label": timing["label"],
-                "phase": phase,
-                "anchor": phase == "started",
-                "summary": message,
-            },
-        },
+        extra={"log_parent": parent, "log_event": event},
     )
+
+
+def _duration(seconds):
+    if 0 < seconds < 0.001:
+        return f"{round(seconds * 1_000_000)} 微秒"
+    return f"{seconds:.3f} 秒"
 
 
 def _finish_mood_timing(timing, *, failed=False):
@@ -52,11 +59,17 @@ def _finish_mood_timing(timing, *, failed=False):
         return
     from arknights_mower.utils.log import logger
 
+    logger.debug(
+        "心情推算统计：计时调用 %d 次，调用技能引擎 %d 次",
+        timing["calls"],
+        timing["evaluations"],
+        extra={"log_parent": timing["parent"]},
+    )
     if len(elapsed) > 1:
         logger.info(
             "分项耗时：%s",
             "、".join(
-                f"{work} {duration:.3f} 秒" for work, duration in elapsed.items()
+                f"{work} {_duration(duration)}" for work, duration in elapsed.items()
             ),
             extra={"log_parent": timing["parent"]},
         )
@@ -64,9 +77,10 @@ def _finish_mood_timing(timing, *, failed=False):
     _log_mood_timing(
         timing,
         "failed" if failed else "completed",
-        f"心情推算{result}，耗时 {sum(elapsed.values()):.3f} 秒",
+        f"心情推算{result}，耗时 {_duration(sum(elapsed.values()))}",
     )
     elapsed.clear()
+    timing["calls"] = timing["evaluations"] = 0
     timing["reported_warnings"].clear()
     timing["parent"] = None
     timing["last_work"] = None
@@ -95,6 +109,8 @@ def log_mood_calculation(label):
                 "parent": None,
                 "label": label,
                 "elapsed": {},
+                "calls": 0,
+                "evaluations": 0,
                 "reported_warnings": set(),
                 "last_work": None,
                 "measuring": False,
@@ -139,6 +155,7 @@ def measure_mood_calculation(work):
                             "（推算从已有心情读数开始）" if first else "",
                         )
                     elapsed.setdefault(work, 0.0)
+                    timing["calls"] += 1
                     started = perf_counter()
                     try:
                         return function(*args, **kwargs)
@@ -183,31 +200,126 @@ def _shared_runtime():
         )
         context.eval(source.decode("utf-8"))
         context.eval("delete globalThis.__mowerOperatorCatalog;")
+        _runtime.operator_names = frozenset(
+            operator["name"] for operator in json.loads(catalog)["operators"]
+        )
         _runtime.context = context
         _runtime.calculate = context.get("mowerMoodRates")
         _runtime.rate_results = OrderedDict()
+        _runtime.roster_rates = OrderedDict()
         _runtime.facility_levels = context.get("mowerFacilityLevels")
         _runtime.facility_level_results = OrderedDict()
     return _runtime
 
 
-def shared_rates(payload):
-    _shared_runtime()
+def _exact_rate_json(runtime, payload):
     request = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     key = request.encode("utf-8", errors="surrogatepass")
-    cached = _runtime.rate_results
+    cached = runtime.rate_results
     if key in cached:
         cached.move_to_end(key)
-        return json.loads(cached[key])
-    _runtime.context.set_time_limit(2)
-    result = _runtime.calculate(request)
+        return cached[key]
+    runtime.context.set_time_limit(2)
+    if (timing := getattr(runtime, "timing", None)) and timing["measuring"]:
+        timing["evaluations"] += 1
+    result = runtime.calculate(request)
     cached[key] = result
     if len(cached) > 256:
         cached.popitem(last=False)
-    return json.loads(result)
+    return result
 
 
-def _facility_levels(owner):
+def _rate_bands(source, thresholds, default=()):
+    # 归零会停工，接近回满时单回转移，实读倒计时则一直生效到 24。
+    bands = []
+    for name, value in sorted(source.items()):
+        state = (name, value <= 0, value >= 24 - 1e-8, value >= 24)
+        if boundaries := thresholds.get(name, default):
+            index = bisect_left(boundaries, value)
+            near = next((t for t in boundaries if abs(value - t) < 1e-8), None)
+            state += (index, near)
+        bands.append(state)
+    return tuple(bands)
+
+
+def _dorm_mood_order(rooms, moods):
+    """单回转移到最低心情的候选，心情相同则保留床位顺序。"""
+    order = []
+    for room in sorted(rooms):
+        if not room.startswith("dormitory_"):
+            continue
+        roster = rooms[room]["roster"]
+        ranked = tuple(sorted((n for n in roster if n in moods), key=moods.get))
+        # 技能阈值处的心情会向上微调 2e-8。可能改变排序时交给引擎比较原值。
+        if any(0 < moods[b] - moods[a] <= 1e-7 for a, b in pairwise(ranked)):
+            return None
+        order.append(ranked)
+    return tuple(order)
+
+
+def shared_rates(payload):
+    """同一阵容跨预演复用速率，实际心情、查询时刻和期限仍分别计算。"""
+    runtime = _shared_runtime()
+    moods = payload["moods"]
+    if not payload["rooms"] or any(type(v) not in (int, float) for v in moods.values()):
+        return json.loads(_exact_rate_json(runtime, payload))
+    order = _dorm_mood_order(payload["rooms"], moods)
+    if order is None:
+        return json.loads(_exact_rate_json(runtime, payload))
+    cache = runtime.roster_rates
+    inputs = json.dumps(
+        {k: v for k, v in payload.items() if k != "moods"},
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    if inputs in cache:
+        cache.move_to_end(inputs)
+        thresholds, segments = cache[inputs]
+        bands = (_rate_bands(moods, thresholds), order)
+        if bands in segments:
+            segments.move_to_end(bands)
+            return json.loads(segments[bands])
+    raw = _exact_rate_json(runtime, payload)
+    result = json.loads(raw)
+    if "rateThresholds" not in result:
+        return result
+    if inputs not in cache:
+        thresholds = {
+            name: tuple(points) for name, points in result["rateThresholds"].items()
+        }
+        segments = OrderedDict()
+        cache[inputs] = thresholds, segments
+        if len(cache) > 16:
+            cache.popitem(last=False)
+        bands = (_rate_bands(moods, thresholds), order)
+    segments[bands] = raw
+    if len(segments) > 64:
+        segments.popitem(last=False)
+    return result
+
+
+def _roster_values(values, roster):
+    return {name: values[name] for name in roster if name in values}
+
+
+def _roster_rates(payload):
+    """空闲干员没有设施技能。保留目录内的零速率和目录外的未知状态。"""
+    roster = {name for room in payload["rooms"].values() for name in room["roster"]}
+    if not roster:
+        return shared_rates(payload)
+    request = payload.copy()
+    for field in ("moods", "stages", "versions"):
+        request[field] = _roster_values(payload[field], roster)
+    result = shared_rates(request)
+    idle = payload["moods"].keys() - roster
+    if idle:
+        result["rates"].update(
+            dict.fromkeys(idle & _shared_runtime().operator_names, 0)
+        )
+    return result
+
+
+def _facility_inputs(owner):
     primary = owner.global_plan.get(owner.global_plan.get("default"))
     if primary is None:
         primary = {
@@ -217,16 +329,24 @@ def _facility_levels(owner):
             }
             for room, slots in owner.global_plan["default_plan"].plan.items()
         }
+    return primary, owner.facility_levels
+
+
+def _facility_levels(owner):
+    runtime = _shared_runtime()
+    inputs = _facility_inputs(owner)
+    previous = getattr(runtime, "last_facility_levels", None)
+    if previous is not None and previous[0] == inputs:
+        return previous[1]
     payload = json.dumps(
         {
             "default": "plan1",
-            "plan1": primary,
-            "facility_levels": owner.facility_levels,
+            "plan1": inputs[0],
+            "facility_levels": inputs[1],
         },
         ensure_ascii=False,
         sort_keys=True,
     )
-    runtime = _shared_runtime()
     cached = runtime.facility_level_results
     if payload not in cached:
         runtime.context.set_time_limit(2)
@@ -234,7 +354,9 @@ def _facility_levels(owner):
         if len(cached) > 32:
             cached.popitem(last=False)
     cached.move_to_end(payload)
-    return json.loads(cached[payload])
+    levels = json.loads(cached[payload])
+    runtime.last_facility_levels = (copy.deepcopy(inputs), levels)
+    return levels
 
 
 class CalculatedMood:
@@ -276,31 +398,45 @@ class CalculatedMood:
             self.versions,
             self.automatic_targets,
         )
-        cached = getattr(_runtime, "input_signature", None)
-        if cached is not None and inputs == cached[0]:
-            return cached[1]
+        # 真实阵容、期限推算和换班预演交替查询，保留最近几份独立快照。
+        if not hasattr(_runtime, "input_signatures"):
+            _runtime.input_signatures = []
+        cached = _runtime.input_signatures
+        for index, (previous, signature) in enumerate(cached):
+            if inputs == previous:
+                if index:
+                    cached.insert(0, cached.pop(index))
+                return signature
         signature = json.dumps(inputs, sort_keys=True)
-        _runtime.input_signature = (copy.deepcopy(inputs), signature)
+        cached.insert(0, (copy.deepcopy(inputs), signature))
+        del cached[8:]
         return signature
 
     def _signature(self, source):
         inputs = self._input_signature()
         thresholds = tuple(getattr(self, "thresholds", ()))
+        overrides = getattr(self, "_rate_thresholds", None)
         cached = getattr(_runtime, "mood_bands", None)
-        if cached is not None and cached[0] == thresholds and cached[1] == source:
-            return inputs, cached[2]
-        upper = tuple(threshold + 1e-8 for threshold in thresholds)
-        bands = []
-        for name, value in sorted(source.items()):
-            index = bisect_left(thresholds, value)
-            near = -1
-            if index < len(thresholds) and abs(value - thresholds[index]) <= 1e-8:
-                near = index
-            elif index and abs(value - thresholds[index - 1]) <= 1e-8:
-                near = index - 1
-            bands.append((name, bisect_left(upper, value), near))
-        bands = tuple(bands)
-        _runtime.mood_bands = (thresholds, source.copy(), bands)
+        if (
+            cached is not None
+            and cached[0] == thresholds
+            and cached[1] == overrides
+            and cached[2] == source
+            and cached[3] == inputs
+        ):
+            return inputs, cached[4]
+        roster = {name for room in self.rooms.values() for name in room["roster"]}
+        if roster and overrides is not None:
+            # 空闲干员只有名单增减会改变速率表；心情分段只检查设施内的干员。
+            bands = (
+                frozenset(source),
+                _rate_bands(_roster_values(source, roster), overrides),
+            )
+        else:
+            bands = _rate_bands(
+                source, overrides or {}, thresholds if overrides is None else ()
+            )
+        _runtime.mood_bands = (thresholds, overrides, source.copy(), inputs, bands)
         return inputs, bands
 
     def _known_moods(self):
@@ -323,7 +459,7 @@ class CalculatedMood:
         signature = self._signature(source)
         if signature == getattr(self, "_rate_signature", None):
             return self._cached_rates
-        result = shared_rates(
+        result = _roster_rates(
             {
                 "moods": source,
                 "rooms": self.rooms,
@@ -351,9 +487,11 @@ class CalculatedMood:
         inputs_changed = (
             self.automatic_targets != result["automaticTargets"]
             or getattr(self, "thresholds", ()) != result["thresholds"]
+            or getattr(self, "_rate_thresholds", None) != result.get("rateThresholds")
         )
         self.automatic_targets = result["automaticTargets"]
         self.thresholds = result["thresholds"]
+        self._rate_thresholds = result.get("rateThresholds")
         self._rate_signature = self._signature(source) if inputs_changed else signature
         self._cached_rates = result["rates"]
         return result["rates"]
@@ -373,8 +511,8 @@ class CalculatedMood:
         self.moods = self.moods.copy()
         try:
             remaining = (now - self.at).total_seconds() / 3600
-            # 技能只在心情跨过这些边界时改变；每段重新调用同一个演算引擎。
-            for _ in range(4096):
+            # 保留分段和舍入顺序，跨过与当前技能无关的边界时沿用速率。
+            for segment in range(4096):
                 check_cancelled()
                 if remaining <= 1e-12 or not self.moods:
                     break
@@ -386,17 +524,12 @@ class CalculatedMood:
                         for name, rate in rates.items()
                         if rate is None and self._in_dorm(name)
                     }
-                step = remaining
+                step = min(remaining, self._boundary_hours(rates))
                 for name, value in self.moods.items():
                     rate = rates.get(name) or 0
-                    if rate == 0:
+                    # 零速率只需在首段将观测值对齐到边界。
+                    if not rate and (segment or value in (0, 24)):
                         continue
-                    for boundary in self.thresholds:
-                        distance = (value - boundary) / rate
-                        if distance > 1e-9:
-                            step = min(step, distance)
-                for name, value in self.moods.items():
-                    rate = rates.get(name) or 0
                     updated = max(0, min(24, value - rate * step))
                     index = bisect_left(self.thresholds, updated)
                     if index and abs(updated - self.thresholds[index - 1]) <= 1e-9:
@@ -418,32 +551,45 @@ class CalculatedMood:
             raise
 
     def _projection_key(self, now):
+        moods = self._known_moods()
+        cached = getattr(_runtime, "projection_moods", None)
+        if cached is None or cached[0] != moods:
+            cached = _runtime.projection_moods = (
+                moods.copy(),
+                frozenset(moods.items()),
+            )
         return (
             self.rules_hash,
             self.at,
             now,
             self._input_signature(),
-            tuple(sorted(self._known_moods().items())),
+            cached[1],
             tuple(getattr(self, "thresholds", ())),
         )
+
+    def _boundary_hours(self, rates):
+        boundary_hours = float("inf")
+        for name, rate in rates.items():
+            if not rate or name not in self.moods:
+                continue
+            mood = self.moods[name]
+            # 阈值从小到大排列，沿变化方向只需检查下一个边界。
+            boundaries = reversed(self.thresholds) if rate > 0 else self.thresholds
+            for boundary in boundaries:
+                distance = (mood - boundary) / rate
+                if distance > 1e-9:
+                    boundary_hours = min(boundary_hours, distance)
+                    break
+        return boundary_hours
 
     @staticmethod
     def _deadline_node(projected):
         rates = projected._rates()
-        boundary_hours = float("inf")
-        for member, mood in projected.moods.items():
-            rate = rates.get(member) or 0
-            if rate:
-                for boundary in projected.thresholds:
-                    distance = (mood - boundary) / rate
-                    if distance > 1e-9:
-                        boundary_hours = min(boundary_hours, distance)
-        return projected, rates, boundary_hours
+        return projected, rates, projected._boundary_hours(rates)
 
     @classmethod
     def _next_deadline_node(cls, node, future):
         projected = copy.copy(node[0])
-        projected.moods = node[0].moods.copy()
         projected.advance(future)
         return cls._deadline_node(projected)
 
@@ -481,10 +627,11 @@ class CalculatedMood:
         cached = _runtime.future_values
         key = self._projection_key(now)
         if key not in cached:
-            projected = copy.deepcopy(self)
+            # advance 写入前复制心情，速率与单回目标整份替换。查询不修改阵容和操作记录。
+            projected = copy.copy(self)
             projected.advance(now)
             moods = projected._known_moods()
-            cached[key] = (moods, projected._rates(moods))
+            cached[key] = (moods.copy(), projected._rates(moods).copy())
             if len(cached) > 32:
                 cached.popitem(last=False)
         cached.move_to_end(key)
@@ -726,22 +873,16 @@ class CalculatedMood:
         return self
 
     def _deadline_model(self, name):
-        # 预测期间阵容固定。空闲干员不参与设施技能，查询其本人时保留完整模型。
+        # 与 _roster_rates 使用相同的阵容范围，尚无驻员时仍由技能引擎确定速率。
         roster = {member for room in self.rooms.values() for member in room["roster"]}
-        if name not in roster:
+        if not roster:
             return self
+        if name not in roster:
+            return None
         model = copy.copy(self)
-        model.moods = {
-            member: self.moods[member] for member in roster if member in self.moods
-        }
-        model.stages = {
-            member: self.stages[member] for member in roster if member in self.stages
-        }
-        model.versions = {
-            member: self.versions[member]
-            for member in roster
-            if member in self.versions
-        }
+        model.moods = _roster_values(self.moods, roster)
+        model.stages = _roster_values(self.stages, roster)
+        model.versions = _roster_values(self.versions, roster)
         return model
 
     @measure_mood_calculation(MOOD_DEADLINE)
@@ -758,10 +899,14 @@ class CalculatedMood:
             if timer and "baseline" not in timer:
                 due = max(now, datetime.fromisoformat(timer["due"]))
                 return due if due <= now + timedelta(hours=max_hours) else None
+        model = self._deadline_model(name)
+        if model is None:
+            # 固定阵容下空闲干员的速率恒为零，未知心情不能确认达标。
+            value = self.value(name, now)
+            return now if value is not None and value >= target else None
         if not hasattr(_runtime, "deadline_trajectories"):
             _runtime.deadline_trajectories = OrderedDict()
         cached = _runtime.deadline_trajectories
-        model = self._deadline_model(name)
         key = model._projection_key(now)
         if key not in cached:
             projected = copy.deepcopy(model)
@@ -887,6 +1032,64 @@ def known_operator_stages(owner=None):
     return _runtime.growth_stages
 
 
+def _dispatch_inputs(owner):
+    from arknights_mower.utils import config
+    from arknights_mower.utils.dorm_skills import resource_generation
+
+    model = owner.mood_model
+    conf = getattr(owner, "runtime_conf", None) or config.conf
+    return (
+        model.revision,
+        resource_generation,
+        getattr(owner, "_fia_charge_room", None),
+        owner.products.copy(),
+        tuple(
+            (room, len(slots), slots[0].facility if slots else None)
+            for room, slots in owner.plan.items()
+        ),
+        tuple(
+            (room, state.get("facility"), state.get("product"))
+            for room, state in owner.facility_states.items()
+        ),
+        tuple(
+            (
+                op.name,
+                op.current_room,
+                op.current_index,
+                getattr(op, "dorm_position_version", 0),
+                getattr(op, "dorm_recipient_roster", ()),
+                getattr(op, "_mood_model", None) is model,
+                getattr(op, "_mood_conf", None) is conf,
+            )
+            for op in owner.operators.values()
+        ),
+    )
+
+
+def sync_dispatch_model(owner, *, already_synced=False):
+    """重复返回首页时复用上次同步，实际查询仍按所需时刻推进心情。"""
+    from arknights_mower.utils.csleep import check_cancelled
+
+    check_cancelled()
+    model = owner.mood_model
+    if not already_synced:
+        previous = getattr(_runtime, "dispatch", None)
+        if (
+            previous is not None
+            and previous[0] is model.rooms
+            and previous[1] == _facility_inputs(owner)
+            and previous[2] == _dispatch_inputs(owner)
+            and model.stages == known_operator_stages(owner)
+        ):
+            return
+        sync_model(owner)
+    _runtime.dispatch = (
+        model.rooms,
+        _runtime.last_facility_levels[0],
+        _dispatch_inputs(owner),
+    )
+
+
 @measure_mood_calculation(_MOOD_INPUTS)
 def sync_model(owner, now=None, *, advance_clock=True):
     from arknights_mower.utils.csleep import check_cancelled
@@ -958,19 +1161,20 @@ def sync_model(owner, now=None, *, advance_clock=True):
             rooms[room]["singleRecipient"] = op.name
             if len(managers) == 1:
                 single_targets[managers[0][0]] = op.name
-    if advance_clock or any(
-        (
-            model.stages != stages,
-            model.rooms != rooms,
-            model.versions != versions,
-            model.single_targets != single_targets,
-        )
-    ):
+    changed = (
+        model.stages != stages
+        or model.rooms != rooms
+        or model.versions != versions
+        or model.single_targets != single_targets
+    )
+    if advance_clock or changed:
         model.advance(now)
     model.enabled = True
     model.metadata_loaded = True
     model.stages = stages
-    model.rooms = rooms
+    # 预演查询若没有改动输入，保留首页派发所用的房间表。
+    if changed or model.positions != positions:
+        model.rooms = rooms
     model.positions = positions
     model.versions = versions
     model.single_targets = single_targets

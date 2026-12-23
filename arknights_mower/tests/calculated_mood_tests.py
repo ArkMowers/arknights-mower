@@ -1975,6 +1975,40 @@ def mood_timing_details(caplog):
     ]
 
 
+def test_batch_counts_actual_skill_evaluations_separately_from_queries(
+    monkeypatch, caplog
+):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    caplog.set_level(logging.DEBUG, logger="arknights_mower.utils.log")
+    solver = SimpleNamespace(op_data=SimpleNamespace(mood_calculation_enabled=True))
+    value = model({"芬": 23}, {"room_1_1": {"roster": ["芬"], "facility": "trade"}})
+
+    @calculated_mood.log_mood_calculation("基建调度")
+    def forecast(solver):
+        for _ in range(2):
+            for hours in (2, 4, 6):
+                assert value.value("芬", NOW + timedelta(hours=hours)) == 23 - hours
+                assert value.deadline("芬", 23 - hours, NOW) == NOW + timedelta(
+                    hours=hours
+                )
+            calculated_mood.finish_mood_calculation()
+
+    forecast(solver)
+    stats = [
+        record
+        for record in caplog.records
+        if record.getMessage().startswith("心情推算统计")
+    ]
+    assert [record.getMessage() for record in stats] == [
+        "心情推算统计：计时调用 6 次，调用技能引擎 1 次",
+        "心情推算统计：计时调用 6 次，调用技能引擎 0 次",
+    ]
+    assert all(record.levelno == logging.DEBUG for record in stats)
+    assert [record.log_parent["id"] for record in stats] == [
+        event["id"] for event in mood_timing_events(caplog) if event["anchor"]
+    ]
+
+
 def test_dorm_forecasts_report_each_warning_once_per_calculation_batch(
     caplog, monkeypatch, unquantified_dorm_recovery
 ):
@@ -2044,7 +2078,12 @@ def test_mood_batch_reports_only_new_reasons_when_warning_sets_overlap(
 
 @pytest.mark.parametrize(
     ("elapsed", "info_duration"),
-    [(0.0, "0.000"), (0.002, "0.002"), (8.754, "8.754")],
+    [
+        (0.0, "0.000 秒"),
+        (0.000123, "123 微秒"),
+        (0.002, "0.002 秒"),
+        (8.754, "8.754 秒"),
+    ],
 )
 def test_infra_mood_timing_excludes_device_work_and_nested_model_calls(
     solver, monkeypatch, caplog, elapsed, info_duration
@@ -2074,12 +2113,66 @@ def test_infra_mood_timing_excludes_device_work_and_nested_model_calls(
     assert start["id"] == completed["id"]
     assert start["label"] == completed["label"] == "基建调度"
     assert start["summary"] == "基建调度：正在推算干员工作或休息时的心情变化"
-    assert completed["summary"] == f"基建调度：心情推算完成，耗时 {info_duration} 秒"
+    assert completed["summary"] == f"基建调度：心情推算完成，耗时 {info_duration}"
+    assert "elapsed_us" not in start
+    assert completed["elapsed_us"] == round(elapsed * 1_000_000)
     (detail,) = mood_timing_details(caplog)
     assert detail.getMessage() == "更新设施和基建技能资料（推算从已有心情读数开始）"
     assert detail.log_parent == {"type": "mood-calculation", "id": start["id"]}
     assert "实时心情计算耗时：" not in caplog.text
     assert calculated_mood._runtime.timing is None
+
+
+def test_unchanged_home_visits_share_inputs_until_observation_or_plan_changes(
+    solver, monkeypatch, caplog
+):
+    data = enable(solver, monkeypatch)
+    caplog.set_level(logging.INFO, logger="arknights_mower.utils.log")
+    solver.find = MagicMock(return_value=None)
+    solver.back = MagicMock()
+    sync = MagicMock(wraps=sync_model)
+    monkeypatch.setattr(calculated_mood, "sync_model", sync)
+    for _ in range(8):
+        solver.infra_main()
+    assert solver.back.call_count == 8
+    assert sync.call_count == 1
+    data.calculated_mood("伊内丝", NOW + timedelta(seconds=1))
+    solver.infra_main()
+    assert [event["phase"] for event in mood_timing_events(caplog)] == [
+        "started",
+        "completed",
+    ]
+    data.mood_model.observe("伊内丝", 10, NOW)
+    solver.infra_main()
+    solver.infra_main()
+    assert data.mood_model.moods["伊内丝"] == 10
+    assert data.operators["伊内丝"].current_mood(NOW + timedelta(hours=1)) < 10
+    data.facility_states.setdefault("room_1_1", {})["product"] = "gold"
+    solver.infra_main()
+    solver.infra_main()
+    assert data.mood_model.rooms["room_1_1"]["product"] == "gold"
+    assert [event["phase"] for event in mood_timing_events(caplog)] == [
+        "started",
+        "completed",
+    ] * 3
+
+
+def test_home_visits_refresh_changed_skill_and_recipient_inputs(solver, monkeypatch):
+    data = enable(solver, monkeypatch)
+    solver.find = MagicMock(return_value=None)
+    solver.back = MagicMock()
+    solver.infra_main()
+    stages = {"伊内丝": (2, 75)}
+    monkeypatch.setattr(calculated_mood, "known_operator_stages", lambda owner: stages)
+    solver.infra_main()
+    assert data.mood_model.stages == stages
+    stages["伊内丝"] = (2, 90)
+    solver.infra_main()
+    assert data.mood_model.stages == stages
+    op = data.operators["伊内丝"]
+    op.dorm_position_version += 1
+    solver.infra_main()
+    assert data.mood_model.versions[op.name] == op.dorm_position_version
 
 
 def test_disabled_mood_timing_does_not_sample_clock_or_sync_model(

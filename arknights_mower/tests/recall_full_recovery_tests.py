@@ -81,6 +81,47 @@ def admitted_recall(solver):
     return solver._coordination_admission(supported, ["机械师"])
 
 
+def test_successful_recall_rechecks_endurance_only_on_new_projection(
+    recall, monkeypatch
+):
+    solver, _, calculated = recall
+    set_recalled_mood(solver, 12, calculated=calculated)
+    sustain = Mock(wraps=recall_can_sustain)
+    monkeypatch.setattr(replacement_coordination, "recall_can_sustain", sustain)
+
+    plan = solver._plan_exhaust_support(["机械师"])
+    assert plan and plan["room_2_2"] == ["苍苔"]
+    assert sustain.call_count == 1
+
+    set_recalled_mood(solver, 1, calculated=calculated)
+    assert not solver._coordination_support_valid(plan, ["机械师"])
+    assert sustain.call_count == 2
+
+
+def test_return_preview_only_checks_group_once_per_instant(recall, monkeypatch):
+    from arknights_mower.utils import group_recovery
+
+    solver, _, calculated = recall
+    data = solver.op_data
+    set_recalled_mood(solver, 12, calculated=calculated)
+    data.group_recovery_full_members["感知"] = ["苍苔", "絮雨"]
+    task = SchedulerTask(
+        time=NOW,
+        task_plan={"room_2_2": ["苍苔"], "contact": ["絮雨"]},
+        task_type=TaskTypes.SHIFT_ON,
+    )
+    deadline = Mock(wraps=group_recovery.group_recovery_deadline)
+    monkeypatch.setattr(group_recovery, "group_recovery_deadline", deadline)
+    ready = replacement_coordination.ordinary_return_ready_time(
+        data, task, now=NOW, recovery_rates={"苍苔": 3, "絮雨": 3}
+    )
+    assert ready is not None and ready > NOW
+    checks = [(call.args[1], call.kwargs["now"]) for call in deadline.call_args_list]
+    assert ("感知", NOW) in checks
+    assert ("感知", ready) in checks
+    assert len(checks) == len(set(checks))
+
+
 @pytest.mark.parametrize("kind", ["order", "replacement", "patrol"])
 @pytest.mark.parametrize("mood,allowed", [(1, False), (12, True)])
 def test_existing_event_cannot_replace_full_recovery_endurance(

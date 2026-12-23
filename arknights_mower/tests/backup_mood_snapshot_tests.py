@@ -87,13 +87,15 @@ def test_selection_compares_group_and_member_at_same_time(solver, clock, calcula
     before = data.mood_model.at
     with patch.object(
         calculated_mood.CalculatedMood,
-        "__deepcopy__",
+        "advance",
         autospec=True,
-        side_effect=calculated_mood.CalculatedMood.__deepcopy__,
-    ) as clone:
+        side_effect=calculated_mood.CalculatedMood.advance,
+    ) as advance:
         assert data.evaluate_backup_selection().conditions == [False]
-        # 一次选择中的任意多个心情读取至多构造一次模型投影。
-        assert clone.call_count == (1 if calculated else 0)
+        # 同次选择共用一次心情预演，实际模型不推进。
+        assert advance.call_count == (1 if calculated else 0)
+        if calculated:
+            assert advance.call_args.args[0] is not data.mood_model
     assert data.mood_model.at == before
     assert getattr(data, "_projection_now", None) is None
     assert all(

@@ -6,6 +6,7 @@ import pickle
 import threading
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -215,3 +216,270 @@ def test_deadlines_skip_idle_baselines_but_keep_all_room_skill_inputs(monkeypatc
     value.move("陈", "dormitory_1", 3, NOW)
     due = value.deadline("陈", 24, NOW)
     assert due > NOW and value.value("陈", due) == 24
+
+
+def test_idle_target_does_not_forecast_other_rooms_until_exhaustion(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {
+        "central": {"roster": ["阿米娅"], "level": 5},
+        "room_1_1": {"roster": ["芬"], "facility": "trade", "level": 3},
+        "dormitory_1": {"roster": [], "level": 5},
+    }
+    value.moods = {"阿米娅": 1, "芬": 22, "令": 11.8, "未知干员": 16}
+    before = pickle.dumps(value)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            calculated_mood.CalculatedMood,
+            "_deadline_node",
+            lambda *args: pytest.fail("空闲干员的目标不需要推演在岗干员的期限"),
+        )
+        assert value.deadline("令", 12, NOW) is None
+        assert value.deadline("令", 11, NOW) == NOW
+        assert value.deadline("未知干员", 12, NOW) is None
+    assert pickle.dumps(value) == before
+    value.move("令", "dormitory_1", 0, NOW)
+    assert value.deadline("令", 12, NOW) > NOW
+
+
+def test_forecasts_reuse_constant_work_rates_across_unrelated_thresholds(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {
+        "room_1_1": {"roster": ["芬", "香草"], "facility": "trade", "level": 3}
+    }
+    value.moods = {"芬": 23, "香草": 21, "陈": 8, "未知干员": 10}
+    value.stages = {name: (1, 50) for name in value.moods}
+    value.versions = dict.fromkeys(value.moods, 1)
+    runtime = calculated_mood._shared_runtime()
+    calculate = runtime.calculate
+    requests = []
+
+    def record(request):
+        requests.append(json.loads(request))
+        return calculate(request)
+
+    monkeypatch.setattr(runtime, "calculate", record)
+    before = pickle.dumps(value)
+    # 两人贸易站每小时消耗 0.95，期间没有人耗尽，也没有改变速率的技能。
+    for hour in (6, 12, 18):
+        moods, rates = value.snapshot(NOW + timedelta(hours=hour))
+        assert moods["芬"] == pytest.approx(23 - 0.95 * hour)
+        assert moods["陈"] == 8 and rates["陈"] == 0
+        assert "未知干员" not in rates
+    for delta in (0, 2):
+        due = value.deadline("芬", 6, NOW + timedelta(seconds=delta))
+        assert due == pytest.approx(
+            NOW + timedelta(hours=17 / 0.95), abs=timedelta(microseconds=5)
+        )
+    assert pickle.dumps(value) == before
+    assert len(requests) == 1
+    for field in ("moods", "stages", "versions"):
+        assert set(requests[0][field]) == {"芬", "香草"}
+    value.move("陈", "room_1_1", 2, NOW)
+    assert value.value("陈", NOW + timedelta(hours=1)) == pytest.approx(7.1)
+
+
+@pytest.mark.parametrize(
+    "provider,consumption,before,after",
+    [("令", 0.95, 0.78, 0.8), ("夕", 1.4, 0.8, 0.78)],
+)
+def test_work_forecast_keeps_control_skill_boundary(
+    provider, consumption, before, after
+):
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {
+        "central": {"roster": [provider], "level": 5},
+        "room_1_1": {"roster": ["铎铃", "芬"], "facility": "trade", "level": 3},
+    }
+    value.moods = {provider: 12 + consumption, "铎铃": 23, "芬": 22}
+    assert value.value("芬", NOW + timedelta(hours=3)) == pytest.approx(
+        22 - before - 2 * after
+    )
+    assert value.deadline("芬", 22 - before - 2 * after, NOW) == pytest.approx(
+        NOW + timedelta(hours=3), abs=timedelta(microseconds=5)
+    )
+
+
+@pytest.mark.parametrize("provider,threshold", [("刺玫", 18), ("撷英调香师", 20)])
+def test_recovery_forecast_changes_rate_at_fatigue_boundary(provider, threshold):
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {"dormitory_1": {"roster": [provider, "芬"], "level": 5}}
+    value.moods = {provider: 24, "芬": threshold - 4.25}
+    boundary = NOW + timedelta(hours=1)
+    assert value.value("芬", boundary) == threshold
+    assert value.value("芬", boundary + timedelta(minutes=30)) == pytest.approx(
+        threshold + 4.15 / 2
+    )
+    due = value.deadline("芬", 24, NOW)
+    assert due == pytest.approx(
+        boundary + timedelta(hours=(24 - threshold) / 4.15),
+        abs=timedelta(microseconds=5),
+    )
+    assert value.value("芬", due) == 24
+
+
+def test_shifted_forecast_reuses_rates_but_keeps_exact_values_and_horizon(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {
+        "central": {"roster": ["阿米娅"], "level": 5},
+        "room_1_1": {"roster": ["桃金娘"], "facility": "trade", "level": 3},
+    }
+    value.moods = {"阿米娅": 2, "桃金娘": 22}
+    expected = NOW + timedelta(hours=2 / 0.95 + (22 - 0.7 * 2 / 0.95) / 0.75)
+    assert value.deadline("桃金娘", 0, NOW) == pytest.approx(
+        expected, abs=timedelta(microseconds=5)
+    )
+    runtime = calculated_mood._runtime
+    value.observe("桃金娘", 21.75, NOW)
+    expected -= timedelta(hours=0.25 / 0.75)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            runtime,
+            "calculate",
+            lambda request: pytest.fail("中枢耗尽前后的速率均已计算"),
+        )
+        later = NOW + timedelta(seconds=2)
+        assert value.deadline("桃金娘", 0, later, max_hours=1) is None
+        assert value.deadline("桃金娘", 0, later) == pytest.approx(
+            expected, abs=timedelta(microseconds=5)
+        )
+        assert value.value("桃金娘", later) == pytest.approx(21.75 - 0.7 * 2 / 3600)
+    value.observe("阿米娅", 0, NOW)
+    assert value.value("桃金娘", NOW + timedelta(hours=1)) == pytest.approx(21)
+
+
+def test_independent_dorm_forecasts_choose_their_own_lowest_recipient(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    first = calculated_mood.CalculatedMood()
+    first.at = NOW
+    first.rooms = {"dormitory_1": {"roster": ["闪灵", "芬", "香草"], "level": 5}}
+    first.moods = {"闪灵": 24, "芬": 6, "香草": 7}
+    second = copy.deepcopy(first)
+    second.moods.update({"芬": 7, "香草": 6})
+    assert first.snapshot(NOW)[1]["芬"] == -4.75
+    assert second.snapshot(NOW)[1]["香草"] == -4.75
+    assert first.snapshot(NOW)[1]["香草"] == -4
+
+
+def test_exact_zero_stops_a_skill_even_within_the_boundary_tolerance(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {
+        "central": {"roster": ["阿米娅"], "level": 5},
+        "room_1_1": {"roster": ["桃金娘"], "facility": "trade", "level": 3},
+    }
+    value.moods = {"阿米娅": 5e-9, "桃金娘": 23}
+    assert value._rates()["桃金娘"] == pytest.approx(0.7)
+    value.advance(NOW + timedelta(seconds=1))
+    assert value.moods["阿米娅"] == 0
+    assert value._rates()["阿米娅"] == 0
+    assert value._rates()["桃金娘"] == pytest.approx(0.75)
+
+
+def test_automatic_recovery_reuses_only_the_same_dorm_mood_order(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    runtime = calculated_mood._shared_runtime()
+    calculate = MagicMock(wraps=runtime.calculate)
+    monkeypatch.setattr(runtime, "calculate", calculate)
+
+    def rates(first, second):
+        return calculated_mood.shared_rates(
+            {
+                "rooms": {
+                    "dormitory_1": {"roster": ["闪灵", "芬", "香草"], "level": 5}
+                },
+                "moods": {"闪灵": 24, "芬": first, "香草": second},
+            }
+        )["rates"]
+
+    assert rates(6, 7)["芬"] == -4.75
+    assert rates(9, 10)["芬"] == -4.75
+    assert calculate.call_count == 1
+    assert rates(10, 9)["香草"] == -4.75
+    assert rates(9, 9)["芬"] == -4.75
+    # 技能阈值处的上行微调可能反转极近的两个候选。
+    assert rates(8, 8 + 1.5e-8)["香草"] == -4.75
+    assert rates(6, 7)["芬"] == -4.75
+
+
+def test_read_only_forecast_isolates_values_without_copying_history(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {"dormitory_1": {"roster": ["闪灵", "芬", "香草"], "level": 5}}
+    value.moods = {"闪灵": 24, "芬": 23, "香草": 20}
+    value.observed = dict.fromkeys(value.moods, NOW)
+    value.events = {"past": NOW}
+    before = pickle.dumps(value)
+    monkeypatch.setattr(
+        calculated_mood.CalculatedMood,
+        "__deepcopy__",
+        lambda *args: pytest.fail("只读查询不应复制观察记录和操作历史"),
+    )
+    current, _ = value.snapshot(NOW)
+    later, rates = value.snapshot(NOW + timedelta(minutes=30))
+    assert later["芬"] == 24 and rates["香草"] == -4.75
+    assert pickle.dumps(value) == before
+    value.observe("芬", 1, NOW)
+    value.move("闪灵", "", -1, NOW)
+    assert current["芬"] == 23
+    assert later["芬"] == 24 and rates["香草"] == -4.75
+    assert value.value("芬", NOW + timedelta(minutes=30)) == 3
+
+
+def test_roster_cache_does_not_share_mutable_thresholds_with_callers(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    request = {
+        "rooms": {
+            "central": {"roster": ["令"], "level": 5},
+            "room_1_1": {"roster": ["铎铃", "芬"], "facility": "trade", "level": 3},
+        },
+        "moods": {"令": 13, "铎铃": 20, "芬": 21},
+    }
+    first = calculated_mood.shared_rates(request)
+    assert first["rates"]["芬"] == pytest.approx(0.78)
+    first["rateThresholds"]["令"][0] = 10
+    first["rates"]["芬"] = 99
+    request["moods"]["令"] = 11
+    assert calculated_mood.shared_rates(request)["rates"]["芬"] == pytest.approx(0.8)
+    request["moods"]["令"] = 14
+    assert calculated_mood.shared_rates(request)["rates"]["芬"] == pytest.approx(0.78)
+
+
+def test_roster_and_rate_segment_caches_are_bounded(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    names = ["芬", "香草", "桃金娘", "黑角", "米格鲁", "夜刀", "克洛丝"]
+    rooms = {
+        "room_1_1": {"roster": names[:3], "facility": "trade"},
+        "room_1_2": {"roster": names[3:6], "facility": "trade"},
+        "room_1_3": {"roster": names[6:], "facility": "power"},
+    }
+    for index in range(65):
+        moods = {name: 0 if index & 1 << i else 24 for i, name in enumerate(names)}
+        calculated_mood.shared_rates({"moods": moods, "rooms": rooms})
+    cache = calculated_mood._runtime.roster_rates
+    ((_, segments),) = cache.values()
+    assert len(segments) == 64
+    for version in range(16):
+        calculated_mood.shared_rates(
+            {"moods": moods, "rooms": rooms, "versions": {"芬": version}}
+        )
+    assert len(cache) == 16
+
+
+def test_idle_mood_keeps_boundary_rounding_during_work_forecast():
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {"room_1_1": {"roster": ["芬"], "facility": "trade"}}
+    value.moods = {"芬": 23, "陈": 24 - 1e-10, "香草": 12 - 1e-5}
+    moods, rates = value.snapshot(NOW + timedelta(hours=10))
+    assert moods == {"芬": 13, "陈": 24, "香草": 12 - 1e-5}
+    assert rates["陈"] == rates["香草"] == 0
