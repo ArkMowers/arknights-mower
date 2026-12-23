@@ -541,6 +541,8 @@ class Device:
 
         if mode == "tap":
             focus = self.current_focus()
+            if focus.startswith(self.game_package + "/"):
+                return
             if is_mumu_launcher(focus):
                 if self.recover(lambda: self._prepare_mumu_tap_launch(focus)):
                     return
@@ -725,10 +727,10 @@ class Device:
         try:
             package = self.game_package
             output = self.run(f"ps -A | grep {package} | grep -v grep")
-            # 保留推送进程的前台恢复路径，单独残留的其他服务不能代表游戏仍在运行。
-            names = {package.encode(), f"{package}:pushcore".encode()}
+            # 主进程退出后，推送等辅助进程仍可能存活。
+            main_process = package.encode()
             return any(
-                line.split()[-1] in names
+                line.split()[-1] == main_process
                 for line in output.splitlines()
                 if line.strip()
             )

@@ -140,7 +140,7 @@ With an app selected, Mower skips global input, home navigation, idle shutdown a
 
 With the Windows MuMu 12 preset and no app number selected, Mower reads the display IDs, window focus and top focused display from one Android window dump. Only the top display's window determines the foreground. Without display metadata, a single nonempty focus identifies the window. Missing or ambiguous focus follows the bounded observation below.
 
-The exact game process name or its `:pushcore` process selects foreground restoration. Other processes alone, including `:GP7Service` and `:GP7Worker`, select the configured launch mode.
+Mower restores the game through ADB when the process name exactly matches the game package. When the main process is absent, Mower uses the configured launch mode even if helper processes such as `:pushcore`, `:GP7Service` or `:GP7Worker` remain.
 
 An empty focus response or `mCurrentFocus=null` starts a read-only observation lasting up to 30 seconds within the caller's remaining I/O budget. If the game regains focus on its own, the check reports recovery so recognition refreshes its observations.
 
