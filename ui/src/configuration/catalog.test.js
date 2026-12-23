@@ -270,6 +270,8 @@ describe('configuration catalog', () => {
   it.each([
     ['自动开始', '/settings/run#start'],
     ['关闭模拟器', '/settings/run#idle'],
+    ['返回设备桌面', '/settings/run#idle'],
+    ['返回首页', '/settings/run#idle'],
     ['截图最短间隔', '/settings/advanced#capture-timing'],
     ['截图与触控', '/settings/device#capture'],
     ['MAA 目录', '/settings/maa#maa-connection'],

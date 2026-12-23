@@ -679,10 +679,10 @@ class Device:
             self._stop_game(self.client.run)
 
     def return_home(self) -> None:
-        """exit the application"""
+        """按 Android Home 键返回设备桌面。"""
         if MuMuApp.selected(self.profile):
             return
-        logger.info("切回主界面")
+        logger.info("返回设备桌面")
         self.send_keyevent(3)
 
     def send_keyevent(self, keycode: int) -> None:

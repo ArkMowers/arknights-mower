@@ -1064,7 +1064,7 @@ class SimulatorPart(ConfModel):
     exit_game_when_idle: bool = False
     "任务结束后退出游戏"
     return_home_when_idle: bool = False
-    "任务结束后返回首页"
+    "任务结束后返回设备桌面"
     close_simulator_when_idle: bool = False
     "任务结束后关闭模拟器"
     fix_mumu12_adb_disconnect: bool = False

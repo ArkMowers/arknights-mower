@@ -16,7 +16,7 @@ export function idleActionPatch(action) {
 export function idleOptions(values) {
   return [
     { value: 'idle', label: '无操作' },
-    { value: 'home', label: '返回首页' },
+    { value: 'home', label: '返回设备桌面' },
     { value: 'exit', label: '退出游戏' },
     {
       value: 'close',
@@ -37,9 +37,9 @@ export function connectionFields(fields, values) {
         {
           ...field,
           label: '空闲时',
-          searchKeywords: '空闲 关闭模拟器 退出游戏 返回首页',
+          searchKeywords: '空闲 关闭模拟器 退出游戏 返回设备桌面 返回桌面 返回首页',
           kind: 'idle_action',
-          help: '关闭模拟器或退出游戏仅在空闲超过 5 分钟时执行；返回首页不受此限制。'
+          help: '关闭模拟器或退出游戏仅在空闲超过 5 分钟时执行。返回设备桌面不受此限制。指定 MuMu 应用编号时不会返回桌面或关闭模拟器。'
         }
       ]
     if (key === 'custom_screenshot.command' && values['device.screenshot_backend'] !== 'custom')

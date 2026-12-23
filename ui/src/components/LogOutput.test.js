@@ -5165,7 +5165,7 @@ describe('log grouping, folding and scene waits', () => {
       ],
       ['depot-recognition', '仓库扫描未到时间，将在 1.0小时之内开始扫描'],
       ['maa-integration', '2 小时 40 分钟后开始做日常任务'],
-      ['device-control', '切回主界面'],
+      ['device-control', '返回设备桌面'],
       ['base-scheduler', '第73次任务结束'],
       ['base-scheduler', '休息 21 分 51 秒，至 10:56:29，随后执行「跑单」']
     ]

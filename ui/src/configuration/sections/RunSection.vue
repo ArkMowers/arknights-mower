@@ -46,7 +46,7 @@ const idleAction = computed({
 })
 const idleOptions = computed(() => [
   { label: '不做处理', value: 'idle' },
-  { label: '返回首页', value: 'home' },
+  { label: '返回设备桌面', value: 'home' },
   { label: '退出游戏', value: 'exit' },
   ...(simulatorLifecycleAllowed.value ? [{ label: '关闭模拟器', value: 'close' }] : [])
 ])
@@ -55,7 +55,7 @@ const idleDescription = computed(
   () =>
     ({
       idle: '停在当前画面，下一项任务开始得最快。',
-      home: '回到游戏首页，降低空闲时的功耗。',
+      home: '即使空闲不足 5 分钟，也会按 Home 键返回设备桌面。指定 MuMu 应用编号时跳过此操作。',
       exit: '退出游戏，进一步降低功耗；下一项任务开始前重新打开游戏。',
       close: avd.value
         ? '关闭 Mower 启动的 AVD，下一项任务前再次启动时需要确认；普通退出 Mower 不会关闭 AVD。'
