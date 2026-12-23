@@ -286,6 +286,7 @@ def test_mumu_restore_requires_more_than_residual_services(
     monkeypatch.setattr(launch, "command", "monkey -p {package} 1")
     processes = (
         f"u0_a40 111 1 S {package}:GP7Service\nu0_a40 222 1 S {package}:GP7Worker\n"
+        f"u0_a40 444 1 S {package}:pushcore\n"
     )
     if main_running:
         processes += f"u0_a40 333 1 S {package}\n"
