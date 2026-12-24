@@ -54,15 +54,16 @@ npm run preview:mock
 
 #### 对照页面布局
 
-启动离线预览后，按[页面验收方法](../.agents/skills/mower-ui/SKILL.md#review-the-result)检查改动。以下链接可直接在同一窗口对比。
+启动离线预览后，按[页面验收方法](../.agents/skills/mower-ui/SKILL.md#review-the-result)检查改动。本节链接统一使用 `window_shell=0` 隐藏模拟窗口外壳，便于在相同的视口下比较页面。
 
 - [森空岛签到统计](http://127.0.0.1:5179/record/skland?window_shell=0)与[基建报表](http://127.0.0.1:5179/record/report?window_shell=0)分别展示单个操作和多项操作。把视口从 641px 缩到 640px，再缩到手机宽度，检查标题、筛选项和刷新按钮能否全部看清并操作。
-- 打开[回收站材料统计](http://127.0.0.1:5179/record/recycling?window_shell=0)，缩小日期范围，核对收取明细、材料数量和品质图。在[上传失败的示例](http://127.0.0.1:5179/record/recycling?recycling=retry)中重试上传，核对同一条记录从待上传变为已上传，汇总数量保持不变。比较[没有记录](http://127.0.0.1:5179/record/recycling?recycling=empty)和[读取失败](http://127.0.0.1:5179/record/recycling?recycling=error)，检查读取失败时是否仍能刷新。
+- 打开[回收站材料统计](http://127.0.0.1:5179/record/recycling?window_shell=0)，缩小日期范围，核对收取明细、材料数量和品质图。[上传失败的示例](http://127.0.0.1:5179/record/recycling?window_shell=0&recycling=retry)中只有一条失败记录。点击“重试上传”，确认该记录从“待上传”变为“已上传”，汇总数量保持不变。比较[没有记录](http://127.0.0.1:5179/record/recycling?window_shell=0&recycling=empty)和[读取失败](http://127.0.0.1:5179/record/recycling?window_shell=0&recycling=error)，检查读取失败时是否仍能刷新。
+  - 验证多条记录时，在 `ui/` 下运行 `npm test -- src/pages/RecyclingStats.test.js`。[定向测试](src/pages/RecyclingStats.test.js)模拟两条记录先后重试失败，检查翻页返回后错误是否仍对应原记录，以及重试成功后是否只清除该条错误。
 - 打开[养成规划](http://127.0.0.1:5179/mastery-recommendation?window_shell=0)，查看训练队列和材料准备情况。在[干员](http://127.0.0.1:5179/mastery-recommendation?window_shell=0&view=operators)中切换技能或模组，核对卡片上的[游戏图标](src/assets/growth/README.md)、名称和等级。点击卡片打开干员档案。
-- 将基建报表切换到[暗色股票模式](http://127.0.0.1:5179/record/report?base_report_mode=stock&theme=dark)。检查标准页头是否收起，缩短窗口后能否滚动主区并切回标准模式。
+- 将基建报表切换到[暗色股票模式](http://127.0.0.1:5179/record/report?window_shell=0&base_report_mode=stock&theme=dark)。检查标准页头是否收起，缩短窗口后能否滚动主区并切回标准模式。
 - 在[运行](http://127.0.0.1:5179/settings/run?window_shell=0)搜索“任务结束后”，用键盘选择“关闭模拟器”。检查新增的 MuMu 12 选项和原有控件的位置，切回“不做处理”后再核对分组边界。
-- 打开[延迟加载的设置](http://127.0.0.1:5179/settings/interface?latency=800)，先观察加载过程，再用浏览器开发者工具查看[分组](src/styles/settings.css)的实际宽度。分组从 561px 缩到 560px 时，主题选项移到说明下方，单独的开关仍在右侧。用 Tab 进入主题选项，用方向键切换，再按 Tab 离开。切换[右侧导航与顶部选择器](../docs/subsystems/web-access.md#configuration-navigation)则取决于整个内容区的宽度。
-- 打开[未启动的运行日志](http://127.0.0.1:5179/?run=idle)，检查没有日志、任务和截图时能否直接找到启动操作。
+- 打开[延迟加载的设置](http://127.0.0.1:5179/settings/interface?window_shell=0&latency=800)，先观察加载过程，再用浏览器开发者工具查看[分组](src/styles/settings.css)的实际宽度。分组从 561px 缩到 560px 时，主题选项移到说明下方，单独的开关仍在右侧。用 Tab 进入主题选项，用方向键切换，再按 Tab 离开。切换[右侧导航与顶部选择器](../docs/subsystems/web-access.md#configuration-navigation)则取决于整个内容区的宽度。
+- 打开[未启动的运行日志](http://127.0.0.1:5179/?window_shell=0&run=idle)，检查没有日志、任务和截图时能否直接找到“开始执行”按钮。
 
 #### 桌面窗口预览
 
