@@ -117,9 +117,56 @@ def reload_resource_models() -> None:
     OP_SELECT.update(select)
     OP_TRAIN.clear()
     OP_TRAIN.update(train)
+    _packed_selection_names.cache_clear()
     _match_name_template.cache_clear()
     _name_field_templates.cache_clear()
     _match_name_field_template.cache_clear()
+
+
+def pack_name_templates(templates, shape):
+    if not templates or any(t.shape != shape for t in templates.values()):
+        return None
+    pixels = np.stack(list(templates.values())).reshape(len(templates), -1)
+    if np.any((pixels != 0) & (pixels != 255)):
+        return None
+    return (
+        tuple(templates),
+        np.packbits(pixels, axis=1),
+        np.count_nonzero(pixels, axis=1),
+    )
+
+
+def binary_name_candidates(sample, shape, model, *, score_ratio=1.0):
+    """筛选二值姓名模板。其他格式由调用方按原方法逐一匹配。"""
+    if model is None or sample.shape != (shape[0] + 4, shape[1] + 4):
+        return None
+    if np.any((sample != 0) & (sample != 255)):
+        return None
+    names, templates, template_counts = model
+    patches = np.lib.stride_tricks.sliding_window_view(sample, shape)
+    patches = patches.reshape(-1, np.prod(shape))
+    patch_counts = np.count_nonzero(patches, axis=1)
+    distances, offsets = cv2.batchDistance(
+        templates,
+        np.packbits(patches, axis=1),
+        cv2.CV_32S,
+        normType=cv2.NORM_HAMMING,
+        K=len(patches),
+    )
+    # 二值图的归一化相关系数等于共同白点数除以两图白点数的几何平均。
+    template_counts = template_counts[:, None]
+    sample_counts = patch_counts[offsets]
+    overlap_twice = template_counts + sample_counts - distances
+    norm = np.sqrt(np.maximum(template_counts * sample_counts, 1))
+    scores = (overlap_twice / (2 * norm)).max(axis=1)
+    # 为 OpenCV 的浮点误差留出余量，按原模板顺序核验候选和并列项。
+    minimum = scores.max() * score_ratio - 1e-5
+    return [names[i] for i in np.flatnonzero(scores >= minimum)]
+
+
+@lru_cache(maxsize=1)
+def _packed_selection_names():
+    return pack_name_templates(OP_SELECT, _NAME_FIELD_SHAPE)
 
 
 @lru_cache(maxsize=256)
@@ -128,7 +175,14 @@ def _match_name_template(train, shape, pixels, *, right_align=False):
     tpl = np.frombuffer(pixels, dtype=np.uint8).reshape(shape)
     max_score = 0
     best_operator = ""
-    for operator, template in (OP_TRAIN if train else OP_SELECT).items():
+    templates = OP_TRAIN if train else OP_SELECT
+    candidates = None
+    if not train:
+        candidates = binary_name_candidates(
+            tpl, _NAME_FIELD_SHAPE, _packed_selection_names()
+        )
+    for operator in candidates or templates:
+        template = templates[operator]
         if train and right_align:
             columns = np.flatnonzero(template.any(axis=0))
             if columns.size:
@@ -369,7 +423,7 @@ def operator_list(img, draw=False, full_scan=True):
             # 姓名轮廓触及裁切边界时不能按残字猜身份。
             return ""
         im = im[y : y + h, x : x + w]
-        tpl = np.zeros((42, 200), dtype=np.uint8)
+        tpl = np.zeros(_NAME_FIELD_SHAPE, dtype=np.uint8)
         if im.shape[0] > tpl.shape[0] or im.shape[1] > tpl.shape[1]:
             # 异常轮廓不能截断后猜名字，也不能让模板赋值失败拖累整页。
             return ""
@@ -377,6 +431,9 @@ def operator_list(img, draw=False, full_scan=True):
         tpl = cv2.copyMakeBorder(tpl, 2, 2, 2, 2, cv2.BORDER_CONSTANT, None, (0,))
         return _match_name_template(False, tpl.shape, tpl.tobytes())
 
+    if name_p:
+        # 在线程池启动前只打包一次，避免首屏多张卡片并发构建同一份模板。
+        _packed_selection_names()
     with ThreadPoolExecutor() as executor:
         op_name = list(executor.map(process_name_region, name_p))
 
