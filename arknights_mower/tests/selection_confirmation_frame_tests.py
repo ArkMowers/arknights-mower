@@ -24,9 +24,11 @@ def selection(monkeypatch, selection_modules):
     _, schedule = selection_modules
 
     class Clock(datetime):
+        elapsed = timedelta()
+
         @classmethod
         def now(cls, tz=None):
-            return cls(2026, 10, 29, 15)
+            return cls(2026, 10, 29, 15) + cls.elapsed
 
     monkeypatch.setattr(schedule, "datetime", Clock)
     monkeypatch.setattr(recognize, "datetime", Clock)
@@ -104,6 +106,55 @@ def test_stop_still_prevents_input_on_a_verified_frame(selection, monkeypatch):
         selection.tap_confirm(ROOM, {}, selection_frame=frame)
     selection.tap.assert_not_called()
     selection._validate_coordination_commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "save_ms, change, refresh",
+    [
+        (100, None, False),
+        (150, None, True),
+        (200, None, True),
+        (100, "control", True),
+        (100, "image", True),
+    ],
+)
+def test_first_confirmation_rechecks_frame_after_saving(
+    selection, selection_modules, monkeypatch, save_ms, change, refresh
+):
+    _, schedule = selection_modules
+    solver = selection
+    solver.op_data.mood_calculation_enabled = True
+    config.conf.screenshot_interval = 500
+    frame = choose(solver)
+    schedule.datetime.elapsed = timedelta(milliseconds=350)
+    before = solver.device.screencap.call_count
+    new_button = ((1609, 990), (1698, 1041))
+    find = solver.find
+
+    def locate(name, *args, **kwargs):
+        if name == "confirm_blue" and not solver.tap.called:
+            assert solver.device.screencap.call_count == before + 1
+            return new_button
+        return find(name, *args, **kwargs)
+
+    def save():
+        assert solver.task.mood_physical_started and solver.task.execution_retained
+        solver.tap.assert_not_called()
+        schedule.datetime.elapsed += timedelta(milliseconds=save_ms)
+        if change == "control":
+            solver.device.control = object()
+        elif change == "image":
+            solver.recog._img = solver.recog.img.copy()
+        return True
+
+    solver.find = locate
+    persist = Mock(side_effect=save)
+    monkeypatch.setattr(schedule, "save_current_state", persist)
+    solver.tap_confirm(ROOM, {}, selection_frame=frame)
+    persist.assert_called_once()
+    assert solver.device.screencap.call_count == before + 1 + int(refresh)
+    expected = new_button if refresh else ((1724, 990), (1813, 1041))
+    solver.tap.assert_called_once_with(expected, interval=0.2)
 
 
 @pytest.mark.parametrize(

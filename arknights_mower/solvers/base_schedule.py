@@ -17987,15 +17987,22 @@ class BaseSchedulerSolver(
         else:
             yield
 
+    def _selection_frame_current(self, frame, image):
+        return (
+            frame.is_current(self, image)
+            and self.task.type in (TaskTypes.SHIFT_ON, TaskTypes.SHIFT_OFF)
+            and self._is_ordinary_facility_arrangement(self.task)
+            and not self.low_frame_rate_mode
+            and datetime.now() - frame.capture_started_at
+            < timedelta(milliseconds=self.performance_profile.screenshot_interval)
+        )
+
     def _verified_selection_button(self, room, frame):
         """仅在刚核对名单的同一帧上定位首次确认按钮。"""
         image, frame.image = frame.image, None
         if (
             frame.room != room
-            or not frame.is_current(self, image)
-            or self.task.type not in (TaskTypes.SHIFT_ON, TaskTypes.SHIFT_OFF)
-            or not self._is_ordinary_facility_arrangement(self.task)
-            or self.low_frame_rate_mode
+            or not self._selection_frame_current(frame, image)
             or self.recog.check_current_focus() is not False
             or not frame.is_current(self, image)
         ):
@@ -18005,12 +18012,10 @@ class BaseSchedulerSolver(
             resource != "confirm_blue"
             or self.find("double_confirm/main")
             or self.find("arrange_confirm")
-            or not frame.is_current(self, image)
-            or datetime.now() - frame.capture_started_at
-            >= timedelta(milliseconds=self.performance_profile.screenshot_interval)
+            or not self._selection_frame_current(frame, image)
         ):
             return None
-        return pos
+        return pos, image
 
     @timed_step("confirm")
     def tap_confirm(
@@ -18125,8 +18130,10 @@ class BaseSchedulerSolver(
                 if clicks and overview and overview_tab(self.recog.img):
                     # 先交回总览核对驻员，不能在已返回的画面上补点或退页。
                     return confirmed_at
+                verified_image = None
                 if verified_button is not None:
-                    pos, verified_button = verified_button, None
+                    pos, verified_image = verified_button
+                    verified_button = None
                 elif verify_slot and not clicks:
                     pos = self._require_training_selection(training_slot)
                 elif (
@@ -18240,6 +18247,12 @@ class BaseSchedulerSolver(
                     except BaseException:
                         pending["submitted"] = False
                         raise
+                # 首次提交前的存档可能耗尽截图间隔。保留已写入的状态，重新定位按钮。
+                if verified_image is not None and not self._selection_frame_current(
+                    selection_frame, verified_image
+                ):
+                    self.recog.update()
+                    continue
                 confirmed_at = datetime.now()
                 self.tap(target, interval=0.2)
                 clicks += 1
