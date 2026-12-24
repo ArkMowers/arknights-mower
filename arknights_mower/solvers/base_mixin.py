@@ -11,10 +11,12 @@ import numpy as np
 from arknights_mower.data import agent_branch, agent_profession, workshop_formula
 from arknights_mower.utils import config, rapidocr, segment
 from arknights_mower.utils.character_recognize import (
+    binary_name_candidates,
     estimate_agent_mood,
     idle_card_confirmed,
     operator_list,
     operator_list_train,
+    pack_name_templates,
 )
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.image import cropimg, loadres, thres2
@@ -311,40 +313,19 @@ OP_ROOM_WIDTH = {
 
 @lru_cache(maxsize=1)
 def _packed_room_names():
-    if not OP_ROOM or any(
-        t.shape != ROOM_NAME_TEMPLATE_SHAPE for t in OP_ROOM.values()
-    ):
-        return None
-    pixels = np.stack(list(OP_ROOM.values())).reshape(len(OP_ROOM), -1)
-    if np.any((pixels != 0) & (pixels != 255)):
-        return None
-    return tuple(OP_ROOM), np.packbits(pixels, axis=1), np.count_nonzero(pixels, axis=1)
+    return pack_name_templates(OP_ROOM, ROOM_NAME_TEMPLATE_SHAPE)
 
 
 def _room_name_candidates(sample):
-    model = _packed_room_names()
-    if model is None:
-        return OP_ROOM
-    names, templates, template_counts = model
-    patches = np.lib.stride_tricks.sliding_window_view(sample, ROOM_NAME_TEMPLATE_SHAPE)
-    patches = patches.reshape(-1, np.prod(ROOM_NAME_TEMPLATE_SHAPE))
-    patch_counts = np.count_nonzero(patches, axis=1)
-    distances, offsets = cv2.batchDistance(
-        templates,
-        np.packbits(patches, axis=1),
-        cv2.CV_32S,
-        normType=cv2.NORM_HAMMING,
-        K=len(patches),
+    return (
+        binary_name_candidates(
+            sample,
+            ROOM_NAME_TEMPLATE_SHAPE,
+            _packed_room_names(),
+            score_ratio=PREFIX_NAME_SCORE_RATIO,
+        )
+        or OP_ROOM
     )
-    # 二值图的归一化相关系数等于共同白点数除以两图白点数的几何平均。
-    template_counts = template_counts[:, None]
-    sample_counts = patch_counts[offsets]
-    overlap_twice = template_counts + sample_counts - distances
-    norm = np.sqrt(np.maximum(template_counts * sample_counts, 1))
-    scores = (overlap_twice / (2 * norm)).max(axis=1)
-    # 留出 OpenCV 浮点误差以及长名字前缀判定的余量，候选仍用原模板核验。
-    minimum = scores.max() * PREFIX_NAME_SCORE_RATIO - 1e-5
-    return [names[i] for i in np.flatnonzero(scores >= minimum)]
 
 
 @register_resource_reload
