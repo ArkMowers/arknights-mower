@@ -1,4 +1,6 @@
 <script setup>
+import { computed } from 'vue'
+
 const props = defineProps({
   modelValue: { type: String, required: true },
   views: { type: Array, required: true },
@@ -7,6 +9,13 @@ const props = defineProps({
   sticky: Boolean
 })
 const emit = defineEmits(['update:modelValue'])
+// 已保存的视图可能被移除。保留键盘入口，实际选中项仍由调用方决定。
+const tabStop = computed(() =>
+  Math.max(
+    0,
+    props.views.findIndex((view) => view.key === props.modelValue)
+  )
+)
 
 function move(event, index) {
   const count = props.views.length
@@ -34,7 +43,7 @@ function move(event, index) {
         role="tab"
         :aria-controls="panelId"
         :aria-selected="modelValue === view.key"
-        :tabindex="modelValue === view.key ? 0 : -1"
+        :tabindex="index === tabStop ? 0 : -1"
         @keydown="move($event, index)"
         @click="emit('update:modelValue', view.key)"
       >

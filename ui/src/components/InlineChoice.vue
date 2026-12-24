@@ -44,7 +44,7 @@ function change(event) {
       @change="change"
     >
       <option v-if="!selected" hidden disabled :value="value ?? ''">{{ value || '请选择' }}</option>
-      <template v-for="item in options" :key="item.key ?? item.value">
+      <template v-for="item in options" :key="item.key ?? item.value ?? item.label">
         <optgroup v-if="item.children" :label="item.label">
           <option
             v-for="option in item.children"

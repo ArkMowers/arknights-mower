@@ -30,6 +30,15 @@ describe('工作区视图导航', () => {
     expect(tabs[1]).toContain('aria-controls="work"')
   })
 
+  it('保存的视图已移除时仍能用 Tab 进入首项，不替用户选中视图', async () => {
+    const html = await renderToString(
+      createSSRApp(WorkspaceViewNav, { ...props, modelValue: 'removed' })
+    )
+    const tabs = html.match(/<button[^>]+>/g)
+    expect(tabs.filter((tag) => tag.includes('tabindex="0"'))).toEqual([tabs[0]])
+    expect(tabs.every((tag) => tag.includes('aria-selected="false"'))).toBe(true)
+  })
+
   it.each([
     ['ArrowLeft', 0, 2],
     ['ArrowRight', 2, 0],

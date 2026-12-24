@@ -30,10 +30,14 @@ describe('行内单选', () => {
     const app = createSSRApp(InlineChoice, {
       label: '选择设置分类',
       value: 'home',
-      options: [{ key: 'run', label: '运行', children: options }]
+      options: [
+        { label: '运行', children: options },
+        { label: '界面', children: [{ value: 'light', label: '浅色' }] }
+      ]
     })
     const html = await renderToString(app)
     expect(html).toMatch(/<optgroup[^>]*label="运行"[^>]*>.*返回首页.*<\/optgroup>/)
+    expect(html).toMatch(/<optgroup[^>]*label="界面"[^>]*>.*浅色.*<\/optgroup>/)
     expect(html.match(/<option[^>]*value="home"/g)).toHaveLength(1)
   })
 

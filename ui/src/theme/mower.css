@@ -18,6 +18,11 @@ html[data-mower-compact] .n-date-panel--daterange .n-date-panel__vertical-divide
   --n-item-cell-width: min(38px, calc((100dvw / var(--mower-zoom) - 48px) / 7));
 }
 
+/* 双月并排时先收窄六行日期的间距，给位于窗口中部的日期框留出确认区。 */
+html:not([data-mower-compact]) .n-date-panel--daterange .n-date-panel-calendar {
+  --n-item-cell-height: clamp(28px, 4.5dvh / var(--mower-zoom), 32px);
+}
+
 .n-date-panel--daterange .n-date-panel-actions {
   position: sticky;
   bottom: 0;
