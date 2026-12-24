@@ -26,15 +26,14 @@ class OwnedResource:
         self.phase = phase
         self.owner_pid = os.getpid()
         self._close = close
-        self._closed = False
         self._lock = Lock()
 
     def close(self):
         with self._lock:
-            if self._closed or self.owner_pid != os.getpid():
+            if self._close is None or self.owner_pid != os.getpid():
                 return
-            self._closed = True
-        self._close()
+            close, self._close = self._close, None
+        close()
 
 
 class Shutdown:
@@ -82,6 +81,20 @@ class Shutdown:
         # A creator already in flight must not leak a late resource.
         self.release(resource)
         return resource
+
+    def own_temporary(self, name, close, phase):
+        """Keep a replaceable resource registered only until its one close attempt."""
+
+        def cleanup():
+            try:
+                close()
+            finally:
+                with self._lock:
+                    resource = self._owned.pop(name)
+                    if not self._closed:
+                        self._resources.remove(resource)
+
+        return self.own(name, cleanup, phase)
 
     def release(self, resource):
         try:
