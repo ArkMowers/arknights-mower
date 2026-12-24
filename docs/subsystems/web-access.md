@@ -287,7 +287,17 @@ Both views refresh once per minute while they have finite unfinished or upcoming
 
 Pinned pages occupy a fixed section at the top, below the brand header and above the scrolling navigation body. Ungrouped pages and named groups scroll in that body; ungrouped pages have no group heading, and named groups retain their chosen order and collapse state. Mower AI 助手 and 设置 occupy a separate fixed footer, with 设置 as the last entry, so the entry for Mower's own settings stays apart from the business pages above. Mower settings and the rescue plan editor are absent from the sidebar catalog, and 设置 appears only in the footer; normalization removes saved copies of these pages from groups and the pinned area, and the page picker cannot add them. 任务配置 uses a checklist icon, and 设置 uses the former settings gear icon. Scrolling the navigation body moves neither the pinned pages nor the footer. The AI entry uses the same `MowerAIIcon` as `ChatBot`. These fixed footer entries have no heading, plus button, overflow menu, dragging or separate collapse control, and cannot be grouped, pinned or removed. Group headings align with the Mower name, while page rows and fixed footer entries sit farther right. Expanded rows have a 28px icon column and a 2px gap before the label; collapsed rail icons remain centered. The footer has no decorative separator, and the collapsed icon rail omits the separator above its first group. The icon rail shows every visible page copy regardless of group collapse. Desktop navigation and the mobile page drawer share the saved layout; mobile tabs retain their default entries.
 
-[`MobileTabBar`](../../ui/src/components/MobileTabBar.vue) presents 任务, 排班, 养成, 日志, 报表, 基建技能 and 更多 in seven equal-width columns, retaining the device's bottom safe-area inset. 日志 follows the same route-derived highlight as the other direct tabs. 基建技能 opens its page directly. 任务 opens 任务配置 directly and stays highlighted on each task's address; 设置 opens from the page drawer and highlights 更多. 排班 opens the normal plan editor directly without a page picker and highlights for either the normal or rescue plan editor; 报表 opens the seven pages from 数据报表, and highlights for any of those pages. 更多 opens the shared page drawer. Registered internal pages outside these tab destinations highlight 更多; unknown routes do not. The visible short labels retain their complete accessible names, including 任务配置 and 数据报表. Sidebar customization does not change these tabs.
+<a id="mobile-navigation"></a>
+
+[`MobileTabBar`](../../ui/src/components/MobileTabBar.vue) shows seven equal-width tabs above the device's bottom safe area. Short labels keep the complete accessible names, including 任务配置 and 数据报表. Customizing the sidebar leaves this bar unchanged.
+
+| Tab | Opens | Highlight |
+| --- | --- | --- |
+| 任务 | 任务配置 | Every task address |
+| 排班 | The normal plan editor directly | Normal and rescue plan editors |
+| 养成, 日志, 基建技能 | The corresponding page | The matching route |
+| 报表 | A picker for all pages in the [数据报表 section](../../ui/src/navigation.js) | Any page in that section |
+| 更多 | The shared page drawer | Other registered internal pages, including 设置. Unknown routes leave it unselected. |
 
 [`SidebarScroll`](../../ui/src/components/SidebarScroll.vue) supplies the navigation body with a scrollbar and small up/down controls when its contents overflow. The controls appear on hover or keyboard focus and remain visible on touch screens; reaching the corresponding end disables and dims that control. Clicking an enabled control scrolls in its direction. Content and viewport size changes update the overflow and endpoint state.
 
