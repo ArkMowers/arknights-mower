@@ -21,9 +21,9 @@ const launchOptions = [
   { label: '自定义命令启动', value: 'custom' }
 ]
 const launchDescriptions = {
-  adb: '直接用 adb 打开游戏，适合大多数模拟器。',
-  tap: '在模拟器桌面上点击游戏图标；adb 命令无法打开游戏时使用。',
-  custom: '执行你填写的启动命令，适合有特殊启动方式的设备。'
+  adb: '适用于大多数模拟器。',
+  tap: 'ADB 启动失败时，可改为点击桌面游戏图标。',
+  custom: '使用自定义 Android shell 命令启动游戏。'
 }
 const defaultLaunchCommand =
   'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; am start -n {package}/{activity}'
@@ -33,8 +33,13 @@ const defaultLaunchCommand =
   <div class="device-section settings-stack">
     <template v-if="runtime_platform === 'android'">
       <SettingsGroup anchor="target" title="游戏" description="设备连接由 Android 应用管理。">
-        <SettingsRow label="服务器" description="Mower 启动和识别的游戏客户端。">
+        <SettingsRow
+          v-slot="{ descriptionId }"
+          label="服务器"
+          description="选择设备上安装的游戏客户端。"
+        >
           <SettingsChoice
+            :description-id="descriptionId"
             :value="package_type"
             :options="serverOptions"
             label="服务器"
@@ -52,23 +57,24 @@ const defaultLaunchCommand =
         <SettingsGroup
           anchor="launch"
           title="启动游戏"
-          description="游戏没有在前台运行时，Mower 用这里的方式打开它。"
+          description="游戏不在前台时按所选方式启动。"
         >
           <SettingsRow
+            v-slot="{ descriptionId }"
             label="启动方式"
             :description="launchDescriptions[tap_to_launch_game.mode] ?? ''"
           >
-            <n-select
+            <SettingsChoice
               v-model:value="tap_to_launch_game.mode"
               :options="launchOptions"
-              :consistent-menu-width="false"
-              aria-label="启动游戏"
+              :description-id="descriptionId"
+              label="启动游戏"
             />
           </SettingsRow>
           <SettingsRow
             v-if="tap_to_launch_game.mode === 'tap'"
             label="点击坐标"
-            description="模拟器桌面上游戏图标所在的位置。"
+            description="模拟器桌面上的游戏图标坐标。"
           >
             <label class="launch-coordinate">
               <span>X</span>

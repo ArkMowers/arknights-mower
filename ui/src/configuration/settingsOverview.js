@@ -65,7 +65,7 @@ export function settingsAttention(config, context = {}) {
     if (tasks.length)
       items.push({
         section: 'maa',
-        text: `已启用由 MAA 执行的${tasks.map((task) => task.title).join('、')}，但还没有设置 MAA 目录。`,
+        text: `未设置 MAA 目录，${tasks.map((task) => task.title).join('、')}无法执行。`,
         action: { label: '设置 MAA', to: settingsAnchorLocation('maa', 'maa-connection') }
       })
   }
@@ -73,7 +73,7 @@ export function settingsAttention(config, context = {}) {
   if (mailIncomplete(config))
     items.push({
       section: 'mower-notifications',
-      text: '已开启邮件提醒，但发件邮箱还没有填写完整，提醒发不出去。',
+      text: '发件邮箱配置不完整，无法发送邮件提醒。',
       action: { label: '完善邮箱', to: settingsAnchorLocation('mower-notifications', 'sender') }
     })
   return items
@@ -121,10 +121,10 @@ function deviceSummary(config, context) {
         [presetLabels[profile.preset_id], target].filter(Boolean).join(' · ')
       ]
     }
-  if (!profile.preset_id) return { tone: 'attention', lines: ['还没有选择模拟器或设备'] }
+  if (!profile.preset_id) return { tone: 'attention', lines: ['未选择模拟器或设备'] }
   return {
     tone: 'ok',
-    lines: [presetLabels[profile.preset_id] || profile.preset_id, target || '尚未连接过']
+    lines: [presetLabels[profile.preset_id] || profile.preset_id, target || '暂无连接记录']
   }
 }
 
@@ -137,8 +137,8 @@ function maaSummary(config, context) {
   if (context.managed) return { tone: 'managed', lines: ['MAA 连接由多开管理器配置', theme] }
   if (!text(config.maa_path))
     return enabledMaaTasks(config).length
-      ? { tone: 'attention', lines: ['还没有设置 MAA 目录', '已启用的任务需要 MAA'] }
-      : { tone: 'off', lines: ['未设置 MAA 目录', '只有使用 MAA 执行的任务需要它'] }
+      ? { tone: 'attention', lines: ['未设置 MAA 目录', '已启用的任务需要 MAA'] }
+      : { tone: 'off', lines: ['未设置 MAA 目录', '当前任务无需 MAA'] }
   return {
     tone: 'ok',
     lines: [
@@ -157,16 +157,14 @@ function maaSummary(config, context) {
 function runSummary(config, context) {
   const gap = Number(config.maa_gap)
   const rhythm =
-    Number.isFinite(gap) && gap > 0
-      ? `每 ${formatHours(gap)}执行一次日常任务`
-      : '日常任务间隔未设置'
+    Number.isFinite(gap) && gap > 0 ? `日常任务间隔 ${formatHours(gap)}` : '日常任务间隔未设置'
   if (context.managed) return { tone: 'ok', lines: [rhythm, '启动与空闲动作由多开管理器管理'] }
   return {
     tone: 'ok',
     lines: [
       rhythm,
       [
-        config.start_automatically ? '打开后自动开始' : '打开后等待手动开始',
+        config.start_automatically ? '自动开始任务' : '手动开始任务',
         context.android ? '' : idleLabel(config)
       ]
         .filter(Boolean)
@@ -177,7 +175,7 @@ function runSummary(config, context) {
 
 function notificationSummary(config) {
   if (!config.mail_enable) return { tone: 'off', lines: ['邮件提醒未开启'] }
-  if (mailIncomplete(config)) return { tone: 'attention', lines: ['发件邮箱还没有填写完整'] }
+  if (mailIncomplete(config)) return { tone: 'attention', lines: ['发件邮箱配置不完整'] }
   const count = recipients(config).length
   return {
     tone: 'ok',

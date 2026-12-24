@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useConfigStore } from '@/stores/config'
 import { useGuiStore } from '@/stores/gui'
@@ -7,6 +7,7 @@ import { themeSelectionKey } from '@/composables/themeSelection'
 import { interfaceZoomLimits } from '@/composables/interfaceZoom'
 import { setSmoothScrollEnabled, smoothScrollEnabled } from '@/utils/smoothScroll'
 import SettingsPreviewChoice from '@/components/SettingsPreviewChoice.vue'
+import SettingsChoice from '@/components/SettingsChoice.vue'
 import RunningLogLayoutPreference from '@/components/RunningLogLayoutPreference.vue'
 import LogBackgroundPreference from '@/components/LogBackgroundPreference.vue'
 import SoftwareVersionPreference from '@/components/SoftwareVersionPreference.vue'
@@ -52,12 +53,31 @@ const taskQueueOptions = [
 ]
 
 const scaleMarks = {}
-const labelledScales = [0.5, 1.0, 1.5, 2.0, 3.0]
+const labelledScales = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
 for (let i = interfaceZoomLimits.min; i <= interfaceZoomLimits.max; i += interfaceZoomLimits.step) {
   scaleMarks[i] = labelledScales.includes(i) ? `${i * 100}%` : ''
 }
 // 拖动滑块只改草稿，点击应用后才写入配置；外部修改缩放时同步未改动的草稿。
 const draftScale = ref(webview.value.scale)
+const scaleControl = ref(null)
+
+// n-slider 将普通属性放在外层，键盘实际操作的是内部滑块。
+function vScaleHandle(element, { value: descriptionId }) {
+  const handle = element.querySelector('[role="slider"]')
+  if (!handle) return
+  handle.setAttribute('aria-label', '界面缩放')
+  if (descriptionId) handle.setAttribute('aria-describedby', descriptionId)
+  else handle.removeAttribute('aria-describedby')
+  handle.setAttribute('aria-valuetext', `${Math.round(draftScale.value * 100)}%`)
+}
+
+async function applyScale() {
+  // 应用按钮随后禁用。等侧栏与底部导航切换完再把焦点交给滑块。
+  webview.value.scale = draftScale.value
+  await nextTick()
+  scaleControl.value?.querySelector('[role="slider"]')?.focus({ preventScroll: true })
+}
+
 watch(
   () => webview.value.scale,
   (scale, previous) => {
@@ -75,7 +95,7 @@ const windowReady = ref(false)
 const trayEnabled = ref(true)
 const closeMode = ref('ask')
 const launchMode = ref('last')
-const windowBusy = ref(false)
+const savingWindowPreference = ref('')
 const windowError = ref('')
 const closeOptions = computed(() => [
   { label: '每次询问', value: 'ask' },
@@ -108,8 +128,8 @@ async function loadWindow() {
 
 async function changeCloseMode(value) {
   const api = window.pywebview?.api
-  if (!api?.set_close_preference || windowBusy.value) return
-  windowBusy.value = true
+  if (!api?.set_close_preference || savingWindowPreference.value) return
+  savingWindowPreference.value = 'close'
   try {
     const choice = value === 'ask' ? (trayEnabled.value ? 'tray' : 'exit') : value
     const ok = await api.set_close_preference(choice, value !== 'ask')
@@ -119,14 +139,14 @@ async function changeCloseMode(value) {
   } catch (failure) {
     windowError.value = failure.message || '关闭设置保存失败'
   } finally {
-    windowBusy.value = false
+    savingWindowPreference.value = ''
   }
 }
 
 async function changeLaunchMode(value) {
   const api = window.pywebview?.api
-  if (!api?.set_window_launch_mode || windowBusy.value) return
-  windowBusy.value = true
+  if (!api?.set_window_launch_mode || savingWindowPreference.value) return
+  savingWindowPreference.value = 'launch'
   try {
     const ok = await api.set_window_launch_mode(value)
     if (ok !== true) throw new Error('无法保存启动设置')
@@ -135,7 +155,7 @@ async function changeLaunchMode(value) {
   } catch (failure) {
     windowError.value = failure.message || '启动设置保存失败'
   } finally {
-    windowBusy.value = false
+    savingWindowPreference.value = ''
   }
 }
 
@@ -153,17 +173,19 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
     <SettingsGroup anchor="theme" title="主题与缩放">
       <SettingsRow
         v-if="!android"
+        v-slot="{ descriptionId }"
         label="显示主题"
-        description="跟随系统时，随操作系统的深色模式自动切换。"
+        description="“跟随系统”会根据系统外观切换亮色和暗色主题。"
       >
         <SettingsPreviewChoice
           :value="theme"
           emit-reselect
           :options="themeOptions"
+          :description-id="descriptionId"
           label="显示主题"
           @update:value="setTheme"
         >
-          <!-- 缩略的窗口：侧栏、标题条和一张卡片；跟随系统左半亮色、右半暗色。 -->
+          <!-- 跟随系统用两套配色拼成同一个窗口。 -->
           <template #preview="{ option }">
             <span
               v-for="part in option.value === 'system' ? ['light', 'dark'] : [option.value]"
@@ -174,18 +196,23 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
               <span class="theme-preview-side" />
               <span class="theme-preview-body">
                 <span class="theme-preview-bar" />
-                <span class="theme-preview-card" />
+                <span class="theme-preview-content">
+                  <span class="theme-preview-row" />
+                  <span class="theme-preview-row" />
+                  <span class="theme-preview-row" />
+                </span>
               </span>
             </span>
           </template>
         </SettingsPreviewChoice>
       </SettingsRow>
       <SettingsRow
+        v-slot="{ descriptionId }"
         label="界面缩放"
-        description="调整文字和控件的大小。拖动滑块后点击“应用”生效。"
+        description="调整文字和控件大小，点击“应用”后生效。"
         stacked
       >
-        <div class="interface-scale">
+        <div ref="scaleControl" v-scale-handle="descriptionId" class="interface-scale">
           <div class="interface-scale-slider">
             <n-slider
               v-model:value="draftScale"
@@ -193,8 +220,7 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
               :min="interfaceZoomLimits.min"
               :max="interfaceZoomLimits.max"
               :marks="scaleMarks"
-              :format-tooltip="(x) => `${x * 100}%`"
-              aria-label="界面缩放"
+              :tooltip="false"
             />
           </div>
           <div class="interface-scale-apply" role="group" aria-label="应用界面缩放">
@@ -208,7 +234,7 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
             <n-button
               :type="draftScale === webview.scale ? 'default' : 'primary'"
               :disabled="draftScale === webview.scale"
-              @click="webview.scale = draftScale"
+              @click="applyScale"
             >
               应用
             </n-button>
@@ -216,24 +242,32 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
         </div>
       </SettingsRow>
       <SettingsRow
+        v-slot="{ descriptionId }"
         label="平滑滚动"
-        description="转动鼠标滚轮或页面定位时平滑滚动；关闭后直接跳到目标位置。只在这台电脑上生效。"
+        description="适用于滚轮滚动和页面定位。仅在当前浏览器生效。"
       >
-        <n-switch v-model:value="smoothScrolling" aria-label="平滑滚动" />
+        <n-switch
+          v-model:value="smoothScrolling"
+          aria-label="平滑滚动"
+          :aria-describedby="descriptionId"
+        />
       </SettingsRow>
       <SettingsRow
         label="任务配置与设置合为一页"
-        description="开启后最后一项任务之后接着显示设置，可以从任务一直滑到设置；右侧导航同时列出任务和设置分类。"
+        description="设置显示在任务配置下方，两者共用页面导航。"
       >
-        <n-switch
-          :value="configurationLayout === 'combined'"
-          :disabled="displayDisabled"
-          :loading="configurationLayoutSaving"
-          aria-label="任务配置与设置合为一页"
-          @update:value="
-            (combined) => gui.setConfigurationLayout(combined ? 'combined' : 'separate')
-          "
-        />
+        <template #default="{ descriptionId }">
+          <n-switch
+            :value="configurationLayout === 'combined'"
+            :disabled="displayDisabled"
+            :loading="configurationLayoutSaving"
+            aria-label="任务配置与设置合为一页"
+            :aria-describedby="descriptionId"
+            @update:value="
+              (combined) => gui.setConfigurationLayout(combined ? 'combined' : 'separate')
+            "
+          />
+        </template>
         <template v-if="configurationLayoutError" #extra>
           <n-alert type="error" :show-icon="false" role="alert">
             {{ configurationLayoutError }}
@@ -249,34 +283,34 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
     </SettingsGroup>
 
     <SettingsGroup anchor="log" title="运行日志">
-      <SettingsRow
-        label="任务列表显示"
-        description="运行日志页的任务列表中，干员显示为头像还是名字。"
-      >
-        <SettingsPreviewChoice
-          :value="taskQueueDisplay"
-          :options="taskQueueOptions"
-          :disabled="displayDisabled"
-          :busy="taskQueueDisplaySaving"
-          label="任务列表显示"
-          @update:value="gui.setTaskQueueDisplay"
-        >
-          <!-- 缩略的任务列表：每行左边是时间，右边是干员头像或干员名。 -->
-          <template #preview="{ option }">
-            <span class="queue-preview">
-              <span v-for="row in 3" :key="row" class="queue-preview-row">
-                <span class="queue-preview-time" />
-                <template v-if="option.value === 'portraits'">
-                  <span v-for="avatar in 3" :key="avatar" class="queue-preview-avatar" />
-                </template>
-                <template v-else>
-                  <span class="queue-preview-name" />
-                  <span class="queue-preview-name queue-preview-name--short" />
-                </template>
+      <SettingsRow label="任务列表显示" description="选择任务列表中干员的显示方式。">
+        <template #default="{ descriptionId }">
+          <SettingsPreviewChoice
+            :value="taskQueueDisplay"
+            :options="taskQueueOptions"
+            :description-id="descriptionId"
+            :disabled="displayDisabled"
+            :busy="taskQueueDisplaySaving"
+            label="任务列表显示"
+            @update:value="gui.setTaskQueueDisplay"
+          >
+            <!-- 缩略的任务列表：每行左边是时间，右边是干员头像或干员名。 -->
+            <template #preview="{ option }">
+              <span class="queue-preview">
+                <span v-for="row in 3" :key="row" class="queue-preview-row">
+                  <span class="queue-preview-time" />
+                  <template v-if="option.value === 'portraits'">
+                    <span v-for="avatar in 3" :key="avatar" class="queue-preview-avatar" />
+                  </template>
+                  <template v-else>
+                    <span class="queue-preview-name" />
+                    <span class="queue-preview-name queue-preview-name--short" />
+                  </template>
+                </span>
               </span>
-            </span>
-          </template>
-        </SettingsPreviewChoice>
+            </template>
+          </SettingsPreviewChoice>
+        </template>
         <template v-if="taskQueueDisplayError" #extra>
           <n-alert type="error" :show-icon="false" role="alert">
             {{ taskQueueDisplayError }}
@@ -293,7 +327,7 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
       <LogBackgroundPreference />
     </SettingsGroup>
 
-    <SettingsGroup anchor="version" title="版本显示" description="反馈问题时需要说明具体版本。">
+    <SettingsGroup anchor="version" title="版本显示">
       <SoftwareVersionPreference />
       <VersionWatermarkPreference />
     </SettingsGroup>
@@ -302,53 +336,66 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
       <HalloweenPreference />
     </SettingsGroup>
 
-    <SettingsGroup
-      v-if="!android"
-      anchor="window"
-      title="桌面窗口"
-      description="Mower 桌面窗口的托盘图标、关闭按钮和启动方式。"
-    >
+    <SettingsGroup v-if="!android" anchor="window" title="桌面窗口">
       <SettingsRow v-if="macos" label="隐藏菜单栏图标">
         <template #description>
-          重启后生效。独立启动时不创建菜单栏图标，关闭窗口后仍在后台运行；多开管理器统一提供菜单栏图标，静默重启后也会保留。
+          重启后生效。独立运行时隐藏图标，关闭窗口后继续运行。多开管理器的共享图标在静默重启后保留。
         </template>
-        <n-switch v-model:value="hideMacosMenuBar" aria-label="隐藏菜单栏图标" />
+        <template #default="{ descriptionId }">
+          <n-switch
+            v-model:value="hideMacosMenuBar"
+            aria-label="隐藏菜单栏图标"
+            :aria-describedby="descriptionId"
+          />
+        </template>
       </SettingsRow>
       <SettingsRow
         v-else
+        v-slot="{ descriptionId }"
         label="使用托盘图标"
-        description="重启后生效。开启后可以把窗口收起到托盘继续运行；多开管理器启动的实例统一使用管理器的托盘。"
+        description="重启后可收起窗口并在后台运行。多开实例共用管理器的托盘图标。"
       >
-        <n-switch v-model:value="webview.tray" aria-label="使用托盘图标" />
+        <n-switch
+          v-model:value="webview.tray"
+          aria-label="使用托盘图标"
+          :aria-describedby="descriptionId"
+        />
       </SettingsRow>
       <template v-if="windowReady">
-        <SettingsRow label="点击关闭按钮时" description="关闭窗口不一定会停止任务。">
-          <n-select
-            :consistent-menu-width="false"
+        <SettingsRow
+          v-slot="{ descriptionId }"
+          label="点击关闭按钮时"
+          description="收起到托盘时任务继续运行，彻底退出时任务停止。"
+        >
+          <SettingsChoice
             :value="closeMode"
             :options="closeOptions"
-            :disabled="windowBusy"
-            :input-props="{ 'aria-label': '关闭窗口' }"
+            :disabled="!!savingWindowPreference"
+            :busy="savingWindowPreference === 'close'"
+            :description-id="descriptionId"
+            label="关闭窗口"
             @update:value="changeCloseMode"
           />
         </SettingsRow>
         <SettingsRow
+          v-slot="{ descriptionId }"
           label="启动时窗口状态"
-          description="下次打开 Mower 桌面窗口时生效。“恢复上次状态”沿用上次的普通或最大化窗口。"
+          description="“恢复上次状态”会在下次启动时沿用普通窗口或最大化状态。"
         >
-          <n-select
-            :consistent-menu-width="false"
+          <SettingsChoice
             :value="launchMode"
             :options="launchOptions"
-            :disabled="windowBusy"
-            :input-props="{ 'aria-label': '启动时窗口状态' }"
+            :disabled="!!savingWindowPreference"
+            :busy="savingWindowPreference === 'launch'"
+            :description-id="descriptionId"
+            label="启动时窗口状态"
             @update:value="changeLaunchMode"
           />
         </SettingsRow>
       </template>
       <SettingsNote v-if="windowError" type="error">{{ windowError }}</SettingsNote>
       <SettingsNote v-if="!windowReady && !windowError" type="managed">
-        关闭窗口的方式和启动时的窗口状态在 Mower 桌面窗口中设置。
+        请在 Mower 桌面窗口中设置关闭方式和启动状态。
       </SettingsNote>
     </SettingsGroup>
   </div>
@@ -357,24 +404,30 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
 <style scoped>
 /* 显示主题的缩略窗口：每种主题用自己的颜色画出侧栏、标题条和卡片，不随当前主题变化。 */
 .theme-preview {
+  position: absolute;
+  inset: 0;
   display: flex;
-  flex: 1 1 0;
-  min-width: 0;
   background: var(--tp-page);
+  color: var(--tp-ink);
+}
+.theme-preview + .theme-preview {
+  clip-path: inset(0 0 0 50%);
 }
 
 .theme-preview--light {
   --tp-page: #f4f4f6;
-  --tp-side: #e4e4e8;
-  --tp-bar: #cfcfd6;
-  --tp-card: #ffffff;
+  --tp-side: #e3e4e7;
+  --tp-ink: #373941;
+  --tp-content: white;
+  --tp-active: #168255;
 }
 
 .theme-preview--dark {
   --tp-page: #18181c;
   --tp-side: #0d0d10;
-  --tp-bar: #3a3a42;
-  --tp-card: #2a2a30;
+  --tp-ink: #e0e0e6;
+  --tp-content: #2d2e34;
+  --tp-active: #63e2b7;
 }
 
 .theme-preview-side {
@@ -382,30 +435,73 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
   background: var(--tp-side);
 }
 
+.theme-preview-side::before {
+  content: '';
+  display: block;
+  height: 3px;
+  margin: 8px 22%;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.3;
+  box-shadow:
+    0 9px var(--tp-active),
+    0 17px,
+    0 25px;
+}
+
 .theme-preview-body {
   display: grid;
   flex: 1 1 auto;
-  grid-template-rows: 6px 1fr;
+  min-width: 0;
+  grid-template-rows: 4px 1fr;
   gap: 5px;
-  padding: 7px 6px;
+  padding: 8px 7px 6px;
 }
 
 .theme-preview-bar {
-  width: 60%;
+  width: 44%;
   border-radius: 3px;
-  background: var(--tp-bar);
+  background: currentColor;
+  opacity: 0.45;
 }
 
-.theme-preview-card {
+.theme-preview-content {
+  display: grid;
+  padding: 4px 6px;
   border-radius: 4px;
-  background: var(--tp-card);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tp-bar) 60%, transparent);
+  background: var(--tp-content);
+}
+.theme-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.theme-preview-row::before,
+.theme-preview-row::after {
+  content: '';
+  width: 46%;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.22;
+}
+.theme-preview-row::after {
+  width: 22%;
+  height: 5px;
+}
+.theme-preview-row:nth-child(2)::before {
+  width: 60%;
+}
+.theme-preview-row:nth-child(2)::after {
+  opacity: 1;
+  background: var(--tp-active);
 }
 
 /* 任务列表的缩略图：时间条加干员头像（圆）或干员名（文字条），颜色跟随当前主题。 */
 .queue-preview {
   display: grid;
   flex: 1 1 auto;
+  min-width: 0;
   align-content: center;
   gap: 6px;
   padding: 0 8px;
@@ -469,9 +565,29 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
 }
 
 .interface-scale-value {
+  /* 为“待应用 125%”预留空间，拖动时滑轨不会缩短或换行。 */
+  min-width: 6.5em;
+  text-align: right;
   color: var(--mower-text-muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* 放大界面后可用高度很小时，保留滑轨、步进点、读数和应用按钮。 */
+@container (max-height: 240px) {
+  .interface-scale {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .interface-scale-slider {
+    padding: 0;
+  }
+  .interface-scale-slider :deep(.n-slider) {
+    margin-block: 8px;
+  }
+  .interface-scale-slider :deep(.n-slider-marks) {
+    display: none;
+  }
 }
 </style>

@@ -46,15 +46,15 @@ async function save() {
   <SettingsGroup
     anchor="access"
     title="访问端口与 Token"
-    description="设置 Token 后可以从手机或其他电脑打开 Mower。"
+    description="设置访问 Token 后，其他设备可远程访问 Mower。"
   >
     <SettingsNote v-if="isRelayPage()">
-      端口在下次启动时生效。修改 Token 会断开中转；请在本机重启实例，再使用新 Token 登录。清空 Token
+      端口在下次启动时生效。修改 Token 会断开中转，请在本机重启实例后用新 Token 登录。清空 Token
       会关闭中转。
     </SettingsNote>
     <SettingsRow
       label="端口"
-      description="填 0 时每次启动自动分配。需要固定的访问地址时，填写 1–65535 之间的端口并设置 Token。"
+      description="设为 0 时每次启动自动分配。固定端口需填写 1–65535 并设置 Token。"
     >
       <n-input-number
         v-model:value="port"
@@ -68,7 +68,7 @@ async function save() {
     </SettingsRow>
     <SettingsRow
       label="Token"
-      description="访问 Mower 时需要提供它，相当于访问密码。留空时每次启动自动分配端口和临时 Token。"
+      description="用于验证访问身份。留空时仅允许本机访问，每次启动自动分配端口和临时 Token。"
     >
       <n-input
         v-model:value="token"
@@ -79,10 +79,7 @@ async function save() {
         :input-props="{ 'aria-label': '访问 Token', autocomplete: 'off' }"
       />
     </SettingsRow>
-    <SettingsRow
-      label="保存"
-      description="当前连接继续使用原来的端口和 Token，重新启动后才会更换。"
-    >
+    <SettingsRow label="保存" description="新端口和 Token 在重启 Mower 后生效。">
       <span v-if="error" class="settings-status settings-status--error" role="alert">{{
         error
       }}</span>

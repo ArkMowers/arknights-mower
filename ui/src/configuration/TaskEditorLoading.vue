@@ -35,6 +35,7 @@ const rows = [
 <style scoped>
 .task-editor-loading {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 4px 0;
 }
@@ -48,6 +49,7 @@ const rows = [
 .task-editor-loading-card {
   gap: 0;
   padding: 0;
+  border-color: var(--settings-border);
 }
 
 .task-editor-loading-row {
@@ -56,16 +58,22 @@ const rows = [
   justify-content: space-between;
   gap: 24px;
   min-height: 52px;
-  padding: 10px 18px;
+  padding: var(--settings-row-block) var(--settings-row-inline);
 }
 
 .task-editor-loading-row + .task-editor-loading-row {
-  border-top: 1px solid color-mix(in srgb, var(--mower-text, #333639) 8%, transparent);
+  border-top: 1px solid var(--settings-divider);
 }
 
 .task-editor-loading-text {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
+}
+
+.task-editor-loading-text .skeleton-line {
+  max-width: 100%;
 }
 
 .task-editor-loading-hint {

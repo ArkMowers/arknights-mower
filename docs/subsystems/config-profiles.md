@@ -70,12 +70,13 @@ a missing generation is accepted only while the current generation is `0`.
 ## Frontend boundary
 
 [`App.vue`](../../ui/src/App.vue) owns one controller for saved configurations and
-shares it with the title bar menu and the 档案与运行 settings group. The menu lists
+shares it with the title bar menu and 设置 → 数据与备份 → 档案. The menu lists
 configurations and provides create, copy, rename, ZIP import and ZIP export.
 [`ConfigProfilesSettings.vue`](../../ui/src/components/ConfigProfilesSettings.vue)
 shows the same active configuration and invokes the controller's import and export
-actions. Both entry points share loading, busy status, paused saves and the generation;
-settings does not create another controller or its own import transaction.
+actions. Both entry points share loading, busy status, paused saves, the generation
+and the import transaction. Successful exports and renames show no notification.
+Errors and prompts to reload remain visible.
 
 Importing from either entry opens the same grouped selection dialog, creates a
 configuration from the ZIP and retains the selected current content. Selection

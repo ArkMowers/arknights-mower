@@ -238,23 +238,26 @@ function selectChannel(value) {
           >
           <template v-else>切换渠道可减少桌面推荐，搜索栏仍会显示。不会安装游戏专版。</template>
         </template>
-        <SettingsChoice
-          v-if="['available', 'applied'].includes(channel?.state)"
-          :value="channel.current"
-          :options="channelOptions"
-          label="模拟器渠道"
-          :disabled="locked"
-          :busy="pending.includes('_channel')"
-          @update:value="selectChannel"
-        />
-        <n-button
-          v-else-if="channel?.state === 'interrupted'"
-          :disabled="locked"
-          @click="selectChannel(channel.original)"
-        >
-          恢复原渠道
-        </n-button>
-        <span v-else class="unavailable">不可用</span>
+        <template #default="{ descriptionId }">
+          <SettingsChoice
+            v-if="['available', 'applied'].includes(channel?.state)"
+            :value="channel.current"
+            :options="channelOptions"
+            :description-id="descriptionId"
+            label="模拟器渠道"
+            :disabled="locked"
+            :busy="pending.includes('_channel')"
+            @update:value="selectChannel"
+          />
+          <n-button
+            v-else-if="channel?.state === 'interrupted'"
+            :disabled="locked"
+            @click="selectChannel(channel.original)"
+          >
+            恢复原渠道
+          </n-button>
+          <span v-else class="unavailable">不可用</span>
+        </template>
       </SettingsRow>
     </template>
     <SettingsNote v-if="error" type="error">{{ error }}</SettingsNote>

@@ -484,7 +484,7 @@ export function readinessIssues(config, context = {}) {
   return [
     {
       id: 'device',
-      text: '还没有选择模拟器或设备，任务暂时无法执行。',
+      text: '未选择模拟器或设备，无法执行任务。',
       action: { label: '连接设备', to: settingsAnchorLocation('device', 'target') }
     }
   ]

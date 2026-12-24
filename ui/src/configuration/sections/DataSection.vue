@@ -35,18 +35,12 @@ const loadIncome = () => import('@/components/IncomeSettings.vue')
     <ConfigProfilesSettings />
     <ConfigBackup v-if="maintenance" />
 
-    <SettingsGroup
-      v-if="maintenance"
-      anchor="storage"
-      title="截图与报错归档"
-      description="运行时保存的截图和报错现场记录会占用磁盘空间。"
-    >
+    <SettingsGroup v-if="maintenance" anchor="storage" title="截图与报错归档">
       <SettingsRow v-if="desktop" label="截图保存时间">
         <template #description>
-          普通截图保留多久，可以填小数；大于 0 且不足 5 分钟时按 5 分钟保留。设为 0
-          时只为报错归档临时保留画面。
+          支持小数。普通截图最少保留 5 分钟。设为 0 时仅为报错归档临时缓存截图。
           <template v-if="inheritsFromManager('screenshot')">
-            当前使用通用设置，请在多开管理器中修改或选择使用本实例值。
+            当前沿用通用设置。请在多开管理器中修改或改用本实例值。
           </template>
         </template>
         <mower-input-number
@@ -59,20 +53,20 @@ const loadIncome = () => import('@/components/IncomeSettings.vue')
         </mower-input-number>
         <template v-if="screenshot === 0 || (screenshot > 0 && screenshot < 5 / 60)" #extra>
           <p v-if="screenshot === 0" class="settings-output" role="status">
-            日常截图不写盘。发生需要归档的异常时，保存此前 5 分钟内缓存的画面和之后 5
-            分钟的截图；内存中最多缓存 16 张、32 MiB。
+            日常截图不写盘。归档时保存异常前 5 分钟内的缓存画面和之后 5 分钟的截图。缓存上限为 16
+            张、32 MiB。
           </p>
           <p v-else class="settings-output" role="status">
-            截图会正常写盘，实际保存时间按 5 分钟计算。
+            截图正常写盘，实际保存时间按 5 分钟计算。
           </p>
         </template>
       </SettingsRow>
       <SettingsRow label="报错归档空间上限">
         <template #description>
-          所有报错归档最多占用的空间，超出后清理较早的归档；填 0 表示不限制。单条归档仍限 512
-          MiB。普通截图按保存时间清理，不受这个上限影响。
+          超出上限时优先清理较早的归档。设为 0 时不限总量，单条仍限 512
+          MiB。普通截图按保存时间清理。
           <template v-if="inheritsFromManager('screenshot_archive_limit_mb')">
-            当前使用通用设置，请在多开管理器中修改或选择使用本实例值。
+            当前沿用通用设置。请在多开管理器中修改或改用本实例值。
           </template>
         </template>
         <mower-input-number

@@ -46,7 +46,7 @@ const availability = computed(() => sectionAvailability(props.section.id, props.
   >
     <header class="settings-category-header">
       <span class="settings-category-icon" aria-hidden="true">
-        <n-icon :component="configurationIcons[section.id]" :size="22" />
+        <n-icon :component="configurationIcons[section.id]" :size="28" />
       </span>
       <div class="settings-category-heading">
         <h2 :id="titleId">{{ section.title }}</h2>
@@ -66,63 +66,11 @@ const availability = computed(() => sectionAvailability(props.section.id, props.
 </template>
 
 <style scoped>
-/* 分类标题固定在这个分类的顶部，滚到下一个分类时被它的标题顶走。 */
-.settings-category-header {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0 calc(-1 * var(--settings-page-inline, 0px)) 8px;
-  padding: 22px var(--settings-page-inline, 0px) 14px;
-  background: var(--settings-backdrop);
-}
-
-.settings-category-icon {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: calc(12px * var(--mower-corner-scale));
-  corner-shape: var(--mower-corner-shape);
-  background: color-mix(in srgb, var(--mower-primary) 11%, transparent);
-  color: var(--mower-primary);
-}
-
-.settings-category-heading {
-  min-width: 0;
-}
-
-.settings-category-heading h2 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 30px;
-}
-
-.settings-category-heading p {
-  max-width: 68ch;
-  margin: 0;
-  color: var(--mower-text-muted);
-  font-size: 12.5px;
-  line-height: 18px;
-  text-wrap: pretty;
-}
-
 .settings-category-note {
   margin-bottom: 24px;
 }
 
 .settings-category-body {
   gap: 0;
-}
-
-@container main-content (max-width: 720px) {
-  .settings-category-header {
-    padding-top: 16px;
-  }
 }
 </style>

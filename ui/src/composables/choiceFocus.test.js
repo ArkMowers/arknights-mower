@@ -20,7 +20,7 @@ it.each(['saved', 'rejected', 'moved', 'unfocused'])(
     })
     const scope = effectScope()
     try {
-      const root = scope.run(() => useChoiceFocus(props))
+      const root = scope.run(() => useChoiceFocus(() => props.busy && props.disabled))
       root.value = group
       props.busy = props.disabled = true
       await nextTick()

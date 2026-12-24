@@ -75,7 +75,7 @@ const enable_test = computed(() => {
   <SettingsGroup
     :anchor="anchor || undefined"
     title="森空岛账号"
-    description="森空岛签到、仓库物品混合读取和公开招募的干员缓存会用到这些账号。"
+    description="用于森空岛签到、仓库物品混合读取及公开招募的干员缓存。"
   >
     <div class="settings-block skland-accounts">
       <n-dynamic-input v-model:value="skland_info" :on-create="add_account" show-sort-button>
@@ -98,7 +98,7 @@ const enable_test = computed(() => {
         </template>
       </n-dynamic-input>
     </div>
-    <SettingsRow label="测试账号" description="逐个登录森空岛，确认账号和密码可用。">
+    <SettingsRow label="登录验证" description="逐一检查各账号的登录信息。">
       <n-button :disabled="!enable_test || testing" :loading="testing" @click="test_maa">
         测试账号
       </n-button>
@@ -109,8 +109,7 @@ const enable_test = computed(() => {
       </template>
     </SettingsRow>
     <template #footer>
-      连接失败时，可以依次尝试：同步系统时间，检查账号密码，关闭代理软件或设置分流规则，登录森空岛
-      App 查看是否需要人机验证。
+      连接失败时，请检查系统时间、账号密码和代理设置，并在森空岛 App 中确认是否需要人机验证。
     </template>
   </SettingsGroup>
 </template>

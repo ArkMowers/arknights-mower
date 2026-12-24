@@ -79,6 +79,7 @@ const secondary = computed(() => related.value.filter((item) => !item.primary))
 <style scoped>
 .task-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
 }
@@ -89,8 +90,8 @@ const secondary = computed(() => related.value.filter((item) => !item.primary))
   align-items: center;
   gap: 6px 8px;
   margin: 0;
-  color: var(--mower-text-muted);
-  font-size: 12.5px;
+  color: var(--mower-supporting-ink);
+  font-size: 13px;
   line-height: 20px;
 }
 
@@ -120,7 +121,7 @@ const secondary = computed(() => related.value.filter((item) => !item.primary))
 }
 
 .task-panel-chip-link {
-  color: var(--mower-primary);
+  color: var(--mower-primary-ink);
   text-decoration: none;
 }
 
@@ -138,6 +139,17 @@ const secondary = computed(() => related.value.filter((item) => !item.primary))
   gap: 2px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+@container task-pages (max-width: 480px) {
+  .task-panel-note {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 6px 10px;
+  }
+  .task-panel-note :deep(.settings-note-action) {
+    grid-column: 2;
+  }
 }
 
 .task-panel-primary {
