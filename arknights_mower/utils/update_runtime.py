@@ -339,12 +339,12 @@ def process_identity(pid):
     return {"process_created_at": created_at}
 
 
-def _windows_process_name(pid):
-    """Read the registered PID's image name even without access to its handle."""
+if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
 
-    class ProcessEntry(ctypes.Structure):
+    # ctypes caches pointer types, so all snapshots must share the entry type.
+    class _ProcessEntry(ctypes.Structure):
         _fields_ = [
             ("dwSize", wintypes.DWORD),
             ("cntUsage", wintypes.DWORD),
@@ -358,18 +358,21 @@ def _windows_process_name(pid):
             ("szExeFile", wintypes.WCHAR * 260),
         ]
 
+
+def _windows_process_name(pid):
+    """Read the registered PID's image name even without access to its handle."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     for read_entry in (kernel.Process32FirstW, kernel.Process32NextW):
-        read_entry.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
+        read_entry.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
         read_entry.restype = wintypes.BOOL
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     if snapshot == ctypes.c_void_p(-1).value:
         return None
     try:
-        entry = ProcessEntry(dwSize=ctypes.sizeof(ProcessEntry))
+        entry = _ProcessEntry(dwSize=ctypes.sizeof(_ProcessEntry))
         present = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
         while present:
             if entry.th32ProcessID == pid:
