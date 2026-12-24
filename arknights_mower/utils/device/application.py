@@ -9,7 +9,7 @@ import subprocess
 from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
-from threading import Event, Lock, RLock
+from threading import Event, RLock
 from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar, cast
 
 import numpy as np
@@ -314,7 +314,7 @@ class DeviceControl(Generic[D]):
         self._state: SessionState = "idle"
         self._close_result: DeviceResult[None] | None = None
         self._helper_cleanup_error: Exception | None = None
-        self._close_guard = Lock()
+        self._close_guard = RLock()
         self._closing_count = 0
         self._shutdown = Event()
         self._pending_close = Event()
@@ -2087,7 +2087,9 @@ class DeviceControl(Generic[D]):
             try:
                 interrupt()
             except Exception as exc:
-                self._interrupt_error = exc
+                with self._close_guard:
+                    if self._interrupted_device is device:
+                        self._interrupt_error = exc
                 logger.debug("中断设备 I/O 失败，继续清理自有资源", exc_info=True)
 
     def _close(self) -> DeviceResult[None]:
@@ -2105,8 +2107,10 @@ class DeviceControl(Generic[D]):
             self._pending_close.clear()
             return self._close_result
         self._serial = self.serial
-        device = self._cleanup_device or self._device
-        self._device = None
+        with self._close_guard:
+            device = self._cleanup_device or self._device
+            self._device = None
+            self._interrupted_device = None
         self._bound_adb_generation = None
         self._state = "closed"
         self._screenshot = None
