@@ -42,7 +42,7 @@ Choose [focused tests](../../../ui/README.md#修改入口与定向验证) for th
 | Check | Look for |
 | --- | --- |
 | First view and return | Identify the active scope, state and next action without opening help. Open a specific item from a filtered list, edit it and return. Check the exact target, filter, selection, draft, focus and reading position. Repeat with an edit that removes the opener. |
-| Width and content | Compare browser screenshots of an empty, short and long list. Try a long Chinese label and a short window. Resize across each layout change with an edit in progress. Check that the same object and draft remain open. Compare the alignment of adjacent values when only one has an icon, error or second line. Check which region scrolls. |
+| Width and content | Compare browser screenshots of an empty, short and long list. Try a long Chinese label and a short window. Narrow the window and widen it again during an edit. After each layout change, check the selected object, draft, focus and reading position. Compare the alignment of adjacent values when only one has an icon, error or second line. Check which region scrolls. |
 | Input | With the pointer away, distinguish readouts, actions and fields. Use the keyboard to open, change and dismiss a control. Check focus after a delayed save and after leaving during that save. Confirm touch users can find the same actions. |
 | Response | Repeat a quick action, interrupt it and return to the view. Watch for a late result, a moving target or an extra request. Check reduced motion. |
 | Data and appearance | Distinguish loading, no results, failure and successful data. Check both themes for changes to color or floating surfaces. Inspect a menu over real content. |

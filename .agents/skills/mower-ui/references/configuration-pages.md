@@ -10,7 +10,9 @@
 
 ## Page structure
 
-[Configuration](../../../../ui/src/pages/Configuration.vue) hosts [TaskConfig](../../../../ui/src/pages/TaskConfig.vue) and [Settings](../../../../ui/src/pages/Settings.vue). When editing either, check [navigation and layout](../../../../docs/subsystems/web-access.md#configuration-navigation) in separate and combined views. Reuse `navigationOrder.js`, `NavigationOrderDialog` and `NavigationResizer` for saved order and width. Use `taskPageScroll.js` for entry positioning. Keep the main sidebar independent.
+[Configuration](../../../../ui/src/pages/Configuration.vue) hosts [TaskConfig](../../../../ui/src/pages/TaskConfig.vue) and [Settings](../../../../ui/src/pages/Settings.vue). When editing either, check [navigation and layout](../../../../docs/subsystems/web-access.md#configuration-navigation) in separate and combined views. Reuse `navigationOrder.js`, `NavigationOrderDialog` and `NavigationResizer` for saved order and width. Use [taskPageScroll.js](../../../../ui/src/configuration/taskPageScroll.js) for entry positioning. Keep the main sidebar independent.
+
+Open a deep link while earlier sections are still loading. Check that the address, highlighted entry and visible heading agree when the content settles. Repeat the check and scroll away before loading finishes. Late results should leave the reader at the new position.
 
 ## Settings controls and task fields
 

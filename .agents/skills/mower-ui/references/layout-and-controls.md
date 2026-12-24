@@ -30,7 +30,7 @@ Cards help people recognize an image. A table helps them compare several numbers
 | --- | --- |
 | [Prepare materials](../../../../ui/src/growth/GrowthMaterialsView.vue) | Keep the material name, icon, stock and required amount together. Wrap each label and number as a unit. |
 | [Compare inventory](../../../../ui/src/pages/depot.vue) | Keep the item name legible above the total. Align totals even when only some items have a signed change or trend. Give the detail and favorite actions separate targets. |
-| [Inspect rewards](../../../../ui/src/skland/SklandRewardReport.vue) | Tie the selected quantity and days to the distribution below. Let the date range keep a field boundary within the filter row. |
+| [Inspect rewards](../../../../ui/src/skland/SklandRewardReport.vue) | Link a reward and its count to the days it appeared. When date labels crowd together, show fewer ticks and preserve each day’s position. Check the longest total at high zoom. |
 | [Review collections](../../../../ui/src/pages/RecyclingStats.vue) | One period applies to all readings. A retry belongs to the affected collection. Update that row in place. |
 
 ## Workspaces
