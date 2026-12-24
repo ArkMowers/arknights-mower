@@ -506,3 +506,166 @@ def test_idle_mood_keeps_boundary_rounding_during_work_forecast():
     moods, rates = value.snapshot(NOW + timedelta(hours=10))
     assert moods == {"芬": 13, "陈": 24, "香草": 12 - 1e-5}
     assert rates["陈"] == rates["香草"] == 0
+
+
+def test_single_forecast_before_first_boundary_skips_roster_projection(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {
+        "central": {"roster": ["令"], "level": 5},
+        "room_1_1": {"roster": ["铎铃", "芬"], "facility": "trade", "level": 3},
+    }
+    value.moods = {"令": 12.95, "铎铃": 23, "芬": 22, "陈": 24 - 1e-10}
+    value._rates()
+    before = pickle.dumps(value)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            calculated_mood.CalculatedMood,
+            "_snapshot",
+            lambda *args: pytest.fail("首个边界前只需计算所查干员的心情"),
+        )
+        for us in (1, 3_500_000, 1_800_000_000):
+            when = NOW + timedelta(microseconds=us)
+            assert value.value("芬", when) == 22 - 0.78 * (
+                (when - NOW).total_seconds() / 3600
+            )
+            assert value.value("陈", when) == 24
+    assert value.value("令", NOW + timedelta(hours=1)) == 12
+    assert value.value("芬", NOW + timedelta(hours=3)) == pytest.approx(19.62)
+    assert pickle.dumps(value) == before
+    value.moods["令"] = 11
+    assert value.value("芬", NOW + timedelta(minutes=30)) == pytest.approx(21.6)
+    value.rooms["central"]["roster"].clear()
+    assert value.value("芬", NOW + timedelta(minutes=30)) == pytest.approx(21.575)
+
+
+def test_distinct_queries_resume_only_complete_segments_in_order(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {
+        "room_1_1": {"roster": ["芬", "香草"], "facility": "trade", "level": 3},
+        "dormitory_1": {"roster": ["闪灵", "陈", "米格鲁"], "level": 5},
+    }
+    value.moods = {"芬": 23, "香草": 21, "闪灵": 24, "陈": 6, "米格鲁": 7}
+    times = [
+        NOW + timedelta(hours=h, microseconds=us)
+        for h, us in ((3, 19), (4, 37), (2, 71), (7, 59), (4, 36))
+    ]
+    expected = []
+    for when in times:
+        independent = copy.deepcopy(value)
+        independent.advance(when)
+        expected.append((independent.moods, independent._rates()))
+    rates = calculated_mood.CalculatedMood._rates
+    starts = []
+
+    def count_initial_rates(model, *args):
+        if model.moods == value.moods:
+            starts.append(model.at)
+        return rates(model, *args)
+
+    monkeypatch.setattr(calculated_mood.CalculatedMood, "_rates", count_initial_rates)
+    before = pickle.dumps(value)
+    for when, snapshot in zip(times, expected, strict=True):
+        assert value.snapshot(when) == snapshot
+    assert starts == [NOW]
+    # 单回对象已经转移。相邻时刻可用当前分段的起点，只计算一个人。
+    later = times[1] + timedelta(microseconds=1)
+    independent = copy.deepcopy(value)
+    independent.advance(later)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            calculated_mood.CalculatedMood,
+            "_snapshot",
+            lambda *args: pytest.fail("完整分段之后的查询不应重算整组"),
+        )
+        for name in value.moods:
+            assert value.value(name, later) == independent.moods[name]
+    assert pickle.dumps(value) == before
+    value.moods["陈"] = 8
+    independent = copy.deepcopy(value)
+    independent.advance(times[-1])
+    starts.clear()
+    assert value.snapshot(times[-1]) == (independent.moods, independent._rates())
+    assert starts == [NOW]
+
+
+def test_warm_snapshot_keeps_exact_values_until_control_skill_changes(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {
+        "central": {"roster": ["令"], "level": 5},
+        "room_1_1": {"roster": ["铎铃", "芬"], "facility": "trade", "level": 3},
+    }
+    value.moods = {"令": 12.95, "铎铃": 23, "芬": 22, "陈": 12 + 1e-10}
+    before = pickle.dumps(value)
+    first, rates = value.snapshot(NOW + timedelta(seconds=1))
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            calculated_mood.CalculatedMood,
+            "_rates",
+            lambda *args: pytest.fail("同段内的整组查询不应重复匹配速率"),
+        )
+        second, next_rates = value.snapshot(NOW + timedelta(minutes=30))
+        assert next_rates == rates
+        assert first["芬"] == 22 - rates["芬"] * (1 / 3600)
+        assert second["芬"] == 22 - rates["芬"] / 2
+        assert first["陈"] == second["陈"] == 12
+    # 一微秒前的数值已进入技能阈值容差，须复查速率。
+    near = NOW + timedelta(hours=1, microseconds=-1)
+    direct = copy.deepcopy(value)
+    direct.advance(near)
+    assert value.snapshot(near) == (direct.moods, direct._rates())
+    assert value.snapshot(NOW + timedelta(hours=1))[1]["芬"] == pytest.approx(0.8)
+    assert pickle.dumps(value) == before
+
+
+def test_bounded_forecasts_continue_beyond_last_cached_segment(monkeypatch):
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    monkeypatch.setattr(
+        calculated_mood,
+        "shared_rates",
+        lambda payload: {
+            "rates": {"芬": 1},
+            "thresholds": [i / 8 for i in range(193)],
+            "rateThresholds": {},
+            "automaticTargets": {},
+        },
+    )
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {"room_1_1": {"roster": ["芬"], "facility": "trade"}}
+    for i in range(5):
+        value.moods["芬"] = 24 - i / 8
+        for hours in (20, 19, 21):
+            assert value.value("芬", NOW + timedelta(hours=hours)) == 24 - i / 8 - hours
+    paths = calculated_mood._runtime.forecasts
+    assert len(paths) == 4
+    assert all(len(path) == 96 for path in paths.values())
+    assert all(path[0].rates is path[-1].rates for path in paths.values())
+
+
+def test_stop_after_one_boundary_preserves_baseline_and_next_query(monkeypatch):
+    from arknights_mower.utils.csleep import MowerExit, cancellation_scope
+
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    value = calculated_mood.CalculatedMood()
+    value.at = NOW
+    value.rooms = {"dormitory_1": {"roster": ["闪灵", "芬", "香草"], "level": 5}}
+    value.moods = {"闪灵": 24, "芬": 6, "香草": 7}
+    target = NOW + timedelta(hours=4)
+    before = pickle.dumps(value)
+    apply = MagicMock(wraps=calculated_mood._apply_rates)
+    monkeypatch.setattr(calculated_mood, "_apply_rates", apply)
+    for query in (value.advance, value.snapshot):
+        apply.reset_mock()
+        with cancellation_scope(lambda: apply.called), pytest.raises(MowerExit):
+            query(target)
+        assert pickle.dumps(value) == before
+    independent = copy.deepcopy(value)
+    independent.advance(target)
+    assert value.snapshot(target) == (independent.moods, independent._rates())
+    assert pickle.dumps(value) == before

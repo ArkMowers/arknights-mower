@@ -1746,10 +1746,10 @@ def test_same_future_roster_query_advances_once_and_observation_invalidates(
     advance = CalculatedMood.advance
     projected_advances = []
 
-    def counted(model, now=None):
+    def counted(model, now=None, **kwargs):
         if model is not value:
             projected_advances.append(now)
-        return advance(model, now)
+        return advance(model, now, **kwargs)
 
     monkeypatch.setattr(CalculatedMood, "advance", counted)
     future = NOW + timedelta(hours=20)
@@ -1809,9 +1809,9 @@ def test_deadlines_reuse_identical_boundary_steps_and_calibrate_after_observatio
     advance = CalculatedMood.advance
     advances = []
 
-    def counted(model, now=None):
+    def counted(model, now=None, **kwargs):
         advances.append(now)
-        return advance(model, now)
+        return advance(model, now, **kwargs)
 
     monkeypatch.setattr(CalculatedMood, "advance", counted)
     before = pickle.dumps(value)
@@ -1868,9 +1868,9 @@ def test_owner_deadline_queries_share_baseline_while_wall_clock_advances(
     original = CalculatedMood.advance
     advances = []
 
-    def counted(model, now=None):
+    def counted(model, now=None, **kwargs):
         advances.append(now)
-        return original(model, now)
+        return original(model, now, **kwargs)
 
     monkeypatch.setattr(CalculatedMood, "advance", counted)
     assert data.calculated_mood_deadline("伊内丝", 0, target_time) == first
@@ -2155,6 +2155,73 @@ def test_unchanged_home_visits_share_inputs_until_observation_or_plan_changes(
         "started",
         "completed",
     ] * 3
+
+
+def test_dispatch_after_external_sync_can_start_without_facility_cache(
+    solver, monkeypatch
+):
+    data = enable(solver, monkeypatch)
+    monkeypatch.delattr(calculated_mood._runtime, "last_facility_levels")
+    sync = MagicMock(wraps=sync_model)
+    monkeypatch.setattr(calculated_mood, "sync_model", sync)
+    calculated_mood.sync_dispatch_model(data, already_synced=True)
+    calculated_mood.sync_dispatch_model(data)
+    sync.assert_not_called()
+    levels = MagicMock(wraps=calculated_mood._facility_levels)
+    monkeypatch.setattr(calculated_mood, "_facility_levels", levels)
+    assert data.calculated_mood("伊内丝", NOW) == 12
+    levels.assert_not_called()
+    sync.reset_mock()
+    data.facility_levels["dormitory_1"] = 1
+    calculated_mood.sync_dispatch_model(data)
+    sync.assert_called_once_with(data)
+    assert data.mood_model.rooms["dormitory_1"]["level"] == 1
+
+
+def test_read_queries_reuse_inputs_until_model_or_owner_changes(solver, monkeypatch):
+    data = enable(solver, monkeypatch)
+    model = data.mood_model
+    levels = MagicMock(wraps=calculated_mood._facility_levels)
+    monkeypatch.setattr(calculated_mood, "_facility_levels", levels)
+    first = data.calculated_mood("伊内丝", NOW + timedelta(minutes=1))
+    later = data.calculated_mood("伊内丝", NOW + timedelta(minutes=2))
+    assert later < first
+    assert levels.call_count <= 1
+    assert model.at == NOW
+    op = data.operators["伊内丝"]
+    original = model.positions[op.name]
+    model.positions[op.name] = ("", -1)
+    sync_model(data, NOW, advance_clock=False)
+    assert model.positions[op.name] == original
+    model.rooms[original[0]]["roster"].clear()
+    sync_model(data, NOW, advance_clock=False)
+    assert op.name in model.rooms[original[0]]["roster"]
+    op.current_room, op.current_index = "dormitory_1", 2
+    sync_model(data, NOW, advance_clock=False)
+    assert model.positions[op.name] == ("dormitory_1", 2)
+    assert data.calculated_mood(op.name, NOW + timedelta(minutes=1)) > 12
+    data.facility_levels["dormitory_1"] = 1
+    sync_model(data, NOW, advance_clock=False)
+    assert model.rooms["dormitory_1"]["level"] == 1
+    sync_model(data, NOW + timedelta(minutes=1))
+    assert model.at == NOW + timedelta(minutes=1)
+
+
+def test_automatic_transfer_does_not_resync_unchanged_home_inputs(solver, monkeypatch):
+    data = observed_single_room(solver, monkeypatch, "夜刀")
+    calculated_mood.sync_dispatch_model(data)
+    model = data.mood_model
+    model.advance(NOW + timedelta(hours=3))
+    assert model._rates()["香草"] == pytest.approx(-4.55)
+    assert model.automatic_targets
+    sync = MagicMock(wraps=sync_model)
+    monkeypatch.setattr(calculated_mood, "sync_model", sync)
+    calculated_mood.sync_dispatch_model(data)
+    sync.assert_not_called()
+    data.operators["芬"].dorm_recipient_roster = ()
+    calculated_mood.sync_dispatch_model(data)
+    sync.assert_called_once_with(data)
+    assert not model.single_targets
 
 
 def test_home_visits_refresh_changed_skill_and_recipient_inputs(solver, monkeypatch):

@@ -5,12 +5,12 @@ import hashlib
 import json
 import math
 import threading
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from functools import wraps
-from itertools import pairwise
+from itertools import chain, pairwise
 from pathlib import Path
 from time import perf_counter
 from types import MappingProxyType
@@ -229,17 +229,21 @@ def _exact_rate_json(runtime, payload):
     return result
 
 
-def _rate_bands(source, thresholds, default=()):
+def _rate_band(value, boundaries):
     # 归零会停工，接近回满时单回转移，实读倒计时则一直生效到 24。
-    bands = []
-    for name, value in sorted(source.items()):
-        state = (name, value <= 0, value >= 24 - 1e-8, value >= 24)
-        if boundaries := thresholds.get(name, default):
-            index = bisect_left(boundaries, value)
-            near = next((t for t in boundaries if abs(value - t) < 1e-8), None)
-            state += (index, near)
-        bands.append(state)
-    return tuple(bands)
+    state = (value <= 0, value >= 24 - 1e-8, value >= 24)
+    if boundaries:
+        index = bisect_left(boundaries, value)
+        near = next((t for t in boundaries if abs(value - t) < 1e-8), None)
+        state += (index, near)
+    return state
+
+
+def _rate_bands(source, thresholds, default=()):
+    return tuple(
+        (name, _rate_band(value, thresholds.get(name, default)))
+        for name, value in sorted(source.items())
+    )
 
 
 def _dorm_mood_order(rooms, moods):
@@ -359,6 +363,86 @@ def _facility_levels(owner):
     return levels
 
 
+def _mood_after(value, rate, hours, thresholds):
+    """单人查询和整组推演使用相同的钳制与边界舍入顺序。"""
+    updated = max(0, min(24, value - rate * hours))
+    index = bisect_left(thresholds, updated)
+    if index and abs(updated - thresholds[index - 1]) <= 1e-9:
+        return thresholds[index - 1]
+    if index < len(thresholds) and abs(updated - thresholds[index]) <= 1e-9:
+        return thresholds[index]
+    return updated
+
+
+def _active_rates(moods, rates):
+    return {name: rate for name, rate in rates.items() if rate and name in moods}
+
+
+def _apply_rates(moods, active, hours, thresholds, overrides, *, first):
+    """推进一段。速率分区变化或缺少阈值信息时，下一段须重新匹配速率。"""
+    refresh = overrides is None
+    changes = active.items()
+    if first:
+        # 零速率只需在首段将观测值对齐到边界。
+        idle = (
+            (name, 0)
+            for name, value in moods.items()
+            if value not in (0, 24) and name not in active
+        )
+        changes = chain(idle, changes)
+    for name, rate in changes:
+        value = moods[name]
+        if (value == 24 and rate < 0) or (value == 0 and rate > 0):
+            continue
+        updated = _mood_after(value, rate, hours, thresholds)
+        moods[name] = updated
+        if not refresh and value != updated:
+            limits = overrides.get(name)
+            refresh = _rate_band(value, limits) != _rate_band(updated, limits)
+    return refresh
+
+
+class _ForecastSegment:
+    """只读预演的起点。首段沿用实际读数，后续各段保存上一个边界的结果。"""
+
+    def __init__(self, model=None):
+        self.moods = None if model is None else model.moods.copy()
+        self.targets = None if model is None else copy.deepcopy(model.automatic_targets)
+        self.rates = None
+
+    def set_rates(self, model, rates, active, boundary, previous=None):
+        # 同一份速率表可跨越多个普通边界，只在首次使用或速率变化时复制。
+        self.rates = (
+            previous.rates
+            if previous is not None and previous.rates == rates
+            else rates.copy()
+        )
+        self.active = active
+        self.boundary = boundary
+        self.thresholds = tuple(model.thresholds)
+        self.overrides = {k: tuple(v) for k, v in model._rate_thresholds.items()}
+
+    def snapshot(self, model, hours):
+        if self.rates is None or not 1e-12 < hours < self.boundary:
+            return None
+        first = self.moods is None
+        moods = (model.moods if first else self.moods).copy()
+        if _apply_rates(
+            moods, self.active, hours, self.thresholds, self.overrides, first=first
+        ):
+            return None
+        return moods, self.rates
+
+
+def _segment_at(path, hours):
+    # 逐段扣减原始小时数。先合计或转为时间戳会改变最后一段的舍入。
+    index = 0
+    while index + 1 < len(path) and hours > 1e-12 and hours >= path[index].boundary:
+        hours -= path[index].boundary
+        index += 1
+    return index, hours
+
+
 class CalculatedMood:
     def __init__(self):
         self.schema = 1
@@ -408,7 +492,16 @@ class CalculatedMood:
                     cached.insert(0, cached.pop(index))
                 return signature
         signature = json.dumps(inputs, sort_keys=True)
-        cached.insert(0, (copy.deepcopy(inputs), signature))
+        # 单回对象变化时仍可沿用相同的设施和练度副本。缓存中的副本只读。
+        snapshot = []
+        for index, field in enumerate(inputs):
+            for previous, _ in cached:
+                if field == previous[index]:
+                    snapshot.append(previous[index])
+                    break
+            else:
+                snapshot.append(copy.deepcopy(field))
+        cached.insert(0, (tuple(snapshot), signature))
         del cached[8:]
         return signature
 
@@ -501,7 +594,7 @@ class CalculatedMood:
         return result["rates"]
 
     @measure_mood_calculation(MOOD_ESTIMATE)
-    def advance(self, now=None):
+    def advance(self, now=None, *, _forecast=None):
         from arknights_mower.utils.csleep import MowerExit, check_cancelled
 
         check_cancelled()
@@ -512,41 +605,9 @@ class CalculatedMood:
         if now <= self.at:
             return
         previous = self.__dict__.copy()
-        self.moods = self.moods.copy()
         try:
             remaining = (now - self.at).total_seconds() / 3600
-            # 保留分段和舍入顺序，跨过与当前技能无关的边界时沿用速率。
-            for segment in range(4096):
-                check_cancelled()
-                if remaining <= 1e-12 or not self.moods:
-                    break
-                rates = self._rates()
-                if None in rates.values():
-                    # 保留上次读数，一段未知恢复经过后只能用新读数继续推算。
-                    self.uncertain_recovery |= {
-                        name
-                        for name, rate in rates.items()
-                        if rate is None and self._in_dorm(name)
-                    }
-                step = min(remaining, self._boundary_hours(rates))
-                for name, value in self.moods.items():
-                    rate = rates.get(name) or 0
-                    # 零速率只需在首段将观测值对齐到边界。
-                    if not rate and (segment or value in (0, 24)):
-                        continue
-                    updated = max(0, min(24, value - rate * step))
-                    index = bisect_left(self.thresholds, updated)
-                    if index and abs(updated - self.thresholds[index - 1]) <= 1e-9:
-                        updated = self.thresholds[index - 1]
-                    elif (
-                        index < len(self.thresholds)
-                        and abs(updated - self.thresholds[index]) <= 1e-9
-                    ):
-                        updated = self.thresholds[index]
-                    self.moods[name] = updated
-                remaining -= step
-            else:
-                raise RuntimeError("心情计算分段超过上限")
+            self._advance_hours(remaining, _forecast)
             self.at = now
         except MowerExit:
             # 取消不能留下已推进的心情与旧时间，重启仍从完整模型继续。
@@ -554,7 +615,58 @@ class CalculatedMood:
             self.__dict__.update(previous)
             raise
 
-    def _projection_key(self, now):
+    def _advance_hours(self, remaining, forecast):
+        from arknights_mower.utils.csleep import check_cancelled
+
+        start = 0
+        if forecast is not None:
+            start, remaining = _segment_at(forecast, remaining)
+        if start:
+            self.moods = forecast[start].moods.copy()
+            self.automatic_targets = forecast[start].targets
+        else:
+            self.moods = self.moods.copy()
+        refresh = True
+        for segment in range(start, 4096):
+            check_cancelled()
+            if remaining <= 1e-12 or not self.moods:
+                return
+            if refresh:
+                rates = self._rates()
+                unknown = None in rates.values()
+                if unknown:
+                    # 保留上次读数，一段未知恢复经过后只能用新读数继续推算。
+                    self.uncertain_recovery |= {
+                        name
+                        for name, rate in rates.items()
+                        if rate is None and self._in_dorm(name)
+                    }
+                active = _active_rates(self.moods, rates)
+                overrides = getattr(self, "_rate_thresholds", None)
+                if unknown or overrides is None or self._warnings:
+                    forecast = None
+            boundary = self._boundary_hours(active)
+            if forecast is not None and forecast[segment].rates is None:
+                previous = forecast[segment - 1] if segment else None
+                forecast[segment].set_rates(self, rates, active, boundary, previous)
+            step = min(remaining, boundary)
+            refresh = _apply_rates(
+                self.moods,
+                active,
+                step,
+                self.thresholds,
+                overrides if step < remaining and not unknown else None,
+                first=segment == 0,
+            )
+            remaining -= step
+            if forecast is not None and step == boundary:
+                if segment + 1 >= 96:
+                    forecast = None
+                elif segment + 1 == len(forecast):
+                    forecast.append(_ForecastSegment(self))
+        raise RuntimeError("心情计算分段超过上限")
+
+    def _projection_state(self):
         moods = self._known_moods()
         cached = getattr(_runtime, "projection_moods", None)
         if cached is None or cached[0] != moods:
@@ -565,11 +677,24 @@ class CalculatedMood:
         return (
             self.rules_hash,
             self.at,
-            now,
             self._input_signature(),
             cached[1],
+            self.uncertain_recovery,
             tuple(getattr(self, "thresholds", ())),
         )
+
+    def _forecast(self, state):
+        if not self.rooms or self.uncertain_recovery:
+            return None
+        if not hasattr(_runtime, "forecasts"):
+            _runtime.forecasts = OrderedDict()
+        cache = _runtime.forecasts
+        if state not in cache:
+            cache[state] = [_ForecastSegment()]
+            if len(cache) > 4:
+                cache.popitem(last=False)
+        cache.move_to_end(state)
+        return cache[state]
 
     def _boundary_hours(self, rates):
         boundary_hours = float("inf")
@@ -578,12 +703,17 @@ class CalculatedMood:
                 continue
             mood = self.moods[name]
             # 阈值从小到大排列，沿变化方向只需检查下一个边界。
-            boundaries = reversed(self.thresholds) if rate > 0 else self.thresholds
-            for boundary in boundaries:
-                distance = (mood - boundary) / rate
+            index = (
+                bisect_left(self.thresholds, mood) - 1
+                if rate > 0
+                else bisect_right(self.thresholds, mood)
+            )
+            while 0 <= index < len(self.thresholds):
+                distance = (mood - self.thresholds[index]) / rate
                 if distance > 1e-9:
                     boundary_hours = min(boundary_hours, distance)
                     break
+                index += -1 if rate > 0 else 1
         return boundary_hours
 
     @staticmethod
@@ -597,6 +727,29 @@ class CalculatedMood:
         projected.advance(future)
         return cls._deadline_node(projected)
 
+    def _segment_value(self, name, hours, forecast):
+        index, hours = _segment_at(forecast, hours)
+        segment = forecast[index]
+        if (
+            not index
+            and segment.rates is None
+            and getattr(self, "_rate_thresholds", None) is not None
+            and not self._warnings
+            and None not in self._cached_rates.values()
+            and self._signature(self.moods) == self._rate_signature
+        ):
+            rates = self._cached_rates
+            active = _active_rates(self.moods, rates)
+            segment.set_rates(self, rates, active, self._boundary_hours(active))
+        if (
+            segment.rates is None
+            or name not in segment.rates
+            or not 1e-12 < hours < segment.boundary
+        ):
+            return None
+        moods = segment.moods if index else self.moods
+        return _mood_after(moods[name], segment.rates[name], hours, segment.thresholds)
+
     @measure_mood_calculation(MOOD_ESTIMATE)
     def value(self, name, now=None):
         from arknights_mower.utils.csleep import check_cancelled
@@ -604,7 +757,16 @@ class CalculatedMood:
         check_cancelled()
         if name not in self.moods:
             return None
-        return self.value_from_snapshot(name, *self._snapshot(now))
+        state = None
+        if now is not None and self.at is not None and now > self.at:
+            state = self._projection_state()
+            forecast = self._forecast(state)
+            if forecast is not None:
+                hours = (now - self.at).total_seconds() / 3600
+                value = self._segment_value(name, hours, forecast)
+                if value is not None:
+                    return value
+        return self.value_from_snapshot(name, *self._snapshot(now, state))
 
     def value_from_snapshot(self, name, moods, rates):
         if name in rates and (rates[name] is not None or self._in_dorm(name)):
@@ -612,10 +774,13 @@ class CalculatedMood:
         return None
 
     def snapshot(self, now=None):
+        from arknights_mower.utils.csleep import check_cancelled
+
+        check_cancelled()
         moods, rates = self._snapshot(now)
         return MappingProxyType(moods), MappingProxyType(rates)
 
-    def _snapshot(self, now=None):
+    def _snapshot(self, now=None, state=None):
         if now is None and getattr(_runtime, "reading_model", None) is self:
             now = self.at
         if now is None:
@@ -629,17 +794,27 @@ class CalculatedMood:
         if not hasattr(_runtime, "future_values"):
             _runtime.future_values = OrderedDict()
         cached = _runtime.future_values
-        key = self._projection_key(now)
+        state = state or self._projection_state()
+        key = state, now
         if key not in cached:
-            # advance 写入前复制心情，速率与单回目标整份替换。查询不修改阵容和操作记录。
-            projected = copy.copy(self)
-            projected.advance(now)
-            moods = projected._known_moods()
-            cached[key] = (moods.copy(), projected._rates(moods).copy())
+            cached[key] = self._future_snapshot(now, state)
             if len(cached) > 32:
                 cached.popitem(last=False)
         cached.move_to_end(key)
         return cached[key]
+
+    def _future_snapshot(self, now, state):
+        forecast = self._forecast(state)
+        if forecast is not None and self.at is not None and now > self.at:
+            index, hours = _segment_at(forecast, (now - self.at).total_seconds() / 3600)
+            result = forecast[index].snapshot(self, hours)
+            if result is not None:
+                return result
+        # advance 写入前复制心情，速率与单回目标整份替换。查询不修改阵容和操作记录。
+        projected = copy.copy(self)
+        projected.advance(now, _forecast=forecast)
+        moods = projected._known_moods()
+        return moods.copy(), projected._rates(moods).copy()
 
     @contextmanager
     def apply_room_readings(
@@ -911,10 +1086,11 @@ class CalculatedMood:
         if not hasattr(_runtime, "deadline_trajectories"):
             _runtime.deadline_trajectories = OrderedDict()
         cached = _runtime.deadline_trajectories
-        key = model._projection_key(now)
+        state = model._projection_state()
+        key = state, now
         if key not in cached:
             projected = copy.deepcopy(model)
-            projected.advance(now)
+            projected.advance(now, _forecast=model._forecast(state))
             if name not in projected.moods:
                 return None
             while cached and (
@@ -981,7 +1157,7 @@ class CalculatedMood:
                     if actual < target:
                         # 共享边界轨迹可能累计微秒舍入；从同一实际增量继续求解。
                         corrected = copy.deepcopy(model)
-                        corrected.advance(future)
+                        corrected.advance(future, _forecast=model._forecast(state))
                         node = self._deadline_node(corrected)
                         shared = False
                         continue
@@ -1070,28 +1246,53 @@ def _dispatch_inputs(owner):
     )
 
 
+class _SyncInputs:
+    """记录上次同步的来源和结果，检测预演对任一侧的原地修改。"""
+
+    def __init__(self, owner):
+        model = owner.mood_model
+        inputs = _facility_inputs(owner)
+        cached = getattr(_runtime, "last_facility_levels", None)
+        self.facilities = (
+            cached[0]
+            if cached is not None and cached[0] == inputs
+            else copy.deepcopy(inputs)
+        )
+        self.assignment = _dispatch_inputs(owner)
+        self.room_table = model.rooms
+        self.rooms = copy.deepcopy(model.rooms)
+        self.versions = model.versions.copy()
+        # 实读分配参与同步。自动转移是推演结果，随心情变化，无需重建设施。
+        self.single_targets = model.single_targets.copy()
+        self.positions = model.positions.copy()
+
+    def matches(self, owner):
+        model = owner.mood_model
+        return (
+            model.enabled
+            and model.metadata_loaded
+            and self.room_table is model.rooms
+            and self.facilities == _facility_inputs(owner)
+            and self.assignment == _dispatch_inputs(owner)
+            and model.stages == known_operator_stages(owner)
+            and self.positions == model.positions
+            and self.rooms == model.rooms
+            and self.versions == model.versions
+            and self.single_targets == model.single_targets
+        )
+
+
 def sync_dispatch_model(owner, *, already_synced=False):
     """重复返回首页时复用上次同步，实际查询仍按所需时刻推进心情。"""
     from arknights_mower.utils.csleep import check_cancelled
 
     check_cancelled()
-    model = owner.mood_model
     if not already_synced:
         previous = getattr(_runtime, "dispatch", None)
-        if (
-            previous is not None
-            and previous[0] is model.rooms
-            and previous[1] == _facility_inputs(owner)
-            and previous[2] == _dispatch_inputs(owner)
-            and model.stages == known_operator_stages(owner)
-        ):
+        if previous is not None and previous.matches(owner):
             return
         sync_model(owner)
-    _runtime.dispatch = (
-        model.rooms,
-        _runtime.last_facility_levels[0],
-        _dispatch_inputs(owner),
-    )
+    _runtime.dispatch = _runtime.read_sync = _SyncInputs(owner)
 
 
 @measure_mood_calculation(_MOOD_INPUTS)
@@ -1104,6 +1305,11 @@ def sync_model(owner, now=None, *, advance_clock=True):
     model = owner.mood_model
     if getattr(_runtime, "reading_model", None) is model:
         return model
+    # 只读查询共用输入。首页派发与主动推进时钟仍各自执行同步。
+    if not advance_clock:
+        previous = getattr(_runtime, "read_sync", None)
+        if previous is not None and previous.matches(owner):
+            return model
     now = now or getattr(owner, "_projection_now", None) or datetime.now()
     stages = dict(known_operator_stages(owner))
     levels = _facility_levels(owner)
@@ -1185,4 +1391,6 @@ def sync_model(owner, now=None, *, advance_clock=True):
     for op in owner.operators.values():
         op._mood_model = model
         op._mood_conf = getattr(owner, "runtime_conf", None) or config.conf
+    if not advance_clock:
+        _runtime.read_sync = _SyncInputs(owner)
     return model

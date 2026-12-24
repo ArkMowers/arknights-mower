@@ -43,6 +43,19 @@ describe('running log timeline', () => {
     const first = batch('a', 100)
     const second = batch('b', 200)
     expect(summaries([...first, ...second])).toEqual(['基建调度：完成 2 次心情推算'])
+    const withDetail = (level) => [
+      ...first,
+      second[0],
+      {
+        id: 'stat',
+        at: 200,
+        parent: { type: 'mood-calculation', id: 'b' },
+        text: `20:35:08 ${level} 心情推算统计：计时调用 2 次，调用技能引擎 1 次`
+      },
+      second[1]
+    ]
+    expect(summaries(withDetail('INFO'))).toEqual(['基建调度：完成 2 次心情推算'])
+    expect(summaries(withDetail('DEBUG'))).toEqual(['completed', 'completed'])
     for (const other of [
       batch('b', 5200),
       batch('b', 10),
