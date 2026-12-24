@@ -707,11 +707,14 @@ class DeviceSessionTests(unittest.TestCase):
             result = self.control.recover()
             self.assertEqual(result.error.code, "frame_failed")
             failures.append(weakref.ref(result.error.cause))
+        del result
         gc.collect()
         self.assertTrue(all(ref() is None for ref in failures[:-1]))
         self.assertEqual(self.simulator.actions, [])
         self.adb.frame = (1920, 1080)
         self.assertTrue(self.control.recover().ok)
+        gc.collect()
+        self.assertIsNone(failures[-1]())
 
     def test_boot_probe_failure_keeps_the_instance_and_recovers_in_place(self):
         self.simulator.state, self.simulator.serial = "running", "USB-A"

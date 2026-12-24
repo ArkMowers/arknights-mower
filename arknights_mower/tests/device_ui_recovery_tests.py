@@ -1,5 +1,7 @@
 """界面失活恢复的原实例权限、资源释放和不重放行为。"""
 
+import gc
+import weakref
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -462,6 +464,25 @@ def test_ui_failure_during_startup_rechecks_input_before_stopping(ui_session):
     env.handle.probe_error = None
     assert env.control.recover().ok
     assert env.simulator.actions == ["stop", "start"]
+
+
+def test_repeated_ui_probe_failures_release_previous_tracebacks(ui_session):
+    env = ui_session
+    env.session._launched_at = env.clock.now
+    fail_ui(env)
+    failures = []
+    for _ in range(10):
+        env.handle.probe_error = UIUnresponsiveError()
+        assert not env.control.recover().ok
+        failures.append(weakref.ref(env.handle.probe_error))
+    env.handle.probe_error = None
+    gc.collect()
+    assert all(ref() is None for ref in failures[:-1])
+    assert env.session.restart_state.failure is failures[-1]()
+    assert env.control.recover().ok
+    assert env.simulator.actions == []
+    gc.collect()
+    assert failures[-1]() is None
 
 
 def test_confirmed_ui_failure_after_restart_can_retry_once_protection_ends(ui_session):

@@ -1865,6 +1865,8 @@ class DeviceControl(Generic[D]):
                 if isinstance(failure, CaptureUnresponsiveError):
                     self._restore_capture(profile, failure)
                 else:
+                    # 输入探测可能替换重启记录，避免新回溯引用上一次界面故障。
+                    del failure
                     self._bind_restarted_device(profile)
                     probe = getattr(self._device, "_probe_ui_responsive", None)
                     if not callable(probe):
