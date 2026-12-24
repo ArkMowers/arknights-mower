@@ -19,6 +19,7 @@ from uuid import uuid4
 _runtime = threading.local()
 _DATA = Path(__file__).parents[1] / "data" / "mood"
 _MOOD_INPUTS = "更新设施和基建技能资料"
+_EVENT_LIMIT = 2048
 MOOD_ESTIMATE = "推算心情和变化速度"
 MOOD_DEADLINE = "推算达到目标心情的时间"
 
@@ -918,6 +919,7 @@ class CalculatedMood:
             if name in pending["changes"] and pending["started_at"] <= observed_at:
                 self.events[key] = observed_at
                 del self.pending_events[key]
+        self._trim_events()
         self.revision += 1
         return True
 
@@ -1003,6 +1005,20 @@ class CalculatedMood:
         room = self.positions.get(name, ("", -1))[0]
         self.rooms.get(room, {}).get("recoveryTimers", {}).pop(name, None)
 
+    def _trim_events(self):
+        excess = len(self.events) - _EVENT_LIMIT
+        if excess <= 0:
+            return
+        if excess == 1:
+            cutoff = self.events.pop(min(self.events, key=self.events.get))
+        else:
+            # 一次读房可能确认多批加工，旧存档也可能已经超出上限。
+            ordered = sorted(self.events, key=self.events.get)
+            cutoff = self.events[ordered[excess - 1]]
+            self.events = {key: self.events[key] for key in ordered[excess:]}
+        if self.event_watermark is None or cutoff > self.event_watermark:
+            self.event_watermark = cutoff
+
     def begin_event(self, event_id, changes, started_at=None):
         if event_id in self.events or event_id in self.pending_events:
             return False
@@ -1032,9 +1048,7 @@ class CalculatedMood:
                 self.barriers[name] = now
                 self._discard_recovery_timer(name)
         self.events[event_id] = now
-        if len(self.events) > 2048:
-            oldest = min(self.events, key=self.events.get)
-            self.event_watermark = self.events.pop(oldest)
+        self._trim_events()
         self.revision += 1
         return True
 
@@ -1045,6 +1059,7 @@ class CalculatedMood:
             or getattr(self, "rules_hash", None) != current_hash
         ):
             return CalculatedMood()
+        self._trim_events()
         for pending in self.pending_events.values():
             for name in pending["changes"]:
                 self.moods.pop(name, None)

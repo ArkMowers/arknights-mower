@@ -106,6 +106,46 @@ def test_success_event_once_and_readback_before_delayed_event_is_not_deducted_tw
     assert value.moods["桃金娘"] == 14
 
 
+def test_one_readback_bounds_completed_batches_and_preserves_pending_ones():
+    value = model({"桃金娘": 20, "阿米娅": 19})
+    changes = {"桃金娘": -1}
+    for index in range(2050):
+        assert value.begin_event(str(index), changes, NOW)
+    later = NOW + timedelta(minutes=1)
+    assert value.begin_event("other", {"阿米娅": -1}, NOW)
+    assert value.begin_event("later", changes, later)
+    assert value.observe("桃金娘", 16, NOW)
+    assert len(value.events) == 2048
+    assert set(value.pending_events) == {"other", "later"}
+    assert value.event_watermark == NOW
+    assert "0" not in value.events
+    assert not value.event("0", changes, NOW)
+    assert not value.event("2049", changes, later)
+    assert value.event("later", changes, later)
+    assert value.moods["桃金娘"] == 15
+    assert len(value.events) == 2048
+
+
+def test_restore_bounds_event_history_and_late_readback_keeps_the_watermark():
+    value = model({"桃金娘": 20})
+    value.events = {
+        str(index): NOW + timedelta(seconds=index) for index in reversed(range(4096))
+    }
+    assert value.begin_event("pending", {"桃金娘": -1}, NOW)
+    restored = pickle.loads(pickle.dumps(value)).restore()
+    assert len(restored.events) == 2048
+    assert "2047" not in restored.events and "2048" in restored.events
+    cutoff = NOW + timedelta(seconds=2047)
+    assert restored.event_watermark == cutoff
+    assert "桃金娘" not in restored.moods
+    assert restored.observe("桃金娘", 19, NOW + timedelta(seconds=1))
+    assert not restored.pending_events
+    assert len(restored.events) == 2048
+    assert restored.event_watermark == cutoff
+    assert not restored.event("2047", {"桃金娘": -1}, cutoff)
+    assert restored.moods["桃金娘"] == 19
+
+
 def test_uncertain_restart_requires_observation_and_hash_mismatch_discards_state():
     value = model({"桃金娘": 20, "阿米娅": 19})
     value.begin_event("uncertain", {"桃金娘": -4}, NOW)
