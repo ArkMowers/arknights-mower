@@ -187,6 +187,12 @@ TOUCH_BACKEND_NAMES = {
 }
 
 
+@dataclass(frozen=True)
+class FrameRecoveryEvidence:
+    observation: ReadinessResult
+    binding: tuple
+
+
 class FrameRecoveryExhausted(SessionFailure):
     """本轮重连耗尽时，原实例仍未返回标准画面帧。"""
 
@@ -293,16 +299,16 @@ class DeviceSession:
         )
 
     def probe_frame_recovery(
-        self, failure: FrameRecoveryExhausted, deadline, prepare_target
+        self, evidence: FrameRecoveryEvidence, deadline, prepare_target
     ) -> ReadinessResult | None:
-        previous = failure.observation
+        previous = evidence.observation
         if (
             not self.can_restart_instance()
             or not self.policy.attempts
             or previous.code not in FRAME_PROBE_CODES
             or previous.instance_state not in {"running", "starting"}
             or not previous.serial
-            or failure.binding != self._restart_binding()
+            or evidence.binding != self._restart_binding()
             or self._startup_protected()
         ):
             return None
