@@ -835,30 +835,32 @@ class RuntimeRegistrationTests(unittest.TestCase):
         self.assertIsNone(owner())
         self.assertIsNone(callback())
 
-    def test_close_failure_preserves_exit_cleanup(self):
+    def capture_exit_callbacks(self):
         callbacks = []
         hooks = SimpleNamespace(register=callbacks.append, unregister=callbacks.remove)
-        with patch.object(runtime, "atexit", hooks):
-            registration = runtime.RuntimeRegistration("instance", maintenance=False)
-            try:
-                with patch.object(Path, "unlink", side_effect=PermissionError):
-                    with self.assertRaises(PermissionError):
-                        registration.close()
-                self.assertTrue(registration.path.exists())
-                self.assertEqual(len(callbacks), 1)
-                callbacks.pop()()
-                self.assertFalse(registration.path.exists())
-                self.assertFalse(registration.thread.is_alive())
-            finally:
-                registration.closed.set()
-                registration.thread.join(3)
+        self.enterContext(patch.object(runtime, "atexit", hooks))
+        return callbacks
+
+    def test_close_failure_preserves_exit_cleanup(self):
+        callbacks = self.capture_exit_callbacks()
+        registration = runtime.RuntimeRegistration("instance", maintenance=False)
+        try:
+            with patch.object(Path, "unlink", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    registration.close()
+            self.assertTrue(registration.path.exists())
+            self.assertEqual(len(callbacks), 1)
+            callbacks.pop()()
+            self.assertFalse(registration.path.exists())
+            self.assertFalse(registration.thread.is_alive())
+        finally:
+            registration.closed.set()
+            registration.thread.join(3)
 
     def test_failed_heartbeat_start_removes_registration_and_exit_hook(self):
-        callbacks = []
-        hooks = SimpleNamespace(register=callbacks.append, unregister=callbacks.remove)
+        callbacks = self.capture_exit_callbacks()
         directory = self.directory / "failed-start"
         with (
-            patch.object(runtime, "atexit", hooks),
             patch.object(threading.Thread, "start", side_effect=RuntimeError("busy")),
             self.assertRaisesRegex(RuntimeError, "busy"),
         ):
@@ -867,6 +869,34 @@ class RuntimeRegistrationTests(unittest.TestCase):
             )
         self.assertFalse(callbacks)
         self.assertEqual(list((directory / "instances").glob("*.json")), [])
+
+    def test_maintenance_start_failure_survives_failed_registration_cleanup(self):
+        callbacks = self.capture_exit_callbacks()
+        directory = self.directory / "failed-maintenance"
+        start_thread = threading.Thread.start
+        unlink = Path.unlink
+
+        def start(thread):
+            if thread.name == "mower-backup-cleanup":
+                raise RuntimeError("maintenance unavailable")
+            start_thread(thread)
+
+        def remove(path, **kwargs):
+            if path.parent == directory / "instances" and path.suffix == ".json":
+                raise PermissionError("registration locked")
+            unlink(path, **kwargs)
+
+        with (
+            patch.object(threading.Thread, "start", start),
+            patch.object(Path, "unlink", remove),
+            self.assertRaisesRegex(RuntimeError, "maintenance unavailable") as error,
+        ):
+            runtime.RuntimeRegistration("instance", directory=directory)
+        self.assertIn("registration locked", error.exception.__notes__[0])
+        self.assertEqual(len(callbacks), 1)
+        (path,) = (directory / "instances").glob("*.json")
+        callbacks.pop()()
+        self.assertFalse(path.exists())
 
     def test_relay_heartbeat_clears_link_on_disconnect(self):
         status = {
