@@ -1,6 +1,7 @@
 """按住终点时截图，验证三种输入后端的释放与单帧复用。"""
 
 from contextlib import contextmanager, nullcontext
+from datetime import datetime
 from itertools import pairwise
 from threading import Event
 from types import SimpleNamespace
@@ -249,6 +250,9 @@ def test_raw_capture_never_invokes_session_recovery(monkeypatch):
         capture_once=MagicMock(return_value=image), capture=MagicMock()
     )
     monkeypatch.setattr(config.conf, "screenshot_interval", 0)
+    monkeypatch.setattr(config, "screenshot_time", datetime.min)
+    monkeypatch.setattr(config, "screenshot_avg", None)
+    monkeypatch.setattr(config, "screenshot_count", 0)
     monkeypatch.setattr(device_module, "save_screenshot_frame", MagicMock())
     assert device.screencap(recover=False)[1] is image
     device.session_control.capture.assert_not_called()

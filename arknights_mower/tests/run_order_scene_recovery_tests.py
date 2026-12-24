@@ -54,6 +54,8 @@ def trade(monkeypatch):
     solver.sleep = sleep
     solver.enter_room = Mock(side_effect=enter_room)
     solver.back = Mock()
+    # 模拟场景切换不消耗截图时间，确认前无需提前取帧。
+    monkeypatch.setattr(base.config, "screenshot_avg", None)
     monkeypatch.setattr(base, "monotonic", lambda: state.now)
     monkeypatch.setattr(
         solver_utils, "time", SimpleNamespace(monotonic=lambda: state.now)
