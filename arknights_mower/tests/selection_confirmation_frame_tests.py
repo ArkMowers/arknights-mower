@@ -92,11 +92,14 @@ def test_first_confirmation_reuses_only_the_final_verified_roster(selection):
     assert solver.device.screencap.call_count == 3
     solver.tap.assert_not_called()
     before = solver.device.screencap.call_count
+    solver.device.check_current_focus.reset_mock()
     solver.tap_confirm(ROOM, {}, selection_frame=frame)
     solver._validate_coordination_commit.assert_called_once()
     solver.tap.assert_called_once_with(((1724, 990), (1813, 1041)), interval=0.2)
     assert frame.image is None
     assert solver.device.screencap.call_count == before + 1
+    # 未存档时只检查一次复用帧前台，另一次来自提交后实读。
+    assert solver.device.check_current_focus.call_count == 2
 
 
 def test_stop_still_prevents_input_on_a_verified_frame(selection, monkeypatch):
@@ -116,6 +119,8 @@ def test_stop_still_prevents_input_on_a_verified_frame(selection, monkeypatch):
         (200, None, True),
         (100, "control", True),
         (100, "image", True),
+        (100, "focus", True),
+        (100, "slow_focus", True),
     ],
 )
 def test_first_confirmation_rechecks_frame_after_saving(
@@ -137,6 +142,10 @@ def test_first_confirmation_rechecks_frame_after_saving(
             return new_button
         return find(name, *args, **kwargs)
 
+    def slow_focus():
+        schedule.datetime.elapsed += timedelta(milliseconds=50)
+        return False
+
     def save():
         assert solver.task.mood_physical_started and solver.task.execution_retained
         solver.tap.assert_not_called()
@@ -145,6 +154,10 @@ def test_first_confirmation_rechecks_frame_after_saving(
             solver.device.control = object()
         elif change == "image":
             solver.recog._img = solver.recog.img.copy()
+        elif change == "focus":
+            solver.device.check_current_focus.side_effect = [True, False, False]
+        elif change == "slow_focus":
+            solver.device.check_current_focus.side_effect = slow_focus
         return True
 
     solver.find = locate

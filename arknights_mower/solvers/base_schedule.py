@@ -18235,6 +18235,11 @@ class BaseSchedulerSolver(
                         self.task.mood_physical_started = False
                         self.task.execution_retained = retained
                         raise
+                    if verified_image is not None and self._selection_frame_current(
+                        selection_frame, verified_image
+                    ):
+                        # 存档期间可能切出游戏。恢复前台会清空旧帧，点击前再核对耗时。
+                        self.recog.check_current_focus()
                 elif waiting and not pending and save_current_state() is False:
                     raise RecognizeError("无法保存跑单确认提交状态，取消本次提交")
                 if pending and not pending["submitted"]:
