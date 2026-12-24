@@ -204,8 +204,8 @@ function itemKey(item) {
 }
 .reward-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  gap: 14px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(104px, 100%), 1fr));
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -213,51 +213,77 @@ function itemKey(item) {
 .reward-tile {
   min-width: 0;
 }
-/* 点选一种奖励，在下方查看它在所选时间内每天的出现情况。 */
 .reward-tile__button {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  justify-items: center;
+  height: 100%;
   gap: 2px;
   width: 100%;
   min-width: 0;
-  padding: 0;
+  padding: 5px 5px 7px;
   border: 0;
-  background: none;
+  border-radius: calc(12px * var(--mower-corner-scale));
+  corner-shape: var(--mower-corner-shape);
+  background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: center;
   cursor: pointer;
 }
 .reward-tile__button:focus-visible {
   outline: 2px solid var(--mower-primary);
-  outline-offset: 3px;
-  border-radius: calc(8px * var(--mower-corner-scale));
-  corner-shape: var(--mower-corner-shape);
+  outline-offset: -2px;
 }
-.reward-tile__button:hover .reward-tile__art {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mower-text) 28%, transparent);
+@media (hover: hover) {
+  .reward-tile__button:hover {
+    background: var(--mower-control-hover);
+  }
+}
+.reward-tile__button[aria-pressed='true'] {
+  background: var(--mower-primary-block);
 }
 .reward-tile__button[aria-pressed='true'] .reward-tile__art {
   box-shadow: inset 0 0 0 2px var(--mower-primary);
 }
-.reward-tile__art {
-  --reward-art-radius: calc(8px * var(--mower-corner-scale));
-  --reward-art-icon: 70%;
-  --reward-art-count: 13px;
-  --reward-art-ratio: 5 / 4;
-  margin-bottom: 4px;
+.reward-tile__button[aria-pressed='true'] .reward-tile__name {
+  color: var(--mower-primary-ink);
 }
+.reward-tile__art,
 .reward-tile__placeholder {
+  width: 100%;
   aspect-ratio: 5 / 4;
   margin-bottom: 4px;
+}
+.reward-tile__art {
+  --reward-art-ratio: 5 / 4;
+  --reward-art-icon: 70%;
+  --reward-art-count: 13px;
+  --reward-art-radius: calc(8px * var(--mower-corner-scale));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reward-tile__button {
+    transition: background-color 130ms ease;
+  }
+  .reward-tile__art {
+    transition: transform 130ms ease;
+  }
+  .reward-tile__button:active .reward-tile__art {
+    transform: scale(0.96);
+  }
+}
+.reward-tile__placeholder {
   border-radius: calc(8px * var(--mower-corner-scale));
 }
+
 .reward-tile__name {
-  overflow: hidden;
+  max-width: 100%;
   color: var(--mower-text);
   font-size: 13px;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .reward-tile__days {
   color: var(--skland-muted, var(--mower-text-muted));
@@ -274,12 +300,15 @@ function itemKey(item) {
   margin-top: 12px;
 }
 @container main-content (max-width: 480px) {
-  .reward-tiles {
-    grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
-    gap: 12px 8px;
-  }
   .reward-tile__art {
     --reward-art-count: 12px;
+  }
+  .reward-tile__name {
+    font-size: 12px;
+  }
+  .reward-tiles {
+    grid-template-columns: repeat(auto-fill, minmax(min(82px, 100%), 1fr));
+    gap: 8px 4px;
   }
 }
 </style>

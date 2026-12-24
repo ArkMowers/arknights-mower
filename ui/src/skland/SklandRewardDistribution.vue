@@ -66,7 +66,7 @@ function visible(cell) {
           <tr>
             <th scope="col" />
             <th v-for="day in DAYS" :key="day" :class="{ 'is-quiet': !LABELED_DAYS.has(day) }">
-              {{ day }}
+              <span class="day-label">{{ day }}</span>
             </th>
             <th class="reward-distribution__total">合计</th>
           </tr>
@@ -114,7 +114,7 @@ function visible(cell) {
               scope="col"
               :class="{ 'is-quiet': !LABELED_DAYS.has(day) }"
             >
-              {{ day }}
+              <span class="day-label">{{ day }}</span>
             </th>
             <th scope="col" class="reward-distribution__total">合计</th>
           </tr>
@@ -259,6 +259,40 @@ function visible(cell) {
   border: 1px solid color-mix(in srgb, var(--mower-text) 34%, transparent);
   background: color-mix(in srgb, var(--mower-text) 8%, transparent);
 }
+/* 在窄屏保留整个月的对应关系，日期只在每五天的刻度上显示。 */
+@container main-content (max-width: 500px) {
+  .reward-distribution__table {
+    min-width: 0;
+    border-spacing: 1px 3px;
+  }
+  .reward-distribution__table th {
+    padding: 0;
+  }
+  .reward-distribution__table thead th:first-child,
+  .reward-distribution__table tbody th {
+    width: 3.4em;
+    padding-right: 5px;
+    white-space: normal;
+    line-height: 1.3;
+    font-size: 11px;
+  }
+  .day-label {
+    display: grid;
+    justify-content: center;
+    white-space: nowrap;
+  }
+  .reward-distribution__table .reward-distribution__total {
+    width: 5em;
+    padding-left: 2px;
+    font-size: 11px;
+  }
+  .reward-distribution__table .day-cell {
+    height: 15px;
+    aspect-ratio: auto;
+    border-radius: 2px;
+  }
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

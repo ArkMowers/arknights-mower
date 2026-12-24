@@ -1,5 +1,6 @@
 import axios, { AxiosError } from 'axios'
 import { createMumuAdPreview } from './mumuAds'
+import { previewRecyclingHistory } from './recycling'
 import { items as materialCatalog } from '../../arknights_mower/data/skill_data.json'
 import workshopFormula from '../../arknights_mower/data/workshop_formula.json'
 import screenshot from './screenshot.svg?raw'
@@ -761,6 +762,10 @@ export function createPreviewData(config) {
     },
     status: 'running',
     baseReport: previewBaseReport(date),
+    recycling: {
+      today: date,
+      mode: new URLSearchParams(globalThis.location?.search).get('recycling')
+    },
     skland: previewSklandHistory(date),
     incomeSettings: {
       base_algorithm: 2,
@@ -1235,6 +1240,22 @@ export function createPreviewAdapter(data, requests = []) {
       '/report/getReportData': () => clone(data.baseReport.report),
       '/report/getOrundumData': () => clone(data.baseReport.orundum),
       '/report/trading_history': () => clone(data.baseReport.trading),
+      '/report/recycling_history': () => {
+        const { today, mode } = data.recycling
+        if (mode === 'error') fail(config, '回收站统计读取失败', 503)
+        const history = previewRecyclingHistory(
+          today,
+          { ...Object.fromEntries(requestUrl.searchParams), ...config.params },
+          mode === 'empty'
+        )
+        const sample = history.records.find((row) => row.id === 'preview-1')
+        if (sample && mode === 'retry') sample.upload_status = 'failed'
+        if (sample && mode === 'pending') {
+          sample.upload_status = 'pending'
+          data.recycling.mode = null
+        }
+        return history
+      },
       '/skland/statistics': () =>
         previewSklandPayload(data.skland, {
           ...Object.fromEntries(requestUrl.searchParams),
@@ -1607,6 +1628,10 @@ export function createPreviewAdapter(data, requests = []) {
         }
       }
       result = { depot: clone(data.depotPreferences) }
+    } else if (method === 'POST' && path === '/report/recycling_history/preview-1/retry') {
+      if (data.recycling.mode !== 'retry') fail(config, '这条记录无需重试', 409)
+      data.recycling.mode = 'pending'
+      result = { upload_status: 'pending' }
     } else if (method === 'PUT' && path === '/report/recycling_settings') {
       data.incomeSettings = { ...body, base_algorithm_saved: true }
       result = clone(data.incomeSettings)
