@@ -1,9 +1,10 @@
 <script setup>
-// 设置行中的选择：几个选项决定 Mower 的行为时用一个紧凑的下拉选择，当前选项带来的结果写在
-// 这一行的说明里。切换显示方式（例如显示主题、版本显示）的仍用 SettingsSegmented。
-// 接口与 SettingsSegmented 相同，busy 时显示正在保存。
+import InlineChoice from './InlineChoice.vue'
+
+// 用下拉框选择 Mower 的行为，在设置行中说明当前选择的结果。保存期间用 busy 显示进度。
 defineProps({
   value: { type: String, default: '' },
+  descriptionId: String,
   options: { type: Array, default: () => [] },
   disabled: { type: Boolean, default: false },
   busy: { type: Boolean, default: false },
@@ -13,15 +14,9 @@ defineEmits(['update:value'])
 </script>
 
 <template>
-  <n-select
+  <InlineChoice
     class="settings-choice"
-    :value="value || null"
-    :options="options"
-    :disabled="disabled"
-    :loading="busy"
-    :consistent-menu-width="false"
-    :aria-label="label"
-    :aria-busy="busy"
+    v-bind="$props"
     @update:value="$emit('update:value', $event)"
   />
 </template>

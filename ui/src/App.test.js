@@ -18,6 +18,7 @@ import { renderToString } from 'vue/server-renderer'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import App from './App.vue'
+import { mowerDarkCssVariables, mowerLightCssVariables } from '@/theme/mower'
 import { failBoot, releaseBoot } from '@/boot/bootScreen'
 import { configProfilesKey } from '@/composables/configProfiles'
 import { themeSelectionKey } from '@/composables/themeSelection'
@@ -378,7 +379,7 @@ describe('desktop page startup', () => {
           remove: vi.fn((token) => rootClasses.delete(token)),
           contains: (token) => rootClasses.has(token)
         },
-        style: { setProperty: vi.fn() }
+        style: { setProperty: vi.fn(), removeProperty: vi.fn() }
       }
     })
     vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => null), removeItem: vi.fn() })
@@ -844,6 +845,25 @@ describe('desktop page startup', () => {
     expect(media.removeEventListener).toHaveBeenCalledWith('change', changed)
   })
 
+  it('keeps teleported content on the page palette and releases the root variables', async () => {
+    await mount()
+    const { style } = document.documentElement
+    expect(style.setProperty).toHaveBeenCalledWith(
+      '--mower-surface',
+      mowerLightCssVariables['--mower-surface']
+    )
+    state.config.theme = 'dark'
+    await nextTick()
+    for (const [name, value] of Object.entries(mowerDarkCssVariables)) {
+      expect(style.setProperty).toHaveBeenCalledWith(name, value)
+    }
+    unmount()
+    for (const name of Object.keys(mowerDarkCssVariables)) {
+      expect(style.removeProperty).toHaveBeenCalledWith(name)
+    }
+    expect(style.removeProperty).not.toHaveBeenCalledWith('--mower-zoom')
+  })
+
   it('commits a theme change without enumerating or waiting for other page animations', async () => {
     await mount()
     document.getAnimations.mockImplementation(() => {
@@ -1022,6 +1042,20 @@ describe('desktop page startup', () => {
       )
     }
   )
+
+  it('uses the available width after zoom for popups outside the app shell', async () => {
+    const component = await mount()
+    window.innerWidth = 1062
+    component.apply_zoom(1.25)
+    expect(document.documentElement.dataset.mowerCompact).toBeDefined()
+    window.innerWidth = 1063
+    component.actions_on_resize()
+    expect(document.documentElement.dataset.mowerCompact).toBeUndefined()
+    component.apply_zoom(1.5)
+    expect(document.documentElement.dataset.mowerCompact).toBeDefined()
+    unmount()
+    expect(document.documentElement.dataset.mowerCompact).toBeUndefined()
+  })
 
   it('opens and closes the mobile drawer from the Mower menu', async () => {
     state.gui.halloweenMode = 'on'

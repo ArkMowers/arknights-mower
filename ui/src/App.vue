@@ -7,7 +7,7 @@
     :theme="theme == 'dark' ? darkTheme : undefined"
     :theme-overrides="theme == 'dark' ? mowerDarkThemeOverrides : mowerLightThemeOverrides"
     :hljs="hljs"
-    :style="{ userSelect: 'none', ...mowerCssVariables }"
+    style="user-select: none"
     :class="{
       'provider--dark': theme === 'dark',
       'provider--halloween': halloweenActive,
@@ -254,7 +254,6 @@
               placement="left"
               :width="280"
               aria-label="全部页面"
-              :style="mowerCssVariables"
             >
               <div class="sidebar-drawer" :class="{ 'halloween-shell': halloweenActive }">
                 <HalloweenBackdrop v-if="halloweenActive" :sidebar-width="280" :header-height="0" />
@@ -576,9 +575,18 @@ const theme = useResolvedTheme(
 )
 const setTheme = useThemeSelection(themePreference, theme)
 provide(themeSelectionKey, setTheme)
-// Also applied to the page drawer, which teleports out of the provider element.
+// 抽屉、筛选浮层和干员档案会挂到 body。它们与页面从同一个根元素继承主题。
 const mowerCssVariables = computed(() =>
   theme.value === 'dark' ? mowerDarkCssVariables : mowerLightCssVariables
+)
+watch(
+  mowerCssVariables,
+  (variables) => {
+    for (const [name, value] of Object.entries(variables)) {
+      document.documentElement.style.setProperty(name, value)
+    }
+  },
+  { immediate: true }
 )
 // 鼠标滚轮在整个界面平滑滚动，规则见 utils/smoothScroll.js。
 let removeSmoothWheel = () => {}
@@ -879,6 +887,9 @@ function actions_on_resize() {
   const width = (window.innerWidth || document.documentElement.clientWidth) / zoom
   isMobileNav.value = width < 680
   mobile.value = width < 850
+  // 日期等浮层挂在 body，沿用页面按实际可用宽度判断的窄屏模式。
+  if (mobile.value) document.documentElement.dataset.mowerCompact = ''
+  else delete document.documentElement.dataset.mowerCompact
   if (!userToggledSidebar.value) {
     sidebarCollapsed.value = width < 850
   }
@@ -1102,7 +1113,11 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleLogVisibilityChange)
   disposeModalDrag?.()
   windowShell.dispose()
+  for (const name of Object.keys(mowerCssVariables.value)) {
+    document.documentElement.style.removeProperty(name)
+  }
   document.documentElement.classList.remove('mower-theme-changing')
+  delete document.documentElement.dataset.mowerCompact
   delete document.documentElement.dataset.windowShellTheme
   delete document.documentElement.dataset.mowerTheme
 })

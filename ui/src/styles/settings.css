@@ -212,11 +212,6 @@
   max-width: 100%;
 }
 
-/* 设置行中决定行为的几个选项用紧凑的下拉选择（SettingsChoice），宽度按选项的长度而不是整条输入框。 */
-.settings-row-control > .n-select.settings-choice {
-  width: var(--settings-choice-width, 12rem);
-}
-
 .settings-row-control > .n-input-number {
   width: var(--settings-number-width);
   max-width: 100%;

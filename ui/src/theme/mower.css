@@ -1,8 +1,59 @@
+/* 日期面板挂在 body 下。按缩放后的窗口宽度排列双月，滚动时保留确认和清除。 */
+.n-date-panel.n-date-panel--daterange {
+  max-height: calc(50dvh / var(--mower-zoom) - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+html[data-mower-compact] .n-date-panel--daterange {
+  grid-template-areas: 'left-calendar' 'divider' 'right-calendar' 'footer' 'action';
+}
+
+html[data-mower-compact] .n-date-panel--daterange .n-date-panel__vertical-divider {
+  width: 100%;
+  height: 1px;
+}
+
+.n-date-panel--daterange .n-date-panel-calendar {
+  --n-item-cell-width: min(38px, calc((100dvw / var(--mower-zoom) - 48px) / 7));
+}
+
+/* 双月并排时先收窄六行日期的间距，给位于窗口中部的日期框留出确认区。 */
+html:not([data-mower-compact]) .n-date-panel--daterange .n-date-panel-calendar {
+  --n-item-cell-height: clamp(28px, 4.5dvh / var(--mower-zoom), 32px);
+}
+
+.n-date-panel--daterange .n-date-panel-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--n-panel-color);
+}
+
 /* 缩放变量只挂在根节点：.provider 若重复声明会把 1 覆盖进应用树，
    使 calc(100dvh / var(--mower-zoom)) 等补偿在非 100% 缩放下失效。 */
 :root {
   --mower-zoom: 1;
   --mower-zoom-inverse: 1;
+}
+
+/* 正文中的强调色需要在页面和同色浅底上都能读清。保留控件与图表原有的色值。 */
+:root {
+  --mower-supporting-ink: color-mix(
+    in srgb,
+    var(--mower-text-muted) 75%,
+    var(--mower-text-secondary)
+  );
+  --mower-primary-ink: color-mix(in srgb, var(--mower-primary) 70%, var(--mower-text));
+  --mower-success-ink: color-mix(in srgb, var(--mower-success) 65%, var(--mower-text));
+  --mower-warning-ink: color-mix(in srgb, var(--mower-warning) 60%, var(--mower-text));
+  --mower-info-ink: color-mix(in srgb, var(--mower-info) 76%, var(--mower-text));
+  --mower-error-ink: color-mix(in srgb, var(--mower-error) 85%, var(--mower-text));
+
+  /* 选择当前值的控件在静止时也保留底色和边界。 */
+  --mower-choice-surface: color-mix(in srgb, var(--mower-text) 4%, transparent);
+  --mower-choice-hover: color-mix(in srgb, var(--mower-text) 7%, transparent);
+  --mower-choice-border: color-mix(in srgb, var(--mower-text) 10%, transparent);
 }
 
 /* 曲率连续圆角：支持 corner-shape 的内核（Chromium 139 起）改用 squircle，并把半径放大，
@@ -121,13 +172,8 @@ html[data-window-shell-theme='dark'] {
 :root {
   --mower-segment-rail: #efefed;
   --mower-segment-active: #ffffff;
-  --mower-segment-muted: rgba(31, 30, 28, 0.5);
+  --mower-segment-muted: var(--mower-supporting-ink);
   --mower-segment-border: rgba(55, 49, 43, 0.09);
-  --mower-segment-rail-shadow:
-    inset 0 1px 3px rgba(55, 49, 43, 0.11), inset 0 -1px 0 rgba(255, 255, 255, 0.72);
-  --mower-segment-capsule-shadow:
-    inset 0 0 0 1px rgba(55, 49, 43, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    0 1px 3px rgba(55, 49, 43, 0.13), 0 4px 10px -7px rgba(55, 49, 43, 0.32);
   /* 侧边栏版本号和设置页预览共用软件版本分类色。 */
   --mower-version-source: #c08a0c;
   --mower-version-alpha: #cf3448;
@@ -144,13 +190,7 @@ html[data-mower-theme='dark'],
 html[data-mower-theme='dark'] .provider {
   --mower-segment-rail: rgb(24, 24, 28);
   --mower-segment-active: rgb(49, 49, 55);
-  --mower-segment-muted: rgba(255, 255, 255, 0.48);
   --mower-segment-border: rgba(255, 255, 255, 0.08);
-  --mower-segment-rail-shadow:
-    inset 0 1px 3px rgba(0, 0, 0, 0.68), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
-  --mower-segment-capsule-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 1px 3px rgba(0, 0, 0, 0.52), 0 4px 12px -7px rgba(0, 0, 0, 0.78);
   --mower-version-source: #e6b94f;
   --mower-version-alpha: #f07484;
   --mower-version-nightly: #7ea4ec;
@@ -162,41 +202,9 @@ html[data-mower-theme='dark'] .provider {
   box-shadow: none;
 }
 
-/* 实色按钮（非 text/ghost）加一档 shadcn `shadow-xs` 轻阴影；text/ghost 按钮不加。
-   默认按钮的可见边框由主题 Button.border 给出（1px solid border），这里只管阴影。 */
-.provider .n-button:not(.n-button--text):not(.n-button--ghost) {
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-}
-html[data-mower-theme='dark'] .provider .n-button:not(.n-button--text):not(.n-button--ghost) {
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.25);
-}
-
-/* shadcn `focus-visible:ring-[3px]` 绿色聚焦环（与输入框聚焦一致），叠加在轻阴影之上 */
-.provider .n-button:not(.n-button--text):not(.n-button--ghost):focus-visible {
-  outline: none;
-  box-shadow:
-    0 1px 2px 0 rgba(0, 0, 0, 0.08),
-    0 0 0 3px rgba(24, 160, 88, 0.2);
-}
-html[data-mower-theme='dark']
-  .provider
-  .n-button:not(.n-button--text):not(.n-button--ghost):focus-visible {
-  box-shadow:
-    0 1px 2px 0 rgba(0, 0, 0, 0.4),
-    0 0 0 3px rgba(99, 226, 183, 0.2);
-}
-
-/* 复选框盒体加一档极轻的投影，形状与实色按钮的阴影一致（暖墨色比黑色浅，所以透明度
-   调高一档，看上去才和按钮同重）：本主题里复选框填充是近乎白色的控件色，只有一圈最轻
-   的描边，单靠描边在卡片上还是偏平，加一层极轻的投影让方块立得住。
-   选择器刻意不带 .provider 前缀——naive-ui 把弹窗和气泡 teleport 到 body，那些位置的
-   复选框不在 .provider 里，加前缀会漏掉它们。 */
-.n-checkbox-box {
-  box-shadow: 0 1px 2px 0 rgba(55, 49, 43, 0.07);
-}
-
-html[data-mower-theme='dark'] .n-checkbox-box {
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.25);
+.provider .n-button:focus-visible {
+  outline: 2px solid var(--mower-primary);
+  outline-offset: 2px;
 }
 
 .provider .n-data-table,
@@ -224,14 +232,14 @@ html[data-mower-theme='dark'] .n-checkbox-box {
 #app .n-tabs.n-tabs--segment-type .n-tabs-capsule {
   border: 1px solid var(--mower-segment-border);
   background: var(--mower-segment-active);
-  box-shadow: var(--mower-segment-capsule-shadow);
+  box-shadow: none;
 }
 
 #app .n-tabs.n-tabs--segment-type .n-tabs-rail {
   padding: 3px;
   border-radius: calc(12px * var(--mower-corner-scale));
   background: var(--mower-segment-rail);
-  box-shadow: var(--mower-segment-rail-shadow);
+  box-shadow: none;
 }
 
 #app .n-tabs.n-tabs--segment-type .n-tabs-tab:not(.n-tabs-tab--active) {

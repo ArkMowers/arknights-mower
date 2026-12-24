@@ -83,12 +83,16 @@ function selectedLabels(html) {
   )
 }
 
-// 分段按钮中按下的选项，按页面顺序。
-// 设置行中下拉选择当前显示的选项。
+// 按设置行的顺序，将原生选择器绑定的配置值对应到选项文字。
 function selectedChoices(html) {
   return Array.from(
-    html.matchAll(/class="n-base-selection-input__content"[^>]*>([\s\S]*?)<\/div>/g),
-    ([, content]) => content.replace(/<!--[\s\S]*?-->|<[^>]*>/g, '').trim()
+    html.matchAll(/<select\b[^>]* value="([^"]*)"[^>]*>([\s\S]*?)<\/select>/g),
+    ([, value, content]) => {
+      const options = Array.from(
+        content.matchAll(/<option\b[^>]* value="([^"]*)"[^>]*>([^<]*)<\/option>/g)
+      )
+      return options.find(([, key]) => key === value)?.[2].trim()
+    }
   )
 }
 

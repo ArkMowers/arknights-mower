@@ -98,7 +98,29 @@ const themes = [
   ]
 ]
 
+function luminance(hex) {
+  const [r, g, b] = hex
+    .slice(1)
+    .match(/../g)
+    .map((pair) => {
+      const channel = parseInt(pair, 16) / 255
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+    })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
 describe.each(themes)('Mower %s theme', (_mode, naiveTheme, mowerTheme, cssVariables, tooltip) => {
+  it.each(['', 'Focus', 'Hover', 'Pressed'])(
+    'keeps solid primary button labels legible in the %s state',
+    (state) => {
+      const fill = luminance(mowerTheme.Button['color' + state + 'Primary'])
+      const text = luminance(mowerTheme.Button['textColor' + state + 'Primary'])
+      expect((Math.max(fill, text) + 0.05) / (Math.min(fill, text) + 0.05)).toBeGreaterThanOrEqual(
+        4.5
+      )
+    }
+  )
+
   it('keeps the Naive UI palette and font defaults', () => {
     for (const token of nativeCommonTokens) {
       expect(mowerTheme.common[token]).toBe(naiveTheme.common[token])
@@ -171,7 +193,11 @@ describe.each(themes)('Mower %s theme', (_mode, naiveTheme, mowerTheme, cssVaria
     expect(cssVariables).toMatchObject({
       '--mower-text': naiveTheme.common.textColorBase,
       '--mower-text-muted': naiveTheme.common.textColor3,
+      '--mower-text-secondary': naiveTheme.common.textColor2,
+      '--mower-page': mowerTheme.common.bodyColor,
       '--mower-surface': mowerTheme.common.cardColor,
+      '--mower-surface-raised': mowerTheme.common.modalColor,
+      '--mower-panel-radius': mowerTheme.Card.borderRadius,
       '--mower-shadow-surface': 'none',
       '--mower-shadow-control': 'none',
       '--mower-divider': mowerTheme.common.dividerColor,
@@ -184,7 +210,7 @@ describe.each(themes)('Mower %s theme', (_mode, naiveTheme, mowerTheme, cssVaria
     })
   })
 
-  it('uses a recessed rail and a contrasting raised capsule for segmented tabs', () => {
+  it('distinguishes the selected segment from its track by fill', () => {
     expect(mowerTheme.Tabs.colorSegment).not.toBe(mowerTheme.Tabs.tabColorSegment)
     expect(mowerTheme.Tabs.tabColorSegment).toBe(mowerTheme.common.modalColor)
   })
