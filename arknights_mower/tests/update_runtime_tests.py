@@ -14,7 +14,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.request import getproxies_environment
 
 from arknights_mower.utils import path as mower_path
@@ -285,6 +285,24 @@ class RegistrationIdentityTests(unittest.TestCase):
         self.assertEqual(registration.software_update_shutdown_job(), job)
         runtime.write_json(self.state / "active/owner.json", {"id": "b" * 32})
         self.assertIsNone(registration.software_update_shutdown_job())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows process snapshot")
+    def test_legacy_scans_reuse_process_entry_type_and_close_each_snapshot(self):
+        import ctypes
+
+        kernel = Mock()
+        kernel.CreateToolhelp32Snapshot.side_effect = [11, 12]
+        kernel.Process32FirstW.return_value = False
+        with (
+            patch.object(runtime, "process_alive", return_value=True),
+            patch.object(ctypes, "WinDLL", return_value=kernel),
+        ):
+            self.assertTrue(runtime.registered_process_alive(self.record))
+            pointer = kernel.Process32FirstW.argtypes[1]
+            self.assertTrue(runtime.registered_process_alive(self.record))
+            self.assertIs(kernel.Process32FirstW.argtypes[1], pointer)
+            self.assertIs(kernel.Process32NextW.argtypes[1], pointer)
+        self.assertEqual(kernel.CloseHandle.call_args_list, [call(11), call(12)])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows manager registration")
     def test_manager_can_start_after_legacy_registration_pid_is_reused(self):
