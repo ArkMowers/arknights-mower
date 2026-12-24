@@ -638,7 +638,12 @@ describe('desktop page startup', () => {
               h('div', slots.default?.())
         ),
         NLayoutSider: defineComponent(() => () => h('aside')),
-        NLayoutFooter: defineComponent(() => () => h('footer')),
+        NLayoutFooter: defineComponent(
+          (_, { slots }) =>
+            () =>
+              h('footer', slots.default?.())
+        ),
+        MobileTabBar: defineComponent(() => () => h('nav', { 'data-mobile-tabs': true })),
         NLayoutContent: defineComponent(
           (_, { slots }) =>
             () =>
@@ -653,7 +658,6 @@ describe('desktop page startup', () => {
           [
             'AppSidebar',
             'SidebarUpdateChecks',
-            'MobileTabBar',
             'NAlert',
             'FormLoadNotice',
             'ConfigSaveNotice',
@@ -673,21 +677,24 @@ describe('desktop page startup', () => {
     const page = () => all().find((target) => target.props['data-current-page'])
     const content = () => all().find((node) => node.props.class === 'layout-content-container')
     app.mount(root)
-    return { app, content, watermark, page }
+    const mobileTabs = () => all().filter((node) => node.props['data-mobile-tabs'])
+    return { app, content, watermark, page, mobileTabs }
   }
 
   it('keeps the content node in place when switching between the sidebar and mobile tabs', async () => {
     const component = await mount()
-    const { app, content } = mountLayout(component)
+    const { app, content, mobileTabs } = mountLayout(component)
     try {
       const main = content()
       expect(main).toBeTruthy()
+      expect(mobileTabs()).toHaveLength(0)
       for (const mobile of [true, false]) {
         component.isMobileNav.value = mobile
         await nextTick()
         expect(content()).toBe(main)
         // Moving the same DOM node also resets the scroll position of its descendants.
         expect(main.insertions).toBe(1)
+        expect(mobileTabs()).toHaveLength(mobile ? 1 : 0)
       }
     } finally {
       app.unmount()
