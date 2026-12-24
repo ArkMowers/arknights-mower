@@ -21,7 +21,7 @@ describe('scrolling the configuration pages to an entry', () => {
         }
       }
     )
-    const element = { scrollTop: 0, firstElementChild: {} }
+    const element = { scrollTop: 0, firstElementChild: {}, style: { overflowAnchor: '' } }
     const scroll = useTaskPageScroll({ scroller: { value: element } })
     return { element, scroll, disconnect, resized: () => resized() }
   }
@@ -117,6 +117,33 @@ describe('scrolling the configuration pages to an entry', () => {
     expect(done).toHaveBeenCalledExactlyOnceWith(true)
   })
 
+  it('uses the chosen section as the only scroll anchor until the reader takes over', () => {
+    const { element, scroll, resized } = layout()
+    let top = 400
+    scroll.scrollTo(() => top, { smooth: false })
+    expect(element.style.overflowAnchor).toBe('none')
+    top = 540
+    resized()
+    expect(element.scrollTop).toBe(540)
+    scroll.interrupt({ type: 'wheel' })
+    expect(element.style.overflowAnchor).toBe('')
+  })
+
+  it('restores the original anchor setting on every exit from navigation', () => {
+    const { element, scroll, resized } = layout()
+    element.style.overflowAnchor = 'auto'
+    let top = 320
+    scroll.scrollTo(() => top, { smooth: false })
+    top = null
+    resized()
+    expect(element.style.overflowAnchor).toBe('auto')
+    scroll.scrollTo(() => 630, { smooth: false })
+    scroll.scrollTo(() => 840, { smooth: false })
+    expect(element.style.overflowAnchor).toBe('none')
+    scroll.dispose()
+    expect(element.style.overflowAnchor).toBe('auto')
+  })
+
   it('keeps independent browser scrolling when an earlier editor grows at the same time', () => {
     const { element, scroll, resized, disconnect } = layout()
     let top = 400
@@ -125,6 +152,7 @@ describe('scrolling the configuration pages to an entry', () => {
     top = 490
     resized()
     expect(element.scrollTop).toBe(620)
+    expect(element.style.overflowAnchor).toBe('')
     expect(disconnect).toHaveBeenCalledOnce()
   })
 

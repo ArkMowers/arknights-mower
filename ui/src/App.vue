@@ -237,8 +237,13 @@
                     </div>
                   </n-modal>
                 </n-layout-content>
-                <n-layout-footer v-if="isMobileNav" class="navigation-footer">
-                  <MobileTabBar :more-open="mobileMenuOpen" @more="mobileMenuOpen = true" />
+                <!-- 保留底栏的位置，切换侧栏时避免移动内容节点、丢失滚动位置和焦点。 -->
+                <n-layout-footer v-show="isMobileNav" class="navigation-footer">
+                  <MobileTabBar
+                    v-if="isMobileNav"
+                    :more-open="mobileMenuOpen"
+                    @more="mobileMenuOpen = true"
+                  />
                 </n-layout-footer>
               </n-layout>
               <ChatBot

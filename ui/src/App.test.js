@@ -592,15 +592,21 @@ describe('desktop page startup', () => {
     expect(visibility.value).toBe(false)
   })
 
-  it('toggles the mounted content watermark without reloading its version or application data', async () => {
-    state.loadWatermark.mockResolvedValue('4.1.6-alpha.42')
-    const component = await mount()
+  function mountLayout(component) {
     const { descriptor } = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8'))
-    const findContent = (node) =>
-      node.tag === 'n-layout-content' ? node : node.children?.map(findContent).find(Boolean)
-    const content = findContent(descriptor.template.ast)
-    expect(content).toBeTruthy()
-    const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null })
+    const findLayout = (node) =>
+      node.tag === 'n-layout' ? node : node.children?.map(findLayout).find(Boolean)
+    const layout = findLayout(descriptor.template.ast)
+    expect(layout).toBeTruthy()
+    const node = (tag, text = '') => ({
+      tag,
+      text,
+      props: {},
+      style: {},
+      children: [],
+      parent: null,
+      insertions: 0
+    })
     const renderer = createRenderer({
       createElement: (tag) => node(tag),
       createText: (text) => node('#text', text),
@@ -611,6 +617,7 @@ describe('desktop page startup', () => {
       nextSibling: (target) => target.parent?.children[target.parent.children.indexOf(target) + 1],
       patchProp: (target, key, _previous, value) => (target.props[key] = value),
       insert(target, parent, anchor = null) {
+        target.insertions++
         if (target.parent) target.parent.children.splice(target.parent.children.indexOf(target), 1)
         target.parent = parent
         const index = anchor ? parent.children.indexOf(anchor) : -1
@@ -623,8 +630,15 @@ describe('desktop page startup', () => {
     })
     const app = renderer.createApp({
       setup: () => ({ ...component }),
-      render: compile(content.loc.source),
+      render: compile(layout.loc.source, { comments: false }),
       components: {
+        NLayout: defineComponent(
+          (_, { slots }) =>
+            () =>
+              h('div', slots.default?.())
+        ),
+        NLayoutSider: defineComponent(() => () => h('aside')),
+        NLayoutFooter: defineComponent(() => () => h('footer')),
         NLayoutContent: defineComponent(
           (_, { slots }) =>
             () =>
@@ -637,6 +651,11 @@ describe('desktop page startup', () => {
         RouterView: defineComponent(() => () => h('main', { 'data-current-page': true })),
         ...Object.fromEntries(
           [
+            'AppSidebar',
+            'SidebarUpdateChecks',
+            'MobileTabBar',
+            'NAlert',
+            'FormLoadNotice',
             'ConfigSaveNotice',
             'CrashRecoveryNotice',
             'ChatBot',
@@ -652,9 +671,35 @@ describe('desktop page startup', () => {
     const all = (target = root) => [target, ...target.children.flatMap(all)]
     const watermark = () => all().find((target) => target.props['data-version-watermark'])
     const page = () => all().find((target) => target.props['data-current-page'])
+    const content = () => all().find((node) => node.props.class === 'layout-content-container')
+    app.mount(root)
+    return { app, content, watermark, page }
+  }
+
+  it('keeps the content node in place when switching between the sidebar and mobile tabs', async () => {
+    const component = await mount()
+    const { app, content } = mountLayout(component)
+    try {
+      const main = content()
+      expect(main).toBeTruthy()
+      for (const mobile of [true, false]) {
+        component.isMobileNav.value = mobile
+        await nextTick()
+        expect(content()).toBe(main)
+        // Moving the same DOM node also resets the scroll position of its descendants.
+        expect(main.insertions).toBe(1)
+      }
+    } finally {
+      app.unmount()
+    }
+  })
+
+  it('toggles the mounted content watermark without reloading its version or application data', async () => {
+    state.loadWatermark.mockResolvedValue('4.1.6-alpha.42')
+    const component = await mount()
     const requests = state.client.get.mock.calls.length
     window.location.reload = vi.fn()
-    app.mount(root)
+    const { app, page, watermark } = mountLayout(component)
     try {
       const currentPage = page()
       expect(currentPage).toBeTruthy()

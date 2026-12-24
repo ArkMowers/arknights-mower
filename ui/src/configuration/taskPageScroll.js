@@ -14,13 +14,13 @@ export function stickyHeaderHeight(section) {
 export function useTaskPageScroll({ scroller }) {
   let frame = 0
   let completion
-  let observer
+  let stopObserving
   let realign
   let editing
 
   function release() {
-    observer?.disconnect()
-    observer = undefined
+    stopObserving?.()
+    stopObserving = undefined
     realign = undefined
     editing = undefined
   }
@@ -45,8 +45,16 @@ export function useTaskPageScroll({ scroller }) {
         position = element.scrollTop
       }
     }
-    observer = new ResizeObserver(() => realign?.())
+    // 跨过布局断点时，浏览器可能按另一行调整滚动位置，导致当前分类跳到上一项。
+    // 导航期间由目标位置负责对齐，读者接管后恢复浏览器的滚动锚定。
+    const anchor = element.style.overflowAnchor
+    element.style.overflowAnchor = 'none'
+    const observer = new ResizeObserver(() => realign?.())
     observer.observe(element.firstElementChild)
+    stopObserving = () => {
+      observer.disconnect()
+      element.style.overflowAnchor = anchor
+    }
   }
 
   function finish(interrupted) {
@@ -148,8 +156,9 @@ export function useTaskPageScroll({ scroller }) {
       element.scrollTop = fieldTop(focus)
       position = element.scrollTop
     }
-    observer = new ResizeObserver(() => realign?.())
+    const observer = new ResizeObserver(() => realign?.())
     observer.observe(element)
+    stopObserving = () => observer.disconnect()
   }
 
   // 拖动滚动条、点击或按键时停止正在进行的滚动，交给浏览器自己滚动。
