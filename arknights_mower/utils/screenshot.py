@@ -10,7 +10,7 @@ import logging
 import os
 import shutil
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -120,6 +120,8 @@ class ScreenshotStore:
         self._last_archive_limit_log = float("-inf")
         self._recent_frames: deque[Screenshot] = deque()
         self._recent_bytes = 0
+        # 任务出队或取得窗口快照后仍可能等待归档锁。最后一个写入者退出时释放删除标记。
+        self._archive_writers: Counter[str] = Counter()
         self._deleted_archives: set[str] = set()
         self._encoder = encoder
         self._encoding_workers = None
@@ -714,7 +716,8 @@ class ScreenshotStore:
                 archive_id = str(timestamp_ns)
                 scan_start = timestamp_ns - _ERROR_WINDOW_NS
                 if (
-                    max(
+                    archive_id in self._deleted_archives
+                    or max(
                         len(self._error_windows),
                         len(self._archive_queue),
                         len(self._log_archive_queue),
@@ -782,13 +785,14 @@ class ScreenshotStore:
         ):
             return False
         size = self._archive_size(destination) if self._archive_bytes is not None else 0
-        self._deleted_archives.add(archive_id)
         try:
             shutil.rmtree(destination)
             if self._archive_bytes is not None:
                 self._archive_bytes = max(0, self._archive_bytes - size)
         finally:
             with self._ready:
+                if self._archive_writers[archive_id]:
+                    self._deleted_archives.add(archive_id)
                 self._error_windows = [
                     window for window in self._error_windows if window[2] != archive_id
                 ]
@@ -805,6 +809,12 @@ class ScreenshotStore:
                 heapq.heapify(self._log_archive_queue)
                 self._ready.notify_all()
         return True
+
+    def _finish_archive_write_locked(self, archive_id: str) -> None:
+        self._archive_writers[archive_id] -= 1
+        if not self._archive_writers[archive_id]:
+            del self._archive_writers[archive_id]
+            self._deleted_archives.discard(archive_id)
 
     @staticmethod
     def _archive_size(folder: Path) -> int:
@@ -921,10 +931,17 @@ class ScreenshotStore:
                 for window in self._error_windows
                 if window[1] >= frame.captured_ns - _ERROR_WINDOW_NS
             ]
-            windows = tuple(self._error_windows)
+            archive_ids = [
+                archive_id
+                for start, end, archive_id in self._error_windows
+                if start <= frame.captured_ns <= end
+            ]
+            if not archive_ids:
+                return False
+            self._archive_writers.update(archive_ids)
         archived = False
-        for start, end, archive_id in windows:
-            if start <= frame.captured_ns <= end:
+        try:
+            for archive_id in archive_ids:
                 destination = (
                     self.folder / "errors" / archive_id / Path(frame.filename).name
                 )
@@ -957,6 +974,10 @@ class ScreenshotStore:
                             temporary.unlink(missing_ok=True)
                 except OSError as exc:
                     self._report_error("归档报错截图失败", exc)
+        finally:
+            with self._lock:
+                for archive_id in archive_ids:
+                    self._finish_archive_write_locked(archive_id)
         return archived
 
     def _copy_to_archive(self, source: Path, destination: Path):
@@ -964,6 +985,7 @@ class ScreenshotStore:
             if (
                 self._flush_expired()
                 or destination.parent.name in self._deleted_archives
+                or not destination.parent.is_dir()
             ):
                 return
             if destination.exists():
@@ -1009,8 +1031,13 @@ class ScreenshotStore:
                         # window. Its manifest schedules it again after restart.
                         return
                     self._ready.wait(timeout=remaining)
+                self._archive_writers[archive_id] += 1
             if deadline is not None:
-                self._save_error_logs(archive_id)
+                try:
+                    self._save_error_logs(archive_id)
+                finally:
+                    with self._lock:
+                        self._finish_archive_write_locked(archive_id)
                 continue
             destination = self.folder / "errors" / archive_id
             # 归档线程逐帧消费缓冲，释放时要按消费前的预量扣减。
@@ -1120,6 +1147,7 @@ class ScreenshotStore:
                 self._report_error("归档报错截图失败", exc)
             finally:
                 with self._lock:
+                    self._finish_archive_write_locked(archive_id)
                     self._release_archive_buffer_locked(buffered, reserved)
 
     def _save_error_logs(self, archive_id: str):
