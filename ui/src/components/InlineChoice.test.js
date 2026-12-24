@@ -2,6 +2,7 @@ import { createSSRApp, reactive } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { describe, expect, it, vi } from 'vitest'
 import InlineChoice from './InlineChoice.vue'
+import SettingsChoice from './SettingsChoice.vue'
 
 const options = [
   { value: 'idle', label: '不做处理' },
@@ -25,6 +26,22 @@ describe('行内单选', () => {
     expect(html).toMatch(/<select[^>]*aria-label="任务结束后"[^>]*aria-busy="true"[^>]*disabled/)
     expect(html).toMatch(/<option[^>]*value="close"[^>]*disabled[^>]*>关闭模拟器/)
   })
+
+  it.each([undefined, '', '  '])(
+    '没有控件名称时保存状态独立可读，省略空标签 (%s)',
+    async (label) => {
+      const app = createSSRApp(SettingsChoice, {
+        label,
+        value: 'idle',
+        options,
+        busy: true,
+        disabled: true
+      })
+      const html = await renderToString(app)
+      expect(html).toMatch(/<span[^>]*aria-label="正在保存"/)
+      expect(html).not.toMatch(/<select[^>]*aria-label=/)
+    }
+  )
 
   it('分类名留在分组上，选中的条目只在所属组出现一次', async () => {
     const app = createSSRApp(InlineChoice, {

@@ -13,6 +13,11 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:value'])
 const choiceRoot = useChoiceFocus(props)
+const controlLabel = computed(() => props.label?.trim() || undefined)
+const savingLabel = computed(() => {
+  if (!props.busy) return undefined
+  return controlLabel.value ? `${controlLabel.value}，正在保存` : '正在保存'
+})
 const choices = computed(() => props.options.flatMap((option) => option.children ?? option))
 const selected = computed(() => choices.value.find((option) => option.value === props.value))
 
@@ -32,11 +37,11 @@ function change(event) {
     class="mower-inline-choice"
     tabindex="-1"
     :role="busy ? 'group' : undefined"
-    :aria-label="busy ? `${label}，正在保存` : undefined"
+    :aria-label="savingLabel"
     :aria-busy="busy || undefined"
   >
     <select
-      :aria-label="label"
+      :aria-label="controlLabel"
       :aria-describedby="descriptionId"
       :aria-busy="busy"
       :value="value ?? ''"
