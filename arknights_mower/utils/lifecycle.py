@@ -90,8 +90,8 @@ class Shutdown:
                 close()
             finally:
                 with self._lock:
-                    resource = self._owned.pop(name)
-                    if not self._closed:
+                    resource = self._owned.pop(name, None)
+                    if resource is not None and not self._closed:
                         self._resources.remove(resource)
 
         return self.own(name, cleanup, phase)
