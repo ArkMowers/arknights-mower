@@ -852,6 +852,26 @@ if __name__ == "__main__":
 
 
 class UpdateCompatibilityScopeTests(unittest.TestCase):
+    def test_macos_check_keeps_its_name_and_uses_the_release_arm64_runner(self):
+        desktop = load_workflow(
+            REPO_ROOT / ".github/workflows/format-check-and-test.yml"
+        )["jobs"]["update-compatibility"]
+        release = load_workflow(BUILD_WORKFLOW_PATH)["jobs"]["build-macos"]
+        arm64 = next(
+            row
+            for row in release["strategy"]["matrix"]["include"]
+            if row["arch"] == "arm64"
+        )
+        matrix = desktop["strategy"]["matrix"]
+        self.assertEqual(desktop["name"], "Update compatibility (${{ matrix.os }})")
+        self.assertCountEqual(
+            matrix["os"], ["windows-latest", "macos-latest", "ubuntu-latest"]
+        )
+        self.assertEqual(
+            matrix["include"], [{"os": "macos-latest", "runner": arm64["runner"]}]
+        )
+        self.assertEqual(desktop["runs-on"], "${{ matrix.runner || matrix.os }}")
+
     def test_native_ci_checks_dependencies_and_opencv_after_installation(self):
         jobs = load_workflow(REPO_ROOT / ".github/workflows/format-check-and-test.yml")[
             "jobs"
