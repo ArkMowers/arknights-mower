@@ -308,8 +308,6 @@ class Device:
                 raise DeviceStartupCleanupError(self, exc) from exc
             self.close()
             raise
-        # 进程退出时释放 adb 资源，避免退出后 DroidCast/scrcpy 等常驻连接藕断丝连
-        atexit.register(self.close)
 
     @property
     def profile(self):
@@ -431,6 +429,8 @@ class Device:
                 if self.control is None:
                     self.control = Device.Control(self, self.client)
                 self._check_open()
+                # 重新绑定也会先关闭旧连接。每次连接成功后为当前资源登记退出清理。
+                atexit.register(self._close_helpers)
             except Exception as exc:
                 if (
                     isinstance(exc, TouchFailure)
@@ -1276,6 +1276,12 @@ class Device:
             self._recovery_error = None
 
     def close(self) -> None:
+        if getattr(self, "owner_pid", None) != os.getpid():
+            return
+        self._close_helpers()
+        atexit.unregister(self._close_helpers)
+
+    def _close_helpers(self) -> None:
         """Release completed resources once and retain failed cleanup owners."""
         if getattr(self, "owner_pid", None) != os.getpid():
             return

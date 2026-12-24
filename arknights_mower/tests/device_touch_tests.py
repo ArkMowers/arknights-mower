@@ -1,10 +1,12 @@
 """Input delivery and backend selection at the device application boundary."""
 
+import gc
 import io
 import struct
 import sys
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -87,7 +89,16 @@ class TouchTests(unittest.TestCase):
         self.peer = self.enterContext(
             patch("arknights_mower.utils.device.device.MaaTouch")
         )
-        self.enterContext(patch("arknights_mower.utils.device.device.atexit.register"))
+        self.exit_callbacks = set()
+        self.enterContext(
+            patch(
+                "arknights_mower.utils.device.device.atexit",
+                SimpleNamespace(
+                    register=self.exit_callbacks.add,
+                    unregister=self.exit_callbacks.discard,
+                ),
+            )
+        )
         self.adb, self.simulator = ADB(), Simulator()
         self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"
         self.control = DeviceControl(
@@ -97,6 +108,59 @@ class TouchTests(unittest.TestCase):
             session=DeviceSession(self.adb, self.simulator, clock=Clock()),
         )
         self.addCleanup(self.control.close)
+
+    def test_close_releases_failed_swipe_and_held_frame(self):
+        import numpy as np
+
+        frames = []
+
+        def capture():
+            frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+            frames.append(weakref.ref(frame))
+            return frame
+
+        def fail_release(*args, before_release=None, **kwargs):
+            before_release()
+            raise TimeoutError("release unknown")
+
+        def run():
+            with self.control.run():
+                device = self.control.start().unwrap()
+                device.capture_frame = capture
+                self.backend.swipe = fail_release
+                try:
+                    device.swipe_ext([(0, 0), (100, 0)], [0], up_wait=0, capture=True)
+                except TouchFailure as failure:
+                    self.assertTrue(failure.delivery_unknown)
+                else:
+                    self.fail("expected an uncertain release")
+                self.assertEqual(len(self.exit_callbacks), 1)
+                return weakref.ref(device)
+
+        with patch(
+            "arknights_mower.utils.device.device.save_screenshot_frame",
+            lambda *args, **kwargs: None,
+        ):
+            refs = [run() for _ in range(3)]
+        gc.collect()
+        self.assertFalse(self.exit_callbacks)
+        self.assertEqual(len(frames), 3)
+        self.assertTrue(all(ref() is None for ref in refs + frames))
+
+    def test_rebound_helpers_keep_exit_cleanup_until_close_succeeds(self):
+        device = self.control.start().unwrap()
+        device.close()
+        device.rebind_target("USB-A", "verified-adb")
+        self.assertEqual(len(self.exit_callbacks), 1)
+        cleanup = MagicMock(side_effect=[OSError("busy"), None])
+        device._mumu_capture = SimpleNamespace(close=cleanup)
+        with self.assertRaisesRegex(OSError, "busy"):
+            device.close()
+        self.assertEqual(len(self.exit_callbacks), 1)
+        (callback,) = self.exit_callbacks
+        callback()
+        self.assertEqual(cleanup.call_count, 2)
+        self.assertEqual(self.backend.closed, 2)
 
     def test_uncertain_tap_latches_failure_without_replay_or_peer_switch(self):
         device = self.control.start().unwrap()

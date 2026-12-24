@@ -2107,6 +2107,7 @@ class DeviceControl(Generic[D]):
         self._serial = self.serial
         device = self._cleanup_device or self._device
         self._device = None
+        self._interrupted_device = None
         self._bound_adb_generation = None
         self._state = "closed"
         self._screenshot = None
