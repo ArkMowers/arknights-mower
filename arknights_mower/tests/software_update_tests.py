@@ -1610,7 +1610,9 @@ class WorkerTests(unittest.TestCase):
             patch.dict(os.environ, process.call_args.kwargs["env"]),
             patch.object(runtime, "state_dir", return_value=self.state),
         ):
-            restarted = runtime.RuntimeRegistration("instance", name="test")
+            restarted = runtime.RuntimeRegistration(
+                "instance", name="test", maintenance=False
+            )
             try:
                 self.assertEqual(runtime.managed_instances(), [restarted.record])
             finally:
