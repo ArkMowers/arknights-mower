@@ -12,6 +12,17 @@ from arknights_mower.utils.maa_storage import installation_key
 
 MAX_READERS = 64
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    class _SecurityAttributes(ctypes.Structure):
+        _fields_ = [
+            ("length", wintypes.DWORD),
+            ("descriptor", wintypes.LPVOID),
+            ("inherit", wintypes.BOOL),
+        ]
+
 
 def host_lease(target, *, exclusive=False, purpose="installation"):
     if os.name == "nt":
@@ -56,8 +67,6 @@ class _WindowsLease:
                         name = f"Global\\Mower.MAA.{key}.{purpose}.{slot}"
                         handle = kernel.CreateMutexW(attributes, False, name)
                         if not handle:
-                            import ctypes
-
                             raise ctypes.WinError(ctypes.get_last_error())
                         stack.callback(kernel.CloseHandle, handle)
                         status = kernel.WaitForSingleObject(handle, 0)
@@ -69,8 +78,6 @@ class _WindowsLease:
                             if exclusive:
                                 raise BlockingIOError("MAA 正在被其他实例使用")
                         else:
-                            import ctypes
-
                             raise ctypes.WinError(ctypes.get_last_error())
                     else:
                         if not exclusive:
@@ -107,20 +114,10 @@ class _WindowsLease:
 
 
 def _mutex_api(stack):
-    import ctypes
-    from ctypes import wintypes
-
     from arknights_mower.utils.windows_permissions import current_user_sid
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     security = ctypes.WinDLL("advapi32", use_last_error=True)
-
-    class SecurityAttributes(ctypes.Structure):
-        _fields_ = [
-            ("length", wintypes.DWORD),
-            ("descriptor", wintypes.LPVOID),
-            ("inherit", wintypes.BOOL),
-        ]
 
     convert = security.ConvertStringSecurityDescriptorToSecurityDescriptorW
     convert.argtypes = [
@@ -138,13 +135,13 @@ def _mutex_api(stack):
     kernel.LocalFree.argtypes = [wintypes.LPVOID]
     kernel.LocalFree.restype = wintypes.LPVOID
     stack.callback(kernel.LocalFree, descriptor)
-    attributes = SecurityAttributes(
-        ctypes.sizeof(SecurityAttributes), descriptor, False
+    attributes = _SecurityAttributes(
+        ctypes.sizeof(_SecurityAttributes), descriptor, False
     )
     for name, args, result in (
         (
             "CreateMutexW",
-            [ctypes.POINTER(SecurityAttributes), wintypes.BOOL, wintypes.LPCWSTR],
+            [ctypes.POINTER(_SecurityAttributes), wintypes.BOOL, wintypes.LPCWSTR],
             wintypes.HANDLE,
         ),
         ("WaitForSingleObject", [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD),
