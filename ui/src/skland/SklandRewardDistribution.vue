@@ -13,13 +13,17 @@ const placeholderMonths = computed(() =>
 )
 
 const DAYS = Array.from({ length: 31 }, (_, index) => index + 1)
-const LABELED_DAYS = new Set([1, 5, 10, 15, 20, 25, 30])
 const OUTCOME_TEXT = {
   signed: '领到其他奖励',
   repeated: '已签到，奖励未知',
   unknown: '已签到，奖励未知',
   failed: '签到失败',
   none: '无记录'
+}
+
+function dayTick(day) {
+  if (day === 1 || day % 10 === 0) return ''
+  return day % 5 === 0 ? 'is-minor' : 'is-quiet'
 }
 
 function result(state, count) {
@@ -65,7 +69,7 @@ function visible(cell) {
         <thead>
           <tr>
             <th scope="col" />
-            <th v-for="day in DAYS" :key="day" :class="{ 'is-quiet': !LABELED_DAYS.has(day) }">
+            <th v-for="day in DAYS" :key="day" :class="dayTick(day)">
               <span class="day-label">{{ day }}</span>
             </th>
             <th class="reward-distribution__total">合计</th>
@@ -108,12 +112,7 @@ function visible(cell) {
         <thead>
           <tr>
             <th scope="col"><span class="sr-only">月份</span></th>
-            <th
-              v-for="day in DAYS"
-              :key="day"
-              scope="col"
-              :class="{ 'is-quiet': !LABELED_DAYS.has(day) }"
-            >
+            <th v-for="day in DAYS" :key="day" scope="col" :class="dayTick(day)">
               <span class="day-label">{{ day }}</span>
             </th>
             <th scope="col" class="reward-distribution__total">合计</th>
@@ -262,7 +261,7 @@ function visible(cell) {
 /* 在窄屏保留整个月的对应关系，日期只在每五天的刻度上显示。 */
 @container main-content (max-width: 500px) {
   .reward-distribution__table {
-    min-width: 0;
+    min-width: 170px;
     border-spacing: 1px 3px;
   }
   .reward-distribution__table th {
@@ -290,6 +289,20 @@ function visible(cell) {
     height: 15px;
     aspect-ratio: auto;
     border-radius: 2px;
+  }
+}
+
+/* 放大界面后，五天的间隔可能只够放下两位数。保留月初和每十天的刻度。 */
+@container main-content (max-width: 250px) {
+  .reward-distribution__table th.is-minor {
+    color: transparent;
+  }
+  .reward-distribution__table thead th:first-child,
+  .reward-distribution__table tbody th {
+    padding-right: 2px;
+  }
+  .reward-distribution__table .reward-distribution__total {
+    width: 4.4em;
   }
 }
 
