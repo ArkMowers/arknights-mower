@@ -1,6 +1,7 @@
 """Cross-platform update coordination; all processes and files are test-owned."""
 
 import errno
+import gc
 import io
 import json
 import logging
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -817,14 +819,54 @@ class RuntimeRegistrationTests(unittest.TestCase):
         state = patch.object(runtime, "state_dir", return_value=self.directory)
         state.start()
         self.addCleanup(state.stop)
-        backups = patch.object(
-            runtime.RuntimeRegistration, "_retry_backups", return_value=None
+        self.registration = runtime.RuntimeRegistration(
+            "instance", name="test", maintenance=False
         )
-        backups.start()
-        self.addCleanup(backups.stop)
-        self.registration = runtime.RuntimeRegistration("instance", name="test")
-        runtime.atexit.unregister(self.registration.close)
         self.addCleanup(self.registration.close)
+
+    def test_close_releases_registration_and_its_callbacks(self):
+        registration = runtime.RuntimeRegistration("instance", maintenance=False)
+        registration.running = Mock(return_value=False)
+        owner = weakref.ref(registration)
+        callback = weakref.ref(registration.running)
+        registration.close()
+        del registration
+        gc.collect()
+        self.assertIsNone(owner())
+        self.assertIsNone(callback())
+
+    def test_close_failure_preserves_exit_cleanup(self):
+        callbacks = []
+        hooks = SimpleNamespace(register=callbacks.append, unregister=callbacks.remove)
+        with patch.object(runtime, "atexit", hooks):
+            registration = runtime.RuntimeRegistration("instance", maintenance=False)
+            try:
+                with patch.object(Path, "unlink", side_effect=PermissionError):
+                    with self.assertRaises(PermissionError):
+                        registration.close()
+                self.assertTrue(registration.path.exists())
+                self.assertEqual(len(callbacks), 1)
+                callbacks.pop()()
+                self.assertFalse(registration.path.exists())
+                self.assertFalse(registration.thread.is_alive())
+            finally:
+                registration.closed.set()
+                registration.thread.join(3)
+
+    def test_failed_heartbeat_start_removes_registration_and_exit_hook(self):
+        callbacks = []
+        hooks = SimpleNamespace(register=callbacks.append, unregister=callbacks.remove)
+        directory = self.directory / "failed-start"
+        with (
+            patch.object(runtime, "atexit", hooks),
+            patch.object(threading.Thread, "start", side_effect=RuntimeError("busy")),
+            self.assertRaisesRegex(RuntimeError, "busy"),
+        ):
+            runtime.RuntimeRegistration(
+                "instance", directory=directory, maintenance=False
+            )
+        self.assertFalse(callbacks)
+        self.assertEqual(list((directory / "instances").glob("*.json")), [])
 
     def test_relay_heartbeat_clears_link_on_disconnect(self):
         status = {

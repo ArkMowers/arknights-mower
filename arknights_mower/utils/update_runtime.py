@@ -817,14 +817,21 @@ class RuntimeRegistration:
             else "",
         }
         self.record.update(process_identity(self.record["pid"]))
-        self.publish()
-        atexit.register(self.close)
         self.thread = threading.Thread(target=self._heartbeat, daemon=True)
-        self.thread.start()
-        if maintenance:
-            threading.Thread(
-                target=self._retry_backups, name="mower-backup-cleanup", daemon=True
-            ).start()
+        self.publish()
+        atexit.register(self._close)
+        try:
+            self.thread.start()
+            if maintenance:
+                threading.Thread(
+                    target=self._retry_backups, name="mower-backup-cleanup", daemon=True
+                ).start()
+        except BaseException as exc:
+            try:
+                self.close()
+            except Exception as cleanup:
+                exc.add_note(f"实例登记清理失败，退出时重试：{cleanup}")
+            raise
 
     def _retry_backups(self):
         # A copied stdlib runtime has no application backup-cleanup service.
@@ -942,6 +949,11 @@ class RuntimeRegistration:
         return actions
 
     def close(self):
+        # 关闭失败时保留退出清理机会，退出回调本身不修改回调列表。
+        self._close()
+        atexit.unregister(self._close)
+
+    def _close(self):
         from shutil import rmtree
 
         self.closed.set()
@@ -953,7 +965,8 @@ class RuntimeRegistration:
             rmtree(self.directory / "commands" / self.id, ignore_errors=True)
         finally:
             self._publication_lock.release()
-        self.thread.join(timeout=3)
+        if self.thread.ident is not None:
+            self.thread.join(timeout=3)
 
 
 def hide_macos_dock_icon():

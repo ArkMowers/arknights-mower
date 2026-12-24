@@ -1377,7 +1377,6 @@ def test_launch_registration_receives_stop_requested_before_it_exists(
         assert registration.record["managed"]
         assert "MOWER_LAUNCH_ID" not in controls.os.environ
     finally:
-        runtime.atexit.unregister(registration.close)
         registration.close()
 
 
@@ -1393,7 +1392,6 @@ def test_invalid_launch_identity_never_selects_registration_path(
         assert all(c in "0123456789abcdef" for c in registration.id)
         assert registration.path.parent == runtime.state_dir() / "instances"
     finally:
-        runtime.atexit.unregister(registration.close)
         registration.close()
 
 
