@@ -1194,7 +1194,7 @@ class _RoutineDronePause:
 
 
 @dataclass(eq=False, slots=True)
-class _DormRemovalFrame:
+class _ArrangementFrame:
     task: SchedulerTask
     room: str
     names: tuple[str, ...]
@@ -1209,7 +1209,7 @@ class _DormRemovalFrame:
         return task is not None and tuple(task.plan.get(self.room, ())) == self.names
 
     def is_current(self, solver, image):
-        # 识别器记录抓屏请求时间，这一秒包括取图和点床前的核验。
+        # 识别器记录抓屏请求时间，这一秒包括取图和点击前的核验。
         return (
             image is not None
             and solver.task is self.task
@@ -17987,11 +17987,40 @@ class BaseSchedulerSolver(
         else:
             yield
 
+    def _verified_selection_button(self, room, frame):
+        """仅在刚核对名单的同一帧上定位首次确认按钮。"""
+        image, frame.image = frame.image, None
+        if (
+            frame.room != room
+            or not frame.is_current(self, image)
+            or self.task.type not in (TaskTypes.SHIFT_ON, TaskTypes.SHIFT_OFF)
+            or not self._is_ordinary_facility_arrangement(self.task)
+            or self.low_frame_rate_mode
+            or self.recog.check_current_focus() is not False
+            or not frame.is_current(self, image)
+        ):
+            return None
+        resource, pos = self._stationary_selection_button()
+        if (
+            resource != "confirm_blue"
+            or self.find("double_confirm/main")
+            or self.find("arrange_confirm")
+            or not frame.is_current(self, image)
+            or datetime.now() - frame.capture_started_at
+            >= timedelta(milliseconds=self.performance_profile.screenshot_interval)
+        ):
+            return None
+        return pos
+
     @timed_step("confirm")
-    def tap_confirm(self, room, new_plan=None, *, training_slot=None):
+    def tap_confirm(
+        self, room, new_plan=None, *, training_slot=None, selection_frame=None
+    ):
         try:
             with ExitStack() as observation:
-                return self._tap_confirm(room, new_plan, observation, training_slot)
+                return self._tap_confirm(
+                    room, new_plan, observation, training_slot, selection_frame
+                )
         except RunOrderConfirmationUnresolved:
             # 追加观察已结束，沿用一次正常退页实读；不再获得额外等待。
             if self.find("room_detail"):
@@ -18019,12 +18048,22 @@ class BaseSchedulerSolver(
                 return
             raise
 
-    def _tap_confirm(self, room, new_plan, observation, training_slot=None):
+    def _tap_confirm(
+        self, room, new_plan, observation, training_slot=None, selection_frame=None
+    ):
         if new_plan is None:
             new_plan = {}
-        self.recog.update()
+        if selection_frame is None or training_slot is not None:
+            self.recog.update()
+        elif config.stop_mower.is_set():
+            raise MowerExit
         self._validate_coordination_commit()
         finish_mood_calculation()
+        verified_button = None
+        if selection_frame is not None and training_slot is None:
+            verified_button = self._verified_selection_button(room, selection_frame)
+            if verified_button is None:
+                self.recog.update()
         if (
             self.task.type == TaskTypes.RUN_ORDER
             and not self.task.adjusted
@@ -18069,6 +18108,7 @@ class BaseSchedulerSolver(
             submission_observed = False
             for _ in range(12):
                 if self.find("connecting"):
+                    verified_button = None
                     retry_ready = False
                     submission_observed = clicks > 0
                     wait_options = {}
@@ -18085,7 +18125,9 @@ class BaseSchedulerSolver(
                 if clicks and overview and overview_tab(self.recog.img):
                     # 先交回总览核对驻员，不能在已返回的画面上补点或退页。
                     return confirmed_at
-                if verify_slot and not clicks:
+                if verified_button is not None:
+                    pos, verified_button = verified_button, None
+                elif verify_slot and not clicks:
                     pos = self._require_training_selection(training_slot)
                 elif (
                     clicks
@@ -19846,8 +19888,8 @@ class BaseSchedulerSolver(
         fresh_room_entry=False,
         two_slot_room=False,
         selection_product=None,
-    ) -> bool | None:
-        """选择并校验目标名单；无需换人且已放弃暂选时返回 False。"""
+    ) -> _ArrangementFrame | bool | None:
+        """放弃暂选返回 False。普通换班可将最终核验帧交给紧邻的首次确认。"""
         max_swipe = 50
         task = getattr(self, "task", None)
         named_dorm_entry = (
@@ -20975,6 +21017,7 @@ class BaseSchedulerSolver(
         if room != "train" and not recovery_padding:
             # 单个训练岗位和单回临时阵容不替换房间的完整目标。
             self._update_facility_arrangement_log(room, agents)
+        verification_started_at = datetime.now()
         verified = 0 < verified_recovery_slots == len(agents)
         if len(agents) == 1 and (
             room in ("factory", "contact")
@@ -21128,6 +21171,8 @@ class BaseSchedulerSolver(
             if not verified:
                 self.reorder_selected_agents(agents, exists)
                 reordered = True
+        # 仅交接满员序号或单岗位蓝框已核实的画面。后续重排仍独立取帧。
+        verified_in_place = verified and not verified_recovery_slots
         if not verified:
             logger.debug("验证干员选择..")
             self.switch_arrange_order("技能", room)
@@ -21172,6 +21217,20 @@ class BaseSchedulerSolver(
                 if peer != name and peer in self.op_data.operators
             }
             logger.info(f"按心情升序补入{name}；读满后停止连续试住，个人上限仍强制离宿")
+
+        if (
+            verified_in_place
+            and fresh_room_entry
+            and fast_mode
+            and not choose_error
+            and not recovery_padding
+            and not preserve_dorm_occupants
+            and getattr(task, "type", None) in (TaskTypes.SHIFT_ON, TaskTypes.SHIFT_OFF)
+            and not self.low_frame_rate_mode
+        ):
+            return self._arrangement_frame(
+                room, tuple(agents), verification_started_at, task
+            )
 
     def _cancel_unchanged_dorm_selection(self):
         """放弃未提交的暂选，确认返回房间后再由调用者核对实际驻员。"""
@@ -23169,9 +23228,9 @@ class BaseSchedulerSolver(
             return False
         return self._tap_dorm_remove_button(room, index, recipient)
 
-    def _dorm_removal_frame(
-        self, room, observed, started_at, task
-    ) -> _DormRemovalFrame | None:
+    def _arrangement_frame(
+        self, room, names, started_at, task
+    ) -> _ArrangementFrame | None:
         recog = getattr(self, "recog", None)
         device = getattr(self, "device", None)
         if (
@@ -23191,18 +23250,13 @@ class BaseSchedulerSolver(
             or gray.shape != image.shape[:2]
             or not isinstance(stamp, datetime)
             or stamp < started_at
-            or len(observed) != 5
-        ):
-            return None
-        names = tuple(row["agent"] for row in observed)
-        if (
-            not all(names)
-            or len(set(names)) != 5
+            or not names
+            or not all(names)
+            or len(set(names)) != len(names)
             or names != tuple(task.plan.get(room, ()))
-            or not all(row.get("observed", True) for row in observed)
         ):
             return None
-        return _DormRemovalFrame(
+        return _ArrangementFrame(
             task=task,
             room=room,
             names=names,
@@ -23213,6 +23267,12 @@ class BaseSchedulerSolver(
             gray=gray,
             capture_started_at=stamp,
         )
+
+    def _dorm_removal_frame(self, room, observed, started_at, task):
+        if len(observed) != 5 or not all(row.get("observed", True) for row in observed):
+            return None
+        names = tuple(row["agent"] for row in observed)
+        return self._arrangement_frame(room, names, started_at, task)
 
     def _dorm_remove_position(self, room, index, resident, bottom, expected_third):
         if self.find("connecting"):
@@ -23256,7 +23316,7 @@ class BaseSchedulerSolver(
         resident,
         *,
         expected_third=None,
-        read_frame: _DormRemovalFrame | None = None,
+        read_frame: _ArrangementFrame | None = None,
     ):
         """移人前核对本人和床边按钮。第二次点击另取一帧核对第 3 人和第 5 床空位。"""
         position = None
@@ -25037,26 +25097,29 @@ class BaseSchedulerSolver(
                             selection_product = self.op_data.facility_states.get(
                                 room, {}
                             ).get("product")
-                        selection_changed = (
-                            self.choose_agent(
-                                plan[room],
-                                room,
-                                fast_mode=choose_error <= 0,
-                                preserve_dorm_occupants=recovery_ordered,
-                                choose_error=choose_error,
-                                dorm_mood_candidates=dorm_mood_candidates,
-                                fresh_room_entry=fresh_room_entry,
-                                two_slot_room=two_slot_room,
-                                selection_product=selection_product,
-                            )
-                            is not False
+                        selection = self.choose_agent(
+                            plan[room],
+                            room,
+                            fast_mode=choose_error <= 0,
+                            preserve_dorm_occupants=recovery_ordered,
+                            choose_error=choose_error,
+                            dorm_mood_candidates=dorm_mood_candidates,
+                            fresh_room_entry=fresh_room_entry,
+                            two_slot_room=two_slot_room,
+                            selection_product=selection_product,
                         )
+                        selection_changed = selection is not False
                         if selection_changed:
                             confirmation_pending = True
                             self._prepare_run_order_confirmation(room, plan[room])
                             if session := active_overview(self, room):
                                 session.pending_plan = None
-                            clicked_at = self.tap_confirm(room, new_plan)
+                            if isinstance(selection, _ArrangementFrame):
+                                clicked_at = self.tap_confirm(
+                                    room, new_plan, selection_frame=selection
+                                )
+                            else:
+                                clicked_at = self.tap_confirm(room, new_plan)
                             if (
                                 self.task.type != TaskTypes.FIAMMETTA
                                 and getattr(
