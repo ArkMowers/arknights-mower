@@ -1740,11 +1740,6 @@ function cell(day, key) {
   min-width: 0;
 }
 
-:deep(.page-header__actions) {
-  min-width: 0;
-  max-width: 100%;
-}
-
 /* ---- 概览 ---- */
 .overview {
   display: grid;
