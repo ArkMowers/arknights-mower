@@ -45,6 +45,56 @@ describe('offline preview', () => {
     expect((await client.post(path, { active: '活动方案' })).data.plan).toEqual(saved)
   })
 
+  it('keeps recycling totals and quality counts in the selected date range', async () => {
+    const data = createPreviewData({})
+    const client = axios.create({ adapter: createPreviewAdapter(data) })
+    const path = '/report/recycling_history'
+    const { data: all } = await client.get(path)
+    expect(all.total).toBe(4)
+    expect(all.qualities.reduce((sum, item) => sum + item.count, 0)).toBe(20)
+    const { today } = data.recycling
+    const { data: daily } = await client.get(path, { params: { startDate: today, endDate: today } })
+    expect(daily.records).toEqual(all.records.slice(0, 1))
+    expect(daily.materials).toHaveLength(3)
+    expect(daily.qualities).toEqual([
+      { rarity: 2, count: 3 },
+      { rarity: 3, count: 2 },
+      { rarity: 4, count: 1 }
+    ])
+    expect(daily.comparison.expected_sanity).toBeCloseTo(6 * daily.comparison.per_material)
+    expect(daily.comparison.actual_sanity).toBeLessThan(all.comparison.actual_sanity)
+    expect((await client.get(path + '?endDate=2000-01-01')).data.total).toBe(0)
+  })
+
+  it('retries one failed collection in memory and keeps the period totals', async () => {
+    vi.stubGlobal('location', { search: '?recycling=retry' })
+    const client = axios.create({ adapter: createPreviewAdapter(createPreviewData({})) })
+    const path = '/report/recycling_history'
+    const before = (await client.get(path)).data
+    const failed = before.records.find((row) => row.upload_status === 'failed')
+    const retry = path + '/' + failed.id + '/retry'
+    await client.post(retry)
+    expect(
+      (await client.get(path)).data.records.find((row) => row.id === failed.id).upload_status
+    ).toBe('pending')
+    const after = (await client.get(path)).data
+    expect(after.records.every((row) => row.upload_status === 'submitted')).toBe(true)
+    expect(after.materials).toEqual(before.materials)
+    await expect(client.post(retry)).rejects.toMatchObject({ response: { status: 409 } })
+  })
+
+  it('distinguishes an empty recycling report from a failed read', async () => {
+    const read = (mode) => {
+      vi.stubGlobal('location', { search: `?recycling=${mode}` })
+      const client = axios.create({ adapter: createPreviewAdapter(createPreviewData({})) })
+      return client.get('/report/recycling_history')
+    }
+    await expect(read('empty')).resolves.toMatchObject({
+      data: { total: 0, records: [], materials: [], qualities: [] }
+    })
+    await expect(read('error')).rejects.toMatchObject({ response: { status: 503 } })
+  })
+
   it('generates date records and ordinal rewards from the same sign-ins across a missed day', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-11-19T04:00:00Z'))

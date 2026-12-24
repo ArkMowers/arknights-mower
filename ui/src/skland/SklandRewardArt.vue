@@ -1,5 +1,5 @@
 <script setup>
-// 参照游戏内签到页的奖励格：图标居中，数量以深色角标压在右下角。
+// 月度奖励与统计共用物品图和深底数量角标。
 import SklandRewardIcon from './SklandRewardIcon.vue'
 import { number } from './statistics'
 
@@ -55,7 +55,7 @@ defineProps({
   overflow: hidden;
   padding: 0 5px;
   border-radius: 9px;
-  background: rgb(24 24 28 / 80%);
+  background: rgb(24 24 28 / 84%);
   color: #fff;
   font-size: var(--reward-art-count, 11px);
   font-variant-numeric: tabular-nums;

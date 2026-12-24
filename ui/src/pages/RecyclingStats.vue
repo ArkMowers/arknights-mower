@@ -5,6 +5,10 @@ import { computed, inject, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useConfigStore } from '@/stores/config'
 import { useResolvedTheme } from '@/composables/theme'
+import { mowerDarkCssVariables, mowerLightCssVariables } from '@/theme/mower'
+import MetricSummary from '@/components/MetricSummary.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import PageLayout from '@/components/PageLayout.vue'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
 import { createSkeletonShape, skeletonCount, skeletonList } from '@/utils/skeletonShape'
 import { format, use } from 'echarts/core'
@@ -24,6 +28,9 @@ use([CanvasRenderer, PieChart, CustomChart, TooltipComponent])
 const axios = inject('axios')
 const { theme: themePreference } = storeToRefs(useConfigStore())
 const theme = useResolvedTheme(themePreference)
+const colors = computed(() =>
+  theme.value === 'dark' ? mowerDarkCssVariables : mowerLightCssVariables
+)
 const range = ref(null)
 const dateParams = computed(() =>
   range.value ? { startDate: localDate(range.value[0]), endDate: localDate(range.value[1]) } : {}
@@ -45,7 +52,7 @@ const error = ref('')
 const exporting = ref(false)
 const exportError = ref('')
 const retrying = ref('')
-const retryError = ref('')
+const retryErrors = reactive(new Map())
 const data = ref({ total: 0, materials: [], qualities: [], records: [], comparison: null })
 const displayedQuery = ref(null)
 const initialLoading = computed(() => !displayedQuery.value && !error.value)
@@ -119,15 +126,11 @@ const chart = computed(() => {
       renderMode: 'html',
       confine: true,
       enterable: true,
-      // 深色主题下悬停卡片比页面和卡片亮一级，带浅色细边，与界面其他浮层一致。
-      ...(theme.value === 'dark'
-        ? {
-            backgroundColor: 'rgba(48, 48, 54, 0.96)',
-            borderColor: 'rgba(255, 255, 255, 0.12)',
-            borderWidth: 1,
-            textStyle: { color: 'rgba(255, 255, 255, 0.92)' }
-          }
-        : {}),
+      backgroundColor: colors.value['--mower-tooltip'],
+      borderColor: colors.value['--mower-divider'],
+      borderWidth: 1,
+      textStyle: { color: colors.value['--mower-tooltip-text'] },
+      extraCssText: `box-shadow: ${colors.value['--mower-tooltip-shadow']}`,
       formatter: ({ name, value, percent, data: slice }) => {
         const share = percent ?? Math.round((value / total) * 10000) / 100
         const materials = slice.materials
@@ -148,7 +151,7 @@ const chart = computed(() => {
         itemStyle: {
           borderRadius: 6,
           borderWidth: 3,
-          borderColor: theme.value === 'dark' ? '#252a2f' : '#ffffff'
+          borderColor: colors.value['--mower-surface']
         },
         emphasis: { scaleSize: 5 },
         data: slices
@@ -217,8 +220,39 @@ function materialColor(name) {
 const differenceText = computed(() => {
   const value = comparison.value?.difference
   if (value == null || !comparison.value?.expected_sanity) return '等待有效样本'
-  return `${value >= 0 ? '高于' : '低于'}预期 ${percent(Math.abs(value) / comparison.value.expected_sanity)}`
+  if (value === 0) return '与期望相同'
+  return `${value > 0 ? '高于' : '低于'}预期 ${percent(Math.abs(value) / comparison.value.expected_sanity)}`
 })
+const metrics = computed(() => [
+  {
+    label: '累计获得材料',
+    value: number(quantity.value, 0),
+    unit: '个',
+    note: displayedQuery.value
+      ? data.value.total + ' 次收取 · ' + (displayedQuery.value.startDate ? '所选日期' : '全时段')
+      : null
+  },
+  {
+    label: '总理智收益',
+    value: number(comparison.value?.actual_sanity),
+    unit: '理智',
+    note: '按当前材料价值折算',
+    highlight: true
+  },
+  {
+    label: '理论期望收益',
+    value: number(comparison.value?.expected_sanity),
+    unit: '理智',
+    note: '相同件数的长期期望'
+  },
+  {
+    label: '与期望的差额',
+    value: (comparison.value?.difference > 0 ? '+' : '') + number(comparison.value?.difference),
+    unit: '理智',
+    note: displayedQuery.value ? differenceText.value : null,
+    highlight: comparison.value?.difference > 0
+  }
+])
 async function load(resetRefresh = true) {
   if (disposed) return
   clearTimeout(refreshTimer)
@@ -234,6 +268,9 @@ async function load(resetRefresh = true) {
     if (version === requestVersion) {
       displayedQuery.value = params
       data.value = response.data
+      for (const row of data.value.records) {
+        if (row.upload_status !== 'failed') retryErrors.delete(row.id)
+      }
       if (
         refreshesRemaining > 0 &&
         data.value.records.some((row) => ['pending', 'waiting'].includes(row.upload_status))
@@ -263,13 +300,13 @@ async function load(resetRefresh = true) {
 async function retryUpload(row) {
   if (disposed || retrying.value || row.upload_status !== 'failed') return
   retrying.value = row.id
-  retryError.value = ''
+  retryErrors.delete(row.id)
   try {
     await axios.post(
       `${import.meta.env.VITE_HTTP_URL}/report/recycling_history/${encodeURIComponent(row.id)}/retry`
     )
   } catch (error) {
-    retryError.value = error.response?.data?.error || '重试上传未能启动，请稍后再试'
+    retryErrors.set(row.id, error.response?.data?.error || '重试上传未能启动，请稍后再试')
   } finally {
     retrying.value = ''
     await load()
@@ -321,37 +358,57 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="recycling-page" :class="{ dark: theme === 'dark' }">
-    <header class="page-heading">
-      <div class="heading-copy">
-        <div class="title-line">
-          <span class="heading-icon"><n-icon :component="CubeOutline" /></span>
-          <h1>回收站材料统计</h1>
-        </div>
-        <p>收取记录、材料品质与理智收益</p>
+  <PageLayout class="recycling-page" max-width="1008px">
+    <template #header>
+      <div class="record-heading">
+        <span class="heading-icon" aria-hidden="true"><n-icon :component="CubeOutline" /></span>
+        <PageHeader>
+          回收站材料统计
+          <template v-if="initialLoading || displayedQuery" #context>
+            <span
+              v-if="initialLoading"
+              class="skeleton-bone skeleton-text"
+              style="--skeleton-w: 14em"
+            />
+            <span v-else>{{ comparison?.valuation?.source || '材料价值未读取' }}</span>
+            <SessionLink class="valuation-link" :to="incomeSettingsLink"
+              >管理材料价值与基报算法</SessionLink
+            >
+          </template>
+          <template #actions>
+            <n-date-picker
+              v-model:value="range"
+              class="date-filter"
+              type="daterange"
+              clearable
+              @update:value="changeRange"
+            />
+            <n-button
+              secondary
+              :loading="exporting"
+              :disabled="loading"
+              title="导出当前统计范围的全部记录与收益统计"
+              @click="exportExcel"
+            >
+              <template #icon><n-icon :component="DownloadOutline" /></template>
+              导出 Excel
+            </n-button>
+            <n-button
+              quaternary
+              circle
+              size="small"
+              :loading="loading"
+              aria-label="刷新回收站统计"
+              title="刷新回收站统计"
+              @click="load()"
+            >
+              <template #icon><n-icon :component="RefreshOutline" /></template>
+            </n-button>
+          </template>
+        </PageHeader>
       </div>
-      <div class="filters">
-        <n-date-picker
-          v-model:value="range"
-          type="daterange"
-          clearable
-          @update:value="changeRange"
-        />
-        <n-button secondary :loading="loading" class="refresh-button" @click="load"
-          ><template #icon><n-icon :component="RefreshOutline" /></template>刷新</n-button
-        >
-        <n-button
-          secondary
-          :loading="exporting"
-          :disabled="loading"
-          class="refresh-button"
-          title="导出当前统计范围的全部记录与收益统计"
-          @click="exportExcel"
-          ><template #icon><n-icon :component="DownloadOutline" /></template>导出 Excel</n-button
-        >
-      </div>
-    </header>
-    <n-alert v-if="error" type="error" class="notice"
+    </template>
+    <n-alert v-if="error" type="error"
       >{{ error
       }}<template v-if="displayedQuery"
         >。当前显示
@@ -362,83 +419,31 @@ onUnmounted(() => {
         }}的第 {{ displayedQuery.page }} 页。</template
       ></n-alert
     >
-    <n-alert v-if="exportError" type="error" class="notice">{{ exportError }}</n-alert>
-    <section class="valuation-panel valuation-source">
-      <span v-if="initialLoading"
-        ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 14em"
-      /></span>
-      <span v-else>{{ comparison?.valuation?.source || '材料价值未读取' }}</span>
-      <SessionLink :to="incomeSettingsLink">管理材料价值与基报算法</SessionLink>
-    </section>
+    <n-alert v-if="exportError" type="error">{{ exportError }}</n-alert>
     <n-alert
       v-if="comparison?.unknown_collections || comparison?.unknown_materials.length"
       type="warning"
-      class="notice"
     >
       存在 {{ comparison.unknown_collections }} 条未完整识别的记录<span
         v-if="comparison.unknown_materials.length"
         >，未定价材料：{{ comparison.unknown_materials.join('、') }}</span
       >。材料汇总仅含已识别数量，总理智收益和预期对比暂不计算。
     </n-alert>
-    <n-alert v-if="comparison?.unmodeled_materials?.length" type="warning" class="notice">
+    <n-alert v-if="comparison?.unmodeled_materials?.length" type="warning">
       以下材料尚未加入概率表：{{
         comparison.unmodeled_materials.join('、')
       }}。已导入价格可用于实际收益；期望收益对比暂不计算，等待概率表更新。
     </n-alert>
-    <!-- 骨架用读完后的同一套卡片和标题，数据处是占位块；收取明细、品质行和材料汇总的行数
-         按上次读到的结果。 -->
+    <!-- 保留标题和读数标签，收取明细、品质行和材料汇总按上次的行数占位。 -->
     <LoadingSkeleton v-if="initialLoading" label="正在读取回收站统计">
-      <div class="metrics">
-        <section class="metric">
-          <span class="metric-label">累计获得材料</span>
-          <div class="metric-value">
-            <span class="skeleton-bone skeleton-text" style="--skeleton-w: 1.6em" /><small
-              >个</small
-            >
-          </div>
-          <span class="metric-note"
-            ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 1.4em" /> 次收取 ·
-            {{ range ? '所选日期' : '全时段' }}</span
-          >
-        </section>
-        <section class="metric">
-          <span class="metric-label">总理智收益</span>
-          <div class="metric-value">
-            <span class="skeleton-bone skeleton-text" style="--skeleton-w: 2.2em" /><small
-              >理智</small
-            >
-          </div>
-          <span class="metric-note">按实际材料及当前保存价值折算</span>
-        </section>
-        <section class="metric">
-          <span class="metric-label">理论期望收益</span>
-          <div class="metric-value">
-            <span class="skeleton-bone skeleton-text" style="--skeleton-w: 2.2em" /><small
-              >理智</small
-            >
-          </div>
-          <span class="metric-note">与实际相同材料总数的长期期望</span>
-        </section>
-        <section class="metric">
-          <span class="metric-label">与期望的差额</span>
-          <div class="metric-value">
-            <span class="skeleton-bone skeleton-text" style="--skeleton-w: 2.2em" /><small
-              >理智</small
-            >
-          </div>
-          <span class="metric-note"
-            ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 6em"
-          /></span>
-        </section>
-      </div>
+      <MetricSummary class="metrics" :items="metrics" placeholder />
       <div class="statistics">
         <section class="surface history-panel">
           <div class="section-heading">
             <div>
               <h2>收取明细</h2>
-              <p>收取时刻、进驻干员与实际获得材料</p>
             </div>
-            <span class="count-badge"
+            <span class="record-count"
               ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 1.2em" /> 条记录</span
             >
           </div>
@@ -447,11 +452,13 @@ onUnmounted(() => {
               <div class="timeline-dot"></div>
               <div class="collection-body">
                 <time
-                  ><n-icon :component="TimeOutline" /><span
-                    ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 8em" /></span
+                  ><n-icon aria-hidden="true" :component="TimeOutline" />
+                  <span><span class="skeleton-bone skeleton-text" style="--skeleton-w: 8em" /></span
                 ></time>
                 <div class="operators">
-                  <n-icon :component="PersonOutline" /><span class="operator-label">进驻干员</span
+                  <n-icon aria-hidden="true" :component="PersonOutline" /><span
+                    class="operator-label"
+                    >进驻干员</span
                   ><span v-for="name in 2" :key="name" class="operator-name"
                     ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 2.4em"
                   /></span>
@@ -484,7 +491,7 @@ onUnmounted(() => {
                 <h2>材料品质分布</h2>
                 <p>悬停扇区或下方品质行，查看材料明细</p>
               </div>
-              <n-icon :component="LeafOutline" class="section-icon" />
+              <n-icon :component="LeafOutline" class="section-icon" aria-hidden="true" />
             </div>
             <div v-if="skeletonShape.records" class="donut-wrap">
               <span class="skeleton-bone recycling-skeleton__donut" />
@@ -531,47 +538,15 @@ onUnmounted(() => {
       </div>
     </LoadingSkeleton>
     <n-spin v-else-if="displayedQuery" :show="loading">
-      <div class="metrics">
-        <section class="metric">
-          <span class="metric-label">累计获得材料</span>
-          <div class="metric-value">{{ number(quantity, 0) }}<small>个</small></div>
-          <span class="metric-note"
-            >{{ data.total }} 次收取 · {{ displayedQuery.startDate ? '所选日期' : '全时段' }}</span
-          >
-        </section>
-        <section class="metric">
-          <span class="metric-label">总理智收益</span>
-          <div class="metric-value accent">
-            {{ number(comparison?.actual_sanity) }}<small>理智</small>
-          </div>
-          <span class="metric-note">按实际材料及当前保存价值折算</span>
-        </section>
-        <section class="metric">
-          <span class="metric-label">理论期望收益</span>
-          <div class="metric-value">
-            {{ number(comparison?.expected_sanity) }}<small>理智</small>
-          </div>
-          <span class="metric-note">与实际相同材料总数的长期期望</span>
-        </section>
-        <section class="metric">
-          <span class="metric-label">与期望的差额</span>
-          <div class="metric-value" :class="{ accent: comparison?.difference > 0 }">
-            {{ comparison?.difference > 0 ? '+' : '' }}{{ number(comparison?.difference)
-            }}<small>理智</small>
-          </div>
-          <span class="metric-note">{{ differenceText }}</span>
-        </section>
-      </div>
+      <MetricSummary class="metrics" :items="metrics" />
       <div class="statistics">
         <section class="surface history-panel">
           <div class="section-heading">
             <div>
               <h2>收取明细</h2>
-              <p>收取时刻、进驻干员与实际获得材料</p>
             </div>
-            <span class="count-badge">{{ data.total }} 条记录</span>
+            <span class="record-count">{{ data.total }} 条记录</span>
           </div>
-          <n-alert v-if="retryError" type="error" class="notice">{{ retryError }}</n-alert>
           <n-scrollbar style="max-height: 600px" class="history">
             <n-empty
               v-if="!data.records.length"
@@ -580,11 +555,17 @@ onUnmounted(() => {
               ><template #icon><n-icon :component="CubeOutline" /></template
             ></n-empty>
             <article v-for="row in data.records" :key="row.id" class="collection">
-              <div class="timeline-dot"></div>
+              <div class="timeline-dot" :data-status="row.upload_status"></div>
               <div class="collection-body">
-                <time><n-icon :component="TimeOutline" />{{ formatTime(row.collected_at) }}</time>
+                <time
+                  ><n-icon aria-hidden="true" :component="TimeOutline" />{{
+                    formatTime(row.collected_at)
+                  }}</time
+                >
                 <div class="operators">
-                  <n-icon :component="PersonOutline" /><span class="operator-label">进驻干员</span
+                  <n-icon aria-hidden="true" :component="PersonOutline" /><span
+                    class="operator-label"
+                    >进驻干员</span
                   ><span v-if="row.operators === null" class="muted">未识别</span
                   ><span v-else-if="!row.operators.length" class="muted">无人进驻</span
                   ><span v-for="name in row.operators || []" :key="name" class="operator-name">{{
@@ -602,7 +583,7 @@ onUnmounted(() => {
                       <img
                         v-if="!failedIcons.has(name)"
                         :src="publicAsset(`/depot/${encodeURIComponent(name)}.webp`)"
-                        :alt="name"
+                        alt=""
                         loading="lazy"
                         @error="failedIcons.add(name)"
                       /><span v-else>◇</span>
@@ -627,10 +608,18 @@ onUnmounted(() => {
                     secondary
                     :loading="retrying === row.id"
                     :disabled="Boolean(retrying)"
+                    :aria-label="'重试上传 ' + formatTime(row.collected_at) + ' 的收取记录'"
                     @click="retryUpload(row)"
                     >重试上传</n-button
                   >
                 </div>
+                <p
+                  v-if="row.upload_status === 'failed' && retryErrors.has(row.id)"
+                  role="alert"
+                  class="retry-error"
+                >
+                  {{ retryErrors.get(row.id) }}
+                </p>
               </div>
             </article>
           </n-scrollbar>
@@ -651,7 +640,7 @@ onUnmounted(() => {
                 <h2>材料品质分布</h2>
                 <p>悬停扇区或下方品质行，查看材料明细</p>
               </div>
-              <n-icon :component="LeafOutline" class="section-icon" />
+              <n-icon :component="LeafOutline" class="section-icon" aria-hidden="true" />
             </div>
             <div v-if="quantity" class="donut-wrap">
               <v-chart
@@ -732,10 +721,10 @@ onUnmounted(() => {
         <n-collapse
           class="model-collapse"
           :theme-overrides="{
-            titleTextColor: 'var(--ink)',
-            textColor: 'var(--muted)',
-            arrowColor: 'var(--muted)',
-            dividerColor: 'var(--line)',
+            titleTextColor: 'var(--mower-text)',
+            textColor: 'var(--mower-text-secondary)',
+            arrowColor: 'var(--mower-text-secondary)',
+            dividerColor: 'var(--mower-divider)',
             titleFontSize: '13px',
             fontSize: '12px'
           }"
@@ -780,33 +769,62 @@ onUnmounted(() => {
         </n-collapse>
       </section>
     </n-spin>
-  </div>
+  </PageLayout>
 </template>
 
 <style scoped>
-.valuation-panel {
-  margin-bottom: 18px;
-  padding: 18px 22px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: calc(16px * var(--mower-corner-scale));
+.recycling-page {
+  container: recycling / inline-size;
+  --record-soft: color-mix(in srgb, var(--mower-primary) 4%, var(--mower-surface));
+  --record-gap: clamp(12px, 2vw, 20px);
+  --record-radius: calc(16px * var(--mower-corner-scale));
+  font-variant-numeric: tabular-nums;
+}
+.record-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding-block: 6px;
+}
+.record-heading .page-header {
+  min-width: 0;
+}
+.heading-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  font-size: 25px;
+  color: var(--mower-primary-ink);
+  background: var(--record-soft);
+  border-radius: calc(13px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
 }
-.valuation-source,
+.date-filter {
+  width: 285px;
+  max-width: 100%;
+}
 .calculator-results span {
-  color: var(--muted);
+  color: var(--mower-text-secondary);
   font-size: 13px;
   line-height: 1.8;
 }
-.valuation-source {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin: 12px 0;
+.valuation-link {
+  color: var(--mower-primary-ink);
+  text-underline-offset: 3px;
+}
+.retry-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--mower-error-ink);
+  font-size: var(--caption-size);
+  overflow-wrap: anywhere;
 }
 .calculator-results {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin: 18px 0;
 }
@@ -818,144 +836,36 @@ onUnmounted(() => {
 }
 .calculator-results strong {
   font-size: 19px;
-  color: var(--ink);
+  color: var(--mower-text);
   overflow-wrap: anywhere;
 }
 .calculator-results small {
-  font-size: 12px;
+  font-size: var(--caption-size);
   font-weight: 400;
-}
-@media (max-width: 800px) {
-  .calculator-results {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 480px) {
-  .valuation-panel {
-    padding: 16px;
-  }
-}
-.recycling-page {
-  --surface: #fff;
-  --ink: #25333c;
-  --muted: #7c8991;
-  --soft: #f5f8f7;
-  --line: rgba(27, 51, 42, 0.08);
-  --accent: #238570;
-  width: 100%;
-  min-width: 0;
-  max-width: 932px;
-  box-sizing: border-box;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
-  padding: 8px 0 28px;
-}
-.recycling-page.dark {
-  --surface: #252a2f;
-  --ink: #e1e8eb;
-  --muted: #9aa6ad;
-  --soft: #2c3237;
-  --line: rgba(255, 255, 255, 0.08);
-  --accent: #72cdb2;
-}
-.page-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 26px;
-}
-.title-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.heading-icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: calc(13px * var(--mower-corner-scale));
-  corner-shape: var(--mower-corner-shape);
-  background: var(--soft);
-  color: var(--accent);
-  font-size: 25px;
-}
-h1 {
-  font-size: 25px;
-  line-height: 1.3;
-  margin: 0;
-  font-weight: 650;
-  text-wrap: balance;
-  letter-spacing: -0.6px;
-}
-.heading-copy p {
-  margin: 9px 0 0 54px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.filters {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.refresh-button {
-  min-height: 40px;
-  transition: transform 0.15s;
-}
-.refresh-button:active {
-  transform: scale(0.96);
-}
-.notice {
-  margin-bottom: 18px;
 }
 .metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 22px;
+  margin-bottom: var(--record-gap);
 }
-.metric,
+.metrics :deep(dl) {
+  gap: var(--record-gap);
+}
+.metrics :deep(dl > div),
 .surface {
-  background: var(--surface);
-  border-radius: calc(16px * var(--mower-corner-scale));
+  min-width: 0;
+  background: var(--mower-surface);
+  border-radius: var(--record-radius);
   corner-shape: var(--mower-corner-shape);
-  box-shadow:
-    0 2px 8px rgba(0, 0, 0, 0.025),
-    0 0 0 1px var(--line);
+  border: 1px solid var(--mower-divider);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 2.5%);
 }
-.metric {
-  padding: 22px 24px;
+.surface {
+  padding: clamp(16px, 2.3cqi, 24px);
 }
-.metric-label {
-  font-size: 13px;
-  color: var(--muted);
-}
-.metric-value {
-  font-size: 32px;
+.metrics :deep(dd:first-of-type) {
+  margin: 7px 0 5px;
   font-weight: 650;
-  letter-spacing: -0.7px;
-  margin: 9px 0 7px;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
+  font-size: clamp(23px, 3.15cqi, 32px);
 }
-.metric-value small {
-  display: inline-block;
-  font-size: 12px;
-  font-weight: 400;
-  margin-left: 8px;
-  color: var(--muted);
-  letter-spacing: 0;
-}
-.metric-note {
-  font-size: 12px;
-  color: var(--muted);
-}
-.accent {
-  color: var(--accent);
-}
-/* 第一次读取时的骨架：收取明细与读完后同样限高，品质图是圆形占位。 */
 .recycling-skeleton__history {
   max-height: 600px;
   overflow: hidden;
@@ -973,12 +883,8 @@ h1 {
 .statistics {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: 22px;
+  gap: var(--record-gap);
   align-items: start;
-}
-.surface {
-  padding: 24px;
-  min-width: 0;
 }
 .section-heading {
   display: flex;
@@ -988,18 +894,18 @@ h1 {
   margin-bottom: 18px;
 }
 h2 {
-  font-size: 16px;
+  font-size: var(--section-title-size);
   margin: 0;
   font-weight: 600;
 }
 .section-heading p {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: var(--caption-size);
+  color: var(--mower-supporting-ink);
   margin: 5px 0 0;
 }
-.count-badge {
-  background: var(--soft);
-  color: var(--muted);
+.record-count {
+  background: var(--record-soft);
+  color: var(--mower-supporting-ink);
   font-size: 12px;
   padding: 5px 10px;
   border-radius: calc(8px * var(--mower-corner-scale));
@@ -1008,22 +914,22 @@ h2 {
 }
 .section-icon {
   font-size: 22px;
-  color: var(--accent);
+  color: var(--mower-primary-ink);
 }
 .collection {
   position: relative;
   display: flex;
   gap: 18px;
-  padding: 20px 10px 22px 3px;
+  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-xl) 3px;
 }
 .collection::before {
   content: '';
   position: absolute;
   left: 6px;
-  top: 31px;
-  bottom: -21px;
+  top: 20px;
+  bottom: -16px;
   width: 1px;
-  background: var(--line);
+  background: var(--mower-divider);
 }
 .collection:last-child::before {
   display: none;
@@ -1033,41 +939,58 @@ h2 {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--mower-border);
   margin-top: 8px;
-  box-shadow: 0 0 0 4px var(--soft);
+  box-shadow: 0 0 0 4px var(--mower-control-surface);
+}
+.timeline-dot[data-status='submitted'] {
+  background: var(--mower-primary);
+}
+.timeline-dot[data-status='failed'] {
+  background: var(--mower-error);
+}
+.timeline-dot:is([data-status='waiting'], [data-status='pending']) {
+  background: var(--mower-warning);
 }
 .collection-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-sm) var(--spacing-md);
   min-width: 0;
   flex: 1;
 }
 time {
   display: flex;
-  gap: 7px;
+  gap: 6px;
   align-items: center;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
-time .n-icon {
-  color: var(--muted);
-  font-size: 15px;
+.collection-body > :is(.operators, .materials, .muted) {
+  grid-column: 1 / -1;
 }
 .operators {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 7px;
-  margin: 12px 0;
-  font-size: 12px;
+  margin: 0;
+  font-size: var(--caption-size);
 }
-.operators > .n-icon,
+time .n-icon,
+.operators .n-icon {
+  font-size: 15px;
+  color: var(--mower-supporting-ink);
+}
 .operator-label,
 .muted {
-  color: var(--muted);
+  color: var(--mower-supporting-ink);
 }
 .operator-name {
   padding: 3px 8px;
-  background: var(--soft);
+  background: var(--record-soft);
   border-radius: calc(6px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
 }
@@ -1077,70 +1000,71 @@ time .n-icon {
   flex-wrap: wrap;
 }
 .upload-state {
+  grid-area: 1 / 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-top: 10px;
-  font-size: 12px;
+  margin: 0;
+  font-size: var(--caption-size);
 }
 .upload-label {
-  color: var(--muted);
+  color: var(--mower-supporting-ink);
 }
 .upload-label.submitted {
-  color: var(--accent);
+  color: var(--mower-success-ink);
 }
 .upload-label.failed {
-  color: #d35454;
-}
-.dark .upload-label.failed {
-  color: #f28b82;
+  color: var(--mower-error-ink);
 }
 .material-chip {
   display: flex;
   align-items: center;
-  gap: 7px;
+  max-width: 100%;
+  gap: 6px;
   border-radius: calc(10px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
-  background: var(--soft);
+  background: var(--record-soft);
   padding: 5px 10px 5px 5px;
   font-size: 12px;
-  border-left: 2px solid var(--quality);
+  border-left: 2px solid var(--quality, transparent);
 }
 .material-icon {
   display: grid;
   place-items: center;
+  flex: none;
   width: 34px;
   height: 34px;
   border-radius: calc(6px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
-  background: var(--surface);
+  background: var(--mower-surface);
 }
 .material-icon img {
   width: 32px;
   height: 32px;
   object-fit: contain;
-  outline: 1px solid rgba(0, 0, 0, 0.1);
+  outline: 1px solid var(--mower-divider);
   border-radius: calc(6px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
 }
-.dark .material-icon img {
-  outline-color: rgba(255, 255, 255, 0.1);
+.material-chip > span {
+  overflow-wrap: anywhere;
 }
 .material-chip strong {
+  white-space: nowrap;
   font-weight: 600;
-  margin-left: 4px;
 }
 .pagination {
   display: flex;
   justify-content: center;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--mower-divider);
   padding-top: 20px;
   margin-top: 12px;
 }
 .right-column {
   display: grid;
-  gap: 22px;
+  min-width: 0;
+  gap: var(--record-gap);
 }
 .donut-wrap {
   height: 255px;
@@ -1181,7 +1105,7 @@ time .n-icon {
   cursor: help;
 }
 .quality-row:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--mower-primary-ink);
   outline-offset: 2px;
   border-radius: calc(4px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
@@ -1201,8 +1125,8 @@ time .n-icon {
   line-height: 1.25;
 }
 .donut-center span {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--mower-supporting-ink);
+  font-size: var(--caption-size);
   margin-top: 3px;
 }
 .quality-table-head,
@@ -1213,17 +1137,17 @@ time .n-icon {
   gap: 8px;
 }
 .quality-table-head {
-  font-size: 11px;
-  color: var(--muted);
+  font-size: var(--caption-size);
+  color: var(--mower-supporting-ink);
   padding: 11px 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--mower-divider);
 }
 .quality-table-head > :not(:first-child),
 .quality-row > :not(:first-child) {
   text-align: right;
 }
 .quality-row {
-  font-size: 12px;
+  font-size: var(--caption-size);
   padding: 12px 0;
 }
 .quality-row i,
@@ -1237,9 +1161,9 @@ time .n-icon {
 .quality-row small {
   display: inline-block;
   min-width: 57px;
-  color: var(--muted);
+  color: var(--mower-supporting-ink);
   margin-left: 8px;
-  font-size: 11px;
+  font-size: var(--caption-size);
 }
 .material-totals {
   max-height: 220px;
@@ -1250,8 +1174,8 @@ time .n-icon {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 0;
-  font-size: 12px;
-  border-bottom: 1px solid var(--line);
+  font-size: var(--caption-size);
+  border-bottom: 1px solid var(--mower-divider);
 }
 .total-row:last-child {
   border: none;
@@ -1261,13 +1185,13 @@ time .n-icon {
 }
 .model-note {
   margin: 24px 2px 0;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--mower-supporting-ink);
+  font-size: var(--caption-size);
   overflow-wrap: anywhere;
 }
 .model-note h3 {
   margin: 0;
-  color: var(--ink);
+  color: var(--mower-text);
   font-size: 15px;
   font-weight: 600;
 }
@@ -1280,14 +1204,14 @@ time .n-icon {
 }
 .model-collapse {
   padding-top: 4px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--mower-divider);
 }
 .model-details {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px 28px;
   padding: 18px;
-  background: var(--soft);
+  background: var(--mower-control-surface);
   border-radius: calc(12px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
 }
@@ -1296,7 +1220,7 @@ time .n-icon {
 }
 .model-details h4 {
   margin: 0 0 8px;
-  color: var(--ink);
+  color: var(--mower-text);
   font-size: 13px;
   font-weight: 600;
 }
@@ -1309,9 +1233,9 @@ time .n-icon {
 .model-sources {
   grid-column: 1 / -1;
   padding-top: 16px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--mower-divider);
 }
-@media (max-width: 600px) {
+@container recycling (max-width: 600px) {
   .model-details {
     grid-template-columns: minmax(0, 1fr);
     gap: 18px;
@@ -1324,55 +1248,93 @@ time .n-icon {
 .empty-chart {
   padding: 85px 0;
 }
-@media (max-width: 1100px) {
-  .metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container recycling (max-width: 840px) {
+  .heading-icon {
+    display: none;
   }
-  .page-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 18px;
+  .record-heading :deep(.page-header__heading) {
+    flex-basis: 100%;
   }
 }
-@media (max-width: 850px) {
+@container recycling (max-width: 780px) {
   .statistics {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 540px) {
-  h1 {
-    font-size: 22px;
-  }
-  .filters {
-    flex-wrap: wrap;
+@container recycling (max-width: 510px) {
+  .date-filter {
     width: 100%;
-  }
-  .filters :deep(.n-date-picker) {
-    width: 100%;
-  }
-  .metric {
-    padding: 17px;
-  }
-  .metric-value {
-    font-size: 25px;
-  }
-  .metrics {
-    gap: 12px;
   }
   .surface {
-    padding: 18px;
+    padding: 14px;
+  }
+  .metrics :deep(dl) {
+    gap: 8px;
+  }
+  .metrics :deep(dd:first-of-type) {
+    font-size: 22px;
+  }
+  .materials {
+    gap: 6px;
+  }
+  .material-chip {
+    gap: 5px;
+    padding: 4px 7px 4px 4px;
+  }
+  .material-icon,
+  .material-icon img {
+    width: 28px;
+    height: 28px;
+  }
+  time .n-icon,
+  .operators .n-icon {
+    display: none;
+  }
+  time {
+    font-size: 13px;
+  }
+  .collection-body {
+    align-items: start;
+    gap: var(--spacing-xs) var(--spacing-sm);
+  }
+  time,
+  .upload-label {
+    line-height: 22px;
+  }
+  .upload-state {
+    gap: 5px;
+    max-width: 115px;
+    justify-content: flex-end;
+  }
+  .calculator-results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .collection {
     gap: 12px;
+  }
+  .quality-table-head,
+  .quality-row {
+    grid-template-columns: 1fr 1.15fr 0.85fr;
+    gap: 4px;
   }
   .quality-row small {
     margin-left: 4px;
     min-width: 48px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .refresh-button {
-    transition: none;
+@container recycling (max-width: 350px) {
+  .history-panel {
+    padding-inline: 10px;
+  }
+  .collection {
+    padding-right: 4px;
+    gap: 9px;
+  }
+  time {
+    font-size: 12px;
+  }
+  .upload-state .n-button {
+    padding-inline: 5px;
   }
 }
 </style>
