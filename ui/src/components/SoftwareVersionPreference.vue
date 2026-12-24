@@ -30,7 +30,7 @@ onMounted(() => void gui.load())
   <SettingsRow
     class="software-version-preference"
     label="软件版本显示"
-    description="侧栏中 Mower 版本的显示方式：完整的版本号，或者它属于哪种版本。"
+    description="在侧栏显示版本号或版本类型。"
     data-settings-keywords="软件版本 类型 源码部署 source alpha 公测版 nightly 开发版 stable 正式版"
   >
     <SettingsSegmented

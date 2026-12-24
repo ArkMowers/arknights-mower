@@ -186,17 +186,15 @@ onUnmounted(() => {
       <div class="settings-group-heading">
         <h3 id="process-title" class="settings-group-title">进程</h3>
         <p class="settings-group-description">
-          只影响当前实例{{ info?.name ? `（${info.name}）` : '' }}，其他实例和多开管理器不受影响。
+          以下操作仅影响当前实例{{ info?.name ? `（${info.name}）` : '' }}。
         </p>
       </div>
     </header>
     <div class="settings-group-surface">
       <div v-if="effectiveRunning" class="settings-row" data-settings-label="重启续接">
         <div class="settings-row-text">
-          <div class="settings-row-label">重启续接</div>
-          <div class="settings-row-description">
-            保存当前配置后重启当前实例，保留任务队列继续运行。修改了需要重启才生效的设置时使用。
-          </div>
+          <div class="settings-row-label">保留任务队列</div>
+          <div class="settings-row-description">保存配置并重启，继续执行原队列中的任务。</div>
         </div>
         <div class="settings-row-control">
           <n-popconfirm
@@ -204,19 +202,23 @@ onUnmounted(() => {
             @positive-click="submit('restart_resume')"
           >
             <template #trigger>
-              <n-button type="primary" :disabled="busy || savesPaused || !info?.supported">
+              <n-button
+                type="primary"
+                secondary
+                :disabled="busy || savesPaused || !info?.supported"
+              >
                 重启续接
               </n-button>
             </template>
-            保存当前配置后重启当前实例，并保留任务队列继续运行。
+            保存配置并重启当前实例，继续执行原队列中的任务。
           </n-popconfirm>
         </div>
       </div>
       <div v-if="!props.resumeOnly" class="settings-row" data-settings-label="重启 Mower 进程">
         <div class="settings-row-text">
-          <div class="settings-row-label">重启 Mower 进程</div>
+          <div class="settings-row-label">重置运行缓存</div>
           <div class="settings-row-description">
-            保留名称、数据目录、端口和启动参数。正在运行的任务会重置运行缓存后重新开始。
+            重启后，当前任务从头开始。实例名称、数据目录、端口和启动参数不变。
           </div>
         </div>
         <div class="settings-row-control">
@@ -229,14 +231,14 @@ onUnmounted(() => {
                 重启 Mower 进程
               </n-button>
             </template>
-            重启当前实例，保留名称、数据目录、端口和启动参数；原本运行中的任务将重置运行缓存后重新开始。
+            重启当前实例并重置运行缓存。当前任务从头开始，实例名称、数据目录、端口和启动参数不变。
           </n-popconfirm>
         </div>
       </div>
       <div v-if="!props.resumeOnly" class="settings-row" data-settings-label="结束 Mower 进程">
         <div class="settings-row-text">
-          <div class="settings-row-label">结束 Mower 进程</div>
-          <div class="settings-row-description">正常停止当前任务并结束此实例，网页连接将断开。</div>
+          <div class="settings-row-label">关闭当前实例</div>
+          <div class="settings-row-description">停止当前任务并结束进程，网页连接将断开。</div>
         </div>
         <div class="settings-row-control">
           <n-popconfirm
@@ -248,16 +250,16 @@ onUnmounted(() => {
                 结束 Mower 进程
               </n-button>
             </template>
-            正常停止当前任务并结束此实例，网页连接将断开。
+            停止当前任务并结束进程，网页连接将断开。
           </n-popconfirm>
         </div>
       </div>
       <p v-if="props.resumeOnly && !effectiveRunning" class="settings-block process-control-idle">
-        当前没有运行中的任务，无需重启续接。
+        当前无运行中的任务，无需重启续接。
       </p>
       <div v-if="savesPaused" class="settings-note settings-note--warning" role="note">
         <div class="settings-note-body">
-          配置自动保存已暂停。配置导入或进程操作结束后，请刷新页面重新读取配置再编辑。
+          自动保存已暂停。导入或进程操作完成后，请刷新页面再编辑。
         </div>
         <div v-if="!busy" class="settings-note-action">
           <n-button size="small" @click="reload">刷新页面</n-button>
@@ -276,6 +278,11 @@ onUnmounted(() => {
 </template>
 
 <style>
+.process-control .settings-row-control .n-button {
+  width: 144px;
+  max-width: 100%;
+}
+
 .process-control-idle {
   margin: 0;
   color: var(--mower-text-muted);

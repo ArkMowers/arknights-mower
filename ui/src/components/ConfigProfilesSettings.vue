@@ -27,7 +27,7 @@ function openProfile(action) {
       <div class="settings-group-heading">
         <h3 id="profiles-title" class="settings-group-title">档案</h3>
         <p class="settings-group-description">
-          一份档案保存一整套设置、排班和本地数据。新建、切换和重命名档案在标题栏的“档案”菜单中。
+          每份档案独立保存设置、排班和本地数据。可在标题栏的“档案”菜单中新建、切换或重命名。
         </p>
       </div>
     </header>
@@ -42,7 +42,7 @@ function openProfile(action) {
         <div class="settings-row-text">
           <div class="settings-row-label">从 ZIP 导入</div>
           <div class="settings-row-description">
-            创建一份新档案并切换过去；导入时可以选择保留当前档案的哪些内容，其余来自 ZIP。
+            从 ZIP 新建档案并切换至该档案。可选择保留当前档案的部分内容。
           </div>
         </div>
         <div class="settings-row-control">
@@ -52,9 +52,7 @@ function openProfile(action) {
       <div class="settings-row" data-settings-label="导出当前档案">
         <div class="settings-row-text">
           <div class="settings-row-label">导出为 ZIP</div>
-          <div class="settings-row-description">
-            把当前档案的设置、排班和本地数据打包，便于迁移或分享给另一台电脑。
-          </div>
+          <div class="settings-row-description">导出当前档案的设置、排班和本地数据。</div>
         </div>
         <div class="settings-row-control">
           <n-button :disabled="exportDisabled" @click="openProfile('export')"

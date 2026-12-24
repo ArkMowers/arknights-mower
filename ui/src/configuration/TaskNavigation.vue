@@ -200,7 +200,7 @@ onBeforeUnmount(() => observer?.disconnect())
 .task-nav-heading {
   margin: 0;
   padding: 4px 10px;
-  color: var(--mower-text-muted);
+  color: var(--mower-supporting-ink);
   font-size: 12px;
   font-weight: 600;
   line-height: 20px;
@@ -237,7 +237,7 @@ onBeforeUnmount(() => observer?.disconnect())
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   box-sizing: border-box;
   min-width: 0;
   min-height: 48px;
@@ -257,8 +257,8 @@ onBeforeUnmount(() => observer?.disconnect())
   flex: 0 0 28px;
   align-items: center;
   justify-content: center;
-  align-self: flex-start;
   height: 20px;
+  color: var(--mower-supporting-ink);
   font-size: 18px;
 }
 
@@ -282,8 +282,9 @@ onBeforeUnmount(() => observer?.disconnect())
   align-items: center;
   gap: 3px;
   overflow: hidden;
-  color: var(--mower-text-muted);
+  color: var(--mower-supporting-ink);
   font-size: 12px;
+  font-weight: 400;
   line-height: 17px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -294,15 +295,17 @@ onBeforeUnmount(() => observer?.disconnect())
 }
 
 .task-nav-description--issue {
-  color: var(--mower-warning-text);
+  color: var(--mower-warning-ink);
 }
 
+.task-nav-row--active .task-nav-icon,
 .task-nav-row--active .task-nav-link {
-  color: var(--mower-primary-text);
+  color: var(--mower-primary-ink);
+  font-weight: 600;
 }
 
 .task-nav-row--off:not(.task-nav-row--active) .task-nav-link {
-  color: var(--mower-text-muted);
+  color: var(--mower-supporting-ink);
 }
 
 .task-nav-row--off .task-nav-icon {
@@ -318,7 +321,7 @@ onBeforeUnmount(() => observer?.disconnect())
 }
 
 .task-nav-fixed {
-  color: var(--mower-text-muted);
+  color: var(--mower-supporting-ink);
   font-size: 12px;
   white-space: nowrap;
 }

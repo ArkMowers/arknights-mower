@@ -10,7 +10,7 @@ const query = defineModel({ type: String, default: '' })
   <div class="configuration-search" role="search">
     <n-input
       v-model:value="query"
-      clearable
+      :clearable="Boolean(query)"
       :placeholder="placeholder"
       :input-props="{ 'aria-label': placeholder, type: 'search' }"
     >
@@ -23,8 +23,14 @@ const query = defineModel({ type: String, default: '' })
 
 <style scoped>
 .configuration-search {
-  flex: none;
-  margin-bottom: 12px;
+  container: configuration-search / inline-size;
+  min-width: 0;
+}
+
+@container configuration-search (max-width: 146px) {
+  .configuration-search :deep(.n-input__prefix) {
+    display: none;
+  }
 }
 
 /* 输入框自带清除按钮；隐藏浏览器为搜索框另加的清除按钮，避免出现两个“×”。 */

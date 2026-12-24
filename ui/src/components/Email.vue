@@ -54,9 +54,9 @@ const levels = [
   { label: '仅错误', value: 'ERROR' }
 ]
 const levelDescriptions = {
-  INFO: '基建报告、公招汇总和 MAA 作战掉落汇总，以及所有警告和错误。',
-  WARNING: '公招出现稀有标签、月卡即将到期、贸易站漏单等警告，以及所有错误。',
-  ERROR: '只在 Mower 启动失败、专精训练安排失败、MAA 调用出错等错误时发送。'
+  INFO: '接收基建报告、公招汇总、MAA 作战掉落汇总及所有警告和错误。',
+  WARNING: '接收公招稀有标签、月卡即将到期、贸易站漏单等警告及所有错误。',
+  ERROR: '仅接收 Mower 启动失败、专精安排失败、MAA 调用出错等错误。'
 }
 
 const mailboxTypes = [
@@ -79,9 +79,14 @@ const encryptionOptions = [
       <SettingsRow label="启用邮件提醒">
         <n-switch v-model:value="mail_enable" aria-label="启用邮件提醒" />
       </SettingsRow>
-      <SettingsRow label="通知等级" :description="levelDescriptions[notification_level] ?? ''">
+      <SettingsRow
+        v-slot="{ descriptionId }"
+        label="通知等级"
+        :description="levelDescriptions[notification_level] ?? ''"
+      >
         <SettingsChoice
           :value="notification_level"
+          :description-id="descriptionId"
           :options="levels"
           label="通知等级"
           @update:value="notification_level = $event"
@@ -89,7 +94,7 @@ const encryptionOptions = [
       </SettingsRow>
       <SettingsRow
         label="异常邮件附带截图"
-        description="画面相关的警告和错误附带近期截图，方便判断出了什么问题；基报和专三完成截图不受影响。"
+        description="仅适用于画面相关的警告和错误，不影响基建报告和专三完成截图。"
         :disabled="!mail_enable"
       >
         <n-switch
@@ -100,7 +105,7 @@ const encryptionOptions = [
       </SettingsRow>
     </SettingsGroup>
 
-    <SettingsGroup anchor="sender" title="发件邮箱" description="Mower 用这个邮箱发出提醒。">
+    <SettingsGroup anchor="sender" title="发件邮箱">
       <SettingsRow label="邮箱类型">
         <SettingsChoice
           :value="mailboxType"
@@ -145,9 +150,9 @@ const encryptionOptions = [
       </SettingsRow>
       <SettingsRow :label="custom_smtp_server.enable ? '密码' : '授权码'">
         <template v-if="!custom_smtp_server.enable" #description>
-          在 QQ 邮箱设置中开启 SMTP 服务后获得的授权码，不是 QQ 密码。
+          开启 QQ 邮箱的 SMTP 服务后获取授权码。请勿填写 QQ 密码。
           <a
-            class="settings-link"
+            class="settings-link email-auth-help"
             href="https://help.mail.qq.com/detail/106/985"
             target="_blank"
             rel="noopener noreferrer"
@@ -164,10 +169,7 @@ const encryptionOptions = [
           }"
         />
       </SettingsRow>
-      <SettingsRow
-        label="发送测试邮件"
-        description="按当前设置发一封测试邮件；没有开启提醒时也可以测试。"
-      >
+      <SettingsRow label="发件测试">
         <n-button :loading="testing" :disabled="testing" @click="test_email">发送测试邮件</n-button>
         <template v-if="test_result" #extra>
           <p
@@ -182,25 +184,21 @@ const encryptionOptions = [
     </SettingsGroup>
     <!-- 填好发件邮箱、收到测试邮件后容易漏开最上面的总开关：没有开启时在测试邮件下方提醒并可直接开启。 -->
     <SettingsNote v-if="!mail_enable" type="warning" class="email-disabled-note">
-      邮件提醒尚未开启，Mower 不会发送提醒邮件。
+      邮件提醒已关闭，仅可发送测试邮件。
       <template #action>
         <n-button text type="primary" @click="mail_enable = true">开启邮件提醒</n-button>
       </template>
     </SettingsNote>
 
     <SettingsGroup anchor="content" title="收件与内容">
-      <SettingsRow
-        label="收件人"
-        description="不填写时，邮件发送到发件邮箱；可以添加多个地址。"
-        stacked
-      >
+      <SettingsRow label="收件人" description="可添加多个地址。留空时发送至发件邮箱。" stacked>
         <n-dynamic-input
           v-model:value="recipient"
           placeholder="收件邮箱地址"
           class="email-recipients"
         />
       </SettingsRow>
-      <SettingsRow label="标题前缀" description="写在邮件标题开头，用来区分多个 Mower 发出的邮件。">
+      <SettingsRow label="标题前缀" description="用于区分不同实例发送的邮件。">
         <n-input
           v-model:value="mail_subject"
           placeholder="例如 [主号]"
@@ -209,7 +207,7 @@ const encryptionOptions = [
       </SettingsRow>
       <SettingsRow
         label="时差修正"
-        description="收件人与这台电脑的时差。帮其他时区的朋友代挂时填写，邮件中的任务时间会换算成对方的当地时间。"
+        description="按收件人与本机的时差，将任务时间换算为收件人当地时间。"
       >
         <mower-input-number
           v-model:value="timezone_offset"
@@ -226,6 +224,10 @@ const encryptionOptions = [
 <style scoped>
 .email-settings {
   min-width: 0;
+}
+
+.email-auth-help {
+  white-space: nowrap;
 }
 
 /* 提醒紧贴在发件邮箱下方，和测试邮件看作同一处。 */

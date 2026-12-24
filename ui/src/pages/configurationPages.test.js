@@ -620,10 +620,10 @@ describe('task configuration page', () => {
 
   it('asks a directly launched instance to connect a device before tasks can run', async () => {
     const html = await render('/tasks', { device_profile: null })
-    expect(html).toContain('还没有选择模拟器或设备，任务暂时无法执行。')
+    expect(html).toContain('未选择模拟器或设备，无法执行任务。')
     expect(html).toContain('href="/settings/device#target"')
     const managed = await render('/tasks', { device_profile: null, manager_owned_device: true })
-    expect(managed).not.toContain('还没有选择模拟器或设备')
+    expect(managed).not.toContain('未选择模拟器或设备')
   })
 })
 
@@ -681,7 +681,7 @@ describe('settings page', () => {
     }
     expect(settingsNavRow(html, 'device')).toContain('data-tone="ok"')
     expect(settingsNavRow(html, 'device')).toContain('MuMu 12')
-    expect(settingsNavRow(html, 'intervals')).toContain('每 3 小时执行一次日常任务')
+    expect(settingsNavRow(html, 'intervals')).toContain('日常任务间隔 3 小时')
     expect(html).not.toContain('settings-nav-description--issue')
     expect(html).not.toContain('data-settings-card=')
     expect(html).not.toContain('data-settings-tab=')
@@ -716,9 +716,9 @@ describe('settings page', () => {
     const device = settingsNavRow(html, 'device')
     expect(device).toContain('data-tone="attention"')
     expect(device).toContain('settings-nav-description--issue')
-    expect(device).toContain('还没有选择模拟器或设备')
+    expect(device).toContain('未选择模拟器或设备')
     // 指针停在这一行上时显示问题的完整说明。
-    expect(device).toContain('title="连接与启动：还没有选择模拟器或设备，任务暂时无法执行。"')
+    expect(device).toContain('title="连接与启动：未选择模拟器或设备，无法执行任务。"')
     expect(settingsNavRow(html, 'intervals')).not.toContain('settings-nav-description--issue')
   })
 
@@ -823,7 +823,7 @@ describe('settings page', () => {
     expect(html).not.toContain('启动游戏')
     const run = await render('/settings/run', { manager_owned_device: true })
     expect(run).toContain('日常任务间隔')
-    expect(run).toContain('启动后自动开始任务和任务之间的空闲动作由多开管理器统一管理。')
+    expect(run).toContain('自动启动任务和空闲操作由多开管理器统一设置。')
     expect(run).not.toContain('打开 Mower 后不用点击')
     expect(run).not.toContain('任务结束后')
   })
@@ -840,7 +840,7 @@ describe('settings page', () => {
 
   it.each([false, null])('keeps update controls hidden with permission %s', async (permission) => {
     const html = await render('/settings/updates', {}, { updatesEnabled: permission })
-    expect(html).toContain('当前运行方式不支持在这里更新 Mower。')
+    expect(html).toContain('当前运行方式不支持更新 Mower。')
     expect(html).not.toContain('软件更新')
     expect(html).not.toContain('资源更新')
     expect(axios.post).not.toHaveBeenCalled()

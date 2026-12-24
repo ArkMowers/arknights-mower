@@ -1045,6 +1045,7 @@ watch(
 
 .preview-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1061,6 +1062,24 @@ watch(
   grid-template-columns: 72px minmax(0, 1fr);
   align-items: start;
   gap: 10px;
+}
+
+/* 关卡名和掉落物组成一个标签。窄列内让文字换行，保留左侧图标。 */
+.preview-line :deep(.n-space > div),
+.preview-line :deep(.n-tag) {
+  max-width: 100%;
+}
+
+.preview-line :deep(.n-tag) {
+  height: auto;
+  min-height: var(--n-height);
+}
+
+.preview-line :deep(.n-tag__content) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  line-height: 1.6;
 }
 
 @media (max-width: 780px) {
@@ -1080,7 +1099,7 @@ watch(
   }
 
   .preview-line {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
 }

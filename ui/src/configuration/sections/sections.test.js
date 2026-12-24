@@ -133,7 +133,7 @@ describe('MAA category', () => {
   it.each([
     ['a manager-launched instance', { manager_owned_device: true }, false, '多开管理器'],
     ['a relay page', {}, true, '远程访问'],
-    ['a host that cannot update', {}, false, '当前运行方式不支持在这里更新 MAA。']
+    ['a host that cannot update', {}, false, '当前运行方式不支持更新 MAA。']
   ])('names why MAA cannot be updated from %s', async (_, config, relay, note) => {
     Object.assign(state.config, config)
     if (relay) relayPage()
@@ -182,12 +182,22 @@ describe('run category', () => {
     for (const label of ['启动后自动开始任务', '日常任务间隔', '任务结束后', '进程操作 false']) {
       expect(html).toContain(label)
     }
+    for (const anchor of ['start', 'rhythm', 'idle']) {
+      expect(html.match(new RegExp(`id="${anchor}"`, 'g'))).toHaveLength(1)
+    }
+    expect(html).toContain('MAA 日常、刷理智、活动商店兑换、仓库扫描和制造站补货')
     // 说明当前选择带来的结果。
-    expect(html).toContain('停在当前画面，下一项任务开始得最快。')
+    const description = html.match(
+      /<select[^>]*aria-label="任务结束后"[^>]*aria-describedby="([^"]+)"/
+    )
+    expect(description).toBeTruthy()
+    expect(html.replace(/<!--.*?-->/g, '')).toMatch(
+      new RegExp(`id="${description[1]}"[^>]*>保持当前画面，等待下一项任务。`)
+    )
     expect(html).not.toContain('关闭 MuMu 12 时断开该实例的 ADB 连接')
     state.config.close_simulator_when_idle = true
     const closing = await render(RunSection)
-    expect(closing).toContain('关闭模拟器，空闲时几乎不占资源')
+    expect(closing).toContain('关闭模拟器以释放资源，下一项任务开始前重新启动。')
     expect(closing).toContain('关闭 MuMu 12 时断开该实例的 ADB 连接')
   })
 
@@ -198,13 +208,25 @@ describe('run category', () => {
     expect(html).toContain('即使空闲不足 5 分钟')
   })
 
+  it('keeps the launch confirmation and normal exit rules visible for AVDs', async () => {
+    state.config.device_profile.preset_id = 'macos.avd'
+    state.config.simulator.name = 'AVD'
+    state.config.close_simulator_when_idle = true
+    const html = await render(RunSection)
+    expect(html).toContain('仅关闭由 Mower 启动的 AVD，再次启动时需确认')
+    expect(html).toContain('正常退出 Mower 时，AVD 仍会运行')
+    expect(html).not.toContain('关闭 MuMu 12')
+  })
+
   it('keeps only the daily interval and continuation for a managed instance', async () => {
     state.config.manager_owned_device = true
     const html = await render(RunSection)
-    expect(html).toContain('启动后自动开始任务和任务之间的空闲动作由多开管理器统一管理。')
+    expect(html).toContain('自动启动任务和空闲操作由多开管理器统一设置。')
     expect(html).toContain('日常任务间隔')
+    expect(html).toContain('id="rhythm"')
+    expect(html).not.toMatch(/id="(?:start|idle)"/)
     expect(html).not.toContain('任务结束后')
-    expect(html).not.toContain('打开 Mower 后不用点击')
+    expect(html).not.toContain('启动后自动开始任务')
     expect(html).toContain('进程操作 true')
   })
 

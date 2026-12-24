@@ -574,7 +574,7 @@ onUnmounted(() => {
       <SettingsGroup
         anchor="target"
         title="模拟器与设备"
-        description="检测并绑定 Mower 要操作的模拟器实例或设备。"
+        description="检测并绑定模拟器实例或实体设备。"
       >
         <div class="device-status">
           <div class="device-status-text">
@@ -647,7 +647,7 @@ onUnmounted(() => {
 
         <SettingsNote v-if="state.bindingHelp">{{ state.bindingHelp }}</SettingsNote>
         <SettingsNote v-if="metadata.active" type="managed">
-          设备会话运行中，目标与后端设置已锁定。其他设置仍可保存。
+          设备会话运行中，暂时无法更换设备、截图或触控后端。
         </SettingsNote>
         <SettingsNote v-if="state.message" type="warning">
           <span class="device-multiline">{{ state.message }}</span>
@@ -662,7 +662,7 @@ onUnmounted(() => {
           {{ state.touchAlternativeMessage }}
         </SettingsNote>
         <SettingsNote v-if="state.actions.manualFallback.visible" type="info">
-          自动检测没有找到可用的目标时，可以手动填写连接地址。
+          未检测到设备时，可手动填写连接地址。
           <template #action>
             <n-button
               size="small"
@@ -700,7 +700,7 @@ onUnmounted(() => {
         <SettingsRow
           v-if="state.instances?.options.length"
           label="选择实例"
-          description="从当前主机上检测到的模拟器中，选择要绑定的实例。"
+          description="选择要绑定的本机模拟器实例。"
         >
           <n-select
             :value="state.instances.value"
@@ -727,7 +727,7 @@ onUnmounted(() => {
           <SettingsRow
             v-if="draft.mumu_app_index != null"
             label="应用编号"
-            description="0 代表主应用，1 对应 N1，2 对应 N2，依此类推。"
+            description="主应用填 0，分身 N1 填 1，N2 填 2，以此类推。"
           >
             <n-input-number
               aria-label="应用编号"
@@ -758,7 +758,7 @@ onUnmounted(() => {
             :tag="field.tag"
             :filterable="field.tag"
             :consistent-menu-width="false"
-            :placeholder="field.placeholder || '请选择明确目标'"
+            :placeholder="field.placeholder || '请选择'"
             :aria-label="field.label"
             @update:value="(value) => edit(field.key, value)"
           />
@@ -793,7 +793,7 @@ onUnmounted(() => {
         v-if="state.connectionVisible"
         anchor="capture"
         title="截图与触控"
-        description="Mower 读取画面和点击屏幕的方式。画面异常或点击不准时再更换。"
+        description="画面异常或点击位置不准时，可更换对应的后端。"
       >
         <SettingsRow
           v-for="field in state.connectionFields"
@@ -822,7 +822,7 @@ onUnmounted(() => {
         <SettingsRow
           v-if="draft.screenshot_backend === 'droidcast'"
           label="旋转截图"
-          description="部分模拟器的横屏画面会上下颠倒，开启后自动纠正。"
+          description="纠正模拟器横屏截图上下颠倒的问题。"
         >
           <n-switch
             v-model:value="config.droidcast.rotate"
@@ -833,7 +833,7 @@ onUnmounted(() => {
         <SettingsRow
           v-if="draft.screenshot_backend === 'custom'"
           label="截图命令"
-          description="向标准输出打印图像原始数据的命令。"
+          description="将原始图像数据写入标准输出。"
           stacked
         >
           <n-input
@@ -866,12 +866,12 @@ onUnmounted(() => {
         v-if="showAdvanced"
         anchor="recovery"
         title="超时与重连"
-        description="连接或掉线恢复时最多等多久、重试几次，用完后停止等待并报告问题。通常保持默认。"
+        description="连接超时或重试次数用尽时，Mower 会停止等待并报告错误。"
       >
         <SettingsRow
           v-if="draft.preset_id !== 'manual.physical'"
           label="启动保护时间"
-          description="模拟器启动后等待它就绪的时间，期间不会再次重启模拟器；提前就绪会立即继续。"
+          description="保护期内不重复启动模拟器。设备就绪后立即继续。"
         >
           <n-input-number
             v-model:value="startupWait"
@@ -885,7 +885,7 @@ onUnmounted(() => {
         </SettingsRow>
         <SettingsRow
           label="连接超时"
-          description="一次连接或掉线恢复（含启动模拟器、建立连接和重试）最多等待的总时间。"
+          description="单次连接或恢复的总时限，包括模拟器启动、连接和重试。"
         >
           <n-input-number
             :value="draft.recovery_timeout ?? 180"
@@ -899,7 +899,7 @@ onUnmounted(() => {
             <template #suffix>秒</template>
           </n-input-number>
         </SettingsRow>
-        <SettingsRow label="最大重试次数" description="ADB 断连或设备异常时最多重试几轮。">
+        <SettingsRow label="最大重试次数" description="适用于 ADB 断连或设备异常。">
           <n-input-number
             :value="draft.recovery_attempts ?? 3"
             :min="1"
@@ -911,7 +911,7 @@ onUnmounted(() => {
             <template #suffix>次</template>
           </n-input-number>
         </SettingsRow>
-        <SettingsRow label="重试间隔" description="每次发送重连指令后，等待设备重新响应的时间。">
+        <SettingsRow label="重试间隔" description="发送重连指令后等待设备响应的时间。">
           <n-input-number
             :value="draft.recovery_local_wait ?? 10"
             :min="1"
@@ -925,7 +925,7 @@ onUnmounted(() => {
         </SettingsRow>
         <SettingsRow
           label="关停上限"
-          description="完整重启模拟器时，等待它和多开实例完全退出的最长时间；超时则取消这次重启。"
+          description="重启前等待模拟器和多开实例退出的时限。超时后取消本次重启。"
         >
           <n-input-number
             :value="draft.recovery_shutdown_wait ?? 30"
@@ -941,7 +941,7 @@ onUnmounted(() => {
         </SettingsRow>
         <SettingsRow
           label="状态检测超时"
-          description="查询多开实例是否在运行时单次最多等待的时间。多开较多或模拟器卡顿导致误报时调大。"
+          description="单次查询实例运行状态的时限。多开或卡顿导致误报时可适当延长。"
         >
           <n-input-number
             :value="draft.manager_query_timeout ?? 10"
@@ -957,7 +957,7 @@ onUnmounted(() => {
         </SettingsRow>
         <SettingsRow
           label="模拟器老板键"
-          description="启动模拟器后自动按下这个快捷键来隐藏窗口。请先在模拟器中设置相同的老板键，组合键用“+”连接；留空则不使用。"
+          description="启动后自动隐藏模拟器窗口。请与模拟器中的老板键保持一致，组合键用“+”连接。留空时禁用。"
         >
           <n-input
             :value="draft.simulator_hotkey ?? ''"
@@ -977,7 +977,7 @@ onUnmounted(() => {
         </SettingsRow>
         <SettingsRow
           label="老板键延迟"
-          description="模拟器启动后等待多久再按老板键。电脑较快可设 1~2 秒；按键没有生效时调大。"
+          description="从模拟器启动到触发老板键的间隔。按键无效时可适当延长。"
         >
           <n-input-number
             :value="draft.simulator_hotkey_delay ?? 3"

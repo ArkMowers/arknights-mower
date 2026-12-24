@@ -10,7 +10,7 @@ import {
   watch
 } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import CheckboxIcon from '@vicons/ionicons5/es/CheckboxOutline'
+import InlineChoice from '@/components/InlineChoice.vue'
 import SwapVerticalOutline from '@vicons/ionicons5/es/SwapVerticalOutline'
 import ConfigurationSearch from '@/configuration/ConfigurationSearch.vue'
 import SettingsCategory from '@/configuration/SettingsCategory.vue'
@@ -30,7 +30,7 @@ import {
 } from '@/configuration/catalog'
 import { useConfigurationContext } from '@/configuration/context'
 import { orderNavigation } from '@/configuration/navigationOrder'
-import { useTaskPageScroll } from '@/configuration/taskPageScroll'
+import { stickyHeaderHeight, useTaskPageScroll } from '@/configuration/taskPageScroll'
 import { useConfigStore } from '@/stores/config'
 import { useGuiStore } from '@/stores/gui'
 import { sessionLocation } from '@/utils/sessionNavigation'
@@ -118,8 +118,7 @@ const pageRef = (id) => (element) => {
 }
 const pageTop = (id) => pages.get(id)?.offsetTop ?? 0
 // 分类标题固定在顶部时占的高度：判断当前分类和定位分组时都从标题下方算起。
-const headerHeight = () =>
-  pages.get(current.value)?.querySelector?.('.settings-category-header')?.offsetHeight ?? 0
+const headerHeight = () => stickyHeaderHeight(pages.get(current.value))
 
 // 平滑地滚到分类开头：每一帧重新读取目标，途中有分类加载、内容变高时仍然停在开头。
 const pageScroll = useTaskPageScroll({ scroller })
@@ -212,7 +211,9 @@ let spyFrame = 0
 let addressTimer = 0
 
 watch(searching, (active) => {
-  if (active) clearTimeout(addressTimer)
+  if (!active) return
+  pageScroll.interrupt()
+  clearTimeout(addressTimer)
 })
 
 function onScroll() {
@@ -224,6 +225,7 @@ function updateCurrent() {
   spyFrame = 0
   const element = scroller.value
   if (!element || !isSettingsRoute() || revealing || searching.value) return
+  pageScroll.realign()
   const probe = element.scrollTop + headerHeight() + 8
   let id = sections.value[0].id
   for (const section of sections.value) {
@@ -328,33 +330,27 @@ onBeforeUnmount(() => {
 <template>
   <div class="settings-config settings-page">
     <div class="settings-config-narrow">
-      <n-select
-        class="settings-config-picker"
+      <InlineChoice
+        label="选择设置分类"
         :value="current"
         :options="sectionOptions"
-        :consistent-menu-width="false"
-        aria-label="选择设置分类"
         @update:value="open"
       />
-      <ConfigurationSearch
-        v-model="query"
-        class="settings-config-search"
-        placeholder="搜索设置或任务"
-        @keydown.esc="query = ''"
-      />
+      <ConfigurationSearch v-model="query" placeholder="搜索设置或任务" @keydown.esc="query = ''" />
       <SessionLink
         :to="TASKS_PATH"
-        class="settings-config-tasks"
+        class="configuration-jump"
         aria-label="任务配置"
         title="任务配置"
       >
-        <n-icon :component="CheckboxIcon" aria-hidden="true" />
+        任务
       </SessionLink>
     </div>
     <div
       ref="scroller"
       class="settings-config-main"
       @scroll.passive="onScroll"
+      @wheel.passive="pageScroll.interrupt"
       @pointerdown="pageScroll.interrupt"
       @keydown="pageScroll.interrupt"
     >
@@ -392,7 +388,7 @@ onBeforeUnmount(() => {
         />
         <button
           type="button"
-          class="settings-config-tasks settings-config-order"
+          class="configuration-order"
           aria-label="调整设置分类顺序"
           title="调整设置分类顺序"
           @click="orderEditing = true"
@@ -401,11 +397,11 @@ onBeforeUnmount(() => {
         </button>
         <SessionLink
           :to="TASKS_PATH"
-          class="settings-config-tasks"
+          class="configuration-jump"
           aria-label="任务配置"
           title="任务配置"
         >
-          <n-icon :component="CheckboxIcon" aria-hidden="true" />
+          任务
         </SessionLink>
       </div>
       <SettingsNavigation :context="context" :active="current" @select="reveal" />
@@ -488,52 +484,8 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.settings-config-aside-head :deep(.configuration-search),
-.settings-config-narrow :deep(.configuration-search) {
-  margin-bottom: 0;
-}
-
-.settings-config-tasks {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  color: var(--mower-text);
-  font-size: 16px;
-  text-decoration: none;
-}
-
-.settings-config-tasks:hover,
-.settings-config-tasks:focus-visible {
-  background: var(--mower-control-hover);
-}
-
-.settings-config-order {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-/* 较窄时才出现的顶部工具条。 */
 .settings-config-narrow {
-  grid-area: 1 / 1;
-  display: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px var(--settings-page-inline);
-}
-
-.settings-config-picker {
-  flex: 0 1 180px;
-}
-
-.settings-config-search {
-  flex: 1 1 160px;
-  min-width: 0;
+  padding-inline: var(--settings-page-inline);
 }
 
 /* 常见的笔记本窗口中收窄右侧导航；更窄时放不下，改用顶部的分类选择。 */
@@ -551,10 +503,6 @@ onBeforeUnmount(() => {
 @container main-content (max-width: 760px) {
   .settings-config-aside {
     display: none;
-  }
-
-  .settings-config-narrow {
-    display: flex;
   }
 }
 

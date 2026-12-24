@@ -175,7 +175,7 @@ onBeforeUnmount(() => {
     ref="panel"
     anchor="proxy"
     title="代理与下载"
-    description="全部实例共用，用于检查更新以及下载 Mower、MAA 和资源。"
+    description="所有实例共用，适用于更新检查及 Mower、MAA 和资源下载。"
     :aria-busy="loading || null"
   >
     <template #actions>
@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
         <template v-if="saving">正在保存…</template>
         <template v-else-if="dirty && !error">等待保存…</template>
         <span v-else-if="saved && !dirty && !error" class="settings-status--success"
-          >已应用到之后的连接</span
+          >已保存，对新连接生效</span
         >
       </span>
     </template>
@@ -191,7 +191,7 @@ onBeforeUnmount(() => {
     <!-- 读取中照常显示标签和说明，输入框的位置先画占位块，读完后在原处换成输入框。 -->
     <SettingsRow
       label="全局网络代理"
-      description="Mower 访问网络时使用的代理，支持 HTTP(S) 和 SOCKS5；留空时沿用启动环境的设置。"
+      description="支持 HTTP(S) 和 SOCKS5。留空时沿用启动环境的代理设置。"
     >
       <SkeletonField v-if="loading" class="network-input-placeholder" width="14em" />
       <n-input
@@ -205,13 +205,10 @@ onBeforeUnmount(() => {
         @blur="save"
       />
     </SettingsRow>
-    <SettingsRow label="GitHub 下载代理站点">
-      <template #description>
-        只用于下载 GitHub 上的安装包、资源包和原始文件，例如
-        https://ghfast.top/。留空时先直连，失败后依次尝试
-        ghfast.top、gh-proxy.com、gh-proxy.org、edgeone.gh-proxy.org；填写后只使用指定站点。设置
-        GitHub Token 后此项不生效。
-      </template>
+    <SettingsRow
+      label="GitHub 下载代理站点"
+      description="填写后仅使用指定站点。留空时先直连，失败后自动尝试代理。设置 GitHub Token 后此项失效。"
+    >
       <SkeletonField v-if="loading" class="network-input-placeholder" width="12em" />
       <n-input
         v-else
@@ -223,20 +220,27 @@ onBeforeUnmount(() => {
         @update:value="changed"
         @blur="save"
       />
+      <template #extra>
+        <details class="settings-details">
+          <summary>代理范围与尝试顺序</summary>
+          <p>
+            仅用于下载 GitHub 安装包、资源包和原始文件。站点地址示例为 https://ghfast.top/。
+            自动模式依次尝试 ghfast.top、gh-proxy.com、gh-proxy.org、edgeone.gh-proxy.org。
+          </p>
+        </details>
+      </template>
     </SettingsRow>
     <SettingsRow label="GitHub Token" stacked>
       <template #description>
-        填写后，GitHub
-        更新检查和文件下载直接访问官方地址，不经过下载代理站点，也不回退到镜像；全局网络代理仍生效。
+        设置后，检查更新和下载时直连 GitHub，不经过下载代理站点或镜像。全局网络代理仍生效。 Token
+        保存在本机共享网络配置中，请勿分享。
         <a
           class="settings-link"
           href="https://github.com/settings/personal-access-tokens/new"
           target="_blank"
           rel="noopener noreferrer"
           >创建 GitHub Token</a
-        >：登录后填写名称和有效期，Repository access 选择 Public
-        repositories，不添加额外权限；也可使用不勾选任何 scope 的 classic token。Token
-        保存在本机共享网络配置中，请勿分享。
+        >
       </template>
       <SkeletonField v-if="loading" class="network-input-placeholder" width="10em" />
       <n-input
@@ -245,16 +249,25 @@ onBeforeUnmount(() => {
         type="password"
         show-password-on="click"
         :input-props="{ 'aria-label': 'GitHub Token', autocomplete: 'off', spellcheck: false }"
-        placeholder="留空时使用原有下载方式"
+        placeholder="留空时按上述代理设置下载"
         :disabled="loading || !ready"
         clearable
         @update:value="changed"
         @blur="save"
       />
+      <template #extra>
+        <details class="settings-details">
+          <summary>Token 权限设置</summary>
+          <p>
+            填写名称和有效期，Repository access 选择 Public repositories，不添加额外权限。 使用
+            classic token 时，请勿勾选任何 scope。
+          </p>
+        </details>
+      </template>
     </SettingsRow>
     <SettingsRow
-      label="测试连接"
-      description="按当前设置测试 GitHub 文件的下载路径；填写 Token 时同时验证 GitHub API 认证。"
+      label="GitHub 连接"
+      description="测试文件下载。已设置 Token 时一并验证 API 访问权限。"
     >
       <n-button v-if="!ready && !loading" @click="load">重新加载</n-button>
       <n-button v-if="error || results.length" :disabled="testing" @click="copyResult">

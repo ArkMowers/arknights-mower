@@ -51,30 +51,30 @@ const protocolOptions = [
 ]
 const protocolDescription = computed(() => {
   if (ai_api_protocol.value === 'responses') {
-    return '固定使用 Responses；请求失败时不切换协议。请确认服务商支持此接口。'
+    return '仅使用 Responses，请求失败时不切换协议。'
   }
   if (ai_api_protocol.value === 'chat-completions') {
-    return '固定使用 Chat Completions；请求失败时不切换协议。'
+    return '仅使用 Chat Completions，请求失败时不切换协议。'
   }
-  return 'OpenAI 官方在线地址优先使用 Responses，遇到模型不支持等错误时尝试 Chat Completions；其他地址使用 Chat Completions。'
+  return 'OpenAI 官方地址优先使用 Responses。模型不支持时或使用其他地址时，使用 Chat Completions。'
 })
 </script>
 <template>
   <SettingsGroup
     anchor="ai"
     title="AI 模型服务"
-    description="Mower AI 助手和报错分析使用的模型。分析报错时，所选报错的精简日志会发送到这里配置的服务。"
+    description="供 Mower AI 助手和报错分析使用。分析时会向所选服务发送该报错的精简日志。"
   >
     <SettingsRow
       label="模型服务"
       :description="
         ai_type === 'deepseek'
-          ? '使用 DeepSeek 官方服务，选择预设或填写模型 ID。'
+          ? '使用 DeepSeek 官方服务，可选择预设或输入模型 ID。'
           : ai_type === 'custom-local'
             ? '连接本机或局域网中的 OpenAI 兼容服务。'
             : ai_type === 'custom-online'
               ? '使用服务商提供的 HTTPS 接口和模型 ID。'
-              : '选择后即可使用 AI 助手。'
+              : '选择 AI 助手使用的服务。'
       "
     >
       <n-select
@@ -128,7 +128,7 @@ const protocolDescription = computed(() => {
     <SettingsRow
       v-if="ai_type"
       label="上下文长度"
-      :description="`${customModel ? '自定义服务默认 256,000' : 'DeepSeek 默认 1,000,000'} token，可按模型实际容量调整。接近上限时，助手会自动压缩较早的工具记录，这会增加模型调用。`"
+      :description="`${customModel ? '自定义服务默认 256,000' : 'DeepSeek 默认 1,000,000'} token。接近上限时，助手会额外调用模型压缩早期工具记录。`"
     >
       <n-input-number
         v-model:value="contextTokens"
@@ -153,9 +153,7 @@ const protocolDescription = computed(() => {
         >
         创建。
       </template>
-      <template v-else-if="ai_type === 'custom-local'" #description
-        >本地接口通常可以留空。</template
-      >
+      <template v-else-if="ai_type === 'custom-local'" #description>本地接口通常可留空。</template>
       <n-input
         v-model:value="modelKey"
         type="password"

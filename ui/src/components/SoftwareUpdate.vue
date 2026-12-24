@@ -663,7 +663,7 @@ onUnmounted(() => {
         <template #label>
           <span class="settings-row-copy">
             <span>自动检查更新</span>
-            <span class="settings-row-description">打开 Mower 时检查所选渠道的软件更新</span>
+            <span class="settings-row-description">启动 Mower 时检查所选渠道的更新。</span>
           </span>
         </template>
         <span v-if="!info" class="skeleton-bone update-switch-placeholder" />
@@ -680,7 +680,7 @@ onUnmounted(() => {
           <span class="settings-row-copy">
             <span>自动更新</span>
             <span class="settings-row-description"
-              >全部实例空闲时自动安装所选渠道的不同版本，并重启全部实例</span
+              >所选渠道版本与当前版本不同时，待所有实例空闲后统一安装并重启。</span
             >
           </span>
         </template>
@@ -701,7 +701,7 @@ onUnmounted(() => {
               ><span class="skeleton-bone skeleton-text" style="--skeleton-w: 9em"
             /></span>
             <span v-else class="settings-row-description">{{
-              background ? '不打开窗口，在后台运行' : '重启后正常打开窗口'
+              background ? '重启后在后台运行，不打开窗口。' : '重启后打开窗口。'
             }}</span>
           </span>
         </template>
@@ -716,7 +716,7 @@ onUnmounted(() => {
       </n-form-item>
     </n-form>
     <p v-if="!compact && info?.capabilities?.silent_restart !== false" class="update-footnote">
-      手动更新时，未跑单的实例先重启，跑单中的实例收单并恢复原班后再重启。目标版本不支持滚动更新时统一等待。重启后保留已保存的心情、位置、跑单、专精换人等重要任务和未完成的补偿，按当前版本和排班重新生成普通任务。已停止的实例保持停止。配置、专精计划和数据库记录保留。在线更新和手动安装均使用上方的重启方式。
+      重启方式适用于在线更新和本地安装。已停止的实例不会启动。配置、专精计划和数据库记录均保留。
     </p>
 
     <n-collapse
@@ -725,6 +725,20 @@ onUnmounted(() => {
       :expanded-names="expandedDetails"
       @update:expanded-names="expandedDetails = $event"
     >
+      <n-collapse-item
+        v-if="info?.capabilities?.silent_restart !== false"
+        title="重启顺序与任务恢复"
+        name="restart"
+      >
+        <p>
+          手动更新时，未跑单的实例先重启。跑单中的实例收单并恢复原班后再重启。
+          目标版本不支持滚动更新时，所有实例统一等待。
+        </p>
+        <p>
+          重启后保留已保存的心情、位置、跑单和专精换人等重要任务及未完成的补偿。
+          普通任务按当前版本和排班重新生成。
+        </p>
+      </n-collapse-item>
       <n-collapse-item title="更新渠道与发布说明" name="channels">
         <p v-for="item in info?.channels || []" :key="item.value">
           <strong>{{ item.label }}</strong>：{{ item.description }}
@@ -806,7 +820,7 @@ onUnmounted(() => {
         name="rollback"
         data-settings-label="版本回退"
       >
-        <p class="update-caption">可选择当前版本之前同渠道最近 3 个兼容的 Release；回退需确认。</p>
+        <p class="update-caption">可回退至同渠道最近 3 个兼容的旧版本，回退前需确认。</p>
         <div class="update-rollback">
           <n-button
             size="small"
@@ -834,7 +848,7 @@ onUnmounted(() => {
         </div>
       </n-collapse-item>
       <n-collapse-item v-if="source" title="强制更新" name="force">
-        <p class="update-caption">强制更新会覆盖本地源码改动；请先检查更新，再确认目标版本。</p>
+        <p class="update-caption">强制更新会覆盖本地源码改动。请先检查更新并确认目标版本。</p>
         <n-button
           size="small"
           type="warning"

@@ -11,11 +11,11 @@ const { depot_history_limit, depot_history_keep } = storeToRefs(useConfigStore()
   <SettingsGroup
     anchor="depot-history"
     title="仓库历史"
-    description="每次扫描仓库都会留下一条记录，仓库页用它绘制趋势和对比。每 3 小时扫描一次时，默认的 3000 条约可查看一年。"
+    description="每次扫描生成一条记录。按每 3 小时扫描一次计算，默认的 3000 条约覆盖一年。"
   >
     <SettingsRow
       label="读取条数"
-      description="仓库趋势、环比与快照对比最多读取多少条记录。条数越多，仓库页加载越慢；不影响本地保留的记录。"
+      description="限制仓库趋势、环比和快照对比的读取量。减少条数可加快加载，不删除本地记录。"
     >
       <mower-input-number
         v-model:value="depot_history_limit"
@@ -28,7 +28,7 @@ const { depot_history_limit, depot_history_keep } = storeToRefs(useConfigStore()
     </SettingsRow>
     <SettingsRow
       label="保留条数"
-      description="本地最多保留多少条记录，超出后从最早的开始删除。填 0 表示一直保留；改小后在下一次扫描仓库时生效。"
+      description="超出上限时优先删除最早的记录。降低上限后，下次扫描时清理。设为 0 表示永久保留。"
     >
       <mower-input-number
         v-model:value="depot_history_keep"

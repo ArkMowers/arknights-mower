@@ -253,6 +253,18 @@ describe('configuration catalog', () => {
     ])
   })
 
+  it.each([
+    ['发送测试邮件', '发件测试', '/settings/notifications#sender'],
+    ['测试账号', '登录验证', '/settings/accounts#skland-accounts'],
+    ['立即同步', '手动同步', '/settings/accounts#yituliu'],
+    ['测试连接', 'GitHub 连接', '/settings/network#proxy'],
+    ['Token 权限设置', 'GitHub Token', '/settings/network#proxy']
+  ])('搜索操作名 %s 仍能定位到对应设置行', (query, label, to) => {
+    expect(searchConfiguration(query, direct)).toContainEqual(
+      expect.objectContaining({ title: label, focus: label, to })
+    )
+  })
+
   it('points every searchable group at an anchor that a settings component renders', () => {
     const sources = Object.values({
       ...import.meta.glob('./sections/*.vue', { query: '?raw', import: 'default', eager: true }),
@@ -350,7 +362,7 @@ describe('configuration catalog', () => {
     expect(updateAvailability(relay, 'MAA').note).toContain('远程访问')
     expect(updateAvailability(configurationContext({ runtime_platform: 'win32' }), 'MAA')).toEqual({
       editable: false,
-      note: '当前运行方式不支持在这里更新 MAA。'
+      note: '当前运行方式不支持更新 MAA。'
     })
     expect(
       sectionAvailability(

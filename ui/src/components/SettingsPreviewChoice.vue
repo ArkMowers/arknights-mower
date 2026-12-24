@@ -1,24 +1,59 @@
 <script setup>
-// 设置中切换显示方式的选择：每个选项是一张小卡片，上面是这种显示方式的缩略预览（骨架），
-// 下面是名称；选中的卡片描主题色边。用于看图就能分出区别的显示方式，例如显示主题和任务列表显示；
-// 决定行为的选项用 SettingsChoice（下拉选择），说明写在设置行里。
-defineProps({
+import { computed } from 'vue'
+import Check from '@vicons/tabler/es/Check'
+import { useChoiceFocus } from '@/composables/choiceFocus'
+
+// 并排展示显示效果。外层决定何时接受选择，包括等待保存和恢复原值。
+const props = defineProps({
   value: { type: String, default: '' },
   options: { type: Array, default: () => [] },
   disabled: { type: Boolean, default: false },
   busy: { type: Boolean, default: false },
+  descriptionId: String,
   // 再次点击已选的选项时也通知，例如重新应用“跟随系统”的主题。
   emitReselect: { type: Boolean, default: false },
   label: { type: String, default: '' }
 })
 const emit = defineEmits(['update:value'])
+const choiceRoot = useChoiceFocus(props)
+
+const enabled = computed(() => props.options.filter((option) => !option.disabled))
+const tabStop = computed(
+  () => enabled.value.find((option) => option.value === props.value) ?? enabled.value[0]
+)
+
+function move(event, current) {
+  if (props.disabled || event.altKey || event.ctrlKey || event.metaKey) return
+  const options = enabled.value
+  const index = options.indexOf(current)
+  if (index < 0) return
+  const previous = (index + options.length - 1) % options.length
+  const next = (index + 1) % options.length
+  const target = {
+    ArrowLeft: previous,
+    ArrowUp: previous,
+    ArrowRight: next,
+    ArrowDown: next,
+    Home: 0,
+    End: options.length - 1
+  }[event.key]
+  if (!Number.isInteger(target)) return
+  event.preventDefault()
+  if (index === target) return
+  const button = event.currentTarget.parentElement.children[props.options.indexOf(options[target])]
+  button.focus()
+  button.click()
+}
 </script>
 
 <template>
   <div
+    ref="choiceRoot"
     class="settings-preview-choice"
     role="radiogroup"
+    tabindex="-1"
     :aria-label="label"
+    :aria-describedby="descriptionId"
     :aria-busy="busy"
     :aria-disabled="disabled"
   >
@@ -31,10 +66,18 @@ const emit = defineEmits(['update:value'])
       :class="{ 'settings-preview-option--selected': option.value === value }"
       :aria-checked="option.value === value"
       :disabled="disabled || option.disabled"
+      :tabindex="option === tabStop ? 0 : -1"
+      @keydown="move($event, option)"
       @click="(emitReselect || option.value !== value) && emit('update:value', option.value)"
     >
       <span class="settings-preview-frame" aria-hidden="true">
         <slot name="preview" :option="option" />
+        <n-icon
+          v-if="option.value === value"
+          class="settings-preview-check"
+          :component="Check"
+          :size="13"
+        />
       </span>
       <span class="settings-preview-label">
         <n-icon v-if="option.icon" :component="option.icon" :size="14" aria-hidden="true" />
@@ -46,30 +89,30 @@ const emit = defineEmits(['update:value'])
 
 <style scoped>
 .settings-preview-choice {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 112px);
+  max-width: 100%;
+  min-width: 0;
   gap: 10px;
 }
 
 .settings-preview-option {
+  position: relative;
   display: grid;
   justify-items: center;
-  gap: 6px;
-  width: 96px;
-  padding: 6px 6px 7px;
+  min-width: 0;
+  gap: 7px;
+  padding: 5px 5px 7px;
   border: 1px solid var(--settings-border, var(--mower-border));
   border-radius: calc(10px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
   background: var(--mower-surface);
-  color: var(--mower-text-muted);
+  color: var(--mower-supporting-ink);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   cursor: pointer;
-  transition:
-    border-color 0.12s ease,
-    color 0.12s ease;
 }
 
 .settings-preview-option:hover:not(:disabled) {
@@ -81,12 +124,13 @@ const emit = defineEmits(['update:value'])
 .settings-preview-option--selected:hover:not(:disabled) {
   border-color: var(--mower-primary);
   box-shadow: inset 0 0 0 1px var(--mower-primary);
-  color: var(--mower-text);
+  color: var(--mower-primary-ink);
   font-weight: 600;
 }
 
-.settings-preview-option:focus-visible {
-  outline: 2px solid var(--mower-primary);
+.settings-preview-option:focus-visible,
+.settings-preview-choice:focus-visible {
+  outline: 2px solid var(--mower-primary-ink);
   outline-offset: 2px;
 }
 
@@ -98,12 +142,24 @@ const emit = defineEmits(['update:value'])
 /* 预览区：由使用处的插槽画出骨架，这里只给出尺寸、圆角和细边。 */
 .settings-preview-frame {
   display: flex;
-  width: 82px;
-  height: 52px;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  height: 60px;
   overflow: hidden;
   border-radius: calc(6px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mower-text) 10%, transparent);
+}
+
+.settings-preview-frame .settings-preview-check {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 2px;
+  color: var(--mower-primary-contrast);
+  border-radius: 50%;
+  background: var(--mower-primary-ink);
 }
 
 .settings-preview-label {
@@ -112,9 +168,49 @@ const emit = defineEmits(['update:value'])
   gap: 4px;
 }
 
-@media (prefers-reduced-motion: reduce) {
+@container settings-group (max-width: 560px) {
+  .settings-preview-choice {
+    flex: 1;
+    gap: 8px;
+  }
+}
+
+@container settings-group (max-width: 330px) {
+  .settings-preview-frame {
+    height: 50px;
+  }
+  .settings-preview-label {
+    font-size: 12px;
+    gap: 2px;
+  }
+  .settings-preview-label :deep(.n-icon) {
+    display: none;
+  }
+}
+
+@container settings-group (max-width: 245px) {
+  .settings-preview-choice {
+    grid-auto-flow: row;
+    grid-auto-columns: 100%;
+  }
   .settings-preview-option {
-    transition: none;
+    grid-template-columns: minmax(0, 80px) 1fr;
+    align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings-preview-option {
+    transition:
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+  .settings-preview-frame {
+    transition: transform 140ms ease-out;
+  }
+  .settings-preview-option:enabled:active .settings-preview-frame {
+    transition-duration: 60ms;
+    transform: scale(0.96);
   }
 }
 </style>
