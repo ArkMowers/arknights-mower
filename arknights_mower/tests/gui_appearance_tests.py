@@ -60,6 +60,7 @@ class GuiAppearanceTests(unittest.TestCase):
                 "running_log_layout": "right_rail",
                 "base_report_mode": "standard",
                 "halloween_mode": "auto",
+                "christmas_mode": "auto",
                 "watermark_visible": True,
             },
         )
@@ -67,6 +68,7 @@ class GuiAppearanceTests(unittest.TestCase):
         self.assertEqual(gui.load_running_log_layout(), "right_rail")
         self.assertEqual(gui.load_base_report_mode(), "standard")
         self.assertEqual(gui.load_halloween_mode(), "auto")
+        self.assertEqual(gui.load_christmas_mode(), "auto")
         self.assertIs(gui.load_watermark_visible(), True)
         self.assertFalse(self.path.parent.exists())
 
@@ -118,6 +120,7 @@ class GuiAppearanceTests(unittest.TestCase):
                         "running_log_layout": "right_rail",
                         "base_report_mode": "standard",
                         "halloween_mode": "auto",
+                        "christmas_mode": "auto",
                         "watermark_visible": True,
                     },
                 )
@@ -146,6 +149,7 @@ class GuiAppearanceTests(unittest.TestCase):
                         "running_log_layout": "right_rail",
                         "base_report_mode": "standard",
                         "halloween_mode": "auto",
+                        "christmas_mode": "auto",
                         "watermark_visible": True,
                     },
                 )
@@ -224,6 +228,7 @@ class GuiAppearanceTests(unittest.TestCase):
                     {"software_version_display": "channel"},
                     {"base_report_mode": "stock"},
                     {"halloween_mode": "off"},
+                    {"christmas_mode": "on"},
                     {"task_queue_display": "names"},
                     {"task_settings_favorites": ["recruit"]},
                     {"configuration_layout": "combined"},
@@ -614,6 +619,54 @@ class GuiAppearanceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(gui.load_base_report_mode(), "standard")
 
+    def test_christmas_modes_and_switching_holidays_preserve_other_preferences(self):
+        gui.save_appearance({"halloween_mode": "off", "base_report_mode": "stock"})
+        for mode in ("on", "off", "auto"):
+            with self.subTest(mode=mode):
+                changes = {"christmas_mode": mode}
+                response = self.client.put(
+                    "/gui/appearance", json=changes, headers=self.headers
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json, changes)
+                self.assertEqual(gui.load_christmas_mode(), mode)
+                self.assertEqual(self.read().json["christmas_mode"], mode)
+                self.assertEqual(gui.load_halloween_mode(), "off")
+        gui.save_appearance({"halloween_mode": "on"})
+        switch = {"halloween_mode": "auto", "christmas_mode": "on"}
+        response = self.client.put("/gui/appearance", json=switch, headers=self.headers)
+        self.assertEqual(response.json, switch)
+        self.assertEqual(gui.read_gui_data(), {"base_report_mode": "stock", **switch})
+
+    def test_invalid_christmas_modes_do_not_write_or_partially_switch_holidays(self):
+        for value in (None, True, 1, [], {}, "", "ON", " off ", "disabled"):
+            with self.subTest(value=value):
+                gui._update_gui_data(christmas_mode=value, halloween_mode="on")
+                before = self.path.read_bytes()
+                self.assertEqual(self.read().json["christmas_mode"], "auto")
+                self.assertEqual(self.path.read_bytes(), before)
+                with patch.object(gui, "update_gui_data") as write:
+                    response = self.client.put(
+                        "/gui/appearance",
+                        json={"christmas_mode": value, "halloween_mode": "auto"},
+                        headers=self.headers,
+                    )
+                    self.assertEqual(response.status_code, 400)
+                    write.assert_not_called()
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_failed_holiday_switch_keeps_both_saved_modes(self):
+        gui.save_appearance({"christmas_mode": "auto", "halloween_mode": "on"})
+        before = self.path.read_bytes()
+        with patch.object(gui, "atomic_write", side_effect=OSError("disk unavailable")):
+            response = self.client.put(
+                "/gui/appearance",
+                json={"christmas_mode": "on", "halloween_mode": "auto"},
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_halloween_modes_round_trip_without_changing_other_preferences(self):
         gui.save_appearance(
             {"software_version_display": "channel", "base_report_mode": "stock"}
@@ -735,6 +788,7 @@ class GuiAppearanceTests(unittest.TestCase):
                 "running_log_layout": "right_rail",
                 "base_report_mode": "standard",
                 "halloween_mode": "auto",
+                "christmas_mode": "auto",
                 "watermark_visible": True,
             },
         )

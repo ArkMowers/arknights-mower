@@ -1,4 +1,5 @@
 import { publicAsset } from '@/utils/publicAsset'
+import goldenglow from '@/assets/christmas/goldenglow.webp'
 import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import axios from 'axios'
@@ -11,13 +12,23 @@ export const useLogBackgroundStore = defineStore('log-background', () => {
   const loaded = ref(false)
   const busy = ref(false)
   const error = ref('')
-  const url = computed(() => customUrl.value || publicAsset('/bg.webp'))
+  const christmas = ref(false)
+  const showChristmas = computed(() => christmas.value && !customUrl.value)
+  const url = computed(() =>
+    showChristmas.value ? goldenglow : customUrl.value || publicAsset('/bg.webp')
+  )
   // 已下载并解码完成的背景图地址。运行日志页在它与 url 相同后才显示背景，
   // 避免先闪过默认图再换成自定义图，或图片边下载边显示。
   const readyUrl = ref('')
   let loading = null
   let preparingUrl
   let disposed = false
+
+  function setChristmas(active) {
+    if (christmas.value === active) return
+    christmas.value = active
+    if (!customUrl.value && (loaded.value || error.value)) void prepare()
+  }
 
   function replace(blob) {
     if (disposed) return
@@ -144,5 +155,18 @@ export const useLogBackgroundStore = defineStore('log-background', () => {
     if (customUrl.value) URL.revokeObjectURL(customUrl.value)
   })
 
-  return { customUrl, url, readyUrl, loaded, busy, error, load, upload, reset }
+  return {
+    customUrl,
+    url,
+    readyUrl,
+    christmas,
+    showChristmas,
+    setChristmas,
+    loaded,
+    busy,
+    error,
+    load,
+    upload,
+    reset
+  }
 })

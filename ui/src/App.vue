@@ -10,13 +10,14 @@
     style="user-select: none"
     :class="{
       'provider--dark': theme === 'dark',
-      'provider--halloween': halloweenActive,
+      'provider--halloween': holiday === 'halloween',
+      'provider--christmas': holiday === 'christmas',
       'provider--window-shell': windowShellActive,
       'provider--mobile-browser': mobileBrowser
     }"
   >
     <HalloweenBackdrop
-      v-if="halloweenActive"
+      v-if="holiday === 'halloween'"
       :sidebar-width="isMobileNav || sidebarHidden ? 0 : sidebarCollapsed ? 64 : 210"
       :header-height="windowShellActive || (fallbackAppMenu && appMenuVisible) ? 36 : 0"
       :native-header="windowShellActive && windowShellCapabilities.controls === 'native'"
@@ -127,13 +128,14 @@
               class="app-menu-header"
             >
               <div id="header-app-menu" />
+              <ChristmasGreeting v-if="holiday === 'christmas'" />
             </header>
             <div class="app-workspace">
               <n-layout :has-sider="!isMobileNav" class="outer-layout">
                 <n-layout-sider
                   v-if="!isMobileNav"
                   v-show="!sidebarHidden"
-                  :class="{ 'halloween-shell': halloweenActive }"
+                  :class="holidayShell"
                   :bordered="!windowShellActive"
                   collapse-mode="width"
                   :collapsed-width="64"
@@ -260,8 +262,12 @@
               :width="280"
               aria-label="全部页面"
             >
-              <div class="sidebar-drawer" :class="{ 'halloween-shell': halloweenActive }">
-                <HalloweenBackdrop v-if="halloweenActive" :sidebar-width="280" :header-height="0" />
+              <div class="sidebar-drawer" :class="holidayShell">
+                <HalloweenBackdrop
+                  v-if="holiday === 'halloween'"
+                  :sidebar-width="280"
+                  :header-height="0"
+                />
                 <SidebarUpdateChecks
                   :collapsible="false"
                   :version="softwareVersion"
@@ -330,6 +336,7 @@ import WindowTitlebar from '@/components/WindowTitlebar.vue'
 import AppMenuBar from '@/components/AppMenuBar.vue'
 import HelpDialog from '@/components/HelpDialog.vue'
 import HalloweenBackdrop from '@/components/HalloweenBackdrop.vue'
+import ChristmasGreeting from '@/components/ChristmasGreeting.vue'
 import HoverTips from '@/components/HoverTips.vue'
 import { installSmoothWheel } from '@/utils/smoothScroll'
 import ConfigProfilesController from '@/components/ConfigProfilesController.vue'
@@ -338,9 +345,10 @@ import { useSidebarPreferences } from '@/composables/sidebarPreferences'
 import { useLazyForm } from '@/composables/lazyForm'
 import { interfaceZoomShortcuts, useInterfaceZoom } from '@/composables/interfaceZoom'
 import { logViewMenuKey } from '@/stores/logWorkspace'
+import { useLogBackgroundStore } from '@/stores/logBackground'
 import { useResolvedTheme } from '@/composables/theme'
 import { themeSelectionKey, useThemeSelection } from '@/composables/themeSelection'
-import { provideHalloweenSeason } from '@/composables/halloween'
+import { provideHoliday } from '@/composables/holiday'
 import {
   mowerDarkCssVariables,
   mowerDarkThemeOverrides,
@@ -351,6 +359,7 @@ import '@/theme/mower.css'
 import '@/styles/breakpoints.css'
 import '@/styles/skeleton.css'
 import '@/styles/halloween.css'
+import '@/styles/christmas.css'
 import {
   createWindowShellAdapter,
   formatWindowTitle,
@@ -674,8 +683,12 @@ watch(
   },
   { immediate: true }
 )
-const { softwareVersionDisplay, watermarkVisible, halloweenMode } = storeToRefs(guiStore)
-const halloweenActive = provideHalloweenSeason(halloweenMode)
+const { softwareVersionDisplay, watermarkVisible, halloweenMode, christmasMode } =
+  storeToRefs(guiStore)
+const holiday = provideHoliday(halloweenMode, christmasMode)
+const holidayShell = computed(() => holiday.value && `${holiday.value}-shell`)
+const logBackground = useLogBackgroundStore()
+watch(holiday, (value) => logBackground.setChristmas(value === 'christmas'), { immediate: true })
 
 const update_notice_store = useUpdateNoticeStore()
 const { notice: updateNotice } = storeToRefs(update_notice_store)

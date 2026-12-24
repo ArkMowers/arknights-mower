@@ -789,6 +789,7 @@ export function createPreviewData(config) {
       configuration_navigation_width: null,
       base_report_mode: previewReportMode(),
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     }
@@ -1645,6 +1646,7 @@ export function createPreviewAdapter(data, requests = []) {
         configuration_layout: ['separate', 'combined'],
         base_report_mode: ['standard', 'stock'],
         halloween_mode: ['auto', 'on', 'off'],
+        christmas_mode: ['auto', 'on', 'off'],
         task_queue_display: ['portraits', 'names']
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) fail(config, '外观配置无效')

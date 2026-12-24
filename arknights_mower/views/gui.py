@@ -79,6 +79,7 @@ def appearance():
         "running_log_layout": gui.load_running_log_layout(),
         "base_report_mode": gui.load_base_report_mode(),
         "halloween_mode": gui.load_halloween_mode(),
+        "christmas_mode": gui.load_christmas_mode(),
         "watermark_visible": gui.load_watermark_visible(),
     }
 

@@ -1,0 +1,216 @@
+.provider--christmas,
+.christmas-shell {
+  --christmas-paper: #fcf7ec;
+  --christmas-mist: #e0efe9;
+  --christmas-pine: #145646;
+  --christmas-berry: #a42e37;
+  --christmas-brass: #b28540;
+  --christmas-rail: #105746;
+  --christmas-selected: #fff8e9;
+  --christmas-outline: #b38c44;
+}
+
+html[data-mower-theme='dark'] :is(.provider--christmas, .christmas-shell) {
+  --christmas-paper: #101d22;
+  --christmas-mist: #0a282a;
+  --christmas-pine: #bde9d7;
+  --christmas-berry: #ffbdab;
+  --christmas-brass: #dbb877;
+  --christmas-rail: #17564d;
+  --christmas-selected: #fff2ce;
+  --christmas-outline: #dfb871;
+}
+
+.provider.provider--christmas .window-titlebar,
+.provider.provider--christmas .app-menu-header {
+  --window-titlebar-muted: color-mix(in srgb, var(--christmas-pine) 76%, var(--mower-text));
+  background: linear-gradient(110deg, var(--christmas-paper) 28%, var(--christmas-mist));
+  color: var(--christmas-pine);
+}
+.provider--christmas .window-titlebar__drag-region {
+  container: christmas-title / inline-size;
+}
+.provider--christmas #header-app-menu {
+  flex: none;
+}
+.provider--christmas .app-menu-bar__wordmark {
+  white-space: nowrap;
+  color: var(--christmas-pine);
+}
+.provider--christmas .window-titlebar__brand::after {
+  content: '';
+  position: absolute;
+  top: -3px;
+  right: 8px;
+  width: 15px;
+  height: 12px;
+  background: url('../assets/christmas/holly.svg') center / contain no-repeat;
+  pointer-events: none;
+}
+.provider.provider--christmas .outer-layout {
+  background-color: var(--christmas-paper);
+}
+
+.provider .n-layout-sider.christmas-shell,
+.sidebar-drawer.christmas-shell {
+  isolation: isolate;
+  position: relative;
+  background: linear-gradient(168deg, var(--christmas-paper) 6%, var(--christmas-mist) 98%);
+}
+
+/* 抽屉和侧栏共用同一片雪景。地平线固定在底部，滚动和拖动只移动导航项。 */
+.christmas-shell::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 168px;
+  background: url('../assets/christmas/snowline.svg') 0 100% / auto 100% no-repeat;
+  mask-image: linear-gradient(100deg, #0001 36%, #0003 65%, #0009);
+  pointer-events: none;
+  z-index: -1;
+}
+html[data-mower-theme='dark'] .christmas-shell::before {
+  background-image: url('../assets/christmas/snowline.svg#night');
+}
+.christmas-shell .sidebar-brand {
+  color: var(--christmas-pine);
+  background: transparent;
+}
+.christmas-shell .sidebar-brand--versioned:not(.sidebar-brand--collapsed)::before {
+  content: '';
+  position: absolute;
+  right: 3px;
+  top: 8px;
+  width: 78px;
+  height: min(88px, calc(100% - 12px));
+  background: url('../assets/christmas/fir.svg') center / contain no-repeat;
+  pointer-events: none;
+}
+.christmas-shell
+  .sidebar-brand--versioned.sidebar-brand--collapsible:not(.sidebar-brand--collapsed)::before {
+  top: 38px;
+  right: 8px;
+  width: 60px;
+  height: min(68px, calc(100% - 40px));
+}
+.christmas-shell .sidebar-brand:not(.sidebar-brand--collapsed) .sidebar-brand-versions {
+  margin-right: 64px;
+}
+/* 带构建号的版本需要整行宽度，圣诞树改放在 Mower 旁边。 */
+.christmas-shell
+  .sidebar-brand--versioned:has(.version-badge-build):not(.sidebar-brand--collapsed)::before {
+  top: 2px;
+  right: 12px;
+  width: 38px;
+  height: 40px;
+}
+.christmas-shell
+  .sidebar-brand--collapsible:has(.version-badge-build):not(.sidebar-brand--collapsed)::before {
+  right: 50px;
+}
+.christmas-shell .sidebar-brand:has(.version-badge-build) .sidebar-brand-versions {
+  margin-right: 0;
+}
+.christmas-shell .sidebar-brand:not(.sidebar-brand--collapsed)::after {
+  content: '';
+  position: absolute;
+  inset: auto 12px 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--christmas-brass), transparent);
+  opacity: 0.62;
+}
+.christmas-shell .sidebar-brand-name::after,
+.christmas-shell .app-menu-bar__wordmark::after,
+.provider--christmas .app-menu-header .app-menu-bar__wordmark::after {
+  content: '';
+  display: inline-block;
+  vertical-align: top;
+  width: 24px;
+  height: 17px;
+  margin: -1px 0 0 3px;
+  background: url('../assets/christmas/holly.svg') center / contain no-repeat;
+}
+.christmas-shell .app-sidebar .app-sidebar__heading-text {
+  color: var(--christmas-berry);
+}
+.christmas-shell .app-sidebar .app-sidebar__icon {
+  color: var(--christmas-pine);
+}
+.christmas-shell .app-sidebar .app-sidebar__link.is-active {
+  color: var(--christmas-selected);
+  background: linear-gradient(110deg, var(--christmas-rail), #24705e);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--christmas-outline) 62%, transparent);
+}
+.christmas-shell .app-sidebar .app-sidebar__link.is-active .app-sidebar__icon,
+.christmas-shell .app-sidebar__row:has(.app-sidebar__link.is-active) .app-sidebar__menu {
+  color: var(--christmas-selected);
+}
+@media (hover: hover) and (pointer: fine) {
+  .christmas-shell
+    .app-sidebar:not(.app-sidebar--collapsed, .app-sidebar--mobile)
+    .app-sidebar__row:not(:hover, :focus-within, .is-menu-open)
+    .app-sidebar__link.is-active::after {
+    content: '';
+    position: absolute;
+    right: 9px;
+    width: 17px;
+    height: 17px;
+    background: url('../assets/christmas/snowflake.svg') center / contain no-repeat;
+    pointer-events: none;
+  }
+}
+.provider--christmas .navigation-footer .mobile-tab-bar {
+  background: linear-gradient(105deg, var(--christmas-paper), var(--christmas-mist));
+  border-color: color-mix(in srgb, var(--christmas-brass) 36%, transparent);
+}
+.provider--christmas .mobile-tab-bar .mobile-tab-bar__item.is-active {
+  color: var(--christmas-pine);
+}
+.provider--christmas .mobile-tab-bar .mobile-tab-bar__item.is-active .mobile-tab-bar__icon {
+  color: var(--christmas-selected);
+  background: var(--christmas-rail);
+}
+
+.home-container--christmas .daily-status .daily-status__date {
+  color: var(--christmas-pine);
+}
+.home-container--christmas .daily-status__date::before,
+.home-container--christmas .daily-status__date::after {
+  content: '';
+  display: inline-block;
+  width: 20px;
+  height: 14px;
+  margin: 0 7px;
+  vertical-align: middle;
+  background: url('../assets/christmas/holly.svg') center / contain no-repeat;
+}
+.home-container--christmas .daily-status__date::after {
+  transform: scaleX(-1);
+}
+
+.provider--christmas .start-schedule .n-button:not(.n-button--disabled) {
+  --n-color: var(--christmas-rail);
+  --n-color-hover: #227761;
+  --n-color-pressed: #0d493a;
+  --n-color-focus: #185c50;
+  --lg-btn-label: var(--christmas-selected);
+  --lg-btn-line: var(--christmas-outline);
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .christmas-shell::before,
+  .christmas-shell .sidebar-brand::before,
+  .christmas-shell .app-sidebar .app-sidebar__link.is-active::after,
+  .home-container--christmas .daily-status__date::before,
+  .home-container--christmas .daily-status__date::after,
+  .christmas-shell .sidebar-brand-name::after,
+  .christmas-shell .app-menu-bar__wordmark::after,
+  .provider--christmas .app-menu-header .app-menu-bar__wordmark::after,
+  .provider--christmas .window-titlebar__brand::after,
+  .provider--christmas .christmas-greeting {
+    display: none;
+  }
+  .christmas-shell .sidebar-brand:not(.sidebar-brand--collapsed) .sidebar-brand-versions {
+    margin-right: 0;
+  }
+}

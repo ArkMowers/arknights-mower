@@ -1,9 +1,13 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useLogBackgroundStore } from '@/stores/logBackground'
 import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 
 const background = useLogBackgroundStore()
+const pictureName = computed(() => {
+  if (background.customUrl) return '自定义'
+  return background.showChristmas ? '圣诞节' : '默认'
+})
 const picker = ref(null)
 
 function select(event) {
@@ -24,9 +28,14 @@ onMounted(() => void background.load())
   >
     <div
       class="log-background-preview"
-      :style="{ backgroundImage: `url('${background.url}')` }"
+      :class="{ 'log-background-preview--christmas': background.showChristmas }"
+      :style="
+        background.showChristmas && !background.loaded
+          ? undefined
+          : { backgroundImage: `url('${background.url}')` }
+      "
       role="img"
-      :aria-label="background.customUrl ? '自定义运行日志背景图预览' : '默认运行日志背景图预览'"
+      :aria-label="`${pictureName}运行日志背景图预览`"
     ></div>
     <input
       ref="picker"
@@ -47,7 +56,7 @@ onMounted(() => void background.load())
         >恢复默认</n-button
       >
       <span role="status" class="log-background-status">{{
-        background.busy ? '正在处理…' : background.customUrl ? '使用自定义图片' : '使用默认图片'
+        background.busy ? '正在处理…' : `使用${pictureName}图片`
       }}</span>
     </div>
     <template v-if="background.error" #extra>
@@ -75,6 +84,12 @@ onMounted(() => void background.load())
   corner-shape: var(--mower-corner-shape);
   background-size: cover;
   background-position: 65% 50%;
+}
+.log-background-preview--christmas {
+  background-color: var(--christmas-paper);
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
 }
 .log-background-actions {
   display: grid;

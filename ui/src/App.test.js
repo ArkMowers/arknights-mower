@@ -251,6 +251,7 @@ describe('desktop page startup', () => {
   let component
   beforeEach(() => {
     vi.clearAllMocks()
+    setActivePinia(createPinia())
     state.mounted = []
     state.unmounted = []
     state.loaded = ref(false)
@@ -345,6 +346,8 @@ describe('desktop page startup', () => {
     state.gui = reactive({
       softwareVersionDisplay: 'version',
       watermarkVisible: true,
+      halloweenMode: 'off',
+      christmasMode: 'off',
       loaded: true,
       loading: false,
       saving: false,
@@ -1094,6 +1097,27 @@ describe('desktop page startup', () => {
       )
     }
   )
+
+  it('switches the mounted shell and default log background together', async () => {
+    const component = await mount()
+    expect(component.logBackground.showChristmas).toBe(false)
+
+    state.gui.christmasMode = 'on'
+    await nextTick()
+    const christmas = await renderShell(component)
+    expect(christmas).toContain('provider--christmas')
+    expect(christmas).toContain('christmas-shell')
+    expect(christmas).not.toContain('halloween-backdrop')
+    expect(component.logBackground.showChristmas).toBe(true)
+
+    state.gui.christmasMode = 'auto'
+    state.gui.halloweenMode = 'on'
+    await nextTick()
+    const halloween = await renderShell(component)
+    expect(halloween).toContain('provider--halloween')
+    expect(halloween).not.toContain('christmas-shell')
+    expect(component.logBackground.showChristmas).toBe(false)
+  })
 
   it('uses the available width after zoom for popups outside the app shell', async () => {
     const component = await mount()

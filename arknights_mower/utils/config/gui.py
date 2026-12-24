@@ -560,9 +560,17 @@ def load_base_report_mode() -> str:
     return value if value in ("standard", "stock") else "standard"
 
 
+_DECORATION_MODES = ("auto", "on", "off")
+
+
 def load_halloween_mode() -> str:
     value = read_gui_data(strict=True).get("halloween_mode")
-    return value if value in ("auto", "on", "off") else "auto"
+    return value if value in _DECORATION_MODES else "auto"
+
+
+def load_christmas_mode() -> str:
+    value = read_gui_data(strict=True).get("christmas_mode")
+    return value if value in _DECORATION_MODES else "auto"
 
 
 def load_watermark_visible() -> bool:
@@ -625,7 +633,8 @@ def save_appearance(changes: dict) -> dict:
         "task_queue_display": (str, ("portraits", "names"), "任务列表显示方式无效"),
         "running_log_layout": (str, None, "运行日志布局无效"),
         "base_report_mode": (str, ("standard", "stock"), "基建报表显示方式无效"),
-        "halloween_mode": (str, ("auto", "on", "off"), "万圣节装饰显示方式无效"),
+        "halloween_mode": (str, _DECORATION_MODES, "万圣节装饰显示方式无效"),
+        "christmas_mode": (str, _DECORATION_MODES, "圣诞节装饰显示方式无效"),
         "watermark_visible": (bool, (True, False), "版本水印显示设置无效"),
     }
     if (

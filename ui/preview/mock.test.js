@@ -293,6 +293,7 @@ describe('offline preview', () => {
       configuration_navigation_width: null,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     })
@@ -330,6 +331,7 @@ describe('offline preview', () => {
       configuration_navigation_width: 320,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: customLayout
     })
@@ -342,6 +344,7 @@ describe('offline preview', () => {
       task_settings_layout: 'checklist',
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     })
@@ -357,6 +360,7 @@ describe('offline preview', () => {
       configuration_navigation_width: 320,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     })
@@ -391,6 +395,10 @@ describe('offline preview', () => {
     { base_report_mode: null },
     { base_report_mode: true },
     { base_report_mode: 'stock', task_settings_layout: 'grid' },
+    { christmas_mode: 'ON', halloween_mode: 'auto' },
+    { christmas_mode: null },
+    { christmas_mode: 1 },
+    { christmas_mode: ['on'] },
     { halloween_mode: null },
     { halloween_mode: true },
     { halloween_mode: 1 },
@@ -417,24 +425,27 @@ describe('offline preview', () => {
     expect(data.appearance).toEqual(original)
   })
 
-  it('stores each Halloween mode independently of other preferences', async () => {
-    const data = createPreviewData({ theme: 'light' })
-    const original = structuredClone(data.appearance)
-    const client = axios.create({ adapter: createPreviewAdapter(data) })
-    for (const mode of ['off', 'on', 'auto']) {
-      await expect(client.put('/gui/appearance', { halloween_mode: mode })).resolves.toMatchObject({
-        data: { halloween_mode: mode }
-      })
-      expect((await client.get('/gui/appearance')).data).toEqual({
-        ...original,
-        halloween_mode: mode
-      })
+  it.each(['halloween_mode', 'christmas_mode'])(
+    'stores %s independently of other preferences',
+    async (key) => {
+      const data = createPreviewData({ theme: 'light' })
+      const original = structuredClone(data.appearance)
+      const client = axios.create({ adapter: createPreviewAdapter(data) })
+      for (const mode of ['off', 'on', 'auto']) {
+        await expect(client.put('/gui/appearance', { [key]: mode })).resolves.toMatchObject({
+          data: { [key]: mode }
+        })
+        expect((await client.get('/gui/appearance')).data).toEqual({
+          ...original,
+          [key]: mode
+        })
+      }
+      await client.put('/gui/appearance', { [key]: 'off' })
+      await client.put('/gui/appearance', { software_version_language: 'zh' })
+      expect((await client.get('/gui/appearance')).data[key]).toBe('off')
+      expect(data.config).toEqual({ theme: 'light' })
     }
-    await client.put('/gui/appearance', { halloween_mode: 'off' })
-    await client.put('/gui/appearance', { software_version_language: 'zh' })
-    expect((await client.get('/gui/appearance')).data.halloween_mode).toBe('off')
-    expect(data.config).toEqual({ theme: 'light' })
-  })
+  )
 
   it('stores the base report mode preference and rejects unknown modes', async () => {
     const data = createPreviewData({ theme: 'light' })

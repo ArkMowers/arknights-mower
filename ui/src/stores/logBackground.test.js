@@ -29,6 +29,55 @@ describe('running log background', () => {
     vi.unstubAllGlobals()
   })
 
+  it('swaps only the bundled default and leaves a custom image in place across holidays', async () => {
+    const store = useLogBackgroundStore(createPinia())
+    await store.load()
+    expect(store.showChristmas).toBe(false)
+    store.setChristmas(true)
+    expect(store.url).toContain('goldenglow.webp')
+    expect(store.readyUrl).toBe(store.url)
+    const holidayUrl = store.url
+    await store.upload(imageResponse().data)
+    expect(store.showChristmas).toBe(false)
+    store.setChristmas(false)
+    store.setChristmas(true)
+    expect(store.url).toBe('blob:background-1')
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+    await store.reset()
+    expect(store.readyUrl).toBe(holidayUrl)
+    expect(store.showChristmas).toBe(true)
+    store.setChristmas(false)
+    expect(store.readyUrl).toBe('/bg.webp')
+    expect(axios.get).toHaveBeenCalledOnce()
+    expect(axios.put).toHaveBeenCalledOnce()
+    expect(axios.delete).toHaveBeenCalledOnce()
+  })
+
+  it('decodes only the saved custom image on a Christmas startup', async () => {
+    const sources = []
+    vi.stubGlobal(
+      'Image',
+      class {
+        set src(value) {
+          sources.push(value)
+        }
+        decode() {
+          return Promise.resolve()
+        }
+      }
+    )
+    const store = useLogBackgroundStore(createPinia())
+    const response = deferred()
+    axios.get.mockReturnValueOnce(response.promise)
+    const loading = store.load()
+    store.setChristmas(true)
+    expect(sources).toEqual([])
+    response.resolve(imageResponse())
+    await loading
+    expect(sources).toEqual(['blob:background-1'])
+    expect(store.showChristmas).toBe(false)
+  })
+
   it('marks an image ready only after it decodes and keeps the previous one until a new image decodes', async () => {
     const decodes = []
     const sources = []
