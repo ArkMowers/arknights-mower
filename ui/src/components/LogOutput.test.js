@@ -272,6 +272,54 @@ describe('explicit grouped observations', () => {
     expect(visibleText(page.rows()[0])).toContain(terminal.event.summary)
   })
 
+  it('expands every short mood calculation with its own duration and original details', async () => {
+    const lines = [123, 456, 210].flatMap((elapsed, index) => {
+      const parent = { type: 'mood-calculation', id: `batch-${index}` }
+      const label = '基建调度'
+      return ['正在推算', '推算心情和变化速度', `心情推算完成，耗时 ${elapsed} 微秒`].map(
+        (summary, step) => ({
+          id: `${index}-${step}`,
+          at: 1000 * index + step,
+          text: `20:35:0${index} INFO ${summary}`,
+          group: 'base-scheduler',
+          parent,
+          event:
+            step === 1
+              ? null
+              : {
+                  ...parent,
+                  label,
+                  summary,
+                  phase: step ? 'completed' : 'started',
+                  anchor: !step,
+                  elapsed_us: step ? elapsed : undefined
+                }
+        })
+      )
+    })
+    const page = mount({ lines: lines.slice(0, -1), running: true })
+    const headings = () =>
+      page
+        .all()
+        .filter((node) => hasClass(node, 'log-mood-calculation'))
+        .map(visibleText)
+    const toggle = () => page.all().find((node) => hasClass(node, 'log-detail-toggle'))
+    const sources = () => page.rows().map((row) => row.props['data-log-source'])
+    expect(headings()).toEqual(['基建调度：完成 2 次心情推算，累计耗时 579 微秒', '正在推算'])
+    page.props.lines.push(lines.at(-1))
+    await nextTick()
+    expect(headings()).toEqual(['基建调度：完成 3 次心情推算，累计耗时 789 微秒'])
+    expect(sources()).toEqual(lines.map((line) => line.text))
+    await toggle().props.onClick()
+    expect(headings()).toEqual([123, 456, 210].map((value) => `心情推算完成，耗时 ${value} 微秒`))
+    expect(
+      page.rows().filter((row) => visibleText(row).includes('推算心情和变化速度'))
+    ).toHaveLength(3)
+    expect(sources()).toEqual(lines.map((line) => line.text))
+    await toggle().props.onClick()
+    expect(headings()).toHaveLength(1)
+  })
+
   it('previews only the latest owned mood detail and opens the original chronological records', async () => {
     const parent = { type: 'mood-calculation', id: 'planning-batch' }
     const label = '基建调度'

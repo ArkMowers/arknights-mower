@@ -1,5 +1,7 @@
 """规划与选人共用的宿舍预约和心情候选快照。"""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import isfinite
@@ -30,8 +32,39 @@ class DormCandidates:
     filling: list[str]
 
 
+_dorm_moods = ContextVar("dorm_moods", default=None)
+
+
+@contextmanager
+def dorm_mood_snapshot(op_data, now=None, *, moods=None):
+    """一次选床只读取同一阵容、同一时刻的心情，预约仍按选床顺序更新。"""
+    if not getattr(op_data, "mood_calculation_enabled", False):
+        yield
+        return
+    now = now or getattr(op_data, "_projection_now", None) or datetime.now()
+    if moods is None:
+        moods = op_data.calculated_moods(op_data.operators, now)
+    token = _dorm_moods.set((op_data, now, moods))
+    try:
+        yield
+    finally:
+        _dorm_moods.reset(token)
+
+
+def dorm_mood_time(op_data):
+    batch = _dorm_moods.get()
+    if batch is not None and batch[0] is op_data:
+        return batch[1]
+    return getattr(op_data, "_projection_now", None)
+
+
 def dorm_candidate_mood(op_data, name, now=None, *, estimates=None):
     """调度使用较新的有效心情；卡片预估不生成速率或恢复期限。"""
+    batch = _dorm_moods.get()
+    if batch is not None and batch[0] is op_data:
+        _, at, moods = batch
+        if (now is None or now == at) and name in moods:
+            return moods[name]
     observation = scheduling_mood_observation(op_data, name, now, estimates=estimates)
     return observation[0] if observation is not None else None
 

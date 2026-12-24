@@ -31,6 +31,27 @@ def returns(data):
     return [t for t in plan_metadata(data, []) if t.type == TaskTypes.SHIFT_ON]
 
 
+def test_gap_and_explicit_recovery_share_one_deadline_per_worker(resting, monkeypatch):
+    from arknights_mower.utils import group_recovery
+
+    solver, now = resting
+    data = solver.op_data
+    data.operators["讯使"].rest_in_full = True
+    config.conf.group_rest_in_full_on_mood_gap = True
+    observed = group_recovery.observed_recovery_deadline
+    calls = []
+
+    def track(data, name, at):
+        calls.append(name)
+        return observed(data, name, at)
+
+    monkeypatch.setattr(group_recovery, "observed_recovery_deadline", track)
+    required, due = group_recovery.group_recovery_deadline(data, "联动", now=now)
+    assert set(required) == {"伊内丝", "银灰", "讯使"}
+    assert due == now + timedelta(hours=5)
+    assert sorted(calls) == sorted(required)
+
+
 def test_gap_wait_does_not_reappear_after_confirmed_return_and_temporary_regroup(
     resting, monkeypatch
 ):

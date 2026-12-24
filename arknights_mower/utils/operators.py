@@ -3061,7 +3061,7 @@ class Operators:
 
         return sorted(candidates, key=mood_order)
 
-    def average_mood(self):
+    def average_mood(self, *, moods=None):
         total_mood = 0
         current_mood = 0
         count = 0
@@ -3075,7 +3075,11 @@ class Operators:
                 and (not v.group or self.is_group_shift_anchor(v))
                 and not self.is_standby(k)
             ):
-                mood = v.current_mood()
+                mood = (
+                    moods.get(k)
+                    if moods is not None and v.current_room != "train"
+                    else v.current_mood()
+                )
                 if not isinstance(mood, (int, float)) or not 0 <= mood <= 24:
                     continue
                 current_mood += mood - v.lower_limit
@@ -3414,6 +3418,7 @@ class Operators:
         use_configured_order=False,
         preferred_slots=(),
     ):
+        from arknights_mower.utils.dorm_candidates import dorm_mood_time
         from arknights_mower.utils.dorm_recovery import (
             possible_recovery_provider,
             single_recovery_bed_cost,
@@ -3421,9 +3426,10 @@ class Operators:
 
         if self.rest_mood_complete(name) and not self.is_free_room_excluded(name):
             return None
-        if resting_tier(self, name) == RestingTier.EXCLUDED:
+        tier = resting_tier(self, name)
+        if tier == RestingTier.EXCLUDED:
             return None
-        is_high = resting_tier(self, name) <= RestingTier.MAIN
+        is_high = tier <= RestingTier.MAIN
         max_count = sum(1 for key in self.plan if key.startswith("dorm"))
         indices = {bed.position: index for index, bed in enumerate(self.dorm)}
         order = [
@@ -3444,7 +3450,7 @@ class Operators:
                 plan=plan,
             )
         ]
-        now = getattr(self, "_projection_now", None) or datetime.now()
+        now = dorm_mood_time(self) or datetime.now()
         compatible_beds = [
             self.dorm[index]
             for index in order
@@ -3507,6 +3513,10 @@ class Operators:
 
     def standby_candidates(self, names):
         """返回本轮有床则休息、无床可待命的显式候补。"""
+        names = tuple(names)
+        eligible = [name for name in names if self._can_standby(self.operators[name])]
+        if not eligible:
+            return set()
         # 必需组员确实需要恢复心情时才允许同组候补待命，避免满心情组员在选人
         # 阶段被释放后，整组既没有恢复心情者，也没有回班计时来源。
         anchor_groups = {
@@ -3525,9 +3535,8 @@ class Operators:
 
         return {
             name
-            for name in names
-            if self._can_standby(self.operators[name])
-            and (
+            for name in eligible
+            if (
                 has_anchor(self.operators[name].group)
                 or self.operators[name].independent_rest
                 and any(
@@ -3551,56 +3560,60 @@ class Operators:
         preferred_slots_by_name=None,
     ):
         """先保障必需床位；候补有床则休息，无床则随组离岗待命。"""
-        # 保留干员随组离岗仍须有床；上限完成不能授权将其安排为空闲。
-        names = [
-            name
-            for name in names
-            if not self.rest_mood_complete(name) or self.is_free_room_excluded(name)
-        ]
-        used = {
-            index
-            for index, bed in enumerate(self.dorm)
-            if bed.position in reserved_slots
-        }
-        assignments = []
-        optional = {
-            name
-            for name in self.standby_candidates(names)
-            if not self.is_free_room_excluded(name)
-        }
-        ordered_names = sorted(
-            names,
-            key=lambda name: (
-                name in optional,
-                is_full_dynamic_candidate(self, name),
-                resting_key(self, name),
-            ),
-        )
-        pending = copy.deepcopy(plan or {})
-        for name in ordered_names:
-            blocked = used | {
+        from arknights_mower.utils.dorm_candidates import dorm_mood_snapshot
+
+        now = getattr(self, "_projection_now", None) or datetime.now()
+        with dorm_mood_snapshot(self, now):
+            # 保留干员随组离岗仍须有床；上限完成不能授权将其安排为空闲。
+            names = [
+                name
+                for name in names
+                if not self.rest_mood_complete(name) or self.is_free_room_excluded(name)
+            ]
+            used = {
                 index
                 for index, bed in enumerate(self.dorm)
-                if bed.position in (reserved_slots_by_name or {}).get(name, ())
+                if bed.position in reserved_slots
             }
-            index = self._find_dorm_slot(
-                name,
-                blocked,
-                active_groups=active_groups,
-                plan=pending,
-                preferred_slots=(preferred_slots_by_name or {}).get(name, ()),
-            )
-            if index is None:
-                if name in optional:
-                    continue
-                logger.debug(f"没有足够宿舍位可安排整组必需休息成员{names}")
-                return None
-            used.add(index)
-            assignments.append((name, index))
-            room, position = self.dorm[index].position
-            pending.setdefault(room, ["Current"] * len(self.plan[room]))[position] = (
+            assignments = []
+            optional = {
                 name
+                for name in self.standby_candidates(names)
+                if not self.is_free_room_excluded(name)
+            }
+            ordered_names = sorted(
+                names,
+                key=lambda name: (
+                    name in optional,
+                    is_full_dynamic_candidate(self, name),
+                    resting_key(self, name),
+                ),
             )
+            pending = copy.deepcopy(plan or {})
+            for name in ordered_names:
+                blocked = used | {
+                    index
+                    for index, bed in enumerate(self.dorm)
+                    if bed.position in (reserved_slots_by_name or {}).get(name, ())
+                }
+                index = self._find_dorm_slot(
+                    name,
+                    blocked,
+                    active_groups=active_groups,
+                    plan=pending,
+                    preferred_slots=(preferred_slots_by_name or {}).get(name, ()),
+                )
+                if index is None:
+                    if name in optional:
+                        continue
+                    logger.debug(f"没有足够宿舍位可安排整组必需休息成员{names}")
+                    return None
+                used.add(index)
+                assignments.append((name, index))
+                room, position = self.dorm[index].position
+                pending.setdefault(room, ["Current"] * len(self.plan[room]))[
+                    position
+                ] = name
 
         rooms = []
         for name, index in assignments:

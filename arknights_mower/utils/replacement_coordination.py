@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta
+from functools import cache, partial
 from math import isfinite
 
 from arknights_mower.utils.operators import TRADE_ORDER_AGENTS
@@ -314,41 +315,34 @@ def ordinary_recall_mood_admissible(
             and not data._can_standby(op)
         )
 
-    from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
-
-    def mood(op):
-        return dorm_candidate_mood(data, op.name, now)
+    from arknights_mower.utils.dorm_candidates import (
+        dorm_candidate_mood,
+        dorm_mood_snapshot,
+    )
 
     request_groups = set(data.shift_request_groups(request_names))
-    request_moods = [
-        (op, value)
-        for name in dict.fromkeys(
-            [
-                *request_names,
-                *(
-                    name
-                    for group in request_groups
-                    for name in data.shift_group_members(group)
-                ),
-            ]
-        )
-        if (op := data.operators.get(name)) is not None
-        and anchor(op)
-        and (not op.group or op.group in request_groups)
-        and op.is_working()
-        and (value := mood(op)) is not None
-    ]
-    if not any(value <= data.rescue_mood_threshold(op) for op, value in request_moods):
-        return False
-    for name in recalled:
-        op = data.operators.get(name)
-        if op is None:
+    members = dict.fromkeys(request_names)
+    for group in request_groups:
+        members.update(dict.fromkeys(data.shift_group_members(group)))
+    with dorm_mood_snapshot(data, now):
+        if not any(
+            (op := data.operators.get(name)) is not None
+            and anchor(op)
+            and (not op.group or op.group in request_groups)
+            and op.is_working()
+            and (value := dorm_candidate_mood(data, name, now)) is not None
+            and value <= data.rescue_mood_threshold(op)
+            for name in members
+        ):
             return False
-        if not anchor(op):
-            continue
-        value = mood(op)
-        if value is None:
-            return False
+        for name in recalled:
+            op = data.operators.get(name)
+            if (
+                op is None
+                or anchor(op)
+                and dorm_candidate_mood(data, name, now) is None
+            ):
+                return False
     return True
 
 
@@ -369,6 +363,8 @@ def ordinary_return_ready_time(forecast, task, *, now, recovery_rates=None):
     at = max(now, task.time)
     while True:
         preview = deepcopy(forecast, {id(forecast.eval_model): forecast.eval_model})
+        # 每次推进预演时刻后重新判断组内等待，同一刻的全组成员共用结果。
+        group_deadline = cache(partial(group_recovery_deadline, preview, now=at))
         if not calculated:
             for name, rate in (recovery_rates or {}).items():
                 op = preview.operators.get(name)
@@ -403,6 +399,7 @@ def ordinary_return_ready_time(forecast, task, *, now, recovery_rates=None):
                         now=at,
                         require_mood_limit=getattr(task, "mood_limit_return_name", None)
                         != name,
+                        group_deadline=group_deadline,
                     )
                 )
         next_times = []
@@ -423,7 +420,7 @@ def ordinary_return_ready_time(forecast, task, *, now, recovery_rates=None):
                 due -= timedelta(minutes=estimate_dorm_minutes(op.current_room, 1.5))
             explicit = op.rest_in_full or preview.has_rest_mood_limit(name)
             if not explicit and op.group:
-                _, group_due = group_recovery_deadline(preview, op.group, now=at)
+                _, group_due = group_deadline(op.group)
                 if group_due is not None and group_due > at:
                     due = min(due, group_due) if due is not None else group_due
             if due is None or due <= at:
@@ -510,8 +507,8 @@ def recall_can_sustain(
     reserved_slots=(),
 ):
     """普通召回检查续航，用尽交接仅保留明确恢复要求。"""
-    from arknights_mower.utils.group_recovery import group_recovery_deadline
     from arknights_mower.utils.recovery_execution import (
+        arrangement_recovery_required_members,
         recovery_ready_for_arrangement,
     )
     from arknights_mower.utils.urgent_recovery import (
@@ -531,26 +528,24 @@ def recall_can_sustain(
     ):
         return False
     now = now or datetime.now()
+    required = set()
     for name in recalled:
-        op = original.operators[name]
-        if (
-            op.rest_in_full or op.is_working() and original.has_rest_mood_limit(name)
-        ) and not recovery_ready_for_arrangement(
-            original, name, sampled_after=None, now=now
-        ):
-            return False
-        if op.group:
-            required, _ = group_recovery_deadline(original, op.group, now=now)
-            required = [
-                name for name in required if original.operators[name].rest_in_full
-            ]
-            if any(
-                not recovery_ready_for_arrangement(
-                    original, member, sampled_after=None, now=now
-                )
-                for member in required
-            ):
-                return False
+        required.update(
+            arrangement_recovery_required_members(
+                original,
+                name,
+                now=now,
+                require_mood_limit=original.operators[name].is_working(),
+                bypass_automatic_wait=True,
+            )
+        )
+    if any(
+        not recovery_ready_for_arrangement(
+            original, member, sampled_after=None, now=now
+        )
+        for member in required
+    ):
+        return False
     if urgent:
         # 用尽急救不能被普通回班等待和未来续航预测阻挡。
         return True
@@ -636,13 +631,17 @@ def recall_can_sustain(
         task, returning = result
         horizon = max(at, task.time)
         hours = (horizon - at).total_seconds() / 3600
+        if calculated:
+            current = forecast.calculated_moods(connected, at)
+            work_rates = forecast.calculated_mood_rates(at)
+            before_return = None
         for name in connected:
             op = forecast.operators.get(name)
             if op is None or not op.is_working() or op.workaholic:
                 continue
             if calculated:
-                mood = forecast.calculated_mood(name, at)
-                rate = forecast.calculated_mood_rate(name, at)
+                mood = current[name]
+                rate = work_rates.get(name)
                 if mood is None or rate is None or mood <= op.lower_limit:
                     return False
                 exhausted = forecast.calculated_mood_deadline(
@@ -650,7 +649,9 @@ def recall_can_sustain(
                 )
                 if exhausted is not None and exhausted <= horizon:
                     return False
-                mood = forecast.calculated_mood(name, horizon)
+                if before_return is None:
+                    before_return = forecast.calculated_moods(connected, horizon)
+                mood = before_return[name]
             else:
                 rate = work.get(name)
                 if rate is None or not isfinite(rate) or rate < 0:
@@ -672,11 +673,13 @@ def recall_can_sustain(
                     op.time_stamp = horizon
         # 到达真实完整回班节点后再改变驻员，后续单位按新驻员继续预演。
         forecast = forecast.project_arrangements([task.plan], now=horizon)
+        if calculated:
+            after_return = forecast.calculated_moods(connected | requested, horizon)
         for name in connected | requested:
             op = forecast.operators.get(name)
             if op is None or not op.is_working() or op.workaholic:
                 continue
-            mood = forecast.calculated_mood(name, horizon) if calculated else op.mood
+            mood = after_return[name] if calculated else op.mood
             if mood is None or mood <= op.lower_limit:
                 return False
         pending.difference_update(returning)

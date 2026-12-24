@@ -208,6 +208,242 @@ def test_real_recall_forecast_uses_projected_model_without_rate_history(
     assert (vars(admitted.mood_model), observations(admitted)) == admitted_before
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_recall_only_predicts_explicit_group_recovery(
+    recall_solver, monkeypatch, explicit
+):
+    from arknights_mower.utils.exhaust_replacement import plan_exhaust_support
+    from arknights_mower.utils.operators import Operators
+
+    data = recall_solver.op_data
+    now = datetime.now()
+    data.operators["能天使"].mood = 0
+    data.operators["絮雨"].rest_in_full = explicit
+    enable(data, now, monkeypatch)
+    data.runtime_conf.group_rest_in_full_on_mood_gap = True
+    deadline = Operators.calculated_mood_deadline
+    queried = []
+
+    def track(self, name, *args, **kwargs):
+        queried.append(name)
+        return deadline(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(Operators, "calculated_mood_deadline", track)
+    plan = plan_exhaust_support(
+        data,
+        ["能天使"],
+        lambda projected: projected.operators["苍苔"].is_working(),
+        lambda name: False,
+    )
+    assert plan == (None if explicit else {"room_2_2": ["苍苔"], "contact": ["絮雨"]})
+    assert recall_can_sustain(
+        data, data, ["苍苔"], ["能天使"], urgent=True, now=now
+    ) is (not explicit)
+    assert set(queried) == ({"絮雨"} if explicit else set())
+    assert data.operators["苍苔"].is_resting()
+    assert data.operators["絮雨"].is_resting()
+
+
+def test_bed_search_only_previews_same_recall_once(recall_solver, monkeypatch):
+    from arknights_mower.utils.exhaust_replacement import plan_exhaust_support
+
+    data = recall_solver.op_data
+    data.operators["能天使"].mood = 0
+    enable(data, datetime.now(), monkeypatch)
+    attempts = []
+
+    def reject(projected):
+        attempts.append(
+            [
+                name
+                for name in ("苍苔", "絮雨")
+                if projected.operators[name].is_working()
+            ]
+        )
+        return False
+
+    assert (
+        plan_exhaust_support(
+            data,
+            ["能天使"],
+            lambda projected: False,
+            lambda name: False,
+            recall_viability=reject,
+        )
+        is None
+    )
+    assert attempts == [["苍苔", "絮雨"]]
+
+
+def test_bed_search_retries_group_after_another_recall(recall_solver, monkeypatch):
+    from arknights_mower.utils.exhaust_replacement import plan_exhaust_support
+
+    data = recall_solver.op_data.project_arrangements(
+        [{"meeting": ["陈"], "dormitory_1": ["Current"] * 4 + ["能天使"]}]
+    )
+    for name, mood in [("苍苔", 18), ("能天使", 15), ("絮雨", 12)]:
+        data.operators[name].mood = mood
+    enable(data, datetime.now(), monkeypatch)
+
+    # 单独召回感知组不满足续航，需要能天使先回班。
+    plan = plan_exhaust_support(
+        data,
+        ["机械师"],
+        lambda state: all(
+            state.operators[n].is_working() for n in ("苍苔", "絮雨", "能天使")
+        ),
+        lambda name: False,
+        recall_viability=lambda state: state.operators["能天使"].is_working(),
+    )
+    assert plan == {"room_2_2": ["苍苔"], "contact": ["絮雨"], "meeting": ["能天使"]}
+
+
+@pytest.mark.parametrize("moods", [(18, 12), (12, 18)])
+def test_recall_order_preserves_the_reserved_bed(solver, monkeypatch, moods):
+    from arknights_mower.utils.exhaust_replacement import plan_exhaust_support
+
+    residents, workers = PRIMARY[:2], PRIMARY[2:]
+    data = solver.op_data.project_arrangements(
+        [
+            {
+                "room_1_1": [COVERS[0]],
+                "room_1_2": [COVERS[1]],
+                "dormitory_1": ["Current", "Current", *residents, "Free"],
+            }
+        ],
+        now=NOW,
+    )
+    for name, group, mood in zip(residents, ("甲", "乙"), moods):
+        data.operators[name].group = group
+        data.groups[group] = [name]
+        data.operators[name].mood = mood
+    for name, mood in zip(workers, (0, 1)):
+        data.operators[name].mood = mood
+    # 两张可用床中，第一张专门留给后分床的干员。
+    first, second, blocked = (bed.position for bed in data.dorm)
+    data.reserved_product_beds[first] = workers[1]
+    enable(data, NOW, monkeypatch)
+    attempts = []
+
+    def admit(state):
+        attempts.append([n for n in residents if state.operators[n].is_working()])
+        beds = state.assign_dorm_group(workers, reserved_slots={blocked})
+        if beds is None:
+            return False
+        assert {bed.position: bed.name for bed in beds} == {
+            first: workers[1],
+            second: workers[0],
+        }
+        return True
+
+    plan = plan_exhaust_support(data, workers, admit, lambda name: False)
+    assert attempts == [[], [residents[moods.index(18)]], residents]
+    assert plan == {"room_1_1": [residents[0]], "room_1_2": [residents[1]]}
+    assert [bed.name for bed in data.dorm] == [*residents, ""]
+    assert data.reserved_product_beds == {first: workers[1]}
+
+
+def test_ordinary_recall_reads_request_and_returning_group_together(
+    recall_solver, monkeypatch
+):
+    from arknights_mower.utils.replacement_coordination import (
+        ordinary_recall_mood_admissible,
+    )
+
+    data = recall_solver.op_data
+    now = datetime.now()
+    enable(data, now, monkeypatch)
+    sync = calculated_mood.sync_model
+    owners = []
+
+    def track(owner, *args, **kwargs):
+        owners.append(owner)
+        return sync(owner, *args, **kwargs)
+
+    monkeypatch.setattr(calculated_mood, "sync_model", track)
+    assert ordinary_recall_mood_admissible(data, ["苍苔", "絮雨"], ["机械师"], now=now)
+    assert owners == [data]
+    data.mood_model.observe("机械师", 24, now)
+    assert not ordinary_recall_mood_admissible(
+        data, ["苍苔", "絮雨"], ["机械师"], now=now
+    )
+    assert owners == [data, data]
+
+
+def test_dorm_snapshot_is_limited_to_owner_clock_and_scope(recall_solver, monkeypatch):
+    from arknights_mower.utils.dorm_candidates import (
+        dorm_candidate_mood,
+        dorm_mood_snapshot,
+    )
+
+    data = recall_solver.op_data
+    now = datetime.now()
+    enable(data, now, monkeypatch)
+    other = data.project_arrangements([], now=now)
+    other.mood_model.observe("苍苔", 3, now)
+    later = now + timedelta(minutes=10)
+    expected = data.calculated_mood("苍苔", later)
+    assert expected > 12
+    with pytest.raises(RuntimeError, match="结束选床"):
+        with dorm_mood_snapshot(data, now):
+            assert dorm_candidate_mood(data, "苍苔") == 12
+            assert dorm_candidate_mood(data, "苍苔", later) == expected
+            assert dorm_candidate_mood(other, "苍苔") == 3
+            with dorm_mood_snapshot(other, now):
+                assert dorm_candidate_mood(other, "苍苔") == 3
+            assert dorm_candidate_mood(data, "苍苔") == 12
+            raise RuntimeError("结束选床")
+    data.mood_model.observe("苍苔", 8, now)
+    assert dorm_candidate_mood(data, "苍苔", now) == 8
+
+
+def test_bed_search_shares_moods_until_the_next_attempt(recall_solver, monkeypatch):
+    data = recall_solver.op_data
+    now = datetime.now()
+    data.operators["能天使"].mood = 0
+    enable(data, now, monkeypatch)
+    data = data.project_arrangements([], now=now)
+    sync = calculated_mood.sync_model
+    calls = []
+
+    def track(owner, *args, **kwargs):
+        calls.append(owner)
+        return sync(owner, *args, **kwargs)
+
+    monkeypatch.setattr(calculated_mood, "sync_model", track)
+    names = ["能天使", "机械师"]
+    assert data.assign_dorm_group(names) is None
+    assert calls == [data]
+    assert [bed.name for bed in data.dorm] == ["苍苔", "絮雨", ""]
+
+    data.mood_model.observe("苍苔", 24, now)
+    beds = data.assign_dorm_group(names)
+    assert [bed.name for bed in beds] == names
+    assert [bed.position[1] for bed in beds] == [4, 2]
+    assert calls == [data, data]
+
+
+def test_dorm_reorder_shares_the_projected_roster_snapshot(recall_solver, monkeypatch):
+    from arknights_mower.utils.scheduler_task import prioritize_new_dorm_recovery
+
+    data = recall_solver.op_data
+    data.operators["能天使"].mood = 0
+    enable(data, datetime.now(), monkeypatch)
+    sync = calculated_mood.sync_model
+    queries = []
+
+    def track(owner, *args, **kwargs):
+        if not kwargs.get("advance_clock", True):
+            queries.append(owner.get_current_room("dormitory_1", True))
+        return sync(owner, *args, **kwargs)
+
+    monkeypatch.setattr(calculated_mood, "sync_model", track)
+    plan = {"dormitory_1": ["Current"] * 4 + ["能天使"]}
+    assert prioritize_new_dorm_recovery(data, deepcopy(plan)) == plan
+    assert queries == [["冰酿", "闪灵", "苍苔", "絮雨", "能天使"]]
+    assert data.operators["能天使"].current_room == "meeting"
+
+
 def test_projection_uses_explicit_clock_and_frozen_configuration(solver, monkeypatch):
     enable(solver.op_data, NOW, monkeypatch)
     data = solver.op_data
