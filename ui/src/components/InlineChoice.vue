@@ -12,7 +12,7 @@ const props = defineProps({
   busy: Boolean
 })
 const emit = defineEmits(['update:value'])
-const choiceRoot = useChoiceFocus(props)
+const choiceRoot = useChoiceFocus(() => props.busy && props.disabled)
 const controlLabel = computed(() => props.label?.trim() || undefined)
 const savingLabel = computed(() => {
   if (!props.busy) return undefined

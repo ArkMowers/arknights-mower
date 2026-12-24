@@ -71,6 +71,63 @@ describe('scrolling the configuration pages to an entry', () => {
     expect(element.scrollTop).toBe(1036)
   })
 
+  it('realigns the field on repeated column resizes but ignores late content at the same size', () => {
+    const { element, section, scroll, resized } = editingLayout()
+    element.clientWidth = 580
+    section.offsetTop = 800
+    resized()
+    expect(element.scrollTop).toBe(840)
+    section.offsetTop += 370
+    resized()
+    scroll.realign()
+    expect(element.scrollTop).toBe(840)
+    element.clientWidth = 540
+    resized()
+    expect(element.scrollTop).toBe(1210)
+    section.offsetTop += 160
+    scroll.realign()
+    expect(element.scrollTop).toBe(1210)
+  })
+
+  it('releases a running jump when the destination disappears without scrolling to zero', () => {
+    const { element, scroll } = layout()
+    const frames = []
+    vi.stubGlobal('requestAnimationFrame', (callback) => frames.push(callback))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    vi.stubGlobal('performance', { now: () => 0 })
+    const done = vi.fn()
+    element.scrollTop = 300
+    let top = 960
+    scroll.scrollTo(() => top, { done })
+    frames.shift()(100)
+    const reached = element.scrollTop
+    top = null
+    frames.shift()(150)
+    expect(element.scrollTop).toBe(reached)
+    expect(done).toHaveBeenCalledExactlyOnceWith(true)
+    expect(frames).toHaveLength(0)
+  })
+
+  it('leaves the current position alone when the entry is already missing', () => {
+    const { element, scroll } = layout()
+    element.scrollTop = 290
+    const done = vi.fn()
+    scroll.scrollTo(() => null, { smooth: false, done })
+    expect(element.scrollTop).toBe(290)
+    expect(done).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  it('keeps independent browser scrolling when an earlier editor grows at the same time', () => {
+    const { element, scroll, resized, disconnect } = layout()
+    let top = 400
+    scroll.scrollTo(() => top, { smooth: false })
+    element.scrollTop = 620
+    top = 490
+    resized()
+    expect(element.scrollTop).toBe(620)
+    expect(disconnect).toHaveBeenCalledOnce()
+  })
+
   it.each(['blur', 'scroll', 'wheel', 'dispose'])(
     'does not pull the reader back to a previous field after %s',
     (action) => {

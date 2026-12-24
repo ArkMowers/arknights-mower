@@ -29,10 +29,13 @@ export function useTaskPageScroll({ scroller }) {
   function followLayout(element, target) {
     if (!globalThis.ResizeObserver || !element.firstElementChild) return
     let top = target()
+    if (top == null) return
     let position = element.scrollTop
     realign = () => {
       const next = target()
-      if (next == null) {
+      // 浏览器查找或辅助技术已把视口移到别处时，即使布局同时变化也交还滚动权。
+      const moved = Math.abs(element.scrollTop - position) > 1
+      if (next == null || (moved && Math.abs(element.scrollTop - next) > 1)) {
         release()
         return
       }
@@ -40,9 +43,6 @@ export function useTaskPageScroll({ scroller }) {
         top = next
         element.scrollTop = next
         position = element.scrollTop
-      } else if (Math.abs(element.scrollTop - position) > 1) {
-        // 浏览器查找、辅助技术等也可以改变滚动位置。
-        release()
       }
     }
     observer = new ResizeObserver(() => realign?.())
@@ -73,6 +73,10 @@ export function useTaskPageScroll({ scroller }) {
     }
     const start = element.scrollTop
     const first = target()
+    if (first == null) {
+      finish(true)
+      return
+    }
     if (Math.abs(first - start) < 1) {
       finish(false)
       return
@@ -86,9 +90,14 @@ export function useTaskPageScroll({ scroller }) {
     const duration = Math.min(400, 180 + Math.abs(first - start) * 0.12)
     const began = performance.now()
     const step = (now) => {
+      const next = target()
+      if (next == null) {
+        finish(true)
+        return
+      }
       const progress = Math.min(1, (now - began) / duration)
       const eased = 1 - (1 - progress) ** 4
-      element.scrollTop = start + (target() - start) * eased
+      element.scrollTop = start + (next - start) * eased
       if (progress < 1) {
         frame = requestAnimationFrame(step)
       } else {
@@ -99,17 +108,16 @@ export function useTaskPageScroll({ scroller }) {
     frame = requestAnimationFrame(step)
   }
 
-  // 调整窗口、导航宽度或界面缩放时，前面的分类会重新排版。只在列宽变化时
-  // 校准仍在编辑的控件。普通输入、展开说明和滚动不应触发定位。
+  // 编辑时只观察滚动区的可见尺寸。调整窗口或缩放后仍可能继续编辑，
+  // 此时上方的内容变高不应像导航跳转那样带动滚动。
   function followField(element, field) {
     const section = field.closest('[data-settings-section], [data-task-page]')
     if (!section || !globalThis.ResizeObserver) return
-    const width = element.clientWidth
-    const position = element.scrollTop
+    let width = element.clientWidth
+    let height = element.clientHeight
+    let position = element.scrollTop
     const offset = Math.max(0, position - section.offsetTop)
-    const fieldTop = () => {
-      const focus = element.ownerDocument.activeElement
-      if (!field.contains(focus)) return null
+    const fieldTop = (focus) => {
       const header = stickyHeaderHeight(section)
       const room = element.clientHeight - header
       const target = field.offsetHeight > room ? focus : field
@@ -126,12 +134,19 @@ export function useTaskPageScroll({ scroller }) {
     }
     editing = field
     realign = () => {
-      if (element.clientWidth === width) {
+      const focus = element.ownerDocument.activeElement
+      if (!field.contains(focus)) {
+        release()
+        return
+      }
+      if (element.clientWidth === width && element.clientHeight === height) {
         if (Math.abs(element.scrollTop - position) > 1) release()
         return
       }
-      release()
-      if (field.contains(element.ownerDocument.activeElement)) scrollTo(fieldTop, { smooth: false })
+      width = element.clientWidth
+      height = element.clientHeight
+      element.scrollTop = fieldTop(focus)
+      position = element.scrollTop
     }
     observer = new ResizeObserver(() => realign?.())
     observer.observe(element)

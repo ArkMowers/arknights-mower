@@ -11,6 +11,7 @@ import { routes } from '@/routes'
 import { configurationTasks } from '@/configuration/catalog'
 import { maaRewardFields } from '@/configuration/taskState'
 // 页面在替换 window 之前导入，组件库按服务端渲染方式初始化。
+import InterfaceSection from '@/configuration/sections/InterfaceSection.vue'
 import TaskConfigPage from './TaskConfig.vue'
 import SettingsPage from './Settings.vue'
 
@@ -785,6 +786,29 @@ describe('settings page', () => {
     }
   })
 
+  it('keeps the zoom handle accessible when its row description is removed', async () => {
+    let update
+    const page = {
+      setup(props, context) {
+        update = InterfaceSection.setup(props, context).vScaleHandle
+        return () => null
+      }
+    }
+    await render('/settings/interface', { webview: { scale: 1.25 } }, { page })
+    const attributes = new Map()
+    const handle = {
+      setAttribute: (name, value) => attributes.set(name, String(value)),
+      removeAttribute: (name) => attributes.delete(name)
+    }
+    const control = { querySelector: () => handle }
+    update(control, { value: 'zoom-description' })
+    expect(attributes.get('aria-describedby')).toBe('zoom-description')
+    update(control, { value: undefined })
+    expect(attributes.has('aria-describedby')).toBe(false)
+    expect(attributes.get('aria-label')).toBe('界面缩放')
+    expect(attributes.get('aria-valuetext')).toBe('125%')
+  })
+
   it('shows Mower preferences only in their own categories', async () => {
     const appearance = await render('/settings/interface')
     expect(appearance).toContain('data-settings-section="mower-interface"')
@@ -810,7 +834,13 @@ describe('settings page', () => {
     expect(data).not.toContain('界面缩放')
 
     const run = await render('/settings/run')
-    for (const label of ['启动后自动开始任务', '日常任务间隔', '任务结束后', '重启 Mower 进程']) {
+    for (const label of [
+      '启动后自动开始任务',
+      '日常任务间隔',
+      '任务结束后',
+      '重置运行缓存',
+      '关闭当前实例'
+    ]) {
       expect(run).toContain(label)
     }
   })

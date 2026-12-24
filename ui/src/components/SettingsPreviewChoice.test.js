@@ -30,6 +30,21 @@ describe('外观预览单选', () => {
     }
   })
 
+  it('只传保存状态时也禁用整组预览，保留上次确认的选项', async () => {
+    const app = createSSRApp(SettingsPreviewChoice, {
+      value: 'system',
+      options,
+      busy: true,
+      label: '任务列表显示'
+    })
+    app.component('NIcon', { render: () => null })
+    const html = await renderToString(app)
+    expect(html).toContain('aria-disabled="true"')
+    const buttons = html.match(/<button[^>]*>/g)
+    expect(buttons.every((button) => button.includes(' disabled'))).toBe(true)
+    expect(buttons[2]).toContain('aria-checked="true"')
+  })
+
   it('用方向键循环切换，跳过禁用项并通过按钮提交，组合键交还浏览器', async () => {
     const props = reactive({ options, value: 'light', disabled: false })
     let component
@@ -56,6 +71,9 @@ describe('外观预览单选', () => {
     press('End', 0)
     press('Tab', 0)
     press('ArrowLeft', 0, { altKey: true })
+    props.busy = true
+    press('ArrowUp', 0)
+    props.busy = false
     props.disabled = true
     press('ArrowUp', 0)
     expect(event.preventDefault).toHaveBeenCalledTimes(5)

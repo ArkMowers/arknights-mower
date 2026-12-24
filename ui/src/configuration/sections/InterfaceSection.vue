@@ -66,7 +66,8 @@ function vScaleHandle(element, { value: descriptionId }) {
   const handle = element.querySelector('[role="slider"]')
   if (!handle) return
   handle.setAttribute('aria-label', '界面缩放')
-  handle.setAttribute('aria-describedby', descriptionId)
+  if (descriptionId) handle.setAttribute('aria-describedby', descriptionId)
+  else handle.removeAttribute('aria-describedby')
   handle.setAttribute('aria-valuetext', `${Math.round(draftScale.value * 100)}%`)
 }
 

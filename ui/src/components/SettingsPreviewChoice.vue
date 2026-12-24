@@ -15,7 +15,8 @@ const props = defineProps({
   label: { type: String, default: '' }
 })
 const emit = defineEmits(['update:value'])
-const choiceRoot = useChoiceFocus(props)
+const locked = computed(() => props.disabled || props.busy)
+const choiceRoot = useChoiceFocus(() => props.busy)
 
 const enabled = computed(() => props.options.filter((option) => !option.disabled))
 const tabStop = computed(
@@ -23,7 +24,7 @@ const tabStop = computed(
 )
 
 function move(event, current) {
-  if (props.disabled || event.altKey || event.ctrlKey || event.metaKey) return
+  if (locked.value || event.altKey || event.ctrlKey || event.metaKey) return
   const options = enabled.value
   const index = options.indexOf(current)
   if (index < 0) return
@@ -55,7 +56,7 @@ function move(event, current) {
     :aria-label="label"
     :aria-describedby="descriptionId"
     :aria-busy="busy"
-    :aria-disabled="disabled"
+    :aria-disabled="locked"
   >
     <button
       v-for="option in options"
@@ -65,7 +66,7 @@ function move(event, current) {
       class="settings-preview-option"
       :class="{ 'settings-preview-option--selected': option.value === value }"
       :aria-checked="option.value === value"
-      :disabled="disabled || option.disabled"
+      :disabled="locked || option.disabled"
       :tabindex="option === tabStop ? 0 : -1"
       @keydown="move($event, option)"
       @click="(emitReselect || option.value !== value) && emit('update:value', option.value)"

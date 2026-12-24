@@ -415,7 +415,11 @@ const sectionDefinitions = [
       {
         id: 'process',
         title: '进程',
-        rows: ['重启续接', '重启 Mower 进程', '结束 Mower 进程'],
+        rows: [
+          { label: '保留任务队列', keywords: '重启续接' },
+          { label: '重置运行缓存', keywords: '重启 Mower 进程' },
+          { label: '关闭当前实例', keywords: '结束 Mower 进程' }
+        ],
         keywords: '重启续接 重启 Mower 进程 结束 退出 进程操作',
         when: ({ android, relay }) => !android && !relay
       }

@@ -191,7 +191,7 @@ onUnmounted(() => {
       </div>
     </header>
     <div class="settings-group-surface">
-      <div v-if="effectiveRunning" class="settings-row" data-settings-label="重启续接">
+      <div v-if="effectiveRunning" class="settings-row" data-settings-label="保留任务队列">
         <div class="settings-row-text">
           <div class="settings-row-label">保留任务队列</div>
           <div class="settings-row-description">保存配置并重启，继续执行原队列中的任务。</div>
@@ -214,7 +214,7 @@ onUnmounted(() => {
           </n-popconfirm>
         </div>
       </div>
-      <div v-if="!props.resumeOnly" class="settings-row" data-settings-label="重启 Mower 进程">
+      <div v-if="!props.resumeOnly" class="settings-row" data-settings-label="重置运行缓存">
         <div class="settings-row-text">
           <div class="settings-row-label">重置运行缓存</div>
           <div class="settings-row-description">
@@ -235,7 +235,7 @@ onUnmounted(() => {
           </n-popconfirm>
         </div>
       </div>
-      <div v-if="!props.resumeOnly" class="settings-row" data-settings-label="结束 Mower 进程">
+      <div v-if="!props.resumeOnly" class="settings-row" data-settings-label="关闭当前实例">
         <div class="settings-row-text">
           <div class="settings-row-label">关闭当前实例</div>
           <div class="settings-row-description">停止当前任务并结束进程，网页连接将断开。</div>

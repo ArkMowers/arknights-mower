@@ -254,6 +254,20 @@ describe('configuration catalog', () => {
   })
 
   it.each([
+    ['重启续接', '保留任务队列'],
+    ['重启 Mower 进程', '重置运行缓存'],
+    ['结束 Mower 进程', '关闭当前实例']
+  ])('搜索进程操作 %s 或当前行名时都定位到同一行', (action, label) => {
+    for (const query of [action, label]) {
+      expect(searchConfiguration(query, direct)).toContainEqual(
+        expect.objectContaining({ title: label, focus: label, to: '/settings/run#process' })
+      )
+      expect(searchConfiguration(query, relay)).toEqual([])
+      expect(searchConfiguration(query, android)).toEqual([])
+    }
+  })
+
+  it.each([
     ['发送测试邮件', '发件测试', '/settings/notifications#sender'],
     ['测试账号', '登录验证', '/settings/accounts#skland-accounts'],
     ['立即同步', '手动同步', '/settings/accounts#yituliu'],

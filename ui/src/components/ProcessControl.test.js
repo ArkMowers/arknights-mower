@@ -119,6 +119,26 @@ describe('process-control recovery across page navigation', () => {
     }
   )
 
+  it('uses the visible row headings as search targets while keeping the process actions', async () => {
+    await mount()
+    const html = await render()
+    const rows = html
+      .replace(/<!--.*?-->/g, '')
+      .split('data-settings-label="')
+      .slice(1)
+    const actions = [
+      ['保留任务队列', '重启续接'],
+      ['重置运行缓存', '重启 Mower 进程'],
+      ['关闭当前实例', '结束 Mower 进程']
+    ]
+    for (const [title, button] of actions) {
+      const row = rows.find((part) => part.startsWith(title + '"'))
+      expect(row).toContain('class="settings-row-label">' + title + '</div>')
+      expect(row).toMatch(new RegExp('<button[^>]*>\\s*' + button + '\\s*</button>'))
+    }
+    expect(state.client.post).not.toHaveBeenCalled()
+  })
+
   it('keeps compact process actions synchronized with the live running prop', async () => {
     props.compact = true
     props.running = false
@@ -140,16 +160,16 @@ describe('process-control recovery across page navigation', () => {
     })
     props.running = false
     await mount()
-    expect(await render()).not.toContain('data-settings-label="重启续接"')
+    expect(await render()).not.toContain('data-settings-label="保留任务队列"')
 
     props.running = true
     await nextTick()
-    expect(await render()).toContain('data-settings-label="重启续接"')
+    expect(await render()).toContain('data-settings-label="保留任务队列"')
     expect(exposed.canRunProcessAction.value).toBe(true)
 
     props.running = false
     await nextTick()
-    expect(await render()).not.toContain('data-settings-label="重启续接"')
+    expect(await render()).not.toContain('data-settings-label="保留任务队列"')
     await exposed.restartResume()
     expect(state.client.post).not.toHaveBeenCalled()
   })
@@ -159,9 +179,9 @@ describe('process-control recovery across page navigation', () => {
     props.running = true
     await mount()
     const html = await render()
-    expect(html).toContain('data-settings-label="重启续接"')
-    expect(html).not.toContain('data-settings-label="重启 Mower 进程"')
-    expect(html).not.toContain('data-settings-label="结束 Mower 进程"')
+    expect(html).toContain('data-settings-label="保留任务队列"')
+    expect(html).not.toContain('data-settings-label="重置运行缓存"')
+    expect(html).not.toContain('data-settings-label="关闭当前实例"')
 
     await exposed.restartResume()
     expect(state.config.flush_config_saves).toHaveBeenCalled()
@@ -181,9 +201,9 @@ describe('process-control recovery across page navigation', () => {
     await mount()
     const html = await render()
     expect(html).toContain('当前无运行中的任务，无需重启续接。')
-    expect(html).not.toContain('data-settings-label="重启续接"')
-    expect(html).not.toContain('data-settings-label="重启 Mower 进程"')
-    expect(html).not.toContain('data-settings-label="结束 Mower 进程"')
+    expect(html).not.toContain('data-settings-label="保留任务队列"')
+    expect(html).not.toContain('data-settings-label="重置运行缓存"')
+    expect(html).not.toContain('data-settings-label="关闭当前实例"')
     await exposed.restartResume()
     expect(state.client.post).not.toHaveBeenCalled()
   })
@@ -196,7 +216,7 @@ describe('process-control recovery across page navigation', () => {
     })
     await mount()
     const html = await render()
-    expect(html).toContain('data-settings-label="重启续接"')
+    expect(html).toContain('data-settings-label="保留任务队列"')
     const buttons = html.match(/<button[^>]*>.*?<\/button>/g)
     expect(buttons).toHaveLength(1)
     expect(buttons[0]).toMatch(/<button[^>]* disabled\b[^>]*>.*重启续接/)
