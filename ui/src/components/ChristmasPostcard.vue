@@ -97,11 +97,24 @@ defineProps({ portrait: { type: String, required: true } })
   transform: scaleX(-1);
 }
 .postcard-wish {
+  position: relative;
   font:
     italic min(8.05cqw, 14.5cqh) / 0.98 Georgia,
     'Times New Roman',
     serif;
   letter-spacing: -0.045em;
+}
+.postcard-wish::before {
+  content: '';
+  position: absolute;
+  left: -0.3em;
+  bottom: 0.74em;
+  width: 1.06em;
+  aspect-ratio: 4 / 3;
+  background: var(--christmas-hat);
+  transform: rotate(-20deg);
+  transform-origin: 61% 88%;
+  filter: drop-shadow(0 0.03em 0.03em #4d171833);
 }
 .postcard-wish span {
   display: block;
