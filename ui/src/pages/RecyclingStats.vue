@@ -52,7 +52,7 @@ const error = ref('')
 const exporting = ref(false)
 const exportError = ref('')
 const retrying = ref('')
-const retryError = ref(null)
+const retryErrors = reactive(new Map())
 const data = ref({ total: 0, materials: [], qualities: [], records: [], comparison: null })
 const displayedQuery = ref(null)
 const initialLoading = computed(() => !displayedQuery.value && !error.value)
@@ -268,13 +268,9 @@ async function load(resetRefresh = true) {
     if (version === requestVersion) {
       displayedQuery.value = params
       data.value = response.data
-      if (
-        retryError.value &&
-        !data.value.records.some(
-          (row) => row.id === retryError.value.id && row.upload_status === 'failed'
-        )
-      )
-        retryError.value = null
+      for (const row of data.value.records) {
+        if (row.upload_status !== 'failed') retryErrors.delete(row.id)
+      }
       if (
         refreshesRemaining > 0 &&
         data.value.records.some((row) => ['pending', 'waiting'].includes(row.upload_status))
@@ -304,16 +300,13 @@ async function load(resetRefresh = true) {
 async function retryUpload(row) {
   if (disposed || retrying.value || row.upload_status !== 'failed') return
   retrying.value = row.id
-  retryError.value = null
+  retryErrors.delete(row.id)
   try {
     await axios.post(
       `${import.meta.env.VITE_HTTP_URL}/report/recycling_history/${encodeURIComponent(row.id)}/retry`
     )
   } catch (error) {
-    retryError.value = {
-      id: row.id,
-      message: error.response?.data?.error || '重试上传未能启动，请稍后再试'
-    }
+    retryErrors.set(row.id, error.response?.data?.error || '重试上传未能启动，请稍后再试')
   } finally {
     retrying.value = ''
     await load()
@@ -620,8 +613,12 @@ onUnmounted(() => {
                     >重试上传</n-button
                   >
                 </div>
-                <p v-if="retryError?.id === row.id" role="alert" class="retry-error">
-                  {{ retryError.message }}
+                <p
+                  v-if="row.upload_status === 'failed' && retryErrors.has(row.id)"
+                  role="alert"
+                  class="retry-error"
+                >
+                  {{ retryErrors.get(row.id) }}
                 </p>
               </div>
             </article>

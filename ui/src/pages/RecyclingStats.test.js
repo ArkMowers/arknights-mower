@@ -473,6 +473,59 @@ describe('回收站上传状态与手动重试', () => {
     expect(html).toContain('重试上传')
   })
 
+  it('依次重试两条失败记录，翻页返回后仍按记录显示各自的错误', async () => {
+    const first = row('first', 'failed')
+    const second = row('second', 'failed')
+    const post = vi
+      .fn()
+      .mockRejectedValueOnce({ response: { data: { error: '缺少材料数据' } } })
+      .mockRejectedValueOnce({ response: { data: { error: '服务暂不可用' } } })
+    const html = await render(undefined, {
+      records: [first, second],
+      client: { post },
+      act: async (page, axios) => {
+        await page.retryUpload(first)
+        await page.retryUpload(second)
+        page.page.value = 2
+        axios.get.mockResolvedValueOnce(response([row('third', 'submitted')]))
+        await page.load()
+        page.page.value = 1
+        axios.get.mockResolvedValueOnce(response([second, first]))
+        await page.load()
+      }
+    })
+    const records = html.match(/<article\b[^]*?<\/article>/g)
+    expect(records[0]).toContain('服务暂不可用')
+    expect(records[0]).not.toContain('缺少材料数据')
+    expect(records[1]).toContain('缺少材料数据')
+    expect(records[1]).not.toContain('服务暂不可用')
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it('重试成功时只清除当前记录的错误', async () => {
+    const first = row('first', 'failed')
+    const second = row('second', 'failed')
+    const post = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ data: { upload_status: 'submitted' } })
+    const html = await render(undefined, {
+      records: [first, second],
+      client: { post },
+      act: async (page, axios) => {
+        await page.retryUpload(first)
+        await page.retryUpload(second)
+        axios.get.mockResolvedValueOnce(response([row(first.id, 'submitted'), second]))
+        await page.retryUpload(first)
+      }
+    })
+    const records = html.match(/<article\b[^]*?<\/article>/g)
+    expect(records[0]).not.toContain('重试上传未能启动')
+    expect(records[0]).toContain('已上传')
+    expect(records[1]).toContain('重试上传未能启动')
+  })
+
   it('重新读取后上传已完成时移除旧的重试提示', async () => {
     const failed = row('failed', 'failed')
     const html = await render(undefined, {
@@ -480,10 +533,10 @@ describe('回收站上传状态与手动重试', () => {
       client: { post: vi.fn().mockRejectedValue(new Error('offline')) },
       act: async (page, axios) => {
         await page.retryUpload(failed)
-        expect(page.retryError.value.id).toBe(failed.id)
+        expect(page.retryErrors.has(failed.id)).toBe(true)
         axios.get.mockResolvedValueOnce(response([row(failed.id, 'submitted')]))
         await page.load()
-        expect(page.retryError.value).toBeNull()
+        expect(page.retryErrors.has(failed.id)).toBe(false)
       }
     })
     expect(html).not.toContain('重试上传未能启动')

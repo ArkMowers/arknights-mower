@@ -125,12 +125,6 @@ defineProps({
   }
 }
 @container metrics (max-width: 300px) {
-  .metric-summary dd.is-up {
-    color: var(--mower-success-ink);
-  }
-  .metric-summary dd.is-down {
-    color: var(--mower-error-ink);
-  }
   .metric-summary--compact dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
