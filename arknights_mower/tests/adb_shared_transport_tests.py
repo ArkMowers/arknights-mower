@@ -6,7 +6,7 @@ import socket
 import subprocess
 import sys
 from contextlib import nullcontext
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, call
@@ -678,7 +678,12 @@ def test_maa_guard_failure_returns_to_device_recovery_without_discarding_tasks(
     configuration = Conf()
     monkeypatch.setattr(config, "conf", configuration)
     solver = object.__new__(base_schedule.BaseSchedulerSolver)
-    task = SimpleNamespace(time=datetime.now() + timedelta(hours=1))
+    # 固定在北京时间中午，避免每日刷新前的禁启时段抢先结束 MAA 任务。
+    noon = datetime(2026, 10, 1, 4, tzinfo=UTC).astimezone().replace(tzinfo=None)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = noon
+    monkeypatch.setattr(base_schedule, "datetime", clock)
+    task = SimpleNamespace(time=noon + timedelta(hours=1))
     solver.tasks = [task]
     solver.last_execution = {"maa": None}
     solver.MAA = Mock()

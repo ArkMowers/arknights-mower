@@ -280,6 +280,9 @@ def test_critical_overdue_task_does_not_trigger_ordinary_rebuild(scheduler, task
 def test_real_run_preserves_manual_task_until_its_own_dispatch_time(
     scheduler, monkeypatch, manual_type
 ):
+    from arknights_mower.solvers import clue_credit
+
+    monkeypatch.setattr(clue_credit, "get_server_time", scheduler.clock.now)
     now = scheduler.clock.now()
     manual = SchedulerTask(
         now + timedelta(hours=1), task_type=manual_type, meta_data="蜜莓"
