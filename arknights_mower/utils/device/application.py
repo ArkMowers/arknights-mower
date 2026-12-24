@@ -48,6 +48,7 @@ from arknights_mower.utils.device.screenshot_backend import (
 from arknights_mower.utils.device.session import (
     BUDGET_EXHAUSTED,
     DeviceSession,
+    FrameRecoveryEvidence,
     FrameRecoveryExhausted,
     ReadinessResult,
     SessionFailure,
@@ -997,7 +998,7 @@ class DeviceControl(Generic[D]):
         connection_retries: int,
         preparation_serial: str | None = None,
         recovering: bool = False,
-        previous_error: Exception | None = None,
+        previous_frame: FrameRecoveryEvidence | None = None,
         deadline: float | None = None,
     ) -> DeviceResult[D]:
         if (
@@ -1070,7 +1071,7 @@ class DeviceControl(Generic[D]):
                     if self._session is None:
                         self._preparation.begin(profile, preparation_serial)
             if self._session is not None:
-                observed = self._probe_capture_recovery(previous_error, deadline)
+                observed = self._probe_capture_recovery(previous_frame, deadline)
                 if recovering and isinstance(
                     self._restart_failure, CaptureUnresponsiveError
                 ):
@@ -1556,19 +1557,19 @@ class DeviceControl(Generic[D]):
             True, self._state, self.serial, value, readiness=self._readiness
         )
 
-    def _probe_capture_recovery(self, previous_error, deadline):
+    def _probe_capture_recovery(self, previous_frame, deadline):
         if (
-            not isinstance(previous_error, FrameRecoveryExhausted)
+            previous_frame is None
             or self._session.restart_state is not None
             or (
                 self._device is not None
-                and previous_error.observation.serial != self.serial
+                and previous_frame.observation.serial != self.serial
             )
             or (self._preparation and self._preparation.prepared_size)
         ):
             return None
         return self._session.probe_frame_recovery(
-            previous_error, deadline, self._prepare_target
+            previous_frame, deadline, self._prepare_target
         )
 
     def recover(self, *, frame_probe=None) -> DeviceResult[D]:
@@ -1626,12 +1627,19 @@ class DeviceControl(Generic[D]):
                         self._dispatch_pause = dispatch_pause
                 if not closed.ok:
                     return closed
-            previous_error, self._session_error = self._session_error, None
+            # 只保留下一轮需要的判断依据，避免新异常的回溯引用上一轮异常。
+            previous_frame = None
+            if isinstance(self._session_error, FrameRecoveryExhausted):
+                previous_frame = FrameRecoveryEvidence(
+                    self._session_error.observation, self._session_error.binding
+                )
+            adb_failed = getattr(self._session_error, "transport", None) == "adb"
+            self._session_error = None
             if self._device is None:
                 return self._start(
                     connection_retries=1,
                     recovering=True,
-                    previous_error=previous_error,
+                    previous_frame=previous_frame,
                     deadline=deadline,
                 )
             if self._session is None:
@@ -1676,7 +1684,7 @@ class DeviceControl(Generic[D]):
                     frame_probe = getattr(
                         self._session.adb, "standard_frame_size", None
                     )
-                observed = self._probe_capture_recovery(previous_error, deadline)
+                observed = self._probe_capture_recovery(previous_frame, deadline)
                 if observed is not None and observed.state != "ready":
                     return self._recover_unresponsive_instance(
                         deadline=deadline, frame_observation=observed
@@ -1721,7 +1729,7 @@ class DeviceControl(Generic[D]):
                         and not self._session.actions
                         and ready.serial == self.serial
                         and self._session.profile.touch_backend != "mumu_ipc"
-                        and getattr(previous_error, "transport", None) != "adb"
+                        and not adb_failed
                         and getattr(self._device, "client", self._device) is not None
                         and callable(getattr(self._device, "rebuild_input", None))
                     )
