@@ -406,6 +406,8 @@ class Device:
         with self._recovery_scope():
             try:
                 self.close()
+                # 连接中途失败也可能留下需要在退出时重试清理的资源。
+                atexit.register(self._close_helpers)
                 if self.client is None:
                     options = {"wait_for_device": wait_for_device}
                     if getattr(self, "strict_target", False):
@@ -429,8 +431,6 @@ class Device:
                 if self.control is None:
                     self.control = Device.Control(self, self.client)
                 self._check_open()
-                # 重新绑定也会先关闭旧连接。每次连接成功后为当前资源登记退出清理。
-                atexit.register(self._close_helpers)
             except Exception as exc:
                 if (
                     isinstance(exc, TouchFailure)
@@ -1278,8 +1278,11 @@ class Device:
     def close(self) -> None:
         if getattr(self, "owner_pid", None) != os.getpid():
             return
-        self._close_helpers()
-        atexit.unregister(self._close_helpers)
+        try:
+            self._close_helpers()
+        finally:
+            if not self._pending_cleanup:
+                atexit.unregister(self._close_helpers)
 
     def _close_helpers(self) -> None:
         """Release completed resources once and retain failed cleanup owners."""

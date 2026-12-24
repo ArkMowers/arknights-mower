@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, call, patch
 
 from arknights_mower.tests.device_maatouch_tests import POPEN, OwnedProcess
 from arknights_mower.tests.device_mumu_frame_tests import NativeRenderer, connected_ipc
+from arknights_mower.tests.device_recovery_tests import ExitCallbacks
 from arknights_mower.tests.device_session_tests import ADB, Clock, Preflight, Simulator
 from arknights_mower.utils import config
 from arknights_mower.utils.config.conf import Conf
@@ -89,15 +90,9 @@ class TouchTests(unittest.TestCase):
         self.peer = self.enterContext(
             patch("arknights_mower.utils.device.device.MaaTouch")
         )
-        self.exit_callbacks = set()
+        self.exit_callbacks = ExitCallbacks()
         self.enterContext(
-            patch(
-                "arknights_mower.utils.device.device.atexit",
-                SimpleNamespace(
-                    register=self.exit_callbacks.add,
-                    unregister=self.exit_callbacks.discard,
-                ),
-            )
+            patch("arknights_mower.utils.device.device.atexit", self.exit_callbacks)
         )
         self.adb, self.simulator = ADB(), Simulator()
         self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"
@@ -146,6 +141,38 @@ class TouchTests(unittest.TestCase):
         self.assertFalse(self.exit_callbacks)
         self.assertEqual(len(frames), 3)
         self.assertTrue(all(ref() is None for ref in refs + frames))
+
+    def test_partial_startup_retains_exit_cleanup_until_retry_succeeds(self):
+        self.io.close = MagicMock(side_effect=[OSError("busy"), OSError("busy"), None])
+        self.factory.side_effect = ConnectionError("scrcpy unavailable")
+        self.assertFalse(self.control.start().ok)
+        self.assertEqual(self.io.close.call_count, 2)
+        self.assertEqual(len(self.exit_callbacks), 1)
+        self.assertTrue(self.control.close().ok)
+        self.assertEqual(self.io.close.call_count, 3)
+        self.assertFalse(self.exit_callbacks)
+
+    def test_late_interrupt_error_does_not_retain_closed_device(self):
+        entered, release = Event(), Event()
+
+        def interrupt():
+            entered.set()
+            release.wait(5)
+            raise OSError("already closed")
+
+        device = self.control.start().unwrap()
+        device.interrupt_io = interrupt
+        worker = Thread(target=self.control.interrupt_io)
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            self.assertTrue(self.control.close().ok)
+        finally:
+            release.set()
+            worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(self.control._interrupted_device)
+        self.assertIsNone(self.control._interrupt_error)
 
     def test_rebound_helpers_keep_exit_cleanup_until_close_succeeds(self):
         device = self.control.start().unwrap()
@@ -1101,6 +1128,7 @@ class TouchTests(unittest.TestCase):
 
         self.factory.side_effect = ScrcpyCleanupError("owned server close failed")
         self.assertFalse(self.control.start().ok)
+        self.assertFalse(self.exit_callbacks)
         self.assertFalse(self.control.close().ok)
         self.assertFalse(self.control.start().ok)
         self.assertFalse(self.control.recover().ok)
