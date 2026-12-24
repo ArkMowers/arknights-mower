@@ -77,7 +77,10 @@ class ReclamationAlgorithm(BaseSolver):
 
         self.left_kitchen = False
 
-        super().run()
+        try:
+            super().run()
+        finally:
+            self.stop_fast_tap()
 
     def tap_loop(self, pos):
         while not self.event.is_set():
@@ -86,8 +89,9 @@ class ReclamationAlgorithm(BaseSolver):
     def fast_tap(self, pos):
         self.event.clear()
         if not self.thread:
-            self.thread = Thread(target=self.tap_loop, args=(pos,))
-            self.thread.start()
+            thread = Thread(target=self.tap_loop, args=(pos,))
+            thread.start()
+            self.thread = thread
             logger.debug(f"开始快速点击{pos}")
         self.sleep()
 
@@ -96,7 +100,7 @@ class ReclamationAlgorithm(BaseSolver):
         if self.thread:
             self.thread.join()
             self.thread = None
-        logger.debug("快速点击已停止")
+            logger.debug("快速点击已停止")
 
     def detect_adventure(self, map, pos):
         adventures = [i for i in self.places if i.startswith("奇遇")]
