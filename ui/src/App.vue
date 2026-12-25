@@ -128,7 +128,6 @@
               class="app-menu-header"
             >
               <div id="header-app-menu" />
-              <ChristmasGreeting v-if="holiday === 'christmas'" />
             </header>
             <div class="app-workspace">
               <n-layout :has-sider="!isMobileNav" class="outer-layout">
@@ -336,7 +335,6 @@ import WindowTitlebar from '@/components/WindowTitlebar.vue'
 import AppMenuBar from '@/components/AppMenuBar.vue'
 import HelpDialog from '@/components/HelpDialog.vue'
 import HalloweenBackdrop from '@/components/HalloweenBackdrop.vue'
-import ChristmasGreeting from '@/components/ChristmasGreeting.vue'
 import HoverTips from '@/components/HoverTips.vue'
 import { installSmoothWheel } from '@/utils/smoothScroll'
 import ConfigProfilesController from '@/components/ConfigProfilesController.vue'

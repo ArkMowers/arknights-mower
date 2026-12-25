@@ -4,7 +4,6 @@
   --christmas-paper: #fdfbf6;
   --christmas-mist: #eef5f2;
   --christmas-pine: #145646;
-  --christmas-berry: #a42e37;
   --christmas-brass: #b28540;
 }
 
@@ -12,7 +11,6 @@ html[data-mower-theme='dark'] :is(.provider--christmas, .christmas-shell) {
   --christmas-paper: #0c1013;
   --christmas-mist: #0d1b1d;
   --christmas-pine: #bde9d7;
-  --christmas-berry: #ffbdab;
   --christmas-brass: #dbb877;
 }
 
@@ -22,6 +20,25 @@ html[data-mower-theme='dark'] :is(.provider--christmas, .christmas-shell) {
 }
 .provider--christmas .window-titlebar__drag-region {
   container: christmas-title / inline-size;
+}
+.provider--christmas .window-titlebar__drag-region::after,
+.provider--christmas .app-menu-header::after {
+  content: '';
+  flex: 0 1 min(31%, 174px);
+  height: 32px;
+  align-self: flex-start;
+  margin: -7px 0 0 auto;
+  background: url('../assets/christmas/garland.svg') center top / contain no-repeat;
+  pointer-events: none;
+}
+.provider--christmas .app-menu-header::after {
+  flex-basis: min(50%, 170px);
+  margin: 0 12px 0 auto;
+}
+@container christmas-title (width < 485px) {
+  .provider--christmas .window-titlebar__drag-region::after {
+    display: none;
+  }
 }
 .provider--christmas #header-app-menu {
   flex: none;
@@ -69,24 +86,26 @@ html[data-mower-theme='dark'] :is(.provider--christmas, .christmas-shell) {
 
 .provider .n-layout-sider.christmas-shell,
 .sidebar-drawer.christmas-shell {
-  isolation: isolate;
-  position: relative;
   background: linear-gradient(168deg, var(--christmas-paper) 6%, var(--christmas-mist) 98%);
 }
 
-/* 抽屉和侧栏共用同一片雪景。地平线固定在底部，滚动和拖动只移动导航项。 */
-.christmas-shell::before {
+/* 将黑和礼盒放在固定导航项的文字右侧，保留整行的点击区域。 */
+.christmas-shell .app-sidebar:not(.app-sidebar--collapsed) .app-sidebar__footer::after {
   content: '';
   position: absolute;
-  inset: auto 0 0;
-  height: 140px;
-  background: url('../assets/christmas/snowline.svg') 0 100% / auto 100% no-repeat;
-  mask-image: linear-gradient(100deg, #0001 36%, #0002 65%, #0008);
+  right: 8px;
+  bottom: 5px;
+  width: 68px;
+  aspect-ratio: 1;
+  background: url('../assets/christmas/schwarz-gift.webp') center bottom / contain no-repeat;
   pointer-events: none;
-  z-index: -1;
 }
-html[data-mower-theme='dark'] .christmas-shell::before {
-  background-image: url('../assets/christmas/snowline.svg#night');
+.christmas-shell .app-sidebar.app-sidebar--mobile .app-sidebar__footer::after {
+  right: 20px;
+  width: 86px;
+}
+.christmas-shell .app-sidebar__footer:has(:focus-visible)::after {
+  display: none;
 }
 .christmas-shell .sidebar-brand {
   color: var(--christmas-pine);
@@ -130,13 +149,14 @@ html[data-mower-theme='dark'] .christmas-shell::before {
 }
 
 @media (prefers-contrast: more), (forced-colors: active) {
-  .christmas-shell::before,
+  .christmas-shell .app-sidebar__footer::after,
   .christmas-shell .app-sidebar .app-sidebar__link.is-active::after,
   .christmas-shell .sidebar-brand-name::after,
   .christmas-shell .sidebar-brand-row::before,
   .provider--christmas .app-menu-bar__wordmark::before,
   .provider--christmas .window-titlebar__brand::before,
-  .provider--christmas .christmas-greeting {
+  .provider--christmas .window-titlebar__drag-region::after,
+  .provider--christmas .app-menu-header::after {
     display: none;
   }
 }

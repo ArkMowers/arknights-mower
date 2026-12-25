@@ -89,7 +89,6 @@
         >
       </span>
       <HalloweenDecor v-if="holiday === 'halloween'" kind="titlebar" />
-      <ChristmasGreeting v-else-if="holiday === 'christmas'" />
     </div>
 
     <div v-if="!nativeControls" class="window-titlebar__controls" data-window-controls>
@@ -140,7 +139,6 @@ import { publicAsset } from '@/utils/publicAsset'
 import { onBeforeUnmount } from 'vue'
 import AppMenuBar from './AppMenuBar.vue'
 import HalloweenDecor from './HalloweenDecor.vue'
-import ChristmasGreeting from './ChristmasGreeting.vue'
 import { useHoliday } from '@/composables/holiday'
 import { WINDOW_RESIZE_EDGES } from '@/window-shell/adapter.js'
 

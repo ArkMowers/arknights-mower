@@ -1,0 +1,14 @@
+{
+  "schwarz-gift.webp": {
+    "character": "黑",
+    "outfit": "厚礼",
+    "collection": "冰原信使",
+    "source": "https://prts.wiki/w/黑",
+    "collectionSource": "https://prts.wiki/w/时装回廊/冰原信使#厚礼",
+    "atlas": "https://torappu.prts.wiki/assets/char_spine/char_340_shwaz/char_340_shwaz_snow_1/build/build_char_340_shwaz_snow_1.atlas",
+    "skeleton": "https://torappu.prts.wiki/assets/char_spine/char_340_shwaz/char_340_shwaz_snow_1/build/build_char_340_shwaz_snow_1.skel",
+    "texture": "https://torappu.prts.wiki/assets/char_spine/char_340_shwaz/char_340_shwaz_snow_1/build/build_char_340_shwaz_snow_1.png",
+    "export": "基建模型 Special 动作 60% 处的静帧，裁去透明边距后缩放为 186 × 192 像素。",
+    "rights": "《明日方舟》游戏美术资产，版权归鹰角网络等原权利人所有。PRTS 提供展示。"
+  }
+}
