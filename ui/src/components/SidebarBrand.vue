@@ -8,9 +8,9 @@ import {
 } from '@/utils/versionBadges'
 import SoftwareVersionBadge from '@/components/SoftwareVersionBadge.vue'
 import HalloweenDecor from '@/components/HalloweenDecor.vue'
-import { useHalloweenSeason } from '@/composables/halloween'
+import { useHoliday } from '@/composables/holiday'
 
-const halloweenActive = useHalloweenSeason()
+const holiday = useHoliday()
 const props = defineProps({
   collapsed: { type: Boolean, default: false },
   collapsible: { type: Boolean, default: true },
@@ -95,7 +95,7 @@ onUnmounted(() => {
       'sidebar-brand--collapsible': collapsible,
       'sidebar-brand--text-only': !showLogo,
       'sidebar-brand--versioned': version || resourceVersion,
-      'sidebar-brand--seasonal': halloweenActive
+      'sidebar-brand--seasonal': holiday === 'halloween'
     }"
     aria-label="Mower"
   >
@@ -105,11 +105,11 @@ onUnmounted(() => {
           <img v-if="showLogo" :src="publicAsset('/favicon.ico')" alt="" width="28" height="28" />
           <span class="sidebar-brand-name" :aria-hidden="collapsed">
             Mower
-            <HalloweenDecor v-if="halloweenActive && !collapsed" kind="wordmark" />
+            <HalloweenDecor v-if="holiday === 'halloween' && !collapsed" kind="wordmark" />
           </span>
         </slot>
         <HalloweenDecor
-          v-if="halloweenActive && !collapsed"
+          v-if="holiday === 'halloween' && !collapsed"
           kind="lantern"
           class="sidebar-brand-lantern"
         />

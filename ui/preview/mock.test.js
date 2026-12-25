@@ -1,4 +1,6 @@
 import axios from 'axios'
+import { createPinia } from 'pinia'
+import { useGuiStore } from '../src/stores/gui.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
@@ -293,6 +295,7 @@ describe('offline preview', () => {
       configuration_navigation_width: null,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     })
@@ -330,6 +333,7 @@ describe('offline preview', () => {
       configuration_navigation_width: 320,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: customLayout
     })
@@ -342,6 +346,7 @@ describe('offline preview', () => {
       task_settings_layout: 'checklist',
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     })
@@ -357,6 +362,7 @@ describe('offline preview', () => {
       configuration_navigation_width: 320,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     })
@@ -391,6 +397,11 @@ describe('offline preview', () => {
     { base_report_mode: null },
     { base_report_mode: true },
     { base_report_mode: 'stock', task_settings_layout: 'grid' },
+    { christmas_mode: 'ON', halloween_mode: 'auto' },
+    { christmas_mode: 'on', halloween_mode: 'on' },
+    { christmas_mode: null },
+    { christmas_mode: 1 },
+    { christmas_mode: ['on'] },
     { halloween_mode: null },
     { halloween_mode: true },
     { halloween_mode: 1 },
@@ -417,24 +428,52 @@ describe('offline preview', () => {
     expect(data.appearance).toEqual(original)
   })
 
-  it('stores each Halloween mode independently of other preferences', async () => {
-    const data = createPreviewData({ theme: 'light' })
-    const original = structuredClone(data.appearance)
+  it('switches holidays from two pages that loaded the same initial choices', async () => {
+    const data = createPreviewData({})
     const client = axios.create({ adapter: createPreviewAdapter(data) })
-    for (const mode of ['off', 'on', 'auto']) {
-      await expect(client.put('/gui/appearance', { halloween_mode: mode })).resolves.toMatchObject({
-        data: { halloween_mode: mode }
-      })
-      expect((await client.get('/gui/appearance')).data).toEqual({
-        ...original,
-        halloween_mode: mode
-      })
+    const get = vi.spyOn(axios, 'get').mockImplementation(client.get)
+    const put = vi.spyOn(axios, 'put').mockImplementation(client.put)
+    const first = useGuiStore(createPinia())
+    const second = useGuiStore(createPinia())
+    try {
+      await Promise.all([first.load(), second.load()])
+      expect(await first.setChristmasMode('on')).toBe(true)
+      expect(await second.setHalloweenMode('on')).toBe(true)
+      expect(data.appearance).toMatchObject({ christmas_mode: 'auto', halloween_mode: 'on' })
+      expect(second.christmasMode).toBe('auto')
+      expect(second.halloweenMode).toBe('on')
+      expect(await first.setChristmasMode('off')).toBe(true)
+      expect(first.halloweenMode).toBe('on')
+      expect(data.appearance.christmas_mode).toBe('off')
+    } finally {
+      get.mockRestore()
+      put.mockRestore()
+      first.$dispose()
+      second.$dispose()
     }
-    await client.put('/gui/appearance', { halloween_mode: 'off' })
-    await client.put('/gui/appearance', { software_version_language: 'zh' })
-    expect((await client.get('/gui/appearance')).data.halloween_mode).toBe('off')
-    expect(data.config).toEqual({ theme: 'light' })
   })
+
+  it.each(['halloween_mode', 'christmas_mode'])(
+    'stores %s independently of other preferences',
+    async (key) => {
+      const data = createPreviewData({ theme: 'light' })
+      const original = structuredClone(data.appearance)
+      const client = axios.create({ adapter: createPreviewAdapter(data) })
+      for (const mode of ['off', 'on', 'auto']) {
+        await expect(client.put('/gui/appearance', { [key]: mode })).resolves.toMatchObject({
+          data: { [key]: mode }
+        })
+        expect((await client.get('/gui/appearance')).data).toEqual({
+          ...original,
+          [key]: mode
+        })
+      }
+      await client.put('/gui/appearance', { [key]: 'off' })
+      await client.put('/gui/appearance', { software_version_language: 'zh' })
+      expect((await client.get('/gui/appearance')).data[key]).toBe('off')
+      expect(data.config).toEqual({ theme: 'light' })
+    }
+  )
 
   it('stores the base report mode preference and rejects unknown modes', async () => {
     const data = createPreviewData({ theme: 'light' })

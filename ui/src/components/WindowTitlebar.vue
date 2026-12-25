@@ -6,7 +6,7 @@
       `window-titlebar--controls-${controlSide}`,
       {
         'window-titlebar--dark': theme === 'dark',
-        'window-titlebar--halloween': halloweenActive,
+        'window-titlebar--halloween': holiday === 'halloween',
         'window-titlebar--maximized': maximized,
         'window-titlebar--native-controls': nativeControls
       }
@@ -33,7 +33,7 @@
         alt=""
         draggable="false"
       />
-      <HalloweenDecor v-if="halloweenActive" kind="hat" />
+      <HalloweenDecor v-if="holiday === 'halloween'" kind="hat" />
     </div>
     <button
       v-if="showSidebarToggle"
@@ -88,7 +88,7 @@
           >{{ emulatorName }}{{ adbPort ? `@${adbPort}` : '' }}</span
         >
       </span>
-      <HalloweenDecor v-if="halloweenActive" kind="titlebar" />
+      <HalloweenDecor v-if="holiday === 'halloween'" kind="titlebar" />
     </div>
 
     <div v-if="!nativeControls" class="window-titlebar__controls" data-window-controls>
@@ -139,10 +139,10 @@ import { publicAsset } from '@/utils/publicAsset'
 import { onBeforeUnmount } from 'vue'
 import AppMenuBar from './AppMenuBar.vue'
 import HalloweenDecor from './HalloweenDecor.vue'
-import { useHalloweenSeason } from '@/composables/halloween'
+import { useHoliday } from '@/composables/holiday'
 import { WINDOW_RESIZE_EDGES } from '@/window-shell/adapter.js'
 
-const halloweenActive = useHalloweenSeason()
+const holiday = useHoliday()
 const resizeEdges = WINDOW_RESIZE_EDGES
 const props = defineProps({
   active: { type: Boolean, required: true },

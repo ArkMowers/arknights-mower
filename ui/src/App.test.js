@@ -345,6 +345,8 @@ describe('desktop page startup', () => {
     state.gui = reactive({
       softwareVersionDisplay: 'version',
       watermarkVisible: true,
+      halloweenMode: 'off',
+      christmasMode: 'off',
       loaded: true,
       loading: false,
       saving: false,
@@ -1094,6 +1096,31 @@ describe('desktop page startup', () => {
       )
     }
   )
+
+  it('switches the mounted navigation between Christmas, Halloween and the regular theme', async () => {
+    const component = await mount()
+
+    state.gui.christmasMode = 'on'
+    await nextTick()
+    const christmas = await renderShell(component)
+    expect(christmas).toContain('provider--christmas')
+    expect(christmas).toContain('christmas-shell')
+    expect(christmas).not.toContain('halloween-backdrop')
+
+    state.gui.christmasMode = 'auto'
+    state.gui.halloweenMode = 'on'
+    await nextTick()
+    const halloween = await renderShell(component)
+    expect(halloween).toContain('provider--halloween')
+    expect(halloween).not.toContain('christmas-shell')
+
+    state.gui.christmasMode = 'off'
+    state.gui.halloweenMode = 'off'
+    await nextTick()
+    const regular = await renderShell(component)
+    expect(regular).not.toMatch(/provider--(christmas|halloween)/)
+    expect(regular).not.toMatch(/(christmas|halloween)-shell/)
+  })
 
   it('uses the available width after zoom for popups outside the app shell', async () => {
     const component = await mount()

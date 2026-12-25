@@ -9,7 +9,7 @@ const validLanguage = (value) => value === 'zh' || value === 'en'
 const validLayout = (value) => value === 'checklist' || value === 'waterfall'
 const validTaskQueueDisplay = (value) => value === 'portraits' || value === 'names'
 const validReportMode = (value) => value === 'standard' || value === 'stock'
-const validHalloweenMode = (value) => value === 'auto' || value === 'on' || value === 'off'
+const validDecorationMode = (value) => value === 'auto' || value === 'on' || value === 'off'
 const validConfigurationLayout = (value) => value === 'separate' || value === 'combined'
 const validIdList = (value) =>
   Array.isArray(value) &&
@@ -37,6 +37,10 @@ function normalizedOrder(value) {
     : emptyNavigationOrder()
 }
 
+function decorationPreference(key, label) {
+  return { key, label, mode: ref('auto'), saving: ref(false), error: ref(''), failed: null }
+}
+
 export const useGuiStore = defineStore('gui', () => {
   const softwareVersionDisplay = ref('version')
   const softwareVersionLanguage = ref('en')
@@ -55,7 +59,8 @@ export const useGuiStore = defineStore('gui', () => {
   }
   const watermarkVisible = ref(true)
   const baseReportMode = ref('standard')
-  const halloweenMode = ref('auto')
+  const halloween = decorationPreference('halloween_mode', '万圣节装饰')
+  const christmas = decorationPreference('christmas_mode', '圣诞节装饰')
   // 任务配置与设置分成两页（separate），或连成一页、从任务一直滑到设置（combined）。
   const configurationLayout = ref('separate')
   const taskNavigationOrder = ref(emptyNavigationOrder())
@@ -69,7 +74,6 @@ export const useGuiStore = defineStore('gui', () => {
   const runningLogLayoutSaving = ref(false)
   const watermarkSaving = ref(false)
   const reportModeSaving = ref(false)
-  const halloweenSaving = ref(false)
   const configurationLayoutSaving = ref(false)
   const navigationOrderSaving = ref(false)
   const error = ref('')
@@ -78,7 +82,6 @@ export const useGuiStore = defineStore('gui', () => {
   const runningLogLayoutError = ref('')
   const watermarkError = ref('')
   const reportModeError = ref('')
-  const halloweenError = ref('')
   const configurationLayoutError = ref('')
   const navigationOrderError = ref('')
   const displayDisabled = computed(
@@ -91,7 +94,8 @@ export const useGuiStore = defineStore('gui', () => {
       runningLogLayoutSaving.value ||
       watermarkSaving.value ||
       reportModeSaving.value ||
-      halloweenSaving.value ||
+      halloween.saving.value ||
+      christmas.saving.value ||
       configurationLayoutSaving.value ||
       navigationOrderSaving.value
   )
@@ -99,7 +103,6 @@ export const useGuiStore = defineStore('gui', () => {
   const runningLogLayoutDisabled = displayDisabled
   const watermarkDisabled = displayDisabled
   const reportModeDisabled = displayDisabled
-  const halloweenDisabled = displayDisabled
   let loadRequest = null
   let failedDisplay = null
   let failedLanguage = null
@@ -107,7 +110,6 @@ export const useGuiStore = defineStore('gui', () => {
   let failedTaskQueueDisplay = null
   let failedWatermark = null
   let failedReportMode = null
-  let failedHalloweenMode = null
   let failedConfigurationLayout = null
   let navigationWidthSave = Promise.resolve(false)
 
@@ -121,7 +123,8 @@ export const useGuiStore = defineStore('gui', () => {
     runningLogLayoutError.value = ''
     watermarkError.value = ''
     reportModeError.value = ''
-    halloweenError.value = ''
+    halloween.error.value = ''
+    christmas.error.value = ''
     configurationLayoutError.value = ''
     navigationOrderError.value = ''
     loadRequest = (async () => {
@@ -144,8 +147,9 @@ export const useGuiStore = defineStore('gui', () => {
           throw new Error()
         if (data.base_report_mode !== undefined && !validReportMode(data.base_report_mode))
           throw new Error()
-        if (data.halloween_mode !== undefined && !validHalloweenMode(data.halloween_mode))
-          throw new Error()
+        for (const { key } of [halloween, christmas]) {
+          if (data[key] !== undefined && !validDecorationMode(data[key])) throw new Error()
+        }
         if (
           data.configuration_layout !== undefined &&
           !validConfigurationLayout(data.configuration_layout)
@@ -168,7 +172,8 @@ export const useGuiStore = defineStore('gui', () => {
           : DEFAULT_RUNNING_LOG_LAYOUT
         watermarkVisible.value = data.watermark_visible ?? true
         baseReportMode.value = data.base_report_mode ?? 'standard'
-        halloweenMode.value = data.halloween_mode ?? 'auto'
+        halloween.mode.value = data.halloween_mode ?? 'auto'
+        christmas.mode.value = data.christmas_mode ?? 'auto'
         configurationLayout.value = data.configuration_layout ?? 'separate'
         taskNavigationOrder.value = normalizedOrder(data.task_navigation_order)
         settingsNavigationOrder.value = normalizedOrder(data.settings_navigation_order)
@@ -182,7 +187,8 @@ export const useGuiStore = defineStore('gui', () => {
         runningLogLayoutError.value = '运行日志布局偏好读取失败，请重试。'
         watermarkError.value = '版本水印设置读取失败，请重试。'
         reportModeError.value = '基建报表显示偏好读取失败，请重试。'
-        halloweenError.value = '万圣节装饰设置读取失败，请重试。'
+        halloween.error.value = '万圣节装饰设置读取失败，请重试。'
+        christmas.error.value = '圣诞节装饰设置读取失败，请重试。'
         configurationLayoutError.value = '任务配置与设置的排列方式读取失败，请重试。'
         navigationOrderError.value = '导航顺序读取失败，请重试。'
         return false
@@ -368,31 +374,41 @@ export const useGuiStore = defineStore('gui', () => {
     return loaded.value ? setBaseReportMode(failedReportMode) : load()
   }
 
-  async function setHalloweenMode(value) {
-    if (halloweenDisabled.value || !validHalloweenMode(value)) return false
-    if (value === halloweenMode.value) return true
-    const previous = halloweenMode.value
-    halloweenMode.value = value
-    halloweenSaving.value = true
-    halloweenError.value = ''
-    failedHalloweenMode = null
+  async function setDecorationMode(target, other, value) {
+    if (displayDisabled.value || !validDecorationMode(value)) return false
+    if (value === target.mode.value) return true
+    const previous = target.mode.value
+    const previousOther = other.mode.value
+    // 只提交当前选择，避免把另一页面刚关闭的节日改回自动。
+    if (value === 'on' && previousOther === 'on') other.mode.value = 'auto'
+    target.mode.value = value
+    target.saving.value = true
+    target.error.value = ''
+    target.failed = null
     try {
-      const { data } = await axios.put(appearanceUrl, { halloween_mode: value }, { timeout: 5000 })
-      if (data?.halloween_mode !== value) throw new Error()
+      const { data } = await axios.put(appearanceUrl, { [target.key]: value }, { timeout: 5000 })
+      const savedOther = data?.[other.key] === undefined ? previousOther : data[other.key]
+      if (data?.[target.key] !== value || !validDecorationMode(savedOther)) throw new Error()
+      if (value === 'on' && savedOther === 'on') throw new Error()
+      if (savedOther !== previousOther) {
+        other.mode.value = savedOther
+        other.error.value = ''
+        other.failed = null
+      }
       return true
     } catch {
-      halloweenMode.value = previous
-      failedHalloweenMode = value
-      halloweenError.value = '万圣节装饰设置保存失败，已恢复原来的显示。请重试。'
+      target.mode.value = previous
+      other.mode.value = previousOther
+      target.failed = value
+      target.error.value = `${target.label}设置保存失败，已恢复原来的显示。请重试。`
       return false
     } finally {
-      halloweenSaving.value = false
+      target.saving.value = false
     }
   }
 
-  function retryHalloweenMode() {
-    return loaded.value ? setHalloweenMode(failedHalloweenMode) : load()
-  }
+  const setHalloweenMode = (value) => setDecorationMode(halloween, christmas, value)
+  const setChristmasMode = (value) => setDecorationMode(christmas, halloween, value)
 
   async function setConfigurationLayout(value) {
     if (displayDisabled.value || !validConfigurationLayout(value)) return false
@@ -516,7 +532,8 @@ export const useGuiStore = defineStore('gui', () => {
     closeRunningLogLayoutDialog,
     watermarkVisible,
     baseReportMode,
-    halloweenMode,
+    halloweenMode: halloween.mode,
+    christmasMode: christmas.mode,
     configurationLayout,
     taskNavigationOrder,
     settingsNavigationOrder,
@@ -529,7 +546,8 @@ export const useGuiStore = defineStore('gui', () => {
     runningLogLayoutSaving,
     watermarkSaving,
     reportModeSaving,
-    halloweenSaving,
+    halloweenSaving: halloween.saving,
+    christmasSaving: christmas.saving,
     configurationLayoutSaving,
     navigationOrderSaving,
     error,
@@ -538,7 +556,8 @@ export const useGuiStore = defineStore('gui', () => {
     runningLogLayoutError,
     watermarkError,
     reportModeError,
-    halloweenError,
+    halloweenError: halloween.error,
+    christmasError: christmas.error,
     configurationLayoutError,
     navigationOrderError,
     displayDisabled,
@@ -546,7 +565,8 @@ export const useGuiStore = defineStore('gui', () => {
     runningLogLayoutDisabled,
     watermarkDisabled,
     reportModeDisabled,
-    halloweenDisabled,
+    halloweenDisabled: displayDisabled,
+    christmasDisabled: displayDisabled,
     load,
     setSoftwareVersionDisplay,
     setSoftwareVersionLanguage,
@@ -555,6 +575,7 @@ export const useGuiStore = defineStore('gui', () => {
     setRunningLogLayout,
     setBaseReportMode,
     setHalloweenMode,
+    setChristmasMode,
     setWatermarkVisible,
     setConfigurationLayout,
     setNavigationOrder,
@@ -564,7 +585,8 @@ export const useGuiStore = defineStore('gui', () => {
     retryTaskSettingsLayout,
     retryTaskQueueDisplay,
     retryReportMode,
-    retryHalloweenMode,
+    retryHalloweenMode: () => (loaded.value ? setHalloweenMode(halloween.failed) : load()),
+    retryChristmasMode: () => (loaded.value ? setChristmasMode(christmas.failed) : load()),
     retryWatermarkVisible,
     retryConfigurationLayout
   }

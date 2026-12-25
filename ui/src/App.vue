@@ -10,13 +10,14 @@
     style="user-select: none"
     :class="{
       'provider--dark': theme === 'dark',
-      'provider--halloween': halloweenActive,
+      'provider--halloween': holiday === 'halloween',
+      'provider--christmas': holiday === 'christmas',
       'provider--window-shell': windowShellActive,
       'provider--mobile-browser': mobileBrowser
     }"
   >
     <HalloweenBackdrop
-      v-if="halloweenActive"
+      v-if="holiday === 'halloween'"
       :sidebar-width="isMobileNav || sidebarHidden ? 0 : sidebarCollapsed ? 64 : 210"
       :header-height="windowShellActive || (fallbackAppMenu && appMenuVisible) ? 36 : 0"
       :native-header="windowShellActive && windowShellCapabilities.controls === 'native'"
@@ -133,7 +134,7 @@
                 <n-layout-sider
                   v-if="!isMobileNav"
                   v-show="!sidebarHidden"
-                  :class="{ 'halloween-shell': halloweenActive }"
+                  :class="holidayShell"
                   :bordered="!windowShellActive"
                   collapse-mode="width"
                   :collapsed-width="64"
@@ -260,8 +261,12 @@
               :width="280"
               aria-label="全部页面"
             >
-              <div class="sidebar-drawer" :class="{ 'halloween-shell': halloweenActive }">
-                <HalloweenBackdrop v-if="halloweenActive" :sidebar-width="280" :header-height="0" />
+              <div class="sidebar-drawer" :class="holidayShell">
+                <HalloweenBackdrop
+                  v-if="holiday === 'halloween'"
+                  :sidebar-width="280"
+                  :header-height="0"
+                />
                 <SidebarUpdateChecks
                   :collapsible="false"
                   :version="softwareVersion"
@@ -340,7 +345,7 @@ import { interfaceZoomShortcuts, useInterfaceZoom } from '@/composables/interfac
 import { logViewMenuKey } from '@/stores/logWorkspace'
 import { useResolvedTheme } from '@/composables/theme'
 import { themeSelectionKey, useThemeSelection } from '@/composables/themeSelection'
-import { provideHalloweenSeason } from '@/composables/halloween'
+import { provideHoliday } from '@/composables/holiday'
 import {
   mowerDarkCssVariables,
   mowerDarkThemeOverrides,
@@ -351,6 +356,7 @@ import '@/theme/mower.css'
 import '@/styles/breakpoints.css'
 import '@/styles/skeleton.css'
 import '@/styles/halloween.css'
+import '@/styles/christmas.css'
 import {
   createWindowShellAdapter,
   formatWindowTitle,
@@ -674,8 +680,10 @@ watch(
   },
   { immediate: true }
 )
-const { softwareVersionDisplay, watermarkVisible, halloweenMode } = storeToRefs(guiStore)
-const halloweenActive = provideHalloweenSeason(halloweenMode)
+const { softwareVersionDisplay, watermarkVisible, halloweenMode, christmasMode } =
+  storeToRefs(guiStore)
+const holiday = provideHoliday(halloweenMode, christmasMode)
+const holidayShell = computed(() => holiday.value && `${holiday.value}-shell`)
 
 const update_notice_store = useUpdateNoticeStore()
 const { notice: updateNotice } = storeToRefs(update_notice_store)

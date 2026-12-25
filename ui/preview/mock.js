@@ -789,6 +789,7 @@ export function createPreviewData(config) {
       configuration_navigation_width: null,
       base_report_mode: previewReportMode(),
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     }
@@ -843,6 +844,23 @@ function unavailableDevicePreview() {
       fields: []
     }
   }
+}
+
+function previewDecorations(appearance, changes = {}) {
+  const modes = {
+    halloween_mode: appearance.halloween_mode,
+    christmas_mode: appearance.christmas_mode
+  }
+  if (modes.halloween_mode === 'on' && modes.christmas_mode === 'on') modes.halloween_mode = 'auto'
+  for (const key of Object.keys(modes)) {
+    if (key in changes) modes[key] = changes[key]
+    else if (
+      modes[key] === 'on' &&
+      (changes.christmas_mode === 'on' || changes.halloween_mode === 'on')
+    )
+      modes[key] = 'auto'
+  }
+  return modes
 }
 
 export function createPreviewAdapter(data, requests = []) {
@@ -1453,7 +1471,10 @@ export function createPreviewAdapter(data, requests = []) {
       '/gui/sidebar': () => ({ sidebar: clone(data.sidebar) }),
       '/gui/depot': () => ({ depot: clone(data.depotPreferences) }),
       '/gui/skland': () => ({ skland: clone(data.sklandPreferences) }),
-      '/gui/appearance': () => clone(data.appearance),
+      '/gui/appearance': () => ({
+        ...clone(data.appearance),
+        ...previewDecorations(data.appearance)
+      }),
       '/db-admin/stats': () => ({ log: 64, task: 5 }),
       '/diagnostics/errors': () => ({ events: [] }),
       '/diagnostics/timeline': () => {
@@ -1645,6 +1666,7 @@ export function createPreviewAdapter(data, requests = []) {
         configuration_layout: ['separate', 'combined'],
         base_report_mode: ['standard', 'stock'],
         halloween_mode: ['auto', 'on', 'off'],
+        christmas_mode: ['auto', 'on', 'off'],
         task_queue_display: ['portraits', 'names']
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) fail(config, '外观配置无效')
@@ -1670,6 +1692,10 @@ export function createPreviewAdapter(data, requests = []) {
           changes[key] = { groups: changes[key].groups ?? [], entries: changes[key].entries ?? [] }
         }
       }
+      if (changes.halloween_mode === 'on' && changes.christmas_mode === 'on')
+        fail(config, '一次只能开启一个节日装饰')
+      if ('halloween_mode' in changes || 'christmas_mode' in changes)
+        Object.assign(changes, previewDecorations(data.appearance, changes))
       Object.assign(data.appearance, clone(changes))
       result = clone(changes)
     } else if (method === 'POST' && path === '/network/settings') {

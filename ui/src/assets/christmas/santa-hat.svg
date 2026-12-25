@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90" fill="none">
+  <defs>
+    <linearGradient id="velvet" x1="25" y1="15" x2="102" y2="67" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ec4146"/>
+      <stop offset=".28" stop-color="#bd162a"/>
+      <stop offset=".62" stop-color="#ef3537"/>
+      <stop offset="1" stop-color="#a10f29"/>
+    </linearGradient>
+    <linearGradient id="fur" x2="0" y2="1">
+      <stop stop-color="#fffdf5"/>
+      <stop offset=".56" stop-color="#fff9eb"/>
+      <stop offset="1" stop-color="#e3c1a6"/>
+    </linearGradient>
+    <radialGradient id="puff" cx=".34" cy=".24" r=".76">
+      <stop stop-color="white"/>
+      <stop offset=".65" stop-color="#fff8e7"/>
+      <stop offset="1" stop-color="#e4c8ac"/>
+    </radialGradient>
+  </defs>
+  <path d="M12 49C18 20 38 2 59 3c18 0 37 21 42 37l11 27-78 3 6-36q-13 1-22 20Z"
+    fill="url(#velvet)" stroke="#8d1426" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M20 45q9-16 21-15 3-12 15-17-11 13-12 28l-9 19 4-26q-7 1-19 11Z" fill="#87172d"/>
+  <path d="M25 26Q44 1 64 6q15 4 26 23C61 1 50 6 25 26Z" fill="#ff7770"/>
+  <path d="M36 54q12-11 14-24 1 12-6 21l17-5q-11 6-16 14Zm40-41q16 11 25 37L88 39q3 8 12 17H75l32 9-6-22Q90 19 76 13Z"
+    fill="#9c0d25" opacity=".63"/>
+  <g stroke="#ffdf9a" stroke-linecap="round" stroke-width="1.8">
+    <path id="crystal" d="M0-11v22m-3-20 3 3 3-3M-3 9l3-3 3 3" transform="translate(70 34)"/>
+    <use href="#crystal" transform="rotate(60 70 34)"/>
+    <use href="#crystal" transform="rotate(120 70 34)"/>
+  </g>
+  <path d="M34 58q31-12 71-3" stroke="#ffbd61" stroke-width="2"/>
+  <path d="M12 39q4-3 8 0 5-1 7 4 4 1 4 7 3 5-1 9-1 6-7 6-4 5-9 2-6 1-8-5-6-2-4-9-2-5 3-8 1-5 7-6Z"
+    fill="url(#puff)" stroke="#b77c58" stroke-width="1.6"/>
+  <path d="M31 63q0-7 9-7 6-4 12-2 7-4 13-2 6-3 13-1 8-2 14 1 8-2 13 2 8 0 9 7 6 3 3 10 3 7-3 10-2 6-9 4-7 3-15 0-6 2-14-1-6 2-13 0-6 3-14 1-6 4-13 2-8 0-8-8-4-6 0-11 0-4 3-5Z"
+    fill="url(#fur)" stroke="#b77c58" stroke-width="1.8"/>
+  <path d="M35 66q-1-7 10-6m9-1q5-4 13-2m12-1q7-2 11 1M7 51q1-5 6-5"
+    stroke="white" stroke-width="4" stroke-linecap="round"/>
+</svg>

@@ -416,6 +416,15 @@ describe('configuration catalog', () => {
     expect(canonicalShortcutKey('log')).toBe('log')
   })
 
+  it.each(['圣诞节装饰', '圣诞帽', '灯串', '平安夜', '万圣节装饰'])(
+    'locates holiday preferences by %s',
+    (query) => {
+      expect(searchConfiguration(query, direct).map(({ to }) => to)).toContain(
+        '/settings/interface#decoration'
+      )
+    }
+  )
+
   it('lists a single setting named by the query and keeps whole groups for group names', () => {
     const rows = searchConfiguration('界面缩放').filter((result) => result.kind === 'row')
     expect(rows).toContainEqual(

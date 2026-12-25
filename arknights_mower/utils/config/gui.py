@@ -560,9 +560,27 @@ def load_base_report_mode() -> str:
     return value if value in ("standard", "stock") else "standard"
 
 
+_DECORATION_MODES = ("auto", "on", "off")
+_DECORATION_KEYS = ("halloween_mode", "christmas_mode")
+
+
+def _decoration_modes(data: dict) -> dict:
+    modes = {}
+    for key in _DECORATION_KEYS:
+        value = data.get(key)
+        modes[key] = value if value in _DECORATION_MODES else "auto"
+    # 兼容两个节日都已开启的旧配置，读取时不改写文件。
+    if modes["halloween_mode"] == modes["christmas_mode"] == "on":
+        modes["halloween_mode"] = "auto"
+    return modes
+
+
+def load_decoration_modes() -> dict:
+    return _decoration_modes(read_gui_data(strict=True))
+
+
 def load_halloween_mode() -> str:
-    value = read_gui_data(strict=True).get("halloween_mode")
-    return value if value in ("auto", "on", "off") else "auto"
+    return load_decoration_modes()["halloween_mode"]
 
 
 def load_watermark_visible() -> bool:
@@ -625,7 +643,8 @@ def save_appearance(changes: dict) -> dict:
         "task_queue_display": (str, ("portraits", "names"), "任务列表显示方式无效"),
         "running_log_layout": (str, None, "运行日志布局无效"),
         "base_report_mode": (str, ("standard", "stock"), "基建报表显示方式无效"),
-        "halloween_mode": (str, ("auto", "on", "off"), "万圣节装饰显示方式无效"),
+        "halloween_mode": (str, _DECORATION_MODES, "万圣节装饰显示方式无效"),
+        "christmas_mode": (str, _DECORATION_MODES, "圣诞节装饰显示方式无效"),
         "watermark_visible": (bool, (True, False), "版本水印显示设置无效"),
     }
     if (
@@ -664,8 +683,17 @@ def save_appearance(changes: dict) -> dict:
             raise ValueError("隐藏版本水印前，请输入：反馈问题时务必说明具体版本")
     elif "watermark_confirmation" in changes:
         raise ValueError("仅隐藏版本水印时需要提交确认文字")
+    decorations = {key: values[key] for key in _DECORATION_KEYS if key in values}
+    if decorations.get("halloween_mode") == decorations.get("christmas_mode") == "on":
+        raise ValueError("一次只能开启一个节日装饰")
 
     def update(data):
+        # 另一页面可能刚刚切换了节日。用锁内的最新值判断是否需要恢复自动。
+        if decorations:
+            for key, mode in _decoration_modes(data).items():
+                if key not in decorations and data.get(key) == "on":
+                    if mode == "auto" or "on" in decorations.values():
+                        data[key] = "auto"
         data.update(values)
         if values.get("watermark_visible") is False:
             data["watermark_signature"] = _watermark_signature(
@@ -673,9 +701,11 @@ def save_appearance(changes: dict) -> dict:
             )
         elif values.get("watermark_visible") is True:
             data.pop("watermark_signature", None)
+        if decorations:
+            return {**values, **_decoration_modes(data)}
+        return values
 
-    update_gui_data(update)
-    return values
+    return update_gui_data(update)
 
 
 def load_window_mode() -> str:

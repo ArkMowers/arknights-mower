@@ -12,7 +12,7 @@ import RunningLogLayoutPreference from '@/components/RunningLogLayoutPreference.
 import LogBackgroundPreference from '@/components/LogBackgroundPreference.vue'
 import SoftwareVersionPreference from '@/components/SoftwareVersionPreference.vue'
 import VersionWatermarkPreference from '@/components/VersionWatermarkPreference.vue'
-import HalloweenPreference from '@/components/HalloweenPreference.vue'
+import HolidayPreferences from '@/components/HolidayPreferences.vue'
 import SettingsGroup from '../kit/SettingsGroup.vue'
 import SettingsNote from '../kit/SettingsNote.vue'
 import SettingsRow from '../kit/SettingsRow.vue'
@@ -333,7 +333,7 @@ onUnmounted(() => window.removeEventListener('pywebviewready', loadWindow))
     </SettingsGroup>
 
     <SettingsGroup anchor="decoration" title="节日装饰">
-      <HalloweenPreference />
+      <HolidayPreferences />
     </SettingsGroup>
 
     <SettingsGroup v-if="!android" anchor="window" title="桌面窗口">
