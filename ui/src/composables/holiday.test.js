@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRenderer, defineComponent, h, nextTick, ref } from 'vue'
+import { createRenderer, defineComponent, h, nextTick, ref, watch } from 'vue'
 import { provideHoliday, useHoliday } from './holiday'
 
 const node = (tag) => ({ tag, text: '', children: [], parent: null })
@@ -142,6 +142,23 @@ describe('shared holiday decorations', () => {
       expect(vi.getTimerCount()).toBe(1)
     }
   )
+
+  it('does not skip midnight when it passes during a visibility refresh', async () => {
+    vi.setSystemTime(new Date(2026, 11, 23, 12))
+    const state = mountConsumers()
+    vi.setSystemTime(new Date(2026, 11, 26, 23, 59, 59, 999))
+    watch(state.provided, () => vi.setSystemTime(new Date(2026, 11, 27)), {
+      flush: 'sync',
+      once: true
+    })
+
+    documentTarget.dispatchEvent(new Event('visibilitychange'))
+    expect(state.provided.value).toBe('christmas')
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(state.values()).toEqual([null, null, null])
+    expect(vi.getTimerCount()).toBe(1)
+  })
 
   it('updates the Christmas choice in place and gives manual selection priority', async () => {
     vi.setSystemTime(new Date(2027, 11, 25, 12))

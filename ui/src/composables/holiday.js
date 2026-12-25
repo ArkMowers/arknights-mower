@@ -2,8 +2,7 @@ import { computed, inject, onBeforeUnmount, onMounted, provide, ref, toValue } f
 
 const holidayKey = Symbol('holiday')
 
-function calendarHoliday() {
-  const date = new Date()
+function calendarHoliday(date) {
   const month = date.getMonth() + 1
   const day = date.getDate()
   if ((month === 10 && day >= 24) || (month === 11 && day === 1)) return 'halloween'
@@ -12,7 +11,7 @@ function calendarHoliday() {
 }
 
 export function provideHoliday(halloweenMode, christmasMode) {
-  const season = ref(calendarHoliday())
+  const season = ref(calendarHoliday(new Date()))
   const active = computed(() => {
     const halloween = toValue(halloweenMode)
     const christmas = toValue(christmasMode)
@@ -25,11 +24,12 @@ export function provideHoliday(halloweenMode, christmasMode) {
   let midnightTimer = null
 
   function refresh() {
-    season.value = calendarHoliday()
-    const nextMidnight = new Date()
-    nextMidnight.setHours(24, 0, 0, 0)
+    // 刷新期间也可能跨过午夜，节日和下次切换时间按同一天计算。
+    const now = new Date()
+    season.value = calendarHoliday(now)
+    const nextMidnight = now.setHours(24, 0, 0, 0)
     clearTimeout(midnightTimer)
-    midnightTimer = setTimeout(refresh, Math.max(1, nextMidnight.getTime() - Date.now()))
+    midnightTimer = setTimeout(refresh, Math.max(1, nextMidnight - Date.now()))
   }
 
   function onVisibilityChange() {
@@ -49,5 +49,5 @@ export function provideHoliday(halloweenMode, christmasMode) {
 }
 
 export function useHoliday() {
-  return inject(holidayKey, () => computed(calendarHoliday), true)
+  return inject(holidayKey, () => computed(() => calendarHoliday(new Date())), true)
 }
