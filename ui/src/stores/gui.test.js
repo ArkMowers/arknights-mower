@@ -883,18 +883,33 @@ describe('Christmas decoration preference', () => {
     expect(store.christmasMode).toBe('off')
     expect(store.halloweenMode).toBe('on')
     expect(store.christmasError).toContain('已恢复原来的显示')
+    axios.put.mockResolvedValueOnce({ data: { christmas_mode: 'on', halloween_mode: 'auto' } })
     expect(await store.retryChristmasMode()).toBe(true)
     expect(store.christmasError).toBe('')
     expect(store.christmasMode).toBe('on')
     expect(store.halloweenMode).toBe('auto')
+    axios.put.mockResolvedValueOnce({ data: { christmas_mode: 'auto', halloween_mode: 'on' } })
     expect(await store.setHalloweenMode('on')).toBe(true)
     expect(store.christmasMode).toBe('auto')
     expect(store.halloweenMode).toBe('on')
     expect(axios.put.mock.calls.map(([, body]) => body)).toEqual([
-      { christmas_mode: 'on', halloween_mode: 'auto' },
-      { christmas_mode: 'on', halloween_mode: 'auto' },
-      { christmas_mode: 'auto', halloween_mode: 'on' }
+      { christmas_mode: 'on' },
+      { christmas_mode: 'on' },
+      { halloween_mode: 'on' }
     ])
+  })
+
+  it('keeps a holiday disabled when another page has since turned it off', async () => {
+    const { store } = createStore()
+    axios.get.mockResolvedValueOnce({
+      data: { software_version_display: 'version', halloween_mode: 'on', christmas_mode: 'auto' }
+    })
+    await store.load()
+    axios.put.mockResolvedValueOnce({ data: { halloween_mode: 'off', christmas_mode: 'on' } })
+    expect(await store.setChristmasMode('on')).toBe(true)
+    expect(axios.put.mock.calls[0][1]).toEqual({ christmas_mode: 'on' })
+    expect(store.halloweenMode).toBe('off')
+    expect(store.christmasMode).toBe('on')
   })
 })
 

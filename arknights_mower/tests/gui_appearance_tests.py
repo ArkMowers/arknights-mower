@@ -68,7 +68,7 @@ class GuiAppearanceTests(unittest.TestCase):
         self.assertEqual(gui.load_running_log_layout(), "right_rail")
         self.assertEqual(gui.load_base_report_mode(), "standard")
         self.assertEqual(gui.load_halloween_mode(), "auto")
-        self.assertEqual(gui.load_christmas_mode(), "auto")
+        self.assertEqual(gui.load_decoration_modes()["christmas_mode"], "auto")
         self.assertIs(gui.load_watermark_visible(), True)
         self.assertFalse(self.path.parent.exists())
 
@@ -628,8 +628,8 @@ class GuiAppearanceTests(unittest.TestCase):
                     "/gui/appearance", json=changes, headers=self.headers
                 )
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json, changes)
-                self.assertEqual(gui.load_christmas_mode(), mode)
+                self.assertEqual(response.json, {"halloween_mode": "off", **changes})
+                self.assertEqual(gui.load_decoration_modes()["christmas_mode"], mode)
                 self.assertEqual(self.read().json["christmas_mode"], mode)
                 self.assertEqual(gui.load_halloween_mode(), "off")
         gui.save_appearance({"halloween_mode": "on"})
@@ -637,6 +637,54 @@ class GuiAppearanceTests(unittest.TestCase):
         response = self.client.put("/gui/appearance", json=switch, headers=self.headers)
         self.assertEqual(response.json, switch)
         self.assertEqual(gui.read_gui_data(), {"base_report_mode": "stock", **switch})
+
+    def test_separate_clients_switch_the_latest_saved_holiday(self):
+        other_client = self.app.test_client()
+        first = self.read().json
+        second = other_client.get("/gui/appearance", headers=self.headers).json
+        self.assertEqual(first["halloween_mode"], "auto")
+        self.assertEqual(second["christmas_mode"], "auto")
+
+        def enable(client, key):
+            response = client.put(
+                "/gui/appearance", json={key: "on"}, headers=self.headers
+            )
+            self.assertEqual(response.status_code, 200)
+            return response.json
+
+        enable(self.client, "christmas_mode")
+        halloween = {"halloween_mode": "on", "christmas_mode": "auto"}
+        self.assertEqual(enable(other_client, "halloween_mode"), halloween)
+        self.assertEqual(gui.read_gui_data(), halloween)
+        christmas = {"halloween_mode": "auto", "christmas_mode": "on"}
+        self.assertEqual(enable(self.client, "christmas_mode"), christmas)
+        self.assertEqual(gui.read_gui_data(), christmas)
+
+    def test_conflicting_holiday_request_leaves_the_saved_choices_intact(self):
+        gui.save_appearance({"christmas_mode": "off"})
+        before = self.path.read_bytes()
+        response = self.client.put(
+            "/gui/appearance",
+            json={"halloween_mode": "on", "christmas_mode": "on"},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_existing_double_on_is_read_without_writing_and_can_be_switched(self):
+        gui._update_gui_data(halloween_mode="on", christmas_mode="on")
+        before = self.path.read_bytes()
+        current = self.read().json
+        self.assertEqual(current["halloween_mode"], "auto")
+        self.assertEqual(current["christmas_mode"], "on")
+        self.assertEqual(self.path.read_bytes(), before)
+        response = self.client.put(
+            "/gui/appearance", json={"halloween_mode": "on"}, headers=self.headers
+        )
+        self.assertEqual(
+            response.json, {"halloween_mode": "on", "christmas_mode": "auto"}
+        )
+        self.assertEqual(gui.read_gui_data(), response.json)
 
     def test_invalid_christmas_modes_do_not_write_or_partially_switch_holidays(self):
         for value in (None, True, 1, [], {}, "", "ON", " off ", "disabled"):
@@ -681,7 +729,9 @@ class GuiAppearanceTests(unittest.TestCase):
                     headers=self.headers,
                 )
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json, {"halloween_mode": value})
+                self.assertEqual(
+                    response.json, {"halloween_mode": value, "christmas_mode": "auto"}
+                )
                 self.assertEqual(gui.load_halloween_mode(), value)
                 self.assertEqual(self.read().json["halloween_mode"], value)
                 self.assertEqual(

@@ -1,4 +1,6 @@
 import axios from 'axios'
+import { createPinia } from 'pinia'
+import { useGuiStore } from '../src/stores/gui.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
@@ -396,6 +398,7 @@ describe('offline preview', () => {
     { base_report_mode: true },
     { base_report_mode: 'stock', task_settings_layout: 'grid' },
     { christmas_mode: 'ON', halloween_mode: 'auto' },
+    { christmas_mode: 'on', halloween_mode: 'on' },
     { christmas_mode: null },
     { christmas_mode: 1 },
     { christmas_mode: ['on'] },
@@ -423,6 +426,31 @@ describe('offline preview', () => {
       response: { status: 400 }
     })
     expect(data.appearance).toEqual(original)
+  })
+
+  it('switches holidays from two pages that loaded the same initial choices', async () => {
+    const data = createPreviewData({})
+    const client = axios.create({ adapter: createPreviewAdapter(data) })
+    const get = vi.spyOn(axios, 'get').mockImplementation(client.get)
+    const put = vi.spyOn(axios, 'put').mockImplementation(client.put)
+    const first = useGuiStore(createPinia())
+    const second = useGuiStore(createPinia())
+    try {
+      await Promise.all([first.load(), second.load()])
+      expect(await first.setChristmasMode('on')).toBe(true)
+      expect(await second.setHalloweenMode('on')).toBe(true)
+      expect(data.appearance).toMatchObject({ christmas_mode: 'auto', halloween_mode: 'on' })
+      expect(second.christmasMode).toBe('auto')
+      expect(second.halloweenMode).toBe('on')
+      expect(await first.setChristmasMode('off')).toBe(true)
+      expect(first.halloweenMode).toBe('on')
+      expect(data.appearance.christmas_mode).toBe('off')
+    } finally {
+      get.mockRestore()
+      put.mockRestore()
+      first.$dispose()
+      second.$dispose()
+    }
   })
 
   it.each(['halloween_mode', 'christmas_mode'])(

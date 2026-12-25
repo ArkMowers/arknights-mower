@@ -378,28 +378,27 @@ export const useGuiStore = defineStore('gui', () => {
     if (displayDisabled.value || !validDecorationMode(value)) return false
     if (value === target.mode.value) return true
     const previous = target.mode.value
-    const changes = { [target.key]: value }
-    // 手动切换节日时，两项选择一起保存或恢复。另一项为自动或关闭时保留原值。
-    const switchHoliday = value === 'on' && other.mode.value === 'on'
-    if (switchHoliday) {
-      changes[other.key] = 'auto'
-      other.mode.value = 'auto'
-    }
+    const previousOther = other.mode.value
+    // 只提交当前选择，避免把另一页面刚关闭的节日改回自动。
+    if (value === 'on' && previousOther === 'on') other.mode.value = 'auto'
     target.mode.value = value
     target.saving.value = true
     target.error.value = ''
     target.failed = null
     try {
-      const { data } = await axios.put(appearanceUrl, changes, { timeout: 5000 })
-      if (Object.keys(changes).some((key) => data?.[key] !== changes[key])) throw new Error()
-      if (switchHoliday) {
+      const { data } = await axios.put(appearanceUrl, { [target.key]: value }, { timeout: 5000 })
+      const savedOther = data?.[other.key] === undefined ? previousOther : data[other.key]
+      if (data?.[target.key] !== value || !validDecorationMode(savedOther)) throw new Error()
+      if (value === 'on' && savedOther === 'on') throw new Error()
+      if (savedOther !== previousOther) {
+        other.mode.value = savedOther
         other.error.value = ''
         other.failed = null
       }
       return true
     } catch {
       target.mode.value = previous
-      if (switchHoliday) other.mode.value = 'on'
+      other.mode.value = previousOther
       target.failed = value
       target.error.value = `${target.label}设置保存失败，已恢复原来的显示。请重试。`
       return false

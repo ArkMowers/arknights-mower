@@ -343,11 +343,13 @@ The display theme defaults to `light` and accepts `light`, `dark` or `system`. E
 | 万圣节装饰 | October 24 through November 1 | Title bar, sidebar, wordmark and start button |
 | 圣诞节装饰 | December 24 through 26 | Mower logo, title bar, sidebar and mobile navigation |
 
-开启 keeps the selected holiday visible year-round and takes priority over 自动. Selecting 开启 while the other holiday is manually enabled returns that holiday to 自动 in the same save. 关闭 suppresses the selected holiday until the user changes it. If both stored values are `on`, Christmas takes priority.
+开启 keeps the selected holiday visible year-round and takes priority over 自动. When two pages enable different holidays, the last successful save selects the active holiday and returns the other one to 自动. A holiday set to 关闭 stays off until the user changes it. If both stored values are `on`, the settings show Christmas as 开启 and Halloween as 自动 without rewriting the file.
 
 [Christmas decorations](../../ui/src/styles/christmas.css) stay in the navigation area. The [running log background](#running-log-background) and action buttons keep their usual appearance. Increased contrast and forced colors hide the decorative artwork.
 
-`GET /gui/appearance` returns `halloween_mode` and `christmas_mode`. `PUT /gui/appearance` accepts `auto`, `on` or `off` for each. Both methods require the current instance token. The [GUI settings](../../arknights_mower/utils/config/gui.py) use the storage lock and save changes atomically in `config/gui.yml`, independently of saved profiles. Missing or invalid stored values read as `auto` without modifying files. The [GUI store](../../ui/src/stores/gui.js) applies changes immediately and disables editing until the initial read succeeds and during each save. A failed save restores the previous selections and offers a retry.
+`GET /gui/appearance` reads `halloween_mode` and `christmas_mode` together. Missing or invalid stored values read as `auto`. `PUT /gui/appearance` accepts `auto`, `on` or `off` for each and rejects a request that enables both. Both methods require the current instance token. The [GUI settings](../../arknights_mower/utils/config/gui.py) check the latest choices under the storage lock and save changes atomically in `config/gui.yml`, independently of saved profiles. A holiday edit returns both effective modes.
+
+The [GUI store](../../ui/src/stores/gui.js) sends only the edited choice and applies both modes from the response. Editing stays disabled until the initial read succeeds and during each save. A failed save restores the previous selections and offers a retry.
 
 Focused offline checks cover mode persistence, whole-update validation, authentication and write failure in [`gui_appearance_tests.py`](../../arknights_mower/tests/gui_appearance_tests.py), shared state and save recovery in [`gui.test.js`](../../ui/src/stores/gui.test.js), date overrides, midnight updates and resource cleanup in [`holiday.test.js`](../../ui/src/composables/holiday.test.js), and navigation changes in [`App.test.js`](../../ui/src/App.test.js).
 
