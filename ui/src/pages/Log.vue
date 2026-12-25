@@ -21,7 +21,6 @@ import { routeLocationKey, routerKey } from 'vue-router'
 import { useMowerStore } from '@/stores/mower'
 import { useGuiStore } from '@/stores/gui'
 import { useLogBackgroundStore } from '@/stores/logBackground'
-import ChristmasPostcard from '@/components/ChristmasPostcard.vue'
 import { dailyStatusExpiry, logViewMenuKey, useLogWorkspaceStore } from '@/stores/logWorkspace'
 import { useConfigStore } from '@/stores/config'
 import {
@@ -1285,13 +1284,10 @@ watch(
   { immediate: true }
 )
 
-const show_postcard = computed(() => logBackground.showChristmas && log_idle.value)
-// 圣诞贺卡仅在没有日志、截图和任务时完整显示。
+// 深色背景上的浅色立绘更显眼，透明度略低于浅色主题，避免干扰日志文字。
 const bg_opacity = computed(() => {
-  if (show_postcard.value) return 1
   const opacity = theme.value === 'light' ? 0.2 : 0.16
-  const strength = logBackground.showChristmas ? 0.76 : 1
-  return opacity * strength * (mobile.value ? 0.6 : 1)
+  return mobile.value ? opacity * 0.6 : opacity
 })
 // 背景图下载解码完成、页面也确定布局、启动画面也已淡出后才显示。打开页面时背景还不能显示，
 // 或本次运行首次进入运行日志页时，背景从透明较缓地淡入；淡入结束前不叠加透明度过渡。
@@ -1563,28 +1559,23 @@ async function db_delete(keys) {
       'home-container--pending': log_pending,
       'home-container--booting': !bootRevealed,
       'home-container--idle': log_idle,
-      'home-container--christmas': logBackground.showChristmas && bg_shown,
       'home-container--rail': rail_mode,
       'home-container--log-right': rail_mode && log_column_on_right,
       'home-container--log-in-rail': rail_mode && screenshot_column_on_left !== log_column_on_right
     }"
     :aria-busy="log_pending || null"
   >
-    <!-- 等自定义背景读完再挂载节日图片，避免为自定义背景用户额外下载立绘。 -->
     <div
-      v-if="!logBackground.showChristmas || bg_ready"
       class="log-bg"
       :class="{
         'log-bg--waiting': !bg_shown,
         'log-bg--entering': bg_entering,
         'log-bg--expand-rail': rail_entry === 'expand'
       }"
-      :style="show_postcard ? undefined : { backgroundImage: `url('${logBackground.url}')` }"
+      :style="{ backgroundImage: `url('${logBackground.url}')` }"
       aria-hidden="true"
       @animationend.self="finish_bg_entry"
-    >
-      <ChristmasPostcard v-if="show_postcard" :portrait="logBackground.url" />
-    </div>
+    ></div>
     <section
       ref="log_layout"
       class="log-pane"
@@ -3398,28 +3389,6 @@ html[data-window-shell-theme='dark'] .view-options-anchor::before {
   visibility: hidden;
 }
 
-.home-container--christmas:not(.home-container--idle)::before {
-  content: '';
-  position: absolute;
-  inset: auto 0 0;
-  height: min(26%, 180px);
-  background: url('../assets/christmas/snowline.svg') center bottom / cover no-repeat;
-  mask-image: linear-gradient(transparent, #0002 62%, #0005);
-  pointer-events: none;
-}
-:global(
-  html[data-mower-theme='dark'] .home-container--christmas:not(.home-container--idle)::before
-) {
-  background-image: url('../assets/christmas/snowline.svg#night');
-}
-
-@media (prefers-contrast: more), (forced-colors: active) {
-  .home-container--christmas::before,
-  .home-container--christmas .log-bg {
-    display: none;
-  }
-}
-
 .home-container .log-bg.log-bg--entering:not(.log-bg--waiting) {
   animation: log-bg-enter 800ms cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -3480,7 +3449,7 @@ html[data-window-shell-theme='dark'] .view-options-anchor::before {
   width: calc(100% - 50% * var(--log-rail-entry));
 }
 
-/* 未开始：日志区隐去；操作按钮在页面底部居中；右下角的显示选项淡出
+/* 未开始：背景保持运行时的透明度；日志区隐去；操作按钮在页面底部居中；右下角的显示选项淡出
    且不可操作。离开时按钮组由脚本从底部中央平移回左下角，其余部分淡入。 */
 .home-container--idle {
   .log-pane {

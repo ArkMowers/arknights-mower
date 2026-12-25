@@ -263,27 +263,6 @@ describe('log page', () => {
     expect(component.show_view_controls.value).toBe(false)
   })
 
-  it('shows the Christmas postcard only in the empty workspace with the bundled background', () => {
-    const { refs } = state.mower
-    Object.assign(refs, { status_ready: ref(true), log_history_ready: ref(true) })
-    const background = useLogBackgroundStore()
-    background.setChristmas(true)
-    const component = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
-    expect(component.show_postcard.value).toBe(true)
-    expect(component.bg_opacity.value).toBe(1)
-    refs.running.value = true
-    expect(component.show_postcard.value).toBe(false)
-    expect(component.bg_opacity.value).toBeLessThan(0.2)
-    refs.log_lines.value = [{ id: 1, text: '开始运行' }]
-    refs.running.value = false
-    expect(component.show_postcard.value).toBe(false)
-    refs.log_lines.value = []
-    expect(component.show_postcard.value).toBe(true)
-    background.customUrl = 'blob:my-background'
-    expect(component.show_postcard.value).toBe(false)
-    expect(background.url).toBe('blob:my-background')
-  })
-
   it('stays loading until status and log history arrive and shows the background once its image is ready', () => {
     Object.assign(state.mower.refs, { status_ready: ref(false), log_history_ready: ref(false) })
     const { refs } = state.mower

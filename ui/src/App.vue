@@ -345,7 +345,6 @@ import { useSidebarPreferences } from '@/composables/sidebarPreferences'
 import { useLazyForm } from '@/composables/lazyForm'
 import { interfaceZoomShortcuts, useInterfaceZoom } from '@/composables/interfaceZoom'
 import { logViewMenuKey } from '@/stores/logWorkspace'
-import { useLogBackgroundStore } from '@/stores/logBackground'
 import { useResolvedTheme } from '@/composables/theme'
 import { themeSelectionKey, useThemeSelection } from '@/composables/themeSelection'
 import { provideHoliday } from '@/composables/holiday'
@@ -687,8 +686,6 @@ const { softwareVersionDisplay, watermarkVisible, halloweenMode, christmasMode }
   storeToRefs(guiStore)
 const holiday = provideHoliday(halloweenMode, christmasMode)
 const holidayShell = computed(() => holiday.value && `${holiday.value}-shell`)
-const logBackground = useLogBackgroundStore()
-watch(holiday, (value) => logBackground.setChristmas(value === 'christmas'), { immediate: true })
 
 const update_notice_store = useUpdateNoticeStore()
 const { notice: updateNotice } = storeToRefs(update_notice_store)

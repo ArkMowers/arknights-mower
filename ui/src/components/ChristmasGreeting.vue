@@ -9,10 +9,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  flex: 0 1 min(54%, 540px);
+  flex: 0 1 min(44%, 392px);
   height: 36px;
   min-width: 0;
-  gap: 12px;
+  gap: 9px;
   margin: -7px 0 0 auto;
   pointer-events: none;
   user-select: none;
@@ -37,7 +37,7 @@
   letter-spacing: 0.22em;
 }
 .app-menu-header .christmas-greeting {
-  flex-basis: min(65%, 540px);
+  flex-basis: min(60%, 392px);
   margin: 0 12px 0 auto;
 }
 @container christmas-title (width < 485px) {

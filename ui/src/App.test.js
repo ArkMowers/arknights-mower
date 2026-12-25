@@ -251,7 +251,6 @@ describe('desktop page startup', () => {
   let component
   beforeEach(() => {
     vi.clearAllMocks()
-    setActivePinia(createPinia())
     state.mounted = []
     state.unmounted = []
     state.loaded = ref(false)
@@ -1098,9 +1097,8 @@ describe('desktop page startup', () => {
     }
   )
 
-  it('switches the mounted shell and default log background together', async () => {
+  it('switches the mounted navigation between Christmas, Halloween and the regular theme', async () => {
     const component = await mount()
-    expect(component.logBackground.showChristmas).toBe(false)
 
     state.gui.christmasMode = 'on'
     await nextTick()
@@ -1108,7 +1106,6 @@ describe('desktop page startup', () => {
     expect(christmas).toContain('provider--christmas')
     expect(christmas).toContain('christmas-shell')
     expect(christmas).not.toContain('halloween-backdrop')
-    expect(component.logBackground.showChristmas).toBe(true)
 
     state.gui.christmasMode = 'auto'
     state.gui.halloweenMode = 'on'
@@ -1116,7 +1113,13 @@ describe('desktop page startup', () => {
     const halloween = await renderShell(component)
     expect(halloween).toContain('provider--halloween')
     expect(halloween).not.toContain('christmas-shell')
-    expect(component.logBackground.showChristmas).toBe(false)
+
+    state.gui.christmasMode = 'off'
+    state.gui.halloweenMode = 'off'
+    await nextTick()
+    const regular = await renderShell(component)
+    expect(regular).not.toMatch(/provider--(christmas|halloween)/)
+    expect(regular).not.toMatch(/(christmas|halloween)-shell/)
   })
 
   it('uses the available width after zoom for popups outside the app shell', async () => {

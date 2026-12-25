@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { compile, createRenderer, h, nextTick, ssrContextKey } from 'vue'
 import axios from 'axios'
 import Preference from './LogBackgroundPreference.vue'
-import { useLogBackgroundStore } from '@/stores/logBackground'
 import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 
 // 设置行在测试中按客户端方式渲染，模板与页面中的设置行一致。
@@ -91,7 +90,6 @@ function mount() {
   app.mount(root)
   mounted.push({ app, pinia })
   return {
-    background: useLogBackgroundStore(pinia),
     all: () => all(root),
     find: (predicate) => {
       const target = all(root).find(predicate)
@@ -118,22 +116,6 @@ afterEach(() => {
 })
 
 describe('running log background preference', () => {
-  it('matches the preview and its description to the active holiday', async () => {
-    axios.get.mockResolvedValueOnce({ status: 204 })
-    const page = mount()
-    await flush()
-    page.background.setChristmas(true)
-    await nextTick()
-    const preview = page.find((target) => target.props.role === 'img')
-    expect(preview.props['aria-label']).toBe('圣诞节运行日志背景图预览')
-    expect(preview.props.style.backgroundImage).toContain('goldenglow.webp')
-    expect(text(page.find((target) => target.props.role === 'status'))).toBe('使用圣诞节图片')
-    page.background.setChristmas(false)
-    await nextTick()
-    expect(preview.props['aria-label']).toBe('默认运行日志背景图预览')
-    expect(preview.props.style.backgroundImage).toBe("url('/bg.webp')")
-  })
-
   it('selects an image, updates the preview and restores the default through the controls', async () => {
     axios.get.mockResolvedValueOnce({ status: 204 })
     axios.put.mockResolvedValueOnce({

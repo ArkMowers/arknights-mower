@@ -588,7 +588,7 @@ const sectionDefinitions = [
         id: 'decoration',
         title: '节日装饰',
         rows: ['万圣节装饰', '圣诞节装饰'],
-        keywords: '万圣节 巫异盛宴 圣诞节 圣诞主题 冰原信使 平安夜 澄闪 节日 装饰'
+        keywords: '万圣节 巫异盛宴 圣诞节 圣诞主题 冰原信使 平安夜 圣诞帽 圣诞树 节日 装饰'
       },
       {
         id: 'window',

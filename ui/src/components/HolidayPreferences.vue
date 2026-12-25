@@ -19,9 +19,8 @@ const holidays = computed(() => [
   },
   {
     label: '圣诞节装饰',
-    keywords: '冰原信使 平安夜 圣诞主题 澄闪',
+    keywords: '冰原信使 平安夜 圣诞主题 圣诞帽 圣诞树',
     dates: '12 月 24 日至 26 日',
-    detail: '使用默认背景时，未开始的运行日志页会显示澄闪的圣诞贺卡。',
     other: gui.halloweenMode === 'on' ? '万圣节装饰' : '',
     mode: gui.christmasMode,
     saving: gui.christmasSaving,
@@ -45,7 +44,7 @@ const options = [
     :data-settings-keywords="`${holiday.keywords} 节日 装饰 自动 开启 关闭`"
   >
     <template #description>
-      自动显示时间为每年 {{ holiday.dates }}。{{ holiday.detail }}
+      自动显示时间为每年 {{ holiday.dates }}。
       <template v-if="holiday.other">手动开启本项后，{{ holiday.other }}将恢复自动。</template>
     </template>
     <template #default="{ descriptionId }">
