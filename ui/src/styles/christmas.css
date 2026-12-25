@@ -92,39 +92,6 @@ html[data-mower-theme='dark'] .christmas-shell::before {
   color: var(--christmas-pine);
   background: transparent;
 }
-.christmas-shell .sidebar-brand--versioned:not(.sidebar-brand--collapsed)::before {
-  content: '';
-  position: absolute;
-  right: 10px;
-  top: 18px;
-  width: 56px;
-  height: min(68px, calc(100% - 24px));
-  background: url('../assets/christmas/fir.svg') center / contain no-repeat;
-  pointer-events: none;
-}
-.christmas-shell
-  .sidebar-brand--versioned.sidebar-brand--collapsible:not(.sidebar-brand--collapsed)::before {
-  top: 38px;
-  height: min(62px, calc(100% - 40px));
-}
-.christmas-shell .sidebar-brand:not(.sidebar-brand--collapsed) .sidebar-brand-versions {
-  margin-right: 54px;
-}
-/* 带构建号的版本需要整行宽度，圣诞树改放在 Mower 旁边。 */
-.christmas-shell
-  .sidebar-brand--versioned:has(.version-badge-build):not(.sidebar-brand--collapsed)::before {
-  top: 2px;
-  right: 12px;
-  width: 38px;
-  height: 40px;
-}
-.christmas-shell
-  .sidebar-brand--collapsible:has(.version-badge-build):not(.sidebar-brand--collapsed)::before {
-  right: 50px;
-}
-.christmas-shell .sidebar-brand:has(.version-badge-build) .sidebar-brand-versions {
-  margin-right: 0;
-}
 .christmas-shell .sidebar-brand:not(.sidebar-brand--collapsed)::after {
   content: '';
   position: absolute;
@@ -164,7 +131,6 @@ html[data-mower-theme='dark'] .christmas-shell::before {
 
 @media (prefers-contrast: more), (forced-colors: active) {
   .christmas-shell::before,
-  .christmas-shell .sidebar-brand::before,
   .christmas-shell .app-sidebar .app-sidebar__link.is-active::after,
   .christmas-shell .sidebar-brand-name::after,
   .christmas-shell .sidebar-brand-row::before,
@@ -172,8 +138,5 @@ html[data-mower-theme='dark'] .christmas-shell::before {
   .provider--christmas .window-titlebar__brand::before,
   .provider--christmas .christmas-greeting {
     display: none;
-  }
-  .christmas-shell .sidebar-brand:not(.sidebar-brand--collapsed) .sidebar-brand-versions {
-    margin-right: 0;
   }
 }

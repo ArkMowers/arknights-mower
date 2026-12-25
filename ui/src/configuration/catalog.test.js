@@ -416,7 +416,7 @@ describe('configuration catalog', () => {
     expect(canonicalShortcutKey('log')).toBe('log')
   })
 
-  it.each(['圣诞节装饰', '圣诞帽', '圣诞树', '冰原信使', '平安夜', '万圣节装饰'])(
+  it.each(['圣诞节装饰', '圣诞帽', '灯串', '冰原信使', '平安夜', '万圣节装饰'])(
     'locates holiday preferences by %s',
     (query) => {
       expect(searchConfiguration(query, direct).map(({ to }) => to)).toContain(

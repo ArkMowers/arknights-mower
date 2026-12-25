@@ -19,7 +19,7 @@ const holidays = computed(() => [
   },
   {
     label: '圣诞节装饰',
-    keywords: '冰原信使 平安夜 圣诞主题 圣诞帽 圣诞树',
+    keywords: '冰原信使 平安夜 圣诞主题 圣诞帽 灯串',
     dates: '12 月 24 日至 26 日',
     other: gui.halloweenMode === 'on' ? '万圣节装饰' : '',
     mode: gui.christmasMode,

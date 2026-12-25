@@ -64,7 +64,7 @@ npm run preview:mock
 - 在[运行](http://127.0.0.1:5179/settings/run?window_shell=0)搜索“任务结束后”，用键盘选择“关闭模拟器”。检查新增的 MuMu 12 选项和原有控件的位置，切回“不做处理”后再核对分组边界。
 - 打开[延迟加载的设置](http://127.0.0.1:5179/settings/interface?window_shell=0&latency=800)，先观察加载过程，再用浏览器开发者工具查看[分组](src/styles/settings.css)的实际宽度。分组从 561px 缩到 560px 时，主题选项移到说明下方，单独的开关仍在右侧。用 Tab 进入主题选项，用方向键切换，再按 Tab 离开。切换[右侧导航与顶部选择器](../docs/subsystems/web-access.md#configuration-navigation)则取决于整个内容区的宽度。
 - 打开[未启动的运行日志](http://127.0.0.1:5179/?window_shell=0&run=idle)，检查没有日志、任务和截图时能否直接找到“开始执行”按钮。
-- 在同一预览中进入“设置 → 界面 → [节日装饰](../docs/subsystems/web-access.md#holiday-decorations)”，切换“圣诞节装饰”。检查 Mower 标志上的圣诞帽和侧栏的圣诞树，确认切换前后运行日志的背景和操作按钮保持原样。
+- 在同一预览中进入“设置 → 界面 → [节日装饰](../docs/subsystems/web-access.md#holiday-decorations)”，切换“圣诞节装饰”。检查 Mower 标志上的圣诞帽和标题栏的灯串，确认切换前后侧栏版本号、运行日志背景和操作按钮保持原样。
 
 #### 桌面窗口预览
 
