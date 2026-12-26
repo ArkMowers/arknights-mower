@@ -2,7 +2,7 @@ import { normalizeBackupGroups } from '@/riic/vendor/scheduler/backupGroups'
 import { planBindings, planReplacements } from '@/utils/plan_bindings'
 import { OPERATOR_CONF_FIELDS, swapPlanFacilities } from '@/utils/plan_edit'
 import { defineStore } from 'pinia'
-import { ref, watch, computed, inject, toRaw } from 'vue'
+import { ref, watch, computed, inject, onScopeDispose, toRaw } from 'vue'
 import axios from 'axios'
 import { deepcopy } from '@/utils/deepcopy'
 import { factory_product_ids } from '@/utils/base_products'
@@ -303,7 +303,40 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       operators.value = option_list
     }
 
-    function build_plan() {
+    function buildBackup(backup) {
+      const b = deepcopy({ ...backup, plan: strip_plan(backup.plan, true) })
+      b.conf.removed_operators = Object.fromEntries(
+        OPERATOR_CONF_FIELDS.map((field) => [
+          field,
+          list2str(b.conf.removed_operators?.[field] ?? [])
+        ]).filter(([, names]) => names)
+      )
+      delete b.trigger_timing
+      delete b.exit_trigger_timing
+      for (const i of backup_conf_convert_list) {
+        b.conf[i] = list2str(b.conf[i])
+      }
+      return b
+    }
+
+    // 每份副表只保留一份保存快照。即使同一轮更新中先请求保存、后编辑，
+    // 读取计算属性时也能拿到最新内容，不必等自动保存的监听回调执行。
+    const backupSnapshots = new WeakMap()
+    function backupSnapshot(backup) {
+      let snapshot = backupSnapshots.get(backup)
+      if (!snapshot) {
+        snapshot = computed(() => buildBackup(backup))
+        backupSnapshots.set(backup, snapshot)
+      }
+      try {
+        return snapshot.value
+      } catch (error) {
+        backupSnapshots.delete(backup)
+        throw error
+      }
+    }
+
+    function assemblePlan() {
       const result = {
         default: 'plan1',
         facility_levels: deepcopy(facility_levels.value),
@@ -326,26 +359,15 @@ const createPlanStore = (id, endpoint, rescue = false) =>
           refresh_drained: list2str(refresh_drained.value)
         },
         backup_groups: deepcopy(backup_groups.value),
-        backup_plans: backup_plans.value.map((backup) => ({
-          ...deepcopy(backup),
-          plan: deepcopy(strip_plan(backup.plan, true))
-        }))
+        backup_plans: backup_plans.value.map(backupSnapshot)
       }
       if (!rescue && advancedSettingsSource) result.advanced_settings = advancedSettingsSource()
-      for (const b of result.backup_plans) {
-        b.conf.removed_operators = Object.fromEntries(
-          OPERATOR_CONF_FIELDS.map((field) => [
-            field,
-            list2str(b.conf.removed_operators?.[field] ?? [])
-          ]).filter(([, names]) => names)
-        )
-        delete b.trigger_timing
-        delete b.exit_trigger_timing
-        for (const i of backup_conf_convert_list) {
-          b.conf[i] = list2str(b.conf[i])
-        }
-      }
+      return result
+    }
 
+    function build_plan() {
+      const result = assemblePlan()
+      result.backup_plans = deepcopy(result.backup_plans)
       return result
     }
 
@@ -360,7 +382,7 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       const request = pendingPlanSave
       pendingPlanSave = null
       try {
-        const payload = JSON.parse(JSON.stringify(build_plan()))
+        const payload = deepcopy(assemblePlan())
         request.resolve(await axios.post(`${import.meta.env.VITE_HTTP_URL}/${endpoint}`, payload))
       } catch (error) {
         request.reject(error)
@@ -393,14 +415,49 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       return response
     }
 
-    // Track nested edits independently of when the next payload is serialized.
+    function autosaveEnabled() {
+      return (rescue ? initialized.value : loaded.value) && !autosave_paused.value
+    }
+
+    function autosave() {
+      if (!autosaveEnabled()) return
+      const request = save_plan()
+      if (request === autosaveRequest) return
+      autosaveRequest = request
+      request.catch((error) => console.error('排班保存失败', error))
+    }
+
+    // 每份副表独立监听嵌套编辑，调整顺序时复用原有监听。
+    const backupWatches = new Map()
+    function watchBackups(backups) {
+      const active = new Set(backups)
+      for (const [backup, stop] of backupWatches) {
+        if (!active.has(backup)) {
+          stop()
+          backupWatches.delete(backup)
+        }
+      }
+      for (const backup of active) {
+        if (!backupWatches.has(backup)) backupWatches.set(backup, watch(backup, autosave))
+      }
+    }
+
+    onScopeDispose(() => watchBackups([]))
+    watch(
+      () => (autosaveEnabled() ? backup_plans.value.slice() : []),
+      (backups) => {
+        watchBackups(backups)
+        autosave()
+      },
+      { immediate: true }
+    )
+
     watch(
       () => {
-        if (!(rescue ? initialized.value : loaded.value) || autosave_paused.value) return
+        if (!autosaveEnabled()) return
         return [
           plan.value,
           facility_levels.value,
-          backup_plans.value,
           backup_groups.value,
           ling_xi.value,
           mood_limits.value,
@@ -420,13 +477,7 @@ const createPlanStore = (id, endpoint, rescue = false) =>
           ...(!rescue && advancedSettingsSource ? [advancedSettingsSource()] : [])
         ]
       },
-      (draft) => {
-        if (!draft) return
-        const request = save_plan()
-        if (request === autosaveRequest) return
-        autosaveRequest = request
-        request.catch((error) => console.error('排班保存失败', error))
-      },
+      autosave,
       { deep: true, immediate: true }
     )
 
