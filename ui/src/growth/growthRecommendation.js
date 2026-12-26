@@ -41,51 +41,68 @@ export function operatorSkillRows(operator) {
   })
 }
 
+/** @param {{skill_index: number | string, current_level: number | string}} rec */
+const unfinishedSkill = (rec) => Number(rec.current_level) < 3
+/** @param {{id: string, current_level: number | string, max_level: number | string}} module */
+const unfinishedModule = (module) => Number(module.current_level) < Number(module.max_level)
+
 // 后端 recommendations 只包含未专三技能；这里再过滤一次，兼容测试夹具与旧数据。
 export function remainingSkillTargets(operator, survey) {
-  const rows = operatorSkillRows(operator)
-  return (operator?.recommendations || [])
-    .filter((rec) => Number(rec.current_level) < 3)
-    .map((rec) => {
-      const index = Number(rec.skill_index)
-      return {
-        kind: 'skill',
-        index,
-        id: 'skill:' + index,
-        name: rec.skill_name || rows[index]?.name || ORDINALS[index] + '技能',
-        current: Number(rec.current_level) || 0,
-        target: 3,
-        rate: surveySkillRate(survey, index)
-      }
-    })
+  /** @type {ReturnType<typeof operatorSkillRows>} */
+  let rows
+  return (operator?.recommendations || []).filter(unfinishedSkill).map((rec) => {
+    const index = Number(rec.skill_index)
+    if (!rec.skill_name) rows ??= operatorSkillRows(operator)
+    return {
+      kind: 'skill',
+      index,
+      id: 'skill:' + index,
+      name: rec.skill_name || rows[index]?.name || ORDINALS[index] + '技能',
+      current: Number(rec.current_level) || 0,
+      target: 3,
+      rate: surveySkillRate(survey, index)
+    }
+  })
 }
 
 export function remainingModuleTargets(operator, survey) {
-  return (operator?.modules || [])
-    .filter((module) => Number(module.current_level) < Number(module.max_level))
-    .map((module) => ({
-      kind: 'module',
-      id: module.id,
-      name: module.type || module.name || '模组',
-      current: Number(module.current_level) || 0,
-      target: Number(module.max_level) || 0,
-      rate: surveyModuleRate(survey, module.id)
-    }))
+  return (operator?.modules || []).filter(unfinishedModule).map((module) => ({
+    kind: 'module',
+    id: module.id,
+    name: module.type || module.name || '模组',
+    current: Number(module.current_level) || 0,
+    target: Number(module.max_level) || 0,
+    rate: surveyModuleRate(survey, module.id)
+  }))
 }
 
-function topRate(targets) {
-  const rates = targets
-    .map((target) => target.rate)
-    .filter((rate) => rate !== null && rate !== undefined)
-  return rates.length ? Math.max(...rates) : null
+/**
+ * 排序只需要最高比例，跳过卡片展示用的名称、等级和目标对象。
+ * @template Row
+ * @param {Row[] | undefined} rows
+ * @param {(row: Row) => boolean} unfinished
+ * @param {(row: Row) => number | null} rateOf
+ */
+function topRate(rows, unfinished, rateOf) {
+  let top = null
+  for (const row of rows || []) {
+    if (!unfinished(row)) continue
+    const rate = rateOf(row)
+    if (rate != null) top = Math.max(top ?? -Infinity, rate)
+  }
+  return top
 }
 
 export function remainingSkillRate(operator, survey) {
-  return topRate(remainingSkillTargets(operator, survey))
+  return topRate(operator?.recommendations, unfinishedSkill, (rec) =>
+    surveySkillRate(survey, rec.skill_index)
+  )
 }
 
 export function remainingModuleRate(operator, survey) {
-  return topRate(remainingModuleTargets(operator, survey))
+  return topRate(operator?.modules, unfinishedModule, (module) =>
+    surveyModuleRate(survey, module.id)
+  )
 }
 
 export function remainingLevelTarget(operator) {
@@ -153,11 +170,16 @@ export function recommendationScore(operator, survey, sort = 'mastery') {
 // 等级排序只保留未满级干员；其他排序沿用技能或模组尚未完成的候选。
 export function hasRemainingTarget(operator, sort = 'mastery') {
   if (sort === 'level') return remainingLevelTarget(operator) !== null
-  return remainingSkillTargets(operator).length > 0 || remainingModuleTargets(operator).length > 0
+  return (
+    (operator?.recommendations || []).some(unfinishedSkill) ||
+    (operator?.modules || []).some(unfinishedModule)
+  )
 }
 
-function cardRate(card, kind) {
-  return kind === 'module'
+function cardScore(card, sort) {
+  // 稀有度和等级的同分比较沿用默认推荐目标，缺少技能样本时可以回退到模组。
+  if (sort === 'rarity' || sort === 'level') return recommendationScore(card.operator, card.survey)
+  return sort === 'module'
     ? remainingModuleRate(card.operator, card.survey)
     : remainingSkillRate(card.operator, card.survey)
 }
@@ -169,24 +191,38 @@ function cardTieBreak(left, right) {
   )
 }
 
-export function compareRecommendedCards(left, right, sort = 'mastery') {
-  const leftScore = recommendationScore(left.operator, left.survey) ?? -1
-  const rightScore = recommendationScore(right.operator, right.survey) ?? -1
+/**
+ * @template {{operator?: {elite?: number, level?: number}}} Card
+ * @param {Card} left
+ * @param {Card} right
+ * @param {string} sort
+ * @param {(card: Card) => number} score
+ */
+function compareCards(left, right, sort, score) {
   if (sort === 'rarity') {
-    return cardTieBreak(left, right) || rightScore - leftScore
+    return cardTieBreak(left, right) || score(right) - score(left)
   }
   if (sort === 'level') {
     return (
       (Number(right.operator?.elite) || 0) - (Number(left.operator?.elite) || 0) ||
       (Number(right.operator?.level) || 0) - (Number(left.operator?.level) || 0) ||
-      rightScore - leftScore ||
+      score(right) - score(left) ||
       cardTieBreak(left, right)
     )
   }
-  const kind = sort === 'module' ? 'module' : 'skill'
-  return (cardRate(right, kind) ?? -1) - (cardRate(left, kind) ?? -1) || cardTieBreak(left, right)
+  return score(right) - score(left) || cardTieBreak(left, right)
+}
+
+export function compareRecommendedCards(left, right, sort = 'mastery') {
+  return compareCards(left, right, sort, (card) => cardScore(card, sort) ?? -1)
 }
 
 export function sortRecommendedCards(cards, sort = 'mastery') {
-  return [...cards].sort((left, right) => compareRecommendedCards(left, right, sort))
+  // 只在本轮排序中按需读一次，练度或公开样本更新后重新计算。
+  const scores = new Map()
+  function score(card) {
+    if (!scores.has(card)) scores.set(card, cardScore(card, sort) ?? -1)
+    return scores.get(card)
+  }
+  return [...cards].sort((left, right) => compareCards(left, right, sort, score))
 }
