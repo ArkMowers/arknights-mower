@@ -1,8 +1,8 @@
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { buildObservationGroups } from '@/utils/mood_observation'
 
 export function useMoodGroups(board, reportData, getMoodSeries) {
-  const fetchedSeries = ref([])
+  const fetchedSeries = shallowRef([])
   const historyLimited = ref(false)
   let requestNumber = 0
 
@@ -37,6 +37,10 @@ export function useMoodGroups(board, reportData, getMoodSeries) {
 
   const groups = computed(() => {
     const custom = buildObservationGroups(board.views, reportData.value, fetchedSeries.value)
+    // Custom cards own fresh arrays, including when they fall back to default history.
+    for (const group of custom) {
+      for (const dataset of group.moodData.datasets) markRaw(dataset.data)
+    }
     const original = reportData.value.map((group) => ({ ...group, boardKey: group.groupName }))
     const manual = board.groupOrder
     const preferred = [
