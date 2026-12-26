@@ -3601,17 +3601,6 @@ def plan_dorm_isolation(
         return plan
     result = copy.deepcopy(plan)
 
-    def room_cost(room):
-        row = projected.get_current_room(room, True)
-        for bed in beds:
-            if bed.position[0] == room:
-                row[bed.position[1]] = bed.name
-        names = set(row) - {"", "Free", "Current"}
-        return sum(
-            len(shared := names.intersection(group)) * (len(shared) - 1) // 2
-            for group in config.conf.dorm_isolation
-        )
-
     now = getattr(projected, "_projection_now", None) or datetime.now()
     # 隔离只比较层级，不撤销单回提供者在同层级内为避开目标床所做的交换。
     ranks = {
@@ -3619,6 +3608,34 @@ def plan_dorm_isolation(
         for bed in beds
         if bed.name in projected.operators
     }
+
+    # 一轮入住的人员集合不变，只记录这些人两两同属的隔离组数。
+    # 固定驻员和预约床仍参与计分，动态床以投影中的床位记录为准。
+    movable_rooms = {bed.position[0] for bed in movable}
+    rows = {room: projected.get_current_room(room, True) for room in movable_rooms}
+    for bed in beds:
+        room, index = bed.position
+        if room in rows:
+            rows[room][index] = bed.name
+    residents = set().union(*rows.values()) - {"", "Free", "Current"}
+    conflicts = defaultdict(Counter)
+    for group in config.conf.dorm_isolation:
+        shared = residents.intersection(group)
+        for name in shared:
+            conflicts[name].update(shared - {name})
+
+    def bed_costs(bed):
+        """移出原住客后，各人入住这张床会新增多少对同组室友。"""
+        room, index = bed.position
+        row = rows[room]
+        others = set(row[:index] + row[index + 1 :])
+        costs = Counter()
+        for name in others:
+            costs.update(conflicts[name])
+        # 同一房间按姓名去重，重复出现的姓名不新增室友。
+        for name in others:
+            costs.pop(name, None)
+        return costs
 
     def recovery_score():
         return tuple(
@@ -3631,23 +3648,33 @@ def plan_dorm_isolation(
     # 隔离及层级评分严格下降，单回让位后仍可继续补回更高层级的对象。
     for _ in range(len(movable) ** 2):
         best = None
-        best_key = (0, recovery_score(), 0, 0)
+        current_rank = recovery_score()
+        best_key = (0, current_rank, 0, 0)
+        costs = {bed.position: bed_costs(bed) for bed in movable}
         for offset, first in enumerate(movable):
             for second in movable[offset + 1 :]:
-                rooms = {first.position[0], second.position[0]}
-                target_moves = sum(
-                    bed.position == first_positions[bed.position[0]]
-                    for bed in (first, second)
-                )
-                if first.name == second.name or len(rooms) < 2 and not target_moves:
+                same_room = first.position[0] == second.position[0]
+                target_moves = (
+                    first.position == first_positions[first.position[0]]
+                ) + (second.position == first_positions[second.position[0]])
+                if first.name == second.name or same_room and not target_moves:
                     continue
-                before = sum(room_cost(room) for room in rooms)
-                first.name, second.name = second.name, first.name
-                gain = before - sum(room_cost(room) for room in rooms)
-                rank = recovery_score()
-                first.name, second.name = second.name, first.name
-                if gain < 0 or gain == 0 and not target_moves:
+                # 同房交换不改变室友。跨房只改变两位住客与各自室友的关系。
+                gain = 0
+                if not same_room:
+                    a, b = costs[first.position], costs[second.position]
+                    gain = (
+                        a[first.name] + b[second.name] - a[second.name] - b[first.name]
+                    )
+                if -gain > best_key[0] or gain == 0 and not target_moves:
                     continue
+                rank = current_rank
+                if ranks.get(first.name, _FILLER_TIER[0]) != ranks.get(
+                    second.name, _FILLER_TIER[0]
+                ):
+                    first.name, second.name = second.name, first.name
+                    rank = recovery_score()
+                    first.name, second.name = second.name, first.name
                 key = (
                     -gain,
                     rank,
@@ -3665,6 +3692,7 @@ def plan_dorm_isolation(
         first.name, second.name = second.name, first.name
         for bed in best:
             room, index = bed.position
+            rows[room][index] = bed.name
             result.setdefault(room, ["Current"] * len(projected.plan[room]))[index] = (
                 bed.name or "Free"
             )
