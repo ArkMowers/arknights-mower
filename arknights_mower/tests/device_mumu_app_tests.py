@@ -171,7 +171,7 @@ def test_read_only_preflight_checks_keep_alive_before_the_instance_frame(enabled
         if enabled:
             configure_mumu_capture(context.return_value)
             io.capture_frame("adb", profile().last_serial, profile())
-            assert context.return_value.Process.call_args.kwargs["args"][2] == ""
+            assert context.return_value.Process.call_args.kwargs["args"][3] == ""
         else:
             with pytest.raises(InstanceBindingError, match="后台保活"):
                 io.capture_frame("adb", profile().last_serial, profile())
