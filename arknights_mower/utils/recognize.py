@@ -1,4 +1,5 @@
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache, partial
@@ -286,272 +287,16 @@ class Recognizer:
         logger.info(message, stacklevel=2)
 
     def get_scene(self) -> int:
-        """get the current scene in the game"""
+        """复用当前帧的场景，首次识别时按优先级匹配。"""
         current_time = datetime.now()
         # 检查模拟器是否卡死，超过跑单时间*90秒则视为卡死
         if self.scene != Scene.UNDEFINED:
             self.check_freeze(current_time)
             return self.scene
 
-        # 连接中，优先级最高
-        if self.find("connecting"):
-            self.scene = Scene.CONNECTING
-        elif self.find("clue/access_record"):
-            self.scene = Scene.CLUE_ACCESS_RECORD
-        # 导航栏会覆盖在原场景上；下层的制造站收取等特征仍可能可见。
-        elif self.find("nav_bar"):
-            self.scene = Scene.NAVIGATION_BAR
-
-        # 登录画面底部的厂商标识会误命中基建待办等通用特征。
-        # 先识别位置固定的登录元素，再判断游戏内场景。
-        elif self.find("login_logo") and self.find("hypergryph"):
-            if self.find("login_awake"):
-                self.scene = Scene.LOGIN_QUICKLY
-            elif self.find("login_account"):
-                self.scene = Scene.LOGIN_MAIN
-            else:
-                self.scene = Scene.LOGIN_MAIN_NOENTRY
-        elif self.find("login_loading"):
-            self.scene = Scene.LOGIN_LOADING
-        elif self.find("12cadpa"):
-            self.scene = Scene.LOGIN_START
-        elif self.find("login_connecting"):
-            self.scene = Scene.LOGIN_LOADING
-        elif (
-            self.find("loading7")
-            or self.find("startup_publisher_logo")
-            or self.find("startup_title_banner")
-        ):
-            self.scene = Scene.STARTUP_LOADING
-
-        # 固定区域匹配
-        elif self.find("trade_strategy_select"):
-            self.scene = Scene.TRADE_STRATEGY_SELECT
-        elif self.find("manufacture_product_change_confirm"):
-            self.scene = Scene.MANUFACTURE_PRODUCT_CHANGE_CONFIRM
-        elif self.find("manufacture_product_select"):
-            self.scene = Scene.MANUFACTURE_PRODUCT_SELECT
-        elif self.find("confirm"):
-            self.scene = Scene.CONFIRM
-        elif self.find("drone"):
-            self.scene = Scene.DRONE_ACCELERATE
-        elif self.find("order_label"):
-            self.scene = Scene.ORDER_LIST
-        elif self.find("factory_collect"):
-            self.scene = Scene.FACTORY_ROOMS
-        elif self.find("read_mail"):
-            self.scene = Scene.MAIL
-        elif self.find("navigation/record_restoration"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("fight/refresh"):
-            self.scene = Scene.OPERATOR_SUPPORT
-        elif self.find("ope_select_start"):
-            self.scene = Scene.OPERATOR_SELECT
-        elif self.find("ope_eliminate"):
-            self.scene = Scene.OPERATOR_ELIMINATE
-        # 其他画面的文字可能误命中弹窗标题；确认按钮也必须出现在固定位置。
-        elif self.find("ope_elimi_agency_confirm") and self.find(
-            "ope_elimi_agency_panel"
-        ):
-            self.scene = Scene.OPERATOR_ELIMINATE_AGENCY
-        elif self.find("riic/report_title"):
-            self.scene = Scene.RIIC_REPORT
-        elif self.find("control_central_assistants"):
-            self.scene = Scene.CTRLCENTER_ASSISTANT
-        # 房间页仍会命中 infra_overview；先认进驻按钮，避免误报为基建全局视角。
-        elif (
-            self.find("arrange_check_in")
-            or self.find("arrange_check_in_on")
-            or self.find("room_detail")
-            or self.find("arrange_check_in_small")
-            or self.find("recycle/dashboard")
-        ):
-            self.scene = Scene.INFRA_DETAILS
-        elif self.find("infra_overview"):
-            self.scene = Scene.INFRA_MAIN
-        elif self.find("infra_todo", scope=((0, 1013), (241, 1080))):
-            self.scene = Scene.INFRA_TODOLIST
-        elif self.find("clue/message_board_page"):
-            self.scene = Scene.CLUE_MESSAGE_BOARD
-        elif self.find("clue"):
-            self.scene = Scene.INFRA_CONFIDENTIAL
-        elif overview_tab(getattr(self, "_img", None)) or self.find(
-            "infra_overview_in"
-        ):
-            self.scene = Scene.INFRA_ARRANGE
-        elif self.find("arrange_confirm"):
-            self.scene = Scene.INFRA_ARRANGE_CONFIRM
-        elif self._is_terminal_main():
-            self.scene = Scene.TERMINAL_MAIN
-        elif self.find("open_recruitment"):
-            self.scene = Scene.RECRUIT_MAIN
-        elif self.find("recruiting_instructions"):
-            self.scene = Scene.RECRUIT_TAGS
-        elif self.find("credit_shop_countdown"):
-            hsv = cv2.cvtColor(self.img, cv2.COLOR_RGB2HSV)
-            if 9 < hsv[870][1530][0] < 19:
-                self.scene = Scene.UNKNOWN
-            else:
-                self.scene = Scene.SHOP_CREDIT
-        elif self.find("shop_credit_2"):
-            self.scene = Scene.SHOP_OTHERS
-        elif self.find("shop_cart"):
-            self.scene = Scene.SHOP_CREDIT_CONFIRM
-        elif self.find("skip"):
-            self.scene = Scene.SKIP
-        elif self.find("depot"):
-            self.scene = Scene.DEPOT
-        elif self.find("arrange_order_options"):
-            self.scene = Scene.RIIC_OPERATOR_SELECT
-        elif (
-            self.find("arrange_order_options_scene", threshold=0.90)
-            or self.find("op_select_2")
-            or self.find("op_select_1")
-        ):
-            self.scene = Scene.INFRA_ARRANGE_ORDER
-        elif self.find("ope_recover_potion_on"):
-            self.scene = Scene.OPERATOR_RECOVER_POTION
-        elif self.find("ope_recover_originite_on", scope=((1530, 120), (1850, 190))):
-            self.scene = Scene.OPERATOR_RECOVER_ORIGINITE
-        elif self.find("double_confirm/main"):
-            if self.find("double_confirm/login_cancelled") and self.find(
-                "double_confirm/retry_login"
-            ):
-                self.scene = Scene.LOGIN_CANCELLED
-            elif self.find("double_confirm/exit"):
-                self.scene = Scene.EXIT_GAME
-            elif self.find("double_confirm/friend"):
-                self.scene = Scene.BACK_TO_FRIEND_LIST
-            elif self.find("double_confirm/give_up"):
-                self.scene = Scene.OPERATOR_GIVEUP
-            elif self.find("double_confirm/infrastructure"):
-                self.scene = Scene.LEAVE_INFRASTRUCTURE
-            elif self.find("double_confirm/recruit"):
-                self.scene = Scene.REFRESH_TAGS
-            elif self.find("double_confirm/network"):
-                self.scene = Scene.NETWORK_CHECK
-            elif self.find("double_confirm/voice"):
-                self.scene = Scene.DOWNLOAD_VOICE_RESOURCES
-            else:
-                self.scene = Scene.DOUBLE_CONFIRM
-        elif self.find("mission_trainee_on"):
-            self.scene = Scene.MISSION_TRAINEE
-        elif self.find("spent_credit"):
-            self.scene = Scene.SHOP_UNLOCK_SCHEDULE
-        elif self.find("clue/daily"):
-            self.scene = Scene.CLUE_DAILY
-        elif self.find("clue/receive"):
-            self.scene = Scene.CLUE_RECEIVE
-        elif self.find("clue/give_away"):
-            self.scene = Scene.CLUE_GIVE_AWAY
-        elif self.find("clue/summary"):
-            self.scene = Scene.CLUE_SUMMARY
-        elif self.find("clue/filter_all"):
-            self.scene = Scene.CLUE_PLACE
-        elif self.find("upgrade"):
-            self.scene = Scene.UPGRADE
-        elif self.find("pull_once"):
-            self.scene = Scene.HEADHUNTING
-        elif self.find("read_and_agree") or self.find("next_step"):
-            self.scene = Scene.AGREEMENT_UPDATE
-        elif self.is_black():
-            self.scene = (
-                Scene.STARTUP_LOADING
-                if self.last_scene == Scene.STARTUP_LOADING
-                else Scene.LOADING
-            )
-
-        # 模板匹配
-        elif self.detect_index_scene():
-            self.scene = Scene.INDEX
-        elif self.find("materiel_ico"):
-            self.scene = Scene.MATERIEL
-        elif self.find("loading"):
-            self.scene = Scene.LOADING
-        elif self.find("loading2"):
-            self.scene = Scene.LOADING
-        elif self.find("loading3"):
-            self.scene = Scene.LOADING
-        elif self.find("loading4"):
-            self.scene = Scene.LOADING
-        elif self.find("ope_start"):
-            self.scene = Scene.OPERATOR_BEFORE
-        elif self.find("navigation/episode"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("navigation/collection/AP-1"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("navigation/collection/LS-1"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("navigation/collection/CA-1"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("navigation/collection/CE-1"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("navigation/collection/SK-1"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("navigation/collection/PR-A-1"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("navigation/collection/PR-B-1"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("navigation/collection/PR-C-1"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("navigation/collection/PR-D-1"):
-            self.scene = Scene.OPERATOR_CHOOSE_LEVEL
-        elif self.find("ope_agency_going"):
-            self.scene = Scene.OPERATOR_ONGOING
-        elif self.find("ope_finish"):
-            self.scene = Scene.OPERATOR_FINISH
-        elif self.find("fight/use"):
-            self.scene = Scene.OPERATOR_STRANGER_SUPPORT
-        elif self.find("business_card"):
-            self.scene = Scene.BUSINESS_CARD
-        elif self.find("friend_list"):
-            self.scene = Scene.FRIEND_LIST
-        elif self.find("credit_visiting"):
-            self.scene = Scene.FRIEND_VISITING
-        elif self.find("ope_failed"):
-            self.scene = Scene.OPERATOR_FAILED
-        elif self.find("mission_daily_on"):
-            self.scene = Scene.MISSION_DAILY
-        elif self.find("mission_weekly_on"):
-            self.scene = Scene.MISSION_WEEKLY
-        elif self.find("recruit/agent_token") or self.find("recruit/agent_token_first"):
-            self.scene = Scene.RECRUIT_AGENT
-        elif self.find("main_theme"):
-            self.scene = Scene.TERMINAL_MAIN_THEME
-        elif self.find("episode"):
-            self.scene = Scene.TERMINAL_EPISODE
-        elif self.find("biography"):
-            self.scene = Scene.TERMINAL_BIOGRAPHY
-        elif self.find("collection"):
-            self.scene = Scene.TERMINAL_COLLECTION
-        elif self.check_announcement():
-            self.scene = Scene.ANNOUNCEMENT
-
-        # 特征匹配
-        # elif self.find("login_new"):
-        #     self.scene = Scene.LOGIN_NEW
-        elif self.find("login_bilibili"):
-            self.scene = Scene.LOGIN_BILIBILI
-        elif self.find("login_bilibili_privacy"):
-            self.scene = Scene.LOGIN_BILIBILI_PRIVACY
-        # 启动背景的亮点与图案不能代替可用于裁剪的白色验证码面板。
-        elif captcha_panel_scope(self.gray) is not None and self.find("login_captcha"):
-            self.scene = Scene.LOGIN_CAPTCHA
-        elif self.find("factory_dashboard"):
-            self.scene = Scene.FACTORY_DASHBOARD
-        elif self.find("factory_formula") or self.find("factory_furniture"):
-            self.scene = Scene.FACTORY_FORMULA
-        elif self.find("factory_product_collect"):
-            self.scene = Scene.FACTORY_PRODUCT_COLLECT
-        elif self.find("factory_tag"):
-            self.scene = Scene.FACTORY_ROOM
-
-        # 没弄完的
-        # elif self.find("ope_elimi_finished"):
-        #     self.scene = Scene.OPERATOR_ELIMINATE_FINISH
-        # elif self.find("shop_assist"):
-        #     self.scene = Scene.SHOP_ASSIST
-
+        matched = _first_scene(self, _SCENE_RULES)
+        if matched is not None:
+            self.scene = matched
         else:
             self.scene = Scene.UNKNOWN
             self.check_current_focus()
@@ -841,15 +586,8 @@ class Recognizer:
             self.loading_time = 0
             # 订单标题在弹窗后仍可能可见，沿用通用场景的识别顺序。
             return self.get_scene()
-        elif self.find("factory_dashboard"):
-            self.scene = Scene.FACTORY_DASHBOARD
-        elif self.find("factory_formula") or self.find("factory_furniture"):
-            # 家具分类选中后变为浅色，需要单独的模板。
-            self.scene = Scene.FACTORY_FORMULA
-        elif self.find("factory_product_collect"):
-            self.scene = Scene.FACTORY_PRODUCT_COLLECT
-        elif self.find("factory_tag"):
-            self.scene = Scene.FACTORY_ROOM
+        elif (matched := _first_scene(self, _FACTORY_RULES)) is not None:
+            self.scene = matched
         elif self.find("infra_overview"):
             self.scene = Scene.INFRA_MAIN
         else:
@@ -1363,3 +1101,251 @@ class Recognizer:
         logger.debug(f"template_match: {ret_val}")
 
         return ret_val
+
+
+_SceneRule = tuple[tp.Res, int] | Callable[[Recognizer], int | None]
+
+
+def _first_scene(recog: Recognizer, rules: tuple[_SceneRule, ...]) -> int | None:
+    """只在未匹配时继续。明确返回 UNKNOWN 的画面无需检查焦点。"""
+    for rule in rules:
+        if callable(rule):
+            scene = rule(recog)
+            if scene is not None:
+                return scene
+        else:
+            resource, scene = rule
+            if recog.find(resource):
+                return scene
+    return None
+
+
+def _match_login(recog: Recognizer) -> int | None:
+    if not (recog.find("login_logo") and recog.find("hypergryph")):
+        return None
+    if recog.find("login_awake"):
+        return Scene.LOGIN_QUICKLY
+    if recog.find("login_account"):
+        return Scene.LOGIN_MAIN
+    return Scene.LOGIN_MAIN_NOENTRY
+
+
+def _match_elimination_agency(recog: Recognizer) -> int | None:
+    if recog.find("ope_elimi_agency_confirm") and recog.find("ope_elimi_agency_panel"):
+        return Scene.OPERATOR_ELIMINATE_AGENCY
+    return None
+
+
+def _match_infra_todo(recog: Recognizer) -> int | None:
+    if recog.find("infra_todo", scope=((0, 1013), (241, 1080))):
+        return Scene.INFRA_TODOLIST
+    return None
+
+
+def _match_infra_overview(recog: Recognizer) -> int | None:
+    if overview_tab(getattr(recog, "_img", None)) or recog.find("infra_overview_in"):
+        return Scene.INFRA_ARRANGE
+    return None
+
+
+def _match_terminal_main(recog: Recognizer) -> int | None:
+    if recog._is_terminal_main():
+        return Scene.TERMINAL_MAIN
+    return None
+
+
+def _match_credit_shop(recog: Recognizer) -> int | None:
+    if not recog.find("credit_shop_countdown"):
+        return None
+    hsv = cv2.cvtColor(recog.img, cv2.COLOR_RGB2HSV)
+    if 9 < hsv[870][1530][0] < 19:
+        return Scene.UNKNOWN
+    return Scene.SHOP_CREDIT
+
+
+def _match_arrange_order(recog: Recognizer) -> int | None:
+    if (
+        recog.find("arrange_order_options_scene", threshold=0.90)
+        or recog.find("op_select_2")
+        or recog.find("op_select_1")
+    ):
+        return Scene.INFRA_ARRANGE_ORDER
+    return None
+
+
+def _match_originite_recovery(recog: Recognizer) -> int | None:
+    if recog.find("ope_recover_originite_on", scope=((1530, 120), (1850, 190))):
+        return Scene.OPERATOR_RECOVER_ORIGINITE
+    return None
+
+
+def _match_double_confirm(recog: Recognizer) -> int | None:
+    if not recog.find("double_confirm/main"):
+        return None
+    if recog.find("double_confirm/login_cancelled") and recog.find(
+        "double_confirm/retry_login"
+    ):
+        return Scene.LOGIN_CANCELLED
+    if recog.find("double_confirm/exit"):
+        return Scene.EXIT_GAME
+    if recog.find("double_confirm/friend"):
+        return Scene.BACK_TO_FRIEND_LIST
+    if recog.find("double_confirm/give_up"):
+        return Scene.OPERATOR_GIVEUP
+    if recog.find("double_confirm/infrastructure"):
+        return Scene.LEAVE_INFRASTRUCTURE
+    if recog.find("double_confirm/recruit"):
+        return Scene.REFRESH_TAGS
+    if recog.find("double_confirm/network"):
+        return Scene.NETWORK_CHECK
+    if recog.find("double_confirm/voice"):
+        return Scene.DOWNLOAD_VOICE_RESOURCES
+    return Scene.DOUBLE_CONFIRM
+
+
+def _match_black_frame(recog: Recognizer) -> int | None:
+    if not recog.is_black():
+        return None
+    if recog.last_scene == Scene.STARTUP_LOADING:
+        return Scene.STARTUP_LOADING
+    return Scene.LOADING
+
+
+def _match_index(recog: Recognizer) -> int | None:
+    if recog.detect_index_scene():
+        return Scene.INDEX
+    return None
+
+
+def _match_announcement(recog: Recognizer) -> int | None:
+    if recog.check_announcement():
+        return Scene.ANNOUNCEMENT
+    return None
+
+
+def _match_login_captcha(recog: Recognizer) -> int | None:
+    if captcha_panel_scope(recog.gray) is not None and recog.find("login_captcha"):
+        return Scene.LOGIN_CAPTCHA
+    return None
+
+
+# 家具分类选中后变为浅色，需要单独的模板。
+_FACTORY_RULES: tuple[_SceneRule, ...] = (
+    ("factory_dashboard", Scene.FACTORY_DASHBOARD),
+    ("factory_formula", Scene.FACTORY_FORMULA),
+    ("factory_furniture", Scene.FACTORY_FORMULA),
+    ("factory_product_collect", Scene.FACTORY_PRODUCT_COLLECT),
+    ("factory_tag", Scene.FACTORY_ROOM),
+)
+
+# 按画面遮挡关系依次判断。只保存资源名，匹配时仍由 find 读取当前模板。
+_SCENE_RULES: tuple[_SceneRule, ...] = (
+    # 连接中，优先级最高
+    ("connecting", Scene.CONNECTING),
+    ("clue/access_record", Scene.CLUE_ACCESS_RECORD),
+    # 导航栏会覆盖在原场景上；下层的制造站收取等特征仍可能可见。
+    ("nav_bar", Scene.NAVIGATION_BAR),
+    # 登录画面底部的厂商标识会误命中基建待办等通用特征。
+    # 先识别位置固定的登录元素，再判断游戏内场景。
+    _match_login,
+    ("login_loading", Scene.LOGIN_LOADING),
+    ("12cadpa", Scene.LOGIN_START),
+    ("login_connecting", Scene.LOGIN_LOADING),
+    ("loading7", Scene.STARTUP_LOADING),
+    ("startup_publisher_logo", Scene.STARTUP_LOADING),
+    ("startup_title_banner", Scene.STARTUP_LOADING),
+    # 固定区域匹配
+    ("trade_strategy_select", Scene.TRADE_STRATEGY_SELECT),
+    ("manufacture_product_change_confirm", Scene.MANUFACTURE_PRODUCT_CHANGE_CONFIRM),
+    ("manufacture_product_select", Scene.MANUFACTURE_PRODUCT_SELECT),
+    ("confirm", Scene.CONFIRM),
+    ("drone", Scene.DRONE_ACCELERATE),
+    ("order_label", Scene.ORDER_LIST),
+    ("factory_collect", Scene.FACTORY_ROOMS),
+    ("read_mail", Scene.MAIL),
+    ("navigation/record_restoration", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("fight/refresh", Scene.OPERATOR_SUPPORT),
+    ("ope_select_start", Scene.OPERATOR_SELECT),
+    ("ope_eliminate", Scene.OPERATOR_ELIMINATE),
+    # 其他画面的文字可能误命中弹窗标题；确认按钮也必须出现在固定位置。
+    _match_elimination_agency,
+    ("riic/report_title", Scene.RIIC_REPORT),
+    ("control_central_assistants", Scene.CTRLCENTER_ASSISTANT),
+    # 房间页仍会命中 infra_overview；先认进驻按钮，避免误报为基建全局视角。
+    ("arrange_check_in", Scene.INFRA_DETAILS),
+    ("arrange_check_in_on", Scene.INFRA_DETAILS),
+    ("room_detail", Scene.INFRA_DETAILS),
+    ("arrange_check_in_small", Scene.INFRA_DETAILS),
+    ("recycle/dashboard", Scene.INFRA_DETAILS),
+    ("infra_overview", Scene.INFRA_MAIN),
+    _match_infra_todo,
+    ("clue/message_board_page", Scene.CLUE_MESSAGE_BOARD),
+    ("clue", Scene.INFRA_CONFIDENTIAL),
+    _match_infra_overview,
+    ("arrange_confirm", Scene.INFRA_ARRANGE_CONFIRM),
+    _match_terminal_main,
+    ("open_recruitment", Scene.RECRUIT_MAIN),
+    ("recruiting_instructions", Scene.RECRUIT_TAGS),
+    _match_credit_shop,
+    ("shop_credit_2", Scene.SHOP_OTHERS),
+    ("shop_cart", Scene.SHOP_CREDIT_CONFIRM),
+    ("skip", Scene.SKIP),
+    ("depot", Scene.DEPOT),
+    ("arrange_order_options", Scene.RIIC_OPERATOR_SELECT),
+    _match_arrange_order,
+    ("ope_recover_potion_on", Scene.OPERATOR_RECOVER_POTION),
+    _match_originite_recovery,
+    _match_double_confirm,
+    ("mission_trainee_on", Scene.MISSION_TRAINEE),
+    ("spent_credit", Scene.SHOP_UNLOCK_SCHEDULE),
+    ("clue/daily", Scene.CLUE_DAILY),
+    ("clue/receive", Scene.CLUE_RECEIVE),
+    ("clue/give_away", Scene.CLUE_GIVE_AWAY),
+    ("clue/summary", Scene.CLUE_SUMMARY),
+    ("clue/filter_all", Scene.CLUE_PLACE),
+    ("upgrade", Scene.UPGRADE),
+    ("pull_once", Scene.HEADHUNTING),
+    ("read_and_agree", Scene.AGREEMENT_UPDATE),
+    ("next_step", Scene.AGREEMENT_UPDATE),
+    _match_black_frame,
+    # 模板匹配
+    _match_index,
+    ("materiel_ico", Scene.MATERIEL),
+    ("loading", Scene.LOADING),
+    ("loading2", Scene.LOADING),
+    ("loading3", Scene.LOADING),
+    ("loading4", Scene.LOADING),
+    ("ope_start", Scene.OPERATOR_BEFORE),
+    ("navigation/episode", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("navigation/collection/AP-1", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("navigation/collection/LS-1", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("navigation/collection/CA-1", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("navigation/collection/CE-1", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("navigation/collection/SK-1", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("navigation/collection/PR-A-1", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("navigation/collection/PR-B-1", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("navigation/collection/PR-C-1", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("navigation/collection/PR-D-1", Scene.OPERATOR_CHOOSE_LEVEL),
+    ("ope_agency_going", Scene.OPERATOR_ONGOING),
+    ("ope_finish", Scene.OPERATOR_FINISH),
+    ("fight/use", Scene.OPERATOR_STRANGER_SUPPORT),
+    ("business_card", Scene.BUSINESS_CARD),
+    ("friend_list", Scene.FRIEND_LIST),
+    ("credit_visiting", Scene.FRIEND_VISITING),
+    ("ope_failed", Scene.OPERATOR_FAILED),
+    ("mission_daily_on", Scene.MISSION_DAILY),
+    ("mission_weekly_on", Scene.MISSION_WEEKLY),
+    ("recruit/agent_token", Scene.RECRUIT_AGENT),
+    ("recruit/agent_token_first", Scene.RECRUIT_AGENT),
+    ("main_theme", Scene.TERMINAL_MAIN_THEME),
+    ("episode", Scene.TERMINAL_EPISODE),
+    ("biography", Scene.TERMINAL_BIOGRAPHY),
+    ("collection", Scene.TERMINAL_COLLECTION),
+    _match_announcement,
+    # 特征匹配
+    ("login_bilibili", Scene.LOGIN_BILIBILI),
+    ("login_bilibili_privacy", Scene.LOGIN_BILIBILI_PRIVACY),
+    # 启动背景的亮点与图案不能代替可用于裁剪的白色验证码面板。
+    _match_login_captcha,
+    *_FACTORY_RULES,
+)
