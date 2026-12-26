@@ -118,6 +118,7 @@ def reload_resource_models() -> None:
     OP_TRAIN.clear()
     OP_TRAIN.update(train)
     _packed_selection_names.cache_clear()
+    _packed_training_names.cache_clear()
     _match_name_template.cache_clear()
     _name_field_templates.cache_clear()
     _match_name_field_template.cache_clear()
@@ -159,6 +160,10 @@ def binary_name_candidates(sample, shape, model, *, score_ratio=1.0):
     overlap_twice = template_counts + sample_counts - distances
     norm = np.sqrt(np.maximum(template_counts * sample_counts, 1))
     scores = (overlap_twice / (2 * norm)).max(axis=1)
+    return _name_candidates(names, scores, score_ratio)
+
+
+def _name_candidates(names, scores, score_ratio):
     # 为 OpenCV 的浮点误差留出余量，按原模板顺序核验候选和并列项。
     minimum = scores.max() * score_ratio - 1e-5
     return [names[i] for i in np.flatnonzero(scores >= minimum)]
@@ -169,6 +174,76 @@ def _packed_selection_names():
     return pack_name_templates(OP_SELECT, _NAME_FIELD_SHAPE)
 
 
+def _right_aligned_training_name(template):
+    left, _, width, _ = cv2.boundingRect(template)
+    if not width:
+        return template
+    # 沿用循环移位，在最右白点后保留膨胀产生的五像素边距。
+    split = (left + width + 5) % template.shape[1]
+    if not split:
+        return template
+    return cv2.hconcat((template[:, split:], template[:, :split]))
+
+
+@lru_cache(maxsize=2)
+def _packed_training_names(right_align):
+    """按对齐方向每八列打包一组，同时记录各组末尾的累计白点数。"""
+    if not OP_TRAIN:
+        return None
+    h, w = _NAME_FIELD_SHAPE
+    packed = np.empty((len(OP_TRAIN), w // 8, h), dtype=np.uint8)
+    for row, template in zip(packed, OP_TRAIN.values()):
+        if (
+            template.shape != (h, w)
+            or template.dtype != np.uint8
+            # uint8 非零像素只有全部为 255 时才取到这个上限。
+            or cv2.sumElems(template)[0] != 255 * cv2.countNonZero(template)
+        ):
+            return None
+        if right_align:
+            template = cv2.flip(_right_aligned_training_name(template), 1)
+        row[:] = np.packbits(template, axis=1).T
+    popcount = np.array([i.bit_count() for i in range(256)], dtype=np.uint8)
+    counts = cv2.LUT(packed.reshape(len(packed), -1), popcount).reshape(packed.shape)
+    prefix = counts.sum(axis=2, dtype=np.int32).cumsum(axis=1, dtype=np.int32)
+    return tuple(OP_TRAIN), packed, prefix
+
+
+def _training_name_candidates(sample, right_align):
+    h, w = _NAME_FIELD_SHAPE
+    if sample.shape != (h + 4, w + 4) or cv2.countNonZero(cv2.inRange(sample, 1, 254)):
+        return None
+    if right_align:
+        sample = cv2.flip(sample, 1)
+    x, y, width, height = cv2.boundingRect(sample)
+    # 白点都落在 25 个窗口的交集内时，各偏移的分母相同。
+    if width and (x < 4 or y < 4 or x + width > w or y + height > h):
+        return None
+    model = _packed_training_names(right_align)
+    if model is None:
+        return None
+    if not width:
+        return []
+    names, packed, prefix = model
+    # 每个窗口只需比较到姓名最右侧的白点。省略部分的模板白点仍计入分母。
+    groups = (x + width + 7) // 8
+    end = groups * 8
+    windows = np.lib.stride_tricks.sliding_window_view(sample[:, : end + 4], (h, end))
+    patches = np.packbits(windows, axis=-1).swapaxes(-1, -2).reshape(25, -1)
+    distance, _ = cv2.batchDistance(
+        packed[:, :groups].reshape(len(names), -1),
+        patches,
+        cv2.CV_32S,
+        normType=cv2.NORM_HAMMING,
+        K=1,
+    )
+    # 白点数固定，最小汉明距离对应最大的共同白点数。
+    count = cv2.countNonZero(sample)
+    overlap_twice = prefix[:, groups - 1] + count - distance.ravel()
+    scores = overlap_twice / (2 * np.sqrt(np.maximum(prefix[:, -1] * count, 1)))
+    return _name_candidates(names, scores, 1.0)
+
+
 @lru_cache(maxsize=256)
 def _match_name_template(train, shape, pixels, *, right_align=False):
     """仅复用完全相同的归一化名字像素；卡片坐标每帧重新分割。"""
@@ -176,20 +251,16 @@ def _match_name_template(train, shape, pixels, *, right_align=False):
     max_score = 0
     best_operator = ""
     templates = OP_TRAIN if train else OP_SELECT
-    candidates = None
-    if not train:
+    if train:
+        candidates = _training_name_candidates(tpl, right_align)
+    else:
         candidates = binary_name_candidates(
             tpl, _NAME_FIELD_SHAPE, _packed_selection_names()
         )
-    for operator in candidates or templates:
+    for operator in templates if candidates is None else candidates:
         template = templates[operator]
         if train and right_align:
-            columns = np.flatnonzero(template.any(axis=0))
-            if columns.size:
-                # 与归一化姓名相同，文字右侧保留膨胀产生的五像素边距。
-                template = np.roll(
-                    template, template.shape[1] - columns[-1] - 6, axis=1
-                )
+            template = _right_aligned_training_name(template)
         result = cv2.matchTemplate(tpl, template, cv2.TM_CCORR_NORMED)
         _, max_val, _, _ = cv2.minMaxLoc(result)
         if max_val > max_score:
@@ -455,60 +526,37 @@ def operator_list_train(img, draw=False, full_scan=True):
     name_p_row = [[], []]
     complete_fronts = [[], []]
     trailing_fronts = [None, None]
-    for yi in range(2):
-        line1 = cropimg(img, tuple(zip((545, 1920), name_y[yi])))
-        hsv = cv2.cvtColor(line1, cv2.COLOR_RGB2HSV)
+    for yi, (top, _) in enumerate(name_y):
+        line = img[top : top + 1, 545:1920]
+        hsv = cv2.cvtColor(line, cv2.COLOR_RGB2HSV)
         mask = cv2.inRange(hsv, (98, 140, 200), (102, 255, 255))
-        line1 = cv2.cvtColor(line1, cv2.COLOR_RGB2GRAY)
-        line1[mask > 0] = (255,)
-        line1 = thres2(line1, 85)
+        gray = cv2.cvtColor(line, cv2.COLOR_RGB2GRAY)
+        gray[mask > 0] = 255
+        row = thres2(gray, 85)[0]
 
-        last_line = line1[0]
-        prev = last_line[0]
-        front_edge = None
-        back_edge = None
-        name_x = []
+        # 相邻跳变点之间颜色恒定。首尾两段只检查画面内可见的长度。
+        edges = (np.flatnonzero(row[1:] != row[:-1]) + 1).tolist()
+        bounds = [0, *edges, len(row)]
+        front_edge = back_edge = None
+        for left, i, right in zip(bounds, edges, bounds[2:]):
+            if left and i - left < 10:
+                continue
+            if row[i] == 0:
+                if right < len(row) and right - i < 20:
+                    continue
+                if front_edge is None or i - front_edge > 200:
+                    front_edge = i
+            elif (
+                (right == len(row) or right - i >= 10)
+                and front_edge is not None
+                and 160 < i - front_edge < 200
+                and (back_edge is None or i - back_edge > 200)
+            ):
+                back_edge = i
+                name_x = (back_edge + 543 - 175, back_edge + 543)
+                name_p_row[yi].append(tuple(zip(name_x, name_y[yi])))
+                complete_fronts[yi].append(front_edge)
 
-        def color_streak_right(start, length, color):
-            """检查从 start 位置开始，向右长度为 length 的像素是否全为color，包括start"""
-            end = min(start + length, len(last_line))
-            return all(last_line[j] == color for j in range(start, end))
-
-        def color_streak_left(start, length, color):
-            """检查从 start 位置开始，向左长度为 length 的像素是否全为color，不包括start"""
-            start_idx = max(0, start - length)
-            return all(last_line[j] == color for j in range(start_idx, start))
-
-        for i in range(1, line1.shape[1]):
-            curr = last_line[i]
-            # 当从白色像素变为黑色像素时
-            if prev == 255 and curr == 0:
-                if color_streak_right(i, 20, 0) and color_streak_left(i, 10, 255):
-                    # 若前边缘未记录或当前位置与前边缘距离超过 200 像素，则更新前边缘
-                    should_update_front_edge = (
-                        front_edge is None or i - front_edge > 200
-                    )
-                    if should_update_front_edge:
-                        front_edge = i
-            # 当从黑色像素变为白色像素时
-            elif prev == 0 and curr == 255:
-                if color_streak_right(i, 10, 255) and color_streak_left(i, 10, 0):
-                    # 检查前边缘是否已记录且当前位置与前边缘距离超过 160 像素
-                    front_edge_valid = (
-                        front_edge is not None and 160 < i - front_edge < 200
-                    )
-                    # 检查后边缘是否未记录或当前位置与后边缘距离超过 200 像素
-                    should_update_back_edge = back_edge is None or i - back_edge > 200
-
-                    if front_edge_valid and should_update_back_edge:
-                        back_edge = i
-                        # 记录检测到的名称区域
-                        name_x.append((back_edge + 543 - 175, back_edge + 543))
-                        complete_fronts[yi].append(front_edge)
-            prev = curr
-
-        for x in name_x:
-            name_p_row[yi].append(tuple(zip(x, name_y[yi])))
         if front_edge is not None and (back_edge is None or front_edge > back_edge):
             trailing_fronts[yi] = front_edge
 
@@ -537,14 +585,12 @@ def operator_list_train(img, draw=False, full_scan=True):
                 name_p.append(row[col_index])
     logger.debug(name_p)
 
-    op_name = []
-    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
-
     def process_name_region(p):
-        im = cropimg(gray, p)
+        region = cropimg(img, p)
+        im = cv2.cvtColor(region, cv2.COLOR_RGB2GRAY)
         im = thres2(im, 140)
         im = cv2.copyMakeBorder(im, 10, 10, 10, 10, cv2.BORDER_CONSTANT, None, (0,))
-        leading = cv2.cvtColor(cropimg(img, p)[:, :12], cv2.COLOR_RGB2HSV)
+        leading = cv2.cvtColor(region[:, :12], cv2.COLOR_RGB2HSV)
         yellow = cv2.inRange(leading, (15, 100, 140), (40, 255, 255))
         special_focus = cv2.countNonZero(yellow) >= 12
         if special_focus:
@@ -569,23 +615,16 @@ def operator_list_train(img, draw=False, full_scan=True):
         h = h if h <= 42 else 42
         w = w if w <= 200 else 200
         im = im[y : y + h, x : x + w]
-        tpl = np.zeros((42, 200), dtype=np.uint8)
+        tpl = np.zeros(_NAME_FIELD_SHAPE, dtype=np.uint8)
         left = tpl.shape[1] - im.shape[1] if special_focus else 0
         tpl[: im.shape[0], left : left + im.shape[1]] = im
         tpl = cv2.copyMakeBorder(tpl, 2, 2, 2, 2, cv2.BORDER_CONSTANT, None, (0,))
-        """cv2.imshow("tpl", tpl)
-        cv2.waitKey(0)
-        cv2.destroyAllWindows()"""
         return _match_name_template(
             True, tpl.shape, tpl.tobytes(), right_align=special_focus
         )
 
-    with ThreadPoolExecutor() as executor:
-        op_name = list(executor.map(process_name_region, name_p))
+    op_name = [process_name_region(p) for p in name_p]
     logger.debug(op_name)
-    """for p in name_p:
-        op_name.append(process_name_region(p))
-    logger.debug(op_name)"""
     if draw:
         display = img.copy()
         for p in name_p:

@@ -772,8 +772,9 @@ class BaseMixin:
 
         def name_key(img):
             if isinstance(img, np.ndarray):
+                # 训练室最左姓名框可始于 x=530（最早右边缘 162 + 543 - 框宽 175）。
                 left, right = (
-                    (545, 1920) if train else (600, 1920 if full_scan else 1860)
+                    (530, 1920) if train else (600, 1920 if full_scan else 1860)
                 )
                 rows = ((479, 506), (895, 922)) if train else ((488, 520), (909, 941))
                 return tuple(img[y1:y2, left:right].tobytes() for y1, y2 in rows)
