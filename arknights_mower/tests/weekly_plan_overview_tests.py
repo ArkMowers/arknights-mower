@@ -1,0 +1,79 @@
+from unittest.mock import patch
+
+import yaml
+
+import server
+from arknights_mower import data
+from arknights_mower.utils import config
+from arknights_mower.utils.config import app_state, weekly_plan_loader
+
+
+def test_weekly_overview_reads_one_fresh_plan_file_per_request(tmp_path, monkeypatch):
+    path = tmp_path / "weekly_plans.yml"
+    state = tmp_path / "state.json"
+    monkeypatch.setattr(weekly_plan_loader.WeeklyPlanManager, "WEEKLY_PLANS_FILE", path)
+    monkeypatch.setattr(app_state, "STATE_FILE", state)
+    monkeypatch.setattr(config, "conf", config.conf.model_copy(deep=True))
+    manager = weekly_plan_loader.WeeklyPlanManager()
+    monkeypatch.setattr(weekly_plan_loader, "_weekly_plan_manager", manager)
+    monkeypatch.setattr(server.app, "token", "overview-token", raising=False)
+    client = server.app.test_client()
+    stage = {
+        "id": "ACT-1",
+        "stageType": "ACTIVITY",
+        "endTs": {"startTs": 100, "endTs": 200},
+    }
+    monkeypatch.setattr(data, "stage_data_full", [stage])
+    plans = {
+        "plans": {"活动": [{"weekday": "周一", "stage": ["ACT-1"]}], "默认": []},
+        "growth_chip_farming": {"活动": False, "默认": 1, "已删除": True},
+        "inventory_configs": {"活动": {"enabled": True}},
+        "activity_binding_revisions": {"活动": "rev1"},
+        "activity_fallbacks": {"活动": "默认", "默认": "默认", "已删除": "活动"},
+        "activity_fallback_switch_times": {"活动": "199", "默认": 201},
+        "activity_fallback_end_times": {"活动": 180},
+    }
+
+    def overview():
+        before = path.read_bytes(), state.read_bytes()
+        with patch.object(
+            manager, "_read_weekly_plans", wraps=manager._read_weekly_plans
+        ) as read:
+            response = client.get("/weekly-plans", headers={"token": "overview-token"})
+        assert response.status_code == 200
+        read.assert_called_once_with()
+        assert (path.read_bytes(), state.read_bytes()) == before
+        return response.json
+
+    state.write_text('{"active_weekly_plan": " 活动 "}', encoding="utf-8")
+    path.write_text(yaml.safe_dump(plans, sort_keys=False), encoding="utf-8")
+    assert overview() == {
+        "active": "活动",
+        "plans": ["活动", "默认"],
+        "growth_chip_farming": {"活动": False},
+        "inventory_config": {
+            "enabled": True,
+            "limit_rules": [],
+            "ratio_rules": [],
+            "binding_revision": "rev1",
+        },
+        "activity_fallbacks": {"活动": "默认"},
+        "activity_fallback_switch_times": {"活动": 199},
+        "activity_plan_end_times": {"活动": 200},
+    }
+
+    plans["activity_binding_revisions"]["活动"] = "rev2"
+    path.write_text(yaml.safe_dump(plans, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(data, "stage_data_full", [])
+    refreshed = overview()
+    assert refreshed["inventory_config"]["binding_revision"] == "rev2"
+    assert refreshed["activity_plan_end_times"] == {"活动": 180}
+
+    state.write_text('{"active_weekly_plan": "已删除"}', encoding="utf-8")
+    fallback = overview()
+    assert fallback["active"] == "默认"
+    assert fallback["inventory_config"] == {
+        "enabled": False,
+        "limit_rules": [],
+        "ratio_rules": [],
+    }
