@@ -5384,19 +5384,7 @@ def cultivate_fetch():
 def get_weekly_plans():
     from arknights_mower.utils.config.weekly_plan_loader import get_weekly_plan_manager
 
-    manager = get_weekly_plan_manager()
-    active = manager.get_active_plan_key()
-    return {
-        "active": active,
-        "plans": manager.get_plans(),
-        "growth_chip_farming": manager.get_growth_chip_farming(),
-        "inventory_config": manager.get_inventory_config(active),
-        "activity_fallbacks": manager.get_activity_fallbacks(),
-        "activity_fallback_switch_times": (
-            manager.get_activity_fallback_switch_times()
-        ),
-        "activity_plan_end_times": manager.get_activity_plan_end_times(),
-    }
+    return get_weekly_plan_manager().get_overview()
 
 
 @app.route("/weekly-plans/activity-fallback", methods=["POST"])
