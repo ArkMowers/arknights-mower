@@ -1,6 +1,6 @@
 <script setup>
 import { publicAsset } from '@/utils/publicAsset'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, defineComponent, h, ref, shallowRef, watch } from 'vue'
 import { dormRecoveryFor } from '@/utils/baseDormRecovery'
 import OperatorSkillTooltip from '@/components/OperatorSkillTooltip.vue'
 import { builtinGroups, allGroupOptions, singleRecommendations } from '@/data/baseGroups'
@@ -8,6 +8,7 @@ import {
   filterGroups,
   groupFacilities,
   groupMembers,
+  groupRoster,
   groupSingleRecommendations
 } from '@/utils/baseGroups'
 import {
@@ -23,6 +24,13 @@ const props = defineProps({
   baseConditions: { type: Object, default: () => ({}) },
   conditionSource: { type: String, default: '' }
 })
+// 让每张卡片在自己的渲染函数里读取选择和估算，避免勾选时更新整个列表。
+const GroupCard = defineComponent({
+  setup(_, { slots }) {
+    return () => h('article', slots.default())
+  }
+})
+const roster = computed(() => groupRoster(props.items))
 const groups = builtinGroups
 const allOptions = [...allGroupOptions, ...singleRecommendations]
 const view = ref('groups')
@@ -52,7 +60,7 @@ function variantOptions(group) {
         : ownership.some((value) => value === 'unowned')
           ? 2
           : 1
-      const estimate = estimateGroup(variant, recommended, optionsForGroup(variant), props.items)
+      const estimate = estimateGroup(variant, recommended, optionsForGroup(variant), roster.value)
       const efficiency = estimate.valid
         ? estimate.metrics.find((metric) => metric.label === '贸易订单效率')?.value
         : undefined
@@ -138,13 +146,16 @@ function conditionTarget(group, field) {
       : group.id
   ]
 }
-const estimates = computed(() =>
+// 按组读取时由 Vue 解包对应的 computed，喀兰变体仍跟踪父组的共享条件。
+const estimates = ref(
   Object.fromEntries(
     allOptions.map((group) => [
       group.id,
-      estimateGroup(group, selections.value[group.id], optionsForGroup(group), props.items, {
-        maximum: group.kind === 'single'
-      })
+      computed(() =>
+        estimateGroup(group, selections.value[group.id], optionsForGroup(group), roster.value, {
+          maximum: group.kind === 'single'
+        })
+      )
     ])
   )
 )
@@ -170,7 +181,7 @@ const dormRecovery = computed(() => {
   )
 })
 const visibleGroups = computed(() =>
-  filterGroups(displayedGroups.value, props.items, {
+  filterGroups(displayedGroups.value, roster.value, {
     search: search.value,
     facility: facility.value,
     ownership: ownership.value,
@@ -208,7 +219,7 @@ function visibleEstimateFields(group) {
   )
 }
 function memberSections(group) {
-  const members = groupMembers(group, props.items)
+  const members = groupMembers(group, roster.value)
   return [
     { key: 'core', title: group.coreTitle || '核心干员' },
     { key: 'support', title: group.supportTitle || '备选干员' },
@@ -229,7 +240,7 @@ const ownershipOptions = [
   { value: 'unknown', label: '持有状态未知' }
 ]
 function ownershipSummary(group) {
-  const list = groupMembers(group, props.items)
+  const list = groupMembers(group, roster.value)
   const owned = list.filter((member) => member.ownership === 'owned').length
   const unknown = list.filter((member) => member.ownership === 'unknown').length
   return unknown === list.length
@@ -333,7 +344,7 @@ function ownershipSummary(group) {
               : 'combination-members'
           "
         >
-          <article
+          <GroupCard
             v-for="group in section.groups"
             :key="group.id"
             class="group-detail"
@@ -552,7 +563,7 @@ function ownershipSummary(group) {
               <p v-for="line in estimates[group.id].details" :key="line">{{ line }}</p>
               <p>仅计所选干员技能，不含设施基础效率；不同设施分别显示，中枢同类加成取最高</p>
             </details>
-          </article>
+          </GroupCard>
         </div>
       </section>
     </div>

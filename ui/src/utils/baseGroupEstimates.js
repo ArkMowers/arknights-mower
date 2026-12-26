@@ -1,4 +1,5 @@
 import { hasValidProgression } from './basementSkills'
+import { groupRoster } from './baseGroups'
 import catalog from '../../../arknights_mower/data/building_skill.json'
 import operatorCatalog from '../../../arknights_mower/data/riic/operators.json'
 import terms from '@/pages/basement_skill/buffer.json'
@@ -227,7 +228,7 @@ export function estimateGroup(group, selection, input = {}, items = [], { maximu
   const members = [...group.core, ...group.support, ...group.accessory]
   const selected = new Set(selection.filter((name) => members.includes(name)))
   const active = new Set([...selected].filter((name) => !group.accessory.includes(name)))
-  const roster = new Map(items.map((item) => [item.avatar, item]))
+  const roster = groupRoster(items)
   const assumeUnowned = (name) => roster.get(name)?.ownership === 'unowned'
   const hasProgression = (name) => !maximum && hasValidProgression(roster.get(name))
   const assumeMaximum = (name) => !hasProgression(name)
