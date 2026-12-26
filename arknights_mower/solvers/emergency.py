@@ -1351,6 +1351,8 @@ class EmergencyRecoveryMixin:
         capacity = sum(len(row) for row in layout.values())
         spare = max(0, capacity - len(need))
         reserved, slots = dorm_task_reservations(data, self.tasks)
+        # 已预约的住客不能为宿管腾床，避免反复重排阻断其他住客的到期复查。
+        protected = need | reserved
         waiting = any(not data.operators[name].is_resting() for name in need)
         fia_position = None
         for room, row in layout.items():
@@ -1363,7 +1365,7 @@ class EmergencyRecoveryMixin:
                 and not waiting
                 and "菲亚梅塔" not in reserved
                 and (room, index) not in slots
-                and (resident is None or resident.name not in need)
+                and (resident is None or resident.name not in protected)
             ):
                 fia_position = (room, index)
                 spare -= 1
@@ -1392,11 +1394,10 @@ class EmergencyRecoveryMixin:
                         manager is None
                         or name == "菲亚梅塔"
                         or not classify(name)
-                        or name in need
-                        or name in reserved
+                        or name in protected
                         or manager.is_working()
                         or resident is not None
-                        and resident.name in need
+                        and resident.name in protected
                     ):
                         continue
                     restored[room] = (*positions, index)
@@ -2761,6 +2762,29 @@ class EmergencyRecoveryMixin:
                 feasible = False
                 break
         return feasible
+
+    def _emergency_handoff_needs_detail(self, room, reading):
+        """交接复查时，总览整数无法判定已回岗主班是否达到下班线才进房精读。"""
+        state = getattr(self, "emergency_state", None)
+        if not (
+            getattr(self, "_emergency_handoff", False)
+            and state
+            and state.get("handoff_observing")
+        ):
+            return False
+        for index, slot in enumerate(reading.slots):
+            if (
+                slot.mood is not None
+                and slot.name in state["targets"]
+                and (op := self.op_data.operators.get(slot.name)) is not None
+                and (op.room, op.index) == (room, index)
+                and slot.mood < self.op_data.resting_mood_threshold(op) < slot.mood + 1
+            ):
+                logger.debug(
+                    "自动救急交接：%s 总览心情接近下班线，进入 %s 精读", slot.name, room
+                )
+                return True
+        return False
 
     def _emergency_finish_handoff(self):
         state = self.emergency_state

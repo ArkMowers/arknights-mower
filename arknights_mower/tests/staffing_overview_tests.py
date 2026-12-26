@@ -1552,6 +1552,55 @@ def test_overview_mood_cannot_end_or_start_work_rate_sample(
     assert op.recall_work_rate[0] == 1
 
 
+@pytest.mark.parametrize(
+    "observing,handoff,threshold,coarse,detail",
+    [
+        (True, True, 19.2, 19, 19.9),
+        (True, True, 19.2, 19, 19.1),
+        (False, True, 19.2, 19, None),
+        (True, False, 19.2, 19, None),
+        (True, True, 19.2, 18, None),
+        (True, True, 19.2, 20, None),
+        (True, True, 19, 19, None),
+        (True, True, 20, 19, None),
+    ],
+)
+def test_handoff_checks_detail_only_when_overview_straddles_resting_threshold(
+    staff, observing, handoff, threshold, coarse, detail
+):
+    s = staff
+    room, name = "room_3_2", "斯卡蒂"
+    s.emergency_state = {
+        "phase": "returning",
+        "handoff_observing": observing,
+        "targets": {name: 21},
+    }
+    s._emergency_handoff = handoff
+    s.op_data.resting_mood_threshold = Mock(return_value=threshold)
+    s._overview.room = room
+    s._overview.title = "制造站2"
+    show(s, frame("gold"))
+    s._overview._read_selected = Mock(
+        return_value=screen.OverviewReading(
+            (screen.Slot(name, coarse),), SAMPLED, "gold"
+        )
+    )
+    s.read_screen = Mock(return_value=name)
+    s.read_accurate_mood = Mock(return_value=detail)
+
+    s.get_agent_from_room(room, force_mood=True)
+
+    op = s.op_data.operators[name]
+    if detail is None:
+        s.enter_room.assert_not_called()
+        assert op.mood == coarse
+    else:
+        s.enter_room.assert_called_once_with(room)
+        s.read_accurate_mood.assert_called_once()
+        assert op.mood == detail
+        assert room not in s.op_data.overview_rooms
+
+
 def test_empirical_work_bars_learn_without_countdown(staff, monkeypatch):
     s = staff
     config.conf.test_mood_calculation = False

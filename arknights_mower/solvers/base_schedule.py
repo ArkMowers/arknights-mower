@@ -21752,11 +21752,14 @@ class BaseSchedulerSolver(
                 and (calculated_mood or self._product_switching_enabled())
             )
             overview = session.read(length, capture_product)
-            if overview and not retain_dorm_time and room not in ("factory", "recycle"):
-                exhaust_moods = self._overview_work_moods(
-                    room, overview, read_time_index
-                )
-                if exhaust_moods is None:
+            if overview and not retain_dorm_time and room != "factory":
+                if room != "recycle":
+                    exhaust_moods = self._overview_work_moods(
+                        room, overview, read_time_index
+                    )
+                if exhaust_moods is None or self._emergency_handoff_needs_detail(
+                    room, overview
+                ):
                     session.leave()
                     session.enter_detail(room)
                     overview = None
