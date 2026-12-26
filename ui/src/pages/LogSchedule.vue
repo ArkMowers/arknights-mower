@@ -1,5 +1,5 @@
 <script setup>
-import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineComponent, h, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { routeLocationKey } from 'vue-router'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
@@ -135,6 +135,20 @@ function rememberSkeletonShape(changes) {
   skeletonShape.value = { ...skeletonShape.value, ...changes }
   shapeCache.save(skeletonShape.value)
 }
+
+// 在各自的渲染函数里读取插槽，避免切换截图时重新生成归档和日志的所有行。
+const PanelList = defineComponent({
+  props: { timeZone: String },
+  setup(_, { slots }) {
+    return () => h('div', slots.default())
+  }
+})
+
+// 归档时间按本地时区显示。系统时区变化后，在下次页面更新时刷新归档时间。
+function localTimeZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
 const parsedLogs = computed(() =>
   logs.value.map((row, index) => ({ ...row, index, ...parseLog(row.message) }))
 )
@@ -787,7 +801,7 @@ onMounted(() => {
           </template>
         </LoadingSkeleton>
         <div v-else-if="!events.length && !eventError" class="state-message">暂无异常记录</div>
-        <div v-else-if="events.length" class="event-list">
+        <PanelList v-else-if="events.length" :time-zone="localTimeZone()" class="event-list">
           <n-checkbox
             :checked="allEventsSelected"
             :indeterminate="selectedEvents.length > 0 && !allEventsSelected"
@@ -819,7 +833,7 @@ onMounted(() => {
               <span class="event-arrow" aria-hidden="true">查看记录 →</span>
             </button>
           </div>
-        </div>
+        </PanelList>
       </aside>
 
       <section class="panel logs-panel mower-surface-panel" aria-label="日志时间线">
@@ -894,7 +908,7 @@ onMounted(() => {
                 : '这个时间段没有日志，可查看前后时段或跳到现在'
           }}
         </div>
-        <div v-else-if="visibleLogs.length" class="log-list">
+        <PanelList v-else-if="visibleLogs.length" class="log-list">
           <article v-for="entry in visibleLogs" :key="entry.index" class="log-entry">
             <div class="log-meta">
               <time :title="entry.time">{{ entry.time.slice(11) }}</time>
@@ -916,7 +930,7 @@ onMounted(() => {
               查看画面 →
             </button>
           </article>
-        </div>
+        </PanelList>
       </section>
 
       <section class="panel image-panel mower-surface-panel" aria-label="关联截图">
@@ -1012,6 +1026,11 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* 外层滚动区已有固定宽高。限制布局计算的范围，同时保留页面内容的溢出滚动。 */
+:global(.layout-content-container > .n-layout-scroll-container:has(> .schedule-page)) {
+  contain: size layout;
+}
+
 .archive-actions {
   margin-left: auto;
   display: flex;
