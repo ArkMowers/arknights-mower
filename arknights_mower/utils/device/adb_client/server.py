@@ -23,6 +23,7 @@ _ADB_VERSION_CACHE = OrderedDict()
 _ADB_VERSION_CACHE_LOCK = Lock()
 _ADB_VERSION_CACHE_CAPACITY = 16
 _ADB_VERSION_MAX_FILE_SIZE = 32 * 1024 * 1024
+_ADB_HASH_BLOCK_SIZE = 128 * 1024
 
 
 class SharedADBError(RuntimeError):
@@ -175,11 +176,22 @@ def _adb_executable_identity(adb_path):
         identity = _adb_file_state(path)
         if identity is None or not _is_native_adb(path):
             return None
-        with open(path, "rb") as executable:
-            content = executable.read(identity[4] + 1)
-        if len(content) != identity[4] or _adb_file_state(path) != identity:
+        # Limit even a growing file to the observed size plus one EOF probe.
+        remaining = identity[4]
+        block = memoryview(bytearray(min(remaining, _ADB_HASH_BLOCK_SIZE)))
+        digest = hashlib.sha256()
+        with open(path, "rb", buffering=0) as executable:
+            while remaining:
+                count = executable.readinto(block[:remaining])
+                if not count:
+                    return None
+                digest.update(block[:count])
+                remaining -= count
+            if executable.read(1) != b"":
+                return None
+        if _adb_file_state(path) != identity:
             return None
-        return (*identity, hashlib.sha256(content).digest())
+        return (*identity, digest.digest())
     except (OSError, ValueError, TypeError, AttributeError):
         return None
 
