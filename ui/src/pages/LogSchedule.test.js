@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { compileStyle, parse } from '@vue/compiler-sfc'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, onMounted, reactive } from 'vue'
+import { compile, createRenderer, effectScope, nextTick, onMounted, reactive } from 'vue'
 import { routeLocationKey } from 'vue-router'
 import axios from 'axios'
 import {
@@ -13,6 +15,7 @@ import {
 
 import LogSchedule from './LogSchedule.vue'
 
+const { descriptor } = parse(readFileSync(new URL('./LogSchedule.vue', import.meta.url), 'utf8'))
 const state = vi.hoisted(() => ({ client: null, route: null }))
 vi.mock('vue', async (original) => ({
   ...(await original()),
@@ -41,6 +44,22 @@ const deferred = () => {
   })
   return { promise, resolve, reject }
 }
+
+it('keeps the version watermark anchored outside the scrolling content', () => {
+  const { rawResult, errors } = compileStyle({
+    source: descriptor.styles[0].content,
+    filename: 'LogSchedule.vue',
+    id: 'data-v-log-schedule',
+    scoped: true
+  })
+  expect(errors).toEqual([])
+  // App.vue 的绝对定位水印应以内容区为包含块，滚动区只能隔离尺寸。
+  const containment = []
+  rawResult.root.walkDecls('contain', (decl) => {
+    if (decl.parent.selector.includes('.n-layout-scroll-container')) containment.push(decl.value)
+  })
+  expect(containment).toEqual(['size'])
+})
 
 describe('authenticated diagnostic screenshots', () => {
   let scope, page, requests, fetchImage, createUrl, revokeUrl
@@ -793,6 +812,87 @@ describe('diagnostic log timeline', () => {
       'send operation: d 0 1589 221 100'
     ])
     expect(component.visibleLogs.value[0].level).toBe('DEBUG')
+  })
+
+  it('updates the screenshot without revisiting either list and refreshes only the changed list', async () => {
+    component.browseMode.value = 'archives'
+    component.events.value = [{ ...event }]
+    component.eventsLoaded.value = true
+    component.logs.value = [row('第一条'), row('第二条')]
+    component.windowLoaded.value = true
+    component.screenshots.value = ['first.jpg']
+
+    // 直接记录模板对归档时间和日志摘要的访问，不依赖计时阈值。
+    const readSummary = vi.fn(() => '第一条')
+    Object.defineProperty(component.visibleLogs.value[0], 'summary', { get: readSummary })
+    const formatTime = vi.fn(component.formatTime)
+    let zone = 'Asia/Shanghai'
+    const text = []
+    const renderer = createRenderer({
+      createElement: () => ({ addEventListener() {} }),
+      createText: () => ({}),
+      createComment: () => ({}),
+      setText() {},
+      setElementText: (_, value) => text.push(value),
+      patchProp() {},
+      insert() {},
+      remove() {},
+      parentNode: () => null,
+      nextSibling: () => null
+    })
+    const app = renderer.createApp({
+      setup: () => ({ ...component, deleteDialogStyle: {}, formatTime, localTimeZone: () => zone }),
+      render: compile(descriptor.template.content, { hoistStatic: false })
+    })
+    app.component('PanelList', component.PanelList)
+    const showImage = vi.fn(() => null)
+    app.component('ScreenshotPreviewImage', showImage)
+    for (const name of [
+      'NButton',
+      'NDatePicker',
+      'NSpace',
+      'NInput',
+      'NSelect',
+      'NCheckbox',
+      'NModal',
+      'SessionLink',
+      'LoadingSkeleton'
+    ]) {
+      app.component(name, () => null)
+    }
+
+    app.mount({})
+    try {
+      expect(formatTime).toHaveBeenCalledWith(event.time_ns)
+      expect(readSummary).toHaveBeenCalled()
+      formatTime.mockClear()
+      readSummary.mockClear()
+      component.imageUrl.value = 'blob:preview'
+      await nextTick()
+      expect(showImage.mock.calls.at(-1)[0].src).toBe('blob:preview')
+      expect(formatTime).not.toHaveBeenCalled()
+      expect(readSummary).not.toHaveBeenCalled()
+
+      component.searchText.value = '第一'
+      await nextTick()
+      expect(readSummary).toHaveBeenCalled()
+      expect(formatTime).not.toHaveBeenCalled()
+
+      readSummary.mockClear()
+      zone = 'UTC'
+      component.imageUrl.value = ''
+      await nextTick()
+      expect(formatTime).toHaveBeenCalledWith(event.time_ns)
+      expect(readSummary).not.toHaveBeenCalled()
+
+      component.events.value[0].message = '同一归档的新消息'
+      component.logs.value[0].message = row('第一条更新').message
+      await nextTick()
+      expect(text).toContain('同一归档的新消息')
+      expect(text).toContain('第一条更新')
+    } finally {
+      app.unmount()
+    }
   })
 
   it('reuses parsed rows across filters and keeps the original screenshot and position', async () => {
