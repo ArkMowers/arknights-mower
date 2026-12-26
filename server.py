@@ -2958,7 +2958,15 @@ def stop_after_round():
 @app.route("/stop")
 @require_token
 @save_state
-def stop(*, user_requested=True, for_update=False, force_restart=False):
+def stop(
+    *,
+    user_requested=True,
+    for_update=False,
+    force_restart=False,
+    preserve_scheduled_start=False,
+):
+    # Older Android hosts use preserve_scheduled_start for update restarts.
+    for_update = for_update or preserve_scheduled_start
     reservation_cancelled = True
     if user_requested:
         from arknights_mower.utils.update_runtime import record_task_stop
