@@ -247,35 +247,82 @@ class MaterialBudget:
             "craftable": not missing,
         }
 
+    def _adds_direct_shortage(self, demand, updated):
+        # depths includes recipe outputs and every ingredient. Outside that graph
+        # only fees and manual chip exchanges can change a direct requirement.
+        # Book shortages never count toward missing_skills.
+        return any(
+            iid not in self.depths
+            and iid not in ("4001", "4006")
+            and not iid.startswith(("32", "330"))
+            and count > self.inventory.get(iid, 0)
+            and count > demand.get(iid, 0)
+            for iid, count in updated.items()
+        )
+
     def calculate_plan(self, entries, *, growth=False):
-        """Attribute new elite-material shortages in plan order using shared stock."""
+        """Attribute shortages in plan order without expanding every prefix."""
         from arknights_mower.utils.growth import calculate_growth_materials
         from arknights_mower.utils.growth_workshop import calculate_crafting_materials
 
         calculate = (
             calculate_growth_materials if growth else calculate_crafting_materials
         )
-        demand = Counter()
-        previous_missing = {}
-        missing_skills = []
-        summary = calculate(self, [])
-        for key, materials in entries:
-            for material in materials:
-                demand[material["id"]] += material["count"]
-            # Aggregate first: each pass is bounded by material types, not plan length.
-            summary = calculate(
+        demand = {}
+
+        def summarize():
+            return calculate(
                 self, [{"id": item, "count": count} for item, count in demand.items()]
             )
-            missing = {
-                row["id"]: row["count"]
-                for row in summary["missing"]
-                if not row["id"].startswith("330")
-            }
+
+        missing_skills = []
+        summary = summarize()
+        stocked = True
+        valid_counts = True
+        for key, materials in entries:
+            updated = {}
+            for material in materials:
+                iid = material["id"]
+                if iid not in updated:
+                    updated[iid] = demand.get(iid, 0)
+                count = material["count"]
+                updated[iid] += count
+                if not isinstance(iid, str) or type(count) is not int or count < 0:
+                    valid_counts = False
+
+            # A fully stocked prefix needs no crafting or manual exchanges.
+            stocked = (
+                stocked
+                and valid_counts
+                and all(
+                    count <= self.inventory.get(iid, 0)
+                    for iid, count in updated.items()
+                )
+            )
+            if stocked or (
+                valid_counts and self._adds_direct_shortage(demand, updated)
+            ):
+                if not stocked:
+                    missing_skills.append(key)
+                demand.update(updated)
+                summary = None
+                continue
+
+            # Compare adjacent prefixes even after skipping a run of known results.
+            if summary is None:
+                summary = summarize()
+            previous = {row["id"]: row["count"] for row in summary["missing"]}
+            demand.update(updated)
+            summary = summarize()
             if any(
-                count > previous_missing.get(item, 0) for item, count in missing.items()
+                not row["id"].startswith("330")
+                and row["count"] > previous.get(row["id"], 0)
+                for row in summary["missing"]
             ):
                 missing_skills.append(key)
-            previous_missing = missing
+
+        if summary is None:
+            summary = summarize()
         summary["missing_skills"] = missing_skills
         return summary
 
