@@ -19,7 +19,6 @@ from arknights_mower.utils.dorm_candidates import (
     dorm_candidate_mood,
     dorm_task_reservations,
     retained_task_reservations,
-    scheduling_mood_reaches,
 )
 from arknights_mower.utils.dorm_recovery import compact_dorm_vacancies
 from arknights_mower.utils.dorm_skills import (
@@ -34,10 +33,12 @@ from arknights_mower.utils.emergency_recovery import (
     exhaust_rest_due,
     history_cycle,
     history_rate,
+    measured_recovery_mood,
     mood_context,
     native_opportunity,
     primary_names,
     recovery_target,
+    recovery_target_reached,
 )
 from arknights_mower.utils.emergency_staffing import worker_block_reason
 from arknights_mower.utils.log import logger
@@ -1340,7 +1341,7 @@ class EmergencyRecoveryMixin:
             if name not in state.get("ready_members", ())
             and (op := data.operators.get(name)) is not None
             and not data._can_standby(op)
-            and (not scheduling_mood_reaches(self.op_data, name, target))
+            and not recovery_target_reached(op, target)
         }
         need.update(
             op.name
@@ -1449,11 +1450,7 @@ class EmergencyRecoveryMixin:
             if normal.operators[name].rest_in_full:
                 state["targets"][name] = normal.operators[name].upper_limit
                 state["target_sources"][name] = "rest_in_full"
-                if (
-                    op.mood_is_prediction
-                    or not has_resting_mood(op)
-                    or op.mood < state["targets"][name]
-                ):
+                if not recovery_target_reached(op, state["targets"][name]):
                     state["ready_members"] = [
                         member
                         for member in state.get("ready_members", ())
@@ -1802,7 +1799,7 @@ class EmergencyRecoveryMixin:
             for name, target in state["targets"].items()
             if (op := self.op_data.operators.get(name)) is not None
             and op.is_resting()
-            and (not scheduling_mood_reaches(self.op_data, name, target))
+            and not recovery_target_reached(op, target)
             and (
                 op.current_room in rotation_rooms
                 or op.need_to_refresh()
@@ -1925,7 +1922,7 @@ class EmergencyRecoveryMixin:
                 for name in state.get("ready_members", [])
                 if (op := self.op_data.operators.get(name)) is not None
                 and not op.is_working()
-                and scheduling_mood_reaches(self.op_data, name, state["targets"][name])
+                and recovery_target_reached(op, state["targets"][name])
             ]
             # 当前实测和正常替班、床位已允许交接时，先交接，再结束救急。
             # 未来轮休仅用于尚需恢复时的目标估算。
@@ -2350,7 +2347,7 @@ class EmergencyRecoveryMixin:
                 or name in reserved_names
                 or (op.current_room, op.current_index) in reserved_slots
                 or op.is_working()
-                or not scheduling_mood_reaches(self.op_data, name, target)
+                or not recovery_target_reached(op, target)
             ):
                 continue
             if not op.current_room:
@@ -2469,8 +2466,8 @@ class EmergencyRecoveryMixin:
             self.tasks[:] = [task for task in self.tasks if task is not release_task]
         for name in members:
             op = self.op_data.operators[name]
-            if not op.current_room and scheduling_mood_reaches(
-                self.op_data, name, state["targets"][name]
+            if not op.current_room and recovery_target_reached(
+                op, state["targets"][name]
             ):
                 ready.add(name)
                 op.depletion_rate = 0
@@ -2515,9 +2512,7 @@ class EmergencyRecoveryMixin:
         if not all(
             (op := self.op_data.operators.get(name)) is not None
             and (
-                self.op_data._can_standby(op)
-                or has_resting_mood(op)
-                and not op.mood_is_prediction
+                self.op_data._can_standby(op) or measured_recovery_mood(op) is not None
             )
             for name in self.emergency_state["targets"]
         ):
@@ -2559,7 +2554,7 @@ class EmergencyRecoveryMixin:
             op = data.operators[name]
             if data._can_standby(op):
                 continue
-            mood = dorm_candidate_mood(data, name)
+            mood = measured_recovery_mood(op)
             if mood is None:
                 return None
             target = (

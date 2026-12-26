@@ -102,6 +102,60 @@ def test_insufficient_actual_mood_reschedules_without_departure(rotation):
     assert not scheduler.emergency_state.get("ready_members")
 
 
+def test_estimated_recovery_triggers_observation_before_release(rotation, monkeypatch):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    scheduler, op, bed, clock = rotation
+    data = scheduler.op_data
+    enable(data, NOW, monkeypatch)
+    data.mood_model.observe(op.name, 16.2, NOW)
+    scheduler._emergency_replan_releases()
+    (task,) = scheduler.tasks
+    clock["now"] = task.time
+
+    def observe(rooms, **kwargs):
+        assert rooms == {"dormitory_1"}
+        op.mood, op.time_stamp = 15, clock["now"]
+        bed.time = clock["now"] + timedelta(hours=3)
+        data.mood_model.observe(op.name, 15, clock["now"])
+        scheduler.emergency_state.pop("pending_read_rooms", None)
+        return True
+
+    scheduler._emergency_read_rooms = MagicMock(side_effect=observe)
+    scheduler._emergency_tick()
+    scheduler._emergency_read_rooms.assert_called_once()
+    scheduler.agent_arrange.assert_not_called()
+    (later,) = scheduler.tasks
+    assert later.emergency_recovery_release
+    assert later.time > clock["now"]
+    assert not scheduler.emergency_state.get("ready_members")
+
+
+@pytest.mark.parametrize("source", ["card", "prediction", "calculated"])
+def test_unconfirmed_mood_keeps_resident_and_bed(rotation, monkeypatch, source):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    scheduler, op, bed, clock = rotation
+    data = scheduler.op_data
+    op.mood = 15
+    scheduler.emergency_state["targets"][op.name] = 15.6
+    if source == "card":
+        op.time_stamp = NOW - timedelta(minutes=5)
+        data._projection_now = NOW
+        data.dorm_mood_estimates[op.name] = (16, NOW)
+    else:
+        enable(data, NOW, monkeypatch)
+        data.mood_model.observe(op.name, 15.8, NOW)
+        if source == "prediction":
+            op.mood, op.mood_is_prediction = 16, True
+
+    scheduler._emergency_release_ready()
+
+    scheduler.agent_arrange.assert_not_called()
+    assert not scheduler.emergency_state.get("ready_members")
+    assert op.is_resting() and bed.name == op.name
+
+
 def test_measured_target_releases_then_plans_new_resident(rotation):
     scheduler, op, bed, clock = rotation
     scheduler._emergency_replan_releases()

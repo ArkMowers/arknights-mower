@@ -174,6 +174,7 @@ from arknights_mower.utils.dorm_recovery import (
     remember_roommate_target,
 )
 from arknights_mower.utils.email import maa_template, send_message, task_template
+from arknights_mower.utils.emergency_recovery import recovery_target_reached
 from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.image import cropimg, loadres, thres2
 from arknights_mower.utils.log import log_parent_context, logger
@@ -19148,7 +19149,7 @@ class BaseSchedulerSolver(
                     and op.current_room == room
                     and target is not None
                     and not self.op_data.is_free_room_excluded(name)
-                    and scheduling_mood_reaches(self.op_data, name, target)
+                    and recovery_target_reached(op, target)
                 ):
                     # 救急清退名单已核对恢复目标，补位不能把本人选回原床。
                     departing.add(name)

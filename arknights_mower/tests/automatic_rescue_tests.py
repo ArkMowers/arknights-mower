@@ -2945,6 +2945,39 @@ def test_current_coverage_exit_retains_measured_and_replacement_checks(solver, i
     assert not solver._emergency_handoff_feasible(plan)
 
 
+def test_recovery_reopens_beds_for_overestimated_ready_members(solver, monkeypatch):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    state = make_episode(solver)
+    solver.op_data = solver.op_data.project_arrangements([state["rescue_plan"]])
+    data = solver.op_data
+    data.config.resting_threshold = 0.7
+    for name in PRIMARY:
+        data.operators[name].mood = 15
+    enable(data, NOW, monkeypatch)
+    for name in PRIMARY:
+        state["targets"][name] = 16
+        data.mood_model.observe(name, 16.2, NOW)
+        assert data.calculated_mood(name, NOW) >= state["targets"][name]
+    state["ready_members"] = list(PRIMARY)
+    state["observed_at"] = state["next_read"] = NOW
+    solver._emergency_sync_reservations()
+
+    solver._emergency_tick()
+
+    assert not state["ready_members"]
+    assigned = {
+        name
+        for task in solver.tasks
+        if getattr(task, "emergency_dorm", False)
+        for row in task.plan.values()
+        for name in row
+    }
+    assert set(PRIMARY) <= assigned
+    assert all(data.operators[name].mood == 15 for name in PRIMARY)
+    assert not solver._emergency_ready()
+
+
 def test_exit_uses_normal_free_beds_not_rescue_manager_capacity(solver):
     state = make_episode(solver)
     data = solver.op_data
