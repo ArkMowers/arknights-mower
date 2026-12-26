@@ -8,28 +8,35 @@ export function skillSearchText(skill) {
   return `${skill.skillname} ${skill.des.replace(/<[^>]*>/g, '')}`
 }
 
-function currentRows(items, rows) {
+function currentRows(items, catalog, include) {
   let count = 0
   for (const item of items) {
     for (const skill of item.childSkill) {
-      const row = rows.get(skill)
+      if (include && !include(item, skill)) continue
+      const row = catalog.rows.get(skill)
       if (!row || row.name !== skill.skillname || row.des !== skill.des) return false
       count++
     }
   }
-  return count === rows.size
+  // 收窄筛选可复用已建好的读音表。若只有文本缓存，避免为已排除的行建立读音表。
+  return count === catalog.count || Boolean(include && catalog.index)
 }
 
-function catalogFor(items) {
+function catalogFor(items, include, reuseOnly) {
   const cached = catalogs.get(items)
-  if (cached && currentRows(items, cached.rows)) return cached
+  if (reuseOnly && !cached?.index) return null
+  if (cached && currentRows(items, cached, include)) return cached
+  if (reuseOnly) return null
 
   const rows = new Map()
   let length = 0
+  let count = 0
   for (const item of items) {
     for (const skill of item.childSkill) {
+      if (include && !include(item, skill)) continue
       // 异常资源保留原筛选顺序，不能预先解析已被设施等条件排除的行。
       if (typeof skill?.des !== 'string' || typeof skill.skillname !== 'string') return null
+      count++
       if (rows.has(skill)) continue
       const text = skillSearchText(skill)
       length += text.length
@@ -37,7 +44,7 @@ function catalogFor(items) {
       rows.set(skill, { id: rows.size, name: skill.skillname, des: skill.des, text })
     }
   }
-  const catalog = { rows }
+  const catalog = { rows, count }
   catalogs.set(items, catalog)
   return catalog
 }
@@ -113,14 +120,13 @@ function matchReadings(index, size, query, useV = false) {
   return ends[query.length]
 }
 
-export function skillDescriptionMatcher(items, description) {
+export function skillDescriptionMatcher(items, description, include) {
   const query = description.toLowerCase().replace(/\s/g, '')
   const literal = /^[\u4e00-\u9fff0-9+%.-]+$/.test(query)
   if (!literal && !/^[a-zü]{1,32}$/.test(query)) return null
   // 只输入一个字母时，原匹配器经常能在文本开头返回，不为首键建读音表。
-  if (!literal && query.length === 1 && !catalogs.get(items)?.index) return null
-  const catalog = catalogFor(items)
-  if (!catalog) return null
+  const catalog = catalogFor(items, include, !literal && query.length === 1)
+  if (!catalog?.rows.size) return null
   const { rows } = catalog
   if (literal) return (skill) => containsInOrder(rows.get(skill).text, query)
 

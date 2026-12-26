@@ -64,15 +64,20 @@ function matches(text, query, precision) {
 export function filterBasementSkills(items, filters) {
   const name = (filters.name || '').trim()
   const description = (filters.description || '').trim()
-  const { facility, status } = filters
-  const matchSkill = !name && description && skillDescriptionMatcher(items, description)
+  const { facility, status, ownership } = filters
+  const eligible = (skill) =>
+    (!facility || skill.roomType === facility) && (!status || skill.status === status)
+  const include =
+    ownership || facility || status
+      ? (item, skill) => (!ownership || ownership === item.ownership) && eligible(skill)
+      : null
+  const matchSkill = !name && description && skillDescriptionMatcher(items, description, include)
   return items.flatMap((item) => {
     if (!matches(item.avatar, name, 'start')) return []
     if (filters.ownership && filters.ownership !== item.ownership) return []
     const childSkill = item.childSkill.filter(
       (skill) =>
-        (!facility || skill.roomType === facility) &&
-        (!status || skill.status === status) &&
+        eligible(skill) &&
         (matchSkill ? matchSkill(skill) : matches(skillSearchText(skill), description, 'every'))
     )
     return childSkill.length ? [{ ...item, childSkill, span: childSkill.length }] : []

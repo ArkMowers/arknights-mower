@@ -156,6 +156,46 @@ describe('基建技能搜索', () => {
     expect(selected(same, '贸易')).toEqual([same[0].childSkill[0]])
   })
 
+  it('先排除设施、持有及解锁条件不符的技能，再为候选行建立读音表', () => {
+    const items = operators(row('贸易站'), row('制造站', '', '制造站'), row('回收站'))
+    const [trade, factory, recycle] = items[0].childSkill
+    trade.status = 'active'
+    factory.status = 'active'
+    recycle.status = 'locked'
+    expect(selected(items, '站')).toHaveLength(3)
+    expect(selected(items, 'zh', { ownership: 'owned' })).toEqual([])
+    expect(selected(items, 'zh', { status: 'replaced' })).toEqual([])
+    expect(polyphonic).not.toHaveBeenCalled()
+    expect(selected(items, '站')).toHaveLength(3)
+
+    const filters = { facility: '贸易站', status: 'active' }
+    expect(selected(items, 'zh', filters)).toEqual([trade])
+    expect(polyphonic).toHaveBeenCalledTimes(1)
+    expect(polyphonic.mock.calls[0][0]).not.toMatch(/[制回]/)
+    expect(selected(items, 'z')).toEqual([trade, factory, recycle])
+    expect(polyphonic).toHaveBeenCalledTimes(1)
+    expect(selected(items, 'zh')).toEqual([trade, factory, recycle])
+    expect(polyphonic).toHaveBeenCalledTimes(2)
+    expect(selected(items, 'zh', filters)).toEqual([trade])
+    expect(polyphonic).toHaveBeenCalledTimes(2)
+
+    recycle.status = 'active'
+    expect(selected(items, 'zh', filters)).toEqual([trade, recycle])
+    factory.skillname = '宿舍'
+    expect(selected(items, 'zh', filters)).toEqual([trade, recycle])
+    expect(selected(items, 'zh')).toEqual([trade, recycle])
+    expect(selected(items, 'sushe')).toEqual([factory])
+  })
+
+  it('同一技能对象出现多次时保留行数并复用读音', () => {
+    const items = operators(row('贸易站'))
+    const [trade] = items[0].childSkill
+    items[0].childSkill.push(trade)
+    expect(selected(items, 'maoy')).toEqual([trade, trade])
+    expect(selected(items, 'maoyi')).toEqual([trade, trade])
+    expect(polyphonic).toHaveBeenCalledTimes(1)
+  })
+
   it('未覆盖字符保留原拼音行为，提前排除的异常数据不会阻断查询', () => {
     const items = operators(row('ā😀旅骨'))
     expect(selected(items, 'alv')).toHaveLength(1)
