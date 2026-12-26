@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from arknights_mower.tests import exhaust_replacement_tests, recall_full_recovery_tests
@@ -321,6 +322,67 @@ def test_dispatch_retains_deferred_support_and_resumes_only_after_observation(
     solver.tap_confirm("room_2_2")
     solver.tap.assert_called_once()
     assert case.support.time == at and case.support.plan == plan
+
+
+@pytest.mark.parametrize(
+    "waiting_request", [False, True], ids=["handoff", "exhaustion"]
+)
+@pytest.mark.parametrize("imminent", [False, True], ids=["idle", "imminent"])
+def test_handoff_wait_allows_factory_collection_before_idle(
+    confirmation, waiting_request, imminent
+):
+    case = confirmation
+    solver, support, request = case.solver, case.support, case.request
+    support.ordinary_coordination = request.ordinary_coordination = False
+    support.coordination_commit_pending = True
+    solver.op_data.operators["机械师"].replacement = []
+    solver.op_data.plan["room_3_3"][0].replacement = []
+    solver.tasks = [support]
+    if waiting_request:
+        solver._retain_failed_task(
+            support, "等待替班", list(support.plan), dependency=True
+        )
+        solver.task = request
+        solver.tasks.append(request)
+    pending = solver.task
+    plan = deepcopy(support.plan)
+    next_task = SchedulerTask(
+        time=NOW + timedelta(seconds=30 if imminent else 600),
+        task_type=TaskTypes.CLUE_PARTY,
+    )
+    solver.tasks.append(next_task)
+    solver.planned = solver.todo_task = solver.collect_notification = False
+    solver.error = False
+    solver.last_execution = {"todo": None}
+    solver._recycle_unavailable = True
+    solver.recog.img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    solver.recog.img[110:170, -1] = (0, 150, 255)
+    solver.scene = Mock(return_value=base.Scene.INFRA_MAIN)
+    solver.find.side_effect = lambda template, **kwargs: {
+        "control_central": (100, 200),
+        "infra_collect_factory": (276, 1021),
+    }.get(template)
+
+    solver.transition()
+    assert pending.execution_failure["dependency"]
+    assert solver.find_next_task() is next_task
+    solver.transition()
+    if imminent:
+        solver.tap.assert_not_called()
+    else:
+        solver.tap.assert_called_once_with((1909, 140))
+        solver.scene.return_value = base.Scene.INFRA_TODOLIST
+        solver.transition()
+        solver.tap.assert_called_with((276, 1021))
+        assert solver.last_execution["todo"] == NOW
+        solver.transition()
+        solver.tap.assert_called_with((1840, 140))
+        solver.scene.return_value = base.Scene.INFRA_MAIN
+    assert solver.transition() is True
+    assert solver.find_next_task() is next_task
+    assert pending in solver.tasks and pending.time == NOW
+    assert support in solver.tasks and support.time == NOW and support.plan == plan
+    assert pending.execution_failure["dependency"]
 
 
 @pytest.mark.parametrize("ordinary", [False, True])
