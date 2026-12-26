@@ -1,7 +1,7 @@
 <script setup>
 import { configurationLocation } from '@/configuration/catalog'
 import { instanceToken, relaySocketUrl } from '@/utils/instanceToken'
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, h, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDialog, useMessage } from 'naive-ui'
 import { useMowerStore } from '@/stores/mower'
@@ -178,6 +178,20 @@ function pasteFiles(event) {
   return addFiles(files)
 }
 const chatHistory = ref([])
+
+// 输入框与历史列表分开收集渲染依赖。流式草稿只触发当前行，仍按完整正文解析 Markdown。
+const ChatHistory = {
+  setup(_, { slots }) {
+    const MessageRow = ({ msg, idx }) => slots.default({ msg, idx })
+    return () =>
+      h(
+        'div',
+        { class: 'message-list' },
+        chatHistory.value.map((msg, idx) => h(MessageRow, { key: idx, msg, idx }))
+      )
+  }
+}
+
 const loading = ref(false)
 const conversationId = ref(null)
 const conversations = ref([])
@@ -1042,7 +1056,8 @@ watch(
   { immediate: true }
 )
 watch(
-  [chatHistory, loading],
+  // 回复与工具事件只改末条消息。切换会话、追加和裁剪还会改变历史引用或长度。
+  [() => chatHistory.value.length, () => chatHistory.value.at(-1), loading],
   async () => {
     await nextTick()
     if (show.value && atBottom.value) scrollToLatest()
@@ -1264,10 +1279,8 @@ onBeforeUnmount(() => {
               </div>
               <span class="welcome-hint">选择一个话题，补充细节后发送</span>
             </div>
-            <div v-else class="message-list">
+            <ChatHistory v-else v-slot="{ msg, idx }">
               <article
-                v-for="(msg, idx) in chatHistory"
-                :key="idx"
                 v-show="!msg.silent || msg.attachments?.length"
                 class="chat-row"
                 :class="[msg.role, { 'message-error': msg.error }]"
@@ -1404,7 +1417,7 @@ onBeforeUnmount(() => {
                   >
                 </div>
               </article>
-            </div>
+            </ChatHistory>
           </div>
           <jump-to-latest-button v-if="!atBottom && chatHistory.length" @click="scrollToLatest" />
         </div>
