@@ -25,7 +25,7 @@ def match(sample, right_align=False):
 
 
 @pytest.mark.parametrize("right_align", [False, True])
-@pytest.mark.parametrize("offset", [0, 4])
+@pytest.mark.parametrize("offset", range(5))
 def test_template_tail_counts_toward_norm_and_ties_keep_order(
     monkeypatch, training_model, right_align, offset
 ):
@@ -67,6 +67,20 @@ def test_training_resource_switch_rebuilds_both_alignments(monkeypatch, training
         assert match(right, True) == name
         assert match(right) == ""
         assert match(left, True) == ""
+
+
+def test_close_training_candidates_keep_both_for_opencv(training_model):
+    points = np.random.default_rng(812).permutation(32 * 190)
+    sample = np.zeros((42, 200), np.uint8)
+    sample[5:37, 5:195].flat[points[:1000]] = 255
+    # 归一化分数分别为 0.75 和 0.75000595，两者均需按原序复核。
+    for name, count, overlap in [("甲", 1000, 750), ("乙", 1008, 753)]:
+        template = np.zeros_like(sample)
+        template[5:37, 5:195].flat[points[:overlap]] = 255
+        template[5:37, 5:195].flat[points[1000 : 1000 + count - overlap]] = 255
+        training_model[name] = template
+    padded = np.pad(sample, 2)
+    assert recognition._training_name_candidates(padded, False) == ["甲", "乙"]
 
 
 @pytest.mark.parametrize("overlap", [599, 600, 601])
@@ -149,3 +163,30 @@ def test_special_focus_keeps_pixels_wrapped_from_the_left(training_model, last):
         recognition._right_aligned_training_name(template), aligned
     )
     assert match(np.pad(aligned, 2), True) == "甲"
+
+
+@pytest.mark.parametrize("top", [479, 895])
+@pytest.mark.parametrize("seeded", [False, True])
+def test_page_reader_rechecks_leftmost_training_name_pixels(top, seeded):
+    from arknights_mower.solvers.base_mixin import BaseMixin
+
+    # 最短可见黑段从扫描线第二个像素开始，姓名框左侧 15 列在扫描线之外。
+    frame = np.full((1080, 1920, 3), 86, np.uint8)
+    frame[top, 546:707] = 85
+    template = recognition.OP_TRAIN["山"]
+    x, y, width, height = cv2.boundingRect(template)
+    glyph = template[y : y + min(height, 26), x : x + width]
+    region = frame[top + 1 : top + 1 + len(glyph), 530 : 530 + width]
+    region[glyph > 0] = 255
+    scope = ((530, top), (705, top + 27))
+    page = (("山", scope),)
+    assert recognition.operator_list_train(frame) == page
+    if seeded:
+        read = BaseMixin.agent_page_reader(train=True, seed_image=frame, seed_page=page)
+    else:
+        read = BaseMixin.agent_page_reader(train=True)
+        assert read(frame) == page
+    changed = frame.copy()
+    changed[top + 1 : top + 27, 530:545] = 86
+    assert recognition.operator_list_train(changed) == (("", scope),)
+    assert read(changed) == (("", scope),)
