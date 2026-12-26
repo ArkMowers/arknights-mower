@@ -138,7 +138,9 @@ On Windows MuMu 12, `DeviceProfile.mumu_app_index` selects a game within the bou
 
 With an app selected, Mower skips global input, home navigation, idle shutdown and automatic instance restarts. MAA tasks cannot address the selected app. [Focused tests](../../arknights_mower/tests/device_mumu_app_tests.py) cover display changes and isolation between users.
 
-With the Windows MuMu 12 preset and no app number selected, Mower reads the display IDs, window focus and top focused display from one Android window dump. Only the top display's window determines the foreground. Without display metadata, a single nonempty focus identifies the window. Missing or ambiguous focus follows the bounded observation below.
+With the Windows MuMu 12 preset and no app number selected, Mower first checks the [Android input focus](../../arknights_mower/utils/device/mumu_app.py). A single observation must identify display 0 as the focused display, the configured game activity as user 0's focused app and that same activity as the only focused window on display 0. This confirms the game is in the foreground without traversing the window hierarchy.
+
+If that observation is incomplete or disagrees, Mower reads the display IDs, window focus and top focused display from one Android window dump. Only the top display's window determines the foreground. Without display metadata, a single nonempty focus identifies the window. Missing or ambiguous focus follows the bounded observation below. [Foreground tests](../../arknights_mower/tests/device_tests.py) cover both paths.
 
 Mower restores the game through ADB when the process name exactly matches the game package. When the main process is absent, Mower uses the configured launch mode even if helper processes such as `:pushcore`, `:GP7Service` or `:GP7Worker` remain.
 

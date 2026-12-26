@@ -239,6 +239,60 @@ def foreground_device(monkeypatch):
     return device, clock
 
 
+def mumu_input_focus(game):
+    return (
+        "  FocusedDisplayId: 0\n"
+        "  FocusedApplications:\n"
+        f"    displayId=0, name='ActivityRecord{{123 u0 {game} t42}}', dispatchingTimeout=5000ms\n"
+        "  FocusedWindows:\n"
+        f"    displayId=0, name='abc {game}'\n"
+        "  FocusRequests:\n"
+    )
+
+
+def test_mumu_game_focus_does_not_dump_window_hierarchy(foreground_device):
+    device, _ = foreground_device
+    device._profile.preset_id = "windows.mumu12"
+    game = f"{device.game_package}/{config.APP_ACTIVITY_NAME}"
+    device.client.run.return_value = mumu_input_focus(game).encode()
+
+    assert device.check_current_focus() is False
+    (entry,) = device.client.run.call_args_list
+    assert entry.args[0].startswith("dumpsys input ")
+    assert "dumpsys window" not in entry.args[0]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("FocusedDisplayId: 0", "FocusedDisplayId: 2"),
+        ("displayId=0, name='abc", "displayId=2, name='abc"),
+        ("u0 ", "u10 "),
+        ("u0 ", "u0 other."),
+        ("name='abc ", "name='abc Application Error: "),
+        (
+            "  FocusRequests:",
+            "    displayId=0, name='def android/Dialog'\n  FocusRequests:",
+        ),
+        ("  FocusRequests:", ""),
+        ("  FocusedApplications:", "  Unrecognized:"),
+    ],
+)
+def test_uncertain_input_focus_rechecks_window(foreground_device, change):
+    device, _ = foreground_device
+    device._profile.preset_id = "windows.mumu12"
+    game = f"{device.game_package}/{config.APP_ACTIVITY_NAME}"
+    device.client.run.side_effect = [
+        mumu_input_focus(game).replace(*change).encode(),
+        b"Display: mDisplayId=0\nmCurrentFocus=Window{def u0 android/Dialog}\nmTopFocusedDisplayId=0\n",
+    ]
+
+    assert device.current_focus() == "android/Dialog"
+    first, second = device.client.run.call_args_list
+    assert first.args[0].startswith("dumpsys input ")
+    assert second.args[0].startswith("dumpsys window ")
+
+
 @pytest.mark.parametrize("top", [2, 0, 3])
 def test_mumu_foreground_follows_top_display(foreground_device, top):
     device, _ = foreground_device
@@ -257,8 +311,10 @@ def test_mumu_foreground_follows_top_display(foreground_device, top):
     assert device.current_focus() == {0: launcher, 2: game, 3: ""}[top]
     if top == 2:
         assert device.check_current_focus() is False
-    for entry in device.client.run.call_args_list:
-        command = entry.args[0]
+    commands = [entry.args[0] for entry in device.client.run.call_args_list]
+    assert commands[0].startswith("dumpsys input ")
+    assert len(commands) == (4 if top == 2 else 2)
+    for command in commands[1::2]:
         assert "mDisplayId" in command and "mTopFocusedDisplayId" in command
 
 
@@ -397,6 +453,8 @@ def mumu_desktop(foreground_device):
     )
 
     def run(command):
+        if command.startswith("dumpsys input "):
+            return b""
         if command.startswith("dumpsys activity activities"):
             return state.activity
         if command.startswith("dumpsys window"):
@@ -781,7 +839,8 @@ def test_mumu_null_focus_never_runs_custom_command_or_tap(
         device.check_current_focus()
     assert state.starts == []
     assert all(
-        c.args[0].startswith("dumpsys window") for c in device.client.run.call_args_list
+        c.args[0].startswith(("dumpsys input ", "dumpsys window "))
+        for c in device.client.run.call_args_list
     )
 
 
@@ -804,7 +863,8 @@ def test_mumu_shorter_caller_deadline_blocks_desktop_recovery(
     assert clock[0] == pytest.approx(10)
     assert state.starts == []
     assert all(
-        c.args[0].startswith("dumpsys window") for c in device.client.run.call_args_list
+        c.args[0].startswith(("dumpsys input ", "dumpsys window "))
+        for c in device.client.run.call_args_list
     )
 
 
