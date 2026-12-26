@@ -759,7 +759,9 @@ class WeeklyPlanManager:
         raw_fallbacks = data.get(self.ACTIVITY_FALLBACKS_KEY)
         fallbacks = dict(raw_fallbacks) if isinstance(raw_fallbacks, dict) else {}
         if key in fallbacks:
-            self._refresh_activity_windows(
+            cached = data.get(self.ACTIVITY_STAGE_END_TIMES_KEY)
+            previous = cached.get(key) if isinstance(cached, dict) else None
+            stage_ends = self._refresh_activity_windows(
                 data, key, plan_data, now=self._current_server_timestamp()
             )
             raw_end_times = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
@@ -767,6 +769,12 @@ class WeeklyPlanManager:
             activity_end_ts = self._activity_end_ts_for_plan_data(plan_data)
             if activity_end_ts is not None:
                 end_times[key] = activity_end_ts
+            elif isinstance(previous, dict) and previous.keys() - stage_ends.keys():
+                # 删除活动关卡后按剩余关卡重算。旧配置只有方案结束时间时保留原值。
+                if stage_ends:
+                    end_times[key] = max(stage_ends.values())
+                else:
+                    end_times.pop(key, None)
             if end_times:
                 data[self.ACTIVITY_FALLBACK_END_TIMES_KEY] = end_times
             else:
