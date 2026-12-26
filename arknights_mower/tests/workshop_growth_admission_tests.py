@@ -101,3 +101,44 @@ def test_fee_pass_rejects_mixed_ids_even_when_stocked(owned):
     materials = [{"id": "raw", "count": 1}, {"id": 1, "count": 1}]
     with pytest.raises(TypeError):
         crafting_gold_cost(budget, materials, {})
+
+
+def test_negative_recipe_cost_cannot_cancel_a_direct_reservation(order_case):
+    case = order_case
+    case.plans = case.plans[:1]
+    case.goals.clear()
+    case.skills["items"]["t3"]["rarity"] = 4
+    case.skills["characters"]["char_test"]["skills"][0]["levels"][0][
+        "materials"
+    ].append({"id": "raw", "count": 1})
+    case.stock = {"raw": 1}
+    case.formulas["t3"]["costs"]["raw"] = -1
+    # The full material budget rejects a direct row with no remaining demand.
+    with pytest.raises(KeyError, match="raw"):
+        prepared(case)
+
+
+def test_non_numeric_child_demand_keeps_the_parent_fee(order_case):
+    from arknights_mower.utils.growth_workshop import crafting_gold_cost
+    from arknights_mower.utils.mastery_materials import MaterialBudget
+
+    case = order_case
+    case.formulas["t4"].update(costs={"t3": float("nan")}, goldCost=7)
+    case.formulas["t3"]["goldCost"] = 5
+    budget = MaterialBudget(case.skills, {}, case.formulas)
+    materials = [{"id": "t4", "count": 1}]
+    assert crafting_gold_cost(budget, materials, case.formulas) == 7
+
+
+def test_fee_row_checks_numeric_ingredient_ids_even_when_stocked(order_case):
+    case = order_case
+    case.plans = case.plans[:1]
+    case.goals.clear()
+    case.skills["items"][1] = case.skills["items"].pop("raw")
+    case.skills["items"]["t3"]["rarity"] = 4
+    case.formulas["t3"]["goldCost"] = 1
+    case.stock = {1: 2, "4001": 1}
+    # The numeric raw material first shares a layer with a string ID when the
+    # LMD fee is added to the budget.
+    with pytest.raises(TypeError):
+        prepared(case)

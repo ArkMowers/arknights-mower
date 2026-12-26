@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from itertools import chain
 from math import ceil
 
 from arknights_mower.utils.mastery_materials import MaterialBudget
@@ -43,39 +44,58 @@ def crafting_fees(formulas):
     }
 
 
+def _crafting_order(pending, depths, string_ids):
+    """The caller adds ingredients to pending as each batch is expanded."""
+    if not string_ids:
+        # Keep the budget's comparison and error order for malformed IDs.
+        while pending:
+            iid = max(pending, key=lambda key: (depths.get(key, 0), key))
+            pending.remove(iid)
+            yield iid
+        return
+
+    layers = defaultdict(set)
+    while pending or layers:
+        for iid in pending:
+            layers[depths.get(iid, 0)].add(iid)
+        pending.clear()
+        yield from sorted(layers.pop(max(layers)), reverse=True)
+
+
 def _crafting_cost(budget, direct: Counter, fees):
     """Expand only shortages, processing each ingredient after all its parents."""
-    pending = defaultdict(set)
-    for iid in direct:
-        pending[budget.depths.get(iid, 0)].add(iid)
+    string_ids = all(isinstance(iid, str) for iid in chain(direct, budget.depths))
+    pending = set(direct)
     demand = direct.copy()
     total = 0
-    supplied = True
-    while pending:
-        # Compare even stocked IDs in the original order. Mixed ID types must
-        # fail during ordering, before any recipe or prefix lookup.
-        for iid in sorted(pending.pop(max(pending)), reverse=True):
-            reserve = (
-                max(0, budget.ingredient_reserves.get(iid, 0) - direct[iid])
-                if demand[iid] > direct[iid]
-                else 0
-            )
-            shortage = demand[iid] + reserve - budget.inventory.get(iid, 0)
-            if shortage <= 0:
-                continue
-            if iid.startswith("32") or iid not in budget.recipes:
+    # Even a stocked numeric ingredient can conflict with the string LMD fee ID.
+    supplied = string_ids
+    for iid in _crafting_order(pending, budget.depths, string_ids):
+        reserve = (
+            max(0, budget.ingredient_reserves.get(iid, 0) - direct[iid])
+            if demand[iid] > direct[iid]
+            else 0
+        )
+        shortage = max(0, demand[iid] + reserve - budget.inventory.get(iid, 0))
+        if not shortage:
+            continue
+        if iid.startswith("32") or iid not in budget.recipes:
+            supplied = False
+            continue
+        # Blue materials and books require the budget's whole-batch probes.
+        item = budget.items.get(iid, {})
+        if iid.startswith("330") or item.get("rarity") == 3:
+            supplied = False
+        costs, output = budget.recipes[iid]
+        batches = ceil(shortage / output)
+        total += batches * fees.get(item.get("name", iid), 0)
+        for child, count in costs.items():
+            # Only positive integer costs can safely add to reservations.
+            # Leave malformed recipes to the full material budget.
+            if type(count) is not int or count <= 0:
                 supplied = False
-                continue
-            # Blue materials and books require the budget's whole-batch probes.
-            item = budget.items.get(iid, {})
-            if iid.startswith("330") or item.get("rarity") == 3:
-                supplied = False
-            costs, output = budget.recipes[iid]
-            batches = ceil(shortage / output)
-            total += batches * fees.get(item.get("name", iid), 0)
-            for child, count in costs.items():
-                demand[child] += count * batches
-                pending[budget.depths[child]].add(child)
+            demand[child] += count * batches
+            pending.add(child)
     return total, supplied
 
 
@@ -103,7 +123,9 @@ def crafting_shortages(budget, direct: Counter, fees):
 
     # Retain stocked direct reservations anywhere in a missing recipe's chain.
     needed = {
-        iid for iid, count in direct.items() if count > budget.inventory.get(iid, 0)
+        iid
+        for iid, count in direct.items()
+        if not isinstance(iid, str) or count > budget.inventory.get(iid, 0)
     }
     needed.add("4001")
     pending = list(needed)
