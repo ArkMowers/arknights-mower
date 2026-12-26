@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 from contextlib import contextmanager
+from itertools import batched, chain
 from typing import Optional
 
 from arknights_mower.utils.log import logger
@@ -467,15 +468,29 @@ def complete_synced_mastery_plans(box, path=None) -> int:
     if not known:
         return 0
     with _conn(path) as conn:
-        cursor = conn.executemany(
-            "UPDATE mastery_plan SET status='completed', failed_reason=NULL, "
-            "expires_at=NULL, swap_frozen=0, support_runtime=NULL "
-            "WHERE status IN ('idle', 'arranging', 'training', 'waiting_collect', 'failed') "
-            "AND target_level=3 AND char_id=? AND skill_index=?",
-            known,
-        )
+        # Match pairs in bounded batches without adding an index to existing databases.
+        limit = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+        batch_size = max(1, min(500, limit // 2))
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name='mastery_plan' COLLATE NOCASE"
+        ).fetchone():
+            # Triggers can observe the order of skills in the snapshot.
+            batch_size = 1
+        completed = 0
+        for batch in batched(known, batch_size):
+            pairs = ",".join(["(?,?)"] * len(batch))
+            completed += conn.execute(
+                "UPDATE mastery_plan SET status='completed', failed_reason=NULL, "
+                "expires_at=NULL, swap_frozen=0, support_runtime=NULL "
+                "WHERE status IN ('idle', 'arranging', 'training', 'waiting_collect', 'failed') "
+                "AND target_level=3 "
+                f"AND (char_id, skill_index) IN (VALUES {pairs})",
+                tuple(chain.from_iterable(batch)),
+            ).rowcount
         conn.commit()
-        return cursor.rowcount
+        return completed
 
 
 def get_completed_mastery_plan(char_name, skill_index):
