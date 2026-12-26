@@ -303,8 +303,7 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       operators.value = option_list
     }
 
-    function buildBackup(backup) {
-      const b = deepcopy({ ...backup, plan: strip_plan(backup.plan, true) })
+    function serializeBackup(b) {
       b.conf.removed_operators = Object.fromEntries(
         OPERATOR_CONF_FIELDS.map((field) => [
           field,
@@ -325,15 +324,24 @@ const createPlanStore = (id, endpoint, rescue = false) =>
     function backupSnapshot(backup) {
       let snapshot = backupSnapshots.get(backup)
       if (!snapshot) {
-        snapshot = computed(() => buildBackup(backup))
+        // Vue 检查依赖时可能提前求值。让读取排班的调用方捕获错误，避免中断页面刷新。
+        snapshot = computed(() => {
+          let copy
+          try {
+            copy = deepcopy({ ...backup, plan: strip_plan(backup.plan, true) })
+            return { value: serializeBackup(copy) }
+          } catch (error) {
+            return { error, stripped: copy !== undefined }
+          }
+        })
         backupSnapshots.set(backup, snapshot)
       }
-      try {
-        return snapshot.value
-      } catch (error) {
+      const result = snapshot.value
+      if ('error' in result) {
         backupSnapshots.delete(backup)
-        throw error
+        if (!result.stripped) throw result.error
       }
+      return result
     }
 
     function assemblePlan() {
@@ -362,6 +370,11 @@ const createPlanStore = (id, endpoint, rescue = false) =>
         backup_plans: backup_plans.value.map(backupSnapshot)
       }
       if (!rescue && advancedSettingsSource) result.advanced_settings = advancedSettingsSource()
+      // 保持原有顺序，先记录所有救急副表的显式岗位长度，再报告名单转换错误。
+      result.backup_plans = result.backup_plans.map((snapshot) => {
+        if ('error' in snapshot) throw snapshot.error
+        return snapshot.value
+      })
       return result
     }
 
