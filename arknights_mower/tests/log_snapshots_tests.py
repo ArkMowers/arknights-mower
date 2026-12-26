@@ -156,6 +156,32 @@ def test_inventory_accepts_zero_but_operation_drops_require_positive_counts():
     }
 
 
+def test_event_type_uses_plain_text_for_dispatch_and_history(monkeypatch):
+    from arknights_mower.utils import log
+    from arknights_mower.utils.log_stream import LogStream
+
+    class EventName(str):
+        __hash__ = None
+
+        def __str__(self):
+            return "operator-reset-idle"
+
+    parent = {"type": "recruitment-slot", "id": "slot", "slot": 1}
+    kind = EventName(parent["type"])
+    event = {**parent, "type": kind, "phase": "started"}
+    source = _record("开始公招", {"event": event, "parent": parent})
+    prepared = log.LiveQueueHandler(Queue()).prepare(source)
+    assert source.log_event["type"] is kind
+    assert type(prepared.log_event["type"]) is str
+    delivered = Queue()
+    monkeypatch.setattr(log, "frontend_log_queue", delivered)
+    log.Handler().emit(prepared)
+    stream = LogStream()
+    stream.publish(delivered.get_nowait())
+    history = json.loads(stream.subscribe().messages.get_nowait())
+    assert history["records"][0]["event"] == {**parent, "phase": "started"}
+
+
 def test_snapshot_validation_does_not_start_the_logging_runtime(tmp_path):
     # 在独立解释器中检查，避免依赖同一组测试的导入顺序。
     subprocess.run(

@@ -563,10 +563,15 @@ def _event_snapshot(event, message):
     if not isinstance(event, dict):
         return None
     kind = event.get("type")
-    if isinstance(kind, str):
-        snapshot = _EVENT_SNAPSHOTS.get(kind)
-        if snapshot is not None:
-            return snapshot(event, message)
+    if type(kind) is not str:
+        if not issubclass(type(kind), str):
+            return None
+        # 分派和历史归组都用普通字符串，避免跨线程调用来源对象的哈希或格式化方法。
+        kind = str.__str__(kind)
+        event = {**event, "type": kind}
+    snapshot = _EVENT_SNAPSHOTS.get(kind)
+    if snapshot is not None:
+        return snapshot(event, message)
 
 
 # 字段顺序就是共享额度的优先级。一个字段放不下，后面的较短字段仍可保留。
