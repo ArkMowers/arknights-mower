@@ -370,7 +370,12 @@ class WeeklyPlanManager:
         cached_end_times = raw_end_times if isinstance(raw_end_times, dict) else {}
         result = {}
         for key, plan_data in plans.items():
-            detected = self._activity_end_ts_for_plan_data(plan_data, stages)
+            _, stage_ends, _ = self._selected_activity_windows(
+                data, key, plan_data, stages
+            )
+            detected = self._activity_end_ts_for_plan_data(
+                plan_data, stages, stage_ends=stage_ends
+            )
             if detected is not None:
                 result[str(key)] = detected
                 continue
@@ -409,13 +414,15 @@ class WeeklyPlanManager:
                 return False
         if target:
             fallbacks[source] = target
-            self._refresh_activity_windows(
+            stage_ends = self._refresh_activity_windows(
                 data,
                 source,
                 plans[source],
                 bind_switch=switch_time is not _UNSET and switch_time is not None,
             )
-            activity_end_ts = self._activity_end_ts_for_plan_data(plans[source])
+            activity_end_ts = self._activity_end_ts_for_plan_data(
+                plans[source], stage_ends=stage_ends
+            )
             if activity_end_ts is not None:
                 end_times[source] = activity_end_ts
             if switch_time is not _UNSET:
@@ -457,7 +464,13 @@ class WeeklyPlanManager:
                     result.append(stage.strip())
         return result
 
-    def _activity_end_ts_for_plan_data(self, plan_data, stages=None) -> int | None:
+    def _activity_end_ts_for_plan_data(
+        self, plan_data, stages=None, *, stage_ends
+    ) -> int | None:
+        # 资源可能只包含部分关卡。已刷新的记录也包括仍在方案里的其他活动。
+        if stage_ends:
+            return max(stage_ends.values())
+
         from arknights_mower.data import stage_data_full
         from arknights_mower.utils.weekly_stage import activity_end_ts_for_stages
 
@@ -466,16 +479,13 @@ class WeeklyPlanManager:
             self._plan_stage_ids(plan_data),
         )
 
-    def _refresh_activity_windows(
-        self, data, key, plan_data, stages=None, *, now=None, bind_switch=False
-    ):
-        """保留所选活动关卡的结束时间，保存或调度时清理早于本期的切换时间。"""
+    def _selected_activity_windows(self, data, key, plan_data, stages):
+        """只对仍选中的关卡合并缓存与当前活动信息，不改动方案。"""
         from arknights_mower.data import stage_data_full
 
         selected = set(self._plan_stage_ids(plan_data))
         raw = data.get(self.ACTIVITY_STAGE_END_TIMES_KEY)
-        by_plan = dict(raw) if isinstance(raw, dict) else {}
-        previous = by_plan.get(key)
+        previous = raw.get(key) if isinstance(raw, dict) else None
         ends = (
             {
                 code: timestamp
@@ -508,6 +518,15 @@ class WeeklyPlanManager:
                             or stage.get("zoneNameSecond")
                             or code
                         )
+        return starts, ends, events
+
+    def _refresh_activity_windows(
+        self, data, key, plan_data, stages=None, *, now=None, bind_switch=False
+    ):
+        """保留所选活动关卡的结束时间，保存或调度时清理早于本期的切换时间。"""
+        starts, ends, events = self._selected_activity_windows(
+            data, key, plan_data, stages
+        )
         if bind_switch:
             if not isinstance(data.get(self.SWITCH_EVENTS_KEY), dict):
                 data[self.SWITCH_EVENTS_KEY] = {}
@@ -516,6 +535,8 @@ class WeeklyPlanManager:
             )
         else:
             self._check_switch_activity(data, key, starts, ends, events, now)
+        raw = data.get(self.ACTIVITY_STAGE_END_TIMES_KEY)
+        by_plan = dict(raw) if isinstance(raw, dict) else {}
         if ends:
             by_plan[key] = ends
         else:
@@ -609,7 +630,6 @@ class WeeklyPlanManager:
             return None
 
         plan_data = self.get_plan(source) or []
-        detected_end_ts = self._activity_end_ts_for_plan_data(plan_data, stages)
         data = self._read_weekly_plans()
         raw_end_times = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
         end_times = dict(raw_end_times) if isinstance(raw_end_times, dict) else {}
@@ -618,13 +638,16 @@ class WeeklyPlanManager:
             stored_end_ts = int(stored_end_ts) if stored_end_ts is not None else None
         except (TypeError, ValueError):
             stored_end_ts = None
-        activity_end_ts = (
-            detected_end_ts if detected_end_ts is not None else stored_end_ts
-        )
         before = deepcopy(data)
         current_ts = self._current_server_timestamp() if now is None else int(now)
         stage_ends = self._refresh_activity_windows(
             data, source, plan_data, stages, now=current_ts
+        )
+        detected_end_ts = self._activity_end_ts_for_plan_data(
+            plan_data, stages, stage_ends=stage_ends
+        )
+        activity_end_ts = (
+            detected_end_ts if detected_end_ts is not None else stored_end_ts
         )
         if detected_end_ts is not None and detected_end_ts != stored_end_ts:
             end_times[source] = detected_end_ts
@@ -759,14 +782,21 @@ class WeeklyPlanManager:
         raw_fallbacks = data.get(self.ACTIVITY_FALLBACKS_KEY)
         fallbacks = dict(raw_fallbacks) if isinstance(raw_fallbacks, dict) else {}
         if key in fallbacks:
-            self._refresh_activity_windows(
+            cached = data.get(self.ACTIVITY_STAGE_END_TIMES_KEY)
+            previous = cached.get(key) if isinstance(cached, dict) else None
+            stage_ends = self._refresh_activity_windows(
                 data, key, plan_data, now=self._current_server_timestamp()
             )
             raw_end_times = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
             end_times = dict(raw_end_times) if isinstance(raw_end_times, dict) else {}
-            activity_end_ts = self._activity_end_ts_for_plan_data(plan_data)
+            activity_end_ts = self._activity_end_ts_for_plan_data(
+                plan_data, stage_ends=stage_ends
+            )
             if activity_end_ts is not None:
                 end_times[key] = activity_end_ts
+            elif isinstance(previous, dict) and previous:
+                # 删完最后一个活动关卡。旧配置只有方案结束时间时保留原值。
+                end_times.pop(key, None)
             if end_times:
                 data[self.ACTIVITY_FALLBACK_END_TIMES_KEY] = end_times
             else:

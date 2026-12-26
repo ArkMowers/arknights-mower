@@ -497,6 +497,149 @@ class WeeklyPlanManagerTests(unittest.TestCase):
                 original["inventory_configs"],
             )
 
+    def test_removing_last_activity_clears_its_deadline_after_restart(self):
+        with self.automatic_switch_fixture() as (path, state, _, _):
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(
+                    stages=[_activity_stage("ACT-1", 200)], now=150
+                )
+            )
+            self.assertEqual(
+                self.manager.get_activity_plan_end_times([]), {"活动": 200}
+            )
+
+            plan = [{"weekday": "周一", "stage": ["1-7"]}]
+            with (
+                patch("arknights_mower.data.stage_data_full", []),
+                patch.object(
+                    self.manager, "_current_server_timestamp", return_value=160
+                ),
+            ):
+                self.assertTrue(self.manager.create_or_update_plan("活动", plan))
+            with (
+                patch.object(WeeklyPlanManager, "_read_state", return_value=state),
+                patch.object(
+                    WeeklyPlanManager, "_write_state", side_effect=state.update
+                ),
+            ):
+                reloaded = WeeklyPlanManager()
+                self.assertEqual(reloaded.get_active_plan_key(), "活动")
+                self.assertIsNone(
+                    reloaded.maybe_switch_expired_activity_plan(stages=[], now=201)
+                )
+            self.assertEqual(state["active_weekly_plan"], "活动")
+            self.assertEqual(reloaded.get_activity_plan_end_times([]), {})
+            self.assertEqual(reloaded.get_activity_fallbacks(), {"活动": "常规"})
+            self.assertEqual(yaml.safe_load(path.read_text())["plans"]["活动"], plan)
+
+    def test_edit_keeps_only_selected_stage_deadlines_when_resources_disappear(self):
+        with self.automatic_switch_fixture() as (_, state, _, _):
+            stages = [_activity_stage("ACT-1", 200), _activity_stage("NEXT-1", 300)]
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(stages=stages, now=150)
+            )
+            with (
+                patch("arknights_mower.data.stage_data_full", []),
+                patch.object(
+                    self.manager, "_current_server_timestamp", return_value=160
+                ),
+            ):
+                self.assertTrue(
+                    self.manager.create_or_update_plan(
+                        "活动", [{"weekday": "周一", "stage": ["ACT-1", "1-7"]}]
+                    )
+                )
+
+            self.assertEqual(
+                self.manager.get_activity_plan_end_times([]), {"活动": 200}
+            )
+            self.manager.maybe_switch_expired_activity_plan(stages=[], now=201)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+
+    def test_partial_resources_keep_the_latest_selected_deadline_after_edit(self):
+        with self.automatic_switch_fixture() as (path, state, data, _):
+            data["plans"]["活动"][0]["stage"].append("LAST-1")
+            self.manager._write_weekly_plans(data)
+            stages = [
+                _activity_stage("ACT-1", 200),
+                _activity_stage("NEXT-1", 300),
+                _activity_stage("LAST-1", 400),
+            ]
+            self.manager.maybe_switch_expired_activity_plan(stages=stages, now=150)
+            partial = stages[:1]
+            with (
+                patch("arknights_mower.data.stage_data_full", partial),
+                patch.object(
+                    self.manager, "_current_server_timestamp", return_value=160
+                ),
+            ):
+                self.assertTrue(
+                    self.manager.create_or_update_plan(
+                        "活动", [{"weekday": "周一", "stage": ["ACT-1", "NEXT-1"]}]
+                    )
+                )
+
+            with self.subTest("保存"):
+                saved = yaml.safe_load(path.read_text("utf-8"))
+                self.assertEqual(saved["activity_fallback_end_times"]["活动"], 300)
+            with self.subTest("显示"):
+                self.assertEqual(
+                    self.manager.get_activity_plan_end_times(partial)["活动"], 300
+                )
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(stages=partial, now=201)
+            )
+            self.assertEqual(state["active_weekly_plan"], "活动")
+            result = self.manager.maybe_switch_expired_activity_plan(
+                stages=partial, now=300
+            )
+            self.assertEqual(result["switch_ts"], 300)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+
+    def test_partial_resources_keep_manual_switch_and_accept_revised_end(self):
+        with self.automatic_switch_fixture() as (path, state, _, _):
+            stages = [_activity_stage("ACT-1", 200), _activity_stage("NEXT-1", 300)]
+            self.manager.maybe_switch_expired_activity_plan(stages=stages, now=150)
+            with patch("arknights_mower.data.stage_data_full", stages[:1]):
+                self.assertTrue(
+                    self.manager.set_activity_fallback("活动", "常规", switch_time=250)
+                )
+            saved = yaml.safe_load(path.read_text("utf-8"))
+            self.assertEqual(saved["activity_fallback_end_times"]["活动"], 300)
+            revised = [stages[0], _activity_stage("NEXT-1", 230)]
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(stages=revised, now=231)
+            )
+            self.assertEqual(self.manager.get_activity_plan_end_times([])["活动"], 230)
+            result = self.manager.maybe_switch_expired_activity_plan(stages=[], now=250)
+            self.assertEqual(result["activity_end_ts"], 230)
+            self.assertEqual(result["switch_ts"], 250)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+
+    def test_removing_activity_keeps_custom_switch_time(self):
+        with self.automatic_switch_fixture(switch_time=250) as (_, state, _, _):
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(
+                    stages=[_activity_stage("ACT-1", 200)], now=150
+                )
+            )
+            with (
+                patch("arknights_mower.data.stage_data_full", []),
+                patch.object(
+                    self.manager, "_current_server_timestamp", return_value=160
+                ),
+            ):
+                self.assertTrue(
+                    self.manager.create_or_update_plan(
+                        "活动", [{"weekday": "周一", "stage": ["1-7"]}]
+                    )
+                )
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(stages=[], now=201)
+            )
+            self.manager.maybe_switch_expired_activity_plan(stages=[], now=250)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+
     def test_plan_edits_drop_cached_stage_ids_that_are_no_longer_selected(self):
         data = {"activity_stage_end_times": {"活动": {"ACT-1": 200, "REMOVED-1": 100}}}
         ends = self.manager._refresh_activity_windows(
