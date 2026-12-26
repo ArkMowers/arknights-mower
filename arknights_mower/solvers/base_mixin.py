@@ -1737,7 +1737,7 @@ class BaseMixin:
         if profession == "ALL":
             if not self._profession_highlighted(position):
                 self.tap(position, interval=0.1)
-                self._wait_for_profession_filter(position)
+                self._wait_for_profession_filter(position, reset_labels=label_pos[1:])
             return
         active = [
             label
@@ -1753,7 +1753,10 @@ class BaseMixin:
             if len(active) != 1 or active == [profession]:
                 # 已限制到分支或高亮不明时，先恢复 ALL，再选择完整职业。
                 self.tap(label_pos_map["ALL"], interval=0.1)
-                self._wait_for_profession_filter(label_pos_map["ALL"], label_pos[1:])
+                labels = label_pos[1:]
+                self._wait_for_profession_filter(
+                    label_pos_map["ALL"], labels, reset_labels=labels
+                )
             others = [
                 pos for label, pos in label_pos_map.items() if label != profession
             ]
@@ -1771,18 +1774,49 @@ class BaseMixin:
         red, _, blue = self.get_color(position)
         return blue >= 240 and int(blue) - int(red) >= 100
 
-    def _wait_for_profession_filter(self, position, others=()):
+    def _profession_reset_state(self, labels):
+        buttons = self._profession_filter_buttons(stationary_only=True)
+        if len(buttons) != 1 or buttons[0][1] >= 1650 or self.find("connecting"):
+            return None
+        active = [pos for pos in labels if self._profession_highlighted(pos)]
+        if len(active) == 1:
+            return buttons[0], active[0]
+        return None
+
+    def _wait_for_profession_filter(self, position, others=(), *, reset_labels=()):
         # 普通设备收到反馈即继续；仅未生效时轮询，两种模式保留相同的等待预算。
         poll_interval, max_attempts = self.selection_transition_timing()
+        retry_interval = max(1.0, 3 * poll_interval)
+        previous = None
+        stable_since = 0.0
+        retries = 0
         for attempt in range(max_attempts):
-            if attempt:
-                self.sleep(poll_interval)
+            if config.stop_mower.is_set():
+                raise MowerExit
             self.require_agent_selection_page()
-            if self._profession_highlighted(position) and not any(
+            selected = self._profession_highlighted(position)
+            if selected and not any(
                 self._profession_highlighted(pos) for pos in others
             ):
                 self.record_operation_feedback(attempt)
                 return
+            if attempt + 1 == max_attempts:
+                break
+            # 只补点“全部”。重复点击单个职业可能展开分支菜单。
+            if reset_labels and not selected and retries < 2:
+                state = self._profession_reset_state(reset_labels)
+                now = perf_counter()
+                if state is None or state != previous:
+                    stable_since = now
+                elif now - stable_since >= retry_interval:
+                    self.tap(position, interval=poll_interval)
+                    retries += 1
+                    previous = None
+                    continue
+                previous = state
+            else:
+                previous = None
+            self.sleep(poll_interval)
         raise AgentSelectionNotReady("职业筛选尚未生效，返回房间重试")
 
     def _close_profession_filter(self):
