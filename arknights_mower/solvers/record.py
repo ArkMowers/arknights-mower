@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import pickle
+import re
 import sqlite3
 import traceback
 from contextlib import closing, contextmanager
@@ -1047,8 +1048,19 @@ def _mood_report_bindings():
     return memberships
 
 
+_MOOD_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}"
+)
+
+
+def _mood_timestamp(value):
+    # 标准写入格式走快速解析。旧记录仍按原格式检查，拒绝时区、缺失小数等输入。
+    if _MOOD_TIMESTAMP.fullmatch(value):
+        return datetime.fromisoformat(value)
+    return datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f")
+
+
 def get_work_rest_ratios():
-    # TODO 整理数据计算工休比
     favorite = [] if config.conf.favorite == "" else config.conf.favorite.split(",")
     favorite = list(dict.fromkeys([*favorite, *_mood_report_bindings()]))
     sel = "".join(
@@ -1062,7 +1074,7 @@ def get_work_rest_ratios():
         # 查询数据
         data = _fetchall(
             """
-                        SELECT a.*
+                        SELECT a.name, a.current_room, a.current_time
                         FROM agent_action a
                         JOIN (
                             SELECT DISTINCT b.name
@@ -1082,46 +1094,26 @@ def get_work_rest_ratios():
         )
     except sqlite3.Error:
         data = []
-    processed_data = {}
-    grouped_data = {}
-    for row in data:
-        name = row[0]
-        current_room = row[2]
-        current_time = row[6]  # Assuming index 6 is the current_time column
-        agent = grouped_data.get(
-            name,
-            {
-                "agent_data": [
-                    {"current_time": current_time, "current_room": current_room}
-                ],
-                "difference": [],
-            },
-        )
-        difference = {
-            "time_diff": calculate_time_difference(
-                agent["agent_data"][-1]["current_time"], current_time
-            ),
-            "current_room": agent["agent_data"][-1]["current_room"],
-        }
-        agent["agent_data"].append(
-            {"current_time": current_time, "current_room": current_room}
-        )
-        agent["difference"].append(difference)
-        grouped_data[name] = agent
-    for name in grouped_data:
-        work_time = 0
-        rest_time = 0
-        for difference in grouped_data[name]["difference"]:
-            if difference["current_room"].startswith("dormitory"):
-                rest_time += difference["time_diff"]
-            else:
-                work_time += difference["time_diff"]
-        processed_data[name] = {
-            "labels": ["休息时间", "工作时间"],
-            "datasets": [{"data": [rest_time, work_time]}],
-        }
+    previous = {}
+    totals = {}
+    for name, room, timestamp in data:
+        current = _mood_timestamp(timestamp)
+        last_time, last_room = previous.get(name, (current, room))
+        elapsed = (current - last_time).total_seconds()
+        durations = totals.setdefault(name, [0, 0])
+        if last_room.startswith("dormitory"):
+            durations[0] += elapsed
+        else:
+            durations[1] += elapsed
+        previous[name] = (current, room)
 
-    return processed_data
+    return {
+        name: {
+            "labels": ["休息时间", "工作时间"],
+            "datasets": [{"data": durations}],
+        }
+        for name, durations in totals.items()
+    }
 
 
 # 整理心情曲线
@@ -1171,11 +1163,9 @@ def get_mood_ratios(*, include_work_rest=True):
     grouped_data = {}
     grouped_work_rest_data = {}
     for row in data:
-        timestamp_datetime = datetime.strptime(
-            row[6], "%Y-%m-%d %H:%M:%S.%f"
-        )  # Assuming 'current_time' is at index 6
-        # 创建 Luxon 格式的字符串
-        current_time = f"{timestamp_datetime.year:04d}-{timestamp_datetime.month:02d}-{timestamp_datetime.day:02d}T{timestamp_datetime.hour:02d}:{timestamp_datetime.minute:02d}:{timestamp_datetime.second:02d}.{timestamp_datetime.microsecond:06d}+08:00"
+        current_time = (
+            _mood_timestamp(row[6]).isoformat(timespec="microseconds") + "+08:00"
+        )
 
         mood_label = row[0]  # Assuming 'name' is at index 0
         mood_value = row[5]  # Assuming 'mood' is at index 5
@@ -1217,14 +1207,6 @@ def get_mood_ratios(*, include_work_rest=True):
             group["workRestData"] = grouped_work_rest_data[group_name]
         formatted_data.append(group)
     return formatted_data
-
-
-def calculate_time_difference(start_time, end_time):
-    time_format = "%Y-%m-%d %H:%M:%S.%f"
-    start_datetime = datetime.strptime(start_time, time_format)
-    end_datetime = datetime.strptime(end_time, time_format)
-    time_difference = end_datetime - start_datetime
-    return time_difference.total_seconds()
 
 
 def save_trading_info(func):
