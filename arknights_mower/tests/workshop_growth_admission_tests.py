@@ -90,3 +90,14 @@ def test_duplicate_operator_preserves_readiness_and_material_lookups(shared_stoc
     assert entries == [
         ("skill:char_test:0", [{"id": "raw", "count": 1}, {"id": "t3", "count": 1}])
     ]
+
+
+@pytest.mark.parametrize("owned", [0, 1])
+def test_fee_pass_rejects_mixed_ids_even_when_stocked(owned):
+    from arknights_mower.utils.growth_workshop import crafting_gold_cost
+    from arknights_mower.utils.mastery_materials import MaterialBudget
+
+    budget = MaterialBudget({}, {"raw": 1, 1: owned}, {})
+    materials = [{"id": "raw", "count": 1}, {"id": 1, "count": 1}]
+    with pytest.raises(TypeError):
+        crafting_gold_cost(budget, materials, {})

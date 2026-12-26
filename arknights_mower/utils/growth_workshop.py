@@ -1,6 +1,6 @@
 """Generate the next missing recipe for one operator using shared live stock."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from math import ceil
 
@@ -45,18 +45,16 @@ def crafting_fees(formulas):
 
 def _crafting_cost(budget, direct: Counter, fees):
     """Expand only shortages, processing each ingredient after all its parents."""
-    pending = {}
-    for iid, count in direct.items():
-        if count > budget.inventory.get(iid, 0):
-            pending.setdefault(budget.depths.get(iid, 0), set()).add(iid)
-    if not pending:
-        return 0, True
-
+    pending = defaultdict(set)
+    for iid in direct:
+        pending[budget.depths.get(iid, 0)].add(iid)
     demand = direct.copy()
     total = 0
     supplied = True
     while pending:
-        for iid in pending.pop(max(pending)):
+        # Compare even stocked IDs in the original order. Mixed ID types must
+        # fail during ordering, before any recipe or prefix lookup.
+        for iid in sorted(pending.pop(max(pending)), reverse=True):
             reserve = (
                 max(0, budget.ingredient_reserves.get(iid, 0) - direct[iid])
                 if demand[iid] > direct[iid]
@@ -77,7 +75,7 @@ def _crafting_cost(budget, direct: Counter, fees):
             total += batches * fees.get(item.get("name", iid), 0)
             for child, count in costs.items():
                 demand[child] += count * batches
-                pending.setdefault(budget.depths[child], set()).add(child)
+                pending[budget.depths[child]].add(child)
     return total, supplied
 
 
