@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 
 from arknights_mower.tests import exhaust_replacement_tests, recall_full_recovery_tests
@@ -323,6 +324,67 @@ def test_dispatch_retains_deferred_support_and_resumes_only_after_observation(
     assert case.support.time == at and case.support.plan == plan
 
 
+@pytest.mark.parametrize(
+    "waiting_request", [False, True], ids=["handoff", "exhaustion"]
+)
+@pytest.mark.parametrize("imminent", [False, True], ids=["idle", "imminent"])
+def test_handoff_wait_allows_factory_collection_before_idle(
+    confirmation, waiting_request, imminent
+):
+    case = confirmation
+    solver, support, request = case.solver, case.support, case.request
+    support.ordinary_coordination = request.ordinary_coordination = False
+    support.coordination_commit_pending = True
+    solver.op_data.operators["机械师"].replacement = []
+    solver.op_data.plan["room_3_3"][0].replacement = []
+    solver.tasks = [support]
+    if waiting_request:
+        solver._retain_failed_task(
+            support, "等待替班", list(support.plan), dependency=True
+        )
+        solver.task = request
+        solver.tasks.append(request)
+    pending = solver.task
+    plan = deepcopy(support.plan)
+    next_task = SchedulerTask(
+        time=NOW + timedelta(seconds=30 if imminent else 600),
+        task_type=TaskTypes.CLUE_PARTY,
+    )
+    solver.tasks.append(next_task)
+    solver.planned = solver.todo_task = solver.collect_notification = False
+    solver.error = False
+    solver.last_execution = {"todo": None}
+    solver._recycle_unavailable = True
+    solver.recog.img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    solver.recog.img[110:170, -1] = (0, 150, 255)
+    solver.scene = Mock(return_value=base.Scene.INFRA_MAIN)
+    solver.find.side_effect = lambda template, **kwargs: {
+        "control_central": (100, 200),
+        "infra_collect_factory": (276, 1021),
+    }.get(template)
+
+    solver.transition()
+    assert pending.execution_failure["dependency"]
+    assert solver.find_next_task() is next_task
+    solver.transition()
+    if imminent:
+        solver.tap.assert_not_called()
+    else:
+        solver.tap.assert_called_once_with((1909, 140))
+        solver.scene.return_value = base.Scene.INFRA_TODOLIST
+        solver.transition()
+        solver.tap.assert_called_with((276, 1021))
+        assert solver.last_execution["todo"] == NOW
+        solver.transition()
+        solver.tap.assert_called_with((1840, 140))
+        solver.scene.return_value = base.Scene.INFRA_MAIN
+    assert solver.transition() is True
+    assert solver.find_next_task() is next_task
+    assert pending in solver.tasks and pending.time == NOW
+    assert support in solver.tasks and support.time == NOW and support.plan == plan
+    assert pending.execution_failure["dependency"]
+
+
 @pytest.mark.parametrize("ordinary", [False, True])
 def test_observation_change_reprepares_unsubmitted_support_on_same_task(
     confirmation, ordinary
@@ -430,3 +492,117 @@ def test_per_operator_calculated_rejection_retains_coordination_semantics(
     case.save.assert_not_called()
     assert (case.support.plan, case.support.time) == before
     assert case.support.coordination_commit_pending
+
+
+@pytest.mark.parametrize("release_bed", [True, False], ids=["bed", "cover"])
+def test_released_resource_allows_direct_departure_after_handoff_wait(
+    solver, release_bed
+):
+    if release_bed:
+        data = solver.op_data
+        data.operators["机械师"].replacement = ["引星棘刺"]
+        data.plan["room_3_3"][0].replacement = ["引星棘刺"]
+        data.operators["能天使"].mood = 2
+        solver.op_data = data.project_arrangements(
+            [{"meeting": ["陈"], "dormitory_1": ["Current"] * 4 + ["能天使"]}]
+        )
+        solver.op_data.dorm[-1].time = datetime.now() + timedelta(hours=5)
+        expected = {"room_2_2": ["苍苔"], "contact": ["絮雨"]}
+        observed = {"meeting": ["能天使"]}
+        cover = "引星棘刺"
+    else:
+        expected = {"room_2_2": ["引星棘刺"]}
+        observed = {"room_2_2": ["结城理"]}
+        cover = "槐琥"
+    solver.check_fia = Mock(return_value=([], None))
+    original = solver.task
+    at = original.time
+    solver.overtake_room()
+    support, request = solver.tasks
+    assert request is original
+    assert support.plan == expected
+    solver.task = support
+    solver._prepare_group_shift(support, remember_targets=True)
+    support.coordination_commit_pending = True
+    support.product_shift_waiting = True
+    solver._retain_failed_task(support, "等待交接", list(support.plan), dependency=True)
+    solver.find = Mock(return_value=(100, 200))
+    solver.planned = solver.todo_task = solver.collect_notification = False
+    solver._resume_failed_tasks()
+    assert solver.find_next_task() is request
+    solver.task = request
+    solver.infra_main()
+    if release_bed:
+        returning = SchedulerTask(
+            task_type=TaskTypes.SHIFT_ON, task_plan=deepcopy(expected)
+        )
+        scheduled = returning.time
+        with pytest.raises(base.GroupShiftBlocked) as blocked:
+            solver._prepare_group_shift(returning)
+        assert blocked.value.predecessors == (support,)
+        solver._suspend_group_shift(
+            returning, blocked.value.groups, predecessors=blocked.value.predecessors
+        )
+    for _ in range(2):
+        solver._resume_failed_tasks()
+        solver._resume_waiting_group_shifts()
+        assert solver.find_next_task() is None
+
+    solver.op_data = solver.op_data.project_arrangements([observed])
+    solver._resume_failed_tasks()
+    assert not getattr(request, "execution_failure", None)
+    solver.task = request
+    solver.infra_main()
+    assert request.execution_failure["dependency"]
+    assert solver.find_next_task() is support
+    solver.task = support
+    solver.infra_main()
+    assert support not in solver.tasks
+    assert not getattr(support, "group_shift_expected", None)
+    solver._resume_failed_tasks()
+    if release_bed:
+        assert not solver.waiting_group_shifts
+        (resumed,) = [t for t in solver.tasks if t.type == TaskTypes.SHIFT_ON]
+        assert resumed.plan == expected and resumed.time == scheduled
+    assert solver.find_next_task() is original
+    assert original.time == at
+    solver.task = original
+    solver.infra_main()
+    (departure,) = [task for task in solver.tasks if task.type == TaskTypes.SHIFT_OFF]
+    assert departure.plan["room_3_3"] == [cover]
+    assert "机械师" in departure.plan["dormitory_1"]
+    assert solver.op_data.operators["苍苔"].is_resting()
+    assert solver.op_data.operators["絮雨"].is_resting()
+    solver.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize("urgent", [False, True])
+def test_unready_calculated_personal_limit_skips_to_next_bed(
+    solver, monkeypatch, urgent
+):
+    data = solver.op_data
+    data.operators["机械师"].replacement = ["引星棘刺"]
+    data.plan["room_3_3"][0].replacement = ["引星棘刺"]
+    data.operators["能天使"].mood = 10
+    data.config.operator_mood_limits["苍苔"] = {"lower": 0, "upper": 24}
+    data = solver.op_data = data.project_arrangements(
+        [{"meeting": ["陈"], "dormitory_1": ["Current"] * 4 + ["能天使"]}]
+    )
+    now = datetime.now()
+    data._projection_now = now
+    data.dorm[-1].time = now + timedelta(hours=5)
+    recall_full_recovery_tests.enable(data, now, monkeypatch)
+    solver.check_fia = Mock(return_value=([], None))
+    if not urgent:
+        solver.task = None
+        data.exhaust_agent = []
+        data.operators["机械师"].exhaust_require = False
+    plan = solver._plan_exhaust_support(["机械师"], urgent=urgent)
+    assert plan == {"meeting": ["能天使"]}
+    assert solver._coordination_support_valid(plan, ["机械师"])
+    blocked = {"room_2_2": ["苍苔"], "contact": ["絮雨"]}
+    assert not solver._coordination_support_valid(blocked, ["机械师"])
+    data.mood_model.observe("苍苔", 24, now)
+    assert solver._coordination_support_valid(blocked, ["机械师"])
+    # 达到个人上限后床位可直接使用，无需再安排交接。
+    assert solver._plan_exhaust_support(["机械师"], urgent=urgent) == {}

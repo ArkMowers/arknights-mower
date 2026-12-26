@@ -283,33 +283,14 @@ def _plan_exhaust_support_attempt(
 
         if name in active_urgent_recovery(state):
             return True
-        from arknights_mower.utils.recovery_execution import (
-            arrangement_recovery_required_members,
-            recovery_ready_for_arrangement,
-        )
+        from arknights_mower.utils.backup_group_tasks import held_rest_groups
+        from arknights_mower.utils.recovery_execution import recall_recovery_ready
 
         op = state.operators[name]
-        if op.is_working() and (op.rest_in_full or state.has_rest_mood_limit(name)):
-            now = getattr(state, "_projection_now", None) or datetime.now()
-            return not recovery_ready_for_arrangement(
-                state, name, sampled_after=None, now=now
-            )
-        if not op.is_resting():
-            return False
-        from arknights_mower.utils.backup_group_tasks import held_rest_groups
-
-        if op.group in held_rest_groups(state, forced_only=True):
+        if op.is_resting() and op.group in held_rest_groups(state, forced_only=True):
             return True
         now = getattr(state, "_projection_now", None) or datetime.now()
-        required = arrangement_recovery_required_members(
-            state, name, now=now, require_mood_limit=False, bypass_automatic_wait=True
-        )
-        return any(
-            not recovery_ready_for_arrangement(
-                state, member, sampled_after=None, now=now
-            )
-            for member in required
-        )
+        return not recall_recovery_ready(state, [name], now=now)
 
     def recall(state, previous, names):
         if recall_blocked:
@@ -513,7 +494,11 @@ def _plan_exhaust_support_attempt(
         # 所有可换替班的方案优先于叫回任一休息组。
         for cover, owner in occupied:
             actual = data.get_current_operator(owner.room, owner.index)
-            if actual is None or actual.name != cover:
+            if (
+                actual is None
+                or actual.name != cover
+                or cover not in replacements(data, owner)
+            ):
                 continue
             alternate = next(
                 (
