@@ -373,7 +373,7 @@ class WeeklyPlanManager:
 
     def get_activity_fallback_switch_times(self) -> dict[str, int]:
         data = self._read_weekly_plans()
-        return self._switch_times(data, self.get_activity_fallbacks())
+        return self._switch_times(data, self._activity_fallbacks(data))
 
     def _switch_times(self, data: dict, fallbacks: dict[str, str]) -> dict[str, int]:
         raw_switch_times = data.get(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY) or {}

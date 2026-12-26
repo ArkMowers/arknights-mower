@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+import pytest
 import yaml
 
 import server
@@ -8,14 +9,39 @@ from arknights_mower.utils import config
 from arknights_mower.utils.config import app_state, weekly_plan_loader
 
 
-def test_weekly_overview_reads_one_fresh_plan_file_per_request(tmp_path, monkeypatch):
+@pytest.fixture
+def weekly_manager(tmp_path, monkeypatch):
     path = tmp_path / "weekly_plans.yml"
     state = tmp_path / "state.json"
     monkeypatch.setattr(weekly_plan_loader.WeeklyPlanManager, "WEEKLY_PLANS_FILE", path)
     monkeypatch.setattr(app_state, "STATE_FILE", state)
     monkeypatch.setattr(config, "conf", config.conf.model_copy(deep=True))
-    manager = weekly_plan_loader.WeeklyPlanManager()
-    monkeypatch.setattr(weekly_plan_loader, "_weekly_plan_manager", manager)
+    return weekly_plan_loader.WeeklyPlanManager()
+
+
+def test_switch_times_and_fallbacks_use_the_same_plan_data(weekly_manager):
+    def snapshot(source, timestamp):
+        return {
+            "plans": {"活动": [], "复刻": [], "常规": []},
+            "activity_fallbacks": {source: "常规"},
+            "activity_fallback_switch_times": {source: timestamp},
+        }
+
+    with patch.object(
+        weekly_manager,
+        "_read_weekly_plans",
+        side_effect=[snapshot("活动", 199), snapshot("复刻", 250)],
+    ):
+        assert weekly_manager.get_activity_fallback_switch_times() == {"活动": 199}
+        assert weekly_manager.get_activity_fallback_switch_times() == {"复刻": 250}
+
+
+def test_weekly_overview_reads_one_fresh_plan_file_per_request(
+    weekly_manager, monkeypatch
+):
+    path = weekly_manager.WEEKLY_PLANS_FILE
+    state = app_state.STATE_FILE
+    monkeypatch.setattr(weekly_plan_loader, "_weekly_plan_manager", weekly_manager)
     monkeypatch.setattr(server.app, "token", "overview-token", raising=False)
     client = server.app.test_client()
     stage = {
@@ -37,7 +63,9 @@ def test_weekly_overview_reads_one_fresh_plan_file_per_request(tmp_path, monkeyp
     def overview():
         before = path.read_bytes(), state.read_bytes()
         with patch.object(
-            manager, "_read_weekly_plans", wraps=manager._read_weekly_plans
+            weekly_manager,
+            "_read_weekly_plans",
+            wraps=weekly_manager._read_weekly_plans,
         ) as read:
             response = client.get("/weekly-plans", headers={"token": "overview-token"})
         assert response.status_code == 200
