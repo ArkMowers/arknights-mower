@@ -3748,7 +3748,8 @@ class BaseSchedulerSolver(
                 urgent=not getattr(task, "ordinary_coordination", False),
                 request_names=names,
             )
-            if refresh_unsubmitted and not plan:
+            # 空安排表示替班和床位已可用，原请求能直接下班。只有 None 表示无解。
+            if refresh_unsubmitted and plan is None:
                 raise ProductSwitchDeferred(
                     "尚无完整可执行的替班交接", rooms=tuple(task.plan)
                 )

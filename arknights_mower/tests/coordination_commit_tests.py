@@ -492,3 +492,85 @@ def test_per_operator_calculated_rejection_retains_coordination_semantics(
     case.save.assert_not_called()
     assert (case.support.plan, case.support.time) == before
     assert case.support.coordination_commit_pending
+
+
+@pytest.mark.parametrize("release_bed", [True, False], ids=["bed", "cover"])
+def test_released_resource_allows_direct_departure_after_handoff_wait(
+    solver, release_bed
+):
+    if release_bed:
+        data = solver.op_data
+        data.operators["机械师"].replacement = ["引星棘刺"]
+        data.plan["room_3_3"][0].replacement = ["引星棘刺"]
+        data.operators["能天使"].mood = 2
+        solver.op_data = data.project_arrangements(
+            [{"meeting": ["陈"], "dormitory_1": ["Current"] * 4 + ["能天使"]}]
+        )
+        solver.op_data.dorm[-1].time = datetime.now() + timedelta(hours=5)
+        expected = {"room_2_2": ["苍苔"], "contact": ["絮雨"]}
+        observed = {"meeting": ["能天使"]}
+        cover = "引星棘刺"
+    else:
+        expected = {"room_2_2": ["引星棘刺"]}
+        observed = {"room_2_2": ["结城理"]}
+        cover = "槐琥"
+    solver.check_fia = Mock(return_value=([], None))
+    original = solver.task
+    at = original.time
+    solver.overtake_room()
+    support, request = solver.tasks
+    assert request is original
+    assert support.plan == expected
+    solver.task = support
+    solver._prepare_group_shift(support, remember_targets=True)
+    support.coordination_commit_pending = True
+    support.product_shift_waiting = True
+    solver._retain_failed_task(support, "等待交接", list(support.plan), dependency=True)
+    solver.find = Mock(return_value=(100, 200))
+    solver.planned = solver.todo_task = solver.collect_notification = False
+    solver._resume_failed_tasks()
+    assert solver.find_next_task() is request
+    solver.task = request
+    solver.infra_main()
+    if release_bed:
+        returning = SchedulerTask(
+            task_type=TaskTypes.SHIFT_ON, task_plan=deepcopy(expected)
+        )
+        scheduled = returning.time
+        with pytest.raises(base.GroupShiftBlocked) as blocked:
+            solver._prepare_group_shift(returning)
+        assert blocked.value.predecessors == (support,)
+        solver._suspend_group_shift(
+            returning, blocked.value.groups, predecessors=blocked.value.predecessors
+        )
+    for _ in range(2):
+        solver._resume_failed_tasks()
+        solver._resume_waiting_group_shifts()
+        assert solver.find_next_task() is None
+
+    solver.op_data = solver.op_data.project_arrangements([observed])
+    solver._resume_failed_tasks()
+    assert not getattr(request, "execution_failure", None)
+    solver.task = request
+    solver.infra_main()
+    assert request.execution_failure["dependency"]
+    assert solver.find_next_task() is support
+    solver.task = support
+    solver.infra_main()
+    assert support not in solver.tasks
+    assert not getattr(support, "group_shift_expected", None)
+    solver._resume_failed_tasks()
+    if release_bed:
+        assert not solver.waiting_group_shifts
+        (resumed,) = [t for t in solver.tasks if t.type == TaskTypes.SHIFT_ON]
+        assert resumed.plan == expected and resumed.time == scheduled
+    assert solver.find_next_task() is original
+    assert original.time == at
+    solver.task = original
+    solver.infra_main()
+    (departure,) = [task for task in solver.tasks if task.type == TaskTypes.SHIFT_OFF]
+    assert departure.plan["room_3_3"] == [cover]
+    assert "机械师" in departure.plan["dormitory_1"]
+    assert solver.op_data.operators["苍苔"].is_resting()
+    assert solver.op_data.operators["絮雨"].is_resting()
+    solver.enter_room.assert_not_called()
