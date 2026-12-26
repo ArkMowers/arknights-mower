@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { parse } from '@vue/compiler-sfc'
+import { compileStyle, parse } from '@vue/compiler-sfc'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { compile, createRenderer, effectScope, nextTick, onMounted, reactive } from 'vue'
 import { routeLocationKey } from 'vue-router'
@@ -15,6 +15,7 @@ import {
 
 import LogSchedule from './LogSchedule.vue'
 
+const { descriptor } = parse(readFileSync(new URL('./LogSchedule.vue', import.meta.url), 'utf8'))
 const state = vi.hoisted(() => ({ client: null, route: null }))
 vi.mock('vue', async (original) => ({
   ...(await original()),
@@ -43,6 +44,22 @@ const deferred = () => {
   })
   return { promise, resolve, reject }
 }
+
+it('keeps the version watermark anchored outside the scrolling content', () => {
+  const { rawResult, errors } = compileStyle({
+    source: descriptor.styles[0].content,
+    filename: 'LogSchedule.vue',
+    id: 'data-v-log-schedule',
+    scoped: true
+  })
+  expect(errors).toEqual([])
+  // App.vue 的绝对定位水印应以内容区为包含块，滚动区只能隔离尺寸。
+  const containment = []
+  rawResult.root.walkDecls('contain', (decl) => {
+    if (decl.parent.selector.includes('.n-layout-scroll-container')) containment.push(decl.value)
+  })
+  expect(containment).toEqual(['size'])
+})
 
 describe('authenticated diagnostic screenshots', () => {
   let scope, page, requests, fetchImage, createUrl, revokeUrl
@@ -823,10 +840,9 @@ describe('diagnostic log timeline', () => {
       parentNode: () => null,
       nextSibling: () => null
     })
-    const source = readFileSync(new URL('./LogSchedule.vue', import.meta.url), 'utf8')
     const app = renderer.createApp({
       setup: () => ({ ...component, deleteDialogStyle: {}, formatTime, localTimeZone: () => zone }),
-      render: compile(parse(source).descriptor.template.content, { hoistStatic: false })
+      render: compile(descriptor.template.content, { hoistStatic: false })
     })
     app.component('PanelList', component.PanelList)
     const showImage = vi.fn(() => null)

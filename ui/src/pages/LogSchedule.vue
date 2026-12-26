@@ -1026,9 +1026,9 @@ onMounted(() => {
 </template>
 
 <style scoped>
-/* 外层滚动区已有固定宽高。限制布局计算的范围，同时保留页面内容的溢出滚动。 */
+/* 滚动区已有固定宽高。只隔离尺寸，布局隔离会让版本水印随页面滚动。 */
 :global(.layout-content-container > .n-layout-scroll-container:has(> .schedule-page)) {
-  contain: size layout;
+  contain: size;
 }
 
 .archive-actions {
