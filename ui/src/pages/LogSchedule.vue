@@ -135,15 +135,18 @@ function rememberSkeletonShape(changes) {
   skeletonShape.value = { ...skeletonShape.value, ...changes }
   shapeCache.save(skeletonShape.value)
 }
+const parsedLogs = computed(() =>
+  logs.value.map((row, index) => ({ ...row, index, ...parseLog(row.message) }))
+)
 const visibleLogs = computed(() => {
   const search = searchText.value.trim().toLocaleLowerCase()
-  return logs.value
-    .map((row, index) => ({ ...row, index, ...parseLog(row.message) }))
-    .filter(
-      (row) =>
-        (levelFilter.value === 'all' || row.level === levelFilter.value) &&
-        (!search || row.message.toLocaleLowerCase().includes(search))
-    )
+  const level = levelFilter.value
+  if (level === 'all' && !search) return parsedLogs.value
+  return parsedLogs.value.filter(
+    (row) =>
+      (level === 'all' || row.level === level) &&
+      (!search || row.message.toLocaleLowerCase().includes(search))
+  )
 })
 
 function parseLog(message) {
