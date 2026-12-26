@@ -3391,6 +3391,77 @@ describe('running log output', () => {
     expect(all(summary).some((entry) => hasClass(entry, 'log-lifecycle-active'))).toBe(false)
   })
 
+  it('updates the scroll snapshot after an equal-height replacement and disconnects on unmount', async () => {
+    const page = mount({ lines: ['INFO 记录'], autoScroll: false })
+    let resize, mutate, scroll
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback) {
+          resize = callback
+        }
+        observe() {}
+        disconnect() {}
+      }
+    )
+    vi.stubGlobal(
+      'MutationObserver',
+      class {
+        constructor(callback) {
+          mutate = callback
+        }
+        observe() {}
+        takeRecords() {
+          return []
+        }
+        disconnect = disconnect
+      }
+    )
+    let ids = [1, 2, 3, 4, 5, 6]
+    const measure = vi.fn()
+    const container = {
+      clientHeight: 40,
+      scrollHeight: 120,
+      scrollTop: 0,
+      getBoundingClientRect: () => ({ top: 0 }),
+      addEventListener(type, listener) {
+        if (type === 'scroll') scroll = listener
+      },
+      removeEventListener() {},
+      querySelectorAll: (selector) =>
+        selector === '[data-log-anchor]'
+          ? ids.map((id, index) => ({
+              getAttribute: () => String(id),
+              getBoundingClientRect: () => {
+                measure()
+                const top = index * 20 - container.scrollTop
+                return { top, bottom: top + 20 }
+              }
+            }))
+          : []
+    }
+    page.all().find((entry) => hasClass(entry, 'log-output')).querySelector = () => container
+    await nextTick()
+    container.scrollTop = 16
+    scroll()
+    measure.mockClear()
+    container.scrollTop = 26
+    scroll()
+    expect(measure).not.toHaveBeenCalled()
+
+    ids = [2, 3, 4, 5, 6, 7]
+    mutate()
+    container.scrollTop = 35
+    scroll()
+    ids = [1, 2, 3, 4, 5, 6, 7]
+    container.scrollHeight = 140
+    resize()
+    expect(container.scrollTop).toBe(55)
+    page.unmount()
+    expect(disconnect).toHaveBeenCalledOnce()
+  })
+
   it('follows appended records at the tail and keeps equivalent refreshes in place', async () => {
     const lines = Array.from({ length: 10 }, (_, index) => ({
       id: index + 1,

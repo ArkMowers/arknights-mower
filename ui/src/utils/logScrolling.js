@@ -11,19 +11,33 @@ export function isLogAtBottom(container) {
   return logScrollEnd(container) - container.scrollTop <= 3
 }
 
-export function captureLogScroll(container) {
-  if (!container) return null
+// Keep geometry in the coordinate system of the first read. A scroll moves every
+// anchor by the same amount, but inline anchors may overlap or share a line.
+export function measureLogScroll(container) {
   const top = container.getBoundingClientRect().top
-  const rows = rowsOf(container)
-  let first = rows.findIndex((row) => row.getBoundingClientRect().bottom > top)
-  if (first < 0) first = rows.length
+  const origin = container.scrollTop
+  const zoom = logLayoutZoom(container)
+  const rows = rowsOf(container).map((row) => {
+    const bounds = row.getBoundingClientRect()
+    return { key: keyOf(row), top: bounds.top - top, bottom: bounds.bottom - top }
+  })
+  return { origin, zoom, rows, width: container.clientWidth, height: container.scrollHeight }
+}
+
+export function captureLogScroll(container, layout = null) {
+  if (!container) return null
+  const scrollTop = container.scrollTop
+  const { origin, zoom, rows } = layout ?? measureLogScroll(container)
+  const delta = (scrollTop - origin) * zoom
   return {
-    scrollTop: container.scrollTop,
+    scrollTop,
     atBottom: isLogAtBottom(container),
-    anchors: rows.slice(first).map((row) => ({
-      key: keyOf(row),
-      offset: row.getBoundingClientRect().top - top
-    }))
+    get anchors() {
+      // Only a restore away from the tail needs the ordered eviction fallbacks.
+      const first = rows.findIndex((row) => row.bottom > delta)
+      if (first < 0) return []
+      return rows.slice(first).map((row) => ({ key: row.key, offset: row.top - delta }))
+    }
   }
 }
 
