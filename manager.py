@@ -240,7 +240,8 @@ def run_manager():
         window_process = mp.Process(
             target=manager_window,
             args=(child, window_ready, window_closed),
-            daemon=True,
+            # MuMu IPC 连接测试需要在窗口进程中启动独立的截图进程。
+            daemon=False,
         )
         window_process.start()
         child.close()

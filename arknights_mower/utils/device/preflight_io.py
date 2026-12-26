@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from arknights_mower.utils.config.device_profile import capture_compatibility_error
+from arknights_mower.utils.desktop_process import run_with_parent_watch
 from arknights_mower.utils.device.adb_client.core import is_tcp_serial
 from arknights_mower.utils.device.adb_client.server import run_adb
 from arknights_mower.utils.device.droidcast import DroidCastSession
@@ -422,8 +423,9 @@ class ProductionPreflightIO:
         succeeded = context.RawValue(ctypes.c_bool, False)
         error = context.RawArray(ctypes.c_char, 1024)
         process = context.Process(
-            target=_capture_mumu_worker,
+            target=run_with_parent_watch,
             args=(
+                _capture_mumu_worker,
                 root,
                 actual_instance_id,
                 # 只读预检不启动分身，仅检查实例画面尺寸，禁止改查主应用。

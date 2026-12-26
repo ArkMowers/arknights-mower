@@ -18,6 +18,7 @@ from arknights_mower.tests.screenshot_adb_tests import CaptureSocket
 from arknights_mower.tests.screenshot_fixtures import rgba_frame
 from arknights_mower.utils import config
 from arknights_mower.utils.config.device_profile import DeviceProfile
+from arknights_mower.utils.desktop_process import run_with_parent_watch
 from arknights_mower.utils.device.adb_client.core import Client
 from arknights_mower.utils.device.device import Device
 from arknights_mower.utils.device.droidcast import DroidCastError
@@ -40,7 +41,7 @@ def configure_mumu_capture(context, *, error=""):
     process.pid = 123
 
     def capture():
-        _, _, _, frame, succeeded, message = context.Process.call_args.kwargs["args"]
+        *_, frame, succeeded, message = context.Process.call_args.kwargs["args"]
         succeeded.value = not error
         message.value = error.encode("utf-8")
         frame[0] = 42
@@ -475,6 +476,9 @@ class ReadOnlyCaptureTests(unittest.TestCase):
             frame = ProductionPreflightIO().capture_frame(
                 "chosen-adb", "127.0.0.1:16384", profile
             )
+        worker = context.return_value.Process.call_args.kwargs
+        self.assertIs(worker["target"], run_with_parent_watch)
+        self.assertIs(worker["args"][0], _capture_mumu_worker)
         self.assertEqual(frame.shape, (1080, 1920, 3))
         self.assertEqual(frame[0, 0, 0], 42)
         self.assertEqual(
