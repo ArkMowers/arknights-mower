@@ -795,6 +795,47 @@ describe('diagnostic log timeline', () => {
     expect(component.visibleLogs.value[0].level).toBe('DEBUG')
   })
 
+  it('reuses parsed rows across filters and keeps the original screenshot and position', async () => {
+    const failure = { ...row('连接断开\nSessionError: Timeout', 'ERROR'), screenshot: 'second.jpg' }
+    const logs = [row('连接正常'), failure, { ...failure, screenshot: 'third.jpg' }]
+    state.client.get.mockResolvedValueOnce({ data: { logs } })
+    await component.loadWindow()
+    const initial = component.visibleLogs.value
+
+    component.searchText.value = '  TIMEOUT  '
+    expect(component.visibleLogs.value.map(({ index, screenshot }) => [index, screenshot])).toEqual(
+      [
+        [1, 'second.jpg'],
+        [2, 'third.jpg']
+      ]
+    )
+    expect(component.visibleLogs.value[0]).toBe(initial[1])
+    component.levelFilter.value = 'DEBUG'
+    expect(component.visibleLogs.value).toEqual([])
+    component.searchText.value = 'utils/task.py'
+    component.levelFilter.value = 'ERROR'
+    expect(component.visibleLogs.value[1]).toBe(initial[2])
+  })
+
+  it('refreshes filtered rows after replacing or editing logs at the same index', async () => {
+    component.searchText.value = '连接'
+    component.levelFilter.value = 'ERROR'
+    state.client.get
+      .mockResolvedValueOnce({ data: { logs: [row('连接断开', 'ERROR')] } })
+      .mockResolvedValueOnce({ data: { logs: [row('连接恢复')] } })
+    await component.loadWindow()
+    expect(component.visibleLogs.value[0].summary).toBe('连接断开')
+
+    await component.loadWindow()
+    expect(component.visibleLogs.value).toEqual([])
+    component.logs.value[0].message = row('连接失败\n新详情', 'ERROR').message
+    expect(component.visibleLogs.value[0]).toMatchObject({
+      index: 0,
+      summary: '连接失败',
+      detail: '新详情'
+    })
+  })
+
   it('retains unformatted messages and their multiline details', async () => {
     state.client.get.mockResolvedValueOnce({
       data: { logs: [{ time: '2026-10-09 14:15:43', message: 'message\n  extra detail\n' }] }
