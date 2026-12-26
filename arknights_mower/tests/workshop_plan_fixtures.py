@@ -114,7 +114,7 @@ def next_skill(monkeypatch, tmp_path, income_db):
     monkeypatch.setattr(
         rec,
         "get_mastery_recommendations",
-        lambda: {
+        lambda *, for_dispatch=False: {
             "has_data": True,
             "operators": [
                 {

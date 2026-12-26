@@ -69,7 +69,7 @@ def serial(tmp_path, monkeypatch, bundled_mastery_skills):
     monkeypatch.setattr(
         mastery_recommendation,
         "get_mastery_recommendations",
-        lambda: {"has_data": True, "operators": operators},
+        lambda *, for_dispatch=False: {"has_data": True, "operators": operators},
     )
     monkeypatch.setattr(
         "arknights_mower.utils.mastery_support_data.trainee_schedule_conflict",

@@ -145,7 +145,41 @@ def get_mastery_requirement_error(char_id):
     return _mastery_requirement_error(char) if char is not None else None
 
 
-def get_mastery_recommendations(*, include_materials=True, char_id=None):
+def _dispatch_preview_validator(budget, calculate):
+    """Check preview inputs before queue writes without building unused graphs."""
+    # Keep nonstandard recipes on the full calculation path.
+    if not all(
+        isinstance(output, str)
+        and all(
+            isinstance(child, str) and type(count) is int and count > 0
+            for child, count in costs.items()
+        )
+        for output, (costs, _) in budget.recipes.items()
+    ):
+        return calculate
+
+    checked_recipes = False
+
+    def validate(budget, materials):
+        nonlocal checked_recipes
+        if checked_recipes and all(
+            type(row.get("count")) is int and isinstance(row.get("id"), str)
+            for row in materials
+        ):
+            return None
+        # Some callers catch ValueError locally. Only a successful preview
+        # establishes that the shared fee table is valid for this scan.
+        summary = calculate(budget, materials)
+        checked_recipes = True
+        return summary
+
+    return validate
+
+
+def get_mastery_recommendations(
+    *, include_materials=True, char_id=None, for_dispatch=False
+):
+    """Dispatch needs all unfinished skills and their stages, without UI previews."""
     from arknights_mower.utils.growth import (
         available_modules,
         basic_skill_materials,
@@ -164,7 +198,6 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
     from arknights_mower.utils.mastery_materials import MaterialBudget
     from arknights_mower.utils.operator_statistics import personal_statistics
 
-    summarize = calculate_growth_materials if include_materials else lambda *_: None
     result = {"operators": [], "has_data": False, "error": None}
     try:
         with open(get_path("@app/tmp/cultivate.json"), encoding="utf-8") as stream:
@@ -187,6 +220,10 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
         result["error"] = f"请从森空岛同步干员数据：{exc}"
         return result
 
+    if for_dispatch:
+        summarize = _dispatch_preview_validator(budget, calculate_growth_materials)
+    else:
+        summarize = calculate_growth_materials if include_materials else lambda *_: None
     for char in box["characters"]:
         cid = char["id"]
         if char_id is not None and cid != char_id:
@@ -246,7 +283,9 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
                     }
                 )
             targets = {}
-            for target in range(current + 1, 4):
+            # The final target covers every remaining stage and prerequisite.
+            # Admission below still charges only through the saved target.
+            for target in (3,) if for_dispatch else range(current + 1, 4):
                 selected = [s for s in stages if s["to_level"] - 7 <= target]
                 materials = [m for stage in selected for m in stage["needed_materials"]]
                 summary = (
@@ -280,7 +319,8 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
                     (entry["level"] for entry in module.get("levels", [])), default=1
                 )
                 module["targets"] = {}
-                for target_level in range(1, module["max_level"] + 1):
+                first = max(1, module["max_level"]) if for_dispatch else 1
+                for target_level in range(first, module["max_level"] + 1):
                     costs = module_materials(module, target_level)
                     materials = costs + (
                         promotion_materials(
@@ -381,7 +421,7 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
                 "basic_skill_prerequisite": basic_prerequisite,
             }
         )
-    if not include_materials:
+    if not include_materials and not for_dispatch:
         for operator in result["operators"]:
             operator["recommendations"] = [
                 {
@@ -435,6 +475,15 @@ def _remaining_mastery_materials(plan, recommendation):
     ]
 
 
+@lru_cache(maxsize=1)
+def _dispatch_resources(contents):
+    """Reuse only the recipe inputs, keyed by the exact bytes read for this scan."""
+    data = json.loads(contents.decode("utf-8"))
+    if not isinstance(data, dict):
+        return data
+    return {key: data[key] for key in ("items", "composite") if key in data}
+
+
 def auto_schedule_mastery_tasks(*, inventory=None):
     """Return material-ready plans using supplied counts or shared local inventory."""
     result = {"scheduled": [], "skipped": []}
@@ -451,7 +500,7 @@ def auto_schedule_mastery_tasks(*, inventory=None):
     if not plan_set:
         return result
 
-    rec_result = get_mastery_recommendations()
+    rec_result = get_mastery_recommendations(for_dispatch=True)
     if not rec_result.get("has_data"):
         return result
 
@@ -487,8 +536,8 @@ def auto_schedule_mastery_tasks(*, inventory=None):
     skill_data = {}
     if os.path.exists(skill_data_path):
         try:
-            with open(skill_data_path, "r", encoding="utf-8") as f:
-                skill_data = json.load(f)
+            with open(skill_data_path, "rb") as f:
+                skill_data = _dispatch_resources(f.read())
                 items_table = skill_data.get("items", {})
             for iid, info in items_table.items():
                 name_to_id[info.get("name", "")] = iid
