@@ -1058,7 +1058,9 @@ class Operators:
         if cached is not None and key in cached:
             due = cached[key]
             return max(now, due) if due is not None and now is not None else due
-        due = model.deadline(name, target, now, max_hours)
+        op = self.operators.get(name)
+        exhaustion = op is not None and target == op.lower_limit and op.is_working()
+        due = model.deadline(name, target, now, max_hours, exhaustion=exhaustion)
         if cached is not None:
             cached[key] = due
         return due
@@ -4226,7 +4228,9 @@ class Operator:
             if cached is not None and key in cached:
                 deadline = cached[key]
             else:
-                deadline = model.deadline(self.name, self.lower_limit, now)
+                deadline = model.deadline(
+                    self.name, self.lower_limit, now, exhaustion=self.is_working()
+                )
                 if cached is not None:
                     cached[key] = deadline
             return (

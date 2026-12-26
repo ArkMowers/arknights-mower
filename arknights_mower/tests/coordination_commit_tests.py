@@ -574,3 +574,35 @@ def test_released_resource_allows_direct_departure_after_handoff_wait(
     assert solver.op_data.operators["苍苔"].is_resting()
     assert solver.op_data.operators["絮雨"].is_resting()
     solver.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize("urgent", [False, True])
+def test_unready_calculated_personal_limit_skips_to_next_bed(
+    solver, monkeypatch, urgent
+):
+    data = solver.op_data
+    data.operators["机械师"].replacement = ["引星棘刺"]
+    data.plan["room_3_3"][0].replacement = ["引星棘刺"]
+    data.operators["能天使"].mood = 10
+    data.config.operator_mood_limits["苍苔"] = {"lower": 0, "upper": 24}
+    data = solver.op_data = data.project_arrangements(
+        [{"meeting": ["陈"], "dormitory_1": ["Current"] * 4 + ["能天使"]}]
+    )
+    now = datetime.now()
+    data._projection_now = now
+    data.dorm[-1].time = now + timedelta(hours=5)
+    recall_full_recovery_tests.enable(data, now, monkeypatch)
+    solver.check_fia = Mock(return_value=([], None))
+    if not urgent:
+        solver.task = None
+        data.exhaust_agent = []
+        data.operators["机械师"].exhaust_require = False
+    plan = solver._plan_exhaust_support(["机械师"], urgent=urgent)
+    assert plan == {"meeting": ["能天使"]}
+    assert solver._coordination_support_valid(plan, ["机械师"])
+    blocked = {"room_2_2": ["苍苔"], "contact": ["絮雨"]}
+    assert not solver._coordination_support_valid(blocked, ["机械师"])
+    data.mood_model.observe("苍苔", 24, now)
+    assert solver._coordination_support_valid(blocked, ["机械师"])
+    # 达到个人上限后床位可直接使用，无需再安排交接。
+    assert solver._plan_exhaust_support(["机械师"], urgent=urgent) == {}

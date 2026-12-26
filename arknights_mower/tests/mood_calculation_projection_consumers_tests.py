@@ -209,7 +209,7 @@ def test_real_recall_forecast_uses_projected_model_without_rate_history(
 
 
 @pytest.mark.parametrize("explicit", [False, True])
-def test_recall_only_predicts_explicit_group_recovery(
+def test_recall_checks_current_group_mood_without_forecasting_completion(
     recall_solver, monkeypatch, explicit
 ):
     from arknights_mower.utils.exhaust_replacement import plan_exhaust_support
@@ -219,6 +219,8 @@ def test_recall_only_predicts_explicit_group_recovery(
     now = datetime.now()
     data.operators["能天使"].mood = 0
     data.operators["絮雨"].rest_in_full = explicit
+    # 距回满不足一次进房的提前量，仍不能通过当前的首次提交检查。
+    data.operators["絮雨"].mood = 23.99
     enable(data, now, monkeypatch)
     data.runtime_conf.group_rest_in_full_on_mood_gap = True
     deadline = Operators.calculated_mood_deadline
@@ -239,7 +241,7 @@ def test_recall_only_predicts_explicit_group_recovery(
     assert recall_can_sustain(
         data, data, ["苍苔"], ["能天使"], urgent=True, now=now
     ) is (not explicit)
-    assert set(queried) == ({"絮雨"} if explicit else set())
+    assert not queried
     assert data.operators["苍苔"].is_resting()
     assert data.operators["絮雨"].is_resting()
 
