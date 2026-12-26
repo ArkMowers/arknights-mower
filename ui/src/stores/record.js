@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
 import axios from 'axios'
 
 const moodApi = import.meta.env.VITE_MOOD_HISTORY_API || import.meta.env.VITE_HTTP_URL || ''
@@ -9,6 +10,16 @@ export const useRecordStore = defineStore('record', () => {
     const response = await axios.get(`${mainApi}/record/getMoodRatios`, {
       params: { include_work_rest: includeWorkRest }
     })
+    // Both pages replace complete reports. Skip the chart's deep watch on the
+    // sample arrays while keeping dataset replacement and visibility reactive.
+    for (const group of Array.isArray(response.data) ? response.data : []) {
+      const chart = group?.moodData
+      if (Array.isArray(chart?.labels)) markRaw(chart.labels)
+      if (!Array.isArray(chart?.datasets)) continue
+      for (const dataset of chart.datasets) {
+        if (Array.isArray(dataset?.data)) markRaw(dataset.data)
+      }
+    }
     return response.data
   }
 
