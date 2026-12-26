@@ -47,11 +47,11 @@ def batch(monkeypatch, offline_maintenance):
     )
 
 
-def switches(ui, count=2):
+def switches(ui, count=2, *, product="gold"):
     tasks = [
         ui.scheduling.SchedulerTask(
             task_type=ui.scheduling.TaskTypes.SWITCH_PRODUCT,
-            meta_data=f"room_{index}_2,gold",
+            meta_data=f"room_{index}_2,{product}",
         )
         for index in range(1, count + 1)
     ]
@@ -99,6 +99,94 @@ def observe(ui, waits):
         side_effect=lambda item, **kwargs: events.append(("change", item["room"]))
     )
     return events
+
+
+@pytest.mark.parametrize("before_arrangement", [False, True])
+@pytest.mark.parametrize("protect_second", [False, True])
+def test_partial_gold_switch_replans_only_unstarted_orders(
+    batch, before_arrangement, protect_second
+):
+    ui = batch
+    solver = ui.solver
+    kinds = ui.scheduling.TaskTypes
+    tasks = switches(ui, product="exp3")
+    if before_arrangement:
+        solver.task = ui.scheduling.SchedulerTask(task_type=kinds.SHIFT_OFF)
+    # 同时刻、相同计划的任务可以判等，先放可能需要保留的另一站。
+    second = order(ui, 3600)
+    second.meta_data = "room_2_1"
+    if protect_second:
+        second.run_order_restore_pending = True
+    pending = order(ui, 3600)
+    solver.op_data.run_order_rooms = {pending.meta_data: {}, second.meta_data: {}}
+    solver.op_data.update_facility_state = MagicMock()
+    solver._survey_manufacture_switch = lambda room, target: {
+        "room": room,
+        "facility": "manufacture",
+        "current_product": "gold",
+        "target_product": target,
+        "needs_switch": True,
+        "drone_count": 0,
+        "available_drones": 0,
+    }
+    solver._execute_manufacture_acceleration = MagicMock()
+    solver._open_manufacture_product_detail = MagicMock()
+    solver._manufacture_is_idle = MagicMock(return_value=True)
+    solver.read_manufacture_product = MagicMock(side_effect=["gold", "exp3", "gold"])
+    solver._select_manufacture_product = MagicMock(
+        side_effect=[None, ui.base.RecognizeError("第二站未出现确认画面")]
+    )
+
+    with pytest.raises(ui.base.ProductSwitchFailed, match="第二站未出现确认画面"):
+        solver.switch_base_products(tasks, before_arrangement=before_arrangement)
+
+    assert all(task is not tasks[0] for task in solver.tasks)
+    assert any(task is tasks[1] for task in solver.tasks)
+    assert all(task is not pending for task in solver.tasks)
+    assert any(task is second for task in solver.tasks) == protect_second
+    expected = (
+        [pending.meta_data] if protect_second else [pending.meta_data, second.meta_data]
+    )
+    assert (
+        sorted(t.meta_data for t in solver.tasks if t.type == kinds.REFRESH_TIME)
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "initial,target,actual,refresh",
+    [
+        ("exp3", "gold", "gold", True),
+        ("gold", "exp3", "gold", False),
+        ("exp3", "orirock", "orirock", False),
+        ("gold", "gold", "gold", False),
+    ],
+)
+def test_only_verified_gold_line_changes_refresh_orders(
+    batch, initial, target, actual, refresh
+):
+    ui = batch
+    solver = ui.solver
+    pending = order(ui, 3600)
+    solver.op_data.run_order_rooms = {pending.meta_data: {}}
+    solver.op_data.update_facility_state = MagicMock()
+    solver._open_manufacture_product_detail = MagicMock()
+    solver.read_manufacture_product = MagicMock(side_effect=[initial, actual])
+    solver._select_manufacture_product = MagicMock()
+    solver._fill_manufacture_queue = MagicMock()
+    observation = {"room": "room_3_1", "target_product": target}
+    if actual != target:
+        with pytest.raises(ui.base.RecognizeError, match="产物切换校验失败"):
+            solver._change_manufacture_product(observation, direct=True)
+    else:
+        solver._change_manufacture_product(observation, direct=True)
+
+    if refresh:
+        assert len(solver.tasks) == 1
+        assert solver.tasks[0].type == ui.scheduling.TaskTypes.REFRESH_TIME
+        assert solver.tasks[0].meta_data == pending.meta_data
+    else:
+        assert solver.tasks == [pending]
 
 
 def test_surveys_all_then_finishes_smallest_remainder_station_first(batch):

@@ -16854,6 +16854,11 @@ class BaseSchedulerSolver(
                 f"{MANUFACTURE_PRODUCTS[observation['target_product']].name}，"
                 f"实际{MANUFACTURE_PRODUCTS[final_product].name}"
             )
+        # 后续站可能切换失败，先按已确认的赤金线变化作废旧预约，由调度统一读单。
+        if "gold" in (current_product, final_product):
+            op_data = getattr(self, "op_data", None)
+            for room in getattr(op_data, "run_order_rooms", ()):
+                self.refresh_run_order_time(room, reason="赤金生产线变化")
         self._update_product_switch_log(observation["room"], "completed")
 
     def _open_trade_product_detail(self, room: str):
@@ -23198,8 +23203,9 @@ class BaseSchedulerSolver(
                 )
             )
 
-    def refresh_run_order_time(self, room):
-        logger.debug("检测到插拔房间人员变动！")
+    def refresh_run_order_time(self, room, *, reason="实际驻员变化"):
+        """只替换尚未执行的预约，保留换人、恢复和维护中的任务。"""
+        logger.debug("检测到%s，检查 %s 的跑单时间", reason, room)
         for pending in task_view(self.tasks, TaskScope.REPLAN):
             if pending.type != TaskTypes.RUN_ORDER or pending.meta_data != room:
                 continue
@@ -23214,9 +23220,10 @@ class BaseSchedulerSolver(
                 )
             ):
                 return
-            self.tasks.remove(pending)
+            # 同一时刻的不同站可能判等，按对象移除，避免误删同秒的原班恢复。
+            self.tasks[:] = [task for task in self.tasks if task is not pending]
             self._queue_order_refresh(room)
-            logger.info("实际驻员变化，重新读取 %s 的跑单时间", room)
+            logger.info("%s，重新读取 %s 的跑单时间", reason, room)
             return
 
     def _retain_dorm_recovery_plan(self, room):
