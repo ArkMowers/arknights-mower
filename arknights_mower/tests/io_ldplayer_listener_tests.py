@@ -28,11 +28,11 @@ def ipv4(port, address="127.0.0.1", pid=224, state=2):
     )
 
 
-def ipv6(port, address="::1", pid=224, state=2):
+def ipv6(port, address="::1", pid=224, state=2, scope=0):
     return struct.pack(
         "<16sII16sIIII",
         socket.inet_pton(socket.AF_INET6, address),
-        0,
+        socket.htonl(scope),
         socket.htons(port),
         bytes(16),
         0,
@@ -82,6 +82,13 @@ def host(tmp_path, monkeypatch):
 def add_target(host, serial):
     host.transport.states[serial] = "device"
     host.transport.boot_ids[serial] = CHOSEN_BOOT
+
+
+def test_ipv6_scope_and_port_use_network_byte_order(host):
+    host.v6 = [ipv6(17101, "fe80::1", scope=12)]
+    assert server_process.windows_process_listeners(224, remaining=lambda: 3) == [
+        ("fe80::1%12", 17101)
+    ]
 
 
 def test_only_selected_vm_listeners_can_supply_drifted_endpoints(host):

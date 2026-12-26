@@ -129,7 +129,7 @@ def windows_process_listeners(pid, *, remaining):
         if row.state == 2 and row.pid == pid:
             host = socket.inet_ntop(socket.AF_INET6, bytes(row.local_address))
             if row.local_scope:
-                host += f"%{row.local_scope}"
+                host += f"%{socket.ntohl(row.local_scope)}"
             listeners.append((host, socket.ntohs(row.local_port & 0xFFFF)))
     remaining()
     return listeners
