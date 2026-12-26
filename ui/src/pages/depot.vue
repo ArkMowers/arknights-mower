@@ -1176,7 +1176,17 @@
 import { smoothScrollIntoView } from '@/utils/smoothScroll'
 defineOptions({ name: 'DepotPage' })
 
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue'
+import {
+  computed,
+  inject,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  provide,
+  reactive,
+  ref,
+  watch
+} from 'vue'
 import { storeToRefs } from 'pinia'
 import { useMessage } from 'naive-ui'
 import { use } from 'echarts/core'
@@ -1696,40 +1706,41 @@ function deltaClassFor(name) {
 /** 迷你趋势线最多看最近这么多次扫描：它是 88×24 的装饰，不需要整份历史。 */
 const SPARKLINE_SNAPSHOTS = 120
 
-/**
- * 卡片右下角的迷你趋势线。
- *
- * 只算当前筛选结果里的条目，且只喂最近一段快照：网格渲染的就是这一批，按全部物品 +
- * 整份历史算，等于每次筛选都替几百个看不见的卡片重跑几十万次查找（历史可以到三千条）。
- * 详情抽屉里的曲线不受影响，那里仍然用完整历史。
- */
+// 卡片按物品名读取折线。排序和筛选只改变显示的卡片，共用同一段历史。
+// 时间和完整标记只读一次，保留物品字典的响应性，按需计算每条折线。
 const sparklines = computed(() => {
-  const res = {}
-  if (history.value.length < 2) return res
+  const recent = usableSnapshots(history.value.slice(-SPARKLINE_SNAPSHOTS)).map(
+    ({ at, complete, items }) => ({ at, complete, items })
+  )
+  if (recent.length < 2) return {}
 
-  const recent = history.value.slice(-SPARKLINE_SNAPSHOTS)
-  for (const item of sortedItems.value) {
-    const points = buildItemHistory(recent, item.name)
-    if (points.length < 2) continue
-
-    const values = points.map((p) => p.value)
-    const min = Math.min(...values)
-    const max = Math.max(...values)
-    const span = max - min || 1
-    const width = 88
-    const height = 24
-    const padding = 2
-
-    const coords = values.map((val, idx) => {
-      const x = padding + (idx / (values.length - 1)) * (width - padding * 2)
-      const y = height - padding - ((val - min) / span) * (height - padding * 2)
-      return `${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`
-    })
-
-    res[item.name] = coords.join(' ')
+  const lines = Object.create(null)
+  for (const { name } of allItems.value) {
+    lines[name] = computed(() => sparklinePoints(recent, name))
   }
-  return res
+  return reactive(lines)
 })
+
+function sparklinePoints(recent, name) {
+  const points = buildItemHistory(recent, name)
+  if (points.length < 2) return undefined
+
+  const values = points.map((p) => p.value)
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const span = max - min || 1
+  const width = 88
+  const height = 24
+  const padding = 2
+
+  const coords = values.map((val, idx) => {
+    const x = padding + (idx / (values.length - 1)) * (width - padding * 2)
+    const y = height - padding - ((val - min) / span) * (height - padding * 2)
+    return `${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`
+  })
+
+  return coords.join(' ')
+}
 
 // 数据新鲜度与过期检查
 const freshness = computed(() => {

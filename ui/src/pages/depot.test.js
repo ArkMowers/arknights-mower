@@ -305,6 +305,122 @@ describe('depot page preference persistence', () => {
   })
 })
 
+describe('depot card sparklines', () => {
+  function points(name) {
+    const card = node('article', (item) =>
+      descendants(item).some((child) => child.props.title === name)
+    )
+    return descendants(card).find((item) => item.type === 'polyline')?.props.points
+  }
+
+  it('reuses visible item histories across sorting, filtering and preference acknowledgements', async () => {
+    saved.baseline = { ...DEFAULT_BASELINE_CONFIG }
+    const read = vi.fn(() => 50)
+    state.depot.history.unshift({
+      at: 50,
+      items: {
+        get 龙门币() {
+          return read()
+        },
+        合成玉: 100
+      }
+    })
+    mount()
+    await settle()
+
+    expect(points('龙门币')).toBe('2,22 44,15.3 86,2')
+    expect(read).toHaveBeenCalled()
+    read.mockClear()
+    node('select').props['onUpdate:value']('count-asc')
+    await settle()
+    expect(saved.view.sortMode).toBe('count-asc')
+    expect(content(node('article'))).toContain('龙门币')
+    const stock = node('radio-group', (item) => item.props.name === 'stockFilter')
+    stock.props['onUpdate:value']('favorite')
+    await settle()
+    expect(descendants(root).filter((item) => item.type === 'article')).toHaveLength(1)
+    stock.props['onUpdate:value']('all')
+    await settle()
+    expect(points('龙门币')).toBe('2,22 44,15.3 86,2')
+    expect(points('合成玉')).toBe('2,22 44,2 86,2')
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('reads a hidden item only when it becomes visible, using the latest history', async () => {
+    saved.baseline = { ...DEFAULT_BASELINE_CONFIG }
+    saved.view.stockFilter = 'favorite'
+    mount()
+    await settle()
+    const read = vi.fn(() => 1200)
+    state.depot.history.unshift({
+      at: 50,
+      items: {
+        get 合成玉() {
+          return read()
+        }
+      }
+    })
+    await settle()
+    expect(read).not.toHaveBeenCalled()
+    node('radio-group', (item) => item.props.name === 'stockFilter').props['onUpdate:value']('all')
+    await settle()
+    expect(points('合成玉')).toBe('2,2 44,22 86,22')
+    expect(read).toHaveBeenCalled()
+  })
+
+  it('tracks replacement, missing keys and explicit nulls at unchanged timestamps', async () => {
+    mount()
+    await settle()
+    expect(points('龙门币')).toBe('2,22 86,2')
+    state.depot.history = [
+      { at: 100, items: { 龙门币: 300 } },
+      { at: 200, items: { 龙门币: 200 } }
+    ]
+    await settle()
+    expect(points('龙门币')).toBe('2,2 86,22')
+    const first = state.depot.history[0]
+    delete first.items.龙门币
+    await settle()
+    expect(points('龙门币')).toBeUndefined()
+    first.items.龙门币 = 200
+    await settle()
+    expect(points('龙门币')).toBe('2,22 86,22')
+    first.items.龙门币 = null
+    first.complete = true
+    await settle()
+    expect(points('龙门币')).toBeUndefined()
+    delete first.items.龙门币
+    await settle()
+    expect(points('龙门币')).toBe('2,22 86,2')
+  })
+
+  it('updates a derived line when its first source appears or a saved value overrides it', async () => {
+    state.depot.report.depot[0]['A 常用资源']['玉+卷'] = { number: 1, sort: 3 }
+    state.depot.history[0] = { at: 100, items: {} }
+    mount()
+    await settle()
+    expect(points('玉+卷')).toBeUndefined()
+    const items = state.depot.history[0].items
+    items.合成玉 = 1200
+    await settle()
+    expect(points('玉+卷')).toBe('2,2 86,22')
+    items['玉+卷'] = 0
+    await settle()
+    expect(points('玉+卷')).toBe('2,22 86,2')
+  })
+
+  it('slices raw snapshots before validation and keeps the full series in the drawer', async () => {
+    const [first, last] = state.depot.history
+    state.depot.history = [first, ...Array.from({ length: 119 }, () => ({})), last]
+    mount()
+    await settle()
+    expect(points('龙门币')).toBeUndefined()
+    node('article', (item) => content(item).includes('龙门币')).props.onClick()
+    await settle()
+    expect(node('chart').props.option.series[0].data).toEqual([100, 200])
+  })
+})
+
 describe('depot derived item trends', () => {
   const expectedSeries = {
     '玉+卷': [0.1, 1.1],
