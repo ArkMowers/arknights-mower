@@ -1,6 +1,7 @@
 """Exercise log eviction through live messages and reconnect snapshots."""
 
 import json
+import sys
 
 import pytest
 
@@ -101,3 +102,30 @@ def test_exact_byte_budget_includes_escaped_text_and_record_separator():
         for row in rows:
             stream.publish(row)
         assert [row["seq"] for row in snapshot(stream)["records"]] == expected
+
+
+@pytest.mark.parametrize("close_first", [True, False])
+def test_evicted_wait_bursts_release_storage_while_one_wait_survives(close_first):
+    stream = LogStream(history_limit=9)
+    for i in range(9):
+        stream.publish(facility(str(i)))
+    survivor = parent("8")
+    for i in range(8):
+        for _ in range(200):
+            stream.publish({"msg": "Scene 9: waiting", "parent": parent(str(i))})
+        stream.publish({"msg": "Scene 9: waiting", "parent": survivor})
+        closing = {"msg": "Scene 201: ended", "parent": survivor}
+        for row in (closing, "next") if close_first else ("next", closing):
+            stream.publish(row)
+
+    records = snapshot(stream)["records"]
+    assert [row["msg"] for row in records if row.get("parent") == survivor] == [
+        "Scene 9: waiting",
+        "Scene 201: ended",
+    ] * 8
+    waits = stream._history.closed_waits
+    assert len(waits) == 8
+    assert all(len(starts) == 1 for starts in waits.values())
+    if sys.implementation.name == "cpython":
+        small_table = sys.getsizeof(dict.fromkeys(range(8)))
+        assert max(map(sys.getsizeof, waits.values())) <= small_table

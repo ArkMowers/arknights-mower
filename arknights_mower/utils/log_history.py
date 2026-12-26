@@ -316,8 +316,12 @@ class LogHistory:
             wait_scene = number if number in _WAIT_SCENES else None
             if wait_scene != self.wait_scene:
                 if self.open_waits:
-                    self.closed_waits[seq] = self.open_waits
-                    self.wait_ends.update((start, seq) for start in self.open_waits)
+                    # Rebuild from live starts because earlier groups may have expired.
+                    starts = {}
+                    for start, owner in self.open_waits.items():
+                        starts[start] = owner
+                        self.wait_ends[start] = seq
+                    self.closed_waits[seq] = starts
                     self.open_waits = {}
                 self.wait_scene = wait_scene
             if wait_scene is not None:
@@ -337,9 +341,14 @@ class LogHistory:
         self.open_waits.pop(seq, None)
         end = self.wait_ends.pop(seq, None)
         if end in self.closed_waits:
-            del self.closed_waits[end][seq]
-            if not self.closed_waits[end]:
+            starts = self.closed_waits[end]
+            del starts[seq]
+            if not starts:
                 del self.closed_waits[end]
+            elif len(starts).bit_count() == 1:
+                # Closed sets only shrink. Compact at powers of two so a few
+                # surviving starts cannot retain a whole burst's hash table.
+                self.closed_waits[end] = dict(starts.items())
         if not entry.weights:
             del self.groups[group]
             for key in entry.operations:
