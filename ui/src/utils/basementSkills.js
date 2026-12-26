@@ -1,4 +1,5 @@
 import { pinyin_match } from './common'
+import { skillDescriptionMatcher, skillSearchText } from './basementSkillSearch'
 
 export const ownershipLabels = { owned: '已拥有', unowned: '未拥有' }
 export const skillStatusLabels = {
@@ -63,14 +64,16 @@ function matches(text, query, precision) {
 export function filterBasementSkills(items, filters) {
   const name = (filters.name || '').trim()
   const description = (filters.description || '').trim()
+  const { facility, status } = filters
+  const matchSkill = !name && description && skillDescriptionMatcher(items, description)
   return items.flatMap((item) => {
     if (!matches(item.avatar, name, 'start')) return []
     if (filters.ownership && filters.ownership !== item.ownership) return []
     const childSkill = item.childSkill.filter(
       (skill) =>
-        (!filters.facility || skill.roomType === filters.facility) &&
-        (!filters.status || skill.status === filters.status) &&
-        matches(`${skill.skillname} ${skill.des.replace(/<[^>]*>/g, '')}`, description, 'every')
+        (!facility || skill.roomType === facility) &&
+        (!status || skill.status === status) &&
+        (matchSkill ? matchSkill(skill) : matches(skillSearchText(skill), description, 'every'))
     )
     return childSkill.length ? [{ ...item, childSkill, span: childSkill.length }] : []
   })
