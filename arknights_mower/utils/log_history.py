@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 ID_ONLY_LOG_PARENT_TYPES = (
     "depot-scan",
@@ -61,7 +61,7 @@ def _parent_reference(record):
     return None
 
 
-def _semantic_evidence(record):
+def _semantic_evidence(record, scene):
     return (
         any(
             key in record
@@ -70,7 +70,7 @@ def _semantic_evidence(record):
         or record.get("level") not in (None, "INFO")
         or isinstance(record.get("parent"), dict)
         and record["parent"].get("type") == "recruitment-slot"
-        or _SCENE.search(record_text(record)) is not None
+        or scene is not None
     )
 
 
@@ -169,6 +169,15 @@ def _event_spec(record):
     return (kind, identifier), signature, event["anchor"]
 
 
+class _Group:
+    __slots__ = ("weights", "details", "operations")
+
+    def __init__(self):
+        self.weights = {}
+        self.details = None
+        self.operations = []
+
+
 class LogHistory:
     def __init__(self, limit, detail_limit, source_limit, byte_limit, envelope_bytes):
         self.limit = max(0, limit)
@@ -176,21 +185,21 @@ class LogHistory:
         self.source_limit = max(0, source_limit)
         self.byte_limit = max(envelope_bytes, byte_limit)
         self.envelope_bytes = envelope_bytes
-        self.records = OrderedDict()
+        self.records = {}
         self.groups = OrderedDict()
         self.operations = {}
         self.pending = {}
-        self.owners = {}
-        self.protected = set()
-        self.weights = {}
+        # Ordinary details expire in arrival order, both globally and per group.
+        self.details = OrderedDict()
         self.weight = 0
+        self.open_waits = {}
+        # Index waits in both directions so either endpoint can expire first.
         self.closed_waits = {}
-        self.open_waits = []
+        self.wait_ends = {}
         self.wait_scene = None
 
-    def _parent_owner(self, record):
+    def _parent_owner(self, record, reference):
         parent = record.get("parent")
-        reference = _parent_reference(record)
         if reference is None:
             return None
         operation = self.operations.get(reference[:2])
@@ -247,7 +256,7 @@ class LogHistory:
         seq = record["seq"]
         spec = _event_spec(record)
         reference = _parent_reference(record)
-        group = self._parent_owner(record)
+        group = self._parent_owner(record, reference)
         event = record.get("event")
         if (
             isinstance(event, dict)
@@ -269,102 +278,114 @@ class LogHistory:
                     group, spec, reference = None, None, None
             elif group is None:
                 group = self._pending_anchor_owner(spec, event)
+        text = record_text(record)
+        scene = _SCENE.search(text)
+        # Default JSON escapes non-ASCII characters, so lengths are byte counts.
+        weight = len(json.dumps(record)) + len(json.dumps(text)) - 2
         if group is None:
             group = seq
-            self.groups[group] = []
-        self.groups[group].append(seq)
-        self.owners[seq] = group
+            self.groups[group] = _Group()
+        entry = self.groups[group]
         self.records[seq] = record
+        entry.weights[seq] = weight
+        self.weight += weight
         if spec is not None and spec[2] and spec[0] not in self.operations:
             self.operations[spec[0]] = (group, spec[1], event)
-            self.pending = {
-                ref: owner
-                for ref, owner in self.pending.items()
-                if owner != group or ref[:2] != spec[0]
-            }
-            if group in self.records and not _semantic_evidence(self.records[group]):
-                self.protected.discard(group)
+            entry.operations.append(spec[0])
+            if self.pending:
+                self.pending = {
+                    ref: owner
+                    for ref, owner in self.pending.items()
+                    if owner != group or ref[:2] != spec[0]
+                }
         if reference is not None and reference[:2] not in self.operations:
             # Context is bound before actual entry. Reserve its quota without
             # inventing an anchor or changing how these sources are displayed.
             self.pending[reference] = group
-        scene = _SCENE.search(record_text(record))
-        # Keep semantic evidence verbatim. Only ordinary diagnostics are disposable.
-        if (seq == group and reference is None) or _semantic_evidence(record):
-            self.protected.add(seq)
+
+        # An early detail already has a reference even before its anchor arrives.
+        if (seq != group or reference is not None) and not _semantic_evidence(
+            record, scene
+        ):
+            if entry.details is None:
+                entry.details = deque()
+            entry.details.append(seq)
+            self.details[seq] = group
         if scene:
             number = scene[1] + scene[2].lstrip("0")
             wait_scene = number if number in _WAIT_SCENES else None
             if wait_scene != self.wait_scene:
-                self.closed_waits.update((start, seq) for start in self.open_waits)
-                self.open_waits = []
+                if self.open_waits:
+                    self.closed_waits[seq] = self.open_waits
+                    self.wait_ends.update((start, seq) for start in self.open_waits)
+                    self.open_waits = {}
                 self.wait_scene = wait_scene
             if wait_scene is not None:
-                self.open_waits.append(seq)
-        # Count the exact default JSON encoding of records and legacy data together.
-        weight = (
-            len(json.dumps(record).encode("utf-8"))
-            + len(json.dumps(record_text(record)).encode("utf-8"))
-            - 2
-        )
-        self.weights[seq] = weight
-        self.weight += weight
-        before = set(self.records)
-        self._trim()
-        return sorted(before - self.records.keys())
+                self.open_waits[seq] = group
 
-    def _drop(self, seq):
-        group = self.owners.pop(seq)
-        self.groups[group].remove(seq)
+        return self._trim(group)
+
+    def _drop(self, group, seq, evicted):
+        entry = self.groups[group]
         del self.records[seq]
-        self.weight -= self.weights.pop(seq)
-        self.protected.discard(seq)
-        if not self.groups[group]:
+        self.weight -= entry.weights.pop(seq)
+        evicted.append(seq)
+        if seq in self.details:
+            del self.details[seq]
+            # Both budgets and whole-group removal drop details oldest first.
+            entry.details.popleft()
+        self.open_waits.pop(seq, None)
+        end = self.wait_ends.pop(seq, None)
+        if end in self.closed_waits:
+            del self.closed_waits[end][seq]
+            if not self.closed_waits[end]:
+                del self.closed_waits[end]
+        if not entry.weights:
             del self.groups[group]
-            self.operations = {
-                key: value
-                for key, value in self.operations.items()
-                if value[0] != group
-            }
-            self.pending = {
-                key: owner for key, owner in self.pending.items() if owner != group
-            }
+            for key in entry.operations:
+                del self.operations[key]
+            if self.pending:
+                self.pending = {
+                    key: owner for key, owner in self.pending.items() if owner != group
+                }
 
-    def _drop_group(self, group):
-        for seq in list(self.groups[group]):
-            self._drop(seq)
+    def _drop_group(self, group, evicted):
+        for seq in list(self.groups[group].weights):
+            self._drop(group, seq, evicted)
 
     def _over_budget(self):
         # Each extra record adds ', ' in records and escaped '\n' in data.
         size = self.envelope_bytes + self.weight + 4 * max(0, len(self.records) - 1)
         return len(self.records) > self.source_limit or size > self.byte_limit
 
-    def _trim(self):
-        while len(self.groups) > self.limit:
-            self._drop_group(next(iter(self.groups)))
-        for members in list(self.groups.values()):
-            details = [seq for seq in members if seq not in self.protected]
-            for seq in details[: max(0, len(details) - self.detail_limit)]:
-                self._drop(seq)
-        for seq in list(self.records):
-            if not self._over_budget():
-                break
-            if seq not in self.protected:
-                self._drop(seq)
-        while self.groups and self._over_budget():
-            self._drop_group(next(iter(self.groups)))
-        # A removed closing scene must not turn a retained historical wait active.
-        changed = True
-        while changed:
-            changed = False
-            for start, end in list(self.closed_waits.items()):
-                if start in self.records and end not in self.records:
-                    spec = _event_spec(self.records[start])
-                    if spec is not None and spec[2]:
-                        self._drop_group(self.owners[start])
-                    else:
-                        self._drop(start)
-                    changed = True
+    def _trim(self, group):
+        evicted = []
+        if len(self.groups) > self.limit:
+            self._drop_group(next(iter(self.groups)), evicted)
+        if group in self.groups:
+            details = self.groups[group].details
+            if details and len(details) > self.detail_limit:
+                self._drop(group, details[0], evicted)
+        while self._over_budget():
+            if self.details:
+                seq = next(iter(self.details))
+                self._drop(self.details[seq], seq, evicted)
+            else:
+                self._drop_group(next(iter(self.groups)), evicted)
+
+        # Only after applying all budgets, follow removed scene transitions.
+        # Further evictions extend this queue, including waits in other groups.
+        for end in evicted:
+            waits = self.closed_waits.pop(end, None)
+            if not waits:
+                continue
+            for start, owner in waits.items():
                 if start not in self.records:
-                    del self.closed_waits[start]
-        self.open_waits = [seq for seq in self.open_waits if seq in self.records]
+                    continue
+                spec = _event_spec(self.records[start])
+                if spec is not None and spec[2]:
+                    self._drop_group(owner, evicted)
+                else:
+                    self._drop(owner, start, evicted)
+        evicted.sort()
+        return evicted

@@ -86,7 +86,8 @@ class LogStream:
             record["seq"] = self._next_seq
             self._next_seq += 1
             evicted = self._history.append(record)
-            self._broadcast(self._message([record], evicted=evicted))
+            if self._subscriptions:
+                self._broadcast(self._message([record], evicted=evicted))
 
     def broadcast(self, message):
         with self._lock:
