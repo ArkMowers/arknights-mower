@@ -33,8 +33,7 @@ def _digit_templates():
             _normalize(cv2.inRange(template, low + weight * (high - low), 255))
             for weight in (0.3, 0.4, 0.5, 0.6, 0.7)
         )
-    pixels, ratios = map(np.asarray, zip(*glyphs))
-    return pixels, ratios
+    return _digit_scorer(glyphs, capacity=64)
 
 
 @lru_cache(maxsize=1)
@@ -51,21 +50,34 @@ def _overview_digit_templates():
             if cell.max() < 180:
                 return None
             glyphs.extend(_normalize(cv2.inRange(cell, t, 255)) for t in (75, 120, 165))
-    return tuple(map(np.asarray, zip(*glyphs)))
+    # 总览同屏最多五行倒计时，笔画边缘的亮度变化也会产生不同的二值字形。
+    return _digit_scorer(glyphs, capacity=512)
+
+
+def _digit_scorer(glyphs, *, capacity):
+    pixels, ratios = map(np.asarray, zip(*glyphs))
+
+    # 每套模板独立复用相同二值字形的评分。心情、计时和份数各自判断误差与分差。
+    @lru_cache(maxsize=capacity)
+    def score(shape, data):
+        ink = np.frombuffer(data, np.uint8).reshape(shape)
+        glyph, ratio = _normalize(ink)
+        error = np.mean((pixels - glyph) ** 2, axis=(1, 2))
+        error += 0.25 * np.minimum(np.abs(np.log(ratios / ratio)), 0.4)
+        scores = error.reshape(10, -1).min(axis=1)
+        best, second = np.argsort(scores)[:2]
+        return str(best), scores[best], scores[second] - scores[best]
+
+    return score
 
 
 def _match_digit(ink, max_error, min_gap, *, overview=False):
-    templates = _overview_digit_templates() if overview else _digit_templates()
-    if templates is None:
+    score = _overview_digit_templates() if overview else _digit_templates()
+    if score is None:
         return None
-    pixels, ratios = templates
-    glyph, ratio = _normalize(ink)
-    error = np.mean((pixels - glyph) ** 2, axis=(1, 2))
-    error += 0.25 * np.minimum(np.abs(np.log(ratios / ratio)), 0.4)
-    scores = error.reshape(10, -1).min(axis=1)
-    best, second = np.argsort(scores)[:2]
-    if scores[best] <= max_error and scores[second] - scores[best] >= min_gap:
-        return str(best)
+    digit, error, gap = score(ink.shape, ink.tobytes())
+    if error <= max_error and gap >= min_gap:
+        return digit
 
 
 def _components(mask):
