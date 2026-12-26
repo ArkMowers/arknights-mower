@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from functools import lru_cache
 from typing import Optional
 
@@ -147,30 +148,47 @@ def get_mastery_requirement_error(char_id):
 
 def _dispatch_preview_validator(budget, calculate):
     """Check preview inputs before queue writes without building unused graphs."""
-    # Keep nonstandard recipes on the full calculation path.
-    if not all(
-        isinstance(output, str)
-        and all(
-            isinstance(child, str) and type(count) is int and count > 0
-            for child, count in costs.items()
+    from arknights_mower.utils import config
+
+    # Batch counts pass through float division. With machine-sized inputs
+    # and fan-out, each recipe layer can add up to 126 bits. Six layers
+    # leave headroom for direct costs, chip conversions and reserves.
+    # LMD fees are unbounded, so never expand them on the fast path.
+    if (
+        budget.formulas is None
+        or "4001" in budget.recipes
+        or max(budget.depths.values(), default=0) > 6
+        or not all(
+            isinstance(output, str)
+            and all(
+                isinstance(child, str)
+                and type(count) is int
+                and 0 < count <= sys.maxsize
+                for child, count in costs.items()
+            )
+            for output, (costs, _) in budget.recipes.items()
         )
-        for output, (costs, _) in budget.recipes.items()
     ):
         return calculate
 
-    checked_recipes = False
+    checked_fees = None
 
     def validate(budget, materials):
-        nonlocal checked_recipes
-        if checked_recipes and all(
-            type(row.get("count")) is int and isinstance(row.get("id"), str)
+        nonlocal checked_fees
+        operators = tuple(config.conf.fodder_operators)
+        if checked_fees == (budget.formulas, operators) and all(
+            isinstance(row, dict)
+            and isinstance(row.get("id"), str)
+            and type(row.get("count")) is int
+            and 0 < row["count"] <= sys.maxsize
             for row in materials
         ):
             return None
-        # Some callers catch ValueError locally. Only a successful preview
-        # establishes that the shared fee table is valid for this scan.
+        # Resource reload replaces the entries of this shared dictionary.
+        # Remember the inputs from before the call only if the preview succeeds.
+        formulas = budget.formulas.copy()
         summary = calculate(budget, materials)
-        checked_recipes = True
+        checked_fees = formulas, operators
         return summary
 
     return validate
@@ -283,9 +301,7 @@ def get_mastery_recommendations(
                     }
                 )
             targets = {}
-            # The final target covers every remaining stage and prerequisite.
-            # Admission below still charges only through the saved target.
-            for target in (3,) if for_dispatch else range(current + 1, 4):
+            for target in range(current + 1, 4):
                 selected = [s for s in stages if s["to_level"] - 7 <= target]
                 materials = [m for stage in selected for m in stage["needed_materials"]]
                 summary = (
@@ -319,8 +335,7 @@ def get_mastery_recommendations(
                     (entry["level"] for entry in module.get("levels", [])), default=1
                 )
                 module["targets"] = {}
-                first = max(1, module["max_level"]) if for_dispatch else 1
-                for target_level in range(first, module["max_level"] + 1):
+                for target_level in range(1, module["max_level"] + 1):
                     costs = module_materials(module, target_level)
                     materials = costs + (
                         promotion_materials(

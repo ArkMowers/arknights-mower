@@ -149,3 +149,84 @@ def test_failed_basic_preview_does_not_validate_recipe_fees(roster, monkeypatch)
     with pytest.raises(ValueError, match="invalid"):
         rec.auto_schedule_mastery_tasks(inventory={"成品": 2})
     normalize.assert_not_called()
+
+
+def test_unplanned_intermediate_target_failure_precedes_queue_write(
+    roster, monkeypatch
+):
+    data = rec.get_skill_data()
+    data["composite"]["x"]["pathway"][0]["count"] = -1
+    levels = data["characters"]["b"]["skills"][1]["levels"]
+    # This malformed recipe cancels the direct requirement for y at mastery
+    # two only. The extra y at mastery three would mask the missing supply.
+    levels[1]["materials"] = [{"id": "x", "count": 1}, {"id": "y", "count": 1}]
+    levels[2]["materials"] = [{"id": "y", "count": 1}]
+    normalize = Mock(return_value=[])
+    monkeypatch.setattr(mastery_db, "normalize_mastery_queue", normalize)
+    with pytest.raises(KeyError, match="y"):
+        rec.auto_schedule_mastery_tasks(inventory={"成品": 2})
+    normalize.assert_not_called()
+
+
+@pytest.mark.parametrize("source", ["direct", "chain", "fee"])
+def test_batch_overflow_precedes_queue_write(roster, monkeypatch, source):
+    from arknights_mower.data import workshop_formula
+
+    data = rec.get_skill_data()
+    levels = data["characters"]["b"]["skills"][1]["levels"]
+    if source == "direct":
+        levels[2]["materials"][0]["count"] = 10**309
+    elif source == "chain":
+        # Each input fits in a machine integer but the expanded amount overflows.
+        for i in range(19):
+            data["composite"][f"p{i}"] = {
+                "pathway": [{"id": f"p{i + 1}", "count": 10**18}]
+            }
+        levels[2]["materials"] = [{"id": "p0", "count": 1}]
+    else:
+        data["items"]["z"] = {"name": "昂贵材料"}
+        for item in ("4001", "z"):
+            data["composite"][item] = {"pathway": [{"id": "y", "count": 1}]}
+        monkeypatch.setitem(
+            workshop_formula,
+            "昂贵材料",
+            {"tab": "精英材料", "apCost": 1, "items": [], "goldCost": 10**309},
+        )
+        levels[2]["materials"] = [{"id": "z", "count": 1}]
+
+    normalize = Mock(return_value=[])
+    monkeypatch.setattr(mastery_db, "normalize_mastery_queue", normalize)
+    with pytest.raises(OverflowError):
+        rec.auto_schedule_mastery_tasks(inventory={"成品": 2})
+    normalize.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["recipe", "operators"])
+def test_fee_change_after_first_preview_precedes_queue_write(
+    roster, monkeypatch, change
+):
+    from arknights_mower.data import workshop_formula
+
+    formula = {"tab": "精英材料", "apCost": 1, "items": [], "goldCost": "invalid"}
+    if change == "operators":
+        monkeypatch.setattr(config.conf, "fodder_operators", ["瑕光"])
+        monkeypatch.setitem(workshop_formula, "测试配方", formula)
+    else:
+        monkeypatch.setitem(workshop_formula, "测试配方", {**formula, "goldCost": 1})
+
+    calculate = growth.calculate_growth_materials
+
+    def refresh(budget, materials):
+        result = calculate(budget, materials)
+        if change == "operators":
+            monkeypatch.setattr(config.conf, "fodder_operators", [])
+        else:
+            monkeypatch.setitem(workshop_formula, "测试配方", formula)
+        return result
+
+    normalize = Mock(return_value=[])
+    monkeypatch.setattr(growth, "calculate_growth_materials", refresh)
+    monkeypatch.setattr(mastery_db, "normalize_mastery_queue", normalize)
+    with pytest.raises(ValueError, match="invalid"):
+        rec.auto_schedule_mastery_tasks(inventory={"成品": 2})
+    normalize.assert_not_called()
