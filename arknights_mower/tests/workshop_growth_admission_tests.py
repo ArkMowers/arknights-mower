@@ -142,3 +142,22 @@ def test_fee_row_checks_numeric_ingredient_ids_even_when_stocked(order_case):
     # LMD fee is added to the budget.
     with pytest.raises(TypeError):
         prepared(case)
+
+
+def test_chip_ingredient_keeps_stocked_rows_for_mixed_id_checks(order_case):
+    case = order_case
+    case.plans = case.plans[:1]
+    case.goals.clear()
+    case.skills["items"][1] = case.skills["items"].pop("raw")
+    case.skills["characters"]["char_test"]["skills"][0]["levels"][0]["materials"] = [
+        {"id": "3213", "count": 1},
+        {"id": "other", "count": 1},
+    ]
+    case.formulas = {
+        "3213": {"tab": "精英材料", "costs": {"raw": 1}},
+        "book": {"tab": "技巧概要", "costs": {"other": 1}},
+    }
+    case.stock = {1: 1, "other": 1}
+    # Chips have no workshop fee, so only the material budget visits raw.
+    with pytest.raises(TypeError):
+        prepared(case)
