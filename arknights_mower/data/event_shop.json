@@ -1,0 +1,43 @@
+[
+  {
+    "activity": "未许之地",
+    "activity_id": "act47sre",
+    "start_ts": 1797364800,
+    "end_ts": 1798228799,
+    "reward_end_ts": 1798574399,
+    "entry_names": [
+      "天空生活展会",
+      "逃离哥伦比亚"
+    ],
+    "chapters": {
+      "normal": "天空生活展会",
+      "ex": "逃离哥伦比亚"
+    },
+    "chapter_windows": {
+      "normal": {
+        "startTs": 1797364800,
+        "endTs": 1798228799
+      },
+      "ex": {
+        "startTs": 1797364800,
+        "endTs": 1798228799
+      }
+    },
+    "operator_token_names": [
+      "天空盒的信物"
+    ],
+    "furniture_names": [
+      "“各退一步”",
+      "“送餐的车”",
+      "打蛋器停机坪",
+      "抗/导辐射遮阳帘",
+      "行星转椅"
+    ],
+    "token_ids": [
+      "act47side_token_bottle_rep_1"
+    ],
+    "token_icon_ids": [
+      "act47side_token_bottle"
+    ]
+  }
+]

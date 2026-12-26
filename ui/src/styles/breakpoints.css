@@ -1,0 +1,45 @@
+/* 页面尺寸、间距和响应式排版 */
+
+:root {
+  /* 断点值 */
+  --bp-mobile: 0;
+  --bp-tablet: 640px;
+  --bp-desktop: 1024px;
+  --bp-wide: 1400px;
+
+  /* 内容宽度 */
+  --content-width-default: 1200px;
+  --content-width-form: 600px;
+  --content-width-wide: 1400px;
+
+  /* 页面层级与摘要读数 */
+  --page-title-size: 24px;
+  --section-title-size: 16px;
+  --caption-size: 12px;
+  --metric-value-size: 28px;
+
+  /* 标准间距 */
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 12px;
+  --spacing-lg: 16px;
+  --spacing-xl: 24px;
+  --spacing-2xl: 32px;
+
+  /* 标准圆角 */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+
+  /* 页面内边距 */
+  --page-padding: var(--spacing-md);
+  --page-padding-mobile: var(--spacing-sm);
+}
+
+@media (max-width: 640px) {
+  :root {
+    --page-title-size: 20px;
+    --metric-value-size: 22px;
+  }
+}

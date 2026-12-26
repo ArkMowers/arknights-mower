@@ -1,0 +1,14 @@
+{% set ownership = namespace(marked=false) %}
+{% macro agent_name(name) -%}
+  {%- if name in unowned_names -%}
+    {%- set ownership.marked = true -%}
+    <strong style="color: #92400e; background-color: #fef3c7;">{{ name }}*</strong>
+  {%- else -%}
+    {{ name }}
+  {%- endif -%}
+{%- endmacro %}
+
+{% block results %}{% endblock %}
+{% if ownership.marked %}
+<p style="margin: 8px 0 0; font-size: 13px;">* 表示上次同步森空岛数据时未持有该干员。</p>
+{% endif %}
