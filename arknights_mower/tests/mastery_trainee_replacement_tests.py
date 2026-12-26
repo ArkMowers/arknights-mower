@@ -148,7 +148,7 @@ def test_candidate_dispatch_uses_removal_validation(monkeypatch, tmp_path, spare
     monkeypatch.setattr(
         mastery_recommendation,
         "get_mastery_recommendations",
-        lambda: {
+        lambda *, for_dispatch=False: {
             "has_data": True,
             "operators": [
                 {
