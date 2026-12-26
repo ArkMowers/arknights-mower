@@ -1,7 +1,8 @@
 """Generate the next missing recipe for one operator using shared live stock."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from itertools import chain
 from math import ceil
 
 from arknights_mower.utils.mastery_materials import MaterialBudget
@@ -11,6 +12,10 @@ def calculate_crafting_materials(budget, materials):
     """Include workshop fees in the same LMD requirement as direct growth costs."""
     materials = list(materials)
     fee = crafting_gold_cost(budget, materials, budget.formulas)
+    return _calculate_with_fee(budget, materials, fee)
+
+
+def _calculate_with_fee(budget, materials, fee):
     if fee:
         materials.append({"id": "4001", "count": fee})
     summary = budget.calculate(materials)
@@ -18,8 +23,8 @@ def calculate_crafting_materials(budget, materials):
     return summary
 
 
-def crafting_gold_cost(budget, materials, formulas=None):
-    """Charge missing recipe batches once, including their missing ingredients."""
+def crafting_fees(formulas):
+    """Resolve recipe fees once per planning pass."""
     if formulas is None:
         from arknights_mower.data import workshop_formula
 
@@ -29,7 +34,7 @@ def crafting_gold_cost(budget, materials, formulas=None):
     from arknights_mower.utils.workshop_recipes import operator_recipe_allowed
 
     blemishine = "瑕光" in config.conf.fodder_operators
-    fees = {
+    return {
         recipe.get("output_name", name): crafting_lmd_cost(
             recipe,
             "瑕光" if blemishine and operator_recipe_allowed("瑕光", recipe) else None,
@@ -37,30 +42,107 @@ def crafting_gold_cost(budget, materials, formulas=None):
         for name, recipe in formulas.items()
         if recipe.get("tab") in ("精英材料", "技巧概要")
     }
-    demand = Counter()
-    for material in materials:
-        demand[material["id"]] += material["count"]
-    direct = demand.copy()
-    pending = set(demand)
+
+
+def _crafting_order(pending, depths, string_ids):
+    """The caller adds ingredients to pending as each batch is expanded."""
+    if not string_ids:
+        # Keep the budget's comparison and error order for malformed IDs.
+        while pending:
+            iid = max(pending, key=lambda key: (depths.get(key, 0), key))
+            pending.remove(iid)
+            yield iid
+        return
+
+    layers = defaultdict(set)
+    while pending or layers:
+        for iid in pending:
+            layers[depths.get(iid, 0)].add(iid)
+        pending.clear()
+        yield from sorted(layers.pop(max(layers)), reverse=True)
+
+
+def _crafting_cost(budget, direct: Counter, fees):
+    """Expand only shortages, processing each ingredient after all its parents."""
+    string_ids = all(isinstance(iid, str) for iid in chain(direct, budget.depths))
+    pending = set(direct)
+    demand = direct.copy()
     total = 0
-    while pending:
-        iid = max(pending, key=lambda key: (budget.depths.get(key, 0), key))
-        pending.remove(iid)
+    supplied = True
+    can_prune = string_ids
+    for iid in _crafting_order(pending, budget.depths, string_ids):
         reserve = (
             max(0, budget.ingredient_reserves.get(iid, 0) - direct[iid])
             if demand[iid] > direct[iid]
             else 0
         )
         shortage = max(0, demand[iid] + reserve - budget.inventory.get(iid, 0))
-        if not shortage or iid.startswith("32") or iid not in budget.recipes:
+        if not shortage:
             continue
+        if iid.startswith("32") or iid not in budget.recipes:
+            supplied = False
+            continue
+        # Blue materials and books require the budget's whole-batch probes.
+        item = budget.items.get(iid, {})
+        if iid.startswith("330") or item.get("rarity") == 3:
+            supplied = False
         costs, output = budget.recipes[iid]
         batches = ceil(shortage / output)
-        total += batches * fees.get(budget.items.get(iid, {}).get("name", iid), 0)
+        total += batches * fees.get(item.get("name", iid), 0)
         for child, count in costs.items():
+            # Only positive integer costs can safely add to reservations.
+            # Leave malformed recipes to the full material budget.
+            if type(count) is not int or count <= 0:
+                can_prune = False
             demand[child] += count * batches
             pending.add(child)
-    return total
+    return total, supplied, can_prune
+
+
+def crafting_gold_cost(budget, materials, formulas=None):
+    """Charge missing recipe batches once, including their missing ingredients."""
+    fees = crafting_fees(formulas)
+    direct = Counter()
+    for material in materials:
+        direct[material["id"]] += material["count"]
+    return _crafting_cost(budget, direct, fees)[0]
+
+
+def crafting_shortages(budget, direct: Counter, fees):
+    """Check admission without rendering material rows for supplied projects."""
+    # For ordinary recipes the fee pass already checks the full demand against
+    # inventory, including direct reservations and ingredient floors. Only
+    # independent LMD can be checked separately from the expanded ingredients.
+    fee, supplied, can_prune = _crafting_cost(budget, direct, fees)
+    if not can_prune:
+        # A fee or a chip ingredient may only introduce mixed IDs during the
+        # full budget check. Keep every stocked row for the original comparisons.
+        materials = [{"id": iid, "count": n} for iid, n in direct.items()]
+        return _calculate_with_fee(budget, materials, fee)["missing"]
+    if (
+        supplied
+        and "4001" not in budget.depths
+        and fee + direct["4001"] <= budget.inventory.get("4001", 0)
+    ):
+        return []
+
+    # Retain stocked direct reservations anywhere in a missing recipe's chain.
+    needed = {
+        iid for iid, count in direct.items() if count > budget.inventory.get(iid, 0)
+    }
+    needed.add("4001")
+    pending = list(needed)
+    while pending:
+        recipe = budget.recipes.get(pending.pop())
+        if recipe:
+            for child in recipe[0]:
+                if child not in needed:
+                    needed.add(child)
+                    pending.append(child)
+    materials = [
+        {"id": iid, "count": count} for iid, count in direct.items() if iid in needed
+    ]
+    return _calculate_with_fee(budget, materials, fee)["missing"]
 
 
 def next_recipe(
