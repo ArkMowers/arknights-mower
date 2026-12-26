@@ -58,10 +58,11 @@ export function useLogViewport(root, { autoScroll, renderInputs }) {
     }
     const now = performance.now()
     if (
+      mutations.takeRecords().length ||
       !scrollLayout ||
       now - lastScroll > SCROLL_INPUT_GRACE_MS ||
-      mutations.takeRecords().length ||
       scrollLayout.width !== container.clientWidth ||
+      scrollLayout.rectWidth !== container.getBoundingClientRect().width ||
       scrollLayout.height !== container.scrollHeight ||
       scrollLayout.zoom !== logLayoutZoom(container)
     ) {
@@ -155,6 +156,7 @@ export function useLogViewport(root, { autoScroll, renderInputs }) {
     observer?.disconnect()
     observer = null
     container?.ownerDocument?.fonts?.removeEventListener?.('loadingdone', invalidateLayout)
+    container?.ownerDocument?.fonts?.removeEventListener?.('loadingerror', invalidateLayout)
     mutations?.disconnect()
     mutations = null
     invalidateLayout()
@@ -189,10 +191,11 @@ export function useLogViewport(root, { autoScroll, renderInputs }) {
         if (document?.documentElement) {
           mutations.observe(document.documentElement, {
             attributes: true,
-            attributeFilter: ['data-mower-theme', 'data-window-shell-theme']
+            attributeFilter: ['class', 'style', 'data-mower-theme', 'data-window-shell-theme']
           })
         }
         document?.fonts?.addEventListener?.('loadingdone', invalidateLayout)
+        document?.fonts?.addEventListener?.('loadingerror', invalidateLayout)
       }
     }
   }

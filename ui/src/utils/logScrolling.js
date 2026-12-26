@@ -14,29 +14,62 @@ export function isLogAtBottom(container) {
 // Keep geometry in the coordinate system of the first read. A scroll moves every
 // anchor by the same amount, but inline anchors may overlap or share a line.
 export function measureLogScroll(container) {
-  const top = container.getBoundingClientRect().top
+  const { top, width } = container.getBoundingClientRect()
   const origin = container.scrollTop
   const zoom = logLayoutZoom(container)
-  const rows = rowsOf(container).map((row) => {
+  const elements = rowsOf(container)
+  const rows = elements.map((row) => {
     const bounds = row.getBoundingClientRect()
     return { key: keyOf(row), top: bounds.top - top, bottom: bounds.bottom - top }
   })
-  return { origin, zoom, rows, width: container.clientWidth, height: container.scrollHeight }
+  return {
+    origin,
+    zoom,
+    rows,
+    elements,
+    rectWidth: width,
+    width: container.clientWidth,
+    height: container.scrollHeight
+  }
+}
+
+// Zoom and scrollTop can round differently. Only use the one-pixel band
+// to choose what to remeasure, never as a visibility threshold.
+function locateAnchor(container, { origin, zoom, rows, elements }, scrollTop) {
+  let delta = (scrollTop - origin) * zoom
+  let top
+  const first = rows.findIndex((row, index) => {
+    const gap = row.bottom - delta
+    if (scrollTop === origin || Math.abs(gap) > 1) return gap > 0
+    top ??= container.getBoundingClientRect().top
+    const bounds = elements[index].getBoundingClientRect()
+    delta = row.top - (bounds.top - top)
+    return bounds.bottom > top
+  })
+  return { first, delta }
 }
 
 export function captureLogScroll(container, layout = null) {
   if (!container) return null
   const scrollTop = container.scrollTop
-  const { origin, zoom, rows } = layout ?? measureLogScroll(container)
-  const delta = (scrollTop - origin) * zoom
+  const measured = layout ?? measureLogScroll(container)
+  const { rows } = measured
+  // Capture the edge now. By the time the fallback list is read, rows
+  // may have reflowed or been evicted.
+  const { first, delta } = locateAnchor(container, measured, scrollTop)
+  let anchors
   return {
     scrollTop,
     atBottom: isLogAtBottom(container),
     get anchors() {
       // Only a restore away from the tail needs the ordered eviction fallbacks.
-      const first = rows.findIndex((row) => row.bottom > delta)
-      if (first < 0) return []
-      return rows.slice(first).map((row) => ({ key: row.key, offset: row.top - delta }))
+      if (!anchors) {
+        anchors =
+          first < 0
+            ? []
+            : rows.slice(first).map((row) => ({ key: row.key, offset: row.top - delta }))
+      }
+      return anchors
     }
   }
 }

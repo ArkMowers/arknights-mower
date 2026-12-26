@@ -3391,8 +3391,13 @@ describe('running log output', () => {
     expect(all(summary).some((entry) => hasClass(entry, 'log-lifecycle-active'))).toBe(false)
   })
 
-  it('updates the scroll snapshot after an equal-height replacement and disconnects on unmount', async () => {
+  async function mountObservedLog(geometry, zoom = 1) {
     const page = mount({ lines: ['INFO 记录'], autoScroll: false })
+    vi.useFakeTimers({ toFake: ['performance'] })
+    const fonts = new EventTarget()
+    const themeRoot = { style: { zoom } }
+    const observe = vi.fn()
+    const pending = []
     let resize, mutate, scroll
     const disconnect = vi.fn()
     vi.stubGlobal(
@@ -3411,24 +3416,96 @@ describe('running log output', () => {
         constructor(callback) {
           mutate = callback
         }
-        observe() {}
+        observe = observe
         takeRecords() {
-          return []
+          return pending.splice(0)
         }
         disconnect = disconnect
       }
     )
+
+    const container = Object.assign(geometry, {
+      ownerDocument: { documentElement: themeRoot, fonts },
+      addEventListener(type, listener) {
+        if (type === 'scroll') scroll = listener
+      },
+      removeEventListener() {}
+    })
+    page.all().find((entry) => hasClass(entry, 'log-output')).querySelector = () => container
+    await nextTick()
+    return {
+      page,
+      container,
+      observe,
+      mutate,
+      scroll,
+      resize,
+      fonts,
+      themeRoot,
+      disconnect,
+      pending
+    }
+  }
+
+  it.each([
+    [0.8, 21, 0, 41],
+    [0.8, 21, 3, 41],
+    [1.25, 21, 3, 41],
+    [0.8, 20.9999, 3, 20.9999]
+  ])(
+    'restores overlapping anchors after local reflow at zoom %s, scrollTop %s with %s evictions',
+    async (zoom, position, evictions, expected) => {
+      let shift = 0
+      const bounds = [
+        [3, 21],
+        [6, 21],
+        [20, 35],
+        [35, 70],
+        [70, 120],
+        [120, 150]
+      ]
+      const rows = bounds.map(row)
+      const container = {
+        clientHeight: 40,
+        scrollHeight: 220,
+        scrollTop: 0,
+        getBoundingClientRect: () => ({ top: 20, width: 400 }),
+        querySelectorAll: (selector) => (selector === '[data-log-anchor]' ? rows : [])
+      }
+      const { scroll, resize, mutate } = await mountObservedLog(container, zoom)
+      function row([start, end], index) {
+        return {
+          getAttribute: () => String(index),
+          getBoundingClientRect() {
+            const offset = (index < 2 ? 0 : shift) - container.scrollTop
+            return { top: 20 + (start + offset) * zoom, bottom: 20 + (end + offset) * zoom }
+          }
+        }
+      }
+      container.scrollTop = 30
+      scroll()
+      container.scrollTop = position
+      scroll()
+      // The first two overlapping rows end exactly at the edge, or just inside it.
+      // Eviction may leave the next retained anchor below the viewport.
+      rows.splice(2, evictions)
+      shift = 20
+      container.scrollHeight += 20
+      mutate()
+      resize()
+      expect(container.scrollTop).toBeCloseTo(expected, 6)
+    }
+  )
+
+  it('updates the scroll snapshot after an equal-height replacement and disconnects on unmount', async () => {
+    let width = 420
     let ids = [1, 2, 3, 4, 5, 6]
     const measure = vi.fn()
     const container = {
       clientHeight: 40,
       scrollHeight: 120,
       scrollTop: 0,
-      getBoundingClientRect: () => ({ top: 0 }),
-      addEventListener(type, listener) {
-        if (type === 'scroll') scroll = listener
-      },
-      removeEventListener() {},
+      getBoundingClientRect: () => ({ top: 0, width }),
       querySelectorAll: (selector) =>
         selector === '[data-log-anchor]'
           ? ids.map((id, index) => ({
@@ -3441,15 +3518,45 @@ describe('running log output', () => {
             }))
           : []
     }
-    page.all().find((entry) => hasClass(entry, 'log-output')).querySelector = () => container
-    await nextTick()
+    const { page, observe, mutate, scroll, resize, fonts, themeRoot, disconnect, pending } =
+      await mountObservedLog(container)
+    pending.push({ type: 'childList' })
     container.scrollTop = 16
     scroll()
+    expect(pending).toHaveLength(0)
     measure.mockClear()
     container.scrollTop = 26
     scroll()
     expect(measure).not.toHaveBeenCalled()
 
+    expect(observe).toHaveBeenCalledWith(
+      themeRoot,
+      expect.objectContaining({
+        attributeFilter: expect.arrayContaining(['data-mower-theme', 'data-window-shell-theme'])
+      })
+    )
+    for (const invalidate of [
+      () => {
+        width += 0.125
+      },
+      () => {
+        themeRoot.style.zoom = 0.8
+      },
+      () => {
+        pending.push({ type: 'attributes' })
+      },
+      () => fonts.dispatchEvent(new Event('loadingdone')),
+      () => fonts.dispatchEvent(new Event('loadingerror'))
+    ]) {
+      measure.mockClear()
+      invalidate()
+      container.scrollTop++
+      scroll()
+      expect(measure.mock.calls.length).toBeGreaterThanOrEqual(ids.length)
+    }
+    themeRoot.style.zoom = 1
+    container.scrollTop++
+    scroll()
     ids = [2, 3, 4, 5, 6, 7]
     mutate()
     container.scrollTop = 35
