@@ -4,7 +4,6 @@ import copy
 import pickle
 import socket
 import subprocess
-import sys
 from datetime import datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
@@ -22,7 +21,6 @@ from arknights_mower.utils.scheduler_task import SchedulerTask, TaskScope, TaskT
 
 @pytest.fixture
 def scheduling_case(monkeypatch, offline_maintenance):
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
     forbidden = MagicMock(side_effect=AssertionError("unexpected external I/O"))
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket.socket, "connect_ex", forbidden)

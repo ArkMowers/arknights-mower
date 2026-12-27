@@ -1,8 +1,11 @@
 import csv
 import json
 import os
+import re
 from datetime import datetime
 from threading import Lock
+
+import orjson
 
 from arknights_mower.data import key_mapping
 from arknights_mower.solvers.record import save_inventory_counts
@@ -374,9 +377,9 @@ def _快照时间(row):
         return None
 
 
-def _快照物品(row):
+def _快照物品(row, *, loads=json.loads):
     try:
-        payload = json.loads(row[1])
+        payload = loads(row[1])
     except (TypeError, ValueError, OverflowError):
         return None
     if not isinstance(payload, dict) or "还未开始过扫描" in payload:
@@ -710,6 +713,24 @@ def _完整库存标记(row):
     return isinstance(标记, dict) and 标记.get("完整") is True
 
 
+def _解码历史物品(data):
+    # 只加速扁平的物品表，嵌套数据沿用标准库的深度限制。
+    if "[" in data or data.count("{") > 1:
+        return json.loads(data)
+    # 旧行有小数时直接走标准库，避免解码两遍。物品名本身也可能带点号。
+    if "." in data and re.search(r"\.[0-9]", data):
+        return json.loads(data)
+    try:
+        # 避免 CPython 把额外的 UTF-8 副本保留在缓存的 CSV 字符串上。
+        payload = orjson.loads(data.encode("utf-8"))
+    except (orjson.JSONDecodeError, UnicodeEncodeError):
+        return json.loads(data)
+    # orjson 会把超出 64 位范围的整数解析为浮点数，转回 int 前须从原文恢复精度。
+    if isinstance(payload, dict) and any(type(v) is float for v in payload.values()):
+        return json.loads(data)
+    return payload
+
+
 def 读取仓库历史(limit=60):
     """读取仓库快照序列，供仓库页趋势使用。
 
@@ -749,7 +770,7 @@ def 读取仓库历史(limit=60):
         counts = {}
         完整 = False
         for row, 合并行 in rows_by_time[at]:
-            payload = _快照物品(row)
+            payload = _快照物品(row, loads=_解码历史物品)
             if payload is None:
                 continue
             counts.update(payload)
@@ -758,13 +779,12 @@ def 读取仓库历史(limit=60):
 
         items = {}
         for name, count in counts.items():
-            if not isinstance(name, str):
-                continue
-            if count is None and 完整:
-                items[name] = None
+            # JSON 对象的键都是字符串。旧行中的布尔值仍须通过 int 转成 0 或 1。
+            if type(count) is int or (count is None and 完整):
+                items[name] = count
                 continue
             try:
-                # 与 读取仓库 一致：取整，反向解析出的浮点值（"1.2万"）向下取整。
+                # 旧快照中的浮点数和整数字符串沿用原来的取整规则。
                 items[name] = int(count)
             except (TypeError, ValueError, OverflowError):
                 continue

@@ -146,7 +146,7 @@ def get_mastery_requirement_error(char_id):
     return _mastery_requirement_error(char) if char is not None else None
 
 
-def _dispatch_preview_validator(budget, calculate):
+def _dispatch_preview_validator(budget, calculate, *, manual_start=False):
     """Check preview inputs before queue writes without building unused graphs."""
     from arknights_mower.utils import config
 
@@ -188,16 +188,30 @@ def _dispatch_preview_validator(budget, calculate):
         # Remember the inputs from before the call only if the preview succeeds.
         formulas = budget.formulas.copy()
         summary = calculate(budget, materials)
-        checked_fees = formulas, operators
+        # A reload can make the calculation see different fees, then roll
+        # back before the next operator. For manual starts, only reuse a
+        # snapshot whose fee inputs are safe for any workshop operator.
+        if not manual_start or all(
+            isinstance(recipe, dict)
+            and isinstance(recipe.get("output_name", name), str)
+            and type(recipe.get("apCost", 0)) in (int, float)
+            and type(recipe.get("goldCost", 0)) is int
+            for name, recipe in formulas.items()
+        ):
+            checked_fees = formulas, operators
         return summary
 
     return validate
 
 
 def get_mastery_recommendations(
-    *, include_materials=True, char_id=None, for_dispatch=False
+    *, include_materials=True, char_id=None, for_dispatch=False, start_char_id=None
 ):
-    """Dispatch needs all unfinished skills and their stages, without UI previews."""
+    """Dispatch needs every unfinished skill and stage.
+
+    Manual starts also validate the full roster and account data, but need
+    complete material previews only for the selected operator.
+    """
     from arknights_mower.utils.growth import (
         available_modules,
         basic_skill_materials,
@@ -238,10 +252,12 @@ def get_mastery_recommendations(
         result["error"] = f"请从森空岛同步干员数据：{exc}"
         return result
 
-    if for_dispatch:
-        summarize = _dispatch_preview_validator(budget, calculate_growth_materials)
+    if for_dispatch or start_char_id is not None:
+        preview = _dispatch_preview_validator(
+            budget, calculate_growth_materials, manual_start=start_char_id is not None
+        )
     else:
-        summarize = calculate_growth_materials if include_materials else lambda *_: None
+        preview = calculate_growth_materials if include_materials else lambda *_: None
     for char in box["characters"]:
         cid = char["id"]
         if char_id is not None and cid != char_id:
@@ -253,6 +269,11 @@ def get_mastery_recommendations(
             not definition and not growth_def and not modules
         ):
             continue
+        summarize = (
+            calculate_growth_materials
+            if start_char_id is not None and cid == start_char_id
+            else preview
+        )
         info = {**growth_def, **definition}
         prerequisite, material_error = [], None
         basic_summary = None

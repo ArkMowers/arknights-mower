@@ -10,14 +10,7 @@ from unittest.mock import MagicMock, patch
 from flask import Flask
 
 from arknights_mower.tests.mastery_plan_helpers import stub_support_planner
-
-# base_schedule 导入链（cultivate_depot→skland）在 skland 模块加载时调用
-# SecuritySm.get_d_id() 发网络请求（环境性 flake，与测试无关）。与
-# base_scheduler_tests 同款 stub。refresh 测试的 lazy import 在 os.path.exists
-# 被 patch 的窗口内触发 skland 加载，不 stub 会误伤 requests 的 CA bundle 检查。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.views.mastery import mastery_bp  # noqa: E402
+from arknights_mower.views.mastery import mastery_bp
 
 
 class TestMasteryRouteView(unittest.TestCase):
@@ -269,17 +262,23 @@ class TestMasteryPlanView(unittest.TestCase):
             list(forms.items()),
         )
 
+    def _use_bundled_skills(self):
+        # Both the POST and plan validation read the same complete skill table.
+        resource = Path(__file__).resolve().parents[1] / "data/skill_data.json"
+        self.enterContext(
+            patch(
+                "arknights_mower.utils.mastery_recommendation._skill_data_cache",
+                json.loads(resource.read_text(encoding="utf-8")),
+            )
+        )
+
     @patch(
         "arknights_mower.utils.mastery_recommendation.get_mastery_requirement_error",
         return_value=None,
     )
     @patch("arknights_mower.views.mastery._add_or_reuse_plan")
-    @patch("arknights_mower.views.mastery.get_skill_data")
-    def test_bundled_amiya_forms_pass_plan_validation(
-        self, get_skill, add, requirement
-    ):
-        resource = Path(__file__).resolve().parents[1] / "data/skill_data.json"
-        get_skill.return_value = json.loads(resource.read_text(encoding="utf-8"))
+    def test_bundled_amiya_forms_pass_plan_validation(self, add, requirement):
+        self._use_bundled_skills()
         forms = {
             "char_002_amiya": ["战术咏唱·γ型", "精神爆发", "奇美拉"],
             "char_1001_amiya2": ["影霄·奔夜", "影霄·绝影"],
@@ -314,8 +313,7 @@ class TestMasteryPlanView(unittest.TestCase):
     def _assert_legacy_amiya_plans_use_caster(self, *, flat):
         from arknights_mower.utils import mastery_db
 
-        resource = Path(__file__).resolve().parents[1] / "data/skill_data.json"
-        data = json.loads(resource.read_text(encoding="utf-8"))
+        self._use_bundled_skills()
         roster = {
             cid: {
                 "id": cid,
@@ -337,14 +335,6 @@ class TestMasteryPlanView(unittest.TestCase):
                 with (
                     patch.object(
                         mastery_db, "_conn", lambda path=None: connect(db_path)
-                    ),
-                    patch(
-                        "arknights_mower.views.mastery.get_skill_data",
-                        return_value=data,
-                    ),
-                    patch(
-                        "arknights_mower.utils.mastery_recommendation.get_skill_data",
-                        return_value=data,
                     ),
                     patch(
                         "arknights_mower.utils.mastery_recommendation.get_cultivate_characters",
@@ -445,10 +435,13 @@ class TestMasteryPlanView(unittest.TestCase):
         self.assertIn("无效", res["reason"])
         insert.assert_not_called()
 
+    @patch("arknights_mower.views.mastery._dispatch_new_plans_async")
     @patch("arknights_mower.utils.mastery_db.insert_plan")
     @patch("arknights_mower.views.mastery.get_skill_data")
     @patch("arknights_mower.utils.mastery_recommendation.get_current_mastery_level")
-    def test_bulk_defaults_target_to_three(self, get_level, get_skill, insert):
+    def test_bulk_defaults_target_to_three(
+        self, get_level, get_skill, insert, dispatch
+    ):
         # bulk 未传 target_level 默认专三（与推荐一致），不再硬编码专一
         get_skill.return_value = self._char_table()
         get_level.return_value = 1
@@ -462,12 +455,14 @@ class TestMasteryPlanView(unittest.TestCase):
         self.assertEqual(res["id"], 5)
         self.assertEqual(insert.call_args.kwargs["target_level"], 3)
         self.auto_order.assert_called_once_with([5], order=[])
+        dispatch.assert_called_once_with(targets=[("char_001", 0)])
 
+    @patch("arknights_mower.views.mastery._dispatch_new_plans_async")
     @patch("arknights_mower.utils.mastery_db.insert_plan")
     @patch("arknights_mower.views.mastery.get_skill_data")
     @patch("arknights_mower.utils.mastery_recommendation.get_current_mastery_level")
     def test_bulk_keeps_draft_priority_before_dispatch(
-        self, get_level, get_skill, insert
+        self, get_level, get_skill, insert, dispatch
     ):
         get_skill.return_value = self._char_table()
         get_level.return_value = 0
@@ -479,6 +474,7 @@ class TestMasteryPlanView(unittest.TestCase):
         self.assertEqual(response.get_json()["results"][0]["status"], "added")
         self.assertEqual(insert.call_args.kwargs["priority"], 4)
         self.auto_order.assert_not_called()
+        dispatch.assert_called_once_with(targets=[("char_001", 0)])
 
     @patch("arknights_mower.views.mastery._dispatch_new_plans_async")
     @patch("arknights_mower.views.mastery._add_or_reuse_plan")
@@ -523,10 +519,11 @@ class TestMasteryPlanView(unittest.TestCase):
             self.assertEqual(result["reason"], "invalid priority")
         insert.assert_not_called()
 
+    @patch("arknights_mower.views.mastery._dispatch_new_plans_async")
     @patch("arknights_mower.utils.mastery_db.insert_plan")
     @patch("arknights_mower.views.mastery.get_skill_data")
     @patch("arknights_mower.utils.mastery_recommendation.get_current_mastery_level")
-    def test_bulk_honors_explicit_target(self, get_level, get_skill, insert):
+    def test_bulk_honors_explicit_target(self, get_level, get_skill, insert, dispatch):
         # bulk 显式 target_level 被采纳（在范围内且低于当前等级）
         get_skill.return_value = self._char_table()
         get_level.return_value = 1
@@ -538,6 +535,7 @@ class TestMasteryPlanView(unittest.TestCase):
         res = r.get_json()["results"][0]
         self.assertEqual(res["status"], "added")
         self.assertEqual(insert.call_args.kwargs["target_level"], 2)
+        dispatch.assert_called_once_with(targets=[("char_001", 1)])
 
     @patch("arknights_mower.utils.mastery_db.insert_plan")
     @patch("arknights_mower.views.mastery.get_skill_data")
@@ -557,10 +555,13 @@ class TestMasteryPlanView(unittest.TestCase):
         self.assertIn("无需再练", res["reason"])
         insert.assert_not_called()
 
+    @patch("arknights_mower.views.mastery._dispatch_new_plans_async")
     @patch("arknights_mower.utils.mastery_db.insert_plan")
     @patch("arknights_mower.views.mastery.get_skill_data")
     @patch("arknights_mower.utils.mastery_recommendation.get_current_mastery_level")
-    def test_flat_defaults_target_to_three(self, get_level, get_skill, insert):
+    def test_flat_defaults_target_to_three(
+        self, get_level, get_skill, insert, dispatch
+    ):
         # 扁平路径不传 target_level，默认专三（不再硬编码专一）
         get_skill.return_value = self._char_table()
         get_level.return_value = 1
@@ -570,6 +571,7 @@ class TestMasteryPlanView(unittest.TestCase):
         self.assertEqual(res["status"], "added")
         self.assertEqual(res["id"], 7)
         self.assertEqual(insert.call_args.kwargs["target_level"], 3)
+        dispatch.assert_called_once_with(targets=[("char_001", 0)])
 
     @patch("arknights_mower.utils.mastery_db.insert_plan")
     @patch("arknights_mower.views.mastery.get_skill_data")
@@ -937,44 +939,167 @@ class TestMasteryPlanView(unittest.TestCase):
         insert.assert_not_called()
         dispatch.assert_not_called()
 
-    @patch("arknights_mower.views.mastery._dispatch_new_plans_async")
-    @patch("arknights_mower.views.mastery.get_plan_by_skill", return_value=None)
-    @patch("arknights_mower.utils.mastery_db.insert_plan")
-    @patch("arknights_mower.views.mastery.get_skill_data")
-    @patch("arknights_mower.utils.mastery_recommendation.get_current_mastery_level")
-    def test_post_material_shortage_keeps_added_and_defers_to_background(
-        self, get_level, get_skill, insert, get_existing, dispatch
-    ):
-        # 材料不足不再把响应改写成 insufficient：计划照常「已添加」，派发结果
-        # （含暂缓原因）由后台线程写日志告知用户
-        get_skill.return_value = self._char_table()
-        get_level.return_value = 1
-        insert.return_value = 5
-        r = self.client.post(
-            "/mastery-plan", json={"items": [{"name": "阿米娅", "skill_index": 0}]}
-        )
-        result = r.get_json()["results"][0]
-        self.assertEqual(result["status"], "added")
-        dispatch.assert_called_once_with(targets=[("char_001", 0)])
+    def test_post_material_shortage_keeps_added_and_defers_to_background(self):
+        self._assert_deferred_plan(stock=0, rooms={}, reason="材料不足，暂不开始")
 
-    @patch("arknights_mower.views.mastery._dispatch_new_plans_async")
-    @patch("arknights_mower.views.mastery.get_plan_by_skill", return_value=None)
-    @patch("arknights_mower.utils.mastery_db.insert_plan")
-    @patch("arknights_mower.views.mastery.get_skill_data")
-    @patch("arknights_mower.utils.mastery_recommendation.get_current_mastery_level")
-    def test_post_schedule_conflict_keeps_added_and_defers_to_background(
-        self, get_level, get_skill, insert, get_existing, dispatch
-    ):
-        # 排班冲突同理：响应即时返回 added，冲突原因由后台线程写日志
-        get_skill.return_value = self._char_table()
-        get_level.return_value = 1
-        insert.return_value = 5
-        r = self.client.post(
-            "/mastery-plan", json={"items": [{"name": "阿米娅", "skill_index": 0}]}
+    def test_post_schedule_conflict_keeps_added_and_defers_to_background(self):
+        rooms = {"room_1_1": {"plans": [{"agent": "阿米娅"}]}}
+        self._assert_deferred_plan(stock=1, rooms=rooms, reason="room_1_1 的固定主班")
+
+    def _post_while_refresh_is_blocked(self):
+        import threading
+
+        from arknights_mower.utils import mastery_db
+        from arknights_mower.views import mastery as view
+
+        workers = []
+        refreshing = threading.Event()
+        release = threading.Event()
+
+        def worker(*args, **kwargs):
+            thread = threading.Thread(*args, **kwargs)
+            workers.append(thread)
+            return thread
+
+        def refresh():
+            if threading.current_thread() in workers:
+                refreshing.set()
+                return release.wait(5)
+            return False
+
+        # Keep the real worker inside the offline refresh until the POST returns.
+        self.refresh_skland.side_effect = refresh
+        with (
+            patch.object(view, "Thread", worker),
+            patch.object(
+                view, "_dispatch_new_plans_async", wraps=view._dispatch_new_plans_async
+            ) as dispatch,
+        ):
+            try:
+                response = self.client.post(
+                    "/mastery-plan",
+                    json={"items": [{"name": "阿米娅", "skill_index": 0}]},
+                )
+                self.assertEqual(response.status_code, 200)
+                result = response.get_json()["results"][0]
+                self.assertEqual(result["status"], "added")
+                dispatch.assert_called_once_with(targets=[("char_001", 0)])
+                self.assertEqual(len(workers), 1)
+                self.assertIsNotNone(workers[0].ident)
+                self.assertTrue(refreshing.wait(2))
+                self.assertEqual(
+                    mastery_db.get_plan_by_id(result["id"])["status"], "idle"
+                )
+                self.assertTrue(workers[0].is_alive())
+            finally:
+                release.set()
+                for thread in workers:
+                    if thread.ident is not None:
+                        thread.join(5)
+                self.refresh_skland.side_effect = None
+                self.assertFalse(any(thread.is_alive() for thread in workers))
+            self.refresh_skland.assert_called_once_with()
+            return result["id"]
+
+    def _assert_deferred_plan(self, *, stock, rooms, reason):
+        from pytest import MonkeyPatch
+
+        from arknights_mower.solvers import record
+        from arknights_mower.utils import mastery_db as db
+        from arknights_mower.utils import mastery_recommendation as rec
+        from arknights_mower.views import mastery as view
+
+        inventory = {"试验材料": stock}
+        operator = {
+            "char_id": "char_001",
+            "name": "阿米娅",
+            "profession": "CASTER",
+            "recommendations": [
+                {
+                    "skill_index": 0,
+                    "skill_name": "一技能",
+                    "current_level": 1,
+                    "chain_needed_materials": [{"name": "试验材料", "count": 1}],
+                }
+            ],
+        }
+        other = dict(operator, char_id="char_002", name="其他干员")
+        scheduler = MagicMock()
+        main = types.SimpleNamespace(base_scheduler=scheduler)
+        conf = view.config.conf.model_copy(
+            update={"enable_mastery": True, "enable_crafting": True}
         )
-        result = r.get_json()["results"][0]
-        self.assertEqual(result["status"], "added")
-        dispatch.assert_called_once_with(targets=[("char_001", 0)])
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(
+                db, "get_path", lambda key: Path(directory) / key.removeprefix("@app/")
+            ),
+            patch.object(db, "_tables_created", set()),
+            patch.object(rec, "_skill_data_cache", self._char_table()),
+            patch.object(
+                rec,
+                "get_cultivate_characters",
+                return_value={
+                    "char_001": {
+                        "evolvePhase": 2,
+                        "mainSkillLevel": 7,
+                        "skills": [{"level": 1}],
+                    }
+                },
+            ),
+            patch.object(
+                rec, "_find_skill_data", lambda: Path(directory) / "missing.json"
+            ),
+            patch.object(
+                rec,
+                "get_mastery_recommendations",
+                return_value={"has_data": True, "operators": [operator, other]},
+            ),
+            patch.object(record, "get_inventory_counts", lambda: inventory),
+            patch.object(view.config, "plan", {"plan1": rooms}),
+            patch.object(view.config, "conf", conf),
+            patch.object(view.config, "wake_scheduler") as wake,
+            patch.object(view, "refresh_workshop_after_plan_change"),
+            patch.object(view, "logger") as logger,
+            MonkeyPatch.context() as modules,
+        ):
+            modules.setitem(sys.modules, "arknights_mower.__main__", main)
+            # The unrelated plan must neither be dispatched nor reported by this POST.
+            self.assertGreater(
+                db.insert_plan("char_002", 0, 3, "其他技能", "其他干员"), 0
+            )
+            plan_id = self._post_while_refresh_is_blocked()
+            plan = db.get_plan_by_id(plan_id)
+            self.assertEqual(
+                (plan["char_id"], plan["skill_index"], plan["status"]),
+                ("char_001", 0, "idle"),
+            )
+            scheduler._dispatch_scan_start_tasks.assert_called_once_with([])
+            wake.set.assert_not_called()
+            logger.exception.assert_not_called()
+            logger.warning.assert_not_called()
+            logger.info.assert_called_once()
+            message = logger.info.call_args.args[0]
+            for detail in ("阿米娅", "一技能", reason):
+                self.assertIn(detail, message)
+            self.assertNotIn("其他干员", message)
+
+            # Supply only the missing stock or release the fixed shift, then retry.
+            inventory["试验材料"] = 1
+            rooms.clear()
+            ready = view._dispatch_new_plans_immediately(targets=[("char_001", 0)])
+            self.assertEqual(ready["skipped"], [])
+            self.assertEqual(
+                [(item["char_id"], item["skill_index"]) for item in ready["scheduled"]],
+                [("char_001", 0)],
+            )
+            self.assertEqual(scheduler._dispatch_scan_start_tasks.call_count, 2)
+            started = scheduler._dispatch_scan_start_tasks.call_args.args[0]
+            self.assertEqual(
+                [(task["char_id"], task["skill_index"]) for task in started],
+                [("char_001", 0)],
+            )
+            wake.set.assert_called_once_with()
 
     # --- 后台立即派发（保存与森空岛同步解耦） ---
 
@@ -1058,47 +1183,69 @@ class TestMasteryPlanView(unittest.TestCase):
         logger.exception.assert_called_once()
 
     def test_background_dispatch_serializes_concurrent_calls(self):
-        # 连续快速添加 → 后台派发用模块级锁串行化：第一个派发阻塞期间，
-        # 第二个不得并发进入同步派发
         import threading
 
         from arknights_mower.views import mastery as view
 
-        entered = threading.Semaphore(0)
+        lock = view._dispatch_lock
+        contended = threading.Event()
         release_first = threading.Event()
+        timed_out = threading.Event()
+        entered = threading.Semaphore(0)
         calls = []
 
-        def slow_dispatch(**kwargs):
-            calls.append(kwargs["targets"])
+        class ObservedLock:
+            def __enter__(self):
+                # A failed acquisition proves contention independently of OS scheduling.
+                if not lock.acquire(blocking=False):
+                    contended.set()
+                    if not lock.acquire(timeout=2):
+                        timed_out.set()
+                        raise TimeoutError("dispatch lock was not released")
+
+            def __exit__(self, *args):
+                lock.release()
+
+        def slow_dispatch(*, targets):
+            calls.append(targets)
             entered.release()
-            if len(calls) == 1:
-                # 第一个派发阻塞在锁内：其余派发必须排队，不得并发进入
-                release_first.wait(2)
+            if len(calls) == 1 and not release_first.wait(5):
+                timed_out.set()
             return {"scheduled": [], "skipped": []}
 
-        with patch.object(view, "_dispatch_new_plans_immediately", slow_dispatch):
+        expected = [[(f"char_{i}", 0)] for i in range(3)]
+        with (
+            patch.object(view, "_dispatch_new_plans_immediately", slow_dispatch),
+            patch.object(view, "_dispatch_lock", ObservedLock()),
+        ):
             threads = [
                 threading.Thread(
                     target=view._dispatch_new_plans_in_background,
-                    args=([(f"char_{i}", 0)],),
+                    args=(target.copy(),),
                     daemon=True,
                 )
-                for i in range(3)
+                for target in expected
             ]
-            threads[0].start()
-            self.assertTrue(entered.acquire(timeout=2))
-            self.assertEqual(calls, [[("char_0", 0)]])
-            threads[1].start()
-            threads[1].join(0.2)
-            # 第一个派发未结束（锁被持有）→ 第二个还没进入派发
-            self.assertEqual(len(calls), 1, "锁未释放时不得并发进入派发")
-            release_first.set()
-            self.assertTrue(entered.acquire(timeout=2))
-            self.assertEqual(calls[1], [("char_1", 0)])
-            threads[2].start()
-            self.assertTrue(entered.acquire(timeout=2))
-            for t in threads:
-                t.join(2)
+            try:
+                threads[0].start()
+                self.assertTrue(entered.acquire(timeout=2))
+                self.assertEqual(calls, expected[:1])
+                threads[1].start()
+                self.assertTrue(contended.wait(2), "第二个线程应在派发锁上等待")
+                self.assertEqual(calls, expected[:1])
+                release_first.set()
+                self.assertTrue(entered.acquire(timeout=2))
+                self.assertEqual(calls, expected[:2])
+                threads[2].start()
+                self.assertTrue(entered.acquire(timeout=2))
+            finally:
+                release_first.set()
+                for thread in threads:
+                    if thread.ident is not None:
+                        thread.join(5)
+                self.assertFalse(any(thread.is_alive() for thread in threads))
+            self.assertFalse(timed_out.is_set())
+            self.assertEqual(calls, expected)
 
     def test_dispatch_new_plans_targets_filter(self):
         # targets 给了就只派发这几条（定案 2：按钮字面意思优先）

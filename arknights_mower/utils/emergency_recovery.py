@@ -418,7 +418,13 @@ def native_opportunity(solver, required, now=None, *, budget=128, current_only=F
                         plan.setdefault(room, ["Current"] * len(data.plan[room]))[
                             index
                         ] = bed.name
-                projected = candidate.op_data.project_arrangements([plan], now=when)
+                # 每个候选已独占一份深拷贝，规划结束后可直接推进到下一层。
+                projected = candidate.op_data
+                if projected.runtime_conf:
+                    projected._apply_projected_arrangements([plan], now=when)
+                else:
+                    # 首次投影仍由公共入口绑定默认运行配置。
+                    projected = projected.project_arrangements([plan], now=when)
                 admitted = {
                     name
                     for name in members

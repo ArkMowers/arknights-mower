@@ -1,6 +1,5 @@
 """拖动后只能点击重新识别的房间，不能按请求位移平移旧坐标。"""
 
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -11,19 +10,17 @@ import cv2
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin  # noqa: E402
-from arknights_mower.solvers.base_mixin import BaseMixin  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils import solver as solver_module  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.device import device as device_module  # noqa: E402
-from arknights_mower.utils.device.device import Device  # noqa: E402
-from arknights_mower.utils.image import loadres  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
-from arknights_mower.utils.solver import BaseSolver  # noqa: E402
+from arknights_mower.solvers import base_mixin
+from arknights_mower.solvers.base_mixin import BaseMixin
+from arknights_mower.utils import config
+from arknights_mower.utils import solver as solver_module
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.device import device as device_module
+from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.image import loadres
+from arknights_mower.utils.recognize import Recognizer
+from arknights_mower.utils.scene import Scene
+from arknights_mower.utils.solver import BaseSolver
 
 ROOM = "room_1_1"
 ROOM_TITLES = Path(__file__).parent / "fixtures" / "room_titles"

@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import RLock
 from time import time
 
-from arknights_mower.utils.config import atomic_write
+from arknights_mower.utils.atomic_write import atomic_write
 from arknights_mower.utils.path import get_path
 
 _lock = RLock()
@@ -215,8 +215,19 @@ def module_materials(module, target_level=None):
     ]
 
 
+def _goal_path():
+    # 首次读写前先完成旧计划迁移，之后仍按当前实例解析路径。
+    from arknights_mower.utils.config import GROWTH_PLAN_ALIAS
+
+    return get_path(GROWTH_PLAN_ALIAS)
+
+
+def _save_goals(goals):
+    atomic_write(_goal_path(), lambda f: json.dump(goals, f, ensure_ascii=False))
+
+
 def load_goals():
-    path = get_path("@app/config/growth_plan.json")
+    path = _goal_path()
     if not path.exists():
         return []
     data = json.loads(path.read_text("utf-8"))
@@ -284,10 +295,7 @@ def remove_completed_goals(box, skills):
         completed = completed_manual_goals(box, skills, goals)
         remaining = [goal for goal in goals if goal not in completed]
         if remaining != goals:
-            atomic_write(
-                get_path("@app/config/growth_plan.json"),
-                lambda file: json.dump(remaining, file, ensure_ascii=False),
-            )
+            _save_goals(remaining)
             from arknights_mower.solvers.record import workshop_inventory_changed
 
             workshop_inventory_changed.set()
@@ -342,10 +350,7 @@ def set_goal(char_id, module_id, selected, box, skills, target_level=None):
         ]
         if selected:
             goals.append(goal)
-        atomic_write(
-            get_path("@app/config/growth_plan.json"),
-            lambda f: json.dump(goals, f, ensure_ascii=False),
-        )
+        _save_goals(goals)
     return goals
 
 

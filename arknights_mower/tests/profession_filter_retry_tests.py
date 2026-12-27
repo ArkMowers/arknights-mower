@@ -1,7 +1,6 @@
 """职业筛选在丢失输入后恢复，等待过程保留有限预算与停止语义。"""
 
 import logging
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -23,8 +22,7 @@ def isolated_operation_feedback(monkeypatch):
 
 
 @pytest.fixture
-def scheduler_selection(monkeypatch):
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
+def scheduler_selection():
     from arknights_mower.tests.choose_agent_filter_tests import selection_solver
 
     return selection_solver

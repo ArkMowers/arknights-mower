@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, toRaw } from 'vue'
 import { isRelayPage } from '@/utils/instanceToken'
 import axios from 'axios'
 import skillBundled from '../../../arknights_mower/data/building_skill.json'
@@ -19,12 +19,43 @@ function resetFilters() {
 let snapshotRequest = null
 let loaded = false
 
+// 只比较接口返回的 JSON。最深一层是 operators 中的 skills 或 active_skills 的字段值，
+// 遇到更深的结构或键顺序变化时直接采用新快照。
+function sameSnapshotValue(left, right, depth = 0) {
+  if (Object.is(left, right)) return true
+  if (depth >= 5 || !left || !right || typeof left !== 'object' || typeof right !== 'object')
+    return false
+
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false
+    for (let i = 0; i < left.length; i++) {
+      if (!sameSnapshotValue(left[i], right[i], depth + 1)) return false
+    }
+    return true
+  }
+  if (
+    Object.getPrototypeOf(left) !== Object.prototype ||
+    Object.getPrototypeOf(right) !== Object.prototype
+  )
+    return false
+
+  const keys = Object.keys(left)
+  const nextKeys = Object.keys(right)
+  if (keys.length !== nextKeys.length) return false
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]
+    if (key !== nextKeys[i] || !sameSnapshotValue(left[key], right[key], depth + 1)) return false
+  }
+  return true
+}
+
 function loadOwnedOperators() {
   if (!snapshotRequest) {
     snapshotRequest = axios
       .get(`${import.meta.env.VITE_HTTP_URL}/basement-skill/operators`)
       .then(({ data }) => {
-        snapshot.value = data
+        // 每次展开提示仍读取练度。内容未变时保留引用，避免重算技能列表和推荐卡片。
+        if (!sameSnapshotValue(toRaw(snapshot.value), data)) snapshot.value = data
       })
       .finally(() => {
         snapshotRequest = null

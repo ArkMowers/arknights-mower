@@ -1,16 +1,12 @@
 """副表关闭后的实际离站保留耗尽和限定跑单刷新。"""
 
 import pickle
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-with pytest.MonkeyPatch.context() as imports:
-    imports.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-    from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
-
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 from arknights_mower.utils import config
 from arknights_mower.utils.logic_expression import LogicExpression
 from arknights_mower.utils.operators import Operators

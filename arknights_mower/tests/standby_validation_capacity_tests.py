@@ -1,19 +1,16 @@
 """排班校验按必需恢复成员计算床位，候补仍需完整替班。"""
 
-import sys
 from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.logic_expression import LogicExpression  # noqa: E402
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.utils import config
+from arknights_mower.utils.logic_expression import LogicExpression
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     try_reorder,

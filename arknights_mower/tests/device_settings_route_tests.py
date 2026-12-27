@@ -1,7 +1,6 @@
 """Device settings contracts through HTTP and the application session boundary."""
 
 import importlib
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,18 +20,6 @@ from arknights_mower.utils.device.touch_backend import TouchFailure
 
 class DeviceSettingsRouteTests(unittest.TestCase):
     def setUp(self):
-        module_name = "arknights_mower.utils.skland"
-        missing = object()
-        previous = sys.modules.get(module_name, missing)
-        sys.modules[module_name] = MagicMock()
-
-        def restore_skland():
-            if previous is missing:
-                sys.modules.pop(module_name, None)
-            else:
-                sys.modules[module_name] = previous
-
-        self.addCleanup(restore_skland)
         self.main = importlib.import_module("arknights_mower.__main__")
         self.server = importlib.import_module("server")
         directory = self.enterContext(tempfile.TemporaryDirectory())

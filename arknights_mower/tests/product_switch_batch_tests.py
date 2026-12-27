@@ -2,7 +2,6 @@
 
 import socket
 import subprocess
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -13,7 +12,6 @@ import requests
 
 @pytest.fixture
 def batch(monkeypatch, offline_maintenance):
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
     from arknights_mower.solvers import base_schedule as base
     from arknights_mower.utils import config, scheduler_task
 

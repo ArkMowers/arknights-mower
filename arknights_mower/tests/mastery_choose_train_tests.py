@@ -1,19 +1,13 @@
 import itertools
-import sys
 import types
 import unittest
 from unittest.mock import MagicMock
 
 import numpy as np
 
-# base_schedule 导入链（cultivate_depot→skland）会在 skland 模块加载时调用
-# SecuritySm.get_d_id() 发网络请求（环境性 flake，与测试无关）。测试不涉及
-# skland，预置 stub 挡住，避免单测依赖外网。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.scene import Scene
 
 choose_train = BaseSchedulerSolver.choose_train
 

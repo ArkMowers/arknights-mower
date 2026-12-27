@@ -188,6 +188,8 @@ def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
     if connection is None:
         return [{"name": name, "data": []} for name in names]
     try:
+        # 同批干员共用一个只读快照，避免清理发生在两次查询之间。
+        connection.execute("BEGIN")
         columns = {
             row["name"] for row in connection.execute("PRAGMA table_info(agent_action)")
         }
@@ -195,9 +197,9 @@ def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
         event_column = "mood_event" if "mood_event" in columns else "NULL"
         _prepare_selected_history(connection, names, columns)
         curve_filter = mood_curve_filter(columns)
-        result = []
+        history = {}
         for name in names:
-            rows = connection.execute(
+            history[name] = connection.execute(
                 f"""
                 SELECT "current_time", mood, {related_column} AS related,
                        {event_column} AS event
@@ -208,14 +210,18 @@ def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
                 """,
                 (name, MAX_SAMPLES_PER_OPERATOR),
             ).fetchall()
-            points = []
-            for row in reversed(rows):
-                point = _point(
-                    row["current_time"], row["mood"], row["related"], row["event"]
-                )
-                if point is not None:
-                    points.append(point)
-            result.append({"name": name, "data": points})
-        return result
     finally:
         connection.close()
+
+    # 每批至多 16 人、每人 600 条，逐点转换时已释放读锁。
+    result = []
+    for name, rows in history.items():
+        points = []
+        for row in reversed(rows):
+            point = _point(
+                row["current_time"], row["mood"], row["related"], row["event"]
+            )
+            if point is not None:
+                points.append(point)
+        result.append({"name": name, "data": points})
+    return result

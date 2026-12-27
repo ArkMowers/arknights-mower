@@ -1,14 +1,9 @@
-import sys
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
 
-with pytest.MonkeyPatch.context() as import_context:
-    import_context.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-    from arknights_mower.solvers import base_schedule
-
-from arknights_mower.solvers import clue_credit
+from arknights_mower.solvers import base_schedule, clue_credit
 from arknights_mower.tests.credit_shop_priority_tests import product
 from arknights_mower.tests.credit_shop_priority_tests import shopping as shopping
 from arknights_mower.tests.credit_shop_value_tests import save_values
