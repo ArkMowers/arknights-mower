@@ -251,13 +251,20 @@ def test_degenerate_contour_does_not_abort_the_whole_read():
 
 @pytest.mark.parametrize("w,h", [(1, 1), (2, 2), (4, 4), (6, 6), (40, 1), (1, 40)])
 def test_every_degenerate_contour_shape_is_survivable(w, h):
-    """Every under-sized stamp must be skipped, never matched."""
+    """Noise cannot produce a digit or change the neighboring blank field."""
     img = _report_frame()
     (x0, y0), _ = _order_count_roi(img)
     img[y0 + 2 : y0 + 2 + h, x0 + 2 : x0 + 2 + w] = GREY
 
     solver = _solver_for(img)
-    solver.crop_report()  # must not raise
+    solver.crop_report()
+
+    # The isolated pixel disappears at the order field's resize and threshold.
+    if (w, h) == (1, 1):
+        assert solver.report_res["龙门币订单数"] == 0
+    else:
+        assert solver.report_res["龙门币订单数"] is None
+    assert solver.report_res["合成玉订单数量"] == 0
 
 
 def test_unreadable_digit_is_not_zero():
