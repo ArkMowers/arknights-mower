@@ -13,7 +13,7 @@ Local contract for GitHub Actions under `.github/`. [mower-pre-push-checks](../.
 | [Prepare Release](workflows/prepare-release.yml) | Manual runs | Updates the selected branch, creates the tag and calls the release build |
 | [Release & Prerelease](workflows/release-build.yml) | Version tags, workflow calls | Validates the release commit, packages Windows, Linux, macOS and Android, then publishes the release |
 | [Upload PyPI](workflows/python-publish.yml) | Version tags | Publishes the Python package |
-| [重跑未分配 runner 的 macOS 检查](workflows/rerun-unacquired-macos.yml) | CI completes, or a manual run | Reruns an unacquired macOS compatibility job |
+| [重跑未分配 runner 的 macOS 检查](workflows/rerun-unacquired-macos.yml) | CI completes, a schedule, or a manual run | Reruns an unacquired macOS compatibility job |
 
 ## 2. Changing Workflows
 

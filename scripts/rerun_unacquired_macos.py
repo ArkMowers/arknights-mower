@@ -10,11 +10,15 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 MACOS_JOB_NAME = "Update compatibility (macos-latest)"
+CI_WORKFLOW_FILE = "format-check-and-test.yml"
 UNACQUIRED_MARK = "not acquired by Runner of type hosted"
 MAX_ATTEMPTS = 5
+SWEEP_MAX_AGE = timedelta(hours=12)
+REQUEST_TIMEOUT = 30
 API_ROOT = "https://api.github.com"
 API_VERSION = "2022-11-28"
 
@@ -47,7 +51,7 @@ class GitHubClient:
             },
         )
         try:
-            with urllib.request.urlopen(request) as response:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
                 payload = response.read()
                 if not payload:
                     return None
@@ -57,18 +61,20 @@ class GitHubClient:
             raise GitHubAPIError(
                 f"{method} {path} failed with HTTP {error.code}: {detail}"
             ) from error
+        except OSError as error:
+            raise GitHubAPIError(f"{method} {path} failed: {error}") from error
 
     def get_run(self, run_id: int) -> dict[str, Any]:
         return self._request("GET", f"/repos/{self.repository}/actions/runs/{run_id}")
 
-    def list_jobs(self, run_id: int, attempt: int) -> list[dict[str, Any]]:
+    def list_latest_jobs(self, run_id: int) -> list[dict[str, Any]]:
         jobs: list[dict[str, Any]] = []
         page = 1
         while True:
             payload = self._request(
                 "GET",
-                f"/repos/{self.repository}/actions/runs/{run_id}/attempts/{attempt}/jobs",
-                {"per_page": 100, "page": page},
+                f"/repos/{self.repository}/actions/runs/{run_id}/jobs",
+                {"filter": "latest", "per_page": 100, "page": page},
             )
             batch = payload.get("jobs") or []
             jobs.extend(batch)
@@ -93,6 +99,22 @@ class GitHubClient:
             {"event": event, "branch": branch, "per_page": 50},
         )
         return payload.get("workflow_runs") or []
+
+    def list_failed_ci_runs(self) -> list[dict[str, Any]]:
+        runs: list[dict[str, Any]] = []
+        page = 1
+        while page <= 4:
+            payload = self._request(
+                "GET",
+                f"/repos/{self.repository}/actions/workflows/{CI_WORKFLOW_FILE}/runs",
+                {"status": "failure", "per_page": 50, "page": page},
+            )
+            batch = payload.get("workflow_runs") or []
+            runs.extend(batch)
+            if len(batch) < 50:
+                return runs
+            page += 1
+        return runs
 
     def rerun_job(self, job_id: int) -> None:
         self._request("POST", f"/repos/{self.repository}/actions/jobs/{job_id}/rerun")
@@ -147,6 +169,17 @@ def newer_run_exists(runs: list[dict[str, Any]], current: dict[str, Any]) -> boo
     return False
 
 
+def parse_github_time(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def run_is_recent(run: dict[str, Any], now: datetime) -> bool:
+    created = run.get("created_at")
+    if not created:
+        return False
+    return now - parse_github_time(str(created)) <= SWEEP_MAX_AGE
+
+
 def decide_rerun(
     run: dict[str, Any],
     jobs: list[dict[str, Any]],
@@ -160,6 +193,8 @@ def decide_rerun(
         return False, "run is still in progress", None
     if run.get("conclusion") != "failure":
         return False, f"run conclusion is {run.get('conclusion')}", None
+    if not run.get("head_branch"):
+        return False, "run has no head branch", None
     attempt = int(run.get("run_attempt") or 1)
     if attempt >= max_attempts:
         return False, f"run attempt {attempt} reached the retry limit", None
@@ -173,6 +208,9 @@ def decide_rerun(
         return False, "expected exactly one macOS compatibility job", None
 
     macos_job = macos_jobs[0]
+    job_attempt = macos_job.get("run_attempt")
+    if job_attempt is not None and int(job_attempt) != attempt:
+        return False, "macOS job is not from the latest attempt", None
     job_id = int(macos_job["id"])
     annotations = annotations_by_job.get(job_id, [])
     if not is_unacquired_macos_job(macos_job, annotations):
@@ -187,33 +225,104 @@ def decide_rerun(
     return True, "macOS job never acquired a hosted runner", job_id
 
 
-def inspect_run(
-    client: GitHubClient, run_id: int, attempt: int | None = None
+def inspect_latest(
+    client: GitHubClient, run: dict[str, Any]
 ) -> tuple[
-    dict[str, Any],
     list[dict[str, Any]],
     dict[int, list[dict[str, Any]]],
     list[dict[str, Any]],
 ]:
-    run = client.get_run(run_id)
-    run_attempt = int(attempt or run.get("run_attempt") or 1)
-    jobs = client.list_jobs(run_id, run_attempt)
+    jobs = client.list_latest_jobs(int(run["id"]))
     annotations_by_job = {
         int(job["id"]): client.annotations(int(job["id"]))
         for job in jobs
         if job.get("name") == MACOS_JOB_NAME
     }
+    branch = run.get("head_branch")
+    if not branch:
+        return jobs, annotations_by_job, []
     sibling_runs = client.list_workflow_runs(
         int(run["workflow_id"]),
         str(run["event"]),
-        str(run["head_branch"]),
+        str(branch),
     )
-    return run, jobs, annotations_by_job, sibling_runs
+    return jobs, annotations_by_job, sibling_runs
+
+
+def evaluate_run(
+    client: GitHubClient,
+    run_id: int,
+    attempt: int | None,
+    max_attempts: int,
+) -> tuple[bool, str, int | None]:
+    run = client.get_run(run_id)
+    latest_attempt = int(run.get("run_attempt") or 1)
+    if attempt is not None and int(attempt) != latest_attempt:
+        return False, "event attempt is stale", None
+    jobs, annotations_by_job, sibling_runs = inspect_latest(client, run)
+    return decide_rerun(
+        run,
+        jobs,
+        annotations_by_job,
+        sibling_runs,
+        max_attempts=max_attempts,
+    )
+
+
+def rerun_if_needed(
+    client: GitHubClient,
+    run_id: int,
+    *,
+    attempt: int | None,
+    dry_run: bool,
+    max_attempts: int,
+) -> int:
+    should_rerun, reason, job_id = evaluate_run(client, run_id, attempt, max_attempts)
+    print(reason)
+    if not should_rerun or job_id is None:
+        return 0
+    if dry_run:
+        print(f"dry-run: would rerun job {job_id}")
+        return 0
+    should_rerun, reason, fresh_job_id = evaluate_run(
+        client, run_id, attempt, max_attempts
+    )
+    if not should_rerun or fresh_job_id != job_id:
+        print(reason if not should_rerun else "run changed before rerun")
+        return 0
+    client.rerun_job(job_id)
+    print(f"reran job {job_id}")
+    return 0
+
+
+def sweep_failed_runs(
+    client: GitHubClient,
+    *,
+    dry_run: bool,
+    max_attempts: int,
+    now: datetime | None = None,
+) -> int:
+    checked_at = now or datetime.now(timezone.utc)
+    for run in client.list_failed_ci_runs():
+        if not run_is_recent(run, checked_at):
+            continue
+        run_id = int(run["id"])
+        print(f"run {run_id}")
+        rerun_if_needed(
+            client,
+            run_id,
+            attempt=None,
+            dry_run=dry_run,
+            max_attempts=max_attempts,
+        )
+    return 0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run-id", type=int, required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--run-id", type=int)
+    target.add_argument("--sweep", action="store_true")
     parser.add_argument("--attempt", type=int)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
@@ -234,25 +343,19 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
             return 2
         client = GitHubClient(repository, token)
 
-    run, jobs, annotations_by_job, sibling_runs = inspect_run(
-        client, args.run_id, args.attempt
-    )
-    should_rerun, reason, job_id = decide_rerun(
-        run,
-        jobs,
-        annotations_by_job,
-        sibling_runs,
+    if args.sweep:
+        return sweep_failed_runs(
+            client,
+            dry_run=args.dry_run,
+            max_attempts=args.max_attempts,
+        )
+    return rerun_if_needed(
+        client,
+        args.run_id,
+        attempt=args.attempt,
+        dry_run=args.dry_run,
         max_attempts=args.max_attempts,
     )
-    print(reason)
-    if not should_rerun or job_id is None:
-        return 0
-    if args.dry_run:
-        print(f"dry-run: would rerun job {job_id}")
-        return 0
-    client.rerun_job(job_id)
-    print(f"reran job {job_id}")
-    return 0
 
 
 if __name__ == "__main__":

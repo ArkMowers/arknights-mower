@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -31,6 +32,7 @@ def macos_job(**overrides):
         "runner_id": 0,
         "runner_name": "",
         "steps": [],
+        "run_attempt": 1,
     }
     job.update(overrides)
     return job
@@ -58,6 +60,7 @@ def failed_run(**overrides):
         "head_branch": "alpha",
         "head_repository": {"id": 7},
         "workflow_id": 55,
+        "created_at": "2026-12-27T12:00:00Z",
     }
     run.update(overrides)
     return run
@@ -68,6 +71,20 @@ UNACQUIRED = [
         "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
     }
 ]
+
+
+def eligible_client(run=None, jobs=None):
+    client = Mock()
+    run = failed_run() if run is None else run
+    client.get_run.return_value = run
+    client.list_latest_jobs.return_value = (
+        [macos_job(), other_job("Update compatibility (ubuntu-latest)")]
+        if jobs is None
+        else jobs
+    )
+    client.annotations.return_value = UNACQUIRED
+    client.list_workflow_runs.return_value = [run]
+    return client
 
 
 class DecideRerunTests(unittest.TestCase):
@@ -130,6 +147,29 @@ class DecideRerunTests(unittest.TestCase):
         self.assertIsNone(job_id)
         self.assertIn("windows-latest", reason)
 
+    def test_latest_jobs_keep_a_carried_forward_failure(self):
+        jobs = [
+            macos_job(id=21, run_attempt=2),
+            other_job("Update compatibility (windows-latest)", conclusion="failure"),
+        ]
+        should, reason, job_id = self.decide(
+            run=failed_run(run_attempt=2),
+            jobs=jobs,
+            annotations={21: UNACQUIRED},
+        )
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("windows-latest", reason)
+
+    def test_rejects_a_macos_job_from_an_older_attempt(self):
+        should, reason, job_id = self.decide(
+            run=failed_run(run_attempt=2),
+            jobs=[macos_job(run_attempt=1)],
+        )
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("latest attempt", reason)
+
     def test_stops_after_the_attempt_limit(self):
         should, reason, job_id = self.decide(run=failed_run(run_attempt=5))
         self.assertFalse(should)
@@ -160,6 +200,12 @@ class DecideRerunTests(unittest.TestCase):
         self.assertTrue(should)
         self.assertEqual(job_id, 11)
 
+    def test_skips_a_run_without_a_head_branch(self):
+        should, reason, job_id = self.decide(run=failed_run(head_branch=None))
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("head branch", reason)
+
 
 class RetryWorkflowContractTests(unittest.TestCase):
     def test_retry_workflow_watches_ci_and_never_checks_out_the_triggering_head(self):
@@ -168,6 +214,7 @@ class RetryWorkflowContractTests(unittest.TestCase):
         trigger = workflow["on"]["workflow_run"]
         self.assertEqual(trigger["workflows"], [ci_name])
         self.assertEqual(trigger["types"], ["completed"])
+        self.assertEqual(workflow["on"]["schedule"][0]["cron"], "7,27,47 * * * *")
         self.assertEqual(workflow["permissions"]["actions"], "write")
         self.assertEqual(workflow["permissions"]["checks"], "read")
         job = workflow["jobs"]["rerun"]
@@ -179,24 +226,17 @@ class RetryWorkflowContractTests(unittest.TestCase):
         self.assertFalse((checkout.get("with") or {}).get("persist-credentials", True))
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         self.assertIn("scripts/rerun_unacquired_macos.py", commands)
+        self.assertIn("--sweep", commands)
         self.assertNotIn("workflow_run.head_sha", str(workflow))
         self.assertIn("run_attempt < 5", job["if"])
 
     def test_cli_reruns_only_when_decision_allows_it(self):
-        client = Mock()
-        run = failed_run()
-        client.get_run.return_value = run
-        client.list_jobs.return_value = [
-            macos_job(),
-            other_job("Update compatibility (ubuntu-latest)"),
-        ]
-        client.annotations.return_value = UNACQUIRED
-        client.list_workflow_runs.return_value = [run]
+        client = eligible_client()
         self.assertEqual(rerun.main(["--run-id", "100"], client=client), 0)
         client.rerun_job.assert_called_once_with(11)
 
         client.rerun_job.reset_mock()
-        client.list_jobs.return_value = [
+        client.list_latest_jobs.return_value = [
             macos_job(
                 conclusion="failure",
                 runner_id=3,
@@ -209,13 +249,45 @@ class RetryWorkflowContractTests(unittest.TestCase):
         client.rerun_job.assert_not_called()
 
         client.rerun_job.reset_mock()
-        client.list_jobs.return_value = [
+        client.list_latest_jobs.return_value = [
             macos_job(),
             other_job("Update compatibility (ubuntu-latest)"),
         ]
         client.annotations.return_value = UNACQUIRED
         self.assertEqual(rerun.main(["--run-id", "100", "--dry-run"], client=client), 0)
         client.rerun_job.assert_not_called()
+
+    def test_cli_skips_a_stale_event_attempt(self):
+        client = eligible_client(run=failed_run(run_attempt=2))
+        self.assertEqual(
+            rerun.main(["--run-id", "100", "--attempt", "1"], client=client), 0
+        )
+        client.rerun_job.assert_not_called()
+        client.list_latest_jobs.assert_not_called()
+
+    def test_cli_rechecks_the_run_before_rerunning(self):
+        client = eligible_client()
+        client.get_run.side_effect = [
+            failed_run(),
+            failed_run(status="queued", conclusion=None, run_attempt=2),
+        ]
+        self.assertEqual(rerun.main(["--run-id", "100"], client=client), 0)
+        client.rerun_job.assert_not_called()
+
+    def test_sweep_reruns_only_recent_failed_runs(self):
+        recent = failed_run(created_at="2026-12-27T12:00:00Z")
+        old = failed_run(id=90, created_at="2026-12-26T12:00:00Z")
+        client = eligible_client(run=recent)
+        client.list_failed_ci_runs.return_value = [recent, old]
+        client.get_run.side_effect = lambda run_id: recent if run_id == 100 else old
+        now = datetime(2026, 12, 27, 13, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            rerun.sweep_failed_runs(client, dry_run=False, max_attempts=5, now=now),
+            0,
+        )
+        client.rerun_job.assert_called_once_with(11)
+        fetched = [call.args[0] for call in client.get_run.call_args_list]
+        self.assertEqual(fetched, [100, 100])
 
 
 if __name__ == "__main__":
