@@ -270,7 +270,19 @@ def test_manifest_check_precedes_pytest_in_every_job(
         .replace("${{ strategy.job-total }}", "3")
         .replace("./venv/bin/python scripts/", '"$CHECK_PYTHON" scripts/')
     )
-    probe = r"""timeout() {
+    # Apple's Bash 3.2 lacks mapfile. Only emulate the exact read asserted above.
+    probe = r"""
+    if (( BASH_VERSINFO[0] < 4 )); then
+        mapfile() {
+            [[ $# == 2 && $1 == -t && $2 == tests ]] || return 2
+            local line
+            tests=()
+            while IFS= read -r line || [[ -n $line ]]; do
+                tests+=("$line")
+            done
+        }
+    fi
+    timeout() {
         printf '%s\0' "$@" > "$RUNNER_TEMP/launch"
         return 23
     }
