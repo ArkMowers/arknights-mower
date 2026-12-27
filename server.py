@@ -4702,16 +4702,30 @@ def export_recycling_history():
 @app.route("/record/clear-data", methods=["DELETE"])
 @require_token
 def clear_data_route():
-    date_time_str = request.json.get("date_time")
-    logger.info(date_time_str)
-    if not date_time_str:
+    data = request.json
+    stamp = data.get("date_time") if isinstance(data, dict) else None
+    if not stamp:
         return "日期时间参数缺失", 400
+    if type(stamp) not in (int, float):
+        return "日期时间格式不正确", 400
     try:
-        date_time = datetime.datetime.fromtimestamp(date_time_str / 1000.0)
-    except ValueError:
+        # 先拆出毫秒，避免浮点秒的舍入误差改变清理边界。
+        seconds, millis = divmod(stamp, 1000)
+        date_time = datetime.datetime.fromtimestamp(seconds) + datetime.timedelta(
+            milliseconds=millis
+        )
+    except (ValueError, OverflowError, OSError):
         return "日期时间格式不正确", 400
 
-    clear_data(date_time)
+    try:
+        clear_data(date_time)
+    except (sqlite3.Error, OSError) as exc:
+        # 扩展错误码的低八位是 SQLite 主错误码。
+        code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+        if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return {"error": "心情记录数据库正忙，请稍后重试"}, 503
+        logger.exception("清除心情记录失败")
+        return {"error": "清除心情记录失败"}, 500
     return "数据已清除", 200
 
 
