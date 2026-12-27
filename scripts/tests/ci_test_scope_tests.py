@@ -1,5 +1,6 @@
 """Check CI selection against changed inputs and complete test inventories."""
 
+import ast
 import json
 import os
 import re
@@ -277,6 +278,36 @@ def _unconditional_commands(job):
             continue
         if "\n" not in command:
             yield shlex.split(command, comments=True)
+
+
+def test_unittest_modules_do_not_silently_skip_functions():
+    jobs = yaml.safe_load(
+        (ROOT / ".github/workflows/format-check-and-test.yml").read_text("utf-8")
+    )["jobs"]
+    for job, required in {
+        "update-compatibility": "arknights_mower.tests.res_version_tests",
+        "android-compatibility": "scripts.tests.android_release_tests",
+        "recognition-equivalence": "arknights_mower.tests.vision_np_tests",
+    }.items():
+        targets = {
+            target
+            for args in _unconditional_commands(jobs[job])
+            if args[1:3] == ["-m", "unittest"]
+            and Path(args[0]).name in {"python", "python3"}
+            for target in args[3:]
+            if not target.startswith("-")
+        }
+        assert required in targets, job
+        for target in sorted(targets):
+            path = ROOT.joinpath(*target.split(".")).with_suffix(".py")
+            if path.parent.with_suffix(".py").is_file():
+                # A dotted class selector only covers the requested class.
+                continue
+            for node in ast.parse(path.read_bytes(), filename=str(path)).body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    assert not node.name.startswith("test"), (
+                        f"{job}: unittest skips {target}.{node.name} at line {node.lineno}"
+                    )
 
 
 def test_delegated_modules_run_completely_on_linux_with_failure_fallback():
