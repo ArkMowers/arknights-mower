@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from arknights_mower.tests.device_maatouch_tests import OwnedProcess
+from arknights_mower.tests.device_recovery_tests import ExitCallbacks
 from arknights_mower.tests.device_scrcpy_tests import Transport
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
@@ -54,6 +55,29 @@ class DeviceOwnershipTests(unittest.TestCase):
         self.device.close()
         self.device.interrupt_io()
         self.device.close()
+        self.assertTrue(self.device._interrupted.is_set())
+        self.assertFalse(self.device._pending_cleanup)
+
+    def test_failed_initial_connection_releases_client_and_exit_hook(self):
+        callbacks = ExitCallbacks()
+
+        def fail_resolution():
+            self.assertEqual(callbacks, [self.device._close_helpers])
+            raise ConnectionError("resolution unavailable")
+
+        with (
+            patch("arknights_mower.utils.device.device.atexit", callbacks),
+            patch("arknights_mower.utils.device.device.config.stop_mower", Event()),
+            patch("arknights_mower.utils.device.device.ADBClient") as client,
+            patch.object(self.device, "check_resolution", fail_resolution),
+        ):
+            with self.assertRaisesRegex(ConnectionError, "resolution unavailable"):
+                self.device.start()
+            self.assertFalse(callbacks)
+            self.assertFalse(self.device._pending_cleanup)
+            self.assertIsNone(self.device.client)
+            self.device.close()
+        client.return_value.close.assert_called_once_with()
 
     def test_failed_cleanup_is_retried_without_repeating_completed_items(
         self,
