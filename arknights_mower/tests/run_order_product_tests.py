@@ -1374,7 +1374,8 @@ def test_order_page_recovers_after_one_retry_without_accelerate_button(
     solver.plan_run_order("room_1_1")
 
     assert clock.taps == pytest.approx([0, 2.5])
-    assert clock.now < 5
+    # 第二次点击后 0.2 秒的第一帧就有订单标签。
+    assert clock.now == pytest.approx(2.7)
     solver.read_time.assert_called_once_with(
         solver._run_order_time_region(), None, use_digit_reader=True
     )
