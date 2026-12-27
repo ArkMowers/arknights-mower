@@ -146,7 +146,7 @@ def get_mastery_requirement_error(char_id):
     return _mastery_requirement_error(char) if char is not None else None
 
 
-def _dispatch_preview_validator(budget, calculate):
+def _dispatch_preview_validator(budget, calculate, *, manual_start=False):
     """Check preview inputs before queue writes without building unused graphs."""
     from arknights_mower.utils import config
 
@@ -188,7 +188,17 @@ def _dispatch_preview_validator(budget, calculate):
         # Remember the inputs from before the call only if the preview succeeds.
         formulas = budget.formulas.copy()
         summary = calculate(budget, materials)
-        checked_fees = formulas, operators
+        # A reload can make the calculation see different fees, then roll
+        # back before the next operator. For manual starts, only reuse a
+        # snapshot whose fee inputs are safe for any workshop operator.
+        if not manual_start or all(
+            isinstance(recipe, dict)
+            and isinstance(recipe.get("output_name", name), str)
+            and type(recipe.get("apCost", 0)) in (int, float)
+            and type(recipe.get("goldCost", 0)) is int
+            for name, recipe in formulas.items()
+        ):
+            checked_fees = formulas, operators
         return summary
 
     return validate
@@ -243,7 +253,9 @@ def get_mastery_recommendations(
         return result
 
     if for_dispatch or start_char_id is not None:
-        preview = _dispatch_preview_validator(budget, calculate_growth_materials)
+        preview = _dispatch_preview_validator(
+            budget, calculate_growth_materials, manual_start=start_char_id is not None
+        )
     else:
         preview = calculate_growth_materials if include_materials else lambda *_: None
     for char in box["characters"]:

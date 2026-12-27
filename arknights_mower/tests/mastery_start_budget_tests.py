@@ -186,3 +186,38 @@ def test_recipe_change_after_successful_preview_is_revalidated(start, monkeypatc
     with pytest.raises(ValueError, match="invalid"):
         start.submit("char_missing")
     assert not start.tasks
+
+
+@pytest.mark.parametrize("dialog", [False, True])
+def test_rolled_back_invalid_fee_still_blocks_later_operator(
+    start, monkeypatch, dialog
+):
+    from arknights_mower.data import workshop_formula
+
+    # The first operator has just one skill preview before the selected form.
+    data = json.loads(start.box.read_text(encoding="utf-8"))
+    data["data"]["characters"][0].update(
+        evolvePhase=1, skills=[{"level": 3}, {"level": 2}]
+    )
+    start.box.write_text(json.dumps(data), encoding="utf-8")
+    record.save_inventory_counts({"成品": 2})
+    bad = {"tab": "技巧概要", "goldCost": "invalid"}
+    monkeypatch.setitem(workshop_formula, "测试配方", bad)
+    calculate = growth.calculate_growth_materials
+    modules = growth.available_modules
+
+    def reload_before_calculation(budget, materials):
+        if workshop_formula["测试配方"] is bad:
+            workshop_formula["测试配方"] = {**bad, "goldCost": 1}
+        return calculate(budget, materials)
+
+    def rollback_before_last_operator(cid, char, growth_data):
+        if cid == "char_c":
+            workshop_formula["测试配方"] = bad.copy()
+        return modules(cid, char, growth_data)
+
+    monkeypatch.setattr(growth, "calculate_growth_materials", reload_before_calculation)
+    monkeypatch.setattr(growth, "available_modules", rollback_before_last_operator)
+    with pytest.raises(ValueError, match="invalid"):
+        start.submit(dialog=dialog)
+    assert not start.tasks and not config.wake_scheduler.is_set()
