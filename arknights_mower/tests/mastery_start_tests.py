@@ -63,7 +63,7 @@ def start_context(monkeypatch):
     monkeypatch.setattr(
         mastery_recommendation,
         "get_mastery_recommendations",
-        lambda: {"has_data": True, "operators": [state.op]},
+        lambda *, start_char_id: {"has_data": True, "operators": [state.op]},
     )
     app = Flask(__name__)
     app.register_blueprint(mastery.mastery_bp)
@@ -219,7 +219,7 @@ def dialog_context(monkeypatch, tmp_path):
     monkeypatch.setattr(
         mastery_recommendation,
         "get_mastery_recommendations",
-        lambda: {
+        lambda *, start_char_id: {
             "has_data": True,
             "operators": [
                 {

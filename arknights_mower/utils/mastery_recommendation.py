@@ -195,9 +195,13 @@ def _dispatch_preview_validator(budget, calculate):
 
 
 def get_mastery_recommendations(
-    *, include_materials=True, char_id=None, for_dispatch=False
+    *, include_materials=True, char_id=None, for_dispatch=False, start_char_id=None
 ):
-    """Dispatch needs all unfinished skills and their stages, without UI previews."""
+    """Dispatch needs every unfinished skill and stage.
+
+    Manual starts also validate the full roster and account data, but need
+    complete material previews only for the selected operator.
+    """
     from arknights_mower.utils.growth import (
         available_modules,
         basic_skill_materials,
@@ -238,10 +242,10 @@ def get_mastery_recommendations(
         result["error"] = f"请从森空岛同步干员数据：{exc}"
         return result
 
-    if for_dispatch:
-        summarize = _dispatch_preview_validator(budget, calculate_growth_materials)
+    if for_dispatch or start_char_id is not None:
+        preview = _dispatch_preview_validator(budget, calculate_growth_materials)
     else:
-        summarize = calculate_growth_materials if include_materials else lambda *_: None
+        preview = calculate_growth_materials if include_materials else lambda *_: None
     for char in box["characters"]:
         cid = char["id"]
         if char_id is not None and cid != char_id:
@@ -253,6 +257,11 @@ def get_mastery_recommendations(
             not definition and not growth_def and not modules
         ):
             continue
+        summarize = (
+            calculate_growth_materials
+            if start_char_id is not None and cid == start_char_id
+            else preview
+        )
         info = {**growth_def, **definition}
         prerequisite, material_error = [], None
         basic_summary = None
