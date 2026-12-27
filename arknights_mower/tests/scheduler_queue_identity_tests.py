@@ -17,6 +17,7 @@ from arknights_mower.utils.scheduler_task import (
     TaskTypes,
     add_release_dorm,
     find_next_task,
+    remove_queued_task,
 )
 
 pytestmark = pytest.mark.usefixtures("offline_maintenance")
@@ -110,6 +111,66 @@ def test_group_planning_appends_operator_only_once(solver, monkeypatch, members)
     assert pending.time == due - timedelta(minutes=5)
 
 
+@pytest.mark.parametrize("state", ["failed", "retained", "replaced_during_read"])
+def test_retained_group_cannot_block_independent_exhaust(solver, monkeypatch, state):
+    data = solver.op_data
+    data.groups["轮休"] = ["红", "红豆"]
+    for name in data.groups["轮休"]:
+        data.operators[name].group = "轮休"
+    now = datetime.now()
+    data.operators["能天使"] = Operator(
+        "能天使",
+        "meeting",
+        0,
+        operator_type="high",
+        current_room="meeting",
+        current_index=0,
+        rest_in_full=True,
+        exhaust_require=True,
+        mood=1,
+        time_stamp=now,
+    )
+    data.exhaust_agent = ["红", "红豆", "能天使"]
+    due = now - timedelta(minutes=1)
+    retained = SchedulerTask(due, {}, TaskTypes.EXHAUST_OFF, "红豆")
+    solver.tasks = [retained]
+    if state == "retained":
+        retained.execution_retained = True
+    else:
+        solver._retain_failed_task(retained, "等待交接", ["contact"])
+    if state == "replaced_during_read":
+        previous = SchedulerTask(due, {}, TaskTypes.EXHAUST_OFF, "红豆")
+        solver.tasks = [previous]
+    monkeypatch.setattr(base, "enter_staffing_room", Mock())
+    solver.back = Mock()
+    readings = {
+        "central": [{"agent": "红", "time": now + timedelta(minutes=5)}],
+        "meeting": [{"agent": "能天使", "time": now + timedelta(minutes=45)}],
+    }
+
+    def read_room(room, indices):
+        if state == "replaced_during_read" and room == "central":
+            solver.tasks[:] = [retained]
+        return readings[room]
+
+    solver.get_agent_from_room = Mock(side_effect=read_room)
+    for _ in range(3):
+        solver.run_order_solver()
+
+    rooms = [call.args[0] for call in solver.get_agent_from_room.call_args_list]
+    if state == "replaced_during_read":
+        assert rooms == ["central", "meeting"]
+        assert previous.meta_data == "红豆" and previous.time == due
+    else:
+        assert rooms == ["meeting"]
+    first, independent = solver.tasks
+    assert first is retained and retained.time == due and retained.meta_data == "红豆"
+    assert retained.retains_execution
+    assert independent.meta_data == "能天使"
+    assert independent.time == now + timedelta(minutes=35)
+    assert solver.find_next_task() is (retained if state == "retained" else independent)
+
+
 @pytest.mark.parametrize("seconds", [0, 1.499, 1.5])
 def test_room_change_preserves_failed_task_after_reload(solver, seconds):
     due = datetime.now() + timedelta(hours=2)
@@ -198,7 +259,7 @@ def test_held_return_cannot_remove_an_equal_retained_task(solver):
     retained = SchedulerTask(now, {}, TaskTypes.SHIFT_ON)
     retained.execution_retained = True
     derived = SchedulerTask(now, {"central": ["红"]}, TaskTypes.SHIFT_ON)
-    queue = [retained, derived]
+    queue = [retained, derived, derived]
 
     filter_held_returns(data, queue)
 
@@ -206,7 +267,8 @@ def test_held_return_cannot_remove_an_equal_retained_task(solver):
 
 
 @pytest.mark.parametrize("path", ["refresh", "old_read", "old_wait"])
-def test_order_refresh_keeps_other_rooms_retained_task(solver, path):
+@pytest.mark.parametrize("repeated", [False, True])
+def test_order_refresh_keeps_other_rooms_retained_task(solver, path, repeated):
     room = "room_1_1"
     solver.op_data.run_order_rooms = {room: []}
     kind = TaskTypes.REFRESH_TIME if path == "old_read" else TaskTypes.RUN_ORDER
@@ -215,6 +277,8 @@ def test_order_refresh_keeps_other_rooms_retained_task(solver, path):
     retained.execution_retained = True
     selected = SchedulerTask(due, {}, kind, room)
     solver.tasks = [retained, selected]
+    if repeated:
+        solver.tasks.append(selected)
 
     if path == "refresh":
         solver.refresh_run_order_time(room)
@@ -278,3 +342,22 @@ def test_operator_query_respects_time_and_type(comparison, milliseconds, matches
         [wrong_type, target], now, TaskTypes.EXHAUST_OFF, comparison, operator_name="红"
     )
     assert found is (target if matches else None)
+
+
+def test_remove_repeated_references_keeps_equal_owner_and_queue_identity():
+    now = datetime.now()
+    first = SchedulerTask(now, {}, TaskTypes.EXHAUST_OFF, "红豆")
+    selected = SchedulerTask(now, {}, TaskTypes.EXHAUST_OFF, "红")
+    queue = [first, selected, first, selected]
+    alias = queue
+    remove_queued_task(queue, selected)
+    assert alias is queue and len(alias) == 2 and all(task is first for task in alias)
+    with pytest.raises(ValueError):
+        remove_queued_task(queue, selected)
+    assert len(queue) == 2 and all(task is first for task in queue)
+
+
+def test_empty_name_cannot_reserve_an_empty_slot():
+    task = SchedulerTask(task_type=TaskTypes.EXHAUST_OFF, meta_data="")
+    assert find_next_task([task], operator_name="") is None
+    assert find_next_task([task], meta_data="") is task

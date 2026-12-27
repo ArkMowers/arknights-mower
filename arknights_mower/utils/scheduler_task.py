@@ -355,12 +355,11 @@ def merge_restored_waiting_shifts(waiting, *, replacements=None):
 
 
 def remove_queued_task(tasks, target):
-    """撤销选中的任务对象，同一时刻安排相同的任务可能仍需执行。"""
-    for index, task in enumerate(tasks):
-        if task is target:
-            del tasks[index]
-            return
-    raise ValueError("待移除的任务已不在队列中")
+    """撤销队列中对该任务的全部引用，保留安排和时间相同的其他任务。"""
+    remaining = [task for task in tasks if task is not target]
+    if len(remaining) == len(tasks):
+        raise ValueError("待移除的任务已不在队列中")
+    tasks[:] = remaining
 
 
 def find_next_task(
@@ -404,7 +403,7 @@ def find_next_task(
                 names = names.split(",")
             elif not isinstance(names, (tuple, list, set, frozenset, dict)):
                 continue
-            if operator_name not in names:
+            if not operator_name or operator_name not in names:
                 continue
         return task
     return None

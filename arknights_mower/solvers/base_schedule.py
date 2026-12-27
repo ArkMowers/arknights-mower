@@ -8243,7 +8243,7 @@ class BaseSchedulerSolver(
     def _discard_legacy_run_order_waits(self):
         """旧版超窗等待改为正常读单，已开始的原班恢复仍保留。"""
         rooms = set()
-        for task in list(self.tasks):
+        for task in {id(t): t for t in self.tasks}.values():
             if getattr(task, "run_order_window_observation", False):
                 rooms.add(task.meta_data)
                 remove_queued_task(self.tasks, task)
@@ -8830,6 +8830,23 @@ class BaseSchedulerSolver(
             return
         self._plan_exhausted_shifts()
 
+    def _pending_group_exhaust_tasks(self, group):
+        """每个组员只看首个预约，合并预约即使覆盖多名组员也只更新一次。"""
+        if not group:
+            return ()
+        tasks = {}
+        for name in self.op_data.groups[group]:
+            if name not in self.op_data.exhaust_agent:
+                continue
+            task = self.find_next_task(
+                task_type=TaskTypes.EXHAUST_OFF,
+                operator_name=name,
+                scope=TaskScope.PENDING,
+            )
+            if task is not None:
+                tasks[id(task)] = task
+        return tasks.values()
+
     @staffing_batch
     def _plan_exhausted_shifts(self):
         from arknights_mower.utils.backup_group_tasks import forced_work_groups
@@ -8858,6 +8875,12 @@ class BaseSchedulerSolver(
                     )
                     is None
                 ):
+                    # 已保留的同组任务不再接受新读数，不能因此中断其他组的规划。
+                    group_tasks = self._pending_group_exhaust_tasks(op.group)
+                    if group_tasks and all(
+                        task.retains_execution for task in group_tasks
+                    ):
+                        continue
                     observed_room, observed_index = op.current_room, op.current_index
                     enter_staffing_room(
                         self,
@@ -8916,31 +8939,23 @@ class BaseSchedulerSolver(
                             f"{op.name}的下班任务时间{_time}已早于当前时间，改为立即执行"
                         )
                         _time = datetime.now()
-                    # plan 是空的是因为得动态生成
-                    group_task_ids = set()
-                    if op.group != "":
-                        # 同一任务可命中多个组员，追加姓名后也会命中本人。
-                        for item in self.op_data.groups[op.group]:
-                            if item not in self.op_data.exhaust_agent:
-                                continue
-                            exh_task = self.find_next_task(
-                                task_type=TaskTypes.EXHAUST_OFF,
-                                operator_name=item,
-                                scope=TaskScope.PENDING,
+                    # 房间观测可能触发重排，使用读数后的队列重新确认预约。
+                    group_tasks = self._pending_group_exhaust_tasks(op.group)
+                    if group_tasks and all(
+                        task.retains_execution for task in group_tasks
+                    ):
+                        continue
+                    for exh_task in group_tasks:
+                        if exh_task.retains_execution:
+                            continue
+                        if _time < exh_task.time:
+                            logger.info(
+                                f"检测到用尽同组{op.name}提前下班，更新任务时间为{_time}"
                             )
-                            if exh_task is None or id(exh_task) in group_task_ids:
-                                continue
-                            group_task_ids.add(id(exh_task))
-                            if exh_task.retains_execution:
-                                continue
-                            if _time < exh_task.time:
-                                logger.info(
-                                    f"检测到用尽同组{op.name}比{item}提前下班，更新任务时间为{_time}"
-                                )
-                                exh_task.time = _time
-                            exh_task.meta_data += f",{op.name}"
-                            logger.debug(f"更新用尽meta_data为{exh_task.meta_data}")
-                    if not group_task_ids:
+                            exh_task.time = _time
+                        exh_task.meta_data += f",{op.name}"
+                        logger.debug(f"更新用尽meta_data为{exh_task.meta_data}")
+                    if not group_tasks:
                         logger.info(f"生成{op.name}的下班任务")
 
                         self.tasks.append(
