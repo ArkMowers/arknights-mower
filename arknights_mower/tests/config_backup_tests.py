@@ -1615,7 +1615,7 @@ def test_imported_plan_encoding_survives_reload_without_rewriting_original(
 @pytest.mark.parametrize("theme", ["light", "dark"])
 @pytest.mark.parametrize("output_format", ["PNG", "JPEG"])
 def test_income_image_keeps_snapshot_after_live_plan_changes(
-    plan_client, populated_plan, theme, output_format
+    plan_client, populated_plan, theme, output_format, monkeypatch
 ):
     from PIL import Image, ImageDraw
 
@@ -1628,9 +1628,10 @@ def test_income_image_keeps_snapshot_after_live_plan_changes(
     snapshot_json = json.dumps(snapshot).ljust(500_001)
     live_before = config.plan.model_dump()
     conf_before = config.conf.model_dump()
-    source = Image.new("RGB", (2940, 1248), "black" if theme == "dark" else "white")
+    background = "black" if theme == "dark" else "white"
     upload = BytesIO()
-    source.save(upload, "PNG")
+    with closing(Image.new("RGB", (2940, 1248), background)) as source:
+        source.save(upload, "PNG")
     upload.seek(0)
     response = plan_client.post(
         "/dialog/save/img",
@@ -1644,15 +1645,25 @@ def test_income_image_keeps_snapshot_after_live_plan_changes(
     assert response.status_code == 200
     assert config.plan.model_dump() == live_before
     assert config.conf.model_dump() == conf_before
-    original = Image.open(BytesIO(response.data))
-    image = Image.new("RGB", (2940, 4200), "black" if theme == "dark" else "white")
-    image.paste(original, (0, 435))
-    ImageDraw.Draw(image).text(
-        (80, 80), "Income: 28 days after 3 days warmup", fill="gray"
-    )
     output = BytesIO()
-    image.save(output, output_format, quality=95)
-    assert qrcode.decode(Image.open(BytesIO(output.getvalue()))) == expected
+    with closing(Image.new("RGB", (2940, 4200), background)) as image:
+        with closing(Image.open(BytesIO(response.data))) as original:
+            image.paste(original, (0, 435))
+        ImageDraw.Draw(image).text(
+            (80, 80), "Income: 28 days after 3 days warmup", fill="gray"
+        )
+        image.save(output, output_format, quality=95)
+
+    # 记录导入时的真实解码结果，在解析和落盘断言之外核对完整快照。
+    decode = qrcode.decode
+    decoded = []
+
+    def capture_snapshot(image):
+        document = decode(image)
+        decoded.append(document)
+        return document
+
+    monkeypatch.setattr(qrcode, "decode", capture_snapshot)
     result = plan_client.post(
         "/import",
         headers={"token": "test-token"},
@@ -1664,6 +1675,7 @@ def test_income_image_keeps_snapshot_after_live_plan_changes(
             )
         },
     )
+    assert decoded == [expected]
     assert result.get_data(as_text=True) == "排班已加载"
     assert config.plan.plan1 == populated_plan.plan1
     assert config.plan.backup_plans == populated_plan.backup_plans
