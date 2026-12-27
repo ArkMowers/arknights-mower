@@ -5,6 +5,7 @@ import axios from 'axios'
 import { useConfigStore } from './config'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
+const confUrl = `${import.meta.env.VITE_HTTP_URL}/conf`
 let store
 let loaded
 
@@ -32,11 +33,16 @@ it('saves the mail cleanup choice independently and retains it when collection i
   await nextTick()
   await store.flush_config_saves()
   store.mail_skip_clear_read = false
-  await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledOnce())
-  expect(axios.patch.mock.lastCall[1]).toEqual({ mail_skip_clear_read: false })
+  await nextTick()
+  await store.flush_config_saves()
+  expect(axios.patch.mock.calls).toStrictEqual([[confUrl, { mail_skip_clear_read: false }]])
   store.check_mail_enable = false
-  await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(2))
-  expect(axios.patch.mock.lastCall[1]).toEqual({ check_mail_enable: false })
+  await nextTick()
+  await store.flush_config_saves()
+  expect(axios.patch.mock.calls).toStrictEqual([
+    [confUrl, { mail_skip_clear_read: false }],
+    [confUrl, { check_mail_enable: false }]
+  ])
   expect(store.build_config().mail_skip_clear_read).toBe(false)
 })
 
