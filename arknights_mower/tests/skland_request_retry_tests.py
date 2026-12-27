@@ -4,18 +4,17 @@
 重试携带过期 timestamp，被服务端判「请勿修改设备本地时间」；且重试全程无日志。
 """
 
+import os
+import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 
-# 其他测试文件可能把 skland 整个模块 stub 成 MagicMock（规避导入链联网）；
-# 这里强制重新导入真实模块，保证测的是真实现。
-sys.modules.pop("arknights_mower.utils.skland", None)
-
-from arknights_mower.utils import skland  # noqa: E402
+from arknights_mower.utils import skland
 
 URL = "https://zonai.skland.com/api/v1/game/player/binding"
 
@@ -116,3 +115,72 @@ def test_immediate_success_logs_no_warning():
     ):
         skland.request_with_retry("get", URL, headers={})
     warning.assert_not_called()
+
+
+_SCHEDULER = (
+    "base_scheduler_tests.py::TestSklandLogPrivacy"
+    "::test_scheduled_sign_failure_does_not_log_raw_exception"
+)
+_RETRY = "skland_request_retry_tests.py::test_headers_factory_recomputed_per_attempt"
+_DORM = "long_task_dorm_tests.py::test_current_scheduler_pointer_cannot_exclude_an_ordinary_task"
+_CLOCK = "skland_tests.py::TestSyncServerTime::test_sync_from_date_header"
+_SYNC = "cultivate_depot_tests.py::test_sync_endpoint_retries_with_fresh_headers"
+
+
+@pytest.mark.parametrize(
+    "nodes",
+    [
+        pytest.param((_SCHEDULER, _RETRY, _SYNC), id="scheduler-first"),
+        pytest.param((_RETRY, _DORM, _SYNC), id="retry-first"),
+        pytest.param((_CLOCK, _SYNC), id="after-clock-teardown"),
+    ],
+)
+def test_skland_collection_order_in_fresh_process(tmp_path, nodes):
+    # 每组从空的导入缓存开始，覆盖收集期绑定及前一个模块的清理。
+    script = """
+import sys
+from unittest.mock import patch
+import pytest
+
+nodes = sys.argv[2:]
+passed = []
+
+def pytest_runtest_logreport(report):
+    if report.when == "call" and report.passed:
+        passed.append(report.nodeid)
+
+with patch("requests.sessions.Session.send", side_effect=AssertionError("unexpected HTTP")) as send:
+    status = pytest.main(
+        ["-q", "-p", "no:cacheprovider", "--tb=short", "--basetemp", sys.argv[1], *nodes],
+        plugins=[sys.modules[__name__]],
+    )
+    send.assert_not_called()
+    if status:
+        sys.exit(status)
+    assert passed == nodes, (passed, nodes)
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            script,
+            str(tmp_path / "pytest"),
+            *(f"arknights_mower/tests/{node}" for node in nodes),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env=dict(
+            os.environ,
+            MOWER_DATA_DIR=str(tmp_path / "data"),
+            MOWER_MANAGED="0",
+            # 外层 -k 等选项可能只选中前置用例，让同步请求被跳过。
+            PYTEST_ADDOPTS="",
+            PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+        ),
+        capture_output=True,
+        timeout=60,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    assert result.returncode == 0, (result.stdout + result.stderr).decode(
+        errors="replace"
+    )

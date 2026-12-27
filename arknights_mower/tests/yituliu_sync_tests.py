@@ -236,7 +236,6 @@ def test_missing_module_metadata_rejects_partial_upload(sync_case):
 def test_token_and_sync_routes_require_local_auth_and_explicit_manual_action(
     sync_case, monkeypatch
 ):
-    sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
     import server
 
     monkeypatch.setattr(server.app, "token", "local-token", raising=False)

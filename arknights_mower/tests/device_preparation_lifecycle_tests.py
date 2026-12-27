@@ -1,14 +1,13 @@
 """Run boundaries preserve preparation across subtasks and restore on exit."""
 
 import importlib
-import sys
 import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from arknights_mower.tests.device_preparation_tests import DisplayIO, SerialLocks
 from arknights_mower.tests.device_session_tests import ADB, Adapter, Clock, Simulator
@@ -27,21 +26,10 @@ from arknights_mower.utils.scene import Scene
 class PreparationLifecycleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # The scheduler import has unrelated SKLand network initialization.
-        # Restore only SKLand; restoring all sys.modules invalidates native cv2.
-        name = "arknights_mower.utils.skland"
-        previous = sys.modules.get(name)
-        sys.modules[name] = MagicMock()
-        try:
-            cls.main = importlib.import_module("arknights_mower.__main__")
-            cls.base_schedule = importlib.import_module(
-                "arknights_mower.solvers.base_schedule"
-            )
-        finally:
-            if previous is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = previous
+        cls.main = importlib.import_module("arknights_mower.__main__")
+        cls.base_schedule = importlib.import_module(
+            "arknights_mower.solvers.base_schedule"
+        )
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

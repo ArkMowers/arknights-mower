@@ -1,22 +1,19 @@
 """Button and depot scan share ordered growth preparation."""
 
 import json
-import sys
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.tests.workshop_plan_fixtures import (  # noqa: E402
+from arknights_mower.tests.workshop_plan_fixtures import (
     book_limit,
 )
-from arknights_mower.tests.workshop_plan_fixtures import (  # noqa: E402
+from arknights_mower.tests.workshop_plan_fixtures import (
     next_skill as next_skill,
 )
-from arknights_mower.utils import config, mastery_db  # noqa: E402
-from arknights_mower.utils import mastery_recommendation as rec  # noqa: E402
-from arknights_mower.utils import workshop_automation as auto  # noqa: E402
+from arknights_mower.utils import config, mastery_db
+from arknights_mower.utils import mastery_recommendation as rec
+from arknights_mower.utils import workshop_automation as auto
 
 
 def test_only_first_skill_by_queue_priority_is_prepared(next_skill):

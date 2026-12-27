@@ -1,6 +1,5 @@
 """生产房可见目标先选人，未翻页且完整名单正确时不再复位。"""
 
-import sys
 from functools import cached_property
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -8,18 +7,16 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin, base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.tests.agent_page_observation_tests import (  # noqa: E402
+from arknights_mower.solvers import base_mixin, base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.tests.agent_page_observation_tests import (
     page,
 )
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig  # noqa: E402
-from arknights_mower.utils.solver import BaseSolver  # noqa: E402
+from arknights_mower.utils import config
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.plan import Plan, PlanConfig
+from arknights_mower.utils.solver import BaseSolver
 
 pytestmark = pytest.mark.usefixtures("low_frame_rate")
 

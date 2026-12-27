@@ -1,16 +1,13 @@
 """Local operation scheduling consumes confirmed inventory without cloud refresh."""
 
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule, local_operation_execution  # noqa: E402
-from arknights_mower.utils import maa_stage_inventory  # noqa: E402
+from arknights_mower.solvers import base_schedule, local_operation_execution
+from arknights_mower.utils import maa_stage_inventory
 
 
 @pytest.fixture

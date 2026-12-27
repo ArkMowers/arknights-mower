@@ -1,27 +1,24 @@
 """深海一高优、六候补：显式启用待命，原低优保持原有行为。"""
 
 import pickle
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.config.plan import PlanModel  # noqa: E402
-from arknights_mower.utils.log import logger  # noqa: E402
-from arknights_mower.utils.news_checker import NewsChecker  # noqa: E402
-from arknights_mower.utils.operators import Operator, build_global_plan  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.resting_priority import (  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import config
+from arknights_mower.utils.config.plan import PlanModel
+from arknights_mower.utils.log import logger
+from arknights_mower.utils.news_checker import NewsChecker
+from arknights_mower.utils.operators import Operator, build_global_plan
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.resting_priority import (
     RestingTier,
     resting_tier,
 )
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     plan_metadata,

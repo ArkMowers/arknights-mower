@@ -1,21 +1,18 @@
 """选人画面延迟、缺帧及重排顺序的回归测试。"""
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin  # noqa: E402
-from arknights_mower.solvers.base_mixin import (  # noqa: E402
+from arknights_mower.solvers import base_mixin
+from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     BaseMixin,
 )
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
+from arknights_mower.utils import config
+from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.csleep import MowerExit
 
 pytestmark = pytest.mark.usefixtures("low_frame_rate")
 

@@ -1,16 +1,13 @@
 """本地刷理智调度的实时日志：用户关心的结果用中文叙述，参数行留在 DEBUG。"""
 
 import logging
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import (  # noqa: E402
+from arknights_mower.solvers import (
     base_schedule,
     local_operation,
     local_operation_execution,

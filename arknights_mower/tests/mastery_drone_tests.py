@@ -1,23 +1,20 @@
 """Early handoffs avoid drone use and retain dispatch and drone cleanup."""
 
-import sys
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.tests.mastery_scheduling_fixtures import (  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.tests.mastery_scheduling_fixtures import (
     clock as clock,  # noqa: E402
 )
-from arknights_mower.tests.mastery_scheduling_fixtures import (  # noqa: E402
+from arknights_mower.tests.mastery_scheduling_fixtures import (
     make_solver,
     pair,
 )
-from arknights_mower.utils import scheduler_task as scheduler  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.utils import scheduler_task as scheduler
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 def test_cleanup_is_not_drone_target_or_deferred(clock):

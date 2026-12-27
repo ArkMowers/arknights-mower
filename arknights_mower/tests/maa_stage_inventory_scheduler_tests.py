@@ -1,16 +1,12 @@
-import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-# base_schedule 的导入链会初始化森空岛模块；调度接线测试不依赖网络。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-import arknights_mower.solvers.base_schedule as base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask  # noqa: E402
+import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils.scheduler_task import SchedulerTask
 
 
 def _conf(

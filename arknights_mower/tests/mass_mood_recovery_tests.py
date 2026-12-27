@@ -1,17 +1,14 @@
 """原生轮休预演使用离线驻员快照。"""
 
-import sys
 from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.utils import config, operators, scheduler_task  # noqa: E402
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.utils import config, operators, scheduler_task
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
 
 NOW = datetime(2026, 9, 30, 8)
 PRIMARY = ["伊内丝", "银灰", "讯使", "能天使"]

@@ -2,14 +2,11 @@
 
 # ruff: noqa: E402
 
-import sys
 from copy import deepcopy
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
-
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
 
 from arknights_mower.solvers import base_schedule
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver

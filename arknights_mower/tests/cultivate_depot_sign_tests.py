@@ -4,19 +4,10 @@
 请求超时后重试携带过期 timestamp，被服务端判「请勿修改设备本地时间」。
 """
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-# 只验证 cultivate_depot 自身对 request_with_retry 的调用方式，森空岛网络层
-# 一律由 test double 控制（与其他测试同款 stub，规避导入链联网）。
-# 注意：不得 pop/重导入模块来"拿到真实 URL 常量"——收集期 pop 与其他测试的惰性
-# 导入会让 patch 按名字解析到的实例和测试绑定的实例分裂成两个模块对象（CI 分片
-# 已踩过）。URL 断言改为在 _run_refresh 里显式 patch player_info_url 为测试常量，
-# 与导入顺序无关。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import cultivate_depot  # noqa: E402
+from arknights_mower.solvers import cultivate_depot
 
 PLAYER_URL = "https://zonai.skland.com/api/v1/game/cultivate/player?uid=100"
 INFO_URL = "https://zonai.skland.com/api/v1/game/player/info?uid=100"
@@ -48,6 +39,8 @@ def _run_refresh():
     ]
     factory_outputs = []
     with (
+        # save_param 会原地更新共享请求头，签名函数也持有同一个字典。
+        patch.dict(cultivate_depot.header),
         patch("arknights_mower.solvers.cultivate_depot.config.conf", conf),
         patch(
             "arknights_mower.solvers.cultivate_depot.get_cred_by_token",
@@ -68,12 +61,6 @@ def _run_refresh():
         ) as request_mock,
         patch("arknights_mower.solvers.cultivate_depot.parse_roster"),
         patch("arknights_mower.solvers.cultivate_depot.atomic_write"),
-        # info URL 由 cultivate_depot 用 skland 常量拼出：桩态下该常量是 MagicMock，
-        # 显式 patch 成测试常量，URL 断言与导入顺序无关
-        patch(
-            "arknights_mower.solvers.cultivate_depot.player_info_url",
-            "https://zonai.skland.com/api/v1/game/player/info",
-        ),
         patch(
             "arknights_mower.utils.building_skills.parse_base_conditions",
             return_value={},
@@ -110,7 +97,9 @@ def _run_refresh():
 
 def test_cultivate_player_get_re_signs_per_attempt():
     # 养成数据 GET：headers_factory 每次尝试现算签名头（用正确参数签名）
+    previous_header = cultivate_depot.header.copy()
     result, request_mock, sign, factories = _run_refresh()
+    assert cultivate_depot.header == previous_header
     assert result is True
     assert factories[0] == {"sign": "fresh"}
     # 语义与原单次签名一致：url/method/body/token 原样进签名

@@ -1,6 +1,5 @@
 """Facility entry leaves the current frame available to its scene reader."""
 
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -11,18 +10,16 @@ import pytest
 
 @pytest.fixture
 def entry_modules():
-    with pytest.MonkeyPatch.context() as imports:
-        imports.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-        from arknights_mower.solvers import base_mixin, base_schedule
-        from arknights_mower.utils.recognize import Recognizer
-        from arknights_mower.utils.scene import Scene
+    from arknights_mower.solvers import base_mixin, base_schedule
+    from arknights_mower.utils.recognize import Recognizer
+    from arknights_mower.utils.scene import Scene
 
-        yield SimpleNamespace(
-            mixin=base_mixin,
-            scheduler=base_schedule,
-            recognizer=Recognizer,
-            scene=Scene,
-        )
+    yield SimpleNamespace(
+        mixin=base_mixin,
+        scheduler=base_schedule,
+        recognizer=Recognizer,
+        scene=Scene,
+    )
 
 
 def entry_solver(modules, monkeypatch, room, wait_frames=0):

@@ -1,17 +1,14 @@
-import sys
 import threading
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, call
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-import arknights_mower.solvers.base_schedule as base_schedule  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask  # noqa: E402
+import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.recognize import Recognizer
+from arknights_mower.utils.scheduler_task import SchedulerTask
 
 
 @pytest.fixture
