@@ -6,6 +6,7 @@ from functools import lru_cache, partial
 from itertools import product
 from operator import itemgetter
 from time import monotonic
+from unicodedata import normalize
 
 from arknights_mower.data import base_room_list
 from arknights_mower.utils.logic_expression import integer_literal
@@ -16,6 +17,7 @@ from arknights_mower.utils.manufacture_product import (
 from arknights_mower.utils.plan import RIGHT_SIDE_ROOM_CAPACITY
 
 MAX_CONDITION_STATES = 262144
+_MAINTENANCE_METHOD = "major_maintenance_remaining_hours"
 BOOLEAN_METHODS = {"is_working", "is_resting"}
 STRING_CONSTANTS = (
     set(base_room_list) | MANUFACTURE_PRODUCTS.keys() | TRADE_PRODUCTS.keys()
@@ -215,16 +217,23 @@ class MaintenanceSelections:
             and any(
                 slot.agent in runners for row in backup.plan.values() for slot in row
             )
+            # Python 按 NFKC 规范化标识符。这里只排除没有方法名的副表，
+            # 字符串或无效表达式不能授权，仍由 uses_condition 检查实际调用。
+            and _MAINTENANCE_METHOD in normalize("NFKC", backup.condition_source())
         }
         self._choices = {}
         self._count = 0
 
-    def remember(self, flags, selected, deadline):
+    def remember(self, flags, selected, permissions, deadline):
         permitted = []
         for index, backup in self.layers.items():
             if flags[index]:
                 check_validation_deadline(deadline)
-                if backup.uses_condition("major_maintenance_remaining_hours", selected):
+                if index not in permissions:
+                    permissions[index] = backup.uses_condition(
+                        _MAINTENANCE_METHOD, selected
+                    )
+                if permissions[index]:
                     permitted.append(index)
         variants = self._choices.setdefault(flags, {})
         key = tuple(permitted)
@@ -344,6 +353,8 @@ def possible_backup_conditions(
     combinations = set()
     for selected_groups, group_terms in group_branches(0, ("default",), set(), []):
         active_groups = set(selected_groups)
+        # 同一组选择下，副表的维护许可与其他副表的开关无关。
+        permissions = {}
         eligible = [
             index
             for index, backup in enumerate(backups)
@@ -430,7 +441,7 @@ def possible_backup_conditions(
                         f"验证未完成：可能生效的副表组合数量超过校验上限 {combination_limit}"
                     )
                 if maintenance is not None and maintenance.layers:
-                    maintenance.remember(flags, selected_groups, deadline)
+                    maintenance.remember(flags, selected_groups, permissions, deadline)
     result = sorted(combinations, key=lambda flags: (sum(flags), flags))
     check_validation_deadline(deadline)
     return result

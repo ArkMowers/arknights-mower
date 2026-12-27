@@ -236,3 +236,64 @@ def test_mastery_exclusive_missing_condition_remains_unknown(trigger, expected):
     }
     blocked, *_ = schedule_context(plan)
     assert set(blocked) == expected
+
+
+def test_maintenance_permission_reused_only_within_one_group_selection(monkeypatch):
+    data = load(maintenance_plan(memberships=("default", "维护")))
+    backup = data.backup_plans[0]
+    checks = []
+    uses_condition = backup.uses_condition
+
+    def record(method, selected):
+        checks.append(selected)
+        return uses_condition(method, selected)
+
+    monkeypatch.setattr(backup, "uses_condition", record)
+    backups = [backup, SimpleNamespace(trigger="op_data.unknown()")]
+    maintenance = backup_validation.MaintenanceSelections(
+        backups, operators.TRADE_ORDER_AGENTS
+    )
+    flags = possible_backup_conditions(
+        backups, 2, groups=data.backup_groups, maintenance=maintenance
+    )
+    assert flags == [(True, False), (True, True)]
+    expected = [("default", "维护"), ("default",)]
+    assert list(maintenance.selections(flags)) == [
+        (state, selected) for state in flags for selected in expected
+    ]
+    assert checks == expected
+
+
+def test_runner_without_maintenance_still_rejected_under_small_budget(monkeypatch):
+    groups = [
+        group(str(i), f"op_data.operators['干员{i}'].is_working()") for i in range(10)
+    ]
+    data = load(
+        PlanModel(
+            plan1=trade("鸿雪"),
+            backup_groups=groups,
+            backup_plans=[
+                {
+                    "group_ids": [g["id"] for g in groups],
+                    "trigger": {"left": "True"},
+                    "plan": trade("但书"),
+                }
+            ],
+        )
+    )
+    monkeypatch.setattr(backup_validation, "MAX_CONDITION_STATES", 64)
+    result = data.validate_backup_plans(check_owned=False)
+    assert result["status"] == "failed"
+    assert "高效组不可用" in result["message"]
+
+
+def test_group_maintenance_recognizes_normalized_python_identifiers():
+    model = maintenance_plan()
+    # Python 将全角首字母规范化为 ASCII，分组筛选也要保留这个调用。
+    trigger = model.backup_groups[-1].trigger
+    trigger.left = "op_data.ｍajor_maintenance_remaining_hours() <= 0.5"
+    data = load(model)
+    assert data.backup_plans[0].uses_condition(
+        "major_maintenance_remaining_hours", ("default", "维护")
+    )
+    assert data.validate_backup_plans(check_owned=False)["status"] == "passed"
