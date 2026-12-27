@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -99,38 +101,65 @@ def test_cache_migration_skips_alias_to_mower_data(tmp_path, monkeypatch):
     assert alias.resolve() == data.resolve()
 
 
+@contextmanager
+def _shared_installation_reader(target, data_root):
+    ready = data_root / "reader.ready"
+    script = """
+import sys
+from pathlib import Path
+from arknights_mower.utils.maa_process import installation_lease
+
+with installation_lease(sys.argv[1]):
+    Path(sys.argv[2]).touch()
+    sys.stdin.read()
+"""
+    child = subprocess.Popen(
+        [sys.executable, "-c", script, str(target), str(ready)],
+        stdin=subprocess.PIPE,
+        env={**os.environ, "MOWER_DATA_DIR": str(data_root)},
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.is_file():
+            assert child.poll() is None, f"reader exited with {child.returncode}"
+            if time.monotonic() >= deadline:
+                pytest.fail("reader did not acquire the shared installation lease")
+            time.sleep(0.01)
+        yield child
+    finally:
+        if child.poll() is None:
+            child.kill()
+        child.stdin.close()
+        child.wait(timeout=5)
+
+
 def test_different_data_roots_still_exclude_update_and_recover_after_crash(
     tmp_path, monkeypatch
 ):
     target = tmp_path / "MAA"
     target.mkdir()
-    monkeypatch.setattr(path, "_data_dir", tmp_path / "second-mower")
-    script = (
-        "import sys; from arknights_mower.utils.maa_process import installation_lease; "
-        "lease=installation_lease(sys.argv[1]); print('ready', flush=True); sys.stdin.read()"
-    )
-    child = subprocess.Popen(
-        [sys.executable, "-c", script, str(target)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env={**os.environ, "MOWER_DATA_DIR": str(tmp_path / "first-mower")},
-    )
-    try:
-        assert child.stdout.readline().strip() == b"ready"
+    first = tmp_path / "first-mower"
+    second = tmp_path / "second-mower"
+    monkeypatch.setattr(path, "_data_dir", second)
+    with _shared_installation_reader(target, first) as child:
         with maa_process.installation_lease(target):
+            lock = maa_storage.storage_root(target) / "installation.lock"
+            assert not lock.samefile(first / lock.relative_to(second))
             with pytest.raises(MaaUpdateError, match="其他实例"):
-                maa_process.installation_lease(target, exclusive=True)
+                with maa_process.installation_lease(target, exclusive=True):
+                    pytest.fail("installer admitted while both readers held the lease")
+
+        # Only the other data root still has a reader. Our own file lock is gone.
+        assert child.poll() is None
+        with pytest.raises(MaaUpdateError, match="其他实例") as caught:
+            with maa_process.installation_lease(target, exclusive=True):
+                pytest.fail("installer admitted while the other data root was in use")
+        assert isinstance(caught.value.__cause__, BlockingIOError)
+        assert child.poll() is None
         child.kill()
-        child.wait(5)
-        with maa_process.installation_lease(target, exclusive=True):
-            pass
-    finally:
-        if child.poll() is None:
-            child.kill()
-        child.wait(5)
-        for stream in (child.stdin, child.stdout, child.stderr):
-            stream.close()
+        assert child.wait(timeout=5) != 0
+    with maa_process.installation_lease(target, exclusive=True):
+        pass
     assert list(target.iterdir()) == []
     assert not list(tmp_path.glob(".*.mower-maa.lock"))
 
