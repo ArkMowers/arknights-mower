@@ -697,13 +697,18 @@ class TestMasteryPlanView(unittest.TestCase):
         )
 
     def test_purge_plan_tasks_guards_no_scheduler(self):
-        # base_scheduler 未运行（None）→ 防御不崩
         from arknights_mower.views.mastery import _purge_plan_tasks
 
         fake = types.ModuleType("arknights_mower.__main__")
         fake.base_scheduler = None
-        with patch.dict(sys.modules, {"arknights_mower.__main__": fake}):
-            _purge_plan_tasks(5)  # 不应抛异常
+        with (
+            patch.dict(sys.modules, {"arknights_mower.__main__": fake}),
+            patch("arknights_mower.solvers.record.current_state") as snapshot,
+            patch("arknights_mower.solvers.record.save_state_to_db") as save,
+        ):
+            _purge_plan_tasks(5)
+        snapshot.assert_not_called()
+        save.assert_not_called()
 
     def test_purge_deleted_amiya_plan_releases_only_its_waiting_flag(self):
         from arknights_mower.solvers.mastery_reader import RoomState
