@@ -2003,7 +2003,7 @@ class EmergencyRecoveryMixin:
                 or name in reserved
                 or name in state.get("ready_members", ())
                 or op.room.startswith("dorm")
-                or data.rest_mood_complete(name)
+                or data.rest_mood_complete(name, recovery_target=target)
                 or resting_tier(data, name) == RestingTier.EXCLUDED
                 or op.is_working()
                 or not has_resting_mood(op)

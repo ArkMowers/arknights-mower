@@ -18998,6 +18998,16 @@ class BaseSchedulerSolver(
             },
         )
 
+    def _dorm_assignment_at_limit(self, task, name):
+        if getattr(task, "emergency_dorm", False) or getattr(
+            task, "emergency_recovery_release", False
+        ):
+            state = getattr(self, "emergency_state", None) or {}
+            return self.op_data.rest_mood_complete(
+                name, recovery_target=state.get("targets", {}).get(name)
+            )
+        return self.op_data.rest_mood_complete(name)
+
     def _cancel_dorm_recovery_targets(self, plan, group_transitions, *, task=None):
         """整批合法取消先于任何容量检查，确认目标与首次改写同步。"""
         if task is None:
@@ -19022,7 +19032,7 @@ class BaseSchedulerSolver(
                     room, index, name, group_transitions=group_transitions
                 ):
                     continue
-                capped = self.op_data.rest_mood_complete(name)
+                capped = self._dorm_assignment_at_limit(task, name)
                 if resting_tier(self.op_data, name) != RestingTier.EXCLUDED and (
                     not capped or self.op_data.is_free_room_excluded(name)
                 ):
@@ -19464,7 +19474,7 @@ class BaseSchedulerSolver(
                 preserve_dorm_occupants
                 and room.startswith("dorm")
                 and agents[idx] in self.op_data.operators
-                and self.op_data.rest_mood_complete(agents[idx])
+                and self._dorm_assignment_at_limit(task, agents[idx])
                 and not self.op_data.is_free_room_excluded(agents[idx])
                 and self.op_data.is_dynamic_dorm_position(
                     room, idx, agents[idx], group_transitions=group_transitions

@@ -677,7 +677,7 @@ def emergency_dorm_plan(
         and (op := data.operators.get(name)) is not None
         and not op.room.startswith("dorm")
         and not recovery_target_reached(op, targets[name])
-        and not data.rest_mood_complete(name)
+        and not data.rest_mood_complete(name, recovery_target=targets[name])
         and not op.is_working()
         and resting_tier(data, name) != RestingTier.EXCLUDED
     }
@@ -689,7 +689,7 @@ def emergency_dorm_plan(
         and op.is_working()
         and not op.room.startswith("dorm")
         and not data._can_standby(op)
-        and not data.rest_mood_complete(name)
+        and not data.rest_mood_complete(name, recovery_target=target)
         and resting_tier(data, name) != RestingTier.EXCLUDED
         and not recovery_target_reached(op, target)
         for name, target in targets.items()
@@ -807,6 +807,7 @@ def emergency_dorm_plan(
             plan=plan,
             isolation=not reallocate,
             use_configured_order=name in need,
+            recovery_target=targets.get(name),
         )
         if index is None:
             if name in retained:

@@ -1107,12 +1107,27 @@ class Operators:
         )
         return limits if planned else None
 
-    def rest_mood_complete(self, name, now=None):
+    def rest_mood_complete(self, name, now=None, *, recovery_target=None):
         from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
 
         op = self.operators.get(name)
         if op is None or not self.has_rest_mood_limit(name):
             return False
+        if recovery_target is not None and not op.is_resting():
+            from arknights_mower.utils.emergency_recovery import measured_recovery_mood
+
+            # 救急补床不能仅凭推算排除待恢复者。已经按上限离宿的仍须待命。
+            if (
+                not op.current_room
+                and getattr(op, "rest_mood_release_limit", None) == op.upper_limit
+            ):
+                return True
+            measured = measured_recovery_mood(op)
+            if measured is not None:
+                if measured >= op.upper_limit:
+                    return True
+                if measured < recovery_target <= op.upper_limit:
+                    return False
         mood = dorm_candidate_mood(self, name, now)
         return mood is not None and (
             mood >= op.upper_limit
@@ -3421,6 +3436,7 @@ class Operators:
         isolation=True,
         use_configured_order=False,
         preferred_slots=(),
+        recovery_target=None,
     ):
         from arknights_mower.utils.dorm_candidates import dorm_mood_time
         from arknights_mower.utils.dorm_recovery import (
@@ -3428,7 +3444,9 @@ class Operators:
             single_recovery_bed_cost,
         )
 
-        if self.rest_mood_complete(name) and not self.is_free_room_excluded(name):
+        if self.rest_mood_complete(
+            name, recovery_target=recovery_target
+        ) and not self.is_free_room_excluded(name):
             return None
         tier = resting_tier(self, name)
         if tier == RestingTier.EXCLUDED:

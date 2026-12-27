@@ -3005,6 +3005,71 @@ def test_recovery_reopens_beds_for_overestimated_ready_members(solver, monkeypat
     assert not solver._emergency_ready()
 
 
+@pytest.mark.parametrize("full", [False, True])
+def test_recovery_rechecks_idle_primary_at_estimated_personal_cap(
+    solver, monkeypatch, full
+):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    name = PRIMARY[0]
+    main = solver.op_data.global_plan["default_plan"].config
+    main.operator_mood_limits[name] = {"lower": 0, "upper": 20}
+    main.resting_threshold = 0.96
+    if full:
+        main.rest_in_full = [name]
+    assert solver.op_data.swap_plan([], refresh=True) is None
+    state = make_episode(solver)
+    data = solver.op_data = solver.op_data.project_arrangements([state["rescue_plan"]])
+    for n in PRIMARY:
+        data.operators[n].mood = 15
+    op = data.operators[name]
+    op.mood = 19
+    enable(data, NOW, monkeypatch)
+    data.mood_model.observe(name, 20, NOW)
+    state["targets"][name] = target = 20 if full else 19.2
+    state["ready_members"] = [name]
+    state["observed_at"] = state["next_read"] = NOW
+    solver._emergency_sync_reservations()
+    assert data.rest_mood_complete(name)
+    assert not solver._emergency_ready()
+
+    solver._emergency_tick()
+
+    assert state["targets"][name] == target
+    assert name not in state["ready_members"]
+    task = next(t for t in solver.tasks if getattr(t, "emergency_dorm", False))
+    assert name in task.plan["dormitory_1"]
+    solver.task = task
+    plan = copy.deepcopy(task.plan)
+    solver._cancel_dorm_recovery_targets(plan, {})
+    assert name in plan["dormitory_1"]
+    solver.prepare_dorm_selection(
+        plan["dormitory_1"], "dormitory_1", preserve_dorm_occupants=True
+    )
+    assert name in plan["dormitory_1"]
+    assert data.rest_mood_complete(name)
+    assert op.mood == 19
+
+    # 合并离宿和补床时使用同一判据，普通补位仍服从调度上限。
+    combined = SchedulerTask(task_plan=copy.deepcopy(task.plan))
+    combined.emergency_recovery_release = True
+    solver._cancel_dorm_recovery_targets(combined.plan, {}, task=combined)
+    assert name in combined.plan["dormitory_1"]
+    normal = SchedulerTask(task_plan=copy.deepcopy(task.plan))
+    solver._cancel_dorm_recovery_targets(normal.plan, {}, task=normal)
+    assert name not in normal.plan["dormitory_1"]
+
+    solver.tasks.remove(task)
+    solver.task = None
+    index = plan["dormitory_1"].index(name)
+    data.update_detail(name, 20, "dormitory_1", index, True)
+    solver._emergency_replan_releases()
+    release = next(t for t in solver.tasks if t.strict_mood_limit)
+    assert release.time == NOW
+    assert release.release_dorm_targets() == {name: ("dormitory_1", index)}
+    assert solver.prepare_release_dorm(release)
+
+
 def test_exit_uses_normal_free_beds_not_rescue_manager_capacity(solver):
     state = make_episode(solver)
     data = solver.op_data
