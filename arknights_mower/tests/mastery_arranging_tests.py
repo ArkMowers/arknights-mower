@@ -1634,6 +1634,36 @@ class TestTrainingTailGuards(unittest.TestCase):
         self.assertEqual(solver.tasks[0].type, TaskTypes.SWAP_SUPPORT)
 
 
+def _assert_unreadable_countdown_retains_dispatch(solver):
+    from arknights_mower.utils.scheduler_task import SchedulerTask
+
+    task = SchedulerTask(time=START, task_type=TaskTypes.SWAP_SUPPORT)
+    solver.task = task
+    solver.tasks = [task]
+    solver.read_time.return_value = None
+    plan = make_plan(status="training", swap_frozen=0, target_level=2)
+    with (
+        patch("arknights_mower.utils.mastery_db.get_active_plan", return_value=plan),
+        patch("arknights_mower.utils.mastery_db.update_plan_status") as update,
+        patch.object(mastery, "_get_plan_route") as route,
+        patch.object(mastery, "_schedule_collect") as collect,
+        patch.object(config_mod.conf, "assistant_follows_schedule", False),
+        patch.object(config_mod.conf, "enable_mastery", True),
+        patch.object(mastery, "datetime", FixedDateTime),
+        pytest.raises(mastery.TrainingObservationError),
+    ):
+        mastery.run_swap_support(solver)
+    solver.read_time.assert_called()
+    route.assert_not_called()
+    update.assert_not_called()
+    solver.choose_train.assert_not_called()
+    solver.back.assert_not_called()
+    collect.assert_not_called()
+    assert solver.task is task
+    assert task.time == START
+    assert len(solver.tasks) == 1 and solver.tasks[0] is task
+
+
 class TestSwapCollectGating(unittest.TestCase):
     """§5.2：排了换人任务则不排收取；SWAP_SUPPORT 完成后重读倒计时再排收取。"""
 
@@ -1819,32 +1849,7 @@ class TestSwapCollectGating(unittest.TestCase):
         )
 
     def test_run_swap_support_unreadable_countdown_retains_dispatch(self):
-        solver = self._solver()
-        solver.read_time.return_value = None
-        plan = make_plan(status="training", swap_frozen=0, target_level=2)
-        with (
-            self.assertRaises(mastery.TrainingObservationError),
-            patch(
-                "arknights_mower.utils.mastery_db.get_active_plan", return_value=plan
-            ),
-            patch("arknights_mower.utils.mastery_db.update_plan_status"),
-            patch.object(
-                mastery,
-                "_get_plan_route",
-                return_value={
-                    "swap_target": "逻各斯",
-                    "central_bonus": 5,
-                    "efficiency": 75,
-                    "job_match": True,
-                },
-            ),
-            patch.object(mastery, "_schedule_collect") as sc,
-            patch.object(config_mod.conf, "assistant_follows_schedule", False),
-            patch.object(config_mod.conf, "enable_mastery", True),
-            patch.object(mastery, "datetime", FixedDateTime),
-        ):
-            mastery.run_swap_support(solver)
-        sc.assert_not_called()
+        _assert_unreadable_countdown_retains_dispatch(self._solver())
 
     def _fail_solver(self, read_seconds, task=None):
         """换人失败的 solver：choose_train 抛异常 + 指定倒计时读取。"""
@@ -2907,35 +2912,7 @@ class TestRouteStepLevel(unittest.TestCase):
         sc.assert_called_once()  # 收取仍保证
 
     def test_run_swap_support_unreadable_countdown_no_swap(self):
-        solver = self._lit_solver(lit=2)
-        solver.train_scene.return_value = Scene.TRAIN_MAIN
-        solver.read_time.return_value = None
-        plan = make_plan(status="training", swap_frozen=0, target_level=2)
-        with (
-            self.assertRaises(mastery.TrainingObservationError),
-            patch(
-                "arknights_mower.utils.mastery_db.get_active_plan", return_value=plan
-            ),
-            patch("arknights_mower.utils.mastery_db.update_plan_status"),
-            patch.object(
-                mastery,
-                "_get_plan_route",
-                return_value={
-                    "swap_target": "逻各斯",
-                    "central_bonus": 5,
-                    "efficiency": 75,
-                    "job_match": True,
-                },
-            ),
-            patch.object(mastery, "_schedule_collect") as sc,
-            patch.object(config_mod.conf, "assistant_follows_schedule", False),
-            patch.object(config_mod.conf, "enable_mastery", True),
-            patch.object(mastery, "datetime", FixedDateTime),
-        ):
-            mastery.run_swap_support(solver)
-        solver.choose_train.assert_not_called()
-        solver.back.assert_not_called()
-        sc.assert_not_called()
+        _assert_unreadable_countdown_retains_dispatch(self._lit_solver(lit=2))
 
     def test_run_swap_support_not_main_scene_skips(self):
         # 进房后不在训练主页面（已完成页 TRAIN_FINISH）→ 图标不可靠，不换人、
