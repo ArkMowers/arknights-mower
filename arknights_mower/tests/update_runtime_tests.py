@@ -1259,15 +1259,19 @@ class HeartbeatTests(unittest.TestCase):
         initial = runtime.read_json(path)
         with patch.object(runtime, "time", wraps=time) as clock:
             clock.time.return_value = initial["heartbeat"] + 1
+            # 恢复时限包含首次发布失败及异常处理，重试周期单独计时。
+            recovery_started = time.monotonic()
             self.tick()
             self.assertEqual(runtime.read_json(path), initial)
             self.assertEqual(list(path.parent.iterdir()), [path])
 
             clock.time.return_value = initial["heartbeat"] + 2
-            started = time.monotonic()
+            retry_started = time.monotonic()
             self.tick(real_interval=real_interval)
             if real_interval:
-                self.assertGreaterEqual(time.monotonic() - started, 0.95)
+                recovered = time.monotonic()
+                self.assertGreaterEqual(recovered - retry_started, 0.95)
+                self.assertLessEqual(recovered - recovery_started, 3)
             self.assertEqual(
                 runtime.read_json(path),
                 {**initial, "heartbeat": initial["heartbeat"] + 2},
