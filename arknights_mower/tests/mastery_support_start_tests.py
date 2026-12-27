@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import ANY, MagicMock, Mock, patch
 
 import pytest
 
@@ -148,11 +148,11 @@ def test_start_waits_for_main_before_real_preparation(
 
 
 def test_start_supports_legacy_room_without_slots_reliable(database, context_game):
-    """兼容只传 train_slot 的旧调用者/夹具，不抛 AttributeError。"""
+    """旧房间只提供训练位姓名，也应按第一档开训并确认。"""
     _, ids = context_game
     pid = db.insert_plan(ids["能天使"], 0, 3, char_name="能天使")
     plan = db.get_plan_by_id(pid)
-    solver, _ = scene_solver(Scene.TRAIN_MAIN, True, "艾丽妮")
+    solver, events = scene_solver(Scene.TRAIN_MAIN, True, "艾丽妮")
     with (
         patch.object(mastery, "_read_train_countdown3", return_value=("failed", None)),
         patch(
@@ -163,11 +163,15 @@ def test_start_supports_legacy_room_without_slots_reliable(database, context_gam
             "arknights_mower.utils.config.conf",
             SimpleNamespace(assistant_follows_schedule=False),
         ),
-        patch.object(mastery, "_confirm_training_started", return_value="started"),
+        patch.object(
+            mastery, "_confirm_training_started", return_value="started"
+        ) as confirm,
     ):
         mastery._start_new_training(
             solver, plan, room=SimpleNamespace(train_slot="能天使")
         )
+    assert events[-2:] == ["select", "confirm"]
+    confirm.assert_called_once_with(solver, plan, ANY, True, step_level=1)
 
 
 @pytest.mark.parametrize("legacy", [False, True])
