@@ -93,7 +93,7 @@ def test_invalid_two_digit_mood_is_not_a_single_digit(damage):
     assert read_overview_mood(field) is None
 
 
-@pytest.mark.parametrize("index,rate", enumerate([2.4, 2.25, 2.15, 3.25]))
+@pytest.mark.parametrize("index,rate", tuple(enumerate([2.4, 2.25, 2.15, 3.25])))
 def test_room_recovery_rate_reads_both_terms(index, rate):
     assert screen.read_overview_recovery_rate(row("recovery", index)) == rate
 
