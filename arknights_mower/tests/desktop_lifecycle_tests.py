@@ -1192,6 +1192,8 @@ class DesktopStartupTests(unittest.TestCase):
             for target, name, value in (
                 (job, "_install", install),
                 (task_server, "resource_update", job),
+                # Avoid importing resource_version in the temporary sys.modules.
+                (task_server, "_request_title_refresh", Mock()),
                 (task_server, "config", config),
                 (task_server, "mower_thread", None),
                 (task_server, "shutdown", SimpleNamespace(closing=False)),
