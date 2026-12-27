@@ -133,6 +133,7 @@ def test_synced_negative_furniture_cache_restores_missing_materials(
         conn.execute("DELETE FROM inventory")
         conn.execute("DELETE FROM workshop_inventory_updates")
         conn.execute("DELETE FROM workshop_inventory_pending")
+        conn.commit()
     assert cached.db.get_inventory_counts() == {}
     if failure == "exception":
         monkeypatch.setattr(
