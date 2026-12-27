@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import ExitStack, contextmanager
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -32,18 +33,37 @@ from arknights_mower.utils.software_update_worker import (
 )
 from arknights_mower.views.software_update import software_update_bp
 
+_loopback_lock = threading.Lock()
+_loopback_owners = []
+_loopback_patch = ExitStack()
 
+
+@contextmanager
 def _loopback_server_name():
     # HTTPServer resolves server_name during bind. These handlers never read it.
-    owner = threading.current_thread()
-    getfqdn = socket.getfqdn
+    # Share one patch until the last bind exits, even if scopes overlap out of order.
+    owner = threading.get_ident()
+    with _loopback_lock:
+        if not _loopback_owners:
+            getfqdn = socket.getfqdn
 
-    def resolve(name=""):
-        if name == "127.0.0.1" and threading.current_thread() is owner:
-            return "localhost"
-        return getfqdn(name)
+            def resolve(name=""):
+                if name == "127.0.0.1":
+                    with _loopback_lock:
+                        if threading.get_ident() in _loopback_owners:
+                            return "localhost"
+                return getfqdn(name)
 
-    return patch.object(socket, "getfqdn", resolve)
+            _loopback_patch.enter_context(patch.object(socket, "getfqdn", resolve))
+        _loopback_owners.append(owner)
+
+    try:
+        yield
+    finally:
+        with _loopback_lock:
+            _loopback_owners.remove(owner)
+            if not _loopback_owners:
+                _loopback_patch.close()
 
 
 class ProgressTests(unittest.TestCase):
