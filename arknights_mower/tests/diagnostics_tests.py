@@ -208,18 +208,26 @@ class DiagnosticTimelineTests(unittest.TestCase):
             export.assert_not_called()
 
     def test_long_export_streams_log_text_with_bounded_memory(self):
+        from arknights_mower.utils import config, path
+
+        # 单独运行时也先准备配置，内存计量从实际导出开始。
+        self.enterContext(patch.object(config, "conf", config.Conf()))
+        self.enterContext(patch.object(path, "global_space", None))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             logs = root / "log"
             logs.mkdir()
             center = datetime(2026, 10, 20, 12)
+            # 每行正文保持 1024 字节，首、中、末行保留连续长词。
+            segmented = ("x" * 31 + " ") * 31 + "x" * 32
+
+            def message(number):
+                body = "x" * 1024 if number in (0, 5000, 9999) else segmented
+                return f"2026-10-20 12:00:00 task.py:1 DEBUG {number}: {body}"
+
             with (logs / "runtime.log").open("w", encoding="utf-8") as stream:
                 for number in range(10000):
-                    stream.write(
-                        f"2026-10-20 12:00:00 task.py:1 DEBUG {number}: "
-                        + "x" * 1024
-                        + "\n"
-                    )
+                    stream.write(f"{message(number)} serial=test-device done\n")
             tracemalloc.start()
             try:
                 with export_bundle(
@@ -231,6 +239,13 @@ class DiagnosticTimelineTests(unittest.TestCase):
                         self.assertIn(
                             "日志：10000 条", bundle.read("readme.txt").decode("utf-8")
                         )
+                        with bundle.open("runtime.log") as output:
+                            for number in range(10000):
+                                expected = f"{message(number)} serial=[已隐藏] done\n"
+                                self.assertEqual(
+                                    output.readline(), expected.encode("utf-8")
+                                )
+                            self.assertEqual(output.read(1), b"")
             finally:
                 tracemalloc.stop()
 
