@@ -301,7 +301,7 @@ def test_sqlite_failure_releases_maintenance_lock(client, monkeypatch):
 
 @pytest.mark.parametrize("path", ["/config-backup/import", "/config-profiles/import"])
 def test_configured_limit_accepts_large_zip_and_rejects_larger_request(
-    client, monkeypatch, path
+    client, storage, path
 ):
     assert (
         client.put(
@@ -313,6 +313,7 @@ def test_configured_limit_accepts_large_zip_and_rejects_larger_request(
         {"conf.yml": "{}", "plan.json": '{"plan1": {}}'},
         {"report.csv": os.urandom(17 * 1024 * 1024)},
     )
+    assert 16 * 1024 * 1024 < len(raw) < 32 * 1024 * 1024
     if path == "/config-backup/import":
         response = client.post(path, headers=HEADERS, data=raw)
     else:
@@ -323,6 +324,14 @@ def test_configured_limit_accepts_large_zip_and_rejects_larger_request(
             data={"backup": (BytesIO(raw), "large.zip"), "name": "large ZIP"},
         )
     assert response.status_code == 200
+    assert storage("@app/tmp/report.csv").stat().st_size == 17 * 1024 * 1024
+    # 导入后还会重新压缩当前档案，保持这一步也跨过默认上限。
+    active = profiles.list_profiles()["active_id"]
+    assert (
+        16 * 1024 * 1024
+        < profiles._profile_path(active).stat().st_size
+        < 32 * 1024 * 1024
+    )
     # A reduced setting also governs HTTP request bounds before archive parsing.
     assert (
         client.put(
