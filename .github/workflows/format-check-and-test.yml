@@ -217,8 +217,15 @@ jobs:
           cat "${RUNNER_TEMP}/python-test-files.txt"
       - name: Run selected Python regressions
         shell: bash
+        env:
+          BACKEND: ${{ needs.changes.outputs.backend }}
+          NATIVE_UPDATE: ${{ needs.changes.outputs.update }}
         run: |
           mapfile -t tests < "${RUNNER_TEMP}/python-test-files.txt"
+          readonly -a tests
+          ./venv/bin/python scripts/verify_ci_test_manifest.py \
+            --index ${{ strategy.job-index }} --total ${{ strategy.job-total }} \
+            --backend "$BACKEND" --update "$NATIVE_UPDATE" -- "${tests[@]}"
           status=0
           timeout --signal=TERM --kill-after=30s 20m \
             ./venv/bin/python3 -u -m pytest -q --durations=0 --durations-min=0.1 \
