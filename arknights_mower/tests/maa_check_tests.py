@@ -1,6 +1,7 @@
 import io
 import json
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -162,6 +163,7 @@ class TestMaaCheck(unittest.TestCase):
             params = maa_check_params()
 
         self.assertEqual(params["adb"], "configured-device")
+        self.assertEqual(json.loads(maa_check_command(params)[-1]), params)
 
     def test_workers_load_incremental_resources_and_report_connection_outcomes(self):
         params = {
@@ -227,18 +229,38 @@ class TestMaaCheck(unittest.TestCase):
         )
 
     def test_check_params_are_json_serializable(self):
-        mock_conf = MagicMock(
-            maa_path="/maa",
-            maa_adb_path="adb",
+        conf = SimpleNamespace(
+            maa_path="@app/测试目录",
+            maa_adb_path="custom-adb",
             adb="configured-device",
             maa_conn_preset="CompatMac",
             maa_touch_option="maatouch",
         )
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict("os.environ", {"MOWER_ANDROID": "0"}),
+            patch("arknights_mower.utils.path._data_dir", Path(directory)),
+            patch("arknights_mower.utils.maa_check.config.conf", conf),
+        ):
+            target = Path(directory) / "测试目录"
+            root = storage_root(target)
+            params = maa_check_params("explicit-device")
 
-        with patch("arknights_mower.utils.maa_check.config.conf", mock_conf):
-            params = maa_check_params()
-
-        json.dumps(params)
+        self.assertEqual(
+            json.loads(maa_check_command(params)[-1]),
+            {
+                "maa_path": str(target),
+                "load_options": {
+                    "path": str(target),
+                    "incremental_path": str(root / "cache"),
+                    "user_dir": str(root / "user"),
+                },
+                "maa_adb_path": "custom-adb",
+                "adb": "explicit-device",
+                "maa_conn_preset": "CompatMac",
+                "maa_touch_option": "maatouch",
+            },
+        )
 
     def test_command_uses_c_for_source_mode(self):
         with patch("arknights_mower.utils.maa_check.frozen", return_value=False):
