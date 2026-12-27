@@ -763,41 +763,67 @@ def test_source_cold_start_preserves_resolved_data_root_and_update_admission(
     source = """
 import os, sys, time
 from pathlib import Path
-from arknights_mower.utils import update_runtime as runtime
-from arknights_mower.utils.ocr_shared import open_service, shared_directory
+from unittest.mock import patch
+from arknights_mower.utils import ocr_shared, update_runtime as runtime
 
 expected_data, wrong_data = map(Path, sys.argv[1:3])
 active_update = sys.argv[3] == "True"
 state = runtime.state_dir()
 assert state.is_relative_to(expected_data)
-directory = shared_directory()
+directory = ocr_shared.shared_directory()
 if active_update:
     runtime.write_json(state / "active/owner.json", {"pid": os.getpid(), "id": "fixture"})
+
+# 保留真实启动路径，记录进程以便等到最终拒绝原因写入并确认退出。
+launched = []
+start_service = ocr_shared.start_service
+
+def track_start(*args, **kwargs):
+    process = start_service(*args, **kwargs)
+    launched.append(process)
+    return process
+
+# 更新期间会等到调用方的截止时间；正常启动和认证仍共用完整的 10 秒。
+deadline = time.monotonic() + (1.5 if active_update else 10)
 try:
     try:
-        channel, token = open_service(directory, time.monotonic() + 10)
-    except RuntimeError:
+        with patch.object(ocr_shared, "start_service", track_start):
+            channel, token = ocr_shared.open_service(directory, deadline)
+    except RuntimeError as error:
         assert active_update, "cold start failed without an active update"
-    else:
-        channel.close()
-        assert not active_update, "shared OCR ignored the caller's active update"
-        records = runtime.instances(state)
-        assert any(record["kind"] == "ocr-service" for record in records), (
-            "shared OCR registration escaped the caller's resolved data root"
-        )
-    if active_update:
+        assert "共享 OCR 服务启动失败" in str(error)
+        assert time.monotonic() >= deadline, "startup failed before the caller deadline"
         assert not (directory / "endpoint.json").exists()
         assert runtime.instances(state) == []
+    else:
+        with channel:
+            assert not active_update, "shared OCR ignored the caller's active update"
+            ocr_shared.send_preamble(channel, token, deadline)
+            assert ocr_shared.read_json(channel, deadline) == {"status": "authenticated"}
+        records = runtime.instances(state)
+        assert {record["kind"] for record in records} == {"ocr-service", "ocr-worker"}, (
+            "shared OCR registration escaped the caller's resolved data root"
+        )
 finally:
     # 断言失败时也关闭意外数据根内由此测试创建的服务。
     for data_root in (expected_data, wrong_data):
         for service_state in (data_root / "tmp/updates").glob("*"):
             for record in runtime.instances(service_state):
                 runtime.write_json(service_state / "shutdown" / f"{record['id']}.json", {})
-    deadline = time.monotonic() + 5
-    while (directory / "endpoint.json").exists() and time.monotonic() < deadline:
-        time.sleep(0.02)
+    cleanup_deadline = time.monotonic() + 5
+    for process in launched:
+        process.wait(timeout=max(0, cleanup_deadline - time.monotonic()))
     assert not (directory / "endpoint.json").exists(), "test service did not stop"
+    assert runtime.instances(state) == []
+
+assert len(launched) == 1
+if active_update:
+    # 调用方和协调进程共用截止时间，仅为调度与进程退出留出余量。
+    assert time.monotonic() < deadline + 1, "startup did not honor the caller deadline"
+    assert launched[0].returncode != 0
+    assert "更新或进程操作期间不能启动共享 OCR" in ocr_shared.read_service_log(directory)
+else:
+    assert launched[0].returncode == 0
 """
     result = subprocess.run(
         [
