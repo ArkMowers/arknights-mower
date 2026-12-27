@@ -31,6 +31,7 @@ from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 def solver(monkeypatch):
     monkeypatch.setattr(mastery_recommendation, "get_cultivate_characters", lambda: {})
     monkeypatch.setattr(config, "conf", config.Conf(product_switching={"enable": True}))
+    monkeypatch.setattr(config, "operation_feedback_mode", None)
     config.conf.enable_mastery = False
     monkeypatch.setattr(
         scheduler_task.NewsChecker, "get_update_time", lambda: (None, None)
@@ -1278,7 +1279,7 @@ def test_confirmed_zero_countdown_can_still_create_a_due_order(solver):
     solver.double_read_time.assert_not_called()
 
 
-def use_delayed_order_page(solver, monkeypatch, *, recover_on_retry=False):
+def use_delayed_order_page(solver, monkeypatch, *, label_on_tap=None, label_delay=0):
     from arknights_mower.utils import solver as runtime
 
     states = {"room_1_1": "unrecognized"}
@@ -1298,7 +1299,11 @@ def use_delayed_order_page(solver, monkeypatch, *, recover_on_retry=False):
 
     def update():
         clock.checked = False
-        if recover_on_retry and len(clock.taps) == 2:
+        if (
+            clock.taps
+            and len(clock.taps) == label_on_tap
+            and clock.now - clock.taps[-1] >= label_delay
+        ):
             states["room_1_1"] = "active_without_button"
 
     def observe(resource, *_):
@@ -1344,11 +1349,27 @@ def test_missing_order_page_still_raises_and_preserves_existing_tasks(
     solver._product_ocr_text.assert_not_called()
 
 
+def test_order_page_observes_delayed_label_before_retry(solver, monkeypatch):
+    config.conf.selection_transition_timeout = 2.5
+    clock = use_delayed_order_page(solver, monkeypatch, label_on_tap=1, label_delay=0.4)
+
+    solver.plan_run_order("room_1_1")
+
+    assert clock.taps == [0]
+    assert clock.now == pytest.approx(0.4)
+    solver.read_time.assert_called_once_with(
+        solver._run_order_time_region(), None, use_digit_reader=True
+    )
+    (task,) = solver.tasks
+    assert task.type == TaskTypes.RUN_ORDER
+    assert task.meta_data == "room_1_1"
+
+
 def test_order_page_recovers_after_one_retry_without_accelerate_button(
     solver, monkeypatch
 ):
     config.conf.selection_transition_timeout = 2.5
-    clock = use_delayed_order_page(solver, monkeypatch, recover_on_retry=True)
+    clock = use_delayed_order_page(solver, monkeypatch, label_on_tap=2)
 
     solver.plan_run_order("room_1_1")
 
