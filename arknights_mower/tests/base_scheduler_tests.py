@@ -2200,11 +2200,10 @@ class TestBaseScheduler(unittest.TestCase):
 
 
 class TestTrainGateReadThenJudge(unittest.TestCase):
-    """gate L0 先读再判（修 base_schedule.py:3257 DB 预判跳过死锁）。
+    """训练室排班按岗位保护决定是否进房、核对专精状态和换班。
 
-    排班进训练室不再用「DB active 就跳过」的预判（DB 是意图缓存可能过期，跳过就
-    永不读屏幕、永不修正 DB → 重启后训练室僵住）；一律先进房读屏幕 → enable_mastery
-    时 reconcile_short 据截图修正 DB → 再按锁定/保护判定跳过/冻结，空闲×未保护正常安排。
+    已受保护的岗位先从普通排班中排除。进房后按实读房态再次过滤，
+    启用自动专精且仍有可排岗位时才核对专精记录。
     """
 
     @staticmethod
@@ -2409,110 +2408,141 @@ class TestTrainGateReadThenJudge(unittest.TestCase):
         self.assertNotIn("train", plan)  # 锁定 → 跳过
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
+    def _prepare_waiting_collect(self, *, follow):
+        from arknights_mower.utils import mastery_db
+
+        self.plan = {"train": ["干员A", "干员B"]}
+        self.solver = self._make_solver(self.plan)
+        self.room = mastery_reader.RoomState(
+            "waiting_collect",
+            mastery_reader.RoomPanel(
+                operator_name="干员B", mastery_tier=3, countdown_state="zero"
+            ),
+        )
+        self.enterContext(
+            patch.multiple(
+                base_schedule.config.conf,
+                enable_crafting=True,
+                enable_mastery=True,
+                assistant_follows_schedule=follow,
+            )
+        )
+        self.enterContext(
+            patch.object(mastery_db, "get_active_plan", return_value=None)
+        )
+        self.plans = self.enterContext(
+            patch.object(mastery_db, "get_reconcile_plans", return_value=[])
+        )
+        self.read = self.enterContext(
+            patch.object(mastery_reader, "read_room_state", return_value=self.room)
+        )
+        self.reconcile = self.enterContext(
+            patch.object(
+                mastery_reader, "reconcile_short", wraps=mastery_reader.reconcile_short
+            )
+        )
+        self.collect = self.enterContext(patch.object(mastery_reader, "collect_flow"))
+        self.confirm = self.enterContext(
+            patch.object(mastery_reader, "_tap_collect_confirm")
+        )
+        self.enterContext(patch.object(mastery_reader, "_dispatch_after_collect"))
+
+    def _arrange_waiting_collect_with_assistant(self):
+        result = self.solver.agent_arrange_room({}, "train", self.plan)
+        self.reconcile.assert_called_once_with(
+            self.solver, self.room, defer_collect=True
+        )
+        self.solver.choose_train.assert_called_once_with(
+            ["干员A", "Current"], fast_mode=True, choose_error=0
+        )
+        self.assertEqual(self.solver.task.training_skipped_slots, {1})
+        self.assertEqual(self.plan, {})
+        self.assertEqual(result, {})
+
+    def _assert_waiting_collect_skipped(self, *, slots_read):
+        self._prepare_waiting_collect(follow=False)
+        self.room.slots_read = self.room.slots_reliable = slots_read
+        result = self.solver.agent_arrange_room({}, "train", self.plan)
+        self.read.assert_called_once_with(self.solver, enter=False)
+        self.reconcile.assert_not_called()
+        self.collect.assert_not_called()
+        self.solver.turn_on_room_detail.assert_not_called()
+        self.solver.choose_train.assert_not_called()
+        self.solver.back.assert_called_once_with()
+        self.assertEqual(self.solver.task.training_skipped_slots, {0, 1})
+        self.assertEqual(self.plan, {})
+        self.assertEqual(result, {})
+
     def test_gate_waiting_collect_skips_without_collecting(self):
-        """待收取状态交由专精处理，排班跳过整房。"""
-        plan = {"train": ["干员A", "干员B"]}
-        solver = self._make_solver(plan)
-        wc = mastery_reader.RoomState("waiting_collect", mastery_reader.RoomPanel())
-        wc.slots_read = True  # ① 在 TRAIN_MAIN 读过槽位 → 复用路径
-        with (
-            patch.object(base_schedule.config.conf, "enable_mastery", True),
-            patch.object(
-                base_schedule.config.conf, "assistant_follows_schedule", False
-            ),
-            patch(
-                "arknights_mower.solvers.mastery_reader.read_room_state",
-                return_value=wc,
-            ) as mock_read,
-            patch(
-                "arknights_mower.solvers.mastery_reader.reconcile_short",
-                return_value=True,
-            ),
-        ):
-            result = solver.agent_arrange_room({}, "train", plan)
-        self.assertEqual(mock_read.call_count, 1)  # 收集后不再重读
-        solver.turn_on_room_detail.assert_not_called()
-        self.assertEqual(result, {})
+        """协助位不跟随排班时，已读槽位也要跳过整房。"""
+        self._assert_waiting_collect_skipped(slots_read=True)
 
-    @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
-    def test_gate_waiting_collect_not_collected_skips(self):
-        """reconcile 没收集（队列已有任务 skip）→ 状态/保护没变，跳过重读并冻结。"""
-        plan = {"train": ["干员A", "干员B"]}
-        solver = self._make_solver(plan)
-        wc = mastery_reader.RoomState("waiting_collect", mastery_reader.RoomPanel())
-        with (
-            patch.object(base_schedule.config.conf, "enable_mastery", True),
-            patch.object(
-                base_schedule.config.conf, "assistant_follows_schedule", False
-            ),
-            patch(
-                "arknights_mower.solvers.mastery_reader.read_room_state",
-                return_value=wc,
-            ) as mock_read,
-            patch(
-                "arknights_mower.solvers.mastery_reader.reconcile_short",
-                return_value=False,
-            ),
-        ):
-            result = solver.agent_arrange_room({}, "train", plan)
-        self.assertEqual(mock_read.call_count, 1)  # 没收集不重读
-        solver.turn_on_room_detail.assert_not_called()  # 仍待收取 → 锁定跳过
-        solver.back.assert_called_once_with()
-        self.assertNotIn("train", plan)
-        self.assertEqual(result, {})
-
-    @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
-    def test_gate_reconcile_error_no_crash_stays_locked(self):
-        """reconcile_short 抛异常时 collected 兜底为 False，不 UnboundLocalError，
-        状态保持待收取 → 锁定跳过。"""
-        plan = {"train": ["干员A", "干员B"]}
-        solver = self._make_solver(plan)
-        wc = mastery_reader.RoomState("waiting_collect", mastery_reader.RoomPanel())
-        with (
-            patch.object(base_schedule.config.conf, "enable_mastery", True),
-            patch.object(
-                base_schedule.config.conf, "assistant_follows_schedule", False
-            ),
-            patch(
-                "arknights_mower.solvers.mastery_reader.read_room_state",
-                return_value=wc,
-            ),
-            patch(
-                "arknights_mower.solvers.mastery_reader.reconcile_short",
-                side_effect=RuntimeError("对账失败"),
-            ),
-        ):
-            result = solver.agent_arrange_room({}, "train", plan)
-        solver.turn_on_room_detail.assert_not_called()
-        solver.back.assert_called_once_with()
-        self.assertNotIn("train", plan)
-        self.assertEqual(result, {})
-
-    @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_gate_waiting_collect_without_slots_skips(self):
-        """待收取页面未读槽位时也不由排班收取训练。"""
-        plan = {"train": ["干员A", "干员B"]}
-        solver = self._make_solver(plan)
-        wc = mastery_reader.RoomState("waiting_collect", mastery_reader.RoomPanel())
-        wc.slots_read = False  # 模拟 TRAIN_FINISH 横幅页首次进房
+        """协助位不跟随排班时，完成横幅页不收取也不重读。"""
+        self._assert_waiting_collect_skipped(slots_read=False)
+
+    def test_gate_waiting_collect_defers_to_queued_mastery(self):
+        """命中计划且队列已有专精任务时，不抢收、不重读，只排协助位。"""
+        self._prepare_waiting_collect(follow=True)
+        self.plans.return_value = [{"id": 7, "char_name": "干员B", "status": "idle"}]
+        task = SchedulerTask(task_type=TaskTypes.SKILL_UPGRADE)
+        self.solver.tasks.append(task)
         with (
-            patch.object(base_schedule.config.conf, "enable_mastery", True),
             patch.object(
-                base_schedule.config.conf, "assistant_follows_schedule", False
-            ),
-            patch(
-                "arknights_mower.solvers.mastery_reader.read_room_state",
-                side_effect=[wc, self._empty_room()],
-            ) as mock_read,
-            patch(
-                "arknights_mower.solvers.mastery_reader.reconcile_short",
-                return_value=True,
-            ),
+                mastery_reader,
+                "_queue_has_mastery_task",
+                wraps=mastery_reader._queue_has_mastery_task,
+            ) as check_queue,
+            patch.object(mastery_reader, "_collect_plan") as collect_plan,
         ):
-            result = solver.agent_arrange_room({}, "train", plan)
-        self.assertEqual(mock_read.call_count, 1)
-        solver.turn_on_room_detail.assert_not_called()
-        self.assertEqual(result, {})
+            self._arrange_waiting_collect_with_assistant()
+        check_queue.assert_called_once_with(self.solver)
+        collect_plan.assert_not_called()
+        self.collect.assert_not_called()
+        self.read.assert_called_once_with(self.solver, enter=False)
+        self.assertFalse(self.room.collected)
+        self.assertIs(self.solver.train_room_state, self.room)
+        self.assertEqual(self.room.state, "waiting_collect")
+        self.assertEqual(self.solver.tasks, [task])
+
+    def test_gate_reconcile_error_no_crash_stays_locked(self):
+        """收取过程抛错时，不能把尝试收取当成收取成功。"""
+        self._prepare_waiting_collect(follow=True)
+        self.collect.side_effect = RuntimeError("收取失败")
+        self._arrange_waiting_collect_with_assistant()
+        self.collect.assert_called_once_with(self.solver, None, self.room.panel)
+        self.confirm.assert_not_called()
+        self.read.assert_called_once_with(self.solver, enter=False)
+        self.assertIs(self.solver.train_room_state, self.room)
+        self.assertEqual(self.room.state, "waiting_collect")
+
+    def test_gate_waiting_collect_rereads_missing_slots(self):
+        """完成横幅页没有槽位信息，成功收取后重读主页面。"""
+        self._prepare_waiting_collect(follow=True)
+        empty = mastery_reader.RoomState("empty", slots_read=True, slots_reliable=True)
+        self.read.side_effect = [self.room, empty]
+        self._arrange_waiting_collect_with_assistant()
+        self.collect.assert_called_once_with(self.solver, None, self.room.panel)
+        self.confirm.assert_called_once_with(self.solver)
+        self.assertEqual(self.read.call_args_list, [call(self.solver, enter=False)] * 2)
+        self.assertIs(self.solver.train_room_state, empty)
+
+    def test_gate_waiting_collect_reuses_read_slots(self):
+        """主页面已读槽位时，收取后按空闲房态重算保护。"""
+        self._prepare_waiting_collect(follow=True)
+        self.room.slots_read = self.room.slots_reliable = True
+        self.room.support_slot, self.room.train_slot = "逻各斯", "干员B"
+        with patch.object(
+            mastery_reader, "_train_slot_has_mastery", return_value=True
+        ) as inspect_skill:
+            self._arrange_waiting_collect_with_assistant()
+        self.collect.assert_called_once_with(self.solver, None, self.room.panel)
+        self.confirm.assert_called_once_with(self.solver)
+        self.read.assert_called_once_with(self.solver, enter=False)
+        self.assertIs(self.solver.train_room_state, self.room)
+        self.assertEqual(self.room.state, "empty")
+        inspect_skill.assert_called_once_with(self.solver, "干员B")
+        self.assertTrue(self.room.protected)
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_gate_read_failure_keeps_assistant_following(self):
