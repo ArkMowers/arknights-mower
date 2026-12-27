@@ -17,6 +17,7 @@ from arknights_mower.utils.screenshot import (
     ARCHIVE_METADATA_RESERVE,
     MAX_ARCHIVE_BYTES,
     ScreenshotStore,
+    archive_event_times,
 )
 
 _LOG_START = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
@@ -373,18 +374,23 @@ def error_events(screenshot_folder: Path):
         return []
     events = []
     for folder in root.iterdir():
-        if not folder.is_dir() or not folder.name.isdigit():
+        if not folder.name.isdigit():
             continue
-        manifest = folder / "event.json"
         try:
+            if not folder.is_dir():
+                continue
+            manifest = folder / "event.json"
             event = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            timestamp, _ = archive_event_times(event)
+            event["id"] = folder.name
+            event["screenshots"] = [
+                f"errors/{folder.name}/{image.name}"
+                for image in sorted(folder.iterdir())
+                if ScreenshotStore._timestamp(image.name) is not None
+            ]
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            # 清单损坏或目录在枚举图片前被清理，只跳过这一条归档。
             continue
-        event["id"] = folder.name
-        event["screenshots"] = [
-            f"errors/{folder.name}/{image.name}"
-            for image in sorted(folder.iterdir())
-            if ScreenshotStore._timestamp(image.name) is not None
-        ]
-        events.append(event)
-    return sorted(events, key=lambda item: item["time_ns"], reverse=True)
+        events.append((timestamp, event))
+    events.sort(key=lambda item: item[0], reverse=True)
+    return [event for _, event in events]

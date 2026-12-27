@@ -14,7 +14,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from threading import Condition, Event, Lock, Thread
+from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
 from typing import Callable
 
 import numpy as np
@@ -28,6 +28,7 @@ from arknights_mower.utils.screenshot_cleanup import (
 )
 
 _ERROR_WINDOW_NS = 5 * 60 * 10**9
+_MAX_ARCHIVE_WAIT_NS = int(TIMEOUT_MAX) * 10**9
 _RECENT_FRAME_LIMIT = 16
 _RECENT_BYTE_LIMIT = 32 * 1024**2
 _LOG_RETENTION_NS = RUNTIME_LOG_RETENTION_HOURS * 3600 * 10**9
@@ -74,6 +75,15 @@ class Screenshot:
 def _newer_than(published: Screenshot | None, frame: Screenshot) -> bool:
     """Preview capture time only moves forward, so backlog cannot age the slot."""
     return published is None or published.captured_ns < frame.captured_ns
+
+
+def archive_event_times(event):
+    """归档时间兼容旧清单中的数字字符串，布尔值不表示时间。"""
+    first = event["time_ns"]
+    last = event.get("last_error_ns", first)
+    if isinstance(first, bool) or isinstance(last, bool):
+        raise ValueError("报错归档时间无效")
+    return int(first), int(last)
 
 
 class ScreenshotStore:
@@ -221,9 +231,8 @@ class ScreenshotStore:
                 try:
                     with (folder / "event.json").open(encoding="utf-8") as source:
                         event = json.loads(source.read(16384))
-                    timestamp = int(event["time_ns"])
-                    last_error = int(event.get("last_error_ns", timestamp))
-                except (OSError, ValueError, KeyError, TypeError):
+                    timestamp, last_error = archive_event_times(event)
+                except (OSError, ValueError, KeyError, TypeError, OverflowError):
                     continue
                 if last_error < now - _LOG_RETENTION_NS:
                     continue
@@ -789,6 +798,10 @@ class ScreenshotStore:
             shutil.rmtree(destination)
             if self._archive_bytes is not None:
                 self._archive_bytes = max(0, self._archive_bytes - size)
+        except OSError:
+            # 删除可能已经完成一部分，下次检查重新核算。
+            self._archive_bytes = None
+            raise
         finally:
             with self._ready:
                 if self._archive_writers[archive_id]:
@@ -846,17 +859,23 @@ class ScreenshotStore:
                         (Path(entry.path) / "event.json").read_text(encoding="utf-8")
                     )
                     last_error = int(event.get("last_error_ns", entry.name))
-                except (OSError, ValueError, TypeError, AttributeError):
+                except (OSError, ValueError, TypeError, AttributeError, OverflowError):
                     last_error = int(entry.name)
                 candidates.append((last_error, int(entry.name), entry.name))
         return sorted(candidates)
 
+    def _refresh_archive_usage_locked(self):
+        self._archive_bytes = None
+        candidates = self._archive_candidates_locked()
+        self._archive_bytes = sum(
+            self._archive_size(self.folder / "errors" / archive_id)
+            for _, _, archive_id in candidates
+        )
+        return candidates
+
     def _archive_usage_locked(self) -> int:
         if self._archive_bytes is None:
-            self._archive_bytes = sum(
-                self._archive_size(self.folder / "errors" / archive_id)
-                for _, _, archive_id in self._archive_candidates_locked()
-            )
+            self._refresh_archive_usage_locked()
         return self._archive_bytes
 
     def _ensure_archive_capacity_locked(
@@ -865,25 +884,30 @@ class ScreenshotStore:
         destination = self.folder / "errors" / protected_id
         reserve = ARCHIVE_METADATA_RESERVE if image else 0
         peak_additional = additional if temporary_bytes is None else temporary_bytes
-        if (
-            self._archive_size(destination) + peak_additional + reserve
-            > MAX_ARCHIVE_BYTES
+        current = self._archive_size(destination)
+        limit = self.archive_limit_mb() * 1024**2
+        # 单条计入临时文件峰值。即使清空其他归档也容不下净增量时，保留旧档。
+        if current + peak_additional + reserve > MAX_ARCHIVE_BYTES or (
+            limit and current + additional > limit
         ):
             self._mark_archive_truncated_locked(protected_id)
             return False
-        limit = self.archive_limit_mb() * 1024**2
-        if limit == 0:
+        if not limit or (
+            self._archive_bytes is not None
+            and self._archive_bytes + additional <= limit
+        ):
             return True
-        if additional > limit:
-            return False
-        if self._archive_usage_locked() + additional <= limit:
+        # 外部可能已释放空间，删除前按现存文件重新核算。
+        candidates = self._refresh_archive_usage_locked()
+        if self._archive_bytes + additional <= limit:
             return True
-        for _, _, archive_id in self._archive_candidates_locked():
+        for _, _, archive_id in candidates:
             if archive_id == protected_id:
                 continue
             self._delete_error_archive_locked(archive_id, require_manifest=False)
             if self._archive_bytes + additional <= limit:
                 return True
+        self._mark_archive_truncated_locked(protected_id)
         return False
 
     def _mark_archive_truncated_locked(self, archive_id):
@@ -897,7 +921,8 @@ class ScreenshotStore:
         contents = json.dumps(event, ensure_ascii=False).encode("utf-8")
         previous = manifest.stat().st_size
         limit = self.archive_limit_mb() * 1024**2
-        if self._archive_size(manifest.parent) + len(contents) > MAX_ARCHIVE_BYTES:
+        peak = self._archive_size(manifest.parent) + len(contents)
+        if peak > MAX_ARCHIVE_BYTES or (limit and peak > limit):
             return
         if limit and self._archive_usage_locked() + len(contents) > limit:
             return
@@ -1022,10 +1047,12 @@ class ScreenshotStore:
                     remaining = None
                     if self._log_archive_queue:
                         deadline, archive_id = self._log_archive_queue[0]
-                        remaining = (deadline - time.time_ns()) / 10**9
-                        if remaining <= 0:
+                        remaining_ns = deadline - time.time_ns()
+                        if remaining_ns <= 0:
                             heapq.heappop(self._log_archive_queue)
                             break
+                        # 校时后截止时间可能很远。只限制本次等待，唤醒后重查堆顶。
+                        remaining = min(remaining_ns, _MAX_ARCHIVE_WAIT_NS) / 10**9
                     if self._stop.is_set():
                         # A future snapshot must still cover the complete error
                         # window. Its manifest schedules it again after restart.
@@ -1143,7 +1170,14 @@ class ScreenshotStore:
                             )
                         except FileNotFoundError:
                             continue
-            except (OSError, ValueError, TypeError, AttributeError) as exc:
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                OverflowError,
+            ) as exc:
                 self._report_error("归档报错截图失败", exc)
             finally:
                 with self._lock:
@@ -1156,8 +1190,7 @@ class ScreenshotStore:
         destination = self.folder / "errors" / archive_id
         try:
             event = json.loads((destination / "event.json").read_text(encoding="utf-8"))
-            timestamp = int(event["time_ns"])
-            last_error = int(event.get("last_error_ns", timestamp))
+            timestamp, last_error = archive_event_times(event)
             start = datetime.fromtimestamp((timestamp - _ERROR_WINDOW_NS) / 10**9)
             end = datetime.fromtimestamp((last_error + _ERROR_WINDOW_NS) / 10**9)
             rows = _log_rows(
@@ -1210,7 +1243,14 @@ class ScreenshotStore:
                         self._archive_limit_warning()
                 finally:
                     temporary.unlink(missing_ok=True)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+        ) as exc:
             self._report_error("归档报错日志失败", exc)
 
     def last_saved(self) -> str:
@@ -1422,11 +1462,7 @@ class ScreenshotStore:
             limit = self.archive_limit_mb() * 1024**2
             cutoff = self._wall_time_ns() - _LOG_RETENTION_NS
             # 定期重新扫描，兼容程序外部增删归档文件以及运行中修改上限。
-            candidates = self._archive_candidates_locked()
-            self._archive_bytes = sum(
-                self._archive_size(self.folder / "errors" / archive_id)
-                for _, _, archive_id in candidates
-            )
+            candidates = self._refresh_archive_usage_locked()
             for last_error, _, archive_id in candidates:
                 if self._stop.is_set():
                     break

@@ -1,0 +1,186 @@
+"""报错归档的容量准入、延时日志和列表读取。"""
+
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+from threading import TIMEOUT_MAX, Event, current_thread
+from unittest.mock import Mock
+from zipfile import ZipFile
+
+import pytest
+
+from arknights_mower.tests.screenshot_pipeline_tests import wait_until
+from arknights_mower.utils import diagnostics, screenshot
+
+
+@pytest.fixture
+def store(tmp_path):
+    store = screenshot.ScreenshotStore(
+        tmp_path / "screenshot", lambda: 1, logger=Mock(), archive_limit_mb=lambda: 10
+    )
+    yield store
+    assert not store.close()["remaining_threads"]
+
+
+def archive(store, timestamp):
+    path = store.folder / "errors" / str(timestamp)
+    path.mkdir(parents=True)
+    (path / "event.json").write_text(json.dumps({"time_ns": timestamp}), "utf-8")
+    return path
+
+
+def test_impossible_frame_keeps_other_archive_and_discloses_omission(store):
+    now = time.time_ns()
+    old = archive(store, now - 1800 * 10**9)
+    (old / "logs.json").write_text("[]", "utf-8")
+    (old / "old.jpg").write_bytes(b"x" * 35_152)
+    store.start()
+    identifier = store.mark_error(now, "画面异常")
+    current = old.parent / identifier
+    manifest = current / "event.json"
+    wait_until(manifest.is_file)
+    frame = b"x" * 225_975
+    for _ in range(46):
+        store.submit(frame)
+    wait_until(lambda: store.stats()["pending_count"] == 0)
+    assert len(list(current.glob("*.jpg"))) == 46
+    assert store._archive_size(current) + len(frame) > 10 * 1024**2
+    assert old.exists()
+    last = store.submit(frame)
+    wait_until(lambda: store.stats()["pending_count"] == 0)
+    assert old.exists()
+    assert not (current / Path(last).name).exists()
+    assert json.loads(manifest.read_bytes())["truncated"]
+    assert store._archive_bytes == store._archive_size(current) + store._archive_size(
+        old
+    )
+    store.logger.warning.assert_called_once()
+    with (
+        diagnostics.export_bundle(
+            store.folder.parent / "log",
+            store.folder,
+            datetime.fromtimestamp(now / 10**9),
+            identifier,
+        ) as data,
+        ZipFile(data) as bundle,
+    ):
+        assert "部分截图或日志已省略" in bundle.read("readme.txt").decode()
+
+
+def test_replacement_uses_net_growth_but_reserves_temporary_space(store, monkeypatch):
+    current = archive(store, time.time_ns())
+    previous = current / "logs.json"
+    previous.write_bytes(b"x" * 128)
+    size = store._archive_size(current)
+    store.archive_limit_mb = lambda: (size + 16) / 1024**2
+    with store._archive_lock:
+        check = store._ensure_archive_capacity_locked
+        assert check(16, current.name, temporary_bytes=144)
+        monkeypatch.setattr(screenshot, "MAX_ARCHIVE_BYTES", size + 143)
+        assert not check(16, current.name, temporary_bytes=144)
+
+
+def test_copy_rechecks_released_space_before_retiring_oldest(store):
+    now = time.time_ns()
+    old = archive(store, now - 1800 * 10**9)
+    active = archive(store, now)
+    removed = old / "old.jpg"
+    removed.write_bytes(b"x" * 2000)
+    store.archive_limit_mb = lambda: 3000 / 1024**2
+    store.cleanup()
+    removed.unlink()
+    source = store.folder / "123.png"
+    source.write_bytes(b"y" * 2000)
+    store._copy_to_archive(source, active / source.name)
+    assert (active / source.name).read_bytes() == source.read_bytes()
+    assert (old / "event.json").is_file()
+    assert store._archive_bytes == sum(map(store._archive_size, [active, old]))
+
+
+def test_partial_delete_invalidates_cached_usage(store, monkeypatch):
+    old = archive(store, time.time_ns())
+    image = old / "old.jpg"
+    image.write_bytes(b"x" * 512)
+    store.cleanup()
+
+    def partial_delete(folder):
+        assert folder == old
+        image.unlink()
+        raise PermissionError("归档清单被占用")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(screenshot.shutil, "rmtree", partial_delete)
+        with pytest.raises(PermissionError):
+            store.delete_error_archive(old.name)
+    with store._archive_lock:
+        assert store._archive_usage_locked() == (old / "event.json").stat().st_size
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_distant_log_deadline_preserves_new_work_and_shutdown(
+    store, monkeypatch, restart
+):
+    # 模拟校时前的报错，超出本平台单次等待上限。
+    now = time.time_ns()
+    future = now + (int(TIMEOUT_MAX) + 600) * 10**9
+    waiting = Event()
+    wait = store._ready.wait
+    waits = []
+
+    def observe(timeout=None):
+        if current_thread().name == "screenshot-archiver" and timeout is not None:
+            waits.append(timeout)
+            waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(store._ready, "wait", observe)
+    if restart:
+        archive(store, future)
+    else:
+        store.mark_error(future, "校时前")
+    store.start()
+    assert waiting.wait(3)
+    assert 0 < waits[0] <= TIMEOUT_MAX
+    identifier = store.mark_error(now, "校时后")
+    errors = store.folder / "errors"
+    wait_until((errors / identifier / "event.json").is_file)
+    assert not (errors / str(future) / "logs.json").exists()
+    assert store.stats()["archive_log_pending_count"] == 2
+
+
+def test_bad_manifests_do_not_hide_valid_archives(store):
+    for ts, raw in enumerate(
+        (
+            "{}",
+            "[]",
+            "null",
+            '{"time_ns":"bad"}',
+            '{"time_ns":true}',
+            '{"time_ns":1e400}',
+        )
+    ):
+        (archive(store, ts) / "event.json").write_text(raw, "utf-8")
+    older = archive(store, 123)
+    (older / "event.json").write_text('{"time_ns":"123"}', "utf-8")
+    archive(store, 456)
+    assert [e["id"] for e in diagnostics.error_events(store.folder)] == ["456", "123"]
+
+
+def test_expiry_between_manifest_and_images_keeps_healthy_archive(store, monkeypatch):
+    now = time.time_ns()
+    expired = archive(store, now - 169 * 3600 * 10**9)
+    live = archive(store, now)
+    (live / "123.png").write_bytes(b"image")
+    iterdir = Path.iterdir
+
+    def expire_before_listing(path):
+        if path == expired:
+            store.cleanup()
+            assert not expired.exists()
+        return iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", expire_before_listing)
+    events = diagnostics.error_events(store.folder)
+    assert [e["id"] for e in events] == [live.name]
+    assert events[0]["screenshots"] == [f"errors/{live.name}/123.png"]
