@@ -33,6 +33,19 @@ from arknights_mower.utils.software_update_worker import (
 from arknights_mower.views.software_update import software_update_bp
 
 
+def _loopback_server_name():
+    # HTTPServer resolves server_name during bind. These handlers never read it.
+    owner = threading.current_thread()
+    getfqdn = socket.getfqdn
+
+    def resolve(name=""):
+        if name == "127.0.0.1" and threading.current_thread() is owner:
+            return "localhost"
+        return getfqdn(name)
+
+    return patch.object(socket, "getfqdn", resolve)
+
+
 class ProgressTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -335,6 +348,18 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(read_status(self.state)["status"], "cancelled")
         worker.stop_instances.assert_not_called()
 
+    def _start_progress_server(self, servers):
+        self.addCleanup(servers.close)
+        with _loopback_server_name():
+            servers.start()
+        self.assertEqual(len(servers.servers), 1)
+
+    def _close_progress_server(self, servers):
+        server, thread = servers.servers[0]
+        servers.close()
+        self.assertEqual(server.socket.fileno(), -1)
+        self.assertFalse(thread.is_alive())
+
     def test_progress_server_authentication_and_port_release(self):
         with socket.socket() as socket_:
             socket_.bind(("127.0.0.1", 0))
@@ -351,9 +376,7 @@ class ProgressTests(unittest.TestCase):
                 }
             ],
         )
-        self.addCleanup(servers.close)
-        servers.start()
-        self.assertEqual(len(servers.servers), 1)
+        self._start_progress_server(servers)
         opener = build_opener(ProxyHandler({}))
         url = f"http://127.0.0.1:{port}"
 
@@ -397,12 +420,13 @@ class ProgressTests(unittest.TestCase):
             data=data,
         ) as response:
             self.assertTrue(json.load(response)["ok"])
-        servers.close()
+        self._close_progress_server(servers)
         # A replacement HTTP server can bind the exact original port immediately.
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-        with ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler):
-            pass
+        with _loopback_server_name():
+            with ThreadingHTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler):
+                pass
 
     def test_rejected_progress_posts_consume_bounded_body_before_reply(self):
         handler_type = ProgressServers(self.state, []).handler(
@@ -472,6 +496,7 @@ class ProgressTests(unittest.TestCase):
                         handler.connection.settimeout.assert_not_called()
 
     def test_managed_progress_service_preserves_update_authorization(self):
+        opener = build_opener(ProxyHandler({}))
         for choice in (None, False, True):
             with self.subTest(choice=choice):
                 with socket.socket() as probe:
@@ -488,10 +513,7 @@ class ProgressTests(unittest.TestCase):
                 if choice is not None:
                     record["updates_enabled"] = choice
                 servers = ProgressServers(self.state, [record])
-                self.addCleanup(servers.close)
-                servers.start()
-                self.assertEqual(len(servers.servers), 1)
-                opener = build_opener(ProxyHandler({}))
+                self._start_progress_server(servers)
                 url = f"http://127.0.0.1:{port}/software-update"
                 headers = {"token": token, "X-Mower-Update": "1"}
                 with opener.open(
@@ -515,7 +537,7 @@ class ProgressTests(unittest.TestCase):
                     with error.exception:
                         self.assertEqual(error.exception.code, 403)
                     self.assertFalse((self.state / "active/cancel.json").exists())
-                servers.close()
+                self._close_progress_server(servers)
 
     def test_older_records_do_not_create_unauthenticated_listeners(self):
         servers = ProgressServers(self.state, [{"kind": "instance", "port": 58000}])
