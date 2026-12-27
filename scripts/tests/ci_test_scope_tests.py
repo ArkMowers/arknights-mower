@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import runpy
 import shlex
 import shutil
@@ -118,6 +119,153 @@ def test_native_deduplication_only_applies_when_compatibility_job_runs():
     delegated = set(scope.select_tests(ROOT, native_update=True))
     assert regular - delegated == manifest.DELEGATED
     assert delegated <= regular
+
+
+def _bash():
+    if os.name == "nt" and (git := shutil.which("git")):
+        git_bash = Path(git).parents[1] / "bin/bash.exe"
+        if git_bash.is_file():
+            return str(git_bash)
+    return "bash"
+
+
+def _desktop_platforms(step):
+    # Only evaluate the desktop matrix's simple OS conditions.
+    labels = {
+        "macos": "macos-latest",
+        "windows": "windows-latest",
+        "linux": "ubuntu-latest",
+    }
+    if "if" not in step:
+        return set(labels)
+    condition = str(step["if"]).strip().lower()
+    if condition.startswith("${{") and condition.endswith("}}"):
+        condition = condition[3:-2].strip()
+    if condition == "success()":
+        return set(labels)
+    match = re.fullmatch(r"(runner|matrix)\.os\s*(==|!=)\s*'([^']+)'", condition)
+    assert match, f"Unsupported desktop step condition: {condition}"
+    context, comparison, target = match.groups()
+    matches = {
+        platform
+        for platform, label in labels.items()
+        if (platform if context == "runner" else label) == target
+    }
+    return matches if comparison == "==" else labels.keys() - matches
+
+
+def _step_commands(script):
+    # Inspect simple commands and chains without executing other workflow steps.
+    for line in script.replace("\\\n", " ").splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        args = []
+        for token in lexer:
+            if token in {";", "&&", "||", "|", "&"}:
+                yield args
+                args = []
+            else:
+                args.append(token)
+        yield args
+
+
+def _runs_python_tests(script):
+    for args in _step_commands(script):
+        if args[:1] == ["env"]:
+            args = args[1:]
+        while args and re.match(r"\w+=", args[0]):
+            args = args[1:]
+        if args[:2] == ["uv", "run"]:
+            args = args[2:]
+            while args and args[0] in {"--no-sync", "--frozen", "--locked", "--"}:
+                args = args[1:]
+        if not args:
+            continue
+        program = Path(args[0]).name
+        if program in {"pytest", "py.test"}:
+            return True
+        if re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", program):
+            args = args[1:]
+            while args and args[0] in {"-u", "-B", "-I", "-E"}:
+                args = args[1:]
+            if args[:2] in (["-m", "pytest"], ["-m", "unittest"]):
+                return True
+    return False
+
+
+def test_macos_update_requires_successful_installs_before_tests(tmp_path):
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/format-check-and-test.yml").read_text("utf-8")
+    )
+    job = workflow["jobs"]["update-compatibility"]
+    steps = job["steps"]
+    zbar = next(s for s in steps if s.get("name") == "Install macOS system library")
+    packages = next(s for s in steps if s.get("name") == "Install Python dependencies")
+    mood = next(
+        s for s in steps if s.get("name") == "Verify shared mood runtime on each OS"
+    )
+    assert _desktop_platforms(zbar) == {"macos"}
+    for step in (packages, mood):
+        assert _desktop_platforms(step) == {"macos", "linux", "windows"}
+    assert steps.index(zbar) < steps.index(packages) < steps.index(mood)
+    assert _runs_python_tests(mood["run"])
+    for step in steps[: steps.index(packages)]:
+        if _runs_python_tests(step.get("run", "")):
+            assert "macos" not in _desktop_platforms(step), step
+
+    # Keep package managers off PATH. Record each command's arguments and
+    # fail one call at a time to verify that later commands never run.
+    probe = r"""
+    PATH=/nonexistent
+    calls=0
+    record() {
+        printf '%s\0' "$@" ''
+        calls=$((calls + 1))
+        if (( calls == FAIL_AT )); then return 23; fi
+    }
+    brew() { record brew "$@"; }
+    python() { record python "$@"; }
+    """
+    bash = _bash()
+    for step, commands in (
+        (zbar, ["brew install zbar"]),
+        (
+            packages,
+            [
+                "python -m pip install -r requirements.txt pytest",
+                "python -m pip check",
+                "python scripts/prune_opencv.py",
+            ],
+        ),
+    ):
+        assert not step.get("continue-on-error")
+        shell = step.get("shell")
+        for parent in (job, workflow):
+            shell = shell or ((parent.get("defaults") or {}).get("run") or {}).get(
+                "shell"
+            )
+        assert shell in (None, "bash")
+        flags = ["-eo", "pipefail"] if shell else ["-e"]
+        for fail_at in range(len(commands) + 1):
+            result = subprocess.run(
+                [bash, "--noprofile", "--norc", *flags, "-c", probe + step["run"]],
+                cwd=tmp_path,
+                env=dict(
+                    os.environ,
+                    BASH_ENV="",
+                    RUNNER_OS="macOS",
+                    RUNNER_ARCH="ARM64",
+                    FAIL_AT=str(fail_at),
+                ),
+                capture_output=True,
+                timeout=5,
+            )
+            assert result.returncode == (23 if fail_at else 0), result.stderr
+            expected = commands[:fail_at] if fail_at else commands
+            calls = result.stdout.decode().split("\0\0")
+            assert [call.split("\0") for call in calls if call] == [
+                cmd.split() for cmd in expected
+            ]
 
 
 def _unconditional_commands(job):
@@ -287,13 +435,8 @@ def test_manifest_check_precedes_pytest_in_every_job(
         return 23
     }
     """
-    bash = "bash"
-    if os.name == "nt" and (git := shutil.which("git")):
-        git_bash = Path(git).parents[1] / "bin/bash.exe"
-        if git_bash.is_file():
-            bash = str(git_bash)
     result = subprocess.run(
-        [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", probe + command],
+        [_bash(), "--noprofile", "--norc", "-eo", "pipefail", "-c", probe + command],
         cwd=ROOT,
         env=dict(
             os.environ,
