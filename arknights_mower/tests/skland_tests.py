@@ -1,6 +1,5 @@
 import datetime
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,28 +8,18 @@ from unittest.mock import Mock, patch
 
 import requests
 
-# mastery_view_tests 等模块收集期会先往 sys.modules 塞 skland 的 MagicMock 桩
-# （历史原因：skland 导入时 get_d_id 会联网）。本测试需要真实模块：删桩后导入
-# （导入已惰性化、不再联网），测试结束恢复桩，避免影响后续依赖该桩的测试。
-_saved_skland = sys.modules.get("arknights_mower.utils.skland")
-sys.modules.pop("arknights_mower.utils.skland", None)
-from arknights_mower.solvers import skland as sign_module  # noqa: E402
-from arknights_mower.utils import (  # noqa: E402
+from arknights_mower.solvers import skland as sign_module
+from arknights_mower.utils import (
     skland,
     skland_log,
 )
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.skland_statistics import (  # noqa: E402
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.skland_statistics import (
     ACCOUNT_FAILED,
     ACCOUNT_RECOVERED,
     read_history,
     read_sign_in_state,
 )
-
-
-def tearDownModule():
-    sys.modules["arknights_mower.utils.skland"] = _saved_skland
-
 
 # 服务器 Date 头 / 错误响应 timestamp 用的服务器时刻；SERVER_EPOCH 由其派生，
 # 二者共用同一来源，避免手写成对之后改一个漏一个
@@ -46,7 +35,7 @@ LOCAL_EPOCH = SERVER_EPOCH + 10
 
 class TestSyncServerTime(unittest.TestCase):
     def setUp(self):
-        skland.server_time_offset = 0
+        self.enterContext(patch.object(skland, "server_time_offset", 0))
 
     def test_sync_from_date_header(self):
         resp = Mock()
@@ -75,7 +64,7 @@ class TestSyncServerTime(unittest.TestCase):
 
 class TestGenerateSignatureTimestamp(unittest.TestCase):
     def setUp(self):
-        skland.server_time_offset = 0
+        self.enterContext(patch.object(skland, "server_time_offset", 0))
 
     def test_timestamp_uses_server_offset(self):
         skland.server_time_offset = 10
@@ -102,7 +91,7 @@ class TestGenerateSignatureTimestamp(unittest.TestCase):
 
 class TestGetBindingList(unittest.TestCase):
     def setUp(self):
-        skland.server_time_offset = 0
+        self.enterContext(patch.object(skland, "server_time_offset", 0))
         # get_sign_header 走 generate_signature，会调 _ensure_device_id，隔离设备指纹网络
         self._did = patch.object(skland, "_ensure_device_id", return_value="B123")
         self._did.start()
@@ -171,7 +160,8 @@ class TestGetBindingList(unittest.TestCase):
 
 class TestLoginSyncsServerTime(unittest.TestCase):
     def setUp(self):
-        skland.server_time_offset = 0
+        self.enterContext(patch.dict(skland.header_login))
+        self.enterContext(patch.object(skland, "server_time_offset", 0))
 
     def test_login_calibrates_offset_and_wires_did(self):
         fake = Mock()
@@ -199,8 +189,8 @@ class TestLoginSyncsServerTime(unittest.TestCase):
 
 class TestEnsureDeviceId(unittest.TestCase):
     def setUp(self):
-        skland._device_id = ""
-        skland._device_id_failed = False
+        self.enterContext(patch.object(skland, "_device_id", ""))
+        self.enterContext(patch.object(skland, "_device_id_failed", False))
         # 隔离落盘路径：不触碰真实配置目录
         self._tmp = tempfile.TemporaryDirectory()
         self._did_file = Path(self._tmp.name) / "skland_device_id.json"
@@ -286,7 +276,8 @@ class TestAuthChainNetworkRetry(unittest.TestCase):
     """认证链路网络重试：瞬时网络错误重试、认证被拒不重试。"""
 
     def setUp(self):
-        skland.server_time_offset = 0
+        self.enterContext(patch.dict(skland.header_login))
+        self.enterContext(patch.object(skland, "server_time_offset", 0))
 
     def _resp(self, body, status_code=200):
         fake = Mock()
@@ -386,7 +377,7 @@ class TestAuthChainNetworkRetry(unittest.TestCase):
 
 class TestSignHeaderFields(unittest.TestCase):
     def setUp(self):
-        skland.server_time_offset = 0
+        self.enterContext(patch.object(skland, "server_time_offset", 0))
 
     def test_sign_header_carries_real_fields(self):
         # 请求头带上的签名字段与签名输入一致（真实平台/设备/版本，而非空串）

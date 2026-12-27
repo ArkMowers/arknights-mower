@@ -2,18 +2,15 @@
 
 import json
 import sqlite3
-import sys
 from threading import Event
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule, record  # noqa: E402
-from arknights_mower.utils import maa_inventory  # noqa: E402
-from arknights_mower.utils.maa_inventory import MaaDropInventory  # noqa: E402
-from arknights_mower.utils.maa_stage_inventory import (  # noqa: E402
+from arknights_mower.solvers import base_schedule, record
+from arknights_mower.utils import maa_inventory
+from arknights_mower.utils.maa_inventory import MaaDropInventory
+from arknights_mower.utils.maa_stage_inventory import (
     load_inventory_snapshot,
     select_stages_by_inventory,
 )

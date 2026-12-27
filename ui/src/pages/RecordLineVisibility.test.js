@@ -12,6 +12,7 @@ import RecordLine from './RecordLine.vue'
 import RecordPie from './RecordPie.vue'
 import MoodRateLegend from '@/components/MoodRateLegend.vue'
 import { useMoodBoardStore } from '@/stores/mood_board'
+import * as moodRate from '@/utils/mood_rate'
 import { MOOD_ORDER_KEY } from '@/utils/mood_order'
 
 const state = vi.hoisted(() => ({ board: null, report: null, preferences: null }))
@@ -228,6 +229,58 @@ describe('mood curve visibility uses the existing Vue and Chart.js instance', ()
     expect(chart.isDatasetVisible(0)).toBe(true)
     expect(chart.data.datasets[0].hidden).toBe(false)
     expect(legend().props['aria-pressed']).toBe(true)
+  })
+
+  it('updates only the changed chart without recomputing rates for the same history', async () => {
+    const id = state.board.upsertView({ name: '深海', operators: ['歌蕾蒂娅'] })
+    await settle()
+    const custom = Object.values(Chart.instances).find((line) => line !== chart)
+    const updateDefault = vi.spyOn(chart, 'update')
+    const updateCustom = vi.spyOn(custom, 'update')
+    const summarize = vi.spyOn(moodRate, 'summarizeMoodRates')
+
+    // The custom card comes first and shares a title and an operator with the default card.
+    button((node) => node.props['aria-pressed'] === true).props.onClick()
+    await settle()
+    expect(custom.isDatasetVisible(0)).toBe(false)
+    expect(chart.isDatasetVisible(0)).toBe(true)
+    expect(updateCustom).toHaveBeenCalledOnce()
+    expect(updateDefault).not.toHaveBeenCalled()
+
+    state.board.setHiddenLines('深海', ['乌尔比安'])
+    await settle()
+    expect(updateCustom).toHaveBeenCalledOnce()
+    expect(updateDefault).toHaveBeenCalledOnce()
+    expect(chart.isDatasetVisible(1)).toBe(false)
+    expect(summarize).not.toHaveBeenCalled()
+
+    state.board.upsertView({ name: '深海', operators: ['乌尔比安'] }, id)
+    await settle()
+    expect(custom.data.datasets[0].label).toBe('乌尔比安')
+    expect(custom.isDatasetVisible(0)).toBe(true)
+    expect(summarize).toHaveBeenCalled()
+  })
+
+  it('updates the embedded and fullscreen charts once each and skips a redundant bulk action', async () => {
+    button((node) => node.props['aria-label'] === '全屏查看深海').props.onClick()
+    await settle()
+    const charts = Object.values(Chart.instances)
+    expect(charts).toHaveLength(2)
+    const updates = charts.map((line) => vi.spyOn(line, 'update'))
+    const fullscreen = descendants(root).find((node) => node.type === 'aside')
+    descendants(fullscreen)
+      .find((node) => node.props['aria-pressed'] === true)
+      .props.onClick()
+    await settle()
+    for (const line of charts) expect(line.isDatasetVisible(0)).toBe(false)
+    for (const update of updates) expect(update).toHaveBeenCalledOnce()
+
+    for (let i = 0; i < 2; i++) {
+      button((node) => textContent(node).trim() === '显示全部').props.onClick()
+      await settle()
+    }
+    for (const line of charts) expect(line.isDatasetVisible(0)).toBe(true)
+    for (const update of updates) expect(update).toHaveBeenCalledTimes(2)
   })
 
   it('keeps bulk hide/show and a later single toggle synchronized with updated datasets', async () => {

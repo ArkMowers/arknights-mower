@@ -3,14 +3,11 @@
 # ruff: noqa: E402
 
 import pickle
-import sys
 from datetime import datetime, timedelta
 from threading import Event
 from unittest.mock import MagicMock
 
 import pytest
-
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
 
 from arknights_mower.data import agent_list
 from arknights_mower.solvers import base_schedule

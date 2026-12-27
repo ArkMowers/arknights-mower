@@ -1,18 +1,15 @@
 """Pending complete recovery arrangements retain one exhausted-shift intent."""
 
-import sys
 from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.utils import config, operators, scheduler_task  # noqa: E402
-from arknights_mower.utils.operators import Operator  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils import config, operators, scheduler_task
+from arknights_mower.utils.operators import Operator
+from arknights_mower.utils.plan import Plan, PlanConfig
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
 )

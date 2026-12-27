@@ -1,22 +1,19 @@
 """用尽任务协调被占用的替班，不拆休息组、不提前改变实际床位。"""
 
 import ctypes
-import sys
 from copy import deepcopy
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.dorm_candidates import dorm_task_reservations  # noqa: E402
-from arknights_mower.utils.operators import Operator  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import config
+from arknights_mower.utils.dorm_candidates import dorm_task_reservations
+from arknights_mower.utils.operators import Operator
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     generate_plan_by_drom,

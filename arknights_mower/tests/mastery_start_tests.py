@@ -8,11 +8,9 @@ from unittest.mock import MagicMock
 import pytest
 from flask import Flask
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.utils import config, mastery_recommendation  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
-from arknights_mower.views import mastery  # noqa: E402
+from arknights_mower.utils import config, mastery_recommendation
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+from arknights_mower.views import mastery
 
 
 @pytest.fixture

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 from contextlib import ExitStack, contextmanager, nullcontext
+from functools import cached_property
 from pathlib import Path
 from time import monotonic
 from urllib.parse import urlencode
@@ -35,6 +36,30 @@ def instance_directory(space):
 
 def instance_key(space):
     return os.path.normcase(str(instance_directory(space)))
+
+
+def _registration_key(record):
+    root = record.get("data_dir") or get_path("@app", space="")
+    return instance_key(str(Path(root) / (record.get("space") or "")))
+
+
+class _DisplayRegistrations:
+    """Group one list refresh by directory. Actions still scan live registrations."""
+
+    def __init__(self, records):
+        self._records = records
+
+    def __iter__(self):
+        # Fixed ports can be reserved by instances in other directories.
+        return iter(self._records)
+
+    @cached_property
+    def by_directory(self):
+        # Empty lists and rows without paths need no directory resolution.
+        groups = {}
+        for record in self._records:
+            groups.setdefault(_registration_key(record), []).append(record)
+        return groups
 
 
 def read_instance_config(space):
@@ -257,17 +282,9 @@ class InstanceController(ManagerTools):
         if not instance["path"]:
             return []
         key = instance_key(instance["path"])
-        return [
-            r
-            for r in records
-            if instance_key(
-                str(
-                    Path(r.get("data_dir") or get_path("@app", space=""))
-                    / (r.get("space") or "")
-                )
-            )
-            == key
-        ]
+        if isinstance(records, _DisplayRegistrations):
+            return records.by_directory.get(key, [])
+        return [r for r in records if _registration_key(r) == key]
 
     def _editable(self, instance, records):
         if self._matching(instance, records):
@@ -304,7 +321,7 @@ class InstanceController(ManagerTools):
 
     def get_instances(self):
         with self._operation():
-            records = self._records()
+            records = _DisplayRegistrations(self._records())
             result = []
             for instance in self.instances:
                 item = dict(

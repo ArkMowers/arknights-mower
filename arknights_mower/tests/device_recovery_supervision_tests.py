@@ -1,6 +1,5 @@
 """Finite device recovery cycles preserve run intent and input boundaries."""
 
-import sys
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -49,7 +48,6 @@ def cancellation(monkeypatch):
 
 @pytest.fixture
 def task_main(monkeypatch, cancellation):
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
     from arknights_mower import __main__ as mower
 
     monkeypatch.setattr(mower, "base_scheduler", None)

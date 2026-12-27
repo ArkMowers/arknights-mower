@@ -274,6 +274,7 @@ from arknights_mower.utils.scheduler_task import (
     prioritize_new_dorm_recovery,
     protect_priority_tasks,
     rebalance_plan_swap_dorms,
+    remove_queued_task,
     resolve_mastery_backup_tasks,
     retain_mastery_backup_tasks,
     scheduling,
@@ -1366,6 +1367,7 @@ class BaseSchedulerSolver(
         meta_data="",
         *,
         scope=TaskScope.DISPATCH,
+        operator_name: str | None = None,
     ):
         """找符合条件的下一个任务
 
@@ -1381,6 +1383,7 @@ class BaseSchedulerSolver(
             meta_data,
             scope=scope,
             op_data=getattr(self, "op_data", None),
+            operator_name=operator_name,
         )
 
     @property
@@ -2862,6 +2865,13 @@ class BaseSchedulerSolver(
             getattr(task, "coordination_request_names", ())
         )
 
+    def _skip_during_handoff_wait(self):
+        # 普通排班仍按下一项可派发任务的时间检查收取通知。救急期间由救急流程收取。
+        if self._emergency_active():
+            self.skip()
+        else:
+            self.skip(["planned", "todo_task"])
+
     def overtake_room(self):
         request_names = list(
             getattr(self.task, "coordination_request_names", ())
@@ -2911,7 +2921,7 @@ class BaseSchedulerSolver(
             self._retain_failed_task(
                 self.task, "等待已排定的替班交接", list(support.plan), dependency=True
             )
-            self.skip()
+            self._skip_during_handoff_wait()
             return
         # 在candidate 中，计算出需要的high free 和 Low free 数量
         # 只计算无法直接接管的主力床位。低优、替班和临时休息干员会让床，
@@ -2986,7 +2996,7 @@ class BaseSchedulerSolver(
                 if not any(queued is self.task for queued in self.tasks):
                     self.tasks.append(self.task)
                 self._retain_failed_task(self.task, msg, [])
-            self.skip()
+            self._skip_during_handoff_wait()
 
     def _has_pending_exhausted_shift(self, candidates, *, request_names=None):
         """A concrete off-shift task covers every recovery-requiring member."""
@@ -3741,7 +3751,8 @@ class BaseSchedulerSolver(
                 urgent=not getattr(task, "ordinary_coordination", False),
                 request_names=names,
             )
-            if refresh_unsubmitted and not plan:
+            # 空安排表示替班和床位已可用，原请求能直接下班。只有 None 表示无解。
+            if refresh_unsubmitted and plan is None:
                 raise ProductSwitchDeferred(
                     "尚无完整可执行的替班交接", rooms=tuple(task.plan)
                 )
@@ -5678,7 +5689,10 @@ class BaseSchedulerSolver(
                         task.time,
                     )
                 )
-                self.skip()
+                if self._unsubmitted_coordination(self.task):
+                    self._skip_during_handoff_wait()
+                else:
+                    self.skip()
             except CreditShopIncomplete as e:
                 self._retain_credit_shop_failure(self.task, e)
                 self.skip()
@@ -8229,10 +8243,10 @@ class BaseSchedulerSolver(
     def _discard_legacy_run_order_waits(self):
         """旧版超窗等待改为正常读单，已开始的原班恢复仍保留。"""
         rooms = set()
-        for task in list(self.tasks):
+        for task in {id(t): t for t in self.tasks}.values():
             if getattr(task, "run_order_window_observation", False):
                 rooms.add(task.meta_data)
-                self.tasks.remove(task)
+                remove_queued_task(self.tasks, task)
                 continue
             failure = getattr(task, "execution_failure", None) or {}
             countdown_failure = re.match(
@@ -8257,7 +8271,7 @@ class BaseSchedulerSolver(
                 task.execution_retained = True
             else:
                 rooms.add(task.meta_data)
-                self.tasks.remove(task)
+                remove_queued_task(self.tasks, task)
         for room in sorted(rooms):
             # 原班恢复或其他真实执行仍拥有该房间时，不清除其观测或重复读单。
             if any(
@@ -8816,6 +8830,23 @@ class BaseSchedulerSolver(
             return
         self._plan_exhausted_shifts()
 
+    def _pending_group_exhaust_tasks(self, group):
+        """每个组员只看首个预约，合并预约即使覆盖多名组员也只更新一次。"""
+        if not group:
+            return ()
+        tasks = {}
+        for name in self.op_data.groups[group]:
+            if name not in self.op_data.exhaust_agent:
+                continue
+            task = self.find_next_task(
+                task_type=TaskTypes.EXHAUST_OFF,
+                operator_name=name,
+                scope=TaskScope.PENDING,
+            )
+            if task is not None:
+                tasks[id(task)] = task
+        return tasks.values()
+
     @staffing_batch
     def _plan_exhausted_shifts(self):
         from arknights_mower.utils.backup_group_tasks import forced_work_groups
@@ -8839,11 +8870,17 @@ class BaseSchedulerSolver(
                 if (
                     self.find_next_task(
                         task_type=TaskTypes.EXHAUST_OFF,
-                        meta_data=op.name,
+                        operator_name=op.name,
                         scope=TaskScope.PENDING,
                     )
                     is None
                 ):
+                    # 已保留的同组任务不再接受新读数，不能因此中断其他组的规划。
+                    group_tasks = self._pending_group_exhaust_tasks(op.group)
+                    if group_tasks and all(
+                        task.retains_execution for task in group_tasks
+                    ):
+                        continue
                     observed_room, observed_index = op.current_room, op.current_index
                     enter_staffing_room(
                         self,
@@ -8902,34 +8939,23 @@ class BaseSchedulerSolver(
                             f"{op.name}的下班任务时间{_time}已早于当前时间，改为立即执行"
                         )
                         _time = datetime.now()
-                    # plan 是空的是因为得动态生成
-                    update_time = False
-                    if op.group != "":
-                        # 检查是否有其他同组任务，刷新时间
-                        for item in self.op_data.groups[op.group]:
-                            if item not in self.op_data.exhaust_agent:
-                                continue
-                            elif self.find_next_task(
-                                task_type=TaskTypes.EXHAUST_OFF,
-                                meta_data=item,
-                                scope=TaskScope.PENDING,
-                            ):
-                                update_time = True
-                                exh_task = self.find_next_task(
-                                    task_type=TaskTypes.EXHAUST_OFF,
-                                    meta_data=item,
-                                    scope=TaskScope.PENDING,
-                                )
-                                if exh_task.retains_execution:
-                                    continue
-                                if _time < exh_task.time:
-                                    logger.info(
-                                        f"检测到用尽同组{op.name}比{item}提前下班，更新任务时间为{_time}"
-                                    )
-                                    exh_task.time = _time
-                                exh_task.meta_data += f",{op.name}"
-                                logger.debug(f"更新用尽meta_data为{exh_task.meta_data}")
-                    if not update_time:
+                    # 房间观测可能触发重排，使用读数后的队列重新确认预约。
+                    group_tasks = self._pending_group_exhaust_tasks(op.group)
+                    if group_tasks and all(
+                        task.retains_execution for task in group_tasks
+                    ):
+                        continue
+                    for exh_task in group_tasks:
+                        if exh_task.retains_execution:
+                            continue
+                        if _time < exh_task.time:
+                            logger.info(
+                                f"检测到用尽同组{op.name}提前下班，更新任务时间为{_time}"
+                            )
+                            exh_task.time = _time
+                        exh_task.meta_data += f",{op.name}"
+                        logger.debug(f"更新用尽meta_data为{exh_task.meta_data}")
+                    if not group_tasks:
                         logger.info(f"生成{op.name}的下班任务")
 
                         self.tasks.append(
@@ -22975,12 +23001,12 @@ class BaseSchedulerSolver(
                 self._refresh_fiammetta_task(None)
             if self.task is not None and self.task.type != TaskTypes.SHIFT_OFF:
                 release_task = self.find_next_task(
-                    task_type=TaskTypes.RELEASE_DORM, meta_data=name
+                    task_type=TaskTypes.RELEASE_DORM, operator_name=name
                 )
                 if release_task and self.task is not release_task:
                     release_task.remove_release_dorm_operator(name)
                     if not release_task.plan:
-                        self.tasks.remove(release_task)
+                        remove_queued_task(self.tasks, release_task)
             logger.info(
                 f"重设 [[operator:{name}]] 至空闲",
                 extra={
@@ -23178,7 +23204,7 @@ class BaseSchedulerSolver(
             shift_off = self.find_next_task(
                 datetime.now() + timedelta(minutes=1),
                 task_type=TaskTypes.EXHAUST_OFF,
-                meta_data=agent,
+                operator_name=agent,
                 compare_type=">",
                 scope=TaskScope.REPLAN,
             )
@@ -23186,7 +23212,7 @@ class BaseSchedulerSolver(
                 logger.info(f"移除 {shift_off.meta_data} 用尽下班任务以刷新时间")
                 exhausts = shift_off.meta_data.split(",")
                 solved.extend(exhausts)
-                self.tasks.remove(shift_off)
+                remove_queued_task(self.tasks, shift_off)
                 for o in exhausts:
                     self.op_data.operators[o].time_stamp = None
                 self.task
@@ -23220,8 +23246,7 @@ class BaseSchedulerSolver(
                 )
             ):
                 return
-            # 同一时刻的不同站可能判等，按对象移除，避免误删同秒的原班恢复。
-            self.tasks[:] = [task for task in self.tasks if task is not pending]
+            remove_queued_task(self.tasks, pending)
             self._queue_order_refresh(room)
             logger.info("%s，重新读取 %s 的跑单时间", reason, room)
             return

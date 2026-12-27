@@ -1,20 +1,17 @@
 """同组主班互填不限设施，宿舍替班保留完整轮休和单回确认。"""
 
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.dorm_recovery import recovery_order_plan  # noqa: E402
-from arknights_mower.utils.operators import Operator, Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import config
+from arknights_mower.utils.dorm_recovery import recovery_order_plan
+from arknights_mower.utils.operators import Operator, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.scheduler_task import (
     TaskTypes,
     plan_metadata,
     try_reorder,

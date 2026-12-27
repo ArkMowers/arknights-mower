@@ -1,9 +1,8 @@
 import socket
 import subprocess
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import pytest
 import requests
@@ -20,11 +19,9 @@ def base_schedule(monkeypatch, offline_maintenance):
         pytest.fail("离线切产物回归不得连接设备、外部服务或启动进程")
 
     monkeypatch.setattr(requests.sessions.Session, "request", forbidden_io)
-    with monkeypatch.context() as imports:
-        imports.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-        from arknights_mower.solvers import base_schedule as base
-        from arknights_mower.utils import config, operators, scheduler_task
-        from arknights_mower.utils.plan import Plan, PlanConfig, Room
+    from arknights_mower.solvers import base_schedule as base
+    from arknights_mower.utils import config, operators, scheduler_task
+    from arknights_mower.utils.plan import Plan, PlanConfig, Room
 
     monkeypatch.setattr(base.Device, "create", forbidden_io)
     monkeypatch.setattr(socket, "socket", forbidden_io)

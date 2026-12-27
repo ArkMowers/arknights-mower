@@ -15,7 +15,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytz
 from flask import Flask
@@ -26,11 +26,6 @@ from arknights_mower.tests.mastery_plan_helpers import stub_support_planner
 from arknights_mower.utils.mastery_db import add_plan_checked, get_all_plans
 from arknights_mower.utils.scheduler_task import TaskTypes
 from arknights_mower.views.task import task_bp
-
-# base_schedule 导入链（cultivate_depot→skland）在 skland 模块加载时调用
-# SecuritySm.get_d_id() 发网络请求（环境性 flake，与测试无关），与
-# base_scheduler_tests 同款 stub。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

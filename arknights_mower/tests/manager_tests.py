@@ -375,6 +375,8 @@ class ManagerLifecycleTests(unittest.TestCase):
             [call.kwargs["target"] for call in process.call_args_list],
             [start_manager_tray, manager_window],
         )
+        self.assertTrue(process.call_args_list[0].kwargs["daemon"])
+        self.assertFalse(process.call_args_list[1].kwargs["daemon"])
 
     def test_manager_and_instance_closing_are_separate(self):
         records = [{"id": "one"}, {"id": "two"}]

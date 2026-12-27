@@ -830,9 +830,7 @@ def test_reopened_execution_yields_by_order_without_rewriting(kind, dispatch, ro
 
 @pytest.mark.parametrize("kind", CRITICAL_TYPES)
 def test_runtime_dorm_recheck_resumes_only_unfinished_rooms(monkeypatch, kind):
-    import sys
 
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
     from arknights_mower.solvers import base_schedule
 
     class Clock(datetime):

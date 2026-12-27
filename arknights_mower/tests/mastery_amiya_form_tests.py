@@ -1,20 +1,17 @@
 """Amiya form checks preserve reducers and resume after a fresh room observation."""
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import mastery  # noqa: E402
-from arknights_mower.solvers import mastery_reader as reader  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils import config, mastery_db, rapidocr  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.solvers import mastery
+from arknights_mower.solvers import mastery_reader as reader
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import config, mastery_db, rapidocr
+from arknights_mower.utils.scene import Scene
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 def skill_text(name, index=0, confidence=0.99):

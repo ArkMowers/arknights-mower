@@ -1,6 +1,5 @@
 """执行真实选人流程，模拟职业筛选后的可见卡片及点击结果。"""
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -8,11 +7,9 @@ import cv2
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin, base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils.operators import Operators  # noqa: E402
+from arknights_mower.solvers import base_mixin, base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils.operators import Operators
 
 pytestmark = pytest.mark.usefixtures("low_frame_rate")
 

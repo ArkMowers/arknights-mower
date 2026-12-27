@@ -1,5 +1,4 @@
 import pickle
-import sys
 from datetime import datetime, timedelta
 from itertools import cycle
 from pathlib import Path
@@ -10,26 +9,24 @@ import cv2
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.config.plan import PlanModel  # noqa: E402
-from arknights_mower.utils.logic_expression import LogicExpression  # noqa: E402
-from arknights_mower.utils.manufacture_product import (  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils import config
+from arknights_mower.utils.config.plan import PlanModel
+from arknights_mower.utils.logic_expression import LogicExpression
+from arknights_mower.utils.manufacture_product import (
     MANUFACTURE_PRODUCTS,
     drone_plan,
     parse_product_task_meta,
     product_task_meta,
 )
-from arknights_mower.utils.operators import (  # noqa: E402
+from arknights_mower.utils.operators import (
     Operator,
     Operators,
     build_global_plan,
 )
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.resting_priority import RestingTier  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.resting_priority import RestingTier
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
 )

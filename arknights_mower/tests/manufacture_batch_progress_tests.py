@@ -1,17 +1,14 @@
 import math
 import pickle
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-with pytest.MonkeyPatch.context() as import_patch:
-    import_patch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-    from arknights_mower.solvers import base_schedule as base
-    from arknights_mower.utils import config
-    from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils import config
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 class Clock(datetime):

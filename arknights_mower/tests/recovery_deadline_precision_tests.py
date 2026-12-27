@@ -215,3 +215,19 @@ def test_known_zero_rate_keeps_full_evidence_but_unknown_rate_does_not(
     assert value.deadline("机械师", upper, value.at) == (
         value.at if rate == 0 else None
     )
+
+
+def test_working_floor_after_temporary_zero_drain(monkeypatch):
+    value = model({"机械师": 8, "苍苔": 13})
+    value.thresholds = [0, 12, 24]
+
+    def rates(self, moods=None):
+        return {"机械师": 0 if self.moods["苍苔"] > 12 else 2, "苍苔": 1}
+
+    monkeypatch.setattr(CalculatedMood, "_rates", rates)
+    now = value.at
+    assert value.deadline("机械师", 2, now) == now
+    assert value.deadline("机械师", 2, now, max_hours=3, exhaustion=True) is None
+    assert value.deadline(
+        "机械师", 2, now, max_hours=4, exhaustion=True
+    ) == now + timedelta(hours=4)
