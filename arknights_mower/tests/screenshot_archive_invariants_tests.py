@@ -241,6 +241,20 @@ def test_disappearing_file_does_not_clear_other_files_from_usage(store, monkeypa
         assert store._archive_size(store.folder) == 123
 
 
+@pytest.fixture
+def resume_archiver(store):
+    resume = Event()
+    archiver = store._archiver
+
+    def delayed_archiver():
+        if resume.wait(5):
+            archiver()
+
+    store._archiver = delayed_archiver
+    yield resume.set
+    resume.set()
+
+
 @pytest.mark.parametrize(
     "frames, with_old, kept",
     [
@@ -252,7 +266,7 @@ def test_disappearing_file_does_not_clear_other_files_from_usage(store, monkeypa
 )
 @pytest.mark.parametrize("queue_first", [False, True])
 def test_images_before_first_manifest_preserve_evidence(
-    store, frames, with_old, kept, queue_first
+    store, resume_archiver, frames, with_old, kept, queue_first
 ):
     now = time.time_ns()
     if with_old:
@@ -260,25 +274,15 @@ def test_images_before_first_manifest_preserve_evidence(
         (old / "logs.json").write_bytes(b"[]")
     store.archive_limit_mb = lambda: 10_000 / 1024**2
     store.retention_hours = lambda: 0
-    start = Event()
-    archiver = store._archiver
-
-    def delayed_archiver():
-        if start.wait(5):
-            archiver()
-
-    store._archiver = delayed_archiver
     if not queue_first:
         store.start()
-    try:
-        identifier = store.mark_error(now, "延迟写入清单")
-        for size in frames:
-            store.submit(b"x" * size)
-        if queue_first:
-            store.start()
-        wait_until(lambda: store.stats()["pending_count"] == 0)
-    finally:
-        start.set()
+    identifier = store.mark_error(now, "延迟写入清单")
+    for size in frames:
+        store.submit(b"x" * size)
+    if queue_first:
+        store.start()
+    wait_until(lambda: store.stats()["pending_count"] == 0)
+    resume_archiver()
     wait_until(lambda: archive_idle(store))
     current = store.folder / "errors" / identifier
     if with_old:
@@ -316,6 +320,81 @@ def test_bad_manifest_does_not_interrupt_same_frame(store, monkeypatch, bad):
     assert store.stats()["failed"] == 0
     assert store.stats()["saved"] == 1
     store.logger.warning.assert_called_once()
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_pending_manifest_reserves_encoded_bytes(store, resume_archiver, extra):
+    store.archive_limit_mb = lambda: 1
+    now = time.time_ns()
+    message = "中文🌱\\udcff\n\udcff"
+    # 区分原文中的反斜杠与无法直接编码的字符，按最终文件字节设置边界。
+    expected = (
+        json.dumps(screenshot._first_event(now, message), ensure_ascii=False)
+        .replace("\udcff", r"\udcff")
+        .encode("utf-8")
+    )
+    store.start()
+    folder = store.folder / "errors" / store.mark_error(now, message)
+    filename = store.submit(b"x" * (1024**2 - len(expected) + extra))
+    wait_until(lambda: store.stats()["pending_count"] == 0)
+    resume_archiver()
+    wait_until(lambda: archive_idle(store))
+    assert store.stats()["failed"] == 0
+    assert store.stats()["saved"] == 1
+    assert (store.folder / filename).is_file()
+    raw = (folder / "event.json").read_bytes()
+    event = json.loads(raw.decode("utf-8"))
+    assert event["message"] == message
+    assert (folder / Path(filename).name).exists() == (extra == 0)
+    if extra:
+        assert event["truncated"]
+    else:
+        assert raw == expected
+    assert store._archive_bytes == store._archive_size(folder) <= 1024**2
+
+
+def test_surrogate_message_does_not_interrupt_other_archive(store):
+    store.archive_limit_mb = lambda: 1
+    store.retention_hours = lambda: 0
+    now = time.time_ns()
+    store.start()
+    errors = store.folder / "errors"
+    first = errors / store.mark_error(now, "\udcff")
+    wait_until(lambda: archive_idle(store))
+    store.submit(b"x" * (880 * 1024))
+    wait_until(lambda: store.stats()["pending_count"] == 0)
+    store.retention_hours = lambda: 1
+    healthy = errors / store.mark_error(now - 10**9, "正常")
+    wait_until(lambda: archive_idle(store))
+    filename = store.submit(b"y" * (48 * 1024))
+    wait_until(lambda: store.stats()["pending_count"] == 0)
+    assert store.stats()["failed"] == 0
+    assert store.stats()["saved"] == 2
+    assert (store.folder / filename).is_file()
+    assert (healthy / Path(filename).name).is_file()
+    assert (first / Path(filename).name).is_file()
+    assert json.loads((first / "event.json").read_bytes())["message"] == "\udcff"
+
+
+def test_restart_recovers_fully_escaped_message(store):
+    now = time.time_ns()
+    message = "\ud800" * 4096
+    store.start()
+    identifier = store.mark_error(now, message)
+    wait_until(lambda: archive_idle(store))
+    assert not store.close()["remaining_threads"]
+
+    recovered = screenshot.ScreenshotStore(store.folder, lambda: 1, logger=Mock())
+    try:
+        recovered.start()
+        assert recovered.mark_error(now + 10**9, "后续报错") == identifier
+        wait_until(lambda: archive_idle(recovered))
+        manifest = store.folder / "errors" / identifier / "event.json"
+        event = json.loads(manifest.read_bytes())
+        assert event["message"] == message
+        assert event["error_count"] == 2
+    finally:
+        assert not recovered.close()["remaining_threads"]
 
 
 def test_invalid_last_error_time_cannot_expire_recent_archive(store):

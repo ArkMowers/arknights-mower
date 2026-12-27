@@ -101,6 +101,14 @@ def read_archive_event(path: Path, *, limit=-1):
     return event
 
 
+def _encode_archive_event(event) -> bytes:
+    # 先生成 JSON，再仅将 UTF-8 无法编码的孤立代理字符写成 \uXXXX。
+    # 预估、首次写入和更新都保留正常文本的原始字节，读回时也能还原报错内容。
+    return json.dumps(event, ensure_ascii=False).encode(
+        "utf-8", errors="backslashreplace"
+    )
+
+
 def _archive_time(value):
     if isinstance(value, bool):
         raise ValueError("报错归档时间无效")
@@ -274,7 +282,8 @@ class ScreenshotStore:
                     continue
                 folder = Path(entry.path)
                 try:
-                    event = read_archive_event(folder / "event.json", limit=16384)
+                    # 4096 字符的报错消息在 JSON 中每个字符最多占 6 个字符。
+                    event = read_archive_event(folder / "event.json", limit=32 * 1024)
                     timestamp, last_error = archive_event_times(event)
                 except (OSError, ValueError, KeyError, TypeError, OverflowError):
                     continue
@@ -961,7 +970,7 @@ class ScreenshotStore:
             # 启动前直接落盘的孤立图片仍由归档线程在写清单时复核。
             pending = self._pending_event_locked(protected_id)
             if pending and (self._archive_bytes or self._threads):
-                initial = json.dumps(pending, ensure_ascii=False).encode("utf-8")
+                initial = _encode_archive_event(pending)
                 if current + additional + len(initial) > limit:
                     pending["truncated"] = True
                     return False
@@ -987,10 +996,11 @@ class ScreenshotStore:
             event = read_archive_event(manifest)
             if event.get("truncated"):
                 return
+            archive_event_times(event)
             event["truncated"] = True
-            contents = json.dumps(event, ensure_ascii=False).encode("utf-8")
-        except (ValueError, RecursionError):
-            # 无法解析或重新编码的清单保持原样，继续处理同一帧的其他归档。
+            contents = _encode_archive_event(event)
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+            # 无效清单保持原样，继续处理同一帧的其他归档。
             return
         previous = manifest.stat().st_size
         limit = self.archive_limit_mb() * 1024**2
@@ -1175,7 +1185,7 @@ class ScreenshotStore:
                             old_logs.unlink()
                             if self._archive_bytes is not None:
                                 self._archive_bytes -= old_size
-                    contents = json.dumps(event, ensure_ascii=False).encode("utf-8")
+                    contents = _encode_archive_event(event)
                     previous_size = manifest.stat().st_size if exists else 0
                     if not self._ensure_archive_capacity_locked(
                         max(0, len(contents) - previous_size),
