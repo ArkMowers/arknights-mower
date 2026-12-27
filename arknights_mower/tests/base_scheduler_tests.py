@@ -2080,43 +2080,19 @@ class TestBaseScheduler(unittest.TestCase):
         self.assertEqual(empty.time, now)
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
-    def test_no_keepalive_enqueue_for_idle_plan(self):
-        # keepalive 完全删除——DB 有 idle 计划也不再每轮补 now-task
-        # SKILL_UPGRADE（开始训练只由扫描派发；重启恢复靠 gate 顺路重读 + 扫描派发兜底）。
+    def test_idle_infra_skips_mastery_keepalive(self):
         solver = self._empty_infra_solver()
         with (
             patch.object(base_schedule.config.conf, "enable_mastery", True),
             patch.object(BaseSchedulerSolver, "find", return_value=True),
-            patch(
-                "arknights_mower.utils.mastery_db.get_active_plan", return_value=None
-            ),
-            patch(
-                "arknights_mower.utils.mastery_db.get_next_idle_plan",
-                return_value={"id": 1},
-            ),
+            patch("arknights_mower.utils.mastery_db.get_active_plan") as active,
+            patch("arknights_mower.utils.mastery_db.get_next_idle_plan") as idle,
         ):
             solver.infra_main()
-        self.assertEqual(
-            len(solver.tasks), 0, "keepalive 已删：有 idle 计划也不再每轮补 now-task"
-        )
-
-    @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
-    def test_no_keepalive_enqueue_for_active_plan(self):
-        # 同上：active 计划也不再触发 keepalive（重启恢复改由 gate 顺路重读收取任务）
-        solver = self._empty_infra_solver()
-        with (
-            patch.object(base_schedule.config.conf, "enable_mastery", True),
-            patch.object(BaseSchedulerSolver, "find", return_value=True),
-            patch(
-                "arknights_mower.utils.mastery_db.get_active_plan",
-                return_value={"id": 2, "status": "training"},
-            ),
-            patch(
-                "arknights_mower.utils.mastery_db.get_next_idle_plan", return_value=None
-            ),
-        ):
-            solver.infra_main()
-        self.assertEqual(len(solver.tasks), 0)
+        self.assertTrue(solver.todo_task)
+        active.assert_not_called()
+        idle.assert_not_called()
+        self.assertEqual(solver.tasks, [])
 
     @patch.object(BaseSchedulerSolver, "__init__", lambda x: None)
     def test_occupied_recheck_converges_one_future_task(self):
@@ -2145,13 +2121,6 @@ class TestBaseScheduler(unittest.TestCase):
         with (
             patch.object(base_schedule.config.conf, "enable_mastery", True),
             patch(
-                "arknights_mower.utils.mastery_db.get_active_plan", return_value=None
-            ),
-            patch(
-                "arknights_mower.utils.mastery_db.get_next_idle_plan",
-                return_value={"id": 1},
-            ),
-            patch(
                 "arknights_mower.solvers.mastery.run_mastery_task",
                 side_effect=reader_occupied_blocked,
             ) as rmt,
@@ -2172,6 +2141,7 @@ class TestBaseScheduler(unittest.TestCase):
                     solver.tasks.remove(task)
                     solver.task = None
 
+        rmt.assert_called_once_with(solver)
         upgrades = [t for t in solver.tasks if t.type == TaskTypes.SKILL_UPGRADE]
         self.assertEqual(len(upgrades), 1)
         self.assertEqual(upgrades[0].time, countdown_end + ARRANGING_RETRY_BUFFER)
