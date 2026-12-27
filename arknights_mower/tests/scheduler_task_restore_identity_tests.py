@@ -191,6 +191,39 @@ def test_waiting_aliases_and_unqueued_predecessors(restart, retired):
             assert links[0] is waiting[0]
 
 
+@pytest.mark.parametrize("retired", [False, True])
+def test_same_waiting_object_reconnects_once_across_restarts(restart, retired):
+    now = restart.clock.now()
+    order = SchedulerTask(now, task_type=TaskTypes.RUN_ORDER, meta_data="room_1_1")
+    gate = SchedulerTask(now, {"central": ["阿米娅"]}, TaskTypes.SHIFT_ON)
+    gate.group_shift_waiting = {"恢复组"}
+    gate.emergency_priority_yield = (order, now + timedelta(minutes=1))
+    other = deepcopy(gate)
+    other.emergency_priority_yield = gate.emergency_priority_yield
+    gate.group_shift_predecessors = (other,)
+    other.group_shift_predecessors = (gate,)
+    start = restart.start
+    start.mastery_backup_predecessors = (gate, other)
+    tasks, waiting = [start, order, gate], [gate, other, gate]
+    for _ in range(2):
+        saved = restart.load(tasks, waiting, retired=retired)
+        tasks = restart.solver.tasks
+        waiting = restart.solver.waiting_group_shifts
+        current, queued = tasks
+        if retired:
+            assert not waiting and not current.mastery_backup_predecessors
+            continue
+        first, second, repeated = waiting
+        assert first is repeated is saved["waiting_group_shifts"][0]
+        assert first == second and first is not second
+        assert first.group_shift_predecessors[0] is second
+        assert second.group_shift_predecessors[0] is first
+        assert current.mastery_backup_predecessors[0] is first
+        assert current.mastery_backup_predecessors[1] is second
+        assert first.emergency_priority_yield[0] is queued
+        assert second.emergency_priority_yield[0] is queued
+
+
 @pytest.mark.parametrize(
     ("names", "indices", "flags"),
     [(["甲", "乙"], {}, [True, False]), ([], {0: 1, 2: 0}, [True, False, False])],
@@ -202,10 +235,11 @@ def test_named_and_indexed_conditions_migrate_for_both_queues(names, indices, fl
     active.backup_shift_conditions = waiting.backup_shift_conditions = flags
     waiting.group_shift_predecessors = (active,)
     tasks, suspended = restore_scheduler_tasks(
-        [active], [waiting], names, ["乙", "甲"], indices, retired=False
+        [active], [waiting, waiting], names, ["乙", "甲"], indices, retired=False
     )
     assert tasks[0].backup_shift_conditions == [False, True]
-    assert suspended[0] is waiting and waiting.backup_shift_conditions == [False, True]
+    assert len(suspended) == 2 and suspended[0] is suspended[1] is waiting
+    assert waiting.backup_shift_conditions == [False, True]
     assert waiting.group_shift_predecessors[0] is tasks[0]
     assert active.backup_shift_conditions == flags and flags[0]
 

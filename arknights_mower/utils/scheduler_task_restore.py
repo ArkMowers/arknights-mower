@@ -66,23 +66,26 @@ def restore_scheduler_tasks(tasks, waiting, old_names, new_names, indices, *, re
 
     # 未登记的前置仍保留原引用。已登记的 None 表示迁移时明确移除。
     owners = {}
-    suspended = []
+    suspended = merge_restored_waiting_shifts(waiting, replacements=owners)
+    # 不可合并的等待记录可能重复指向同一对象。保留各个位置，只原地迁移和重连一次。
+    distinct = {id(task): task for task in suspended}
     removed = set()
-    for task in merge_restored_waiting_shifts(waiting, replacements=owners):
+    pairs = []
+    pending = []
+    for task in distinct.values():
         migrated = migrate(task)
         if migrated is None:
             removed.add(id(task))
             continue
         if hasattr(task, "backup_shift_conditions"):
             task.backup_shift_conditions = migrated.backup_shift_conditions
-        suspended.append(task)
+        pairs.append((task, task))
+        pending.extend(getattr(task, "mastery_backup_predecessors", ()))
     if removed:
+        suspended = [task for task in suspended if id(task) not in removed]
         for key, owner in owners.items():
             if id(owner) in removed:
                 owners[key] = None
-
-    pairs = []
-    pending = []
 
     def restore_once(source):
         key = id(source)
@@ -101,9 +104,6 @@ def restore_scheduler_tasks(tasks, waiting, old_names, new_names, indices, *, re
         if (task := restore_once(source)) is not None:
             active.append(task)
 
-    for task in suspended:
-        pairs.append((task, task))
-        pending.extend(getattr(task, "mastery_backup_predecessors", ()))
     # 专精可单独持有队列之外的副表前置。沿引用迭代迁移，避免复活退役安排。
     while pending:
         restore_once(pending.pop())
