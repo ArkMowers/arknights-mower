@@ -2,6 +2,7 @@
 
 import json
 import time
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from threading import TIMEOUT_MAX, Event, current_thread
@@ -113,8 +114,9 @@ def test_partial_delete_invalidates_cached_usage(store, monkeypatch):
         patch.setattr(screenshot.shutil, "rmtree", partial_delete)
         with pytest.raises(PermissionError):
             store.delete_error_archive(old.name)
-    with store._archive_lock:
-        assert store._archive_usage_locked() == (old / "event.json").stat().st_size
+    assert store._archive_bytes is None
+    store.cleanup()
+    assert store._archive_bytes == (old / "event.json").stat().st_size
 
 
 @pytest.mark.parametrize("restart", [True, False])
@@ -158,6 +160,8 @@ def test_bad_manifests_do_not_hide_valid_archives(store):
             '{"time_ns":"bad"}',
             '{"time_ns":true}',
             '{"time_ns":1e400}',
+            '{"time_ns":123,"error_count":1e400}',
+            "[" * 6000 + "0" + "]" * 6000,
         )
     ):
         (archive(store, ts) / "event.json").write_text(raw, "utf-8")
@@ -184,3 +188,115 @@ def test_expiry_between_manifest_and_images_keeps_healthy_archive(store, monkeyp
     events = diagnostics.error_events(store.folder)
     assert [e["id"] for e in events] == [live.name]
     assert events[0]["screenshots"] == [f"errors/{live.name}/123.png"]
+
+
+def archive_idle(store):
+    with store._lock:
+        return not store._archive_queue and not store._archive_writers
+
+
+def test_rollback_does_not_advance_the_merged_log_snapshot(store):
+    now = time.time_ns()
+    first = now - 450 * 10**9
+    for offset in (0, 240, 60):
+        assert store.mark_error(first + offset * 10**9, "校时") == str(first)
+    assert store._log_archive_queue == [(first + 545 * 10**9, str(first))]
+    store.start()
+    folder = store.folder / "errors" / str(first)
+    wait_until(lambda: archive_idle(store))
+    assert (
+        json.loads((folder / "event.json").read_bytes())["last_error_ns"]
+        == first + 240 * 10**9
+    )
+    assert not (folder / "logs.json").exists()
+
+
+def test_external_release_allows_truncation_marker(store):
+    now = time.time_ns()
+    old = archive(store, now - 1800 * 10**9)
+    current = archive(store, now)
+    released = old / "old.jpg"
+    released.write_bytes(b"x" * 512)
+    store_size = store._archive_size(old) + store._archive_size(current)
+    store.archive_limit_mb = lambda: store_size / 1024**2
+    store.cleanup()
+    released.unlink()
+    source = store.folder / "123.png"
+    source.write_bytes(b"x" * 1000)
+    store._copy_to_archive(source, current / source.name)
+    assert not (current / source.name).exists()
+    assert json.loads((current / "event.json").read_bytes())["truncated"]
+    assert store._archive_bytes == sum(map(store._archive_size, [current, old]))
+
+
+def test_disappearing_file_does_not_clear_other_files_from_usage(store, monkeypatch):
+    retained = Mock()
+    retained.stat.return_value.st_size = 123
+    removed = Mock()
+    removed.stat.side_effect = FileNotFoundError
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            screenshot.os, "scandir", lambda _: nullcontext([retained, removed])
+        )
+        assert store._archive_size(store.folder) == 123
+
+
+@pytest.mark.parametrize("size, with_old", [(5000, True), (6000, True), (5000, False)])
+def test_images_before_first_manifest_preserve_evidence(store, size, with_old):
+    now = time.time_ns()
+    if with_old:
+        old = archive(store, now - 1800 * 10**9)
+        (old / "logs.json").write_bytes(b"[]")
+    store.archive_limit_mb = lambda: 10_000 / 1024**2
+    store.retention_hours = lambda: 0
+    start = Event()
+    archiver = store._archiver
+
+    def delayed_archiver():
+        if start.wait(5):
+            archiver()
+
+    store._archiver = delayed_archiver
+    store.start()
+    try:
+        identifier = store.mark_error(now, "延迟写入清单")
+        for _ in range(2):
+            store.submit(b"x" * size)
+        wait_until(lambda: store.stats()["pending_count"] == 0)
+    finally:
+        start.set()
+    wait_until(lambda: archive_idle(store))
+    current = store.folder / "errors" / identifier
+    if with_old:
+        assert old.exists()
+    assert len(list(current.glob("*.jpg"))) == 1
+    event = json.loads((current / "event.json").read_bytes())
+    assert event["truncated"] and event["error_count"] == 1
+
+
+def test_invalid_last_error_time_cannot_expire_recent_archive(store):
+    now = time.time_ns()
+    recent = archive(store, now)
+    (recent / "event.json").write_text(
+        json.dumps({"time_ns": now, "last_error_ns": True}), "utf-8"
+    )
+    store.cleanup()
+    assert recent.exists()
+
+
+def test_invalid_manifest_after_listing_still_exports_retained_images(store):
+    now = time.time_ns()
+    folder = archive(store, now)
+    (folder / f"{now}.png").write_bytes(b"image")
+    assert len(diagnostics.error_events(store.folder)) == 1
+    (folder / "event.json").write_text("null", "utf-8")
+    with (
+        diagnostics.export_bundle(
+            store.folder.parent / "log",
+            store.folder,
+            datetime.fromtimestamp(now / 10**9),
+            str(now),
+        ) as data,
+        ZipFile(data) as bundle,
+    ):
+        assert any(n.endswith(".png") for n in bundle.namelist())

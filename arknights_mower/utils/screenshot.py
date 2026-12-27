@@ -7,6 +7,7 @@
 import heapq
 import json
 import logging
+import math
 import os
 import shutil
 import time
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
-from typing import Callable
+from typing import Callable, NamedTuple
 
 import numpy as np
 
@@ -77,13 +78,57 @@ def _newer_than(published: Screenshot | None, frame: Screenshot) -> bool:
     return published is None or published.captured_ns < frame.captured_ns
 
 
-def archive_event_times(event):
-    """归档时间兼容旧清单中的数字字符串，布尔值不表示时间。"""
-    first = event["time_ns"]
-    last = event.get("last_error_ns", first)
-    if isinstance(first, bool) or isinstance(last, bool):
+def _finite_number(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("报错归档清单含非有限数值")
+    return value
+
+
+def read_archive_event(path: Path, *, limit=-1):
+    """逐条验证清单，避免非有限数值使浏览器无法解析整份列表。"""
+    with path.open(encoding="utf-8") as source:
+        try:
+            event = json.loads(
+                source.read(limit),
+                parse_float=_finite_number,
+                parse_constant=_finite_number,
+            )
+        except RecursionError as exc:
+            raise ValueError("报错归档清单嵌套过深") from exc
+    if not isinstance(event, dict):
+        raise ValueError("报错归档清单应为对象")
+    return event
+
+
+def _archive_time(value):
+    if isinstance(value, bool):
         raise ValueError("报错归档时间无效")
-    return int(first), int(last)
+    return int(value)
+
+
+def archive_event_times(event):
+    """兼容旧清单中的数字字符串。"""
+    first = _archive_time(event["time_ns"])
+    return first, _archive_time(event.get("last_error_ns", first))
+
+
+class _ErrorWindow(NamedTuple):
+    start: int
+    end: int
+    archive_id: str
+    # 写图线程可能先于归档线程到达，首份清单落盘后释放其内容。
+    pending: dict | None = None
+
+
+def _first_event(timestamp, message):
+    return {
+        "time_ns": timestamp,
+        "message": message,
+        "byte_limit": MAX_ARCHIVE_BYTES,
+        "error_count": 1,
+        "last_error_ns": timestamp,
+    }
 
 
 class ScreenshotStore:
@@ -192,7 +237,7 @@ class ScreenshotStore:
         self._cleanup_failed = 0
         self._last_error_log = float("-inf")
         self._last_reported_state = (0,) * len(_STATUS_FIELDS)
-        self._error_windows: list[tuple[int, int, str]] = []
+        self._error_windows: list[_ErrorWindow] = []
         self._archive_queue: deque[
             tuple[int, int, str, str, int, deque[Screenshot]]
         ] = deque()
@@ -229,8 +274,7 @@ class ScreenshotStore:
                     continue
                 folder = Path(entry.path)
                 try:
-                    with (folder / "event.json").open(encoding="utf-8") as source:
-                        event = json.loads(source.read(16384))
+                    event = read_archive_event(folder / "event.json", limit=16384)
                     timestamp, last_error = archive_event_times(event)
                 except (OSError, ValueError, KeyError, TypeError, OverflowError):
                     continue
@@ -238,7 +282,7 @@ class ScreenshotStore:
                     continue
                 if last_error + 2 * _ERROR_WINDOW_NS >= now:
                     self._error_windows.append(
-                        (
+                        _ErrorWindow(
                             timestamp - _ERROR_WINDOW_NS,
                             last_error + _ERROR_WINDOW_NS,
                             folder.name,
@@ -606,8 +650,8 @@ class ScreenshotStore:
                     waiting is frame
                     or waiting.important
                     or any(
-                        start <= waiting.captured_ns <= end
-                        for start, end, _ in self._error_windows
+                        window.start <= waiting.captured_ns <= window.end
+                        for window in self._error_windows
                     )
                 ):
                     continue
@@ -697,8 +741,8 @@ class ScreenshotStore:
     def _in_error_window(self, captured_ns: int) -> bool:
         """调用时持有 _lock。关闭通常保存时只入队必要画面。"""
         return any(
-            int(archive_id) <= captured_ns <= end
-            for _, end, archive_id in self._error_windows
+            int(window.archive_id) <= captured_ns <= window.end
+            for window in self._error_windows
         )
 
     def mark_error(self, timestamp_ns: int, message: str) -> str:
@@ -709,18 +753,20 @@ class ScreenshotStore:
             self._error_windows = [
                 window
                 for window in self._error_windows
-                if window[1] >= timestamp_ns - _ERROR_WINDOW_NS
+                if window.end >= timestamp_ns - _ERROR_WINDOW_NS
             ]
             existing = next(
                 (
                     window
                     for window in reversed(self._error_windows)
-                    if int(window[2]) <= timestamp_ns
-                    and window[1] >= timestamp_ns - _ERROR_WINDOW_NS
-                    and window[2] not in self._deleted_archives
+                    if int(window.archive_id) <= timestamp_ns
+                    and window.end >= timestamp_ns - _ERROR_WINDOW_NS
+                    and window.archive_id not in self._deleted_archives
                 ),
                 None,
             )
+            window_end = timestamp_ns + _ERROR_WINDOW_NS
+            message = message[:4096]
             if existing is None:
                 archive_id = str(timestamp_ns)
                 scan_start = timestamp_ns - _ERROR_WINDOW_NS
@@ -736,18 +782,23 @@ class ScreenshotStore:
                     self._archive_dropped += 1
                     return archive_id
                 self._error_windows.append(
-                    (scan_start, timestamp_ns + _ERROR_WINDOW_NS, archive_id)
+                    _ErrorWindow(
+                        scan_start,
+                        window_end,
+                        archive_id,
+                        _first_event(timestamp_ns, message),
+                    )
                 )
             else:
-                start, old_end, archive_id = existing
+                archive_id = existing.archive_id
                 if len(self._archive_queue) >= self.max_pending_count:
                     self._archive_dropped += 1
                     return archive_id
-                scan_start = max(old_end + 1, timestamp_ns - _ERROR_WINDOW_NS)
+                scan_start = max(existing.end + 1, timestamp_ns - _ERROR_WINDOW_NS)
+                # 迟到的报错不能让同一归档的日志快照提前落盘。
+                window_end = max(existing.end, window_end)
                 self._error_windows.remove(existing)
-                self._error_windows.append(
-                    (start, max(old_end, timestamp_ns + _ERROR_WINDOW_NS), archive_id)
-                )
+                self._error_windows.append(existing._replace(end=window_end))
                 self._log_archive_queue = [
                     item for item in self._log_archive_queue if item[1] != archive_id
                 ]
@@ -771,11 +822,11 @@ class ScreenshotStore:
             # 缓存画面，错误记录和后续截图仍沿用原有归档流程。
             self._retain_archive_buffer_locked(buffered)
             self._archive_queue.append(
-                (scan_start, timestamp_ns, archive_id, message[:4096], 1, buffered)
+                (scan_start, timestamp_ns, archive_id, message, 1, buffered)
             )
             heapq.heappush(
                 self._log_archive_queue,
-                (timestamp_ns + _ERROR_WINDOW_NS + 5 * 10**9, archive_id),
+                (window_end + 5 * 10**9, archive_id),
             )
             self._ready.notify_all()
         return archive_id
@@ -807,7 +858,9 @@ class ScreenshotStore:
                 if self._archive_writers[archive_id]:
                     self._deleted_archives.add(archive_id)
                 self._error_windows = [
-                    window for window in self._error_windows if window[2] != archive_id
+                    window
+                    for window in self._error_windows
+                    if window.archive_id != archive_id
                 ]
                 retained = deque()
                 for item in self._archive_queue:
@@ -833,11 +886,15 @@ class ScreenshotStore:
     def _archive_size(folder: Path) -> int:
         try:
             with os.scandir(folder) as entries:
-                return sum(
-                    entry.stat(follow_symlinks=False).st_size
-                    for entry in entries
-                    if entry.is_file(follow_symlinks=False)
-                )
+                size = 0
+                for entry in entries:
+                    try:
+                        if entry.is_file(follow_symlinks=False):
+                            size += entry.stat(follow_symlinks=False).st_size
+                    except FileNotFoundError:
+                        # 单个文件在枚举后被移除，其余文件仍占用空间。
+                        continue
+                return size
         except FileNotFoundError:
             return 0
 
@@ -855,10 +912,8 @@ class ScreenshotStore:
                 ):
                     continue
                 try:
-                    event = json.loads(
-                        (Path(entry.path) / "event.json").read_text(encoding="utf-8")
-                    )
-                    last_error = int(event.get("last_error_ns", entry.name))
+                    event = read_archive_event(Path(entry.path) / "event.json")
+                    last_error = _archive_time(event.get("last_error_ns", entry.name))
                 except (OSError, ValueError, TypeError, AttributeError, OverflowError):
                     last_error = int(entry.name)
                 candidates.append((last_error, int(entry.name), entry.name))
@@ -873,10 +928,13 @@ class ScreenshotStore:
         )
         return candidates
 
-    def _archive_usage_locked(self) -> int:
-        if self._archive_bytes is None:
-            self._refresh_archive_usage_locked()
-        return self._archive_bytes
+    def _pending_event_locked(self, archive_id):
+        # 窗口的增删由 _lock 保护；只有持有 _archive_lock 的写入者修改清单。
+        with self._lock:
+            for window in self._error_windows:
+                if window.archive_id == archive_id:
+                    return window.pending
+        return None
 
     def _ensure_archive_capacity_locked(
         self, additional: int, protected_id: str, *, image=False, temporary_bytes=None
@@ -892,13 +950,20 @@ class ScreenshotStore:
         ):
             self._mark_archive_truncated_locked(protected_id)
             return False
-        if not limit or (
-            self._archive_bytes is not None
-            and self._archive_bytes + additional <= limit
-        ):
+        if not limit:
             return True
-        # 外部可能已释放空间，删除前按现存文件重新核算。
-        candidates = self._refresh_archive_usage_locked()
+        candidates = ()
+        if self._archive_bytes is None or self._archive_bytes + additional > limit:
+            # 外部可能已释放空间，删除前按现存文件重新核算。
+            candidates = self._refresh_archive_usage_locked()
+        if image and self._archive_bytes and current + additional + reserve > limit:
+            # 首份清单尚未落盘时，不能为一张会挤掉清单的图片丢失已有证据。
+            pending = self._pending_event_locked(protected_id)
+            if pending:
+                initial = json.dumps(pending, ensure_ascii=False).encode("utf-8")
+                if current + additional + len(initial) > limit:
+                    pending["truncated"] = True
+                    return False
         if self._archive_bytes + additional <= limit:
             return True
         for _, _, archive_id in candidates:
@@ -913,8 +978,11 @@ class ScreenshotStore:
     def _mark_archive_truncated_locked(self, archive_id):
         manifest = self.folder / "errors" / archive_id / "event.json"
         if not manifest.exists():
+            pending = self._pending_event_locked(archive_id)
+            if pending:
+                pending["truncated"] = True
             return
-        event = json.loads(manifest.read_text(encoding="utf-8"))
+        event = read_archive_event(manifest)
         if event.get("truncated"):
             return
         event["truncated"] = True
@@ -924,8 +992,11 @@ class ScreenshotStore:
         peak = self._archive_size(manifest.parent) + len(contents)
         if peak > MAX_ARCHIVE_BYTES or (limit and peak > limit):
             return
-        if limit and self._archive_usage_locked() + len(contents) > limit:
-            return
+        if limit:
+            # 首次标记前核对外部增删，标记本身不能触发淘汰。
+            self._refresh_archive_usage_locked()
+            if self._archive_bytes + len(contents) > limit:
+                return
         temporary = manifest.with_suffix(".json.tmp")
         try:
             temporary.write_bytes(contents)
@@ -954,12 +1025,12 @@ class ScreenshotStore:
             self._error_windows = [
                 window
                 for window in self._error_windows
-                if window[1] >= frame.captured_ns - _ERROR_WINDOW_NS
+                if window.end >= frame.captured_ns - _ERROR_WINDOW_NS
             ]
             archive_ids = [
-                archive_id
-                for start, end, archive_id in self._error_windows
-                if start <= frame.captured_ns <= end
+                window.archive_id
+                for window in self._error_windows
+                if window.start <= frame.captured_ns <= window.end
             ]
             if not archive_ids:
                 return False
@@ -1080,24 +1151,19 @@ class ScreenshotStore:
                     destination.mkdir(parents=True, exist_ok=True)
                     manifest = destination / "event.json"
                     exists = manifest.exists()
+                    pending = self._pending_event_locked(archive_id)
+                    omitted = pending and pending.get("truncated")
                     if exists:
-                        event = json.loads(manifest.read_text(encoding="utf-8"))
+                        event = read_archive_event(manifest)
                     elif increment:
-                        event = {
-                            "time_ns": int(archive_id),
-                            "message": message,
-                            "byte_limit": MAX_ARCHIVE_BYTES,
-                        }
+                        event = _first_event(int(archive_id), message)
+                        event["last_error_ns"] = max(event["time_ns"], end)
                     else:
                         continue
-                    if increment:
-                        event["error_count"] = (
-                            int(event.get("error_count", 1 if exists else 0)) + 1
-                        )
-                        event["last_error_ns"] = max(
-                            int(event.get("last_error_ns", event["time_ns"])), end
-                        )
                     if increment and exists:
+                        event["error_count"] = int(event.get("error_count", 1)) + 1
+                        _, last_error = archive_event_times(event)
+                        event["last_error_ns"] = max(last_error, end)
                         old_logs = destination / "logs.json"
                         if old_logs.exists():
                             old_size = old_logs.stat().st_size
@@ -1127,6 +1193,10 @@ class ScreenshotStore:
                         os.replace(temporary, manifest)
                         if self._archive_bytes is not None:
                             self._archive_bytes += len(contents) - previous_size
+                        if pending:
+                            pending.clear()
+                        if omitted:
+                            self._mark_archive_truncated_locked(archive_id)
                     finally:
                         temporary.unlink(missing_ok=True)
                 while buffered:
@@ -1189,7 +1259,7 @@ class ScreenshotStore:
 
         destination = self.folder / "errors" / archive_id
         try:
-            event = json.loads((destination / "event.json").read_text(encoding="utf-8"))
+            event = read_archive_event(destination / "event.json")
             timestamp, last_error = archive_event_times(event)
             start = datetime.fromtimestamp((timestamp - _ERROR_WINDOW_NS) / 10**9)
             end = datetime.fromtimestamp((last_error + _ERROR_WINDOW_NS) / 10**9)
