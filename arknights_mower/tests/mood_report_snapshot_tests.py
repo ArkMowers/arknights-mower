@@ -138,8 +138,27 @@ def test_nested_report_uses_its_own_history(report_history, monkeypatch):
     assert nested[2][0]["workRestData"] == nested[1]["夕"]
 
 
-def test_same_time_preserves_group_order_and_previous_room(report_history, monkeypatch):
-    monkeypatch.setattr(config.conf, "favorite", "夕,令,夕")
+def test_multiple_ungrouped_points_preserve_time_order(report_history):
+    with closing(sqlite3.connect(report_history)) as db, db:
+        db.execute(
+            'INSERT INTO agent_action (name, current_room, mood, "current_time") '
+            'SELECT name, current_room, 19, "current_time" FROM agent_action '
+            "WHERE current_room = 'central'"
+        )
+    (complete,) = record.get_mood_ratios()
+    (curves,) = record.get_mood_ratios(include_work_rest=False)
+    assert complete["moodData"] == curves["moodData"]
+    points = complete["moodData"]["datasets"][0]["data"]
+    assert [point["y"] for point in points] == [21, 19]
+
+
+@pytest.mark.parametrize("analyze", [False, True])
+def test_same_time_preserves_group_order_and_previous_room(
+    report_history, monkeypatch, analyze
+):
+    # 收藏项多于记录时，统计信息可能让 SQLite 改用表扫描。
+    favorites = ["夕", "令", "夕", *(f"干员{i}" for i in range(12))]
+    monkeypatch.setattr(config.conf, "favorite", ",".join(favorites))
     day = datetime.now().replace(hour=0, minute=0, second=0, microsecond=123456)
     with closing(sqlite3.connect(report_history)) as db, db:
         db.execute("DELETE FROM agent_action")
@@ -154,10 +173,13 @@ def test_same_time_preserves_group_order_and_previous_room(report_history, monke
                 ("夕", "central", 13, str(day + timedelta(seconds=3))),
             ],
         )
+        if analyze:
+            db.execute("ANALYZE")
     (complete,) = record.get_mood_ratios()
     (curves,) = record.get_mood_ratios(include_work_rest=False)
     assert complete["moodData"] == curves["moodData"]
     assert [s["label"] for s in complete["moodData"]["datasets"]] == ["令", "夕"]
+    assert complete["workRestData"] == record.get_work_rest_ratios()["令"]
     assert complete["workRestData"]["datasets"][0]["data"] == [2, 0]
 
 

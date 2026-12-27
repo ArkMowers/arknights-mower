@@ -1117,7 +1117,7 @@ def get_work_rest_ratios():
                 SELECT a.name, a.current_room, a.current_time
                 FROM agent_action a JOIN ({members}) m ON a.name = m.name
                 WHERE a.current_time >= DATE(?1, '-1 month', 'localtime')
-                ORDER BY a.current_time
+                ORDER BY a.current_time, a.name, a.rowid
                 """,
                 *params,
             )
@@ -1189,7 +1189,7 @@ def get_mood_ratios(*, include_work_rest=True):
                 FROM agent_action a JOIN ({members}) m ON a.name = m.name
                 WHERE a.current_time >= DATE(?1, '-7 day', 'localtime')
                   AND {curve}
-                ORDER BY a.agent_group DESC, a.current_time
+                ORDER BY a.agent_group DESC, a.current_time, a.name, a.rowid
                 """,
                 *params,
             )
@@ -1201,7 +1201,7 @@ def get_mood_ratios(*, include_work_rest=True):
 
     if include_work_rest:
         work_rest_data_ratios = _work_rest_history.ratios(data)
-        # 月度数据已按时间排列，按组名稳定排序保留同组、同一时刻的原有顺序。
+        # 同组首人决定工休数据。稳定排序保留与仅曲线查询一致的时间、姓名、行号顺序。
         data = [row for row in data if row[1]]
         data.sort(key=lambda row: (row[4] is not None, row[4]), reverse=True)
     grouped_data = {}
