@@ -1278,19 +1278,88 @@ def test_confirmed_zero_countdown_can_still_create_a_due_order(solver):
     solver.double_read_time.assert_not_called()
 
 
-def test_missing_order_page_still_raises_and_preserves_existing_tasks(solver):
-    use_order_pages(solver, {"room_1_1": "unrecognized"})
+def use_delayed_order_page(solver, monkeypatch, *, recover_on_retry=False):
+    from arknights_mower.utils import solver as runtime
+
+    states = {"room_1_1": "unrecognized"}
+    use_order_pages(solver, states)
+    find, open_orders = solver.find, solver.tap
+    clock = SimpleNamespace(now=0.0, taps=[], checked=False)
+
+    def advance(seconds):
+        assert seconds > 0
+        clock.now += seconds
+        assert clock.now <= 6.0, "重试不得延长订单页的观察期限"
+
+    def tap(point):
+        assert point == (96, 1026)
+        clock.taps.append(clock.now)
+        open_orders(point)
+
+    def update():
+        clock.checked = False
+        if recover_on_retry and len(clock.taps) == 2:
+            states["room_1_1"] = "active_without_button"
+
+    def observe(resource, *_):
+        if resource == "order_label":
+            assert not clock.checked, "等待订单页时不得原地反复检查同一帧"
+            clock.checked = True
+        return find(resource)
+
+    # 调度和读屏共用时钟，保留真实点击、等待和观察期限检查。
+    monkeypatch.setattr(base_schedule, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(runtime, "csleep", advance)
+    solver.device = SimpleNamespace(tap=tap)
+    solver.recog.find = observe
+    solver.recog.update = update
+    del solver.find, solver.tap, solver.sleep
+    return clock
+
+
+@pytest.mark.parametrize(
+    "timeout,retry_at,deadline", [(2.5, 2.5, 5.0), (6.0, 3.0, 6.0)]
+)
+def test_missing_order_page_still_raises_and_preserves_existing_tasks(
+    solver, monkeypatch, timeout, retry_at, deadline
+):
+    config.conf.selection_transition_timeout = timeout
+    clock = use_delayed_order_page(solver, monkeypatch)
     shift = SchedulerTask(
         time=datetime.now() + timedelta(hours=2), task_type=TaskTypes.SHIFT_ON
     )
     solver.tasks = [shift]
+    original_time = shift.time
 
     with pytest.raises(RecognizeError, match="未成功进入订单或制造详情界面"):
         solver.plan_run_order("room_1_1")
 
+    assert clock.taps == pytest.approx([0, retry_at])
+    assert clock.now == pytest.approx(deadline)
     assert solver.tasks == [shift]
+    assert solver.tasks[0] is shift and shift.time == original_time
     solver.read_time.assert_not_called()
     solver.double_read_time.assert_not_called()
+    solver._product_ocr_text.assert_not_called()
+
+
+def test_order_page_recovers_after_one_retry_without_accelerate_button(
+    solver, monkeypatch
+):
+    config.conf.selection_transition_timeout = 2.5
+    clock = use_delayed_order_page(solver, monkeypatch, recover_on_retry=True)
+
+    solver.plan_run_order("room_1_1")
+
+    assert clock.taps == pytest.approx([0, 2.5])
+    assert clock.now < 5
+    solver.read_time.assert_called_once_with(
+        solver._run_order_time_region(), None, use_digit_reader=True
+    )
+    (task,) = solver.tasks
+    assert task.type == TaskTypes.RUN_ORDER
+    assert task.meta_data == "room_1_1"
 
 
 def test_cleared_cache_startup_corrects_empty_trade_room_before_reading_orders(
