@@ -2,7 +2,6 @@
 
 import copy
 import importlib
-import sys
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +23,6 @@ ROOM = "room_1_1"
 
 @pytest.fixture
 def selection_modules(monkeypatch):
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
     mixin = importlib.import_module("arknights_mower.solvers.base_mixin")
     schedule = importlib.import_module("arknights_mower.solvers.base_schedule")
     return mixin, schedule

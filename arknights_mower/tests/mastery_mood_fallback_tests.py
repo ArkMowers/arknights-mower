@@ -1,9 +1,8 @@
 """心情不足时按实际效率替换当前阶段协助者，并保存执行方案。"""
 
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -298,7 +297,6 @@ def test_restarted_training_recovers_the_replacement_not_the_configured_assistan
 def test_recent_dorm_sample_keeps_configured_assistant_for_inherited_stage(
     case, monkeypatch, legacy
 ):
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
     from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
     from arknights_mower.solvers.mastery_support_state import save_runtime
     from arknights_mower.utils.operators import Operator

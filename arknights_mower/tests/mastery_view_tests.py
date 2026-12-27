@@ -10,14 +10,7 @@ from unittest.mock import MagicMock, patch
 from flask import Flask
 
 from arknights_mower.tests.mastery_plan_helpers import stub_support_planner
-
-# base_schedule 导入链（cultivate_depot→skland）在 skland 模块加载时调用
-# SecuritySm.get_d_id() 发网络请求（环境性 flake，与测试无关）。与
-# base_scheduler_tests 同款 stub。refresh 测试的 lazy import 在 os.path.exists
-# 被 patch 的窗口内触发 skland 加载，不 stub 会误伤 requests 的 CA bundle 检查。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.views.mastery import mastery_bp  # noqa: E402
+from arknights_mower.views.mastery import mastery_bp
 
 
 class TestMasteryRouteView(unittest.TestCase):

@@ -1,6 +1,5 @@
 """清空输入的延迟反馈不能导致保留旧暂选或跳过目标。"""
 
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -14,10 +13,9 @@ from arknights_mower.utils.csleep import MowerExit
 
 
 @pytest.fixture
-def selection_module(monkeypatch):
+def selection_module():
     import importlib
 
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
     return importlib.import_module("arknights_mower.solvers.base_mixin")
 
 

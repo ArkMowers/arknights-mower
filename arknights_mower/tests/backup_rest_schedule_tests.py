@@ -1,22 +1,19 @@
 """副表切换后，回班任务必须使用新排班的耗尽配置和岗位。"""
 
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.utils import config, operators, scheduler_task  # noqa: E402
-from arknights_mower.utils.logic_expression import LogicExpression  # noqa: E402
-from arknights_mower.utils.plan import (  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils import config, operators, scheduler_task
+from arknights_mower.utils.logic_expression import LogicExpression
+from arknights_mower.utils.plan import (
     Plan,
     PlanConfig,
     Room,
 )
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 pytestmark = pytest.mark.usefixtures("offline_maintenance")
 

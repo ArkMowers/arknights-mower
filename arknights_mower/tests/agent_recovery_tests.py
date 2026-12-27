@@ -1,23 +1,20 @@
 """画面无进展交给有界恢复；用户停止仍立即结束，不重放输入。"""
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin, base_schedule  # noqa: E402
-from arknights_mower.solvers.base_mixin import (  # noqa: E402
+from arknights_mower.solvers import base_mixin, base_schedule
+from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     BaseMixin,
 )
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import config
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.scene import Scene
 
 
 def test_unready_verification_does_not_sort_again_on_uncertain_page():

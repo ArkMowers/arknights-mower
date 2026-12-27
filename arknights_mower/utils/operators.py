@@ -3688,7 +3688,7 @@ class Operators:
             tuple(sorted(self.maintenance_primary_slots)),
         )
 
-    def _validation_schedules(self, combinations, deadline):
+    def _validation_schedules(self, selections, deadline):
         """逐组合返回排班和是否需要校验。只有上一个组合通过才继续。"""
         from arknights_mower.utils.backup_validation import check_validation_deadline
 
@@ -3720,7 +3720,7 @@ class Operators:
         ]
         # 相同排班叠加同一张副表，结果仍相同。切入任务和绑组任务另按完整组合检查。
         transitions = {}
-        for flags in combinations:
+        for flags, selected in selections:
             check_validation_deadline(deadline)
             if task_only and checked_task_roster:
                 yield flags, initial, False
@@ -3730,7 +3730,7 @@ class Operators:
                 if not enabled:
                     continue
                 if key is not None:
-                    step = (schedule, index)
+                    step = (schedule, index, selected)
                     if step in transitions:
                         schedule, key = transitions[step]
                         continue
@@ -3743,7 +3743,7 @@ class Operators:
                     schedule.maintenance_primary_slots = (
                         schedule.maintenance_primary_slots.copy()
                     )
-                schedule._apply_backup(index)
+                schedule._apply_backup(index, selected)
                 if len(transitions) < _MAX_VALIDATION_TRANSITIONS:
                     key = schedule._schedule_validation_key(room_ids)
                     schedule, key = schedules.setdefault(key, (schedule, key))
@@ -3787,6 +3787,7 @@ class Operators:
         """独立检查可能的副表组合；可选耗时预算覆盖条件分析和组合检查。"""
         from arknights_mower.utils.backup_validation import (
             BackupValidationLimitExceeded,
+            MaintenanceSelections,
             OrundumEntryTargets,
             check_validation_deadline,
             possible_backup_conditions,
@@ -3826,19 +3827,21 @@ class Operators:
         tested_count = 1
         # 仅按条件证明互斥；主力不重叠不能证明合并配置互不影响。
         try:
+            maintenance = MaintenanceSelections(self.backup_plans, TRADE_ORDER_AGENTS)
             combinations = possible_backup_conditions(
                 self.backup_plans,
                 MAX_BACKUP_VALIDATION_COMBINATIONS,
                 known_operators=baseline.operators,
                 deadline=deadline,
                 groups=self.backup_groups,
+                maintenance=maintenance,
             )
 
             entry_targets = OrundumEntryTargets(
                 self.backup_plans, combinations, TRADE_ORDER_AGENTS, deadline
             )
             for flags, schedule, needs_check in baseline._validation_schedules(
-                combinations, deadline
+                maintenance.selections(combinations), deadline
             ):
                 # 切入任务还取决于上一轮激活的副表，排班相同也要逐个检查。
                 error = entry_targets.error(flags, schedule.plan, schedule.products)

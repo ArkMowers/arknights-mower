@@ -1,13 +1,10 @@
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.operators import Operator  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils import config
+from arknights_mower.utils.operators import Operator
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 def test_drained_operator_does_not_touch_trading_tasks(monkeypatch):

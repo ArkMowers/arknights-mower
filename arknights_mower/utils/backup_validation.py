@@ -2,8 +2,11 @@
 
 import ast
 import copy
+from functools import lru_cache, partial
 from itertools import product
+from operator import itemgetter
 from time import monotonic
+from unicodedata import normalize
 
 from arknights_mower.data import base_room_list
 from arknights_mower.utils.logic_expression import integer_literal
@@ -14,6 +17,7 @@ from arknights_mower.utils.manufacture_product import (
 from arknights_mower.utils.plan import RIGHT_SIDE_ROOM_CAPACITY
 
 MAX_CONDITION_STATES = 262144
+_MAINTENANCE_METHOD = "major_maintenance_remaining_hours"
 BOOLEAN_METHODS = {"is_working", "is_resting"}
 STRING_CONSTANTS = (
     set(base_room_list) | MANUFACTURE_PRODUCTS.keys() | TRADE_PRODUCTS.keys()
@@ -202,6 +206,71 @@ def _returns_boolean(node, known_operators):
     return _state_method(node, known_operators) in BOOLEAN_METHODS
 
 
+class MaintenanceSelections:
+    """保留同一副表开关下，跑单主班许可不同的分组选择。"""
+
+    def __init__(self, backups, runners):
+        self.layers = {
+            index: backup
+            for index, backup in enumerate(backups)
+            if getattr(backup, "group_triggers", {})
+            and any(
+                slot.agent in runners for row in backup.plan.values() for slot in row
+            )
+            # Python 按 NFKC 规范化标识符。这里只排除没有方法名的副表，
+            # 字符串或无效表达式不能授权，仍由 uses_condition 检查实际调用。
+            and _MAINTENANCE_METHOD in normalize("NFKC", backup.condition_source())
+        }
+        self._choices = {}
+        self._last_choice = None
+        self._count = 0
+
+    def remember(self, flags, selected, permissions, deadline):
+        permitted = []
+        for index, backup in self.layers.items():
+            if flags[index]:
+                check_validation_deadline(deadline)
+                if index not in permissions:
+                    permissions[index] = backup.uses_condition(
+                        _MAINTENANCE_METHOD, selected
+                    )
+                if permissions[index]:
+                    permitted.append(index)
+        # 大多数开关组合只有一种许可。出现第二种许可时才建立按插入顺序遍历的映射。
+        key = tuple(permitted)
+        choice = self._choices.get(flags)
+        if isinstance(choice, dict):
+            if key in choice:
+                return
+        elif choice is not None and choice[0] == key:
+            return
+
+        if self._count >= MAX_CONDITION_STATES:
+            raise BackupValidationLimitExceeded(
+                "验证未完成：维护主班许可的分组选择数量超过分析上限"
+            )
+        self._count += 1
+        if choice is None:
+            # 连续组合往往只有无关开关发生变化，共用同一个不可变代表。
+            pair = key, selected
+            if pair != self._last_choice:
+                self._last_choice = pair
+            self._choices[flags] = self._last_choice
+        elif isinstance(choice, dict):
+            choice[key] = selected
+        else:
+            self._choices[flags] = {choice[0]: choice[1], key: selected}
+
+    def selections(self, combinations):
+        for flags in combinations:
+            choice = self._choices.get(flags)
+            if isinstance(choice, dict):
+                for selected in choice.values():
+                    yield flags, selected
+            else:
+                yield flags, choice[1] if choice is not None else None
+
+
 def possible_backup_conditions(
     backups,
     combination_limit,
@@ -210,10 +279,9 @@ def possible_backup_conditions(
     deadline=None,
     groups=(),
     training_support=None,
+    maintenance=None,
 ):
     """Analyze compatible groups and every retained exclusive-plan selection."""
-    from types import SimpleNamespace
-
     from arknights_mower.utils.backup_groups import (
         backup_group_ids,
         normalize_backup_groups,
@@ -225,12 +293,20 @@ def possible_backup_conditions(
         getattr(backup, "backup_type", "global") == "global" for backup in backups
     ):
         return _ungrouped_backup_conditions(
-            backups,
+            (backup.trigger for backup in backups),
             combination_limit,
-            known_operators=known_operators,
+            parse=partial(_parse_condition, known_operators, training_support),
             deadline=deadline,
-            training_support=training_support,
         )
+    # 已知干员和专精协助者只在本次分析内固定。缓存解析结果，不缓存条件值。
+    parse = lru_cache(maxsize=512)(
+        partial(_parse_condition, known_operators, training_support)
+    )
+    analyze = partial(
+        _ungrouped_backup_conditions,
+        parse=parse,
+        deadline=deadline,
+    )
     visited = 0
 
     def feasible(terms):
@@ -242,25 +318,43 @@ def possible_backup_conditions(
                 "验证未完成：分组与互斥副表选择数量超过分析上限"
             )
         return bool(
-            _ungrouped_backup_conditions(
-                [SimpleNamespace(trigger=term) for term in terms],
+            analyze(
+                terms,
                 1,
-                known_operators=known_operators,
-                deadline=deadline,
-                training_support=training_support,
                 required={index: True for index in range(len(terms))},
             )
         )
 
     custom = [group for group in groups if group["id"] != "default"]
 
-    def group_branches(index, selected, terms):
-        if index == len(custom):
+    # 互斥关系和维护主班依赖具体的生效分组。普通全局副表只需任意一个归属生效。
+    required_groups = {group["id"] for group in custom if group["exclusive_with"]}
+    overlays = {}
+    for index, backup in enumerate(backups):
+        check_validation_deadline(deadline)
+        members = frozenset(backup_group_ids(backup))
+        if getattr(backup, "backup_type", "global") == "exclusive" or (
+            maintenance is not None and index in maintenance.layers
+        ):
+            required_groups.update(members)
+        else:
+            for member in members:
+                overlays.setdefault(member, []).append(members)
+
+    def group_branches(index, selected, excluded, terms):
+        while index < len(custom):
+            check_validation_deadline(deadline)
+            group = custom[index]
+            key = group["id"]
+            if key not in excluded:
+                if key in required_groups or any(
+                    members.isdisjoint(selected) for members in overlays.get(key, ())
+                ):
+                    break
+            # 无论此条件真假，参与的副表都一样。不给后续判断附加条件。
+            index += 1
+        else:
             yield selected, terms
-            return
-        group = custom[index]
-        if set(group["exclusive_with"]).intersection(selected):
-            yield from group_branches(index + 1, selected, terms)
             return
         trigger = str(get_logic_exp(copy.deepcopy(group["trigger"])))
         for enabled in (True, False):
@@ -268,13 +362,16 @@ def possible_backup_conditions(
             if feasible(next_terms):
                 yield from group_branches(
                     index + 1,
-                    (*selected, group["id"]) if enabled else selected,
+                    (*selected, key) if enabled else selected,
+                    excluded.union(group["exclusive_with"]) if enabled else excluded,
                     next_terms,
                 )
 
     combinations = set()
-    for selected_groups, group_terms in group_branches(0, ("default",), []):
+    for selected_groups, group_terms in group_branches(0, ("default",), set(), []):
         active_groups = set(selected_groups)
+        # 同一组选择下，副表的维护许可与其他副表的开关无关。
+        permissions = {}
         eligible = [
             index
             for index, backup in enumerate(backups)
@@ -313,7 +410,8 @@ def possible_backup_conditions(
                         for other in remaining
                     )
                 ):
-                    next_terms.append(f"not ({backups[index].trigger})")
+                    trigger = backups[index].trigger
+                    next_terms.append(None if trigger is None else f"not ({trigger})")
                     forced.add(index)
             if not feasible(next_terms):
                 return
@@ -331,7 +429,7 @@ def possible_backup_conditions(
                 (*selected, index),
                 occupied | memberships[index],
                 skipped,
-                [*next_terms, str(backups[index].trigger)],
+                [*next_terms, backups[index].trigger],
                 forced,
             )
             yield from exclusive_branches(
@@ -339,15 +437,10 @@ def possible_backup_conditions(
             )
 
         for selected, terms in exclusive_branches(0, (), set(), (), group_terms, set()):
-            candidates = [backups[index] for index in globals_] + [
-                SimpleNamespace(trigger=term) for term in terms
-            ]
-            states = _ungrouped_backup_conditions(
+            candidates = [backups[index].trigger for index in globals_] + terms
+            states = analyze(
                 candidates,
                 combination_limit,
-                known_operators=known_operators,
-                deadline=deadline,
-                training_support=training_support,
                 required={
                     index: True for index in range(len(globals_), len(candidates))
                 },
@@ -358,30 +451,26 @@ def possible_backup_conditions(
                     flags[index] = enabled
                 for index in selected:
                     flags[index] = True
-                combinations.add(tuple(flags))
+                flags = tuple(flags)
+                combinations.add(flags)
                 if len(combinations) > combination_limit:
                     raise BackupValidationLimitExceeded(
                         f"验证未完成：可能生效的副表组合数量超过校验上限 {combination_limit}"
                     )
-    return sorted(combinations, key=lambda flags: (sum(flags), flags))
+                if maintenance is not None and maintenance.layers:
+                    maintenance.remember(flags, selected_groups, permissions, deadline)
+    result = sorted(combinations, key=lambda flags: (sum(flags), flags))
+    check_validation_deadline(deadline)
+    return result
 
 
-def _ungrouped_backup_conditions(
-    backups,
-    combination_limit,
-    *,
-    known_operators=None,
-    deadline=None,
-    required=None,
-    training_support=None,
-):
-    """仅删除条件逻辑能证明不成立的组合，不读取驻员或执行导入表达式。"""
-    domains = {}
+def _parse_condition(known_operators, training_support, source):
+    condition_domains = {}
 
     def unknown(key):
         key = ("boolean", key)
         condition_domains.setdefault(key, None)
-        return lambda state: state[key]
+        return itemgetter(key)
 
     def training_query(node):
         return (
@@ -480,27 +569,44 @@ def _ungrouped_backup_conditions(
         # 未知调用可能抛异常，异常使整条条件为假，不能按普通布尔取反推断。
         raise ValueError("unsupported condition")
 
+    try:
+        tree = ast.parse(source, mode="eval")
+        nodes = list(ast.walk(tree))
+        if len(nodes) > 128 or any(
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and len(node.value) > 512
+            for node in nodes
+        ):
+            return None
+        return formula(tree.body), condition_domains
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        return None
+
+
+def _ungrouped_backup_conditions(
+    triggers, combination_limit, *, parse, deadline, required=None
+):
+    """仅删除条件逻辑能证明不成立的组合，不读取驻员或执行导入表达式。"""
+    domains = {}
     conditions = []
-    for index, backup in enumerate(backups):
+    for index, trigger in enumerate(triggers):
         check_validation_deadline(deadline)
-        condition_domains = {}
         try:
-            source = str(backup.trigger)
-            if backup.trigger is None or len(source) > 2048:
-                raise ValueError("unknown condition")
-            tree = ast.parse(source, mode="eval")
-            nodes = list(ast.walk(tree))
-            if len(nodes) > 128 or any(
-                isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
-                and len(node.value) > 512
-                for node in nodes
-            ):
-                raise ValueError("complex condition")
-            conditions.append(formula(tree.body))
+            source = str(trigger)
+            parsed = (
+                parse(source) if trigger is not None and len(source) <= 2048 else None
+            )
         except (SyntaxError, ValueError, RecursionError, OverflowError):
-            condition_domains = {}
-            conditions.append(unknown(("unparsed", index)))
+            parsed = None
+        if parsed is None:
+            # 即使未知表达式的文本相同，每一次出现也必须保留独立的开关。
+            key = ("boolean", ("unparsed", index))
+            conditions.append(itemgetter(key))
+            condition_domains = {key: None}
+        else:
+            condition, condition_domains = parsed
+            conditions.append(condition)
         check_validation_deadline(deadline)
         for key, literals in condition_domains.items():
             if literals is None:

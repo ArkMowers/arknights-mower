@@ -51,9 +51,7 @@ def test_recorded_empty_slots_keep_positive_confirmation(filename, top):
 
 
 def test_room_read_preserves_recorded_crownslayer_occupancy(monkeypatch):
-    import sys
 
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
     from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 
     room = "room_1_1"

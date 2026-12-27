@@ -1157,8 +1157,9 @@ def _match_terminal_main(recog: Recognizer) -> int | None:
 def _match_credit_shop(recog: Recognizer) -> int | None:
     if not recog.find("credit_shop_countdown"):
         return None
-    hsv = cv2.cvtColor(recog.img, cv2.COLOR_RGB2HSV)
-    if 9 < hsv[870][1530][0] < 19:
+    pixel = recog.img[870, 1530].reshape(1, 1, -1)
+    hue = cv2.cvtColor(pixel, cv2.COLOR_RGB2HSV)[0, 0, 0]
+    if 9 < hue < 19:
         return Scene.UNKNOWN
     return Scene.SHOP_CREDIT
 

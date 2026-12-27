@@ -1,7 +1,6 @@
 import importlib
 import socket
 import subprocess
-import sys
 from datetime import datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
@@ -52,7 +51,6 @@ def scheduler(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", forbidden_io)
     monkeypatch.setattr(socket.socket, "connect_ex", forbidden_io)
     monkeypatch.setattr(subprocess, "Popen", forbidden_io)
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
     base_schedule = importlib.import_module("arknights_mower.solvers.base_schedule")
     main = importlib.import_module("arknights_mower.__main__")
 

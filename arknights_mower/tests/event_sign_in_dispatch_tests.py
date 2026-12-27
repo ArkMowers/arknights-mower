@@ -6,23 +6,13 @@ from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
-from arknights_mower import utils
-
-with pytest.MonkeyPatch.context() as import_patch:
-    if "arknights_mower.utils.skland" not in sys.modules:
-        import_patch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-        import_patch.setattr(
-            utils, "skland", sys.modules["arknights_mower.utils.skland"], raising=False
-        )
-
-    from arknights_mower import __main__ as main
-    from arknights_mower.solvers import base_schedule, record
-    from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
-
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask  # noqa: E402
+from arknights_mower import __main__ as main
+from arknights_mower.solvers import base_schedule, record
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import config
+from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.scheduler_task import SchedulerTask
 
 
 @pytest.fixture
