@@ -381,11 +381,17 @@ class TestPersistFunctionsWriteThrough(unittest.TestCase):
 
     def test_save_plan_writes_atomic(self):
         target = self.dir / "plan.json"
-        with patch.object(config_module, "plan_path", target):
+        plan = config_module.PlanModel(
+            plan1={"room_1_1": {"name": "贸易站", "plans": [{"agent": "能天使"}]}}
+        )
+        expected = plan.model_dump(exclude_none=True)
+        with (
+            patch.object(config_module, "plan_path", target),
+            patch.object(config_module, "plan", plan),
+        ):
             config_module.save_plan()
         self.assertTrue(target.is_file())
-        json_text = target.read_text(encoding="utf-8")
-        self.assertTrue(json_text.lstrip().startswith("{"))
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), expected)
         leftovers = [p for p in self.dir.rglob(".*.tmp") if p.is_file()]
         self.assertEqual(leftovers, [])
 
