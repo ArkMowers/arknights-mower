@@ -302,7 +302,7 @@ class MaaMalformedPayloadTests(unittest.TestCase):
         )
 
     def test_wrong_typed_fields_never_raise(self):
-        # 每个已知 what 都至少喂一次把字段换成别的类型，覆盖所有取值分支。
+        # 每个消息码都检查下列 what 与全部畸形字段组合。
         whats = (
             list(SUB_TASK_INFO)
             + list(CONNECTION_TEXT)
@@ -337,8 +337,16 @@ class MaaMalformedPayloadTests(unittest.TestCase):
                     {"taskchain": ["unhashable"], "what": what},
                     "not-a-mapping",
                 ):
-                    with self.subTest(message=message, what=what, details=details):
-                        self.log.describe(message, details)
+                    try:
+                        line = self.log.describe(message, details)
+                        if line is not None:
+                            self.assertIsInstance(line, MaaLogLine)
+                            self.assertIsInstance(line.level, int)
+                            self.assertIsInstance(line.text, str)
+                    except Exception:
+                        # 只在失败时记录完整输入，保留原异常并继续检查后续组合。
+                        with self.subTest(message=message, what=what, details=details):
+                            raise
 
     def test_malformed_payload_yields_a_line_or_none(self):
         line = self.log.describe(20003, {"what": "StageDrops", "details": "broken"})
