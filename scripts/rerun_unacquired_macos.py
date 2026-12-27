@@ -100,6 +100,21 @@ class GitHubClient:
         )
         return payload.get("workflow_runs") or []
 
+    def list_pulls_for_commit(self, sha: str) -> list[dict[str, Any]]:
+        pulls: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            payload = self._request(
+                "GET",
+                f"/repos/{self.repository}/commits/{sha}/pulls",
+                {"per_page": 100, "page": page},
+            )
+            batch = payload if isinstance(payload, list) else []
+            pulls.extend(batch)
+            if len(batch) < 100:
+                return pulls
+            page += 1
+
     def list_failed_ci_runs(self) -> list[dict[str, Any]]:
         runs: list[dict[str, Any]] = []
         page = 1
@@ -180,6 +195,26 @@ def run_is_recent(run: dict[str, Any], now: datetime) -> bool:
     return now - parse_github_time(str(created)) <= SWEEP_MAX_AGE
 
 
+def pull_request_retry_block(
+    run: dict[str, Any], pulls: list[dict[str, Any]] | None
+) -> str | None:
+    if run.get("event") != "pull_request":
+        return None
+    head_sha = run.get("head_sha")
+    if not head_sha or pulls is None:
+        return "associated pull request could not be confirmed"
+    matching = [
+        pull for pull in pulls if ((pull.get("head") or {}).get("sha")) == head_sha
+    ]
+    if any(pull.get("state") == "open" for pull in matching):
+        return None
+    if any(pull.get("state") == "open" for pull in pulls):
+        return "pull request head was replaced"
+    if matching or pulls:
+        return "pull request is closed"
+    return "associated pull request could not be confirmed"
+
+
 def decide_rerun(
     run: dict[str, Any],
     jobs: list[dict[str, Any]],
@@ -187,6 +222,7 @@ def decide_rerun(
     sibling_runs: list[dict[str, Any]],
     *,
     max_attempts: int = MAX_ATTEMPTS,
+    pulls: list[dict[str, Any]] | None = None,
 ) -> tuple[bool, str, int | None]:
     """Return whether to rerun, the reason, and the macOS job id."""
     if run.get("status") != "completed":
@@ -200,6 +236,9 @@ def decide_rerun(
         return False, f"run attempt {attempt} reached the retry limit", None
     if newer_run_exists(sibling_runs, run):
         return False, "a newer run already replaced this one", None
+    pull_block = pull_request_retry_block(run, pulls)
+    if pull_block:
+        return False, pull_block, None
 
     macos_jobs = [job for job in jobs if job.get("name") == MACOS_JOB_NAME]
     if not macos_jobs:
@@ -260,12 +299,16 @@ def evaluate_run(
     if attempt is not None and int(attempt) != latest_attempt:
         return False, "event attempt is stale", None
     jobs, annotations_by_job, sibling_runs = inspect_latest(client, run)
+    pulls = None
+    if run.get("event") == "pull_request" and run.get("head_sha"):
+        pulls = client.list_pulls_for_commit(str(run["head_sha"]))
     return decide_rerun(
         run,
         jobs,
         annotations_by_job,
         sibling_runs,
         max_attempts=max_attempts,
+        pulls=pulls,
     )
 
 

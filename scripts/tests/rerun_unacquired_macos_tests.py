@@ -58,6 +58,7 @@ def failed_run(**overrides):
         "run_attempt": 1,
         "event": "push",
         "head_branch": "alpha",
+        "head_sha": "abc123",
         "head_repository": {"id": 7},
         "workflow_id": 55,
         "created_at": "2026-12-27T12:00:00Z",
@@ -88,7 +89,9 @@ def eligible_client(run=None, jobs=None):
 
 
 class DecideRerunTests(unittest.TestCase):
-    def decide(self, run=None, jobs=None, annotations=None, siblings=None, **kwargs):
+    def decide(
+        self, run=None, jobs=None, annotations=None, siblings=None, pulls=None, **kwargs
+    ):
         run = failed_run() if run is None else run
         jobs = (
             [macos_job(), other_job("Update compatibility (ubuntu-latest)")]
@@ -97,7 +100,9 @@ class DecideRerunTests(unittest.TestCase):
         )
         annotations = {11: UNACQUIRED} if annotations is None else annotations
         siblings = [run] if siblings is None else siblings
-        return rerun.decide_rerun(run, jobs, annotations, siblings, **kwargs)
+        return rerun.decide_rerun(
+            run, jobs, annotations, siblings, pulls=pulls, **kwargs
+        )
 
     def test_reruns_when_macos_never_acquired_a_runner(self):
         should, reason, job_id = self.decide()
@@ -206,6 +211,54 @@ class DecideRerunTests(unittest.TestCase):
         self.assertIsNone(job_id)
         self.assertIn("head branch", reason)
 
+    def test_skips_a_merged_pull_request_run(self):
+        run = failed_run(event="pull_request", head_branch="topic", head_sha="abc123")
+        pulls = [
+            {
+                "number": 2398,
+                "state": "closed",
+                "head": {"sha": "abc123", "ref": "topic"},
+            }
+        ]
+        should, reason, job_id = self.decide(run=run, pulls=pulls)
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("closed", reason)
+
+    def test_reruns_an_open_pull_request_whose_head_still_matches(self):
+        run = failed_run(event="pull_request", head_branch="topic", head_sha="abc123")
+        pulls = [
+            {
+                "number": 12,
+                "state": "open",
+                "head": {"sha": "abc123", "ref": "topic"},
+            }
+        ]
+        should, _, job_id = self.decide(run=run, pulls=pulls)
+        self.assertTrue(should)
+        self.assertEqual(job_id, 11)
+
+    def test_skips_a_pull_request_whose_head_was_replaced(self):
+        run = failed_run(event="pull_request", head_branch="topic", head_sha="abc123")
+        pulls = [
+            {
+                "number": 12,
+                "state": "open",
+                "head": {"sha": "def456", "ref": "topic"},
+            }
+        ]
+        should, reason, job_id = self.decide(run=run, pulls=pulls)
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("replaced", reason)
+
+    def test_skips_a_pull_request_run_when_the_pull_request_cannot_be_confirmed(self):
+        run = failed_run(event="pull_request", head_branch="topic", head_sha="abc123")
+        should, reason, job_id = self.decide(run=run, pulls=[])
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("could not be confirmed", reason)
+
 
 class RetryWorkflowContractTests(unittest.TestCase):
     def test_retry_workflow_watches_ci_and_never_checks_out_the_triggering_head(self):
@@ -217,6 +270,7 @@ class RetryWorkflowContractTests(unittest.TestCase):
         self.assertEqual(workflow["on"]["schedule"][0]["cron"], "7,27,47 * * * *")
         self.assertEqual(workflow["permissions"]["actions"], "write")
         self.assertEqual(workflow["permissions"]["checks"], "read")
+        self.assertEqual(workflow["permissions"]["pull-requests"], "read")
         job = workflow["jobs"]["rerun"]
         self.assertEqual(job["runs-on"], "ubuntu-latest")
         checkout = next(
@@ -288,6 +342,30 @@ class RetryWorkflowContractTests(unittest.TestCase):
         client.rerun_job.assert_called_once_with(11)
         fetched = [call.args[0] for call in client.get_run.call_args_list]
         self.assertEqual(fetched, [100, 100])
+
+    def test_sweep_skips_a_merged_pull_request_run(self):
+        run = failed_run(
+            event="pull_request",
+            head_branch="topic",
+            head_sha="abc123",
+            created_at="2026-12-27T12:00:00Z",
+        )
+        client = eligible_client(run=run)
+        client.list_failed_ci_runs.return_value = [run]
+        client.list_pulls_for_commit.return_value = [
+            {
+                "number": 2398,
+                "state": "closed",
+                "head": {"sha": "abc123", "ref": "topic"},
+            }
+        ]
+        now = datetime(2026, 12, 27, 13, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            rerun.sweep_failed_runs(client, dry_run=False, max_attempts=5, now=now),
+            0,
+        )
+        client.rerun_job.assert_not_called()
+        client.list_pulls_for_commit.assert_called_with("abc123")
 
 
 if __name__ == "__main__":
