@@ -5,15 +5,16 @@ import os
 import sqlite3
 import stat
 import sys
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from threading import RLock
-from time import monotonic
+from time import localtime, monotonic
+from typing import Iterator, NamedTuple
 from uuid import uuid4
-from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 from zlib import error as ZlibError
 
 import yaml
@@ -32,6 +33,7 @@ from arknights_mower.utils.workshop_config import workshop_lock
 MAX_BACKUP_BYTES = 16 * 1024 * 1024
 MAX_BACKUP_LIMIT_MIB = 1024
 MAX_ARCHIVE_ENTRIES = 1024
+_CHUNK_SIZE = 64 * 1024
 backup_lock = RLock()
 IMPORT_PRESERVED_FILES = {
     "manager-common.json",
@@ -106,6 +108,22 @@ def _config_entries():
         )
 
 
+def _chunks(source, remaining):
+    """Read at most one byte past the budget without allocating the whole limit."""
+    while remaining >= 0:
+        chunk = source.read(min(_CHUNK_SIZE, remaining + 1))
+        if not chunk:
+            return
+        yield chunk
+        remaining -= len(chunk)
+
+
+def _read_snapshot(path, remaining):
+    with path.open("rb") as source, BytesIO() as output:
+        output.writelines(_chunks(source, remaining))
+        return output.getvalue()
+
+
 def _local_snapshot():
     """Read originals and index file/directory names with one directory walk."""
     limit = get_backup_limit_bytes()
@@ -117,8 +135,7 @@ def _local_snapshot():
             continue
         if len(files) >= MAX_ARCHIVE_ENTRIES:
             raise LocalConfigError("本机配置文件数量超过 1024 个，请整理后重试")
-        with path.open("rb") as stream:
-            content = stream.read(limit - total + 1)
+        content = _read_snapshot(path, limit - total)
         total += len(content)
         if total > limit:
             raise LocalConfigError(
@@ -207,24 +224,62 @@ def backup_entry_warning():
     )
 
 
-def _tmp_snapshot(total):
+@contextmanager
+def _database_snapshot(path):
+    with TemporaryDirectory(dir=temporary_root()) as directory:
+        snapshot = Path(directory) / "data.db"
+        try:
+            _copy_database(path, snapshot)
+        except sqlite3.Error as exc:
+            raise LocalConfigError(
+                "本机数据库无法备份，请检查数据库或停止写入后重试"
+            ) from exc
+        yield snapshot
+
+
+class _ArchiveMember(NamedTuple):
+    chunks: Iterator[bytes]
+    size: int
+
+    @classmethod
+    def capture(cls, path, remaining, stack):
+        if path.name == "data.db":
+            snapshot = stack.enter_context(_database_snapshot(path))
+            stream = stack.enter_context(snapshot.open("rb"))
+            size = os.fstat(stream.fileno()).st_size
+            return cls(_chunks(stream, size), size)
+
+        # Freeze mutable files before compression. Release each file after writing it.
+        with path.open("rb") as source:
+            chunks = tuple(_chunks(source, remaining))
+        return cls(iter(chunks), sum(map(len, chunks)))
+
+    def write_to(self, archive, name):
+        # Match writestr's local timestamp instead of ZipFile.open's default epoch.
+        info = ZipInfo(name, localtime()[:6])
+        info.compress_type = ZIP_DEFLATED
+        with archive.open(info, "w") as target:
+            for chunk in self.chunks:
+                target.write(chunk)
+        if info.file_size != self.size:
+            raise LocalConfigError("本机数据快照大小发生变化，无法生成备份")
+
+
+def _tmp_snapshot(total, *, archive_stack=None):
     limit = get_backup_limit_bytes()
     files = {}
     for path in _tmp_data_paths():
-        if path.name == "data.db":
-            try:
-                with TemporaryDirectory(dir=temporary_root()) as directory:
-                    snapshot = Path(directory) / "data.db"
-                    _copy_database(path, snapshot)
-                    content = snapshot.read_bytes()
-            except sqlite3.Error as exc:
-                raise LocalConfigError(
-                    "本机数据库无法备份，请检查数据库或停止写入后重试"
-                ) from exc
+        if archive_stack is not None:
+            content = _ArchiveMember.capture(path, limit - total, archive_stack)
+            total += content.size
         else:
-            with path.open("rb") as stream:
-                content = stream.read(limit - total + 1)
-        total += len(content)
+            # Import rollback needs the original bytes after the snapshot is removed.
+            if path.name == "data.db":
+                with _database_snapshot(path) as snapshot:
+                    content = snapshot.read_bytes()
+            else:
+                content = _read_snapshot(path, limit - total)
+            total += len(content)
         if total > limit:
             raise LocalConfigError(
                 f"本机配置和数据内容超过 {backup_limit_label()}，无法生成备份"
@@ -283,7 +338,10 @@ def _archive_bytes(files, tmp_files):
             archive.writestr(f"config/{name}", content)
         archive.writestr("tmp/", b"")
         for name, content in tmp_files.items():
-            archive.writestr(f"tmp/{name}", content)
+            if isinstance(content, _ArchiveMember):
+                content.write_to(archive, f"tmp/{name}")
+            else:
+                archive.writestr(f"tmp/{name}", content)
     raw = output.getvalue()
     if len(raw) > limit:
         raise LocalConfigError(
@@ -298,9 +356,13 @@ def _write_bytes(path, content):
 
 def export_archive(*, include_tmp=True):
     """Export configuration originals and optionally persistent tmp snapshots."""
-    with backup_lock, workshop_lock:
+    with backup_lock, workshop_lock, ExitStack() as stack:
         files, _ = _local_snapshot()
-        tmp_files = _tmp_snapshot(sum(map(len, files.values()))) if include_tmp else {}
+        tmp_files = (
+            _tmp_snapshot(sum(map(len, files.values())), archive_stack=stack)
+            if include_tmp
+            else {}
+        )
         return _archive_bytes(files, tmp_files)
 
 
