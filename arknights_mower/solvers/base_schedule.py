@@ -15972,8 +15972,19 @@ class BaseSchedulerSolver(
 
     def _cache_facility_state(self, room: str, facility: str, product: str) -> None:
         op_data = getattr(self, "op_data", None)
-        if op_data is not None:
-            op_data.update_facility_state(room, facility, product)
+        if op_data is None:
+            return
+        previous = getattr(op_data, "facility_states", {}).get(room, {})
+        op_data.update_facility_state(room, facility, product)
+        # 配方可能已生效，补队列或末次识别却失败。重试巡检也要比较前后实读值。
+        if (
+            facility == previous.get("facility") == "manufacture"
+            and previous.get("product") in MANUFACTURE_PRODUCTS
+            and product in MANUFACTURE_PRODUCTS
+            and (previous["product"] == "gold") != (product == "gold")
+        ):
+            for trade_room in op_data.run_order_rooms:
+                self.refresh_run_order_time(trade_room, reason="赤金生产线变化")
 
     def refresh_facility_state(
         self,
@@ -16880,11 +16891,6 @@ class BaseSchedulerSolver(
                 f"{MANUFACTURE_PRODUCTS[observation['target_product']].name}，"
                 f"实际{MANUFACTURE_PRODUCTS[final_product].name}"
             )
-        # 后续站可能切换失败，先按已确认的赤金线变化作废旧预约，由调度统一读单。
-        if "gold" in (current_product, final_product):
-            op_data = getattr(self, "op_data", None)
-            for room in getattr(op_data, "run_order_rooms", ()):
-                self.refresh_run_order_time(room, reason="赤金生产线变化")
         self._update_product_switch_log(observation["room"], "completed")
 
     def _open_trade_product_detail(self, room: str):

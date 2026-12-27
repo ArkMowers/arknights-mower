@@ -99,6 +99,75 @@ def observe(ui, waits):
     return events
 
 
+def track_manufacture_orders(ui, *orders):
+    data = object.__new__(ui.base.Operators)
+    data.facility_states = {}
+    data.run_order_rooms = {task.meta_data: {} for task in orders}
+    ui.solver.op_data = data
+
+
+def test_first_read_and_repeat_observation_keep_the_current_order(batch):
+    ui = batch
+    solver = ui.solver
+    pending = order(ui, 3600)
+    track_manufacture_orders(ui, pending)
+    solver._cache_facility_state("room_3_1", "manufacture", "gold")
+    assert solver.tasks == [pending]
+
+    solver._cache_facility_state("room_3_1", "manufacture", "exp3")
+    assert len(solver.tasks) == 1
+    assert solver.tasks.pop().type == ui.scheduling.TaskTypes.REFRESH_TIME
+
+    updated = order(ui, 1800)
+    solver._cache_facility_state("room_3_1", "manufacture", "exp3")
+    assert solver.tasks == [updated]
+
+
+@pytest.mark.parametrize("before_arrangement", [False, True])
+@pytest.mark.parametrize("failure", ["queue", "read"])
+def test_retry_observes_gold_change_before_refilling_queue(
+    batch, before_arrangement, failure
+):
+    ui = batch
+    solver = ui.solver
+    tasks = switches(ui, count=1)
+    if before_arrangement:
+        solver.task = ui.scheduling.SchedulerTask(
+            task_type=ui.scheduling.TaskTypes.SHIFT_OFF
+        )
+    pending = order(ui, 3600)
+    track_manufacture_orders(ui, pending)
+    solver._open_manufacture_product_detail = MagicMock()
+    solver._manufacture_is_idle = MagicMock(return_value=True)
+    solver.digit_reader = MagicMock()
+    solver.digit_reader.get_drone.return_value = 0
+    solver.recog.gray = None
+    solver.recog.h, solver.recog.w = 1080, 1920
+    solver._execute_manufacture_acceleration = MagicMock()
+    error = ui.base.RecognizeError("切换后读取失败")
+    reads = ["exp3", "exp3"]
+    if failure == "read":
+        reads.append(error)
+    solver.read_manufacture_product = MagicMock(side_effect=[*reads, "gold", "gold"])
+    solver._select_manufacture_product = MagicMock(
+        side_effect=error if failure == "queue" else None
+    )
+    solver._fill_manufacture_queue = MagicMock()
+
+    with pytest.raises(ui.base.ProductSwitchFailed, match="切换后读取失败"):
+        solver.switch_base_products(tasks, before_arrangement=before_arrangement)
+    assert any(t is pending for t in solver.tasks)
+    assert not any(t.type == ui.scheduling.TaskTypes.REFRESH_TIME for t in solver.tasks)
+
+    solver.switch_base_products(tasks, before_arrangement=before_arrangement)
+
+    solver._select_manufacture_product.assert_called_once()
+    solver._fill_manufacture_queue.assert_called_once()
+    assert len(solver.tasks) == 1
+    assert solver.tasks[0].type == ui.scheduling.TaskTypes.REFRESH_TIME
+    assert solver.tasks[0].meta_data == pending.meta_data
+
+
 @pytest.mark.parametrize("before_arrangement", [False, True])
 @pytest.mark.parametrize("protect_second", [False, True])
 def test_partial_gold_switch_replans_only_unstarted_orders(
@@ -116,8 +185,7 @@ def test_partial_gold_switch_replans_only_unstarted_orders(
     if protect_second:
         second.run_order_restore_pending = True
     pending = order(ui, 3600)
-    solver.op_data.run_order_rooms = {pending.meta_data: {}, second.meta_data: {}}
-    solver.op_data.update_facility_state = MagicMock()
+    track_manufacture_orders(ui, pending, second)
     solver._survey_manufacture_switch = lambda room, target: {
         "room": room,
         "facility": "manufacture",
@@ -166,8 +234,7 @@ def test_only_verified_gold_line_changes_refresh_orders(
     ui = batch
     solver = ui.solver
     pending = order(ui, 3600)
-    solver.op_data.run_order_rooms = {pending.meta_data: {}}
-    solver.op_data.update_facility_state = MagicMock()
+    track_manufacture_orders(ui, pending)
     solver._open_manufacture_product_detail = MagicMock()
     solver.read_manufacture_product = MagicMock(side_effect=[initial, actual])
     solver._select_manufacture_product = MagicMock()
