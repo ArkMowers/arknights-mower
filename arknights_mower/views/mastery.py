@@ -614,7 +614,7 @@ def _start_mastery_task(cid, index, target):
                 "reason": "已有未完成专精等待材料，请先完成该计划",
             }
 
-        recommendations = get_mastery_recommendations()
+        recommendations = get_mastery_recommendations(start_char_id=cid)
         op = next(
             (op for op in recommendations.get("operators", []) if op["char_id"] == cid),
             None,
