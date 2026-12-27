@@ -4709,7 +4709,11 @@ def clear_data_route():
     if type(stamp) not in (int, float):
         return "日期时间格式不正确", 400
     try:
-        date_time = datetime.datetime.fromtimestamp(stamp / 1000.0)
+        # 先拆出毫秒，避免浮点秒的舍入误差改变清理边界。
+        seconds, millis = divmod(stamp, 1000)
+        date_time = datetime.datetime.fromtimestamp(seconds) + datetime.timedelta(
+            milliseconds=millis
+        )
     except (ValueError, OverflowError, OSError):
         return "日期时间格式不正确", 400
 

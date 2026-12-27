@@ -15,6 +15,17 @@ SERIES = "/record/mood-series"
 HEADERS = {"token": "mood-test"}
 CUTOFF = datetime(2026, 10, 15, 12, 0, 0, 250000)
 MILLIS = round(CUTOFF.timestamp() * 1000)
+FRACTIONS = [
+    "",
+    ".000000",
+    ".002",
+    ".002000",
+    ".1",
+    ".249999",
+    ".25",
+    ".250000",
+    ".250001",
+]
 
 
 @pytest.fixture
@@ -75,30 +86,20 @@ def test_invalid_cutoff_leaves_history_untouched(history, stamp):
 
 
 @pytest.mark.parametrize(
-    "stamp, retained",
+    "second, millis, retained",
     [
-        (MILLIS - 250, ["", ".000000", ".1", ".249999", ".25", ".250000", ".250001"]),
-        (MILLIS, [".25", ".250000", ".250001"]),
+        ("2026-10-15 12:00:00", 0, FRACTIONS),
+        ("2026-10-15 12:00:00", 250, [".25", ".250000", ".250001"]),
+        ("2250-01-01 12:00:00", 2, FRACTIONS[2:]),
     ],
 )
-def test_cutoff_is_exclusive_for_all_fraction_widths(history, stamp, retained):
+def test_cutoff_is_exclusive_for_all_fraction_widths(history, second, millis, retained):
     client, database = history
-    second = "2026-10-15 12:00:00"
+    stamp = int(datetime.fromisoformat(second).timestamp()) * 1000 + millis
     with closing(sqlite3.connect(database)) as db, db:
         db.executemany(
             'INSERT INTO agent_action ("current_time") VALUES (?)',
-            [
-                (second + suffix,)
-                for suffix in (
-                    "",
-                    ".000000",
-                    ".1",
-                    ".249999",
-                    ".25",
-                    ".250000",
-                    ".250001",
-                )
-            ],
+            [(second + suffix,) for suffix in FRACTIONS],
         )
     for _ in range(2):
         response = clear(client, stamp)
