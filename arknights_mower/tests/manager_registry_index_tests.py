@@ -1,5 +1,6 @@
 """Registration matching through the desktop manager's list and action entry points."""
 
+from contextlib import nullcontext
 from unittest.mock import Mock
 
 import pytest
@@ -54,6 +55,30 @@ def test_refresh_resolves_each_registration_once_and_keeps_all_matches(
     assert all(not row["editable"] and not row["can_start"] for row in rows)
     paths = [args[0] for args, _ in resolve.call_args_list]
     assert paths.count(str(first)) == paths.count(str(second)) == 1
+
+
+def test_refresh_rechecks_fixed_port_reserved_by_another_directory(
+    listing, tmp_path, monkeypatch
+):
+    manager, records = listing
+    manager.add("target", str(tmp_path / "target"))
+    manager.update_settings(0, {"token": "", "port": 58001})
+    records.append(
+        dict(kind="instance", id="other", space=str(tmp_path / "other"), port=58001)
+    )
+    probe = Mock()
+    sockets = Mock()
+    sockets.socket.return_value = nullcontext(probe)
+    monkeypatch.setattr(controls, "socket", sockets)
+
+    row = manager.get_instances()[0]
+    assert row["state"] == "stopped" and row["editable"]
+    assert not row["can_start"] and "端口 58001 已被其他实例使用" in row["reason"]
+    sockets.socket.assert_not_called()
+
+    records.clear()
+    assert manager.get_instances()[0]["can_start"]
+    probe.bind.assert_called_once_with(("127.0.0.1", 58001))
 
 
 def test_refresh_and_actions_recheck_registration_changes(
