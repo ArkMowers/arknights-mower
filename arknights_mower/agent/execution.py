@@ -373,49 +373,46 @@ class Execution:
             }
             self.turn.operations.append(operation)
             self.store.save_progress(self.turn)
-            try:
-                approved = self.approve(operation)
-            except ExecutionStopped:
-                operation.update(status="not_executed", result="已停止，未执行此操作。")
+
+            def not_executed(message):
+                operation.update(status="not_executed", result=message)
                 self.emit(
                     {
                         "type": "tool",
-                        **{
-                            key: operation[key]
-                            for key in ("id", "name", "status", "result")
-                        },
+                        "id": identifier,
+                        "name": name,
+                        "status": "not_executed",
+                        "result": message,
                     }
                 )
-                raise
-            if not approved:
-                operation["status"] = "not_executed"
-                operation["result"] = "用户未确认或确认已过期，未执行。"
-                self.emit(
-                    {
-                        "type": "tool",
-                        **{
-                            key: operation[key]
-                            for key in ("id", "name", "status", "result")
-                        },
-                    }
-                )
-                return operation["result"]
-            self.check()
-            operation["status"] = "attempted"
-            self.store.save_progress(self.turn)
-        self.emit(
-            {
-                "type": "tool",
-                "id": identifier,
-                "name": name,
-                "label": labels.get(name, name),
-                "status": "running",
-                "arguments": recorded_arguments,
-                "observed_at": datetime.now().astimezone().isoformat(),
-            }
-        )
+                return message
+
+        # 仅在调用前能确定写入未发生。进入 perform 后即使停止也要保留尝试记录。
         try:
+            if operation:
+                if not self.approve(operation):
+                    return not_executed("用户未确认或确认已过期，未执行。")
+                self.check()
+                operation["status"] = "attempted"
+                self.store.save_progress(self.turn)
+            self.emit(
+                {
+                    "type": "tool",
+                    "id": identifier,
+                    "name": name,
+                    "label": labels.get(name, name),
+                    "status": "running",
+                    "arguments": recorded_arguments,
+                    "observed_at": datetime.now().astimezone().isoformat(),
+                }
+            )
             self.check()
+        except ExecutionStopped:
+            if operation:
+                not_executed("已停止，未执行此操作。")
+            raise
+
+        try:
             result = perform() if operation else functions[name](**args)
             text = result if isinstance(result, str) else canonical(result)
             status = result_status(name, text)
