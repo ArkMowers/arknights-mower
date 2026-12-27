@@ -1,4 +1,5 @@
 import csv
+from unittest.mock import patch
 
 import pytest
 
@@ -89,3 +90,23 @@ def test_history_keeps_merge_order_and_returns_independent_items(history):
     ]
     newer["items"].clear()
     assert depot.读取仓库历史(limit=1)[0]["items"]["赤金"] == 6
+
+
+def test_history_decodes_each_selected_row_once_for_decimal_counts(history):
+    old = '{"赤金":1}'
+    decimal = '{"龙门币":12500.75,"糖":"13"}'
+    current = '{"Miss.Christine的信物":2}'
+    history("depotresult.csv", [(10, old), (20, decimal), (30, current)])
+
+    with (
+        patch.object(depot.orjson, "loads", wraps=depot.orjson.loads) as fast,
+        patch.object(depot.json, "loads", wraps=depot.json.loads) as standard,
+    ):
+        snapshots = depot.读取仓库历史(limit=2)
+
+    assert snapshots == [
+        {"at": 20, "items": {"龙门币": 12500, "糖": 13}},
+        {"at": 30, "items": {"Miss.Christine的信物": 2}},
+    ]
+    fast.assert_called_once_with(current.encode("utf-8"))
+    standard.assert_called_once_with(decimal)
