@@ -1,18 +1,15 @@
 """Correction prefers replacements and recalls operators when none are available."""
 
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils.operators import Dormitory, Operator, Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.resting_correction import (  # noqa: E402
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils.operators import Dormitory, Operator, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.resting_correction import (
     prefer_resting_replacements,
     reconsider_low_mood_replacements,
 )

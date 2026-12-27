@@ -50,6 +50,31 @@ def arrangement_recovery_required_members(
     return required
 
 
+def recall_recovery_ready(data, names, *, now):
+    """召回选人和交接复核使用相同的进房要求，跳过自动组内等待。"""
+    calculated = getattr(data, "mood_calculation_enabled", False)
+    required = set()
+    for name in names:
+        required.update(
+            arrangement_recovery_required_members(
+                data,
+                name,
+                now=now,
+                require_mood_limit=calculated or data.operators[name].is_working(),
+                bypass_automatic_wait=True,
+            )
+        )
+    if calculated:
+        # 首次提交时必须已达到目标，操作提前量不能证明当前可回班。
+        return all(
+            recovery_mood_complete(data, data.operators[name], now) for name in required
+        )
+    return all(
+        recovery_ready_for_arrangement(data, name, sampled_after=None, now=now)
+        for name in required
+    )
+
+
 def recovery_ready_for_arrangement(data, name, *, sampled_after, now):
     """有效心情已满或实读期限落在操作提前量内，不改写实际心情。"""
     op = data.operators.get(name)

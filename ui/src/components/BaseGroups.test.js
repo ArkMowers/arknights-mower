@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, reactive } from 'vue'
+import { effectScope, nextTick, reactive, watchEffect } from 'vue'
 import BaseGroups from './BaseGroups.vue'
 import { builtinGroups } from '@/data/baseGroups'
 
@@ -17,6 +17,80 @@ function setup(items = [], baseConditions = {}) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('基建组合只读浏览', () => {
+  it('勾选只更新对应组合，父组订单上限同时影响使用它的变体', async () => {
+    const { page, scope } = setup()
+    const parent = page.groups.find((group) => group.id === 'builtin-karlan')
+    const variant = parent.variants.find((group) => group.id === 'builtin-jaye-siracusa')
+    const other = page.groups.find((group) => group.id === 'builtin-exusiai')
+    page.applyRecommended(parent)
+    page.applyRecommended(variant)
+    const readVariant = vi.fn(() => page.estimates.value[variant.id].valid)
+    scope.run(() => watchEffect(readVariant))
+    expect(readVariant).toHaveLastReturnedWith(true)
+    const before = page.estimates.value[parent.id]
+    page.toggleMember(other, '能天使')
+    await nextTick()
+    expect(page.estimates.value[other.id].metrics[0].value).toBe(35)
+    expect(page.estimates.value[parent.id]).toBe(before)
+    expect(readVariant).toHaveBeenCalledTimes(1)
+
+    page.conditions.value[parent.id].orderCap = 9
+    await nextTick()
+    expect(page.estimates.value[parent.id].valid).toBe(false)
+    expect(readVariant).toHaveLastReturnedWith(false)
+    page.conditions.value[parent.id].orderCap = 10
+    await nextTick()
+    expect(readVariant).toHaveLastReturnedWith(true)
+    scope.stop()
+  })
+
+  it('同名时搭配可用性看首项，成员和估算看末项，原地修改后立即生效', () => {
+    const { page, props, scope } = setup([
+      { avatar: '能天使', ownership: 'unowned' },
+      { avatar: '蕾缪安', ownership: 'owned' },
+      {
+        avatar: '能天使',
+        ownership: 'owned',
+        childSkill: [{ skill_key: 0, skill_level: 0, status: 'active' }]
+      }
+    ])
+    const group = page.groups.find((group) => group.id === 'builtin-exusiai')
+    const availability = () =>
+      page.variantOptions(group).find((entry) => entry.id === group.id).availability
+    page.toggleMember(group, '能天使')
+    expect(availability()).toBe(2)
+    expect(page.ownershipSummary(group)).toBe('已拥有 2 / 2')
+    expect(page.estimates.value[group.id].metrics[0].value).toBe(20)
+    props.items[2].childSkill[0].skill_level = 1
+    expect(page.estimates.value[group.id].metrics[0].value).toBe(35)
+    props.items[2].avatar = '其他干员'
+    expect(page.ownershipSummary(group)).toBe('已拥有 1 / 2')
+    expect(page.estimates.value[group.id].assumptions).toContain('能天使')
+    props.items[0].ownership = 'owned'
+    expect(availability()).toBe(0)
+    scope.stop()
+  })
+
+  it('散件编辑时保持分组位置，退出条件区再按新效率归组', () => {
+    const { page, scope } = setup()
+    page.view.value = 'singles'
+    page.facility.value = '贸易'
+    const id = 'single-石英'
+    const currentSection = () =>
+      page.recommendationSections.value.find((section) =>
+        section.groups.some((group) => group.id === id)
+      )
+    const field = { closest: () => true }
+    page.holdSectionOrder({ target: field })
+    page.conditions.value[id].formulaKinds = 2
+    page.releaseSectionOrder({ relatedTarget: field })
+    expect(currentSection().metric.value).toBe(36)
+    expect(page.estimates.value[id].metrics[0].value).toBe(34)
+    page.releaseSectionOrder({ relatedTarget: null })
+    expect(currentSection().metric.value).toBe(34)
+    scope.stop()
+  })
+
   it('未拥有干员默认按满练估算，保留已拥有实际练度和选择', async () => {
     const { page, scope, props } = setup([
       {

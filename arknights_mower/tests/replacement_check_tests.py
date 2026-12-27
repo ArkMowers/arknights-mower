@@ -1,7 +1,6 @@
 """普通替班的单次心情检查保留观测来源、原任务和失败期限。"""
 
 import pickle
-import sys
 from copy import deepcopy
 from datetime import datetime, timedelta
 from itertools import cycle
@@ -11,23 +10,21 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", Mock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.solvers import record  # noqa: E402
-from arknights_mower.utils import (  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers import record
+from arknights_mower.utils import (
     operators,
     replacement_check,
     resting_correction,
     scheduler_task,  # noqa: E402
 )
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.device.adb_client.server import SharedADBError  # noqa: E402
-from arknights_mower.utils.device.recovery import DeviceRecoveryError  # noqa: E402
-from arknights_mower.utils.operators import Dormitory, Operator, Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.recognize import RecognizeError  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.device.adb_client.server import SharedADBError
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
+from arknights_mower.utils.operators import Dormitory, Operator, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.recognize import RecognizeError
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     find_next_task,
@@ -273,6 +270,7 @@ def _prepare_same_room_reader(solver, clock, count):
 
 
 @pytest.mark.parametrize("count", [2, 3])
+@pytest.mark.usefixtures("offline_maintenance")
 def test_same_room_checks_keep_deadlines_after_full_room_reads(
     replacement_solver, clock, count
 ):
@@ -302,6 +300,7 @@ def test_same_room_checks_keep_deadlines_after_full_room_reads(
 
 
 @pytest.mark.parametrize("partial_read", [False, True])
+@pytest.mark.usefixtures("offline_maintenance")
 def test_same_room_failed_checks_wait_for_candidate_release(
     replacement_solver, clock, partial_read
 ):
@@ -449,6 +448,7 @@ def test_new_measured_rate_reuses_observation_for_deadline(
 
 
 @pytest.mark.parametrize("count", [2, 3])
+@pytest.mark.usefixtures("offline_maintenance")
 def test_same_room_new_rates_recheck_once_without_reopening_peers(
     replacement_solver, clock, count
 ):
@@ -689,6 +689,7 @@ def test_cancellation_and_device_failure_propagate(replacement_solver, error):
         replacement_check.run_replacement_check(solver, solver.tasks[0])
 
 
+@pytest.mark.usefixtures("offline_maintenance")
 def test_unavailable_cover_does_not_rearm_from_its_own_read(replacement_solver, clock):
     solver = replacement_solver
     task = _bootstrap(solver)

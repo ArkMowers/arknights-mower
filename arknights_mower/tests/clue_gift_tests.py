@@ -1,4 +1,3 @@
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -277,9 +276,7 @@ def test_disabled_recipient_button_is_skipped(gift_ui):
 @pytest.fixture
 def clue_workflow(gift_ui, monkeypatch):
     # 保留真正的线索任务列表和补送流程，仅替换画面、点击及外部操作。
-    with monkeypatch.context() as imports:
-        imports.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-        from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+    from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 
     monkeypatch.setattr(
         "arknights_mower.solvers.base_schedule.save_exception", MagicMock()

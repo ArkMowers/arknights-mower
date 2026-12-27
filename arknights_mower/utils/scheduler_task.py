@@ -354,6 +354,14 @@ def merge_restored_waiting_shifts(waiting, *, replacements=None):
     return result
 
 
+def remove_queued_task(tasks, target):
+    """撤销队列中对该任务的全部引用，保留安排和时间相同的其他任务。"""
+    remaining = [task for task in tasks if task is not target]
+    if len(remaining) == len(tasks):
+        raise ValueError("待移除的任务已不在队列中")
+    tasks[:] = remaining
+
+
 def find_next_task(
     tasks,
     compare_time: datetime | None = None,
@@ -363,48 +371,42 @@ def find_next_task(
     *,
     scope=TaskScope.DISPATCH,
     op_data=None,
+    operator_name: str | None = None,
 ):
-    """找符合条件的下一个任务
+    """按队列顺序返回指定范围内首个符合条件的任务。
 
-    Args:
-        tasks: 任务列表
-        compare_time: 截止时间
-        scope: 派发、普通重规划或全部未完成任务（去重／预约）
+    meta_data 保留原有的包含查询。用尽下班和宿舍清退用 operator_name
+    在逗号分隔的名单中匹配完整姓名。
     """
-    tasks = task_view(tasks, scope, op_data)
-    if compare_type == "=":
-        return next(
-            (
-                e
-                for e in tasks
-                if the_same_time(e.time, compare_time)
-                and (True if task_type == "" else task_type == e.type)
-                and (True if meta_data == "" else meta_data in e.meta_data)
-            ),
-            None,
+
+    def matches_time(task):
+        if compare_type == "=":
+            return the_same_time(task.time, compare_time)
+        if compare_time is None:
+            return True
+        return (
+            task.time > compare_time
+            if compare_type == ">"
+            else task.time < compare_time
         )
-    elif compare_type == ">":
-        return next(
-            (
-                e
-                for e in tasks
-                if (True if compare_time is None else e.time > compare_time)
-                and (True if task_type == "" else task_type == e.type)
-                and (True if meta_data == "" else meta_data in e.meta_data)
-            ),
-            None,
-        )
-    else:
-        return next(
-            (
-                e
-                for e in tasks
-                if (True if compare_time is None else e.time < compare_time)
-                and (True if task_type == "" else task_type == e.type)
-                and (True if meta_data == "" else meta_data in e.meta_data)
-            ),
-            None,
-        )
+
+    for task in task_view(tasks, scope, op_data):
+        if not matches_time(task):
+            continue
+        if task_type != "" and task_type != task.type:
+            continue
+        if meta_data != "" and meta_data not in task.meta_data:
+            continue
+        if operator_name is not None:
+            names = task.meta_data
+            if isinstance(names, str):
+                names = names.split(",")
+            elif not isinstance(names, (tuple, list, set, frozenset, dict)):
+                continue
+            if not operator_name or operator_name not in names:
+                continue
+        return task
+    return None
 
 
 def scheduling(
@@ -4078,7 +4080,7 @@ def add_release_dorm(tasks, op_data, name, *, now=None, before=None):
         and find_next_task(
             tasks,
             task_type=TaskTypes.RELEASE_DORM,
-            meta_data=name,
+            operator_name=name,
             scope=TaskScope.PENDING,
         )
         is None

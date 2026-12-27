@@ -1,6 +1,5 @@
 """无清空按钮的选人页面通过已选卡片取消暂选，回收站仍用清空按钮。"""
 
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -16,10 +15,9 @@ ROOM = "room_1_1"
 
 
 @pytest.fixture
-def selection_module(monkeypatch):
+def selection_module():
     import importlib
 
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
     return importlib.import_module("arknights_mower.solvers.base_mixin")
 
 

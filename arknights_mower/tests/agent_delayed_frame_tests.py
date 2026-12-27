@@ -1,21 +1,17 @@
 """识别耗时不能替代下一张画面的等待：旧截图不会随耗时变成新帧。"""
 
-import sys
 from threading import Event
-from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin  # noqa: E402
-from arknights_mower.solvers.base_mixin import BaseMixin  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils import solver as solver_module  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer  # noqa: E402
-from arknights_mower.utils.solver import BaseSolver  # noqa: E402
+from arknights_mower.solvers import base_mixin
+from arknights_mower.solvers.base_mixin import BaseMixin
+from arknights_mower.utils import config
+from arknights_mower.utils import solver as solver_module
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.recognize import Recognizer
+from arknights_mower.utils.solver import BaseSolver
 
 pytestmark = pytest.mark.usefixtures("low_frame_rate")
 

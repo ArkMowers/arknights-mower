@@ -1,6 +1,5 @@
 import io
 import json
-import sys
 import threading
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
@@ -8,12 +7,11 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import ValidationError
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-from arknights_mower.solvers import base_schedule, record  # noqa: E402
-from arknights_mower.utils import maa_copilot as library  # noqa: E402
-from arknights_mower.utils import maa_sss  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask  # noqa: E402
+from arknights_mower.solvers import base_schedule, record
+from arknights_mower.utils import maa_copilot as library
+from arknights_mower.utils import maa_sss
+from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.scheduler_task import SchedulerTask
 
 SCRIPT = {
     "type": "SSS",

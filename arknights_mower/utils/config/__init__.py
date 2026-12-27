@@ -1,8 +1,6 @@
 import json
 import os
-import tempfile
 import threading
-import time
 from datetime import datetime, timedelta
 from threading import Event
 from typing import Any, Optional
@@ -13,6 +11,7 @@ from pydantic import BaseModel
 from yamlcore import CoreDumper, CoreLoader
 
 from arknights_mower import __system__
+from arknights_mower.utils.atomic_write import atomic_write
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.config.plan import (
     PlanModel,
@@ -40,7 +39,8 @@ rescue_plan_path = get_path("@app/config/rescue_plan.json")
 app_state_path = get_path("@app/config/state.json")
 weekly_plans_path = get_path("@app/config/weekly_plans.yml")
 gui_path = get_path("@app/config/gui.yml")
-growth_plan_path = get_path("@app/config/growth_plan.json")
+GROWTH_PLAN_ALIAS = "@app/config/growth_plan.json"
+growth_plan_path = get_path(GROWTH_PLAN_ALIAS)
 workshop_preset_path = get_path("@app/config/workshop_preset.json")
 
 _LEGACY_CONF_PATH = get_path("@app/conf.yml")
@@ -58,50 +58,6 @@ _CONFIG_PATH_PAIRS = (
     (get_path("@app/tmp/growth_plan.json"), growth_plan_path),
     (get_path("@app/tmp/workshop_preset.json"), workshop_preset_path),
 )
-
-
-_ATOMIC_WRITE_LOCKS = {}
-_ATOMIC_WRITE_LOCKS_GUARD = threading.Lock()
-
-
-def _path_write_lock(path):
-    key = os.path.normcase(str(path))
-    with _ATOMIC_WRITE_LOCKS_GUARD:
-        return _ATOMIC_WRITE_LOCKS.setdefault(key, threading.Lock())
-
-
-def atomic_write(path, writer, replace_retries=3):
-    """writer(f) 写入 path：先写同目录临时文件再 os.replace，读方永远看不到半截文件。
-
-    web/调度线程可能并发写同一文件（如 cultivate.json）——每路径锁串行化写方；
-    Windows 上读方持句柄时 os.replace 会瞬时 PermissionError，重试顶过去。
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with _path_write_lock(path):
-        temporary = tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            dir=path.parent,
-            delete=False,
-        )
-        try:
-            with temporary as f:
-                writer(f)
-            for attempt in range(replace_retries):
-                try:
-                    os.replace(temporary.name, path)
-                    break
-                except PermissionError:
-                    if attempt == replace_retries - 1:
-                        raise
-                    time.sleep(0.02 * (attempt + 1))
-        finally:
-            try:
-                os.unlink(temporary.name)
-            except FileNotFoundError:
-                pass
 
 
 def migrate_app_config_paths():

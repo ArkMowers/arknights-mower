@@ -2,23 +2,20 @@
 
 import copy
 import pickle
-import sys
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.solvers.base_mixin import AgentSelectionNotReady  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils import config, performance  # noqa: E402
-from arknights_mower.utils.dorm_recovery import recovery_order_plan  # noqa: E402
-from arknights_mower.utils.operators import Operator, Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_mixin import AgentSelectionNotReady
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import config, performance
+from arknights_mower.utils.dorm_recovery import recovery_order_plan
+from arknights_mower.utils.operators import Operator, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     prioritize_new_dorm_recovery,

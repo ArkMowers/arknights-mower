@@ -1,6 +1,5 @@
 """专精接管训练位，协助位按跟随设置参与普通排班。"""
 
-import sys
 from datetime import datetime
 from pathlib import Path
 from threading import Event
@@ -11,17 +10,15 @@ import cv2
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule, mastery_reader  # noqa: E402
-from arknights_mower.solvers.base_mixin import AgentSelectionNotReady  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.tests import base_scheduler_tests  # noqa: E402
-from arknights_mower.utils import config, mastery_db  # noqa: E402
-from arknights_mower.utils.operators import Operator, Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.solvers import base_schedule, mastery_reader
+from arknights_mower.solvers.base_mixin import AgentSelectionNotReady
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.tests import base_scheduler_tests
+from arknights_mower.utils import config, mastery_db
+from arknights_mower.utils.operators import Operator, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.scene import Scene
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 @pytest.fixture

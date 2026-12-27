@@ -1,7 +1,6 @@
 """Public survey data stays separate from player credentials and growth plans."""
 
 import json
-import sys
 from unittest.mock import MagicMock
 
 import pytest
@@ -145,7 +144,6 @@ def test_cache_write_failure_keeps_valid_response_and_reports_error(
 def test_survey_route_uses_local_auth_without_forwarding_local_request(
     public_survey, monkeypatch
 ):
-    sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
     import server
 
     monkeypatch.setattr(server.app, "token", "local-only", raising=False)

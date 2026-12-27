@@ -1,25 +1,22 @@
 """Offline evidence for explicit selection trials and their production inputs."""
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import performance_test as module  # noqa: E402
-from arknights_mower.solvers.base_mixin import (  # noqa: E402
+from arknights_mower.solvers import performance_test as module
+from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     AgentSelectionPageChanged,
 )
-from arknights_mower.solvers.performance_test import (  # noqa: E402
+from arknights_mower.solvers.performance_test import (
     SelectionPerformanceTest,
 )
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit, csleep  # noqa: E402
-from arknights_mower.utils.device.io_budget import io_timeout  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
+from arknights_mower.utils import config
+from arknights_mower.utils.csleep import MowerExit, csleep
+from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.scene import Scene
 
 
 def complete_selection(pending, **_):

@@ -2,16 +2,12 @@
 
 import copy
 import pickle
-import sys
 from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 
-with pytest.MonkeyPatch.context() as imports:
-    imports.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-    from arknights_mower.tests import shift_backup_convergence_tests as convergence
-
+from arknights_mower.tests import shift_backup_convergence_tests as convergence
 from arknights_mower.utils.operators import Operators
 from arknights_mower.utils.plan import Room
 

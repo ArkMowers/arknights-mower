@@ -498,6 +498,88 @@ describe('按筛选一键添加养成计划', () => {
       ([url]) => url.endsWith('/growth-plan') || url.endsWith('/mastery-plan')
     )
 
+  it('无门槛时跳过目标读取，有门槛时筛选和卡片复用同一份目标分组', () => {
+    const page = setup()
+    prepare(page, 40)
+    let reads = 0
+    useMasteryStore().goals = [
+      {
+        get char_id() {
+          reads++
+          return 'other'
+        },
+        module_id: 'x'
+      }
+    ]
+    reads = 0
+    expect(page.filteredPlanItems.value).toEqual([])
+    expect(reads).toBe(0)
+
+    page.surveyFilters.value.elite2 = 80
+    expect(page.filteredPlanItems.value).toHaveLength(40)
+    expect(page.operatorCards.value).toHaveLength(30)
+    expect(reads).toBe(1)
+    page.filterRarity.value = [5]
+    expect(page.filteredPlanItems.value).toEqual([])
+    page.filterRarity.value = []
+    expect(page.filteredPlanItems.value).toHaveLength(40)
+    expect(reads).toBe(1)
+  })
+
+  it('同一干员的重复模组按首项取等级，重排、修改和替换目标后同步更新', () => {
+    const page = setup()
+    prepare(page, 2)
+    const store = useMasteryStore()
+    const target = () => page.moduleTarget(roster[0], roster[0].modules[0])
+    const counts = () => page.operatorCards.value.map((card) => card.plannedCount)
+    const addable = () => page.filteredPlanItems.value.map((item) => item.char_id)
+    page.surveyFilters.value.module = 80
+    store.goals = [
+      { char_id: 'char_0', module_id: 'x', target_level: 1 },
+      { char_id: 'char_0', module_id: 'x', target_level: 3 }
+    ]
+    expect(target()).toBe(1)
+    expect(counts()).toEqual([2, 0])
+    expect(addable()).toEqual(['char_1'])
+    store.goals.reverse()
+    expect(target()).toBe(3)
+    store.goals[0].target_level = 2
+    expect(target()).toBe(2)
+    store.goals[0].char_id = 'char_1'
+    expect(counts()).toEqual([1, 1])
+    expect(target()).toBe(1)
+    expect(addable()).toEqual([])
+    store.goals[1].module_id = 'y'
+    expect(addable()).toEqual(['char_0'])
+    store.goals.splice(0, 1)
+    expect(counts()).toEqual([1, 0])
+    expect(addable()).toEqual(['char_0', 'char_1'])
+    store.goals = []
+    expect(counts()).toEqual([0, 0])
+  })
+
+  it('已选模组的精二前置只影响对应干员，移除后恢复逐人提交顺序', async () => {
+    const page = setup()
+    prepare(page, 2)
+    for (const op of roster) {
+      op.level_goals.splice(2, 0, { id: 'elite2_module', elite: 2, level: 60 })
+      Object.assign(op.modules[0], { elite: 2, level: 60 })
+    }
+    const store = useMasteryStore()
+    store.goals = [{ char_id: 'char_0', module_id: 'x', target_level: 3 }]
+    Object.assign(page.surveyFilters.value, { module: 80, elite2: 80 })
+    expect(page.filteredPlanItems.value.map((item) => item.char_id)).toEqual(['char_1', 'char_1'])
+    store.goals.pop()
+    await page.addFilteredToPlan()
+    expect(writes().map(([, body]) => [body.char_id, body.module_id])).toEqual([
+      ['char_0', 'x'],
+      ['char_0', 'elite2'],
+      ['char_1', 'x'],
+      ['char_1', 'elite2']
+    ])
+    expect(page.filteredPlanItems.value).toEqual([])
+  })
+
   it('没有比例筛选时不添加，精一率筛选只添加精一目标', async () => {
     const page = setup()
     prepare(page)

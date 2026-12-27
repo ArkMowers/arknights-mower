@@ -3,7 +3,6 @@
 import importlib
 import json
 import logging
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -23,9 +22,6 @@ class Clock(datetime):
 
 @pytest.fixture
 def base(monkeypatch, caplog):
-    # 导入链中的森空岛初始化会联网；这些测试控制业务入口的外部输入。
-    if "arknights_mower.utils.skland" not in sys.modules:
-        monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
     module = importlib.import_module("arknights_mower.solvers.base_schedule")
     monkeypatch.setattr(module, "datetime", Clock)
     monkeypatch.setattr(module, "send_message", Mock())
@@ -124,6 +120,7 @@ def test_maa_daily_interval_and_admission_log_under_maa_without_starting_it(
         solver.rest_until_next_task.assert_called_once_with()
 
 
+@pytest.mark.usefixtures("offline_maintenance")
 def test_local_operation_interval_keeps_its_task_and_execution_time(
     solver, caplog, monkeypatch
 ):

@@ -101,10 +101,13 @@ def occupied_recovery_owner(
             or owner.name == name
             or owner.name in protected
             or is_busy(owner.name)
-            or name not in replacements(data, owner)
         ):
             return None
-        if not owner.is_working():
+        # 备用排班可以更换名单，直接占岗仍由实际驻员决定。工作换位须逐级合法。
+        working = owner.is_working()
+        if (working or len(seen) > 1) and name not in replacements(data, owner):
+            return None
+        if not working:
             return owner
         row = data.plan.get(owner.current_room, [])
         displaced = (
@@ -507,10 +510,7 @@ def recall_can_sustain(
     reserved_slots=(),
 ):
     """普通召回检查续航，用尽交接仅保留明确恢复要求。"""
-    from arknights_mower.utils.recovery_execution import (
-        arrangement_recovery_required_members,
-        recovery_ready_for_arrangement,
-    )
+    from arknights_mower.utils.recovery_execution import recall_recovery_ready
     from arknights_mower.utils.urgent_recovery import (
         active_urgent_recovery,
         urgent_support_blocked,
@@ -528,23 +528,7 @@ def recall_can_sustain(
     ):
         return False
     now = now or datetime.now()
-    required = set()
-    for name in recalled:
-        required.update(
-            arrangement_recovery_required_members(
-                original,
-                name,
-                now=now,
-                require_mood_limit=original.operators[name].is_working(),
-                bypass_automatic_wait=True,
-            )
-        )
-    if any(
-        not recovery_ready_for_arrangement(
-            original, member, sampled_after=None, now=now
-        )
-        for member in required
-    ):
+    if not recall_recovery_ready(original, recalled, now=now):
         return False
     if urgent:
         # 用尽急救不能被普通回班等待和未来续航预测阻挡。

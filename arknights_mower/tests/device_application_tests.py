@@ -1,7 +1,6 @@
 """Device sessions are exercised at the application boundary without device I/O."""
 
 import importlib
-import sys
 import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -385,20 +384,10 @@ class SessionResolutionTests(unittest.TestCase):
 
 class WorkerDeviceSessionTests(unittest.TestCase):
     def setUp(self):
-        # SKLand performs unrelated network I/O at import time.
-        name = "arknights_mower.utils.skland"
-        previous = sys.modules.get(name)
-        sys.modules[name] = MagicMock()
-        try:
-            self.main = importlib.import_module("arknights_mower.__main__")
-            self.base_schedule = importlib.import_module(
-                "arknights_mower.solvers.base_schedule"
-            )
-        finally:
-            if previous is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = previous
+        self.main = importlib.import_module("arknights_mower.__main__")
+        self.base_schedule = importlib.import_module(
+            "arknights_mower.solvers.base_schedule"
+        )
         self.control = DeviceControl(
             lambda: SimpleNamespace(adb="USB-123"), ManualAdapter()
         )

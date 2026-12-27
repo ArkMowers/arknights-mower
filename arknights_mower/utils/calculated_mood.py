@@ -1080,14 +1080,14 @@ class CalculatedMood:
         return model
 
     @measure_mood_calculation(MOOD_DEADLINE)
-    def deadline(self, name, target, now=None, max_hours=240):
+    def deadline(self, name, target, now=None, max_hours=240, *, exhaustion=False):
         from arknights_mower.utils.csleep import check_cancelled
 
         check_cancelled()
         now = now or datetime.now()
         if name not in self.moods:
             return None
-        if target == 24:
+        if not exhaustion and target == 24:
             room = self.positions.get(name, ("", -1))[0]
             timer = self.rooms.get(room, {}).get("recoveryTimers", {}).get(name)
             if timer and "baseline" not in timer:
@@ -1097,7 +1097,10 @@ class CalculatedMood:
         if model is None:
             # 固定阵容下空闲干员的速率恒为零，未知心情不能确认达标。
             value = self.value(name, now)
-            return now if value is not None and value >= target else None
+            if value is None:
+                return None
+            reached = value <= target if exhaustion else value >= target
+            return now if reached else None
         if not hasattr(_runtime, "deadline_trajectories"):
             _runtime.deadline_trajectories = OrderedDict()
         cached = _runtime.deadline_trajectories
@@ -1122,10 +1125,16 @@ class CalculatedMood:
         if value is None:
             return None
         if initial_rate is None:
-            if name in rates and 0 <= target <= value and projected._in_dorm(name):
+            if (
+                not exhaustion
+                and name in rates
+                and 0 <= target <= value
+                and projected._in_dorm(name)
+            ):
                 return now
             return None
-        recovering = initial_rate <= 0
+        # 在岗时可能暂不消耗心情，后续技能变化仍可能使心情降至下限。
+        recovering = not exhaustion and initial_rate <= 0
         if (
             recovering
             and value >= target

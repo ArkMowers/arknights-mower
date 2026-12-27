@@ -3,10 +3,8 @@
 import copy
 import json
 import pickle
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -17,7 +15,6 @@ NOW = datetime(2026, 10, 19, 18, 20, 43)
 
 @pytest.fixture
 def incident(monkeypatch, request):
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
     from arknights_mower.solvers import base_schedule, record
     from arknights_mower.utils import config, group_recovery, operators, scheduler_task
     from arknights_mower.utils.config.plan import PlanModel

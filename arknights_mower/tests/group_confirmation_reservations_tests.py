@@ -4,9 +4,8 @@ import copy
 import pickle
 import socket
 import subprocess
-import sys
 from datetime import datetime, timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
@@ -260,8 +259,7 @@ def test_incidental_cleanup_preserves_working_confirmation_targets(
 def test_remaining_confirmation_does_not_reverse_an_observed_group_return(
     observed_incidental_return,
 ):
-    with patch.dict(sys.modules, {"arknights_mower.utils.skland": Mock()}):
-        from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+    from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 
     data, task = observed_incidental_return
     data.commit_group_shifts({"甲组": False, "乙组": False})

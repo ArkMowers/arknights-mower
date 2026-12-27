@@ -1,7 +1,6 @@
 """Scheduler idle intervals do not count toward active scene timeouts."""
 
 import os
-import sys
 from datetime import datetime, timedelta
 from threading import Event, RLock
 from types import SimpleNamespace
@@ -11,29 +10,27 @@ from weakref import ref
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower import __main__ as main  # noqa: E402
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.solvers import record  # noqa: E402
-from arknights_mower.tests.device_session_tests import (  # noqa: E402
+from arknights_mower import __main__ as main
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers import record
+from arknights_mower.tests.device_session_tests import (
     ADB,
     Clock,
     Preflight,
     Simulator,
 )
-from arknights_mower.utils import config, recognize, scheduler_task  # noqa: E402
-from arknights_mower.utils import solver as solver_module  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.device import recovery  # noqa: E402
-from arknights_mower.utils.device.application import DeviceControl  # noqa: E402
-from arknights_mower.utils.device.device import Device  # noqa: E402
-from arknights_mower.utils.device.session import DeviceSession  # noqa: E402
-from arknights_mower.utils.news_checker import MaintenanceInfo  # noqa: E402
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer, Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
-from arknights_mower.utils.screenshot import ScreenshotStore  # noqa: E402
+from arknights_mower.utils import config, recognize, scheduler_task
+from arknights_mower.utils import solver as solver_module
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.device import recovery
+from arknights_mower.utils.device.application import DeviceControl
+from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.device.session import DeviceSession
+from arknights_mower.utils.news_checker import MaintenanceInfo
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.recognize import Recognizer, Scene
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+from arknights_mower.utils.screenshot import ScreenshotStore
 
 
 @pytest.fixture
