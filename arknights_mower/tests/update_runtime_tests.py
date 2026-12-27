@@ -11,10 +11,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import weakref
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
+from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 from urllib.request import getproxies_environment
@@ -958,115 +960,6 @@ class RuntimeRegistrationTests(unittest.TestCase):
         runtime.write_json(registration.request, {"job": "manual"})
         self.assertTrue(registration.shutdown_requested())
 
-    def test_heartbeat_failure_reaches_application_log_without_console(self):
-        log_path = self.directory / "runtime.log"
-        handler = logging.FileHandler(log_path, encoding="utf-8")
-        self.addCleanup(handler.close)
-        logger = logging.getLogger("arknights_mower.utils.log")
-        failed = threading.Event()
-        recovered = threading.Event()
-        real_replace = os.replace
-
-        def replace(source, destination):
-            if Path(destination) == self.registration.path:
-                if not failed.is_set():
-                    failed.set()
-                    raise OSError("registration disk temporarily unavailable")
-                real_replace(source, destination)
-                recovered.set()
-            else:
-                real_replace(source, destination)
-
-        with (
-            patch.object(logger, "handlers", [handler]),
-            patch.object(logger, "level", logging.ERROR),
-            patch.object(logger, "propagate", False),
-            patch.object(sys, "stderr", None),
-            patch.object(runtime.os, "replace", side_effect=replace),
-        ):
-            self.assertTrue(recovered.wait(3), "heartbeat did not retry publication")
-        self.assertTrue(self.registration.thread.is_alive())
-        detail = log_path.read_text(encoding="utf-8")
-        self.assertIn("实例登记发布失败", detail)
-        self.assertIn(str(self.registration.path), detail)
-        self.assertIn("registration disk temporarily unavailable", detail)
-
-    def test_heartbeat_recovers_after_failed_replace_and_preserves_old_registration(
-        self,
-    ):
-        initial = runtime.read_json(self.registration.path)
-        failed = threading.Event()
-        retry_allowed = threading.Event()
-        recovered = threading.Event()
-        real_replace = os.replace
-
-        def replace(source, destination):
-            if Path(destination) != self.registration.path:
-                return real_replace(source, destination)
-            if not failed.is_set():
-                failed.set()
-                raise OSError("registration disk temporarily unavailable")
-            if not retry_allowed.wait(10):
-                raise TimeoutError("test did not release heartbeat publication")
-            real_replace(source, destination)
-            recovered.set()
-
-        with (
-            patch.object(runtime.os, "replace", side_effect=replace),
-            patch.object(threading, "excepthook"),
-            self.assertLogs("arknights_mower.utils.log", level="ERROR") as logged,
-        ):
-            # 心跳保留真实文件同步，先核验旧登记，再放行重试发布。
-            try:
-                self.assertTrue(
-                    failed.wait(10), "heartbeat never attempted publication"
-                )
-                self.assertEqual(runtime.read_json(self.registration.path), initial)
-            finally:
-                retry_allowed.set()
-            self.assertTrue(recovered.wait(10), "heartbeat did not retry publication")
-        self.assertTrue(self.registration.thread.is_alive())
-        self.assertGreater(
-            runtime.read_json(self.registration.path)["heartbeat"], initial["heartbeat"]
-        )
-        self.assertIn(str(self.registration.path), " ".join(logged.output))
-
-    def test_heartbeat_recovers_after_json_encoder_exception(self):
-        initial = runtime.read_json(self.registration.path)
-        failed = threading.Event()
-        recovered = threading.Event()
-        real_chunks = json.JSONEncoder.iterencode
-        real_replace = os.replace
-
-        def chunks(encoder, value, _one_shot=False):
-            if (
-                threading.current_thread() is self.registration.thread
-                and not failed.is_set()
-            ):
-                failed.set()
-                yield "{"
-                raise RuntimeError("JSON encoder interrupted")
-            yield from real_chunks(encoder, value, _one_shot)
-
-        def replace(source, destination):
-            real_replace(source, destination)
-            recovered.set()
-
-        with (
-            patch.object(json.JSONEncoder, "iterencode", chunks),
-            patch.object(runtime.os, "replace", side_effect=replace),
-            self.assertLogs("arknights_mower.utils.log", level="ERROR") as logged,
-        ):
-            self.assertTrue(failed.wait(3))
-            self.assertEqual(runtime.read_json(self.registration.path), initial)
-            # 保留真实后台心跳和文件同步，给繁忙的原生文件系统留出有界时间。
-            self.assertTrue(recovered.wait(10), "encoder failure stopped the heartbeat")
-        self.assertTrue(self.registration.thread.is_alive())
-        self.assertIn("JSON encoder interrupted", " ".join(logged.output))
-        self.assertEqual(
-            list(self.registration.path.parent.iterdir()), [self.registration.path]
-        )
-
     def test_publish_encodes_a_snapshot_while_launcher_adds_registration_fields(self):
         encoding = threading.Event()
         resume = threading.Event()
@@ -1303,6 +1196,150 @@ class RuntimeRegistrationTests(unittest.TestCase):
         self.assertEqual(
             list(self.registration.path.parent.iterdir()), [self.registration.path]
         )
+
+
+class HeartbeatStop(threading.Event):
+    """在两次心跳之间暂停发布，关闭登记时唤醒线程。"""
+
+    def __init__(self):
+        super().__init__()
+        self.periods = Queue()
+        self.ticks = Queue()
+
+    def wait(self, timeout=None):
+        self.periods.put(timeout)
+        real_interval = self.ticks.get(timeout=15)
+        return super().wait(timeout if real_interval else 0)
+
+    def set(self):
+        super().set()
+        self.ticks.put(False)
+
+
+class HeartbeatTests(unittest.TestCase):
+    def setUp(self):
+        from arknights_mower.utils.log import logger
+
+        self.logger = logger
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.stop = HeartbeatStop()
+        # 只替换本次登记的停止事件，保留真实后台线程和发布锁。
+        threads = SimpleNamespace(
+            Event=lambda: self.stop, Thread=threading.Thread, Lock=threading.Lock
+        )
+        with patch.object(runtime, "threading", threads):
+            self.registration = runtime.RuntimeRegistration(
+                "instance", name="test", directory=self.directory, maintenance=False
+            )
+        self.addCleanup(self.close_registration)
+        self.assertEqual(self.stop.periods.get(timeout=10), 1)
+
+    def close_registration(self):
+        thread = self.registration.thread
+        try:
+            # 线程可能提前退出，单查存活状态无法确认关闭流程等待过它。
+            with patch.object(thread, "join", wraps=thread.join) as join:
+                self.registration.close()
+            self.assertTrue(self.stop.is_set())
+            join.assert_called()
+            self.assertFalse(thread.is_alive())
+            self.assertFalse(self.registration.path.exists())
+        finally:
+            if thread.is_alive():
+                self.stop.set()
+                thread.join(3)
+
+    def tick(self, *, real_interval=False):
+        self.stop.ticks.put(real_interval)
+        # 线程再次等待时，上一次发布和异常处理均已结束。
+        self.assertEqual(self.stop.periods.get(timeout=10), 1)
+
+    def check_retry(self, *, real_interval=False):
+        path = self.registration.path
+        initial = runtime.read_json(path)
+        with patch.object(runtime, "time", wraps=time) as clock:
+            clock.time.return_value = initial["heartbeat"] + 1
+            # 恢复时限包含首次发布失败及异常处理，重试周期单独计时。
+            recovery_started = time.monotonic()
+            self.tick()
+            self.assertEqual(runtime.read_json(path), initial)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+            clock.time.return_value = initial["heartbeat"] + 2
+            retry_started = time.monotonic()
+            self.tick(real_interval=real_interval)
+            if real_interval:
+                recovered = time.monotonic()
+                self.assertGreaterEqual(recovered - retry_started, 0.95)
+                self.assertLessEqual(recovered - recovery_started, 3)
+            self.assertEqual(
+                runtime.read_json(path),
+                {**initial, "heartbeat": initial["heartbeat"] + 2},
+            )
+        self.assertTrue(self.registration.thread.is_alive())
+        self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def check_replace_failure(self, *, real_interval=False):
+        real_replace = os.replace
+        attempts = 0
+
+        def replace(source, destination):
+            nonlocal attempts
+            if (
+                threading.current_thread() is self.registration.thread
+                and Path(destination) == self.registration.path
+            ):
+                attempts += 1
+                if attempts == 1:
+                    raise OSError("registration disk temporarily unavailable")
+            return real_replace(source, destination)
+
+        with patch.object(runtime.os, "replace", replace):
+            self.check_retry(real_interval=real_interval)
+        self.assertGreaterEqual(attempts, 2)
+
+    def test_heartbeat_failure_reaches_application_log_without_console(self):
+        log_path = self.directory / "runtime.log"
+        with (
+            closing(logging.FileHandler(log_path, encoding="utf-8")) as handler,
+            patch.object(self.logger, "handlers", [handler]),
+            patch.object(self.logger, "level", logging.ERROR),
+            patch.object(self.logger, "propagate", False),
+            patch.object(sys, "stderr", None),
+        ):
+            self.check_replace_failure(real_interval=True)
+        detail = log_path.read_text(encoding="utf-8")
+        self.assertIn("实例登记发布失败", detail)
+        self.assertIn(str(self.registration.path), detail)
+        self.assertIn("registration disk temporarily unavailable", detail)
+
+    def test_heartbeat_recovers_after_failed_replace_and_preserves_old_registration(
+        self,
+    ):
+        with self.assertLogs(self.logger, level="ERROR") as logged:
+            self.check_replace_failure()
+        self.assertIn(str(self.registration.path), " ".join(logged.output))
+
+    def test_heartbeat_recovers_after_json_encoder_exception(self):
+        real_chunks = json.JSONEncoder.iterencode
+        failed = False
+
+        def chunks(encoder, value, _one_shot=False):
+            nonlocal failed
+            if threading.current_thread() is self.registration.thread and not failed:
+                failed = True
+                yield "{"
+                raise RuntimeError("JSON encoder interrupted")
+            yield from real_chunks(encoder, value, _one_shot)
+
+        with (
+            patch.object(json.JSONEncoder, "iterencode", chunks),
+            patch.object(runtime.os, "replace", wraps=os.replace) as replace,
+            self.assertLogs(self.logger, level="ERROR") as logged,
+        ):
+            self.check_retry()
+        self.assertEqual(replace.call_args.args[1], self.registration.path)
+        self.assertIn("JSON encoder interrupted", " ".join(logged.output))
 
 
 class Utf8OutputTests(unittest.TestCase):
