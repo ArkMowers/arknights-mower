@@ -297,3 +297,67 @@ def test_group_maintenance_recognizes_normalized_python_identifiers():
         "major_maintenance_remaining_hours", ("default", "维护")
     )
     assert data.validate_backup_plans(check_owned=False)["status"] == "passed"
+
+
+def test_repeated_permissions_keep_the_first_selection_in_each_group():
+    groups = [
+        group("甲", "op_data.major_maintenance_remaining_hours() <= 0.5"),
+        group("乙", "op_data.major_maintenance_remaining_hours('>=', 6) <= 1"),
+        group("并行", "op_data.unknown()"),
+    ]
+    data = load(
+        PlanModel(
+            plan1=trade("鸿雪"),
+            backup_groups=groups,
+            backup_plans=[
+                {
+                    "group_ids": ["default", key, "并行"],
+                    "trigger": {"left": "True"},
+                    "plan": trade("但书"),
+                }
+                for key in ("甲", "乙")
+            ],
+        )
+    )
+    maintenance = backup_validation.MaintenanceSelections(
+        data.backup_plans, operators.TRADE_ORDER_AGENTS
+    )
+    flags = possible_backup_conditions(
+        data.backup_plans, 1, groups=data.backup_groups, maintenance=maintenance
+    )
+    assert flags == [(True, True)]
+    # 同一开关下有四种许可。并行组不会改变许可，只保留先遇到的选择。
+    assert [selected for _, selected in maintenance.selections(flags)] == [
+        ("default", "甲", "乙", "并行"),
+        ("default", "甲", "并行"),
+        ("default", "乙", "并行"),
+        ("default", "并行"),
+    ]
+
+
+def test_maintenance_limit_counts_only_distinct_permissions(monkeypatch):
+    data = load(maintenance_plan(memberships=("default", "维护")))
+    maintenance = backup_validation.MaintenanceSelections(
+        data.backup_plans, operators.TRADE_ORDER_AGENTS
+    )
+    monkeypatch.setattr(backup_validation, "MAX_CONDITION_STATES", 2)
+    flags = (True,)
+    for groups in [
+        ("default",),
+        ("default", "并行"),
+        ("default", "维护"),
+        ("default",),
+    ]:
+        maintenance.remember(flags, groups, {}, None)
+    with pytest.raises(
+        backup_validation.BackupValidationLimitExceeded, match="维护主班"
+    ):
+        maintenance.remember((False,), ("default",), {}, None)
+    with pytest.raises(
+        backup_validation.BackupValidationLimitExceeded, match="耗时预算"
+    ):
+        maintenance.remember(flags, ("default",), {0: False}, 0)
+    assert list(maintenance.selections([flags])) == [
+        (flags, ("default",)),
+        (flags, ("default", "维护")),
+    ]

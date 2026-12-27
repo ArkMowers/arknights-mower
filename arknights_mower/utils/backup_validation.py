@@ -222,6 +222,7 @@ class MaintenanceSelections:
             and _MAINTENANCE_METHOD in normalize("NFKC", backup.condition_source())
         }
         self._choices = {}
+        self._last_choice = None
         self._count = 0
 
     def remember(self, flags, selected, permissions, deadline):
@@ -235,23 +236,39 @@ class MaintenanceSelections:
                     )
                 if permissions[index]:
                     permitted.append(index)
-        variants = self._choices.setdefault(flags, {})
+        # 大多数开关组合只有一种许可。出现第二种许可时才建立按插入顺序遍历的映射。
         key = tuple(permitted)
-        if key not in variants:
-            self._count += 1
-            if self._count > MAX_CONDITION_STATES:
-                raise BackupValidationLimitExceeded(
-                    "验证未完成：维护主班许可的分组选择数量超过分析上限"
-                )
-            variants[key] = selected
+        choice = self._choices.get(flags)
+        if isinstance(choice, dict):
+            if key in choice:
+                return
+        elif choice is not None and choice[0] == key:
+            return
+
+        if self._count >= MAX_CONDITION_STATES:
+            raise BackupValidationLimitExceeded(
+                "验证未完成：维护主班许可的分组选择数量超过分析上限"
+            )
+        self._count += 1
+        if choice is None:
+            # 连续组合往往只有无关开关发生变化，共用同一个不可变代表。
+            pair = key, selected
+            if pair != self._last_choice:
+                self._last_choice = pair
+            self._choices[flags] = self._last_choice
+        elif isinstance(choice, dict):
+            choice[key] = selected
+        else:
+            self._choices[flags] = {choice[0]: choice[1], key: selected}
 
     def selections(self, combinations):
         for flags in combinations:
-            if flags in self._choices:
-                for selected in self._choices[flags].values():
+            choice = self._choices.get(flags)
+            if isinstance(choice, dict):
+                for selected in choice.values():
                     yield flags, selected
             else:
-                yield flags, None
+                yield flags, choice[1] if choice is not None else None
 
 
 def possible_backup_conditions(
