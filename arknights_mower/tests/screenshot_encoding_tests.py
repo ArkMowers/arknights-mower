@@ -19,6 +19,7 @@ import numpy as np
 from PIL import Image
 
 from arknights_mower.tests.screenshot_pipeline_tests import wait_until
+from arknights_mower.utils import jpeg_worker, screenshot_encoding
 from arknights_mower.utils.jpeg_codec import MAX_RAW_BYTES, encode_jpeg, frame_shape
 from arknights_mower.utils.jpeg_process import launch_jpeg_process
 from arknights_mower.utils.jpeg_worker import MAPPING_BYTES
@@ -33,6 +34,7 @@ class WorkerCommands:
 
     def __call__(self, path, port, token):
         self.calls += 1
+        self.mapping_path = path
         mode = self.first_mode if self.calls == 1 else "lean"
         return [
             sys.executable,
@@ -148,29 +150,83 @@ class ScreenshotEncodingTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             bank.encode(rgb)
 
+    def test_fragmented_reply_shares_one_receive_deadline(self):
+        reply = jpeg_worker.RESPONSE.pack(0, 1)
+
+        def receive(deadline):
+            # Bytes arrive at ticks 0, 3, 6, 9 and 12 even if recv renews its timeout.
+            now = 0
+            channel = Mock()
+
+            def recv(size):
+                nonlocal now
+                index = len(reply) - size
+                arrival = 3 * index
+                if arrival - now > channel.settimeout.call_args.args[0]:
+                    raise TimeoutError("offline socket timeout")
+                now = arrival
+                return reply[index : index + 1]
+
+            channel.recv.side_effect = recv
+            clock = SimpleNamespace(monotonic=lambda: now)
+            with patch.object(jpeg_worker, "time", clock):
+                return jpeg_worker.receive_exact(channel, len(reply), deadline=deadline)
+
+        self.assertEqual(receive(13), reply)
+        with self.assertRaisesRegex(TimeoutError, "offline socket timeout"):
+            receive(10)
+
     def test_real_child_exit_hang_error_partial_and_oversized_reply_recover_next_frame(
         self,
     ):
-        for mode in (
-            "exit",
-            "hang",
-            "error",
-            "partial",
-            "dribble",
-            "oversized",
-            "bad_jpeg",
-            "startup_exit",
-            "slow_start",
+        read = screenshot_encoding.receive_exact
+        read_timeouts = []
+
+        def receive(*args, **kwargs):
+            try:
+                return read(*args, **kwargs)
+            except TimeoutError as exc:
+                read_timeouts.append(exc)
+                raise
+
+        for mode, error, message in (
+            ("exit", (EOFError, ConnectionError), ""),
+            ("hang", TimeoutError, ""),
+            ("error", RuntimeError, "offline allocation failure"),
+            ("partial", TimeoutError, ""),
+            ("dribble", TimeoutError, ""),
+            ("oversized", ValueError, "JPEG 编码结果为空或超过单帧上限"),
+            ("bad_jpeg", ValueError, "截图编码工作进程返回无效图片"),
+            ("startup_exit", RuntimeError, "截图编码工作进程在启动时退出"),
+            ("slow_start", TimeoutError, "截图编码超过执行预算"),
         ):
             with self.subTest(mode=mode):
                 budget = 0.6 if mode == "dribble" else 1.5
                 bank, commands = self.bank(mode=mode, timeout=budget)
-                started = time.monotonic()
-                with self.assertRaises(
-                    (RuntimeError, TimeoutError, EOFError, OSError, ValueError)
+                frame = self.rgb()
+                read_timeouts.clear()
+                with (
+                    patch.object(screenshot_encoding, "receive_exact", receive),
+                    self.assertRaisesRegex(error, message) as failed,
                 ):
-                    bank.encode(self.rgb())
-                self.assertLess(time.monotonic() - started, budget + 0.25)
+                    # Time cold start through disposal, outside unittest traceback cleanup.
+                    started = time.monotonic()
+                    try:
+                        bank.encode(frame)
+                    finally:
+                        elapsed = time.monotonic() - started
+                self.assertLess(elapsed, budget + 0.25)
+                if mode in ("hang", "partial", "dribble"):
+                    # A later budget check must not mask a completed late read.
+                    self.assertEqual(read_timeouts, [failed.exception])
+                if mode == "dribble":
+                    self.assertGreaterEqual(
+                        elapsed, budget - screenshot_encoding.REAP_TIMEOUT
+                    )
+                self.assertFalse(getattr(failed.exception, "__notes__", ()))
+                self.assertIsNone(bank._slots[0]._mapping)
+                self.assertEqual(commands.calls, 1)
+                self.assertFalse(commands.mapping_path.exists())
                 self.assertTrue(
                     all(child.poll() is not None for child in self.children)
                 )
@@ -180,6 +236,9 @@ class ScreenshotEncodingTests(unittest.TestCase):
                     self.assertEqual(image.size, (48, 32))
                 self.assertEqual(commands.calls, 2)
                 bank.close()
+                self.assertTrue(
+                    all(child.poll() is not None for child in self.children)
+                )
 
     def test_start_failure_cleans_mapping_and_later_frame_can_start(self):
         calls = []
