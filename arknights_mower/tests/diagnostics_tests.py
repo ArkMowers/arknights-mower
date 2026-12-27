@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from arknights_mower.tests.memory_test_support import rerun_if_tracing
 from arknights_mower.utils.diagnostics import (
     archive_window,
     error_events,
@@ -207,7 +208,15 @@ class DiagnosticTimelineTests(unittest.TestCase):
             get_path.assert_not_called()
             export.assert_not_called()
 
+    def _rerun_if_tracing(self):
+        return rerun_if_tracing(
+            "pytest", f"{__file__}::{type(self).__name__}::{self._testMethodName}"
+        )
+
     def test_long_export_streams_log_text_with_bounded_memory(self):
+        if self._rerun_if_tracing():
+            return
+
         from arknights_mower.utils import config, path
 
         # 单独运行时也先准备配置，内存计量从实际导出开始。
@@ -230,26 +239,31 @@ class DiagnosticTimelineTests(unittest.TestCase):
                     stream.write(f"{message(number)} serial=test-device done\n")
             tracemalloc.start()
             try:
-                with export_bundle(
-                    logs, root / "screenshot", center, include_screenshots=False
-                ) as data:
-                    _, peak = tracemalloc.get_traced_memory()
-                    self.assertLess(peak, 4 * 1024**2)
-                    with ZipFile(data) as bundle:
-                        self.assertIn(
-                            "日志：10000 条", bundle.read("readme.txt").decode("utf-8")
-                        )
-                        with bundle.open("runtime.log") as output:
-                            for number in range(10000):
-                                expected = f"{message(number)} serial=[已隐藏] done\n"
-                                self.assertEqual(
-                                    output.readline(), expected.encode("utf-8")
-                                )
-                            self.assertEqual(output.read(1), b"")
+                data = self.enterContext(
+                    export_bundle(
+                        logs, root / "screenshot", center, include_screenshots=False
+                    )
+                )
+                _, peak = tracemalloc.get_traced_memory()
             finally:
                 tracemalloc.stop()
+            self.assertLess(peak, 4 * 1024**2)
+            with ZipFile(data) as bundle:
+                names = bundle.namelist()
+                self.assertEqual(len(names), len(set(names)))
+                self.assertIn(
+                    "日志：10000 条", bundle.read("readme.txt").decode("utf-8")
+                )
+                with bundle.open("runtime.log") as output:
+                    for number in range(10000):
+                        expected = f"{message(number)} serial=[已隐藏] done\n"
+                        self.assertEqual(output.readline(), expected.encode("utf-8"))
+                    self.assertEqual(output.read(1), b"")
 
     def test_positive_limit_bounds_memory_while_reading_large_window(self):
+        if self._rerun_if_tracing():
+            return
+
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             center = datetime(2026, 10, 18, 12, 30)
