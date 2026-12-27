@@ -1,6 +1,5 @@
 import itertools
 import pickle
-import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -9,11 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-with pytest.MonkeyPatch.context() as import_context:
-    import_context.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-    from arknights_mower.solvers import base_schedule
-
-from arknights_mower.solvers import clue_credit
+from arknights_mower.solvers import base_schedule, clue_credit
 from arknights_mower.solvers.shop import CreditShop
 from arknights_mower.utils import config, rapidocr, solver
 from arknights_mower.utils import datetime as server_datetime

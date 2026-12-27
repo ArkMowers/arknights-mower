@@ -1,19 +1,16 @@
 """稳定页面只作为上一帧证据，复用时仍实际采集并检查当前画面。"""
 
-import sys
 from unittest.mock import MagicMock
 
 import cv2
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin  # noqa: E402
-from arknights_mower.solvers.base_mixin import BaseMixin  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.solver import BaseSolver  # noqa: E402
+from arknights_mower.solvers import base_mixin
+from arknights_mower.solvers.base_mixin import BaseMixin
+from arknights_mower.utils import config
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.solver import BaseSolver
 
 pytestmark = pytest.mark.usefixtures("low_frame_rate")
 

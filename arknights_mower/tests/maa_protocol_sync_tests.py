@@ -1,17 +1,15 @@
 import json
 import logging
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 from pydantic import ValidationError
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
-from arknights_mower.utils.maa_callback import MaaCallbackLog  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.maa_callback import MaaCallbackLog
+from arknights_mower.utils.scheduler_task import SchedulerTask
 
 
 @pytest.fixture

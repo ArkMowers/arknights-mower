@@ -1,6 +1,5 @@
 """回收站预览素材及离线选人流程。"""
 
-import sys
 from copy import deepcopy
 from itertools import permutations
 from pathlib import Path
@@ -12,25 +11,23 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers.base_mixin import (  # noqa: E402
+from arknights_mower.solvers.base_mixin import (
     AgentSelectionPageChanged,
     BaseMixin,
     agent_card_selected,
 )
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils import segment  # noqa: E402
-from arknights_mower.utils.character_recognize import operator_list  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
-from arknights_mower.utils.config.plan import Plan1, PlanModel, Task  # noqa: E402
-from arknights_mower.utils.config.plan_advanced import (  # noqa: E402
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import segment
+from arknights_mower.utils.character_recognize import operator_list
+from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.config.plan import Plan1, PlanModel, Task
+from arknights_mower.utils.config.plan_advanced import (
     export_advanced_settings,
 )
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask  # noqa: E402
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.recognize import Recognizer
+from arknights_mower.utils.scene import Scene
+from arknights_mower.utils.scheduler_task import SchedulerTask
 
 FIXTURES = Path(__file__).parent / "fixtures" / "recycle"
 

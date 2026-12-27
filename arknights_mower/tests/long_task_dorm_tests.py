@@ -1,12 +1,12 @@
 """大型任务暂缓普通宿舍清退，空床补人和其他任务仍保留截止时间。"""
 
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from arknights_mower.solvers import base_schedule, manual_tasks
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.operators import Operators
 from arknights_mower.utils.plan import Plan, PlanConfig
@@ -15,16 +15,6 @@ from arknights_mower.utils.scheduler_task import (
     TaskTypes,
     find_next_task,
 )
-
-_skland = sys.modules.get("arknights_mower.utils.skland")
-sys.modules["arknights_mower.utils.skland"] = MagicMock()
-try:
-    from arknights_mower.solvers import base_schedule, manual_tasks
-finally:
-    if _skland is None:
-        sys.modules.pop("arknights_mower.utils.skland", None)
-    else:
-        sys.modules["arknights_mower.utils.skland"] = _skland
 
 
 @pytest.fixture

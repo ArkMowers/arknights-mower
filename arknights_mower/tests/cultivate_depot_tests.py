@@ -1,15 +1,15 @@
 import json
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
+
+from arknights_mower.solvers import cultivate_depot as module
 
 pytestmark = pytest.mark.usefixtures("income_db")
-
-# Importing the real sign-in helper performs network work; all sync tests are local.
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-from arknights_mower.solvers import cultivate_depot as module  # noqa: E402
 
 
 @pytest.fixture
@@ -84,6 +84,35 @@ def test_invalid_remote_response_keeps_previous_roster(syncer, response):
         with pytest.raises(ValueError):
             syncer.start()
     assert syncer.record_path.read_text() == '{"previous": true}'
+
+
+def test_sync_endpoint_retries_with_fresh_headers(syncer):
+    import server
+    from arknights_mower.solvers import skland as sign
+    from arknights_mower.utils import skland, skland_rewards
+
+    syncer.record_path.write_text('{"previous": true}')
+    headers = [{"sign": "first"}, {"sign": "retry"}]
+    failure = SimpleNamespace(json=lambda: {"code": 1, "message": "offline-response"})
+    sleep = MagicMock()
+    with (
+        patch.object(module, "get_sign_header", side_effect=headers),
+        patch("requests.get", side_effect=[requests.Timeout(), failure]) as get,
+        patch.object(
+            skland, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep)
+        ),
+    ):
+        response = server.app.test_client().get("/cultivate-fetch")
+
+    assert response.status_code == 200
+    assert response.json == {"success": False, "message": "offline-response"}
+    assert [call.kwargs["headers"] for call in get.call_args_list] == headers
+    sleep.assert_called_once_with(1)
+    assert syncer.record_path.read_text() == '{"previous": true}'
+    assert sys.modules["arknights_mower.utils.skland"] is skland
+    assert module.request_with_retry is skland.request_with_retry
+    assert sign.get_binding_list is skland.get_binding_list
+    assert skland_rewards.skland is skland
 
 
 def test_sync_endpoint_rejects_empty_box_without_overwriting_saved_data(syncer):

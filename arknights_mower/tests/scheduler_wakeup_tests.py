@@ -1,6 +1,5 @@
 """HTTP task insertion must not dispatch the task selected before an idle wait."""
 
-import sys
 from datetime import datetime, timedelta, timezone
 from threading import Event
 from types import SimpleNamespace
@@ -9,18 +8,16 @@ from unittest.mock import MagicMock
 import pytest
 from flask import Flask
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower import __main__ as main  # noqa: E402
-from arknights_mower.solvers import base_schedule, furniture  # noqa: E402
-from arknights_mower.utils import config, scheduler_task  # noqa: E402
-from arknights_mower.utils.furniture_task import (  # noqa: E402
+from arknights_mower import __main__ as main
+from arknights_mower.solvers import base_schedule, furniture
+from arknights_mower.utils import config, scheduler_task
+from arknights_mower.utils.furniture_task import (
     FurnitureNavigationError,
     FurnitureSafetyError,
 )
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
-from arknights_mower.views import task as task_view  # noqa: E402
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+from arknights_mower.views import task as task_view
 
 REAL_FURNITURE_RUN = furniture.FurnitureDismantler.run
 

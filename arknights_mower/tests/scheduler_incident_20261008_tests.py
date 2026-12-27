@@ -1,6 +1,5 @@
 """Offline regressions for deferred exhausted shifts and scheduler idle waits."""
 
-import sys
 from copy import deepcopy
 from datetime import datetime, timedelta
 from threading import Event
@@ -9,12 +8,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.utils import config, operators, scheduler_task  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer, Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils import config, operators, scheduler_task
+from arknights_mower.utils.recognize import Recognizer, Scene
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     scheduling,

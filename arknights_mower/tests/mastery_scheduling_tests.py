@@ -1,19 +1,16 @@
 """Order completion budgets advance conflicting mastery handoffs."""
 
-import sys
 from datetime import datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.tests.mastery_scheduling_fixtures import (  # noqa: E402
+from arknights_mower.tests.mastery_scheduling_fixtures import (
     clock as clock,  # noqa: E402
 )
-from arknights_mower.tests.mastery_scheduling_fixtures import pair  # noqa: E402
-from arknights_mower.utils import scheduler_task as scheduler  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.tests.mastery_scheduling_fixtures import pair
+from arknights_mower.utils import scheduler_task as scheduler
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 @pytest.mark.parametrize(

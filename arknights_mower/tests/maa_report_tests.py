@@ -1,16 +1,12 @@
 import json
-import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
-# base_schedule 的导入链会初始化森空岛模块；上报测试不依赖网络。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-import arknights_mower.solvers.base_schedule as base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils import maa_report  # noqa: E402
-from arknights_mower.utils.maa_callback import MaaCallbackLog  # noqa: E402
+import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import maa_report
+from arknights_mower.utils.maa_callback import MaaCallbackLog
 
 LOG_NAME = "arknights_mower.utils.log"
 

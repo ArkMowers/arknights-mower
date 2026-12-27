@@ -1,6 +1,5 @@
 """MAA 日常接黑流树海时，旧首页计时不能触发强制退出游戏。"""
 
-import sys
 import threading
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -8,14 +7,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-import arknights_mower.solvers.base_schedule as base_schedule  # noqa: E402
-from arknights_mower.utils import solver as solver_module  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer, Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask  # noqa: E402
+import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.utils import solver as solver_module
+from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.recognize import Recognizer, Scene
+from arknights_mower.utils.scheduler_task import SchedulerTask
 
 
 @pytest.fixture

@@ -1,7 +1,6 @@
 """进驻信息遮住提交提示时，等待游戏更新驻员后再读取训练室。"""
 
 import pickle
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -9,23 +8,21 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.solvers import mastery_reader  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.tests import (  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers import mastery_reader
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.tests import (
     scheduler_recovery_preservation_tests as recovery,
 )
-from arknights_mower.tests import (  # noqa: E402
+from arknights_mower.tests import (
     training_occupancy_read_tests as occupancy,
 )
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.image import loadres  # noqa: E402
-from arknights_mower.utils.operators import Operator  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.utils import config
+from arknights_mower.utils.image import loadres
+from arknights_mower.utils.operators import Operator
+from arknights_mower.utils.recognize import Recognizer
+from arknights_mower.utils.scene import Scene
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     find_next_task,

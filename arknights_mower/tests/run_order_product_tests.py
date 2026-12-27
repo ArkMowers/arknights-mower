@@ -1,7 +1,6 @@
 """测试订单准入、精零孑收单及卖玉贸易站的无人机加速限制。"""
 
 import pickle
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
@@ -10,24 +9,22 @@ import cv2
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule, mastery_reader  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.tests.product_recognition_tests import FIXTURES, card  # noqa: E402
-from arknights_mower.tests.room_occupancy_tests import atlas as atlas  # noqa: E402
-from arknights_mower.tests.room_occupancy_tests import frame as frame  # noqa: E402
-from arknights_mower.utils import (  # noqa: E402
+from arknights_mower.solvers import base_schedule, mastery_reader
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.tests.product_recognition_tests import FIXTURES, card
+from arknights_mower.tests.room_occupancy_tests import atlas as atlas
+from arknights_mower.tests.room_occupancy_tests import frame as frame
+from arknights_mower.utils import (
     config,
     mastery_recommendation,  # noqa: E402
     scheduler_task,
 )
-from arknights_mower.utils.image import bytes2img  # noqa: E402
-from arknights_mower.utils.logic_expression import LogicExpression  # noqa: E402
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.recognize import RecognizeError, Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.utils.image import bytes2img
+from arknights_mower.utils.logic_expression import LogicExpression
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.recognize import RecognizeError, Scene
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 @pytest.fixture

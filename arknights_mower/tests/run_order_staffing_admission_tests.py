@@ -16,8 +16,6 @@ import requests
 
 @pytest.fixture
 def staffed_order(monkeypatch):
-    # 导入链中的森空岛身份请求不属于离线调度；替身随夹具恢复。
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
     from arknights_mower.tests import run_order_product_tests as room_pages
     from arknights_mower.utils import operation_timing
 

@@ -1,16 +1,13 @@
 import json
-import sys
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower import __main__ as mower  # noqa: E402
-from arknights_mower.solvers import base_schedule, record  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
+from arknights_mower import __main__ as mower
+from arknights_mower.solvers import base_schedule, record
+from arknights_mower.utils.config.conf import Conf
 
 
 @pytest.fixture
@@ -186,6 +183,7 @@ def test_cross_reset_completion_belongs_to_submission_day(scheduler, monkeypatch
     assert scheduler.maa_daily_completed["recruit"] == date(2026, 10, 27)
 
 
+@pytest.mark.usefixtures("offline_maintenance")
 def test_completion_persists_through_real_snapshot_and_startup_restore(
     scheduler, monkeypatch
 ):

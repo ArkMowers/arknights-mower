@@ -1,10 +1,9 @@
 """Assistant endurance gates use cached moods and retain the original start task."""
 
 import pickle
-import sys
 from datetime import datetime, timedelta
 from types import MethodType, SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -98,7 +97,6 @@ def test_unknown_or_invalid_list_mood_does_not_allow_training(value):
 def test_start_wait_releases_with_enough_mood_or_schedule_following(
     database, monkeypatch, follow, replacement_mood, legacy_wait
 ):
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
     from arknights_mower.solvers import base_schedule
     from arknights_mower.utils.operators import Operator
 

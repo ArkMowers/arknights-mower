@@ -1,17 +1,14 @@
-import sys
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin, base_schedule  # noqa: E402
-from arknights_mower.tests.agent_page_observation_tests import page  # noqa: E402
-from arknights_mower.tests.choose_agent_filter_tests import (  # noqa: E402
+from arknights_mower.solvers import base_mixin, base_schedule
+from arknights_mower.tests.agent_page_observation_tests import page
+from arknights_mower.tests.choose_agent_filter_tests import (
     selection_solver,
 )
-from arknights_mower.utils import config  # noqa: E402
+from arknights_mower.utils import config
 
 
 @pytest.mark.parametrize("mode", ["high", "low"])

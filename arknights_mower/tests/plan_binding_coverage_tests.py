@@ -2,7 +2,6 @@
 
 # ruff: noqa: E402
 
-import sys
 from copy import deepcopy
 from datetime import datetime, timedelta
 from threading import Event
@@ -10,8 +9,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
 
 from arknights_mower.solvers import base_schedule, mastery, record
 from arknights_mower.tests import multi_group_shift_tests

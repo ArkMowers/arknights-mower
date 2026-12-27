@@ -1,12 +1,7 @@
 """主副表按实际 Free 槽位提供恢复容量，不限制其数量和排列。"""
 
-import sys
-from unittest.mock import MagicMock
-
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
 
 
 def make_plan(*, base=None, changes=None):
