@@ -4,6 +4,8 @@ import os
 from datetime import datetime
 from threading import Lock
 
+import orjson
+
 from arknights_mower.data import key_mapping
 from arknights_mower.solvers.record import save_inventory_counts
 from arknights_mower.utils.config import atomic_write
@@ -374,9 +376,9 @@ def _快照时间(row):
         return None
 
 
-def _快照物品(row):
+def _快照物品(row, *, loads=json.loads):
     try:
-        payload = json.loads(row[1])
+        payload = loads(row[1])
     except (TypeError, ValueError, OverflowError):
         return None
     if not isinstance(payload, dict) or "还未开始过扫描" in payload:
@@ -710,6 +712,41 @@ def _完整库存标记(row):
     return isinstance(标记, dict) and 标记.get("完整") is True
 
 
+def _解码历史物品(data):
+    # 只加速扁平的物品表，嵌套数据沿用标准库的深度限制。
+    if "[" in data or data.count("{") > 1:
+        return json.loads(data)
+    try:
+        # 避免 CPython 把额外的 UTF-8 副本保留在缓存的 CSV 字符串上。
+        payload = orjson.loads(data.encode("utf-8"))
+    except (orjson.JSONDecodeError, UnicodeEncodeError):
+        return json.loads(data)
+    # orjson 会把超出 64 位范围的整数解析为浮点数，转回 int 前须从原文恢复精度。
+    if isinstance(payload, dict) and any(type(v) is float for v in payload.values()):
+        return json.loads(data)
+    return payload
+
+
+def _历史物品数量(counts, 完整):
+    # 同秒合并后，数量已经是整数或完整快照的未知值时，直接使用本次合并的字典。
+    if all(type(v) is int or (v is None and 完整) for v in counts.values()):
+        return counts
+
+    items = {}
+    for name, count in counts.items():
+        if not isinstance(name, str):
+            continue
+        if count is None and 完整:
+            items[name] = None
+            continue
+        try:
+            # 旧快照中的浮点数和整数字符串沿用原来的取整规则。
+            items[name] = int(count)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return items
+
+
 def 读取仓库历史(limit=60):
     """读取仓库快照序列，供仓库页趋势使用。
 
@@ -749,25 +786,14 @@ def 读取仓库历史(limit=60):
         counts = {}
         完整 = False
         for row, 合并行 in rows_by_time[at]:
-            payload = _快照物品(row)
+            payload = _快照物品(row, loads=_解码历史物品)
             if payload is None:
                 continue
             counts.update(payload)
             if 合并行 and _完整库存标记(row):
                 完整 = True
 
-        items = {}
-        for name, count in counts.items():
-            if not isinstance(name, str):
-                continue
-            if count is None and 完整:
-                items[name] = None
-                continue
-            try:
-                # 与 读取仓库 一致：取整，反向解析出的浮点值（"1.2万"）向下取整。
-                items[name] = int(count)
-            except (TypeError, ValueError, OverflowError):
-                continue
+        items = _历史物品数量(counts, 完整)
         if not items and not 完整:
             continue
         # 旧快照里可能残留上一版公式写下的同名键，无论这次算不算都要先剔掉：
