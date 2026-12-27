@@ -204,6 +204,9 @@ jobs:
         shell: bash
         run: |
           mapfile -t tests < "${RUNNER_TEMP}/release-test-files.txt"
+          ./venv/bin/python scripts/verify_ci_test_manifest.py \
+            --index ${{ strategy.job-index }} --total ${{ strategy.job-total }} \
+            --backend true --update false "${tests[@]}"
           status=0
           timeout --signal=TERM --kill-after=30s 25m \
             ./venv/bin/python -u -m pytest -q --durations=0 --durations-min=0.1 \
