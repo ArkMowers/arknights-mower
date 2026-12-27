@@ -10,11 +10,11 @@ import yaml
 from arknights_mower.utils.config.weekly_plan_loader import WeeklyPlanManager
 
 
-def _activity_stage(stage_id: str, end: int) -> dict:
+def _activity_stage(stage_id: str, end: int, *, start: int = 100) -> dict:
     return {
         "id": stage_id,
         "stageType": "ACTIVITY",
-        "endTs": {"startTs": 100, "endTs": end},
+        "endTs": {"startTs": start, "endTs": end},
     }
 
 
@@ -595,6 +595,41 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             )
             self.assertEqual(result["switch_ts"], 300)
             self.assertEqual(state["active_weekly_plan"], "常规")
+
+    def test_rerun_keeps_stage_until_latest_end_in_either_resource_order(self):
+        original = _activity_stage("UR-8", 2000, start=1000)
+        rerun = _activity_stage("UR-8", 3000, start=2001)
+        plan = [{"weekday": "周一", "stage": ["UR-8", "1-7"]}]
+        for stages in ([rerun, original], [original, rerun]):
+            with (
+                self.subTest(first=stages[0]["endTs"]["endTs"]),
+                self.automatic_switch_fixture() as (path, state, data, _),
+                patch("arknights_mower.data.stage_data_full", stages),
+                patch.object(
+                    self.manager, "_current_server_timestamp", return_value=2100
+                ),
+            ):
+                data["activity_stage_end_times"] = {"活动": {"UR-8": 4000}}
+                self.manager._write_weekly_plans(data)
+                self.assertTrue(self.manager.create_or_update_plan("活动", plan))
+                saved = yaml.safe_load(path.read_text("utf-8"))
+                self.assertEqual(saved["activity_fallback_end_times"]["活动"], 3000)
+                self.assertEqual(
+                    saved["activity_stage_end_times"]["活动"]["UR-8"], 3000
+                )
+                self.assertEqual(
+                    self.manager.get_activity_plan_end_times()["活动"], 3000
+                )
+                self.assertIsNone(
+                    self.manager.maybe_switch_expired_activity_plan(now=2100)
+                )
+                self.assertEqual(state["active_weekly_plan"], "活动")
+                self.assertEqual(self.manager.get_plan("活动"), plan)
+
+                result = self.manager.maybe_switch_expired_activity_plan(now=3000)
+                self.assertEqual(result["switch_ts"], 3000)
+                self.assertEqual(state["active_weekly_plan"], "常规")
+                self.assertEqual(self.manager.get_plan("活动")[0]["stage"], ["1-7"])
 
     def test_partial_resources_keep_manual_switch_and_accept_revised_end(self):
         with self.automatic_switch_fixture() as (path, state, _, _):

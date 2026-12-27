@@ -496,6 +496,7 @@ class WeeklyPlanManager:
             else {}
         )
         starts = {}
+        current_ends = {}
         events = set()
         for stage in list(stage_data_full) if stages is None else stages:
             code = stage.get("id") or stage.get("code")
@@ -507,7 +508,7 @@ class WeeklyPlanManager:
             ):
                 end = window.get("endTs")
                 if type(end) is int and end > 0:
-                    ends[code] = end
+                    current_ends[code] = max(current_ends.get(code, 0), end)
                     start = window.get("startTs")
                     if type(start) is int and 0 < start < end:
                         starts[code] = min(start, starts.get(code, start))
@@ -518,6 +519,8 @@ class WeeklyPlanManager:
                             or stage.get("zoneNameSecond")
                             or code
                         )
+        # 同一关卡可能同时有原活动和复刻记录。本次资源也可能修正旧缓存中的结束时间。
+        ends.update(current_ends)
         return starts, ends, events
 
     def _refresh_activity_windows(
