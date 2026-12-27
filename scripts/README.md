@@ -9,6 +9,7 @@
 | Android 发布链接衔接 | [sync_android_release.py](sync_android_release.py) | [发布流程回归](tests/release_workflow_tests.py)；链接独立 Android 宿主的发行页面 |
 | macOS ADB 与应用包检查 | [prepare_macos_adb.py](prepare_macos_adb.py)、[check_macos_app.py](check_macos_app.py) | 按实际产物和平台验证打包结果 |
 | 识别模型合并与版本注入 | [collapse_recognition_models.py](collapse_recognition_models.py)、[inject_version.py](inject_version.py) | 修改前检查实际构建调用者和输出文件 |
+| 重跑未分配到 runner 的 macOS 兼容性检查 | [rerun_unacquired_macos.py](rerun_unacquired_macos.py) | [重试判定回归](tests/rerun_unacquired_macos_tests.py)；只在注解证明作业从未拿到托管 runner 时重跑该作业 |
 
 文档检查从仓库根目录执行：
 

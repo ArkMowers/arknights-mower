@@ -1,0 +1,222 @@
+"""Decide when CI should rerun a macOS job that never received a runner."""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import rerun_unacquired_macos as rerun  # noqa: E402
+
+WORKFLOW_PATH = ROOT / ".github/workflows/rerun-unacquired-macos.yml"
+CI_WORKFLOW_PATH = ROOT / ".github/workflows/format-check-and-test.yml"
+
+
+def load_workflow(path: Path) -> dict:
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    workflow["on"] = workflow.pop(True, workflow.get("on"))
+    return workflow
+
+
+def macos_job(**overrides):
+    job = {
+        "id": 11,
+        "name": rerun.MACOS_JOB_NAME,
+        "status": "completed",
+        "conclusion": "cancelled",
+        "runner_id": 0,
+        "runner_name": "",
+        "steps": [],
+    }
+    job.update(overrides)
+    return job
+
+
+def other_job(name, conclusion="success"):
+    return {
+        "id": 12,
+        "name": name,
+        "status": "completed",
+        "conclusion": conclusion,
+        "runner_id": 1,
+        "runner_name": "GitHub Actions 1",
+        "steps": [{"name": "run"}],
+    }
+
+
+def failed_run(**overrides):
+    run = {
+        "id": 100,
+        "status": "completed",
+        "conclusion": "failure",
+        "run_attempt": 1,
+        "event": "push",
+        "head_branch": "alpha",
+        "head_repository": {"id": 7},
+        "workflow_id": 55,
+    }
+    run.update(overrides)
+    return run
+
+
+UNACQUIRED = [
+    {
+        "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+    }
+]
+
+
+class DecideRerunTests(unittest.TestCase):
+    def decide(self, run=None, jobs=None, annotations=None, siblings=None, **kwargs):
+        run = failed_run() if run is None else run
+        jobs = (
+            [macos_job(), other_job("Update compatibility (ubuntu-latest)")]
+            if jobs is None
+            else jobs
+        )
+        annotations = {11: UNACQUIRED} if annotations is None else annotations
+        siblings = [run] if siblings is None else siblings
+        return rerun.decide_rerun(run, jobs, annotations, siblings, **kwargs)
+
+    def test_reruns_when_macos_never_acquired_a_runner(self):
+        should, reason, job_id = self.decide()
+        self.assertTrue(should)
+        self.assertEqual(job_id, 11)
+        self.assertIn("never acquired", reason)
+
+    def test_keeps_real_macos_test_failures(self):
+        jobs = [
+            macos_job(
+                conclusion="failure",
+                runner_id=9,
+                runner_name="GitHub Actions 9",
+                steps=[{"name": "Run native update and resource regressions"}],
+            ),
+            other_job("Update compatibility (ubuntu-latest)"),
+        ]
+        should, reason, job_id = self.decide(jobs=jobs, annotations={11: []})
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("other than a missing runner", reason)
+
+    def test_ignores_cancelled_macos_job_that_already_started(self):
+        jobs = [
+            macos_job(
+                runner_id=9,
+                runner_name="GitHub Actions 9",
+                steps=[{"name": "Checkout"}],
+            )
+        ]
+        should, _, job_id = self.decide(jobs=jobs)
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+
+    def test_requires_the_unacquired_annotation(self):
+        should, _, job_id = self.decide(annotations={11: [{"message": "cancelled"}]})
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+
+    def test_does_not_hide_failures_in_other_jobs(self):
+        jobs = [
+            macos_job(),
+            other_job("Update compatibility (windows-latest)", conclusion="failure"),
+        ]
+        should, reason, job_id = self.decide(jobs=jobs)
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("windows-latest", reason)
+
+    def test_stops_after_the_attempt_limit(self):
+        should, reason, job_id = self.decide(run=failed_run(run_attempt=5))
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("retry limit", reason)
+
+    def test_skips_a_run_replaced_by_a_newer_one(self):
+        current = failed_run()
+        newer = failed_run(id=101, conclusion="success")
+        should, reason, job_id = self.decide(run=current, siblings=[newer, current])
+        self.assertFalse(should)
+        self.assertIsNone(job_id)
+        self.assertIn("newer run", reason)
+
+    def test_skips_successful_and_cancelled_runs(self):
+        for conclusion in ("success", "cancelled"):
+            with self.subTest(conclusion=conclusion):
+                should, _, job_id = self.decide(run=failed_run(conclusion=conclusion))
+                self.assertFalse(should)
+                self.assertIsNone(job_id)
+
+    def test_skipped_jobs_do_not_block_rerun(self):
+        jobs = [
+            macos_job(),
+            other_job("Frontend tests and build", conclusion="skipped"),
+        ]
+        should, _, job_id = self.decide(jobs=jobs)
+        self.assertTrue(should)
+        self.assertEqual(job_id, 11)
+
+
+class RetryWorkflowContractTests(unittest.TestCase):
+    def test_retry_workflow_watches_ci_and_never_checks_out_the_triggering_head(self):
+        workflow = load_workflow(WORKFLOW_PATH)
+        ci_name = load_workflow(CI_WORKFLOW_PATH)["name"]
+        trigger = workflow["on"]["workflow_run"]
+        self.assertEqual(trigger["workflows"], [ci_name])
+        self.assertEqual(trigger["types"], ["completed"])
+        self.assertEqual(workflow["permissions"]["actions"], "write")
+        self.assertEqual(workflow["permissions"]["checks"], "read")
+        job = workflow["jobs"]["rerun"]
+        self.assertEqual(job["runs-on"], "ubuntu-latest")
+        checkout = next(
+            step for step in job["steps"] if step.get("uses") == "actions/checkout@v4"
+        )
+        self.assertNotIn("ref", checkout.get("with") or {})
+        self.assertFalse((checkout.get("with") or {}).get("persist-credentials", True))
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn("scripts/rerun_unacquired_macos.py", commands)
+        self.assertNotIn("workflow_run.head_sha", str(workflow))
+        self.assertIn("run_attempt < 5", job["if"])
+
+    def test_cli_reruns_only_when_decision_allows_it(self):
+        client = Mock()
+        run = failed_run()
+        client.get_run.return_value = run
+        client.list_jobs.return_value = [
+            macos_job(),
+            other_job("Update compatibility (ubuntu-latest)"),
+        ]
+        client.annotations.return_value = UNACQUIRED
+        client.list_workflow_runs.return_value = [run]
+        self.assertEqual(rerun.main(["--run-id", "100"], client=client), 0)
+        client.rerun_job.assert_called_once_with(11)
+
+        client.rerun_job.reset_mock()
+        client.list_jobs.return_value = [
+            macos_job(
+                conclusion="failure",
+                runner_id=3,
+                runner_name="GitHub Actions 3",
+                steps=[{"name": "tests"}],
+            )
+        ]
+        client.annotations.return_value = []
+        self.assertEqual(rerun.main(["--run-id", "100"], client=client), 0)
+        client.rerun_job.assert_not_called()
+
+        client.rerun_job.reset_mock()
+        client.list_jobs.return_value = [
+            macos_job(),
+            other_job("Update compatibility (ubuntu-latest)"),
+        ]
+        client.annotations.return_value = UNACQUIRED
+        self.assertEqual(rerun.main(["--run-id", "100", "--dry-run"], client=client), 0)
+        client.rerun_job.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
