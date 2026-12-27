@@ -1,19 +1,65 @@
 """保全导航不把部署入口误识别为装备确认并点击进入战斗。"""
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import cv2
 import numpy as np
 import pytest
 
+from arknights_mower.utils import recognize
 from arknights_mower.utils.image import loadres
 from arknights_mower.utils.recognize import Recognizer
 from arknights_mower.utils.scene import Scene
 from arknights_mower.utils.solver import BaseSolver
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.fixture(scope="module")
+def terminal_scores():
+    # 装备确认后会切到部署页，只保留这两帧所需的容量。
+    return {}
+
+
+@pytest.fixture
+def seed(request, terminal_scores, monkeypatch):
+    if request.param == 0:
+        return 0  # 每组保留一次不经过缓存的完整识别。
+
+    match = cv2.matchTemplate
+
+    def match_template(*args, **kwargs):
+        if kwargs or len(args) != 3:
+            return match(*args, **kwargs)
+        image, template, method = args
+        if (
+            method != cv2.TM_CCOEFF_NORMED
+            or not isinstance(image, np.ndarray)
+            or image.shape != (1080, 1920)
+            or image.dtype != np.uint8
+            or not image.flags.c_contiguous
+            or template is not loadres("terminal_main", True)
+            or template.dtype != np.uint8
+            or not template.flags.c_contiguous
+        ):
+            return match(*args)
+
+        # 仅复用相同像素的全屏模板得分。场景、ORB 和 FLANN 每轮重新计算。
+        key = image.tobytes(), template.shape, template.tobytes()
+        if key not in terminal_scores:
+            if len(terminal_scores) == 2:
+                terminal_scores.pop(next(iter(terminal_scores)))
+            terminal_scores[key] = match(*args)
+            terminal_scores[key].flags.writeable = False
+        return terminal_scores[key].copy()
+
+    local_cv2 = SimpleNamespace(**vars(cv2))
+    local_cv2.matchTemplate = match_template
+    monkeypatch.setattr(recognize, "cv2", local_cv2)
+    return request.param
+
+
+@pytest.mark.parametrize("seed", range(40), indirect=True)
 def test_deployment_frame_reaches_sss_handoff_without_input(seed):
     cv2.setRNGSeed(seed)
     path = Path(__file__).parent / "fixtures/sss/deployment_20261029.jpg"
@@ -40,7 +86,7 @@ def test_current_preparation_frame_keeps_existing_handoff_without_input():
     device.tap.assert_not_called()
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", range(40), indirect=True)
 def test_start_action_is_not_equipment_confirmation(seed):
     cv2.setRNGSeed(seed)
     path = Path(__file__).parent / "fixtures/sss/squad_20261029.jpg"
@@ -76,7 +122,7 @@ def test_unrelated_frame_is_not_a_navigation_button(button):
     assert recog.find(f"sss/{button}") is None
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", range(40), indirect=True)
 @pytest.mark.parametrize(
     "frame,scene",
     [
@@ -99,7 +145,7 @@ def test_real_map_selection_page_still_recognized():
     assert recog.get_sss_scene() == Scene.SSS_MAIN
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", range(40), indirect=True)
 def test_equipment_navigation_only_confirms_existing_choices(seed):
     cv2.setRNGSeed(seed)
     root = Path(__file__).parent / "fixtures/sss"
