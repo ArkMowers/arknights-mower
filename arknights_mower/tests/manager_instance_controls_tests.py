@@ -1627,18 +1627,40 @@ def test_extra_settings_visibility_rejects_non_bool(manager, value):
     assert not (Path(manager.instances[0]["path"]) / "config/conf.yml").exists()
 
 
-def test_live_instance_cannot_change_extra_settings_visibility(manager, monkeypatch):
+def test_live_instance_cannot_change_extra_settings_visibility(
+    manager, monkeypatch, tmp_path
+):
+    live = Path(manager.instances[0]["path"]) / "config/conf.yml"
+    live.parent.mkdir(parents=True)
+    original = b"extra_settings_visible: true\nwebview: {token: keep}\n"
+    live.write_bytes(original)
+    manager.add("stopped", str(tmp_path / "stopped"))
+    stopped = tmp_path / "stopped/config/conf.yml"
     monkeypatch.setattr(runtime, "instances", lambda **kwargs: [record(manager)])
-    with pytest.raises(ValueError):
+
+    with pytest.raises(ValueError, match="实例进程运行期间"):
         manager.update_settings(
-            0, {"token": "", "port": None, "extra_settings_visible": True}
+            0, {"token": "", "port": None, "extra_settings_visible": False}
         )
+    assert live.read_bytes() == original
+    assert not stopped.exists()
+
     result = manager.update_all_settings(
-        batch_changes(manager, {"extra_settings_visible": True}),
+        [
+            {"idx": 0, "settings": {"extra_settings_visible": False}},
+            {"idx": 1, "settings": {"extra_settings_visible": True}},
+        ],
         manager.instances.copy(),
     )
-    assert result["results"][0]["status"] == "skipped"
-    assert not (Path(manager.instances[0]["path"]) / "config/conf.yml").exists()
+    assert result["ok"] is True
+    assert [(row["idx"], row["status"]) for row in result["results"]] == [
+        (0, "skipped"),
+        (1, "updated"),
+    ]
+    assert "实例进程运行期间" in result["results"][0]["message"]
+    assert live.read_bytes() == original
+    saved = yaml.load(stopped.read_text(encoding="utf-8"), Loader=CoreLoader)
+    assert saved["extra_settings_visible"] is True
 
 
 @pytest.mark.parametrize("ok", [True, False])
