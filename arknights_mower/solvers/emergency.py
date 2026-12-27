@@ -555,7 +555,7 @@ class EmergencyRecoveryMixin:
             trial.emergency_state = {
                 "targets": {name: recovery_target(data, name)[0] for name in names}
             }
-            plan = trial._emergency_resting_handoff({})
+            plan = trial._emergency_resting_handoff({}, admission=True)
             if plan is None:
                 unknown = any(
                     not has_resting_mood(data.operators[name])
@@ -2547,7 +2547,7 @@ class EmergencyRecoveryMixin:
         plan = probe._emergency_resting_handoff(normal)
         return plan is not None and probe._emergency_handoff_feasible(plan)
 
-    def _emergency_resting_handoff(self, plan):
+    def _emergency_resting_handoff(self, plan, *, admission=False):
         """复用正常整组替班规划，为交接后仍需休息的组同时预留岗位和床位。"""
         data = self.op_data
         groups = {}
@@ -2555,7 +2555,12 @@ class EmergencyRecoveryMixin:
             op = data.operators[name]
             if data._can_standby(op):
                 continue
-            mood = measured_recovery_mood(op)
+            # 准入预演沿用普通轮休的心情来源，救急退出才要求实读达标。
+            mood = (
+                dorm_candidate_mood(data, name)
+                if admission
+                else measured_recovery_mood(op)
+            )
             if mood is None:
                 return None
             target = (

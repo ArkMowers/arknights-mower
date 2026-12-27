@@ -2637,6 +2637,33 @@ def test_startup_checks_normal_coverage_for_low_primaries_already_resting(
     solver.enter_room.assert_not_called()
 
 
+@pytest.mark.parametrize("available", [False, True])
+def test_startup_handoff_uses_newer_card_mood_before_admission(solver, available):
+    setup_startup(solver)
+    config.conf.automatic_rescue_enable = True
+    solver.op_data = data = solver.op_data.project_arrangements(
+        [{"dormitory_1": ["冰酿", "闪灵", *PRIMARY[:2], "Free"]}]
+    )
+    data._projection_now = NOW
+    data.operators[PRIMARY[3]].mood = 24
+    name = PRIMARY[2]
+    data.operators[name].mood = 16
+    data.operators[name].time_stamp = NOW - timedelta(seconds=1)
+    data.dorm_mood_estimates[name] = (14, NOW)
+    data.operators[COVERS[2]].mood = 24 if available else 0
+
+    solver._emergency_startup()
+
+    assert solver._emergency_active() is (not available)
+    if available:
+        task = next(
+            task for task in solver.tasks if task.meta_data == "初始化正常轮休交接"
+        )
+        assert task.plan[data.operators[name].room] == [COVERS[2]]
+    assert data.operators[name].mood == 16
+    solver.enter_room.assert_not_called()
+
+
 def test_ready_primaries_can_exit_without_future_replacement_capacity(solver):
     make_episode(solver)
     for name in COVERS:
