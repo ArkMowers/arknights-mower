@@ -1660,6 +1660,7 @@ def test_live_instance_cannot_change_extra_settings_visibility(
     assert "实例进程运行期间" in result["results"][0]["message"]
     assert live.read_bytes() == original
     saved = yaml.load(stopped.read_text(encoding="utf-8"), Loader=CoreLoader)
+    assert set(saved) == {"extra_settings_visible"}
     assert saved["extra_settings_visible"] is True
 
 
