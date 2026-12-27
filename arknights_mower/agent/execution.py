@@ -71,7 +71,7 @@ def legacy_tool(name, args, functions):
 
 def control(store, conversation_id, turn_id, action, approval_id=None, digest=None):
     # Ownership is checked even if the caller happens to know another turn ID.
-    store.read(conversation_id)
+    store.require_conversation(conversation_id)
     with _registry_lock:
         run = _running.get((str(store.path), conversation_id, turn_id))
     if run is None or run.store.profile_id != store.profile_id:
@@ -80,24 +80,19 @@ def control(store, conversation_id, turn_id, action, approval_id=None, digest=No
 
 
 def observe(store, conversation_id, turn_id=None):
-    saved = store.read(conversation_id)
+    latest = store.latest_turn_id(conversation_id)
     if turn_id is not None and (type(turn_id) is not int or turn_id <= 0):
         raise HistoryError("轮次标识无效", 400)
-    if not saved["turns"]:
+    if latest is None:
         raise HistoryError("会话暂无执行记录", 404)
     if turn_id is None:
-        turn_id = saved["turns"][-1]["id"]
+        turn_id = latest
     with _registry_lock:
         run = _running.get((str(store.path), conversation_id, turn_id))
         if run is not None and run.store.profile_id != store.profile_id:
             raise HistoryError("会话不属于当前配置档案", 404)
     if run is None:
-        saved = store.read(conversation_id)
-        turn = next((item for item in saved["turns"] if item["id"] == turn_id), None)
-        if turn is None:
-            raise HistoryError("此轮记录已被清理", 404)
-        if saved["busy"] and saved["turns"][-1]["id"] == turn_id:
-            raise HistoryError("本轮正在准备，请重新连接查看进度")
+        turn = store.read_turn_for_resume(conversation_id, turn_id)
         yield {
             "snapshot": {
                 "conversation_id": conversation_id,

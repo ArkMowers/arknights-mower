@@ -328,6 +328,42 @@ class HistoryStore:
                 raise HistoryError("未找到已接收的请求，请核实历史后重新提问", 404)
             return dict(row)
 
+    def require_conversation(self, identifier):
+        """Check ownership without loading any turns or attachment payloads."""
+        with _lock, self._db() as db:
+            self._find(db, identifier)
+
+    def _latest_turn_id(self, db, identifier):
+        self._find(db, identifier)
+        return db.execute(
+            "SELECT MAX(id) FROM turns WHERE conversation=?", (identifier,)
+        ).fetchone()[0]
+
+    def latest_turn_id(self, identifier):
+        with _lock, self._db() as db:
+            return self._latest_turn_id(db, identifier)
+
+    def read_turn_for_resume(self, identifier, turn_id):
+        """Recheck ownership and activity after the live registry lookup."""
+        with _lock, self._db() as db:
+            latest = self._latest_turn_id(db, identifier)
+            row = None
+            # Unknown IDs may exceed SQLite's signed integer range.
+            if latest is not None and turn_id <= latest:
+                row = db.execute(
+                    "SELECT id,assistant,status,events,mode,failure FROM turns "
+                    "WHERE conversation=? AND id=?",
+                    (identifier, turn_id),
+                ).fetchone()
+            if row is None:
+                raise HistoryError("此轮记录已被清理", 404)
+            if turn_id == latest and self._key(identifier) in _active:
+                raise HistoryError("本轮正在准备，请重新连接查看进度")
+            turn = dict(row)
+            turn["events"] = json.loads(turn["events"])
+            turn["failure"] = json.loads(turn["failure"])
+            return turn
+
     def read(self, identifier):
         with _lock, self._db() as db:
             result = self._find(db, identifier)
