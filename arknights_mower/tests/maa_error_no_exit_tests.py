@@ -6,21 +6,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-# base_schedule 的导入链会初始化森空岛模块；调度接线测试不依赖网络。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-import arknights_mower.solvers.base_schedule as base_schedule  # noqa: E402
-from arknights_mower.solvers import local_operation_execution  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.tests.maa_process_helpers import fake_sdk_worker  # noqa: E402
-from arknights_mower.utils.config.device_profile import DeviceProfile  # noqa: E402
-from arknights_mower.utils.device.recovery import DeviceRecoveryError  # noqa: E402
-from arknights_mower.utils.device.session import (  # noqa: E402
+import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers import local_operation_execution
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
+from arknights_mower.utils.config.device_profile import DeviceProfile
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
+from arknights_mower.utils.device.session import (
     ReadinessResult,
     SessionFailure,
 )
-from arknights_mower.utils.device.touch_backend import TouchFailure  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask  # noqa: E402
+from arknights_mower.utils.device.touch_backend import TouchFailure
+from arknights_mower.utils.scheduler_task import SchedulerTask
 
 
 class TestSchedulerTerminalDeviceFailures(unittest.TestCase):

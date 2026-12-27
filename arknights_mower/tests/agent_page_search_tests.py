@@ -1,20 +1,17 @@
 """滑动后旧帧、漏识别及整页位置变化的回归测试。"""
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin  # noqa: E402
-from arknights_mower.solvers.base_mixin import (  # noqa: E402
+from arknights_mower.solvers import base_mixin
+from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     BaseMixin,
 )
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
+from arknights_mower.utils.csleep import MowerExit
 
 pytestmark = pytest.mark.usefixtures("low_frame_rate")
 

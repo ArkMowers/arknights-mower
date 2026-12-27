@@ -1,6 +1,5 @@
 """新建调度器的每日记录初始日期早于当前游戏日，与本机时区无关。"""
 
-import sys
 from datetime import datetime, timedelta, timezone
 from threading import Event
 from unittest.mock import Mock
@@ -8,9 +7,7 @@ from unittest.mock import Mock
 import pytest
 import pytz
 
-sys.modules.setdefault("arknights_mower.utils.skland", Mock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
+from arknights_mower.solvers import base_schedule
 
 SERVER_ZONE = pytz.timezone("Asia/Dubai")
 

@@ -11,16 +11,26 @@ function normalize(value) {
     .normalize('NFKC')
     .toLowerCase()
     .replace(/\s+/g, '')
-  for (const [alias, term] of equivalentTerms) normalized = normalized.replaceAll(alias, term)
+  for (const [alias, term] of equivalentTerms) {
+    if (normalized.includes(alias)) normalized = normalized.replaceAll(alias, term)
+  }
   return normalized
 }
 
-export function matchesSettingsSearch(query, ...sources) {
+export function settingsSearchText(...sources) {
+  return normalize(sources.flat().join(' '))
+}
+
+export function createSettingsMatcher(query) {
   const words = String(query ?? '')
     .normalize('NFKC')
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-  const haystack = normalize(sources.flat().join(' '))
-  return words.every((word) => haystack.includes(normalize(word)))
+    .map(normalize)
+  return (text) => words.every((word) => text.includes(word))
+}
+
+export function matchesSettingsSearch(query, ...sources) {
+  return createSettingsMatcher(query)(settingsSearchText(...sources))
 }

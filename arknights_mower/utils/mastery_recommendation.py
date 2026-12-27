@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from functools import lru_cache
 from typing import Optional
 
@@ -145,7 +146,72 @@ def get_mastery_requirement_error(char_id):
     return _mastery_requirement_error(char) if char is not None else None
 
 
-def get_mastery_recommendations(*, include_materials=True, char_id=None):
+def _dispatch_preview_validator(budget, calculate, *, manual_start=False):
+    """Check preview inputs before queue writes without building unused graphs."""
+    from arknights_mower.utils import config
+
+    # Batch counts pass through float division. With machine-sized inputs
+    # and fan-out, each recipe layer can add up to 126 bits. Six layers
+    # leave headroom for direct costs, chip conversions and reserves.
+    # LMD fees are unbounded, so never expand them on the fast path.
+    if (
+        budget.formulas is None
+        or "4001" in budget.recipes
+        or max(budget.depths.values(), default=0) > 6
+        or not all(
+            isinstance(output, str)
+            and all(
+                isinstance(child, str)
+                and type(count) is int
+                and 0 < count <= sys.maxsize
+                for child, count in costs.items()
+            )
+            for output, (costs, _) in budget.recipes.items()
+        )
+    ):
+        return calculate
+
+    checked_fees = None
+
+    def validate(budget, materials):
+        nonlocal checked_fees
+        operators = tuple(config.conf.fodder_operators)
+        if checked_fees == (budget.formulas, operators) and all(
+            isinstance(row, dict)
+            and isinstance(row.get("id"), str)
+            and type(row.get("count")) is int
+            and 0 < row["count"] <= sys.maxsize
+            for row in materials
+        ):
+            return None
+        # Resource reload replaces the entries of this shared dictionary.
+        # Remember the inputs from before the call only if the preview succeeds.
+        formulas = budget.formulas.copy()
+        summary = calculate(budget, materials)
+        # A reload can make the calculation see different fees, then roll
+        # back before the next operator. For manual starts, only reuse a
+        # snapshot whose fee inputs are safe for any workshop operator.
+        if not manual_start or all(
+            isinstance(recipe, dict)
+            and isinstance(recipe.get("output_name", name), str)
+            and type(recipe.get("apCost", 0)) in (int, float)
+            and type(recipe.get("goldCost", 0)) is int
+            for name, recipe in formulas.items()
+        ):
+            checked_fees = formulas, operators
+        return summary
+
+    return validate
+
+
+def get_mastery_recommendations(
+    *, include_materials=True, char_id=None, for_dispatch=False, start_char_id=None
+):
+    """Dispatch needs every unfinished skill and stage.
+
+    Manual starts also validate the full roster and account data, but need
+    complete material previews only for the selected operator.
+    """
     from arknights_mower.utils.growth import (
         available_modules,
         basic_skill_materials,
@@ -164,7 +230,6 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
     from arknights_mower.utils.mastery_materials import MaterialBudget
     from arknights_mower.utils.operator_statistics import personal_statistics
 
-    summarize = calculate_growth_materials if include_materials else lambda *_: None
     result = {"operators": [], "has_data": False, "error": None}
     try:
         with open(get_path("@app/tmp/cultivate.json"), encoding="utf-8") as stream:
@@ -187,6 +252,12 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
         result["error"] = f"请从森空岛同步干员数据：{exc}"
         return result
 
+    if for_dispatch or start_char_id is not None:
+        preview = _dispatch_preview_validator(
+            budget, calculate_growth_materials, manual_start=start_char_id is not None
+        )
+    else:
+        preview = calculate_growth_materials if include_materials else lambda *_: None
     for char in box["characters"]:
         cid = char["id"]
         if char_id is not None and cid != char_id:
@@ -198,6 +269,11 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
             not definition and not growth_def and not modules
         ):
             continue
+        summarize = (
+            calculate_growth_materials
+            if start_char_id is not None and cid == start_char_id
+            else preview
+        )
         info = {**growth_def, **definition}
         prerequisite, material_error = [], None
         basic_summary = None
@@ -381,7 +457,7 @@ def get_mastery_recommendations(*, include_materials=True, char_id=None):
                 "basic_skill_prerequisite": basic_prerequisite,
             }
         )
-    if not include_materials:
+    if not include_materials and not for_dispatch:
         for operator in result["operators"]:
             operator["recommendations"] = [
                 {
@@ -435,6 +511,15 @@ def _remaining_mastery_materials(plan, recommendation):
     ]
 
 
+@lru_cache(maxsize=1)
+def _dispatch_resources(contents):
+    """Reuse only the recipe inputs, keyed by the exact bytes read for this scan."""
+    data = json.loads(contents.decode("utf-8"))
+    if not isinstance(data, dict):
+        return data
+    return {key: data[key] for key in ("items", "composite") if key in data}
+
+
 def auto_schedule_mastery_tasks(*, inventory=None):
     """Return material-ready plans using supplied counts or shared local inventory."""
     result = {"scheduled": [], "skipped": []}
@@ -451,7 +536,7 @@ def auto_schedule_mastery_tasks(*, inventory=None):
     if not plan_set:
         return result
 
-    rec_result = get_mastery_recommendations()
+    rec_result = get_mastery_recommendations(for_dispatch=True)
     if not rec_result.get("has_data"):
         return result
 
@@ -487,8 +572,8 @@ def auto_schedule_mastery_tasks(*, inventory=None):
     skill_data = {}
     if os.path.exists(skill_data_path):
         try:
-            with open(skill_data_path, "r", encoding="utf-8") as f:
-                skill_data = json.load(f)
+            with open(skill_data_path, "rb") as f:
+                skill_data = _dispatch_resources(f.read())
                 items_table = skill_data.get("items", {})
             for iid, info in items_table.items():
                 name_to_id[info.get("name", "")] = iid

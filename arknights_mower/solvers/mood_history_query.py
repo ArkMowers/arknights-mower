@@ -147,6 +147,38 @@ def _point(timestamp, mood, related, event):
     return point
 
 
+def _prepare_selected_history(connection, names, columns):
+    """旧库没有索引时，只在本次只读连接的临时表中索引所选干员。"""
+    if connection.execute("PRAGMA index_list(agent_action)").fetchone() is not None:
+        return
+
+    # 临时表遮蔽同名主表，让曲线、上一间设施和充能窗口共用一次扫描。
+    # 保留同一时刻的原始顺序，以及可能影响后续曲线的空心情和较早记录。
+    fields = ["rowid AS rowid", "name", '"current_time"', "mood"]
+    fields.extend(
+        field
+        for field in (
+            "agent_current_room",
+            "current_room",
+            "related_operator",
+            "mood_event",
+        )
+        if field in columns
+    )
+    placeholders = ",".join("?" for _ in names)
+    connection.execute(
+        f"""
+        CREATE TEMP TABLE agent_action AS
+        SELECT {", ".join(fields)} FROM main.agent_action
+        WHERE name IN ({placeholders}) AND "current_time" IS NOT NULL
+        """,
+        names,
+    )
+    connection.execute(
+        'CREATE INDEX temp.selected_mood_time ON agent_action(name, "current_time", rowid)'
+    )
+
+
 def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
     """Read at most 600 newest valid observations per selected operator."""
     names = _names(names)
@@ -156,15 +188,18 @@ def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
     if connection is None:
         return [{"name": name, "data": []} for name in names]
     try:
+        # 同批干员共用一个只读快照，避免清理发生在两次查询之间。
+        connection.execute("BEGIN")
         columns = {
             row["name"] for row in connection.execute("PRAGMA table_info(agent_action)")
         }
         related_column = "related_operator" if "related_operator" in columns else "NULL"
         event_column = "mood_event" if "mood_event" in columns else "NULL"
+        _prepare_selected_history(connection, names, columns)
         curve_filter = mood_curve_filter(columns)
-        result = []
+        history = {}
         for name in names:
-            rows = connection.execute(
+            history[name] = connection.execute(
                 f"""
                 SELECT "current_time", mood, {related_column} AS related,
                        {event_column} AS event
@@ -175,14 +210,18 @@ def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
                 """,
                 (name, MAX_SAMPLES_PER_OPERATOR),
             ).fetchall()
-            points = []
-            for row in reversed(rows):
-                point = _point(
-                    row["current_time"], row["mood"], row["related"], row["event"]
-                )
-                if point is not None:
-                    points.append(point)
-            result.append({"name": name, "data": points})
-        return result
     finally:
         connection.close()
+
+    # 每批至多 16 人、每人 600 条，逐点转换时已释放读锁。
+    result = []
+    for name, rows in history.items():
+        points = []
+        for row in reversed(rows):
+            point = _point(
+                row["current_time"], row["mood"], row["related"], row["event"]
+            )
+            if point is not None:
+                points.append(point)
+        result.append({"name": name, "data": points})
+    return result

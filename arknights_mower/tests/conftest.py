@@ -63,23 +63,39 @@ def offline_maintenance(monkeypatch):
     monkeypatch.setattr(NewsChecker, "get_maintenance", lambda: None)
 
 
-@pytest.fixture
-def income_db(tmp_path, monkeypatch):
-    """Give valuation readers an isolated database without touching saved user data."""
+@pytest.fixture(scope="session")
+def _empty_income_db(tmp_path_factory):
+    """Build the real schema once. Only the closed database's bytes are shared."""
     import sqlite3
-    from contextlib import contextmanager
+    from contextlib import closing
 
     from arknights_mower.solvers import record
 
+    path = tmp_path_factory.mktemp("income") / "empty.db"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(record, "_tables_created", False)
+        with closing(sqlite3.connect(path)) as connection:
+            connection.execute("BEGIN")
+            record._ensure_tables(connection)
+    return path.read_bytes()
+
+
+@pytest.fixture
+def income_db(tmp_path, monkeypatch, _empty_income_db):
+    """Keep production commit, rollback and restart behavior on a private file."""
+    from arknights_mower.solvers import record
+
     path = tmp_path / "income.db"
-    monkeypatch.setattr(record, "_tables_created", False)
-    with sqlite3.connect(path) as connection:
-        record._ensure_tables(connection)
+    path.write_bytes(_empty_income_db)
+    get_path = record.get_path
 
-    @contextmanager
-    def connect():
-        with sqlite3.connect(path) as connection:
-            yield connection
+    def resolve(name):
+        if name == "@app/tmp":
+            return tmp_path
+        if name == "@app/tmp/data.db":
+            return path
+        return get_path(name)
 
-    monkeypatch.setattr(record, "_conn", connect)
+    monkeypatch.setattr(record, "get_path", resolve)
+    monkeypatch.setattr(record, "_tables_created", True)
     return path

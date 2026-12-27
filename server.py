@@ -2958,7 +2958,15 @@ def stop_after_round():
 @app.route("/stop")
 @require_token
 @save_state
-def stop(*, user_requested=True, for_update=False, force_restart=False):
+def stop(
+    *,
+    user_requested=True,
+    for_update=False,
+    force_restart=False,
+    preserve_scheduled_start=False,
+):
+    # Older Android hosts use preserve_scheduled_start for update restarts.
+    for_update = for_update or preserve_scheduled_start
     reservation_cancelled = True
     if user_requested:
         from arknights_mower.utils.update_runtime import record_task_stop
@@ -4694,16 +4702,30 @@ def export_recycling_history():
 @app.route("/record/clear-data", methods=["DELETE"])
 @require_token
 def clear_data_route():
-    date_time_str = request.json.get("date_time")
-    logger.info(date_time_str)
-    if not date_time_str:
+    data = request.json
+    stamp = data.get("date_time") if isinstance(data, dict) else None
+    if not stamp:
         return "日期时间参数缺失", 400
+    if type(stamp) not in (int, float):
+        return "日期时间格式不正确", 400
     try:
-        date_time = datetime.datetime.fromtimestamp(date_time_str / 1000.0)
-    except ValueError:
+        # 先拆出毫秒，避免浮点秒的舍入误差改变清理边界。
+        seconds, millis = divmod(stamp, 1000)
+        date_time = datetime.datetime.fromtimestamp(seconds) + datetime.timedelta(
+            milliseconds=millis
+        )
+    except (ValueError, OverflowError, OSError):
         return "日期时间格式不正确", 400
 
-    clear_data(date_time)
+    try:
+        clear_data(date_time)
+    except (sqlite3.Error, OSError) as exc:
+        # 扩展错误码的低八位是 SQLite 主错误码。
+        code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+        if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return {"error": "心情记录数据库正忙，请稍后重试"}, 503
+        logger.exception("清除心情记录失败")
+        return {"error": "清除心情记录失败"}, 500
     return "数据已清除", 200
 
 
@@ -5376,19 +5398,7 @@ def cultivate_fetch():
 def get_weekly_plans():
     from arknights_mower.utils.config.weekly_plan_loader import get_weekly_plan_manager
 
-    manager = get_weekly_plan_manager()
-    active = manager.get_active_plan_key()
-    return {
-        "active": active,
-        "plans": manager.get_plans(),
-        "growth_chip_farming": manager.get_growth_chip_farming(),
-        "inventory_config": manager.get_inventory_config(active),
-        "activity_fallbacks": manager.get_activity_fallbacks(),
-        "activity_fallback_switch_times": (
-            manager.get_activity_fallback_switch_times()
-        ),
-        "activity_plan_end_times": manager.get_activity_plan_end_times(),
-    }
+    return get_weekly_plan_manager().get_overview()
 
 
 @app.route("/weekly-plans/activity-fallback", methods=["POST"])

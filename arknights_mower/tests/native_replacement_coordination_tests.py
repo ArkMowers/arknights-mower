@@ -1165,7 +1165,6 @@ def test_failed_training_entry_recovers_handoff_at_next_patrol(
         solver.op_data.operators[name].time_stamp -= timedelta(hours=3)
     solver.tasks, solver.task = [], None
     solver.check_fia = lambda: ({}, None)
-    solver.skip = lambda: None
     solver.enter_room = MagicMock(side_effect=RuntimeError("未成功进入房间 train"))
     solver.back_to_infrastructure = MagicMock()
     solver.back = MagicMock()

@@ -262,7 +262,7 @@ def test_joint_craftability_and_single_skill_preparation(
     monkeypatch.setattr(
         rec,
         "get_mastery_recommendations",
-        lambda: {
+        lambda *, for_dispatch=False: {
             "has_data": True,
             "operators": [
                 {

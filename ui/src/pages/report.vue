@@ -467,6 +467,8 @@ const incomeCompare = computed(() =>
   compare(selectedDay.value?.income.total ?? null, previousDay.value?.income.total ?? null)
 )
 const animatedIncome = useCountUp(computed(() => incomeCompare.value.value))
+// 只在数字组件里读取逐帧变化的值，保留页面原有的动画生命周期。
+const AnimatedIncomeText = () => formatIncome(animatedIncome.value)
 
 function deltaText(row, digits) {
   if (!isReading(row.delta)) return ''
@@ -1352,7 +1354,7 @@ function cell(day, key) {
                 <span v-if="selectedDay.date === summary.latest.date" class="tag">最新记录</span>
               </div>
               <div class="overview__value">
-                <span class="overview__number">{{ formatIncome(animatedIncome) }}</span>
+                <span class="overview__number"><AnimatedIncomeText /></span>
                 <span class="overview__unit">万</span>
                 <span
                   v-if="isReading(incomeCompare.change)"

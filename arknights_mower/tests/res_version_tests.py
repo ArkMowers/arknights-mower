@@ -5,8 +5,10 @@ from pathlib import Path
 from arknights_mower.utils.res_version import (
     RES_PACKAGE_DATA,
     RES_PACKAGE_MODELS,
+    RES_PACKAGE_OPTIONAL_DATA,
     content_hash,
     display_version,
+    is_package_file,
     package_file_paths,
     pick_latest_activity,
     pick_latest_gacha,
@@ -205,6 +207,22 @@ class TestPackageFilePaths(unittest.TestCase):
         self.assertEqual(rels, ["ui/public/depot/x.webp"])
         self.assertNotIn(RES_PACKAGE_DATA[0], rels)
 
+    def test_event_shop_is_optional_packaged_data_with_normalized_line_endings(self):
+        name = "arknights_mower/data/event_shop.json"
+        rel = Path(name)
+        path = self.dir / rel
+        path.parent.mkdir(parents=True)
+        self.assertIn(name, RES_PACKAGE_OPTIONAL_DATA)
+        self.assertNotIn(name, RES_PACKAGE_DATA)
+        self.assertTrue(is_package_file(name))
+        self.assertNotIn(rel, package_file_paths(self.dir))
+        path.write_bytes(b"[\n]\n")
+        paths = package_file_paths(self.dir)
+        self.assertIn(rel, paths)
+        before = content_hash(self.dir, paths)
+        path.write_bytes(b"[\r\n]\r\n")
+        self.assertEqual(content_hash(self.dir, paths), before)
+
 
 class TestDisplayVersion(unittest.TestCase):
     def test_取较晚开启者加MMDD(self):
@@ -234,25 +252,3 @@ class TestDisplayVersion(unittest.TestCase):
     def test_空表返回空(self):
         self.assertEqual(display_version({}), "")
         self.assertEqual(display_version({"activity": {}, "gacha": {}}), "")
-
-
-def test_event_shop_is_optional_packaged_data_with_normalized_line_endings(tmp_path):
-    from arknights_mower.utils.res_version import (
-        RES_PACKAGE_OPTIONAL_DATA,
-        is_package_file,
-        package_file_paths,
-    )
-
-    name = "arknights_mower/data/event_shop.json"
-    path = tmp_path / name
-    path.parent.mkdir(parents=True)
-    assert name in RES_PACKAGE_OPTIONAL_DATA
-    assert name not in RES_PACKAGE_DATA
-    assert is_package_file(name)
-    assert Path(name) not in package_file_paths(tmp_path)
-    path.write_bytes(b"[\n]\n")
-    paths = package_file_paths(tmp_path)
-    assert Path(name) in paths
-    before = content_hash(tmp_path, paths)
-    path.write_bytes(b"[\r\n]\r\n")
-    assert content_hash(tmp_path, paths) == before

@@ -1,18 +1,15 @@
 """普通下班按心情余量分配替班和床位。"""
 
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.utils import config, operators  # noqa: E402
-from arknights_mower.utils.log import logger  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.scheduler_task import try_reorder  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils import config, operators
+from arknights_mower.utils.log import logger
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.scheduler_task import try_reorder
 
 
 @pytest.fixture

@@ -5,6 +5,7 @@ import axios from 'axios'
 import { useConfigStore } from './config'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
+const confUrl = `${import.meta.env.VITE_HTTP_URL}/conf`
 let store
 let loaded
 afterEach(() => {
@@ -22,6 +23,13 @@ function setup() {
   for (const name of ['reload_room', 'maa_mall_buy', 'maa_mall_blacklist']) store[name] = []
   axios.patch.mockResolvedValue({ data: {} })
   axios.post.mockResolvedValue({ data: { active: '默认', plan: [] } })
+}
+
+async function expectConfigPatch(count, payload) {
+  await nextTick()
+  await store.flush_config_saves()
+  expect(axios.patch).toHaveBeenCalledTimes(count)
+  expect(axios.patch.mock.lastCall).toStrictEqual([confUrl, payload])
 }
 
 const groups = [
@@ -47,15 +55,13 @@ describe('宿舍隔离配置', () => {
     await nextTick()
     await store.flush_config_saves()
     store.dorm_isolation = structuredClone(groups)
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    expect(axios.patch.mock.lastCall[1]).toEqual({ dorm_isolation: groups })
+    await expectConfigPatch(1, { dorm_isolation: groups })
     expect(store.build_advanced_settings().dorm_isolation).toEqual(groups)
     store.dorm_isolation[0].push('讯使')
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(2))
-    expect(axios.patch.mock.lastCall[1].dorm_isolation[0]).toHaveLength(7)
+    const expanded = [...groups[0], '讯使']
+    await expectConfigPatch(2, { dorm_isolation: [expanded, groups[1]] })
     store.dorm_isolation.splice(1, 1)
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(3))
-    expect(axios.patch.mock.lastCall[1].dorm_isolation).toHaveLength(1)
+    await expectConfigPatch(3, { dorm_isolation: [expanded] })
   })
 
   it('读取已保存分组，旧配置恢复为空分组', async () => {
@@ -81,9 +87,7 @@ it('组内恢复时间差未设置时自动选择默认值，显式值保存并�
   await nextTick()
   await store.flush_config_saves()
   store.group_mood_gap_threshold_minutes = 90
-  await vi.waitFor(() =>
-    expect(axios.patch.mock.lastCall[1]).toEqual({ group_mood_gap_threshold_minutes: 90 })
-  )
+  await expectConfigPatch(1, { group_mood_gap_threshold_minutes: 90 })
   axios.get.mockResolvedValue({ data: response })
   await store.load_config()
   expect(store.group_mood_gap_threshold_minutes).toBeNull()
@@ -101,9 +105,7 @@ it('额外等待上限读取旧值并随修改保存和排班导出', async () =
   await nextTick()
   await store.flush_config_saves()
   store.group_mood_gap_max_extra_wait_hours = 0.5
-  await vi.waitFor(() =>
-    expect(axios.patch.mock.lastCall[1]).toEqual({ group_mood_gap_max_extra_wait_hours: 0.5 })
-  )
+  await expectConfigPatch(1, { group_mood_gap_max_extra_wait_hours: 0.5 })
   axios.get.mockResolvedValue({ data: response })
   await store.load_config()
   expect(store.group_mood_gap_max_extra_wait_hours).toBe(0)
@@ -122,15 +124,9 @@ it('延后回班排除组支持多选、即时保存及排班导出，旧配置�
   await nextTick()
   await store.flush_config_saves()
   store.group_mood_gap_exclusions.push('多绑组')
-  await vi.waitFor(() =>
-    expect(axios.patch.mock.lastCall[1]).toEqual({
-      group_mood_gap_exclusions: ['主表组', '副表组', '多绑组']
-    })
-  )
+  await expectConfigPatch(1, { group_mood_gap_exclusions: ['主表组', '副表组', '多绑组'] })
   store.group_mood_gap_exclusions.splice(0, 2)
-  await vi.waitFor(() =>
-    expect(axios.patch.mock.lastCall[1]).toEqual({ group_mood_gap_exclusions: ['多绑组'] })
-  )
+  await expectConfigPatch(2, { group_mood_gap_exclusions: ['多绑组'] })
   axios.get.mockResolvedValue({ data: response })
   await store.load_config()
   expect(store.group_mood_gap_exclusions).toEqual([])

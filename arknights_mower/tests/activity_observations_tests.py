@@ -282,6 +282,7 @@ def test_maa_award_checks_mission_even_without_optional_rewards(maa_scheduler):
     assert "stage" not in maa_scheduler.display_observations["mission"]
 
 
+@pytest.mark.filterwarnings("error::pytest.PytestUnraisableExceptionWarning")
 def test_registered_maa_callback_cannot_apply_old_run_to_reused_task_id(
     maa_scheduler, monkeypatch
 ):
@@ -290,7 +291,7 @@ def test_registered_maa_callback_cannot_apply_old_run_to_reused_task_id(
     from threading import Event
 
     from arknights_mower.solvers import base_schedule, record
-    from arknights_mower.utils import maa_backup
+    from arknights_mower.utils.maa_backup import maa_in_use
 
     callbacks = []
     inventory_active = Event()
@@ -298,32 +299,36 @@ def test_registered_maa_callback_cannot_apply_old_run_to_reused_task_id(
     monkeypatch.setattr(record, "battle_inventory_active", inventory_active)
     monkeypatch.setattr(base_schedule.config, "stop_maa", Event())
 
-    def engine(asst, path, callback):
+    def engine(*, callback):
         callbacks.append(callback)
-        instance = MagicMock()
-        instance.connect.return_value = True
-        return instance
+        return SimpleNamespace(connect=lambda: True, append_task=lambda kind, params: 1)
 
+    # 只替换 Android SDK，避免首次导入 maa_runtime 时缓存测试版 VerifiedAsst。
     monkeypatch.setenv("MOWER_ANDROID", "1")
-    monkeypatch.setitem(sys.modules, "mower_android.maa", SimpleNamespace(Asst=object))
-    monkeypatch.setattr(maa_backup, "VerifiedAsst", engine)
+    maa = SimpleNamespace(Asst=engine)
+    monkeypatch.setitem(sys.modules, "mower_android", SimpleNamespace(maa=maa))
+    monkeypatch.setitem(sys.modules, "mower_android.maa", maa)
     monkeypatch.setattr(maa_scheduler, "update_maa_navigation", lambda *args: None)
-    maa_scheduler.initialize_maa()
-    maa_scheduler.MAA.append_task.return_value = 1
-    maa_scheduler.append_maa_task("Award")
-    first = callbacks[0]
-    maa_scheduler.release_maa()
-    maa_scheduler.initialize_maa()
-    maa_scheduler.MAA.append_task.return_value = 1
-    maa_scheduler.append_maa_task("Award")
-    current = callbacks[1]
-    payload = json.dumps({"taskchain": "Award", "taskid": 1}).encode()
-    current(10001, payload, None)
-    first(10000, payload, None)
-    assert maa_scheduler.display_observations["mission"]["outcome"] == "running"
-    current(10002, payload, None)
-    assert maa_scheduler.display_observations["mission"]["outcome"] == "checked"
-    maa_scheduler.release_maa()
+    in_use_before = maa_in_use()
+    try:
+        maa_scheduler.initialize_maa()
+        assert maa_in_use()
+        maa_scheduler.append_maa_task("Award")
+        maa_scheduler.release_maa()
+        assert maa_in_use() == in_use_before
+
+        maa_scheduler.initialize_maa()
+        maa_scheduler.append_maa_task("Award")
+        first, current = callbacks
+        payload = json.dumps({"taskchain": "Award", "taskid": 1}).encode()
+        current(10001, payload, None)
+        first(10000, payload, None)
+        assert maa_scheduler.display_observations["mission"]["outcome"] == "running"
+        current(10002, payload, None)
+        assert maa_scheduler.display_observations["mission"]["outcome"] == "checked"
+    finally:
+        maa_scheduler.release_maa()
+    assert maa_in_use() == in_use_before
 
 
 @pytest.mark.parametrize("cancelled", [True, False])

@@ -258,28 +258,27 @@ def test_native_worker_is_reaped_after_owner_becomes_unreachable(installation):
     assert child.poll() is not None
 
 
-def test_shared_leases_allow_instances_and_reject_concurrent_installation(installation):
-    script = (
-        "import sys; from arknights_mower.utils.maa_process import installation_lease; "
-        "lease=installation_lease(sys.argv[1]); print('ready', flush=True); sys.stdin.read()"
-    )
-    child = subprocess.Popen(
-        [sys.executable, "-c", script, str(installation)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    )
-    try:
-        assert child.stdout.readline().rstrip(b"\r\n") == b"ready"
+def test_shared_leases_allow_instances_and_reject_concurrent_installation(
+    installation, tmp_path_factory, monkeypatch
+):
+    from arknights_mower.tests.maa_storage_tests import _shared_installation_reader
+    from arknights_mower.utils import path
+
+    def assert_installation_blocked():
+        with pytest.raises(maa_update.MaaUpdateError, match="其他实例"):
+            with processes.maa_installation_transaction(installation):
+                pytest.fail("installation was admitted during another instance's use")
+
+    data_root = tmp_path_factory.mktemp("maa-data")
+    monkeypatch.setattr(path, "_data_dir", data_root)
+    with _shared_installation_reader(installation, data_root) as child:
         with processes.installation_lease(installation):
-            with pytest.raises(maa_update.MaaUpdateError, match="其他实例"):
-                with processes.maa_installation_transaction(installation):
-                    pytest.fail(
-                        "installation was admitted during another instance's use"
-                    )
-    finally:
+            assert_installation_blocked()
+        assert child.poll() is None
+        assert_installation_blocked()
+        assert child.poll() is None
         child.stdin.close()
-        child.wait(5)
-        child.stdout.close()
+        assert child.wait(timeout=5) == 0
     with processes.maa_installation_transaction(installation):
         pass
 

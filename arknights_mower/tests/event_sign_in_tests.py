@@ -23,8 +23,9 @@ ORIGINAL_STATES = ("claimed", "available", *("locked",) * 5)
 CENTERS = (697, 875, 1051, 1228, 1404, 1581, 1757)
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture(scope="module", autouse=True)
 def release_synthetic_frame_cycles():
+    # The activity fixture releases images per test. Collect remaining cycles once.
     yield
     gc.collect()
 
@@ -190,6 +191,7 @@ def activity(monkeypatch):
         day_script=[],
         day_reads=0,
         day_results=[],
+        scanned_days=set(),
         hide_before_scroll=False,
         missing_day=False,
         change_before_tap=False,
@@ -509,6 +511,7 @@ def activity(monkeypatch):
         positions = vision.day_positions(result, progress)
         cards = []
         for day, point in visible().items():
+            state.scanned_days.add(day)
             observed_day = next(
                 (number for number, position in positions.items() if position == point),
                 None,
@@ -544,6 +547,7 @@ def activity(monkeypatch):
     )
     actions = (
         recog.update,
+        recog.template_match,
         solver.tap,
         solver.swipe,
         solver.swipe_noinertia,
@@ -662,6 +666,8 @@ def test_anonymous_claimed_pages_can_be_scanned_to_the_end_without_card_clicks(
     assert state.phase == "index"
     assert all(point in ((172, 160), (1875, 152)) for point, _ in state.inputs)
     assert len(state.swipes) <= 10
+    assert state.day_results and not any(state.day_results)
+    assert state.scanned_days == set(range(1, 11))
 
 
 def test_anonymous_claimed_page_keeps_its_day_offset_after_one_ineffective_swipe(
@@ -1261,19 +1267,30 @@ def test_failure_during_reward_wait_propagates_without_further_input(activity, f
     assert state.claimed == []
 
 
+@pytest.fixture
+def unavailable_ocr(failure):
+    # Storing the exception on the mock keeps the OCR crop alive via its traceback.
+    def fail(*args, **kwargs):
+        raise failure("OCR service unavailable")
+
+    engine = Mock(side_effect=fail)
+    yield engine
+    # Failed assertions can retain the mock and its image arguments.
+    engine.reset_mock(side_effect=True)
+
+
 @pytest.mark.parametrize("stage", ["initialize", "recognize"])
 @pytest.mark.parametrize("failure", [TimeoutError, RuntimeError, ConnectionError])
 def test_ocr_service_failure_returns_an_unconfirmed_result(
-    activity, monkeypatch, stage, failure
+    activity, monkeypatch, stage, unavailable_ocr
 ):
     solver, state, _ = activity
     name = "initialize_ocr" if stage == "initialize" else "engine"
-    engine = Mock(side_effect=failure("OCR service unavailable"))
-    monkeypatch.setattr(sign_in.rapidocr, name, engine)
+    monkeypatch.setattr(sign_in.rapidocr, name, unavailable_ocr)
 
     assert solver.run() is False
 
-    engine.assert_called_once()
+    unavailable_ocr.assert_called_once()
     assert state.inputs == []
     assert solver.claimed_days == set()
 
@@ -1327,13 +1344,12 @@ def test_navigation_strategy_failure_returns_false(activity):
 @pytest.mark.parametrize("stage", ["initialize", "recognize"])
 @pytest.mark.parametrize("failure", [TimeoutError, RuntimeError, ConnectionError])
 def test_daily_dispatch_rechecks_after_the_ocr_service_recovers(
-    activity, monkeypatch, stage, failure
+    activity, monkeypatch, stage, unavailable_ocr
 ):
     solver, state, _ = activity
     name = "initialize_ocr" if stage == "initialize" else "engine"
     original = getattr(sign_in.rapidocr, name)
-    engine = Mock(side_effect=failure("OCR service unavailable"))
-    monkeypatch.setattr(sign_in.rapidocr, name, engine)
+    monkeypatch.setattr(sign_in.rapidocr, name, unavailable_ocr)
     scheduler, factory, saved = daily_scheduler(monkeypatch, solver)
 
     assert scheduler.event_sign_in_plan_solver() is False
@@ -1341,7 +1357,7 @@ def test_daily_dispatch_rechecks_after_the_ocr_service_recovers(
     assert scheduler.daily_event_sign_in == date(2026, 10, 24)
     solver.run.assert_called_once_with()
     factory.assert_called_once_with(scheduler.device, scheduler.recog)
-    engine.assert_called_once()
+    unavailable_ocr.assert_called_once()
     saved.assert_called_once_with()
     assert state.inputs == []
 

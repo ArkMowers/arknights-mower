@@ -279,6 +279,37 @@ describe('configuration catalog', () => {
     )
   })
 
+  it('checks availability for the current instance even after a matching row was found', () => {
+    const query = '恢复当前配置'
+    const rows = searchConfiguration(query, direct)
+    expect(rows).toEqual([
+      expect.objectContaining({
+        kind: 'row',
+        to: '/settings/data#backup',
+        focus: query
+      })
+    ])
+    expect(searchConfiguration(query, relay)).toEqual([
+      expect.objectContaining({
+        kind: 'group',
+        to: '/settings/data#backup',
+        title: '完整备份与恢复'
+      })
+    ])
+    expect(searchConfiguration(query, managed)).toEqual([])
+    expect(searchConfiguration(query, direct)).toEqual(rows)
+  })
+
+  it('keeps aliases, compatibility characters and word boundaries across queries', () => {
+    expect(searchConfiguration('　ＭａＡ　更新 ', direct)).toEqual(
+      searchConfiguration('maa 更新', direct)
+    )
+    expect(searchConfiguration('五星  公招', direct).map(({ id }) => id)).toEqual(['recruit'])
+    expect(searchConfiguration('五星+公招', direct)).toEqual([])
+    expect(searchConfiguration('触摸', direct)).toEqual(searchConfiguration('触控', direct))
+    expect(searchConfiguration('　\n', direct)).toEqual([])
+  })
+
   it('points every searchable group at an anchor that a settings component renders', () => {
     const sources = Object.values({
       ...import.meta.glob('./sections/*.vue', { query: '?raw', import: 'default', eager: true }),

@@ -1,21 +1,18 @@
 """Fixed mastery handoffs share run-order collision handling without being accelerated."""
 
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import mastery_support_state as state  # noqa: E402
-from arknights_mower.solvers import mastery_support_swap as swap_runtime  # noqa: E402
-from arknights_mower.tests.mastery_scheduling_fixtures import (  # noqa: E402
+from arknights_mower.solvers import mastery_support_state as state
+from arknights_mower.solvers import mastery_support_swap as swap_runtime
+from arknights_mower.tests.mastery_scheduling_fixtures import (
     clock as clock,  # noqa: E402
 )
-from arknights_mower.tests.mastery_support_fixtures import stat  # noqa: E402
-from arknights_mower.utils.mastery_optimizer import stage_route  # noqa: E402
-from arknights_mower.utils.mastery_support_types import StageSpec  # noqa: E402
+from arknights_mower.tests.mastery_support_fixtures import stat
+from arknights_mower.utils.mastery_optimizer import stage_route
+from arknights_mower.utils.mastery_support_types import StageSpec
 
 
 @pytest.mark.parametrize("central", [0, 5])

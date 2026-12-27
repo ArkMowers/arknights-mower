@@ -1,17 +1,46 @@
+import { setImmediate } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import axios from 'axios'
 import { useConfigStore } from './config'
-import { performanceProfile } from '../utils/performanceProfile'
 
-vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
+vi.mock('axios', () => ({
+  default: {
+    get: vi.fn(),
+    patch: vi.fn(),
+    // 未指定当前周计划的旧配置会在加载时登记默认方案。
+    post: vi.fn(async (url, { active, plan }) => {
+      expect(url).toBe(`${import.meta.env.VITE_HTTP_URL}/weekly-plans/active`)
+      expect(active).toBe('默认')
+      return { data: { active, plan } }
+    })
+  }
+}))
+const confUrl = `${import.meta.env.VITE_HTTP_URL}/conf`
 let pinia
 let store
 afterEach(() => {
   store?.$dispose()
-  vi.clearAllMocks()
+  vi.resetAllMocks()
 })
+
+async function expectConfigPatch(count, payload) {
+  await nextTick()
+  await store.flush_config_saves()
+  expect(axios.patch).toHaveBeenCalledTimes(count)
+  expect(axios.patch.mock.lastCall).toStrictEqual([confUrl, payload])
+}
+
+function holdNextPatch() {
+  const entered = Promise.withResolvers()
+  const response = Promise.withResolvers()
+  axios.patch.mockImplementationOnce(() => {
+    entered.resolve()
+    return response.promise
+  })
+  return { entered: entered.promise, respond: response.resolve }
+}
 
 it('loads and saves an explicit empty long-task week without restoring daily windows', async () => {
   pinia = createPinia()
@@ -23,13 +52,12 @@ it('loads and saves an explicit empty long-task week without restoring daily win
   store = app.runWithContext(() => useConfigStore())
   for (const name of ['reload_room', 'maa_mall_buy', 'maa_mall_blacklist']) store[name] = []
   const windows = [{ start: '22:00', end: '2:00', weekdays: [4, 6] }]
-  axios.get.mockResolvedValue({
-    data: {
-      ...store.build_config(),
-      maa_weekly_plan_active: '默认',
-      maa_long_task_weekly_windows: windows
-    }
-  })
+  const response = {
+    ...store.build_config(),
+    maa_weekly_plan_active: '默认',
+    maa_long_task_weekly_windows: windows
+  }
+  axios.get.mockResolvedValue({ data: response })
   await store.load_config()
   expect(store.maa_long_task_weekly_windows).toEqual(windows)
   axios.patch.mockResolvedValue({ data: {} })
@@ -37,16 +65,10 @@ it('loads and saves an explicit empty long-task week without restoring daily win
   await nextTick()
   await store.flush_config_saves()
   store.maa_long_task_weekly_windows = []
-  await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-  expect(axios.patch.mock.calls[0][1]).toEqual({ maa_long_task_weekly_windows: [] })
+  await expectConfigPatch(1, { maa_long_task_weekly_windows: [] })
   loaded.value = false
-  axios.get.mockResolvedValue({
-    data: {
-      ...store.build_config(),
-      maa_weekly_plan_active: '默认',
-      maa_long_task_weekly_windows: []
-    }
-  })
+  store.maa_long_task_weekly_windows = windows
+  axios.get.mockResolvedValue({ data: { ...response, ...axios.patch.mock.lastCall[1] } })
   await store.load_config()
   expect(store.maa_long_task_weekly_windows).toEqual([])
 })
@@ -88,8 +110,7 @@ describe('workshop config autosave', () => {
     await nextTick()
     await store.flush_config_saves()
     store.maa_growth_enable = true
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    expect(axios.patch.mock.calls[0][1]).toEqual({ maa_growth_enable: true })
+    await expectConfigPatch(1, { maa_growth_enable: true })
     expect(store.enable_mastery).toBe(true)
     expect(store.build_config().maa_growth_enable).toBe(true)
     loaded.value = false
@@ -127,8 +148,7 @@ describe('workshop config autosave', () => {
     await nextTick()
     await store.flush_config_saves()
     store.mastery_consecutive_skills = true
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    expect(axios.patch.mock.calls[0][1]).toEqual({ mastery_consecutive_skills: true })
+    await expectConfigPatch(1, { mastery_consecutive_skills: true })
     expect(store.assistant_follows_schedule).toBe(false)
     loaded.value = false
   })
@@ -172,16 +192,11 @@ describe('workshop config autosave', () => {
     await nextTick()
     await store.flush_config_saves()
     store.medicine_expire_days = 3
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    expect(axios.patch.mock.calls[0][1]).toEqual({ medicine_expire_days: 3 })
-    await store.flush_config_saves()
+    await expectConfigPatch(1, { medicine_expire_days: 3 })
     store.medicine_use_all_date = '2026-11-24'
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(2))
-    expect(axios.patch.mock.calls[1][1]).toEqual({ medicine_use_all_date: '2026-11-24' })
-    await store.flush_config_saves()
+    await expectConfigPatch(2, { medicine_use_all_date: '2026-11-24' })
     store.medicine_use_all_date = null
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(3))
-    expect(axios.patch.mock.calls[2][1]).toEqual({ medicine_use_all_date: null })
+    await expectConfigPatch(3, { medicine_use_all_date: null })
     loaded.value = false
   })
 
@@ -202,8 +217,7 @@ describe('workshop config autosave', () => {
     await nextTick()
     await store.flush_config_saves()
     store.automatic_rescue_enable = true
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    expect(axios.patch.mock.calls[0][1]).toEqual({ automatic_rescue_enable: true })
+    await expectConfigPatch(1, { automatic_rescue_enable: true })
     loaded.value = false
   })
 
@@ -227,17 +241,10 @@ describe('workshop config autosave', () => {
     await store.flush_config_saves()
     expect(axios.patch).not.toHaveBeenCalled()
     store.workshop_protect_t2_device_rock = true
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    expect(axios.patch.mock.calls[0][1]).toMatchObject({
-      workshop_protect_t2_device_rock: true
-    })
+    await expectConfigPatch(1, { workshop_protect_t2_device_rock: true })
     store.workshop_t1_reserve = 0
     store.workshop_t2_reserve = 230
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(2))
-    expect(axios.patch.mock.calls[1][1]).toEqual({
-      workshop_t1_reserve: 0,
-      workshop_t2_reserve: 230
-    })
+    await expectConfigPatch(2, { workshop_t1_reserve: 0, workshop_t2_reserve: 230 })
     loaded.value = false
   })
 
@@ -261,10 +268,7 @@ describe('workshop config autosave', () => {
     await store.flush_config_saves()
     expect(axios.patch).not.toHaveBeenCalled()
     store.fodder_operators = ['红']
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    expect(axios.patch.mock.calls[0][1]).toMatchObject({
-      fodder_operators: ['红']
-    })
+    await expectConfigPatch(1, { fodder_operators: ['红'] })
     loaded.value = false
   })
 
@@ -278,43 +282,43 @@ describe('workshop config autosave', () => {
     store = app.runWithContext(() => useConfigStore())
     for (const name of ['reload_room', 'maa_mall_buy', 'maa_mall_blacklist']) store[name] = []
     store.workshop_settings = [{ operator: '赫拉格', source: 'mastery' }]
-    const replies = []
-    axios.patch.mockImplementation(
-      (url, sent) =>
-        new Promise((resolve) => {
-          replies.push(() =>
-            resolve({
-              data: {
-                workshop_manual_settings: sent.workshop_manual_settings,
-                workshop_manual_revision: sent.workshop_manual_settings_revision + 1,
-                workshop_settings: [{ operator: '赫拉格', source: 'mastery' }],
-                workshop_generation: 1
-              }
-            })
-          )
-        })
-    )
+    axios.patch.mockResolvedValue({ data: {} })
     loaded.value = true
     await nextTick()
     await store.flush_config_saves()
     expect(axios.patch).not.toHaveBeenCalled()
+
+    const first = [{ operator: '空爆', items: [] }]
+    const latest = [...first, { operator: '月见夜', items: [] }]
+    const firstPatch = { workshop_manual_settings: first, workshop_manual_settings_revision: 0 }
+    const reply = (settings, revision) => ({
+      data: {
+        workshop_manual_settings: structuredClone(settings),
+        workshop_manual_revision: revision,
+        workshop_settings: [{ operator: '赫拉格', source: 'mastery' }],
+        workshop_generation: 1
+      }
+    })
+    const pending = holdNextPatch()
+    axios.patch.mockResolvedValueOnce(reply(latest, 2))
     store.workshop_manual_settings.push({ operator: '空爆', items: [] })
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    store.workshop_manual_settings.push({ operator: '月见夜', items: [] })
-    await nextTick()
-    replies.shift()()
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(2))
-    const sent = axios.patch.mock.calls[1][1]
-    expect(sent.workshop_manual_settings).toEqual([
-      { operator: '空爆', items: [] },
-      { operator: '月见夜', items: [] }
+    await pending.entered
+    try {
+      store.workshop_manual_settings.push({ operator: '月见夜', items: [] })
+      // 让监听器及其排队的微任务运行，首个请求仍在等回执。
+      await setImmediate()
+      expect(axios.patch.mock.calls).toStrictEqual([[confUrl, firstPatch]])
+    } finally {
+      pending.respond(reply(first, 1))
+      await store.flush_config_saves()
+    }
+    expect(axios.patch.mock.calls).toStrictEqual([
+      [confUrl, firstPatch],
+      [confUrl, { workshop_manual_settings: latest, workshop_manual_settings_revision: 1 }]
     ])
-    expect(sent.workshop_manual_settings_revision).toBe(1)
-    expect(sent).not.toHaveProperty('workshop_settings')
-    expect(sent).not.toHaveProperty('workshop_manual_backup')
-    loaded.value = false
-    axios.patch.mockResolvedValue({ data: {} })
-    replies.shift()()
+    expect(store.workshop_manual_settings).toEqual(latest)
+    expect(store.workshop_manual_settings_revision).toBe(2)
+    expect(store.workshop_settings).toEqual([{ operator: '赫拉格', source: 'mastery' }])
   })
 })
 
@@ -528,24 +532,22 @@ describe('low frame rate adaptation', () => {
     axios.patch.mockResolvedValue({ data: {} })
     await store.load_config()
     expect(store.low_frame_rate_mode).toBe(expected)
-    const initialMode = store.performance_mode
-    expect(initialMode).toBe('auto')
-    expect(store.build_config().low_frame_rate_mode).toBe(
-      performanceProfile(initialMode, platform).lowFrameRateMode
-    )
+    expect(store.performance_mode).toBe('auto')
+    expect(store.build_config().low_frame_rate_mode).toBe(false)
     loaded.value = true
     await nextTick()
     await store.flush_config_saves()
     expect(axios.patch).not.toHaveBeenCalled()
     store.performance_mode = 'medium'
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    const savedValue = performanceProfile(store.performance_mode, platform).lowFrameRateMode
-    expect(store.build_config().low_frame_rate_mode).toBe(savedValue)
+    await expectConfigPatch(1, { performance_mode: 'medium', low_frame_rate_mode: true })
+    expect(store.build_config().low_frame_rate_mode).toBe(true)
     loaded.value = false
-    response.performance_mode = store.performance_mode
-    response.low_frame_rate_mode = store.build_config().low_frame_rate_mode
+    store.performance_mode = 'auto'
+    store.low_frame_rate_mode = false
+    axios.get.mockResolvedValue({ data: { ...response, ...axios.patch.mock.lastCall[1] } })
     await store.load_config()
-    expect(store.low_frame_rate_mode).toBe(savedValue)
+    expect(store.performance_mode).toBe('medium')
+    expect(store.low_frame_rate_mode).toBe(true)
   })
 
   it('loads and saves stage plan and mall settings with backward-compatible defaults', async () => {
@@ -811,10 +813,10 @@ describe('各组心情阈值保存', () => {
       await nextTick()
       await store.flush_config_saves()
       store.group_resting_thresholds = { 主表组: 0.5 }
-      await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-      expect(axios.patch.mock.lastCall[1]).toEqual({ group_resting_thresholds: { 主表组: 0.5 } })
+      await expectConfigPatch(1, { group_resting_thresholds: { 主表组: 0.5 } })
       const settings = store.build_advanced_settings()
       store.group_resting_thresholds.主表组 = 0.35
+      await expectConfigPatch(2, { group_resting_thresholds: { 主表组: 0.35 } })
       expect(settings.group_resting_thresholds).toEqual({ 主表组: 0.5 })
       expect(store.build_config().group_resting_thresholds).toEqual({ 主表组: 0.35 })
       expect(response.group_resting_thresholds).toEqual(thresholds)
@@ -844,43 +846,42 @@ describe('standalone web access settings', () => {
 
   it('saves only confirmed access fields and preserves concurrent window edits', async () => {
     await setup()
-    let complete
-    axios.patch.mockImplementationOnce(() => new Promise((resolve) => (complete = resolve)))
-    const saving = store.save_web_access({ port: 58010, token: 'synthetic-fixed-token' })
-    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-    expect(store.webview.token).toBe('')
-    expect(axios.patch.mock.calls[0][1]).toEqual({
-      webview: { port: 58010, token: 'synthetic-fixed-token' }
-    })
-    store.webview.scale = 1.25
-    await nextTick()
-    complete({ data: {} })
-    await saving
-    await nextTick()
-    await store.flush_config_saves()
-    expect(store.webview).toEqual({
-      port: 58010,
-      token: 'synthetic-fixed-token',
-      scale: 1.25,
-      tray: true
-    })
-    expect(axios.patch.mock.calls[1][1]).toEqual({ webview: { scale: 1.25 } })
-    expect(axios.patch).toHaveBeenCalledTimes(2)
+    const pending = holdNextPatch()
+    const access = { port: 58010, token: 'synthetic-fixed-token' }
+    const saving = store.save_web_access({ ...access })
+    await pending.entered
+    try {
+      expect(store.webview).toMatchObject({ port: 58000, token: '' })
+      store.webview.scale = 1.25
+      await setImmediate()
+      expect(axios.patch.mock.calls).toStrictEqual([[confUrl, { webview: access }]])
+    } finally {
+      pending.respond({ data: {} })
+      await saving
+      await nextTick()
+      await store.flush_config_saves()
+    }
+    expect(store.webview).toEqual({ ...access, scale: 1.25, tray: true })
+    expect(axios.patch.mock.calls).toStrictEqual([
+      [confUrl, { webview: access }],
+      [confUrl, { webview: { scale: 1.25 } }]
+    ])
   })
 
   it('does not apply or silently retry a failed access draft during later autosaves', async () => {
     await setup()
+    const access = { port: 58010, token: 'synthetic-token' }
     axios.patch.mockRejectedValueOnce(new Error('offline'))
-    await expect(store.save_web_access({ port: 58010, token: 'synthetic-token' })).rejects.toThrow(
-      'offline'
-    )
+    await expect(store.save_web_access({ ...access })).rejects.toThrow('offline')
     expect(store.webview).toMatchObject({ port: 58000, token: '' })
     store.webview.scale = 1.5
-    await nextTick()
-    await store.flush_config_saves()
-    expect(axios.patch.mock.calls[1][1]).toEqual({ webview: { scale: 1.5 } })
-    await store.save_web_access({ port: 58010, token: 'synthetic-token' })
+    await expectConfigPatch(2, { webview: { scale: 1.5 } })
+    expect(axios.patch.mock.calls[0]).toStrictEqual([confUrl, { webview: access }])
+    await store.save_web_access({ ...access })
+    await expectConfigPatch(3, { webview: access })
+    expect(store.webview).toMatchObject(access)
     await store.save_web_access({ port: 0, token: '' })
+    await expectConfigPatch(4, { webview: { port: 0, token: '' } })
     expect(store.webview).toMatchObject({ port: 0, token: '' })
   })
 

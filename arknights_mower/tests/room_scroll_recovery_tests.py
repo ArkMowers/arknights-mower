@@ -1,6 +1,5 @@
 """断线弹窗或无效滚动不能把房间读取困在固定像素 while 循环中。"""
 
-import sys
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -10,14 +9,12 @@ import cv2
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", Mock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.tests import room_occupancy_tests  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.operators import Operator, Operators  # noqa: E402
-from arknights_mower.utils.recognize import RecognizeError  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.tests import room_occupancy_tests
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.operators import Operator, Operators
+from arknights_mower.utils.recognize import RecognizeError
 
 
 @pytest.fixture(autouse=True)

@@ -4,6 +4,7 @@ import copy
 import json
 import os
 import pickle
+import re
 import sqlite3
 import traceback
 from contextlib import closing, contextmanager
@@ -1004,31 +1005,39 @@ def load_state(*, strict=False):
 
 
 def clear_data(date_time):
+    """清理已有心情记录，提交失败时由调用方报告错误。"""
+    path = get_path("@app/tmp/data.db")
     try:
-        with _conn() as connection:
-            cursor = connection.cursor()
+        path.stat()
+    except FileNotFoundError:
+        return
 
-            # Ensure date_time is in the correct format
-            if isinstance(date_time, datetime):
-                date_time_str = date_time.strftime("%Y-%m-%d %H:%M:%S")
-            else:
-                date_time_str = date_time
+    # 同一时刻可能写成整秒或不同位数的小数。严格小于最短表示才算早于截止时间。
+    if isinstance(date_time, datetime):
+        date_time = date_time.isoformat(" ", "microseconds").rstrip("0").rstrip(".")
 
-            # Execute the DELETE statement with parameterized query
-            cursor.execute(
-                "DELETE FROM agent_action WHERE `current_time` < ?", (date_time_str,)
-            )
-            connection.commit()
-        logger.info(f"已删除 早于 {date_time_str} 的干员心情记录")
-
-    except sqlite3.Error as e:
-        logger.error(f"SQLite error: {e}")
+    # 清理请求持有配置锁，遇到占用立即返回。只打开现有库，不在清理时触发建表迁移。
+    with (
+        closing(
+            sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True, timeout=0)
+        ) as db,
+        db,
+    ):
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_action'"
+        ).fetchone():
+            return
+        db.execute(
+            "DELETE FROM agent_action WHERE agent_action.current_time < ?", (date_time,)
+        )
+    logger.info("已删除早于 %s 的干员心情记录", date_time)
 
 
 def _mood_report_bindings():
     """Collect shared report memberships from saved main and backup plans."""
     memberships = {}
-    plans = [config.plan.plan1, *(backup.plan for backup in config.plan.backup_plans)]
+    saved_plan = config.plan
+    plans = [saved_plan.plan1, *(backup.plan for backup in saved_plan.backup_plans)]
     for plan in plans:
         for _, facility in plan:
             if facility is None:
@@ -1047,135 +1056,167 @@ def _mood_report_bindings():
     return memberships
 
 
+_MOOD_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}"
+)
+
+
+def _mood_timestamp(value):
+    # 标准写入格式走快速解析。旧记录仍按原格式检查，拒绝时区、缺失小数等输入。
+    if _MOOD_TIMESTAMP.fullmatch(value):
+        return datetime.fromisoformat(value)
+    return datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f")
+
+
+def _mood_report_members(bindings):
+    favorite = config.conf.favorite
+    names = favorite.split(",") if favorite else []
+    names = tuple(dict.fromkeys([*names, *bindings]))
+    extra = " UNION SELECT ?" * len(names)
+    members = f"""
+        SELECT DISTINCT b.name
+        FROM agent_action b
+        WHERE b.current_time >= DATE(?1, '-7 day', 'localtime')
+          AND b.is_high = 1 AND b.current_room NOT LIKE 'dormitory%'
+        UNION SELECT '菲亚梅塔' AS name
+        {extra}
+    """
+    # SQLite 先在 UTC 上减去一周或一个月，再换算到本地日期。整份报表共用同一时刻。
+    now = datetime.now().astimezone(pytz.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return members, (now, *names)
+
+
+class _WorkRestHistory:
+    """仅在合并报表计算工休比期间提供本次读取的记录。"""
+
+    def __init__(self):
+        from contextvars import ContextVar
+
+        self._rows = ContextVar("work_rest_history", default=None)
+
+    def take(self):
+        # 统计期间如有嵌套调用，应重新读取它自己的历史。
+        rows = self._rows.get()
+        if rows is not None:
+            self._rows.set(None)
+        return rows
+
+    def ratios(self, rows):
+        token = self._rows.set(rows)
+        try:
+            return get_work_rest_ratios()
+        finally:
+            self._rows.reset(token)
+
+
+_work_rest_history = _WorkRestHistory()
+
+
 def get_work_rest_ratios():
-    # TODO 整理数据计算工休比
-    favorite = [] if config.conf.favorite == "" else config.conf.favorite.split(",")
-    favorite = list(dict.fromkeys([*favorite, *_mood_report_bindings()]))
-    sel = "".join(
-        """
-            UNION
-            SELECT ? AS name
-        """
-        for _ in favorite
-    )
-    try:
-        # 查询数据
-        data = _fetchall(
-            """
-                        SELECT a.*
-                        FROM agent_action a
-                        JOIN (
-                            SELECT DISTINCT b.name
-                            FROM agent_action b
-                            WHERE b.current_time >= DATE('now', '-7 day', 'localtime')
-                            AND b.is_high = 1 AND b.current_room NOT LIKE 'dormitory%'
-                            UNION
-                            SELECT '菲亚梅塔' AS name
-                       """
-            + sel
-            + """
-                        ) AS subquery ON a.name = subquery.name
-                        WHERE a.current_time >= DATE('now', '-1 month', 'localtime')
-                        ORDER BY a.current_time;
-                       """,
-            *favorite,
-        )
-    except sqlite3.Error:
-        data = []
-    processed_data = {}
-    grouped_data = {}
-    for row in data:
-        name = row[0]
-        current_room = row[2]
-        current_time = row[6]  # Assuming index 6 is the current_time column
-        agent = grouped_data.get(
-            name,
-            {
-                "agent_data": [
-                    {"current_time": current_time, "current_room": current_room}
-                ],
-                "difference": [],
-            },
-        )
-        difference = {
-            "time_diff": calculate_time_difference(
-                agent["agent_data"][-1]["current_time"], current_time
-            ),
-            "current_room": agent["agent_data"][-1]["current_room"],
-        }
-        agent["agent_data"].append(
-            {"current_time": current_time, "current_room": current_room}
-        )
-        agent["difference"].append(difference)
-        grouped_data[name] = agent
-    for name in grouped_data:
-        work_time = 0
-        rest_time = 0
-        for difference in grouped_data[name]["difference"]:
-            if difference["current_room"].startswith("dormitory"):
-                rest_time += difference["time_diff"]
-            else:
-                work_time += difference["time_diff"]
-        processed_data[name] = {
+    rows = _work_rest_history.take()
+    if rows is not None:
+        data = ((row[0], row[2], row[6]) for row in rows)
+    else:
+        members, params = _mood_report_members(_mood_report_bindings())
+        try:
+            data = _fetchall(
+                f"""
+                SELECT a.name, a.current_room, a.current_time
+                FROM agent_action a JOIN ({members}) m ON a.name = m.name
+                WHERE a.current_time >= DATE(?1, '-1 month', 'localtime')
+                ORDER BY a.current_time, a.name, a.rowid
+                """,
+                *params,
+            )
+        except sqlite3.Error:
+            logger.exception("工休统计读取失败")
+            return {}
+    previous = {}
+    totals = {}
+    for name, room, timestamp in data:
+        current = _mood_timestamp(timestamp)
+        last_time, last_room = previous.get(name, (current, room))
+        elapsed = (current - last_time).total_seconds()
+        durations = totals.setdefault(name, [0, 0])
+        if last_room.startswith("dormitory"):
+            durations[0] += elapsed
+        else:
+            durations[1] += elapsed
+        previous[name] = (current, room)
+
+    return {
+        name: {
             "labels": ["休息时间", "工作时间"],
-            "datasets": [{"data": [rest_time, work_time]}],
+            "datasets": [{"data": durations}],
         }
+        for name, durations in totals.items()
+    }
 
-    return processed_data
 
-
-# 整理心情曲线
 def get_mood_ratios(*, include_work_rest=True):
     bindings = _mood_report_bindings()
-    favorite = [] if config.conf.favorite == "" else config.conf.favorite.split(",")
-    favorite = list(dict.fromkeys([*favorite, *bindings]))
-    sel = "".join(
-        """
-            UNION
-            SELECT ? AS name
-        """
-        for _ in favorite
-    )
+    members, params = _mood_report_members(bindings)
     try:
         columns = {row[1] for row in _fetchall("PRAGMA table_info(agent_action)")}
-        # 查询数据（筛掉宿管和替班组的数据）
-        data = _fetchall(
-            """
-                       SELECT a.*
-                        FROM agent_action a
-                        JOIN (
-                            SELECT DISTINCT b.name
-                            FROM agent_action b
-                            WHERE b.current_time >= DATE('now', '-7 day', 'localtime')
-                            AND b.is_high = 1 AND b.current_room NOT LIKE 'dormitory%'
-                            UNION
-                            SELECT '菲亚梅塔' AS name
-                       """
-            + sel
-            + """
-                        ) AS subquery ON a.name = subquery.name
-                        WHERE a.current_time >= DATE('now', '-7 day', 'localtime')
-                        AND
-            """
-            + mood_curve_filter(columns)
-            + """
-                        ORDER BY a.agent_group DESC, a.current_time;
-
-        """,
-            *favorite,
-        )
+        curve = mood_curve_filter(columns)
+        if include_work_rest:
+            related = "a.related_operator" if "related_operator" in columns else "NULL"
+            event = "a.mood_event" if "mood_event" in columns else "NULL"
+            # 同一条语句读取月度原始记录，只给周内记录计算曲线标记。
+            # 更早的记录先从索引取行号，再按行号读表，避免按姓名反复跳读。
+            data = _fetchall(
+                f"""
+                SELECT * FROM (
+                    WITH members AS ({members})
+                    SELECT a.name AS operator_name, {curve} AS on_curve,
+                           a.current_room, a.rowid AS observation_id,
+                           a.agent_group, a.mood, a.current_time AS observed_at,
+                           {related}, {event}
+                    FROM agent_action a JOIN members m ON a.name = m.name
+                    WHERE a.current_time >= DATE(?1, '-7 day', 'localtime')
+                    UNION ALL
+                    SELECT h.name, 0, h.current_room, h.rowid,
+                           NULL, NULL, h.current_time, NULL, NULL
+                    FROM agent_action h
+                    WHERE h.rowid IN (
+                        SELECT a.rowid
+                        FROM agent_action a JOIN members m ON a.name = m.name
+                        WHERE a.current_time >= DATE(?1, '-1 month', 'localtime')
+                          AND a.current_time < DATE(?1, '-7 day', 'localtime')
+                    )
+                )
+                ORDER BY observed_at, operator_name, observation_id
+                """,
+                *params,
+            )
+        else:
+            data = _fetchall(
+                f"""
+                SELECT a.*
+                FROM agent_action a JOIN ({members}) m ON a.name = m.name
+                WHERE a.current_time >= DATE(?1, '-7 day', 'localtime')
+                  AND {curve}
+                ORDER BY a.agent_group DESC, a.current_time, a.name, a.rowid
+                """,
+                *params,
+            )
     except sqlite3.Error:
-        data = []
+        if include_work_rest:
+            raise
+        logger.exception("心情曲线读取失败")
+        return []
 
-    work_rest_data_ratios = get_work_rest_ratios() if include_work_rest else None
+    if include_work_rest:
+        work_rest_data_ratios = _work_rest_history.ratios(data)
+        # 同组首人决定工休数据。稳定排序保留与仅曲线查询一致的时间、姓名、行号顺序。
+        data = [row for row in data if row[1]]
+        data.sort(key=lambda row: (row[4] is not None, row[4]), reverse=True)
     grouped_data = {}
     grouped_work_rest_data = {}
     for row in data:
-        timestamp_datetime = datetime.strptime(
-            row[6], "%Y-%m-%d %H:%M:%S.%f"
-        )  # Assuming 'current_time' is at index 6
-        # 创建 Luxon 格式的字符串
-        current_time = f"{timestamp_datetime.year:04d}-{timestamp_datetime.month:02d}-{timestamp_datetime.day:02d}T{timestamp_datetime.hour:02d}:{timestamp_datetime.minute:02d}:{timestamp_datetime.second:02d}.{timestamp_datetime.microsecond:06d}+08:00"
+        current_time = (
+            _mood_timestamp(row[6]).isoformat(timespec="microseconds") + "+08:00"
+        )
 
         mood_label = row[0]  # Assuming 'name' is at index 0
         mood_value = row[5]  # Assuming 'mood' is at index 5
@@ -1217,14 +1258,6 @@ def get_mood_ratios(*, include_work_rest=True):
             group["workRestData"] = grouped_work_rest_data[group_name]
         formatted_data.append(group)
     return formatted_data
-
-
-def calculate_time_difference(start_time, end_time):
-    time_format = "%Y-%m-%d %H:%M:%S.%f"
-    start_datetime = datetime.strptime(start_time, time_format)
-    end_datetime = datetime.strptime(end_time, time_format)
-    time_difference = end_datetime - start_datetime
-    return time_difference.total_seconds()
 
 
 def save_trading_info(func):

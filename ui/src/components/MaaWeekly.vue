@@ -953,6 +953,7 @@ function cancelCopyDialogLongPress() {
     :is(th, td):last-child {
       width: auto;
       min-width: 0;
+      height: auto;
       padding: 0;
       border-top: 0;
       background: none;

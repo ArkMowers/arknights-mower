@@ -5,6 +5,7 @@ import axios from 'axios'
 import { useConfigStore } from './config'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
+const confUrl = `${import.meta.env.VITE_HTTP_URL}/conf`
 let store
 let loaded
 
@@ -32,11 +33,16 @@ it('saves the mastery screenshot choice independently and retains it when automa
   await nextTick()
   await store.flush_config_saves()
   store.save_mastery_screenshots = true
-  await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledOnce())
-  expect(axios.patch.mock.lastCall[1]).toEqual({ save_mastery_screenshots: true })
+  await nextTick()
+  await store.flush_config_saves()
+  expect(axios.patch.mock.calls).toStrictEqual([[confUrl, { save_mastery_screenshots: true }]])
   store.enable_mastery = false
-  await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(2))
-  expect(axios.patch.mock.lastCall[1]).toEqual({ enable_mastery: false })
+  await nextTick()
+  await store.flush_config_saves()
+  expect(axios.patch.mock.calls).toStrictEqual([
+    [confUrl, { save_mastery_screenshots: true }],
+    [confUrl, { enable_mastery: false }]
+  ])
   expect(store.build_config().save_mastery_screenshots).toBe(true)
 })
 

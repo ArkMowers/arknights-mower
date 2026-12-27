@@ -182,7 +182,7 @@ def sync_group_tasks(solver, *, now=None):
 
 def filter_held_returns(data, tasks):
     """只裁剪未开始的派生回班；协调回班及已开始的交接保持原责任。"""
-    from arknights_mower.utils.scheduler_task import TaskTypes
+    from arknights_mower.utils.scheduler_task import TaskTypes, remove_queued_task
 
     held = held_rest_groups(data)
     if not held:
@@ -222,7 +222,7 @@ def filter_held_returns(data, tasks):
             if all(name == "Current" for name in row):
                 del task.plan[room]
         if not task.plan:
-            tasks.remove(task)
+            remove_queued_task(tasks, task)
         else:
             for field in (
                 "backup_shift_intent",

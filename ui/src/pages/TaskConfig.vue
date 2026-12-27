@@ -496,6 +496,7 @@ onBeforeUnmount(() => {
           <section
             v-for="page in pages"
             :key="page.task.id"
+            v-memo="[page, current === page.task.id, context, mounted.includes(page.task.id)]"
             :ref="sectionRef(page.task.id)"
             class="task-page"
             :class="{ 'task-page--current': current === page.task.id }"

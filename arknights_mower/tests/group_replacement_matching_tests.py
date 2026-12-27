@@ -1,20 +1,17 @@
 """共享替班冲突不能阻止已有完整替班方案的整组下班。"""
 
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.exhaust_replacement import plan_exhaust_support  # noqa: E402
-from arknights_mower.utils.log import logger  # noqa: E402
-from arknights_mower.utils.operators import Operator, Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.scheduler_task import try_reorder  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.utils import config
+from arknights_mower.utils.exhaust_replacement import plan_exhaust_support
+from arknights_mower.utils.log import logger
+from arknights_mower.utils.operators import Operator, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.scheduler_task import try_reorder
 
 MEMBERS = ["令", "絮雨", "黑键", "迷迭香", "苍苔"]
 

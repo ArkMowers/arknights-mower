@@ -28,7 +28,6 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket.socket, "connect_ex", forbidden)
     monkeypatch.setattr(subprocess, "Popen", forbidden)
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
     main = importlib.import_module("arknights_mower.__main__")
     server = importlib.import_module("server")
     record = importlib.import_module("arknights_mower.solvers.record")

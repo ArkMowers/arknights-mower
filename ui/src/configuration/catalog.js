@@ -1,7 +1,7 @@
 // 任务配置与设置两个页面共用的目录。
 // 任务配置回答“Mower 做什么、什么时候做、怎么做”，设置回答“Mower 怎样连接和运行、自身如何表现”。
 // 每个条目有稳定的 id（侧栏快捷入口等已保存的偏好使用）和页面地址中的 path。
-import { matchesSettingsSearch } from '@/utils/settingsSearch'
+import { createSettingsMatcher, settingsSearchText } from '@/utils/settingsSearch'
 import { localMumuSettings } from '@/utils/deviceSettings'
 
 export const TASKS_PATH = '/tasks'
@@ -890,13 +890,43 @@ export function sectionAvailability(id, context) {
 
 const groupTitle = (groups, id) => groups.find((group) => group.id === id)?.title ?? ''
 
+// 目录文字固定，首次搜索时整理一次。可见性取决于当前实例和访问方式，每次查询时判断。
+let searchIndex
+function buildSearchIndex() {
+  const tasks = configurationTasks.map((task) => ({
+    task,
+    text: settingsSearchText(task.title, task.description, task.keywords)
+  }))
+  const sections = settingsSections.map((section) => ({
+    section,
+    text: settingsSearchText(section.title, section.description, section.ownKeywords),
+    anchors: section.anchors.map((anchor) => ({
+      anchor,
+      title: settingsSearchText(anchor.title),
+      text: settingsSearchText(anchor.title, anchor.keywords, rowsText(anchor), section.title)
+    }))
+  }))
+  return { tasks, sections }
+}
+
+// 只有命中分组且需要查找具体设置项时，才整理这个分组的行。
+function indexedRows(entry) {
+  entry.rows ??= anchorRows(entry.anchor).map((row) => ({
+    row,
+    text: settingsSearchText(row.label, row.keywords)
+  }))
+  return entry.rows
+}
+
 // 跨两个页面搜索：任务、设置分类和分类中的分组都参与。分类按自己的名称、说明和关键词匹配，
 // 分组单独匹配并跟在所属分类之后；当前运行环境中没有的分组不出现。结果标明所在位置，选择后直接打开。
 export function searchConfiguration(query, context = null) {
   if (!String(query ?? '').trim()) return []
-  const results = configurationTasks
-    .filter((task) => matchesSettingsSearch(query, task.title, task.description, task.keywords))
-    .map((task) => ({
+  searchIndex ??= buildSearchIndex()
+  const matches = createSettingsMatcher(query)
+  const results = searchIndex.tasks
+    .filter(({ text }) => matches(text))
+    .map(({ task }) => ({
       id: task.id,
       icon: task.id,
       kind: 'task',
@@ -904,22 +934,8 @@ export function searchConfiguration(query, context = null) {
       to: task.to,
       place: `任务配置 · ${groupTitle(taskGroups, task.group)}`
     }))
-  for (const section of settingsSections) {
-    const anchors =
-      context && !sectionAvailability(section.id, context).editable
-        ? []
-        : section.anchors.filter(
-            (anchor) =>
-              (!context || anchorVisible(anchor, context)) &&
-              matchesSettingsSearch(
-                query,
-                anchor.title,
-                anchor.keywords,
-                rowsText(anchor),
-                section.title
-              )
-          )
-    if (matchesSettingsSearch(query, section.title, section.description, section.ownKeywords)) {
+  for (const { section, text, anchors } of searchIndex.sections) {
+    if (matches(text)) {
       results.push({
         id: section.id,
         icon: section.id,
@@ -929,15 +945,16 @@ export function searchConfiguration(query, context = null) {
         place: '设置'
       })
     }
-    for (const anchor of anchors) {
+    if (context && !sectionAvailability(section.id, context).editable) continue
+    for (const entry of anchors) {
+      const { anchor } = entry
+      if ((context && !anchorVisible(anchor, context)) || !matches(entry.text)) continue
       // 查询命中分组中的设置项（名称或别名）而不是分组名称时，结果写出这些项，打开后滚到并标出
       // 那一行；查询是分组名称、或只命中分组的关键词时，结果是整个分组。
-      const rows = matchesSettingsSearch(query, anchor.title)
+      const rows = matches(entry.title)
         ? []
-        : anchorRows(anchor).filter(
-            (row) =>
-              (!context || anchorVisible(row, context)) &&
-              matchesSettingsSearch(query, row.label, row.keywords)
+        : indexedRows(entry).filter(
+            ({ row, text }) => (!context || anchorVisible(row, context)) && matches(text)
           )
       if (!rows.length) {
         results.push({
@@ -950,7 +967,7 @@ export function searchConfiguration(query, context = null) {
         })
         continue
       }
-      for (const row of rows) {
+      for (const { row } of rows) {
         results.push({
           id: `${section.id}#${anchor.id}:${row.label}`,
           icon: section.id,

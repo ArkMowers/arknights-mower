@@ -1,9 +1,11 @@
 import { nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
+import { logLayoutZoom } from '@/utils/logLayout'
 import { groupMeta } from '@/utils/logGroups'
 import {
   captureLogScroll,
   isLogAtBottom,
   logScrollEnd,
+  measureLogScroll,
   restoreLogScroll,
   scrollLogToBottom
 } from '@/utils/logScrolling'
@@ -16,6 +18,9 @@ export function useLogViewport(root, { autoScroll, renderInputs }) {
   const showJumpToLatest = ref(false)
   let container = null
   let observer = null
+  let mutations = null
+  let scrollLayout = null
+  let lastScroll = -Infinity
   let stickyFrame = null
   let beforeUpdate = null
   let readingPosition = null
@@ -42,8 +47,29 @@ export function useLogViewport(root, { autoScroll, renderInputs }) {
     stickyGroup.value = current ? (groupMeta(current)?.label ?? null) : null
   }
 
-  function capturePosition() {
-    return captureLogScroll(container)
+  function invalidateLayout() {
+    scrollLayout = null
+  }
+
+  function capturePosition(scrolling = false) {
+    if (!scrolling || !mutations) {
+      invalidateLayout()
+      return captureLogScroll(container)
+    }
+    const now = performance.now()
+    if (
+      mutations.takeRecords().length ||
+      !scrollLayout ||
+      now - lastScroll > SCROLL_INPUT_GRACE_MS ||
+      scrollLayout.width !== container.clientWidth ||
+      scrollLayout.rectWidth !== container.getBoundingClientRect().width ||
+      scrollLayout.height !== container.scrollHeight ||
+      scrollLayout.zoom !== logLayoutZoom(container)
+    ) {
+      scrollLayout = measureLogScroll(container)
+    }
+    lastScroll = now
+    return captureLogScroll(container, scrollLayout)
   }
 
   function updateJumpVisibility() {
@@ -112,7 +138,7 @@ export function useLogViewport(root, { autoScroll, renderInputs }) {
         detailResize.scrollTop = position
       }
     } else if (readingPosition?.scrollTop !== position) {
-      readingPosition = capturePosition()
+      readingPosition = capturePosition(true)
     }
     updateJumpVisibility()
     if (stickyFrame !== null) return
@@ -129,6 +155,11 @@ export function useLogViewport(root, { autoScroll, renderInputs }) {
     container?.removeEventListener?.('scroll', handleScroll)
     observer?.disconnect()
     observer = null
+    container?.ownerDocument?.fonts?.removeEventListener?.('loadingdone', invalidateLayout)
+    container?.ownerDocument?.fonts?.removeEventListener?.('loadingerror', invalidateLayout)
+    mutations?.disconnect()
+    mutations = null
+    invalidateLayout()
     container = null
   }
 
@@ -148,6 +179,24 @@ export function useLogViewport(root, { autoScroll, renderInputs }) {
       observer.observe(container)
       const lines = root.value?.querySelector?.('.log-output__lines')
       if (lines) observer.observe(lines)
+      if (lines && globalThis.MutationObserver) {
+        mutations = new MutationObserver(invalidateLayout)
+        mutations.observe(lines, {
+          childList: true,
+          characterData: true,
+          attributes: true,
+          subtree: true
+        })
+        const document = container.ownerDocument
+        if (document?.documentElement) {
+          mutations.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['class', 'style', 'data-mower-theme', 'data-window-shell-theme']
+          })
+        }
+        document?.fonts?.addEventListener?.('loadingdone', invalidateLayout)
+        document?.fonts?.addEventListener?.('loadingerror', invalidateLayout)
+      }
     }
   }
 

@@ -64,29 +64,24 @@ def crafting_projects(plans, goals, order=(), *, box=None, skills=None):
     )
 
 
-def _finished_material_shortages(
-    box, skills, group_key, target, budget, reserved, added_prerequisites
-):
-    plans, goals = ([target], []) if group_key == "plans" else ([], [target])
+def _project_costs(box, skills, plans=(), goals=()):
     ((_, before, own),) = material_entries(
-        box,
-        skills,
-        plans,
-        goals,
-        separate_prerequisites=True,
-        crafting_only=True,
+        box, skills, plans, goals, separate_prerequisites=True, crafting_only=True
     )
-    standalone_prerequisites = Counter()
+    prerequisites = Counter()
     required = Counter()
     for material in before:
-        standalone_prerequisites[material["id"]] += material["count"]
+        prerequisites[material["id"]] += material["count"]
     for material in before + own:
         required[material["id"]] += material["count"]
-    shared = standalone_prerequisites - added_prerequisites
-    other_projects = reserved - shared
+    return prerequisites, required
+
+
+def _finished_material_shortages(required, budget, reserved, shared):
     shortages = []
     for iid, count in required.items():
-        available = max(0, budget.inventory.get(iid, 0) - other_projects[iid])
+        other = max(0, reserved[iid] - shared[iid])
+        available = max(0, budget.inventory.get(iid, 0) - other)
         if available < count:
             shortages.append(
                 {
@@ -99,7 +94,7 @@ def _finished_material_shortages(
 
 def prepare_project_materials(box, skills, projects, inventory, formulas, blocked=()):
     """Skip shortages without reserving them; keep confirmed training protected."""
-    from arknights_mower.utils.growth_workshop import calculate_crafting_materials
+    from arknights_mower.utils.growth_workshop import crafting_fees, crafting_shortages
 
     budget = MaterialBudget(skills, inventory, formulas, blocked_materials=blocked)
     crafting_names = set()
@@ -111,6 +106,11 @@ def prepare_project_materials(box, skills, projects, inventory, formulas, blocke
     crafting_ids = {
         iid for iid, item in budget.items.items() if item["name"] in crafting_names
     }
+    if not projects:
+        return [], []
+    characters = box.get("characters", [])
+    chars = {c["id"]: c for c in characters}
+    fees = None
     groups, accounted, prerequisite_costs, entries = {}, {}, {}, []
     reserved = Counter()
     active_shortage = False
@@ -123,31 +123,35 @@ def prepare_project_materials(box, skills, projects, inventory, formulas, blocke
         previous = groups.get(cid, {"plans": [], "goals": []})
         group = {key: list(values) for key, values in previous.items()}
         group[group_key].append(target)
-        cumulative, prerequisites = Counter(), Counter()
-        for _, before, materials in material_entries(
-            box, skills, **group, separate_prerequisites=True, crafting_only=True
-        ):
-            for material in before:
-                prerequisites[material["id"]] += material["count"]
-            for material in before + materials:
-                cumulative[material["id"]] += material["count"]
+        # Preserve the original lookup order if a snapshot repeats an operator.
+        project_box = box
+        if len(chars) == len(characters):
+            project_box = {"characters": [chars[cid]] if cid in chars else []}
+        prerequisites, cumulative = _project_costs(project_box, skills, **group)
         extra = cumulative - accounted.get(cid, Counter())
         total = reserved + extra
-        materials = [{"id": iid, "count": n} for iid, n in total.items()]
-        summary = calculate_crafting_materials(
-            budget, [row for row in materials if row["id"] in crafting_ids]
-        )
-        eligible = summary["craftable"] and not active_shortage
+        if fees is None:
+            fees = crafting_fees(formulas)
+        direct = Counter({iid: n for iid, n in total.items() if iid in crafting_ids})
+        missing = crafting_shortages(budget, direct, fees)
+        eligible = not missing and not active_shortage
         added_prerequisites = prerequisites - prerequisite_costs.get(cid, Counter())
+
+        # Readiness concerns this project alone, including any shared prerequisites.
+        standalone, required = prerequisites, cumulative
+        if cid in groups:
+            standalone, required = _project_costs(
+                project_box, skills, **{group_key: [target]}
+            )
         finished_shortages = _finished_material_shortages(
-            box, skills, group_key, target, budget, reserved, added_prerequisites
+            required, budget, reserved, standalone - added_prerequisites
         )
         state = {
             **project,
             "status": "ready",
             "reason": "",
             "materials_prepared": eligible and not finished_shortages,
-            "shortages": summary["missing"],
+            "shortages": missing,
         }
         if project["locked"]:
             state["status"] = "active"
@@ -158,13 +162,15 @@ def prepare_project_materials(box, skills, projects, inventory, formulas, blocke
             state.update(status="waiting", reason="等待当前训练材料补齐")
         elif not eligible:
             state.update(status="waiting", reason="本轮跳过")
-        elif not prerequisites_ready(box, skills, project):
+        elif not prerequisites_ready(project_box, skills, project):
             state.update(status="preparing", reason="仅准备材料，前置未完成")
         elif state["materials_prepared"]:
             state["reason"] = "材料已备齐"
         if shortages := finished_shortages or state["shortages"]:
-            missing = "、".join(f"{row['name']} ×{row['count']}" for row in shortages)
-            reason = f"缺少 {missing}"
+            missing_text = "、".join(
+                f"{row['name']} ×{row['count']}" for row in shortages
+            )
+            reason = f"缺少 {missing_text}"
             if state["reason"]:
                 reason += f"。{state['reason']}"
             state["reason"] = reason

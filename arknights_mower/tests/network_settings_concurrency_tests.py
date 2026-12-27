@@ -5,6 +5,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
@@ -93,10 +94,32 @@ network.save_settings({'http_proxy': 'http://127.0.0.1:7897', 'github_proxy': ''
     reader.start()
     try:
         assert output.get(timeout=10).strip() == "read"
-        with pytest.raises(TimeoutError):
-            network.save_settings(
-                {"http_proxy": "", "github_proxy": "", "github_token": ""}
-            )
+        update = {"http_proxy": "", "github_proxy": "", "github_token": ""}
+        # 子进程已持锁并读完配置，只缩短父进程本次争锁的预算。
+        lock = network._settings_file_lock
+        budget = 0.2
+        with patch.object(network, "_settings_file_lock", lambda: lock(timeout=budget)):
+            started = time.monotonic()
+            with pytest.raises(TimeoutError):
+                network.save_settings(update)
+            assert started + budget <= time.monotonic() < started + 2
+        assert network.get_settings()["github_token"] == "synthetic_token"
+
+        # 默认预算仍走真实文件锁，仅在此对照中快进父进程的等待时钟。
+        waits = []
+
+        def advance(seconds):
+            waits.append(seconds)
+            assert seconds > 0 and sum(waits) <= 3.1
+
+        with patch.object(network, "time") as clock:
+            clock.monotonic.side_effect = lambda: sum(waits)
+            clock.sleep.side_effect = advance
+            with pytest.raises(TimeoutError):
+                network.save_settings(update)
+        assert len(waits) > 1
+        assert sum(waits) == pytest.approx(3)
+        assert process.poll() is None
         assert network.get_settings()["github_token"] == "synthetic_token"
     finally:
         try:
@@ -105,7 +128,10 @@ network.save_settings({'http_proxy': 'http://127.0.0.1:7897', 'github_proxy': ''
             process.kill()
             stdout, stderr = process.communicate(timeout=5)
         reader.join(timeout=5)
+    assert not reader.is_alive()
     assert process.returncode == 0, stderr
+    assert network.get_settings()["http_proxy"] == "http://127.0.0.1:7897"
+    assert network.get_settings()["github_token"] == "synthetic_token"
     network.save_settings({"http_proxy": "", "github_proxy": "", "github_token": ""})
     assert network.get_settings()["github_token"] == ""
 

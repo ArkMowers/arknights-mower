@@ -206,6 +206,8 @@ class HistoryStore:
             db.executescript(
                 "CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY, profile TEXT NOT NULL, payload TEXT NOT NULL, created REAL NOT NULL, claimed INTEGER NOT NULL DEFAULT 0);"
                 "CREATE TABLE IF NOT EXISTS turn_attachments(turn_id INTEGER NOT NULL REFERENCES turns(id) ON DELETE CASCADE, attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE, direct INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(turn_id, attachment_id));"
+                "CREATE INDEX IF NOT EXISTS turn_attachments_by_attachment "
+                "ON turn_attachments(attachment_id);"
             )
             if "direct" not in {
                 row[1] for row in db.execute("PRAGMA table_info(turn_attachments)")
@@ -326,6 +328,42 @@ class HistoryStore:
                 raise HistoryError("未找到已接收的请求，请核实历史后重新提问", 404)
             return dict(row)
 
+    def require_conversation(self, identifier):
+        """Check ownership without loading any turns or attachment payloads."""
+        with _lock, self._db() as db:
+            self._find(db, identifier)
+
+    def _latest_turn_id(self, db, identifier):
+        self._find(db, identifier)
+        return db.execute(
+            "SELECT MAX(id) FROM turns WHERE conversation=?", (identifier,)
+        ).fetchone()[0]
+
+    def latest_turn_id(self, identifier):
+        with _lock, self._db() as db:
+            return self._latest_turn_id(db, identifier)
+
+    def read_turn_for_resume(self, identifier, turn_id):
+        """Recheck ownership and activity after the live registry lookup."""
+        with _lock, self._db() as db:
+            latest = self._latest_turn_id(db, identifier)
+            row = None
+            # Unknown IDs may exceed SQLite's signed integer range.
+            if latest is not None and turn_id <= latest:
+                row = db.execute(
+                    "SELECT id,assistant,status,events,mode,failure FROM turns "
+                    "WHERE conversation=? AND id=?",
+                    (identifier, turn_id),
+                ).fetchone()
+            if row is None:
+                raise HistoryError("此轮记录已被清理", 404)
+            if turn_id == latest and self._key(identifier) in _active:
+                raise HistoryError("本轮正在准备，请重新连接查看进度")
+            turn = dict(row)
+            turn["events"] = json.loads(turn["events"])
+            turn["failure"] = json.loads(turn["failure"])
+            return turn
+
     def read(self, identifier):
         with _lock, self._db() as db:
             result = self._find(db, identifier)
@@ -405,7 +443,7 @@ class HistoryStore:
                 )
                 break
 
-    def _evict(self, db):
+    def _evict(self, db, admitting):
         rows = db.execute(
             "SELECT id,profile FROM conversations ORDER BY updated DESC,id DESC"
         ).fetchall()
@@ -419,6 +457,10 @@ class HistoryStore:
                 counts[profile] > MAX_CONVERSATIONS
                 or total > MAX_INSTANCE_CONVERSATIONS
             ):
+                if row["id"] == admitting:
+                    raise HistoryError(
+                        "历史容量已满，无法保留本次会话，请检查系统时间或清理历史后重试"
+                    )
                 if self._key(row["id"]) in _active:
                     raise HistoryError("历史容量已满且旧会话正在回复，请稍后重试")
                 db.execute("DELETE FROM conversations WHERE id=?", (row["id"],))
@@ -727,7 +769,7 @@ class HistoryStore:
                     (time.time(), identifier),
                 )
                 self._prune(db, identifier)
-                self._evict(db)
+                self._evict(db, identifier)
             _active.add(key)
         try:
             yield turn

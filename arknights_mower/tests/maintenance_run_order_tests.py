@@ -2,33 +2,30 @@
 
 import copy
 import pickle
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import (  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_schedule import (
     BaseSchedulerSolver,
     ProductSwitchDeferred,
 )
-from arknights_mower.tests.emergency_compensation_tests import (  # noqa: E402
+from arknights_mower.tests.emergency_compensation_tests import (
     selection_harness,
 )
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils import operators as operators_module  # noqa: E402
-from arknights_mower.utils import scheduler_task as scheduler_task_module  # noqa: E402
-from arknights_mower.utils.logic_expression import LogicExpression  # noqa: E402
-from arknights_mower.utils.news_checker import (  # noqa: E402
+from arknights_mower.utils import config
+from arknights_mower.utils import operators as operators_module
+from arknights_mower.utils import scheduler_task as scheduler_task_module
+from arknights_mower.utils.logic_expression import LogicExpression
+from arknights_mower.utils.news_checker import (
     MaintenanceInfo,
     NewsChecker,
 )
-from arknights_mower.utils.operators import TRADE_ORDER_AGENTS, Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.utils.operators import TRADE_ORDER_AGENTS, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskScope,
     TaskTypes,

@@ -6,15 +6,13 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.utils import maa_control  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit, csleep  # noqa: E402
-from arknights_mower.utils.device.device import Device  # noqa: E402
-from arknights_mower.utils.device.io_budget import io_timeout  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.utils import maa_control
+from arknights_mower.utils.config.conf import Conf
+from arknights_mower.utils.csleep import MowerExit, csleep
+from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.scheduler_task import SchedulerTask
 
 
 @pytest.mark.parametrize("kind", ["rogue", "sss", "rcl"])

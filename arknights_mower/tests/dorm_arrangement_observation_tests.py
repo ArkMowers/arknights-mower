@@ -1,6 +1,5 @@
 """宿舍执行名单独立核验，计划内离宿保留实测和绑组恢复边界。"""
 
-import sys
 from copy import deepcopy
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
@@ -21,8 +20,6 @@ ROOM = "dormitory_1"
 
 @pytest.fixture
 def incident(monkeypatch, offline_maintenance):
-    # 调度导入链的森空岛查询与本回归无关，替换范围限定在夹具内。
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
     from arknights_mower.solvers import base_schedule, record
 
     monkeypatch.setattr(logger, "disabled", True)

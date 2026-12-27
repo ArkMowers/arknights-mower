@@ -1,6 +1,5 @@
 """零心情先核验工作倒计时，实际耗尽、恢复和正常工作计时各有依据。"""
 
-import sys
 from datetime import datetime, timedelta
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock, call
@@ -8,15 +7,13 @@ from unittest.mock import MagicMock, call
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.solvers import record  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.operators import Operator, Operators  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers import record
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.utils import config
+from arknights_mower.utils.operators import Operator, Operators
+from arknights_mower.utils.scene import Scene
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 @pytest.fixture

@@ -9,13 +9,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# base_schedule 的导入链会初始化森空岛模块；回调转译测试不依赖网络。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-import arknights_mower.solvers.base_schedule as base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.tests.maa_process_helpers import fake_sdk_worker  # noqa: E402
-from arknights_mower.utils.maa_callback import (  # noqa: E402
+import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
+from arknights_mower.utils.maa_callback import (
     BLACKFLOW_CALLBACKS,
     CONNECTION_TEXT,
     SUB_TASK_INFO,
@@ -305,7 +302,7 @@ class MaaMalformedPayloadTests(unittest.TestCase):
         )
 
     def test_wrong_typed_fields_never_raise(self):
-        # 每个已知 what 都至少喂一次把字段换成别的类型，覆盖所有取值分支。
+        # 每个消息码都检查下列 what 与全部畸形字段组合。
         whats = (
             list(SUB_TASK_INFO)
             + list(CONNECTION_TEXT)
@@ -340,8 +337,16 @@ class MaaMalformedPayloadTests(unittest.TestCase):
                     {"taskchain": ["unhashable"], "what": what},
                     "not-a-mapping",
                 ):
-                    with self.subTest(message=message, what=what, details=details):
-                        self.log.describe(message, details)
+                    try:
+                        line = self.log.describe(message, details)
+                        if line is not None:
+                            self.assertIsInstance(line, MaaLogLine)
+                            self.assertIsInstance(line.level, int)
+                            self.assertIsInstance(line.text, str)
+                    except Exception:
+                        # 只在失败时记录完整输入，保留原异常并继续检查后续组合。
+                        with self.subTest(message=message, what=what, details=details):
+                            raise
 
     def test_malformed_payload_yields_a_line_or_none(self):
         line = self.log.describe(20003, {"what": "StageDrops", "details": "broken"})

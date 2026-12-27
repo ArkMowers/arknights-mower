@@ -1,15 +1,12 @@
 """普通启动首次补床在选出当前任务前也能完成主班规划。"""
 
-import sys
 from datetime import datetime, timedelta
 from threading import Event
 from unittest.mock import Mock
 
-sys.modules.setdefault("arknights_mower.utils.skland", Mock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.tests import dorm_release_tests  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.tests import dorm_release_tests
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 op_data = dorm_release_tests.op_data
 ROOM = dorm_release_tests.ROOM

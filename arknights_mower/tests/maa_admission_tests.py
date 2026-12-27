@@ -7,14 +7,11 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
+import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
+from arknights_mower.utils import maa_backup
+from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.maa_storage import storage_root
-
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-import arknights_mower.solvers.base_schedule as base_schedule  # noqa: E402
-from arknights_mower.tests.maa_process_helpers import fake_sdk_worker  # noqa: E402
-from arknights_mower.utils import maa_backup  # noqa: E402
-from arknights_mower.utils.config.conf import Conf  # noqa: E402
 
 
 @pytest.fixture

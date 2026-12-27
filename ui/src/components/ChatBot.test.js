@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, nextTick, reactive } from 'vue'
+import { readFileSync } from 'node:fs'
+import { parse } from '@vue/compiler-sfc'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { compile, createRenderer, effectScope, nextTick, proxyRefs, reactive } from 'vue'
 import ChatBot from './ChatBot.vue'
 
 const state = vi.hoisted(() => ({
@@ -1393,5 +1395,142 @@ describe('income result handoff', () => {
     component.sendMessage()
     expect(FakeSocket.instances).toHaveLength(0)
     expect(component.userInput.value).toBe('检查原排班工休比')
+  })
+})
+
+// Render the client template so typing in the composer also exercises the history render effects.
+function mountChat() {
+  const { descriptor } = parse(readFileSync(new URL('./ChatBot.vue', import.meta.url), 'utf8'))
+  const render = compile(descriptor.template.content, { hoistStatic: false })
+  const node = (tag) => ({ tag, style: {}, children: [], parent: null })
+  function remove(child) {
+    if (!child.parent) return
+    const siblings = child.parent.children
+    siblings.splice(siblings.indexOf(child), 1)
+    child.parent = null
+  }
+  const root = node()
+  const renderer = createRenderer({
+    createElement: node,
+    createText: node,
+    createComment: node,
+    setText() {},
+    setElementText() {},
+    parentNode: (child) => child.parent,
+    nextSibling: (child) => child.parent?.children[child.parent.children.indexOf(child) + 1],
+    patchProp(el, key, _old, value) {
+      el[key] = value
+    },
+    insert(child, parent, anchor) {
+      remove(child)
+      child.parent = parent
+      parent.children.splice(
+        anchor ? parent.children.indexOf(anchor) : parent.children.length,
+        0,
+        child
+      )
+    },
+    remove
+  })
+  const view = proxyRefs(component)
+  const app = renderer.createApp({ render: () => render(view, []) })
+  const stub = () => null
+  for (const name of [
+    'NIcon',
+    'NButton',
+    'NInput',
+    'NDropdown',
+    'NPopconfirm',
+    'NModal',
+    'ChatContextUsage',
+    'JumpToLatestButton'
+  ])
+    app.component(name, stub)
+  app.component('ChatHistory', component.ChatHistory)
+  const markdown = vi.spyOn(component.md, 'render')
+  app.mount(root)
+  onTestFinished(() => app.unmount())
+  const all = (el) => [el, ...el.children.flatMap(all)]
+  return { markdown, elements: (tag) => all(root).filter((el) => el.tag === tag) }
+}
+
+describe('chat message rendering', () => {
+  it('keeps history out of composer updates and renders only the streaming reply', async () => {
+    restoreTurn({ id: 1, user: '旧问题', assistant: '旧回复', status: 'complete' })
+    const { markdown } = mountChat()
+    expect(markdown).toHaveBeenCalledWith('旧回复')
+    markdown.mockClear()
+    component.userInput.value = '新问题'
+    await flush()
+    expect(markdown).not.toHaveBeenCalled()
+
+    const socket = send('新问题')
+    socket.open()
+    socket.receive({ turn_id: 2 })
+    await flush()
+    markdown.mockClear()
+    for (const text of ['**答', '复**']) {
+      socket.receive({ event: { type: 'answer_delta', text, turn_id: 2 } })
+      await flush()
+    }
+    expect(markdown.mock.calls).toEqual([['**答'], ['**答复**']])
+    expect(markdown.mock.results[1].value).toContain('<strong>答复</strong>')
+    socket.receive({ event: { type: 'answer_reset', turn_id: 2 } })
+    await flush()
+    socket.receive({ event: { type: 'answer_delta', text: '替换', turn_id: 2 } })
+    await flush()
+    expect(markdown).toHaveBeenLastCalledWith('替换')
+  })
+
+  it('keeps approval state and message order through cancellation and history trimming', async () => {
+    const approval = { type: 'approval', id: 'check', status: 'awaiting_approval' }
+    const turns = Array.from({ length: 100 }, (_, i) => ({
+      id: i + 1,
+      user: '问题',
+      assistant: '回复' + (i + 1),
+      status: 'complete',
+      events: i === 0 ? [approval] : []
+    }))
+    component.restoreConversation({ id: 'conversation', turns })
+    const { elements } = mountChat()
+    const socket = send()
+    socket.open()
+    socket.receive({ turn_id: 101 })
+    socket.receive({ event: { ...approval, turn_id: 101 } })
+    await flush()
+    expect(elements('details').map((el) => el.open)).toEqual([false, true])
+
+    socket.receive({
+      snapshot: { turn_id: 101, status: 'cancelled', assistant: '保留内容', events: [approval] }
+    })
+    await flush()
+    expect(elements('details').map((el) => el.open)).toEqual([false])
+    const bodies = elements('div').filter((el) => el.class === 'message-markdown')
+    expect(bodies).toHaveLength(100)
+    expect(bodies[0].innerHTML).toContain('回复2<')
+    expect(bodies.at(-1).innerHTML).toContain('保留内容')
+  })
+
+  it('replaces same-length history and follows the last message until the reader scrolls up', async () => {
+    restoreTurn({ id: 1, user: '问题', assistant: '旧回复', status: 'complete' })
+    const { markdown } = mountChat()
+    markdown.mockClear()
+    restoreTurn({ id: 1, user: '问题', assistant: '新回复', status: 'complete' })
+    await flush()
+    expect(markdown.mock.calls).toEqual([['新回复']])
+    const socket = send()
+    socket.open()
+    socket.receive({ turn_id: 2 })
+    await flush()
+    const history = { scrollHeight: 900, clientHeight: 300, scrollTop: 0 }
+    component.historyRef.value = history
+    socket.receive({ event: { type: 'answer_delta', turn_id: 2, text: '甲' } })
+    await flush()
+    expect(history.scrollTop).toBe(900)
+    history.scrollTop = 100
+    component.trackScroll()
+    socket.receive({ event: { type: 'answer_delta', turn_id: 2, text: '乙' } })
+    await flush()
+    expect(history.scrollTop).toBe(100)
   })
 })

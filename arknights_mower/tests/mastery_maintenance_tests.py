@@ -1,7 +1,6 @@
 """维护前提前专精换人，复用关键任务保护与实际协助执行。"""
 
 import pickle
-import sys
 from dataclasses import replace
 from datetime import datetime, timedelta
 from threading import Event
@@ -10,20 +9,18 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower import __main__ as main  # noqa: E402
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.solvers import mastery_support_swap as support_swap  # noqa: E402
-from arknights_mower.tests.mastery_support_fixtures import swap_case  # noqa: E402
-from arknights_mower.utils import config, operation_timing  # noqa: E402
-from arknights_mower.utils import scheduler_task as scheduler  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.news_checker import (  # noqa: E402
+from arknights_mower import __main__ as main
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers import mastery_support_swap as support_swap
+from arknights_mower.tests.mastery_support_fixtures import swap_case
+from arknights_mower.utils import config, operation_timing
+from arknights_mower.utils import scheduler_task as scheduler
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.news_checker import (
     MaintenanceInfo,
     NewsChecker,
 )
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 @pytest.fixture

@@ -106,22 +106,30 @@ def test_confirmed_training_deducts_only_the_observed_stage(
 def test_reconfirmation_restart_and_recreated_plan_never_pay_twice(
     training, monkeypatch
 ):
-    record.save_inventory_counts({"技巧概要·卷3": 70, "D32钢": 20})
-    assert confirm(training) == "started"
-    record.workshop_inventory_changed.clear()
-    monkeypatch.setattr(record, "_tables_created", False)
-    training.plan["id"] = 2
+    def assert_paid_once():
+        assert "库存扣减失败" not in email.send_message.call_args.args[0]
+        assert record.get_inventory_counts() == {"技巧概要·卷3": 62, "D32钢": 16}
+        with record._conn() as conn:
+            assert conn.execute(
+                "SELECT char_id, skill_index, level FROM mastery_inventory_consumption"
+            ).fetchall() == [("char_128_plosis", 1, 1)]
 
+    recreated = {**training.plan, "id": 2}
+    record.save_inventory_counts({"技巧概要·卷3": 70, "D32钢": 20})
+    record.workshop_inventory_changed.clear()
     assert confirm(training) == "started"
-    assert record.get_inventory_counts() == {"技巧概要·卷3": 62, "D32钢": 16}
+    assert email.send_message.call_count == 1
+    assert_paid_once()
+    assert record.workshop_inventory_changed.is_set()
+
+    # The first connection after a restart must recheck the schema with the receipt intact.
+    monkeypatch.setattr(record, "_tables_created", False)
+    training.plan = recreated
+    record.workshop_inventory_changed.clear()
+    assert confirm(training) == "started"
+    assert email.send_message.call_count == 2
+    assert_paid_once()
     assert not record.workshop_inventory_changed.is_set()
-    with record._conn() as conn:
-        assert (
-            conn.execute(
-                "SELECT COUNT(*) FROM mastery_inventory_consumption"
-            ).fetchone()[0]
-            == 1
-        )
 
 
 def test_next_confirmed_stage_has_its_own_payment(training, monkeypatch):
@@ -239,7 +247,7 @@ def test_later_plan_admission_uses_paid_stock_instead_of_old_cloud_cache(
     monkeypatch.setattr(
         mastery_recommendation,
         "get_mastery_recommendations",
-        lambda: {
+        lambda *, for_dispatch=False: {
             "has_data": True,
             "operators": [
                 {

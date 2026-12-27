@@ -1,18 +1,15 @@
 """Shared queued skills and stock fixtures for workshop preparation tests."""
 
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.utils import config, mastery_db  # noqa: E402
-from arknights_mower.utils import mastery_recommendation as rec  # noqa: E402
-from arknights_mower.utils import workshop_recommendation as workshop  # noqa: E402
+from arknights_mower.utils import config, mastery_db
+from arknights_mower.utils import mastery_recommendation as rec
+from arknights_mower.utils import workshop_recommendation as workshop
 
 
 @pytest.fixture
@@ -114,7 +111,7 @@ def next_skill(monkeypatch, tmp_path, income_db):
     monkeypatch.setattr(
         rec,
         "get_mastery_recommendations",
-        lambda: {
+        lambda *, for_dispatch=False: {
             "has_data": True,
             "operators": [
                 {

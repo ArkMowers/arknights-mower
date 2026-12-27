@@ -1,18 +1,14 @@
-import sys
 from datetime import datetime, timedelta
-from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.utils.logic_expression import LogicExpression  # noqa: E402
-from arknights_mower.utils.news_checker import (  # noqa: E402
+from arknights_mower.utils.logic_expression import LogicExpression
+from arknights_mower.utils.news_checker import (
     MaintenanceInfo,
     NewsChecker,
 )
-from arknights_mower.utils.operators import Operator, Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig  # noqa: E402
+from arknights_mower.utils.operators import Operator, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig
 
 
 def operators():

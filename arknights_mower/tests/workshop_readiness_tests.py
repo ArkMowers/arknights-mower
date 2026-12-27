@@ -54,7 +54,9 @@ def test_elite_shortage_stops_all_preparation_including_other_available_material
     data["operators"][1]["recommendations"][0]["chain_needed_materials"].append(
         {"name": "糖聚块", "count": 1}
     )
-    monkeypatch.setattr(rec, "get_mastery_recommendations", lambda: data)
+    monkeypatch.setattr(
+        rec, "get_mastery_recommendations", lambda *, for_dispatch=False: data
+    )
     resources = json.loads(rec._find_skill_data().read_text())
     resources["characters"]["char_b"]["skills"][0]["levels"] = [
         {"materials": [{"id": "3303", "count": 7}, {"id": "30024", "count": 1}]}
@@ -76,7 +78,9 @@ def test_protected_ingredients_do_not_unlock_automatic_preparation(
     data["operators"][1]["recommendations"][0]["chain_needed_materials"] = [
         {"name": "提纯源岩", "count": 1}
     ]
-    monkeypatch.setattr(rec, "get_mastery_recommendations", lambda: data)
+    monkeypatch.setattr(
+        rec, "get_mastery_recommendations", lambda *, for_dispatch=False: data
+    )
     resources = json.loads(rec._find_skill_data().read_text())
     resources["characters"]["char_b"]["skills"][0]["levels"] = [
         {"materials": [{"id": "30014", "count": 1}]}
@@ -136,7 +140,9 @@ def test_readiness_uses_target_level_for_both_crafting_and_training(
         }
         for level, count in [(1, 1), (2, 2), (3, 4)]
     ]
-    monkeypatch.setattr(rec, "get_mastery_recommendations", lambda: data)
+    monkeypatch.setattr(
+        rec, "get_mastery_recommendations", lambda *, for_dispatch=False: data
+    )
     resources = json.loads(rec._find_skill_data().read_text())
     resources["characters"]["char_b"]["skills"][0]["levels"] = [
         {"materials": [{"id": "3303", "count": 1}]},
@@ -165,7 +171,9 @@ def test_training_start_sums_repeated_materials_across_remaining_levels(
         }
         for level in (1, 2, 3)
     ]
-    monkeypatch.setattr(rec, "get_mastery_recommendations", lambda: data)
+    monkeypatch.setattr(
+        rec, "get_mastery_recommendations", lambda *, for_dispatch=False: data
+    )
     set_stock(next_skill, {"3303": 1})
     assert rec.auto_schedule_mastery_tasks()["scheduled"] == []
     set_stock(next_skill, {"3303": 2})

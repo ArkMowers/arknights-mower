@@ -1,7 +1,6 @@
 """A single training slot admits one start and hands off after collection."""
 
 import json
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,20 +9,18 @@ from unittest.mock import MagicMock
 import cv2
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import (  # noqa: E402
+from arknights_mower.solvers import (
     base_schedule,
     mastery,
     mastery_reader,
     record,
 )
-from arknights_mower.utils import (  # noqa: E402
+from arknights_mower.utils import (
     config,
     mastery_db,
     mastery_recommendation,
 )
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 @pytest.fixture
@@ -69,7 +66,7 @@ def serial(tmp_path, monkeypatch, bundled_mastery_skills):
     monkeypatch.setattr(
         mastery_recommendation,
         "get_mastery_recommendations",
-        lambda: {"has_data": True, "operators": operators},
+        lambda *, for_dispatch=False: {"has_data": True, "operators": operators},
     )
     monkeypatch.setattr(
         "arknights_mower.utils.mastery_support_data.trainee_schedule_conflict",

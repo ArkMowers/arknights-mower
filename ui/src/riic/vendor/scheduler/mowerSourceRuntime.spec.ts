@@ -156,6 +156,30 @@ describe('integrated Mower source scheduler',()=>{
   settleRoster(s,rates,0,phase=>{if(phase==='BEGINNING'&&source.queue.tasks.includes(old))source.queue.consume(old);return false})
   expect(s.occupants.room_1_1_0).toBe('A');expect(source.trace.some(t=>t.type==='SHIFT_ON'&&t.plan.room_1_1?.includes('R'))).toBe(false)
  })
+ it.each(['Current','Free'])('preserves %s across an empty idle selection and a room retry',intent=>{
+  const config=fixture()
+  config.mowerAlpha=true
+  config.mowerDeviceTiming={roomReturnMicros:500_000}
+  config.mowerRunLoopClock={minimumClockStepMicros:1,notificationSleepMicros:1_000_000}
+  config.positions[0]!.candidates=[]
+  config.positions.push({id:'room_1_1_1',roomId:'room_1_1',primary:'B',candidates:['R'],lowerLimit:0,upperLimit:24,shiftOffThreshold:15})
+  config.mowerSourcePlan!.room_1_1=[{agent:'A',group:'',replacement:[]},{agent:'B',group:'',replacement:['R']}]
+  config.initialMorale={A:24,B:24,R:24}
+  const s=createRosterRuntime(config),source=getMowerSourceRuntime(s)
+  source.initial=false
+  delete s.occupants.room_1_1_0
+  Object.assign(source.data.operators.A!,{currentRoom:'',currentIndex:-1})
+  const task=new MowerTask({plan:{room_1_1:[intent,'R']}})
+  source.queue.tasks=[task]
+  settleRoster(s,rates)
+  expect(task.plan.room_1_1).toEqual([intent,'R'])
+  expect(s.occupants.room_1_1_1).toBe('B')
+  s.occupants.room_1_1_0='A'
+  advanceRoster(s,0.5/3600,rates)
+  settleRoster(s,rates)
+  expect(s.occupants.room_1_1_0).toBe('A')
+  expect(s.occupants.room_1_1_1).toBe(intent==='Current'?'R':'B')
+ })
  it('preserves an old observation when a Current-only room task is an exact no-op',()=>{
   const s=createRosterRuntime(fixture());settleRoster(s,rates);const source=getMowerSourceRuntime(s),task=new MowerTask({time:1,plan:{room_1_1:['Current']}});source.queue.tasks.push(task)
   advanceRoster(s,1,rates);settleRoster(s,rates)

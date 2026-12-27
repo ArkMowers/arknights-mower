@@ -441,3 +441,24 @@ it.each(['ordinary','explicit','gap'] as const)('handles an observed zero-recove
  const rates=(data:MowerSchedulingData)=>({...fixed(data),recovery:{...fixed(data).recovery,C:0}})
  expect(mowerRecallCanSustain(original,admit(),new Set(['A']),['B','C'],{coordinationRates:rates,requestNames:['B']})).toBe(rule==='ordinary')
 })
+
+it('recalls the actual resting owner after a backup changes the cover list',()=>{
+ const {original}=fixture(),options={coordinationRates:fixed}
+ original.operators.A!.replacement=['Y']
+ original.operators.Y=new MowerOperatorState({name:'Y',mood:24,timeStampMicros:0})
+ const plan={room_1_1:['A']}
+ expect(validateMowerCoordinationSupport(original,plan,['B'],options)).toBe(true)
+ expect(planMowerExhaustSupport(original,['B'],options)).toEqual(plan)
+ expect(original.operators.X!.currentRoom).toBe('room_1_1')
+})
+
+it.each([false,true])('checks the personal cap before calculated recall (urgent=%s)',urgentExhaust=>{
+ const {original}=fixture(20),options={coordinationRates:fixed,urgentExhaust}
+ original.policy.predictiveMoodControl=true
+ original.operators.A!.restMoodLimit=true
+ const plan={room_1_1:['A']}
+ expect(planMowerExhaustSupport(original,['B'],options)).toBeUndefined()
+ expect(validateMowerCoordinationSupport(original,plan,['B'],options)).toBe(false)
+ original.operators.A!.mood=24
+ expect(validateMowerCoordinationSupport(original,plan,['B'],options)).toBe(true)
+})

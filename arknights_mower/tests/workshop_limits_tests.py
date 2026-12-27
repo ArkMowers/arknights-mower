@@ -2,18 +2,15 @@
 
 import csv
 import json
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.data import workshop_formula  # noqa: E402
-from arknights_mower.solvers import record  # noqa: E402
-from arknights_mower.utils import config, workshop_limits  # noqa: E402
-from arknights_mower.utils.config.conf import RIICPart, WorkShopItem  # noqa: E402
+from arknights_mower.data import workshop_formula
+from arknights_mower.solvers import record
+from arknights_mower.utils import config, workshop_limits
+from arknights_mower.utils.config.conf import RIICPart, WorkShopItem
 
 
 @pytest.fixture
