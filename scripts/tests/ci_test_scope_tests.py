@@ -4,6 +4,7 @@ import json
 import os
 import runpy
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -216,8 +217,9 @@ def test_fixed_check_rejects_incomplete_repeated_or_wrong_job_files(files):
         ),
     ],
 )
+@pytest.mark.parametrize("malformed", [False, True], ids=["complete", "help-option"])
 def test_manifest_check_precedes_pytest_in_every_job(
-    workflow, job_name, filename, options
+    workflow, job_name, filename, options, malformed, tmp_path
 ):
     jobs = yaml.safe_load(
         (ROOT / f".github/workflows/{workflow}.yml").read_text("utf-8")
@@ -234,8 +236,10 @@ def test_manifest_check_precedes_pytest_in_every_job(
     command = step["run"].replace("\\\n", " ")
     lines = command.splitlines()
     assert lines[0] == f'mapfile -t tests < "${{RUNNER_TEMP}}/{filename}"'
+    assert step["shell"] == "bash"
+    assert lines[1] == "readonly -a tests"
     check = (
-        lines[1]
+        lines[2]
         .replace("${{ strategy.job-index }}", "INDEX")
         .replace("${{ strategy.job-total }}", "TOTAL")
     )
@@ -250,9 +254,57 @@ def test_manifest_check_precedes_pytest_in_every_job(
         options[0],
         "--update",
         options[1],
+        "--",
         "${tests[@]}",
     ]
-    assert any("-m pytest " in line and '"${tests[@]}"' in line for line in lines[2:])
+    assert lines[3] == "status=0"
+    assert lines[4].startswith("timeout ") and '"${tests[@]}"' in lines[4]
+
+    # Replay the step with its real verifier. Capture the launch arguments instead
+    # of starting the regression suite, and make the runner return a known error.
+    files = ["--help"] if malformed else sorted(manifest.configured_files(ROOT))[1::3]
+    (tmp_path / filename).write_bytes(("\n".join(files) + "\n").encode())
+    command = (
+        step["run"]
+        .replace("${{ strategy.job-index }}", "1")
+        .replace("${{ strategy.job-total }}", "3")
+        .replace("./venv/bin/python scripts/", '"$CHECK_PYTHON" scripts/')
+    )
+    probe = r"""timeout() {
+        printf '%s\0' "$@" > "$RUNNER_TEMP/launch"
+        return 23
+    }
+    """
+    bash = "bash"
+    if os.name == "nt" and (git := shutil.which("git")):
+        git_bash = Path(git).parents[1] / "bin/bash.exe"
+        if git_bash.is_file():
+            bash = str(git_bash)
+    result = subprocess.run(
+        [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", probe + command],
+        cwd=ROOT,
+        env=dict(
+            os.environ,
+            CHECK_PYTHON=Path(sys.executable).as_posix(),
+            RUNNER_TEMP=tmp_path.as_posix(),
+            BACKEND="true",
+            NATIVE_UPDATE="false",
+            BASH_ENV="",
+        ),
+        capture_output=True,
+        timeout=15,
+    )
+    launch = tmp_path / "launch"
+    if malformed:
+        assert not launch.exists()
+        assert result.returncode != 0
+        assert b"incorrect regression files" in result.stderr
+        assert b"--help" in result.stderr
+    else:
+        assert result.returncode == 23, result.stderr
+        args = launch.read_bytes().decode().split("\0")
+        assert args[5:7] == ["-m", "pytest"]
+        assert args[args.index("faulthandler_timeout=60") + 1 :] == [*files, ""]
 
 
 def test_test_discovery_matches_pytest_patterns_including_nested_files(tmp_path):
