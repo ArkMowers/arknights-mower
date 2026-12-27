@@ -1,8 +1,9 @@
 import copy
 import unittest
 from datetime import datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+from arknights_mower.utils.news_checker import NewsChecker
 from arknights_mower.utils.operators import Operators
 from arknights_mower.utils.plan import Plan, PlanConfig, Room
 from arknights_mower.utils.scheduler_task import (
@@ -18,8 +19,19 @@ from arknights_mower.utils.scheduler_task import (
     try_reorder,
 )
 
-with patch.dict("sys.modules", {"save_action_to_sqlite_decorator": MagicMock()}):
-    pass
+
+def _outside_daily_reset():
+    # 固定的本地测试时间可能恰逢服务器四点刷新，将刷新窗口移到次日。
+    get_reset = NewsChecker.get_daily_reset
+    return patch.object(
+        NewsChecker, "get_daily_reset", lambda now: get_reset(now + timedelta(days=1))
+    )
+
+
+def _trade_order(time, room, *, adjusted=False):
+    return SchedulerTask(
+        time, {room: ["但书"]}, TaskTypes.RUN_ORDER, room, adjusted=adjusted
+    )
 
 
 class TestRunOrderRestorationScheduling(unittest.TestCase):
@@ -32,14 +44,9 @@ class TestRunOrderRestorationScheduling(unittest.TestCase):
         conf.run_order_grandet_mode.enable = True
         for replacement in (
             patch.object(config, "conf", conf),
-            patch(
-                "arknights_mower.utils.scheduler_task.NewsChecker.get_update_time",
-                return_value=(None, None),
-            ),
-            patch(
-                "arknights_mower.utils.scheduler_task.NewsChecker.get_maintenance",
-                return_value=None,
-            ),
+            _outside_daily_reset(),
+            patch.object(NewsChecker, "get_update_time", return_value=(None, None)),
+            patch.object(NewsChecker, "get_maintenance", return_value=None),
             patch(
                 "arknights_mower.utils.scheduler_task.estimate_dorm_minutes",
                 return_value=1,
@@ -58,31 +65,82 @@ class TestRunOrderRestorationScheduling(unittest.TestCase):
         task.run_order_restore_pending = True
         return task
 
+    def make_trade_staff(self, occupant):
+        rooms = {
+            "room_1_1": [Room("图耶", "", ["红", "龙舌兰"], "贸易站")],
+            "room_2_1": [Room("银灰", "", ["讯使", "但书"], "贸易站")],
+            "room_3_1": [Room("能天使", "", ["陈", "但书"], "贸易站")],
+        }
+        data = Operators(
+            {"default_plan": Plan(rooms, PlanConfig("", "", "")), "backup_plans": []},
+            facility_levels={},
+        )
+        self.assertIsNone(data.init_and_validate())
+        with patch.object(Operators, "current_room_changed_callback", None):
+            for room, slots in rooms.items():
+                name = occupant if room == "room_1_1" else slots[0].agent
+                operator = data.operators[name]
+                operator.current_room, operator.current_index = room, 0
+                self.assertEqual(data.get_current_room(room), [name])
+        return data
+
     def test_restoration_between_orders_does_not_become_drone_adjustment_target(self):
-        first = SchedulerTask(
-            time=self.now + timedelta(minutes=1),
-            task_plan={"room_2_1": ["但书"]},
-            task_type=TaskTypes.RUN_ORDER,
-            meta_data="room_2_1",
-        )
-        restore = self.make_restore(seconds=120)
-        second = SchedulerTask(
-            time=self.now + timedelta(minutes=3),
-            task_plan={"room_3_1": ["但书"]},
-            task_type=TaskTypes.RUN_ORDER,
-            meta_data="room_3_1",
-        )
-        tasks = [first, restore, second]
+        # 恢复房配置龙舌兰跑单。若实际驻员为但书，另外两单都要等待。
+        for occupant, independent in ((None, False), ("龙舌兰", True), ("但书", False)):
+            with self.subTest(occupant=occupant):
+                data = self.make_trade_staff(occupant) if occupant else None
+                first = _trade_order(self.now + timedelta(minutes=1), "room_2_1")
+                restore = self.make_restore(seconds=120)
+                second = _trade_order(self.now + timedelta(minutes=3), "room_3_1")
+                tasks = [first, restore, second]
 
-        self.assertIsNone(scheduling(tasks, time_now=self.now))
+                conflict = scheduling(tasks, time_now=self.now, op_data=data)
 
-        self.assertIn(restore, tasks)
-        self.assertEqual(first.time, self.now + timedelta(minutes=1))
-        self.assertEqual(restore.time, self.now + timedelta(minutes=2))
-        self.assertEqual(second.time, self.now + timedelta(minutes=3))
-        self.assertFalse(first.adjusted)
-        self.assertFalse(restore.adjusted)
-        self.assertFalse(second.adjusted)
+                if independent:
+                    self.assertIsNotNone(conflict)
+                    before, after = conflict
+                    self.assertIs(before, first)
+                    self.assertIs(after, second)
+                    expected = [first, restore, second]
+                else:
+                    self.assertIsNone(conflict)
+                    expected = [restore, first, second]
+                self.assertEqual([id(t) for t in tasks], [id(t) for t in expected])
+                self.assertTrue(restore.run_order_restore_pending)
+                self.assertEqual(
+                    restore.run_order_original_roster, {"room_1_1": ["图耶"]}
+                )
+                self.assertEqual(restore.plan, {"room_1_1": ["图耶"]})
+                self.assertEqual(restore.meta_data, "")
+                self.assertEqual(first.time, self.now + timedelta(minutes=1))
+                self.assertEqual(restore.time, self.now + timedelta(minutes=2))
+                self.assertEqual(second.time, self.now + timedelta(minutes=3))
+                self.assertFalse(any(task.adjusted for task in tasks))
+
+    def test_order_conflict_requires_future_orders_inside_five_minutes(self):
+        # 仅改变一个条件，区分间隔不足、前单到期和后单已提前。
+        for gap, due, adjusted, conflicts in (
+            (299, False, False, True),
+            (300, False, False, False),
+            (299, True, False, False),
+            (299, False, True, False),
+        ):
+            with self.subTest(gap=gap, due=due, adjusted=adjusted):
+                start = self.now if due else self.now + timedelta(seconds=1)
+                end = start + timedelta(seconds=gap)
+                first = _trade_order(start, "room_2_1")
+                second = _trade_order(end, "room_3_1", adjusted=adjusted)
+                tasks = [first, second]
+                result = scheduling(tasks, run_order_delay=5, time_now=self.now)
+                if conflicts:
+                    self.assertIsNotNone(result)
+                    before, after = result
+                    self.assertIs(before, first)
+                    self.assertIs(after, second)
+                else:
+                    self.assertIsNone(result)
+                self.assertEqual((first.time, second.time), (start, end))
+                self.assertEqual(second.adjusted, adjusted)
 
     def test_restoration_retains_unified_priority_over_due_ordinary_work(
         self,
@@ -169,14 +227,10 @@ class TestRunOrderRestorationScheduling(unittest.TestCase):
 
 class TestScheduling(unittest.TestCase):
     def setUp(self):
-        # Scheduling tests use fixed times; a live announcement request makes
-        # their result and runtime depend on the external news service.
-        maintenance = patch(
-            "arknights_mower.utils.scheduler_task.NewsChecker.get_update_time",
-            return_value=(None, None),
+        self.enterContext(
+            patch.object(NewsChecker, "get_update_time", return_value=(None, None))
         )
-        maintenance.start()
-        self.addCleanup(maintenance.stop)
+        self.enterContext(_outside_daily_reset())
 
     def test_adjust_two_orders(self):
         # 测试两个跑单任务被拉开
@@ -206,8 +260,10 @@ class TestScheduling(unittest.TestCase):
         res = scheduling(
             tasks, time_now=datetime.strptime("2023-09-19 09:01", "%Y-%m-%d %H:%M")
         )
-        # 返还的是应该拉开跑单的任务
-        self.assertNotEqual(res, None)
+        self.assertIsNotNone(res)
+        before, after = res
+        self.assertIs(before, task1)
+        self.assertIs(after, task4)
 
     def test_adjust_two_orders_fia(self):
         # 测试菲亚换班时间预设3分钟有效
@@ -570,49 +626,40 @@ class TestScheduling(unittest.TestCase):
             meta_data="room",
             compare_type=">",
         )
-        self.assertEqual(res1, None)
-        self.assertNotEqual(res2, None)
+        self.assertIsNone(res1)
+        self.assertIs(res2, task1)
 
     def test_adjust_three_orders(self):
-        # 测试342跑单任务被拉开
-        task1 = SchedulerTask(
-            time=datetime.strptime("2023-09-19 10:00", "%Y-%m-%d %H:%M"),
-            task_plan={"task1": "Task 1"},
-            task_type=TaskTypes.RUN_ORDER,
-            meta_data="task1",
-        )
-        task2 = SchedulerTask(
-            time=datetime.strptime("2023-09-19 10:01", "%Y-%m-%d %H:%M"),
-            task_plan={"task2": "Task 2"},
-            task_type=TaskTypes.RUN_ORDER,
-            meta_data="task2",
-        )
-        task3 = SchedulerTask(
-            time=datetime.strptime("2023-09-19 10:02", "%Y-%m-%d %H:%M"),
-            task_plan={"task3": "Task 3"},
-            task_type=TaskTypes.RUN_ORDER,
-            meta_data="task3",
-        )
-        tasks = [task1, task2, task3]
-        res = scheduling(
-            tasks, time_now=datetime.strptime("2023-09-19 09:01", "%Y-%m-%d %H:%M")
-        )
-
-        while res is not None and res[0].meta_data == "task1":
-            task_time = res[0].time - timedelta(minutes=(2))
-            task = find_next_task(
-                tasks, task_type=TaskTypes.RUN_ORDER, meta_data="task1"
-            )
-            if task is not None:
-                task.time = task_time
-                res = scheduling(
-                    tasks,
-                    time_now=datetime.strptime("2023-09-19 09:03", "%Y-%m-%d %H:%M"),
+        start = datetime(2023, 9, 19, 10)
+        tasks = [
+            _trade_order(start + timedelta(minutes=index), room)
+            for index, room in enumerate(("room_1_1", "room_2_1", "room_3_1"))
+        ]
+        first, second, third = tasks
+        original_ids = [id(task) for task in tasks]
+        # 每次把第一单提前两分钟，前两单的间隔达到五分钟时改调后两单。
+        for advance, left, right in (
+            (0, first, second),
+            (2, first, second),
+            (4, second, third),
+        ):
+            if advance:
+                target = find_next_task(
+                    tasks, task_type=TaskTypes.RUN_ORDER, meta_data="room_1_1"
                 )
-            else:
-                break
-        # 返还的是应该拉开跑单的任务
-        self.assertNotEqual(res, None)
+                self.assertIs(target, first)
+                target.time -= timedelta(minutes=2)
+            now = datetime(2023, 9, 19, 9, 3 if advance else 1)
+            conflict = scheduling(tasks, time_now=now)
+            self.assertIsNotNone(conflict)
+            before, after = conflict
+            self.assertIs(before, left)
+            self.assertIs(after, right)
+            self.assertEqual([id(task) for task in tasks], original_ids)
+            self.assertEqual(first.time, start - timedelta(minutes=advance))
+            self.assertEqual(second.time, start + timedelta(minutes=1))
+            self.assertEqual(third.time, start + timedelta(minutes=2))
+            self.assertFalse(any(task.adjusted for task in tasks))
 
     def test_reorder_1(self):
         # 空单回位按优先级和稳定候选顺序分配，不产生置换链。
