@@ -507,7 +507,14 @@ function* arrangeRoom(s:RuntimeState,rates:RuntimeRates,room:string,names:string
  free=freeCandidateNames(s,data,refreshedForbidden,room)
  for(const [index,name] of resolved.entries())if(name==='Free'){
   const card=takeMowerFreeCandidate(data,free,room,index)
-  if(!card)throw new MowerArrangementError('Mower Free selection needs an owned idle operator: '+room+'_'+index)
+  if(!card){
+   // A temporarily vacant Current slot may be occupied when the room is retried.
+   // Keep explicit Free requests and moves out of occupied slots unchanged.
+   if(!room.startsWith('dorm'))for(const i of requested){
+    if(!current[i]&&names[i]==='Free')names[i]='Current'
+   }
+   throw new MowerArrangementError('Mower Free selection needs an owned idle operator: '+room+'_'+index)
+  }
   recordMowerAlphaDormCard(s,data,task,room,card)
   resolved[index]=card
  }
