@@ -142,10 +142,22 @@ import sys
 from unittest.mock import patch
 import pytest
 
+nodes = sys.argv[2:]
+passed = []
+
+def pytest_runtest_logreport(report):
+    if report.when == "call" and report.passed:
+        passed.append(report.nodeid)
+
 with patch("requests.sessions.Session.send", side_effect=AssertionError("unexpected HTTP")) as send:
-    status = pytest.main(sys.argv[1:])
+    status = pytest.main(
+        ["-q", "-p", "no:cacheprovider", "--tb=short", "--basetemp", sys.argv[1], *nodes],
+        plugins=[sys.modules[__name__]],
+    )
     send.assert_not_called()
-    sys.exit(status)
+    if status:
+        sys.exit(status)
+    assert passed == nodes, (passed, nodes)
 """
     result = subprocess.run(
         [
@@ -153,11 +165,6 @@ with patch("requests.sessions.Session.send", side_effect=AssertionError("unexpec
             "-B",
             "-c",
             script,
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            "--tb=short",
-            "--basetemp",
             str(tmp_path / "pytest"),
             *(f"arknights_mower/tests/{node}" for node in nodes),
         ],
@@ -166,6 +173,8 @@ with patch("requests.sessions.Session.send", side_effect=AssertionError("unexpec
             os.environ,
             MOWER_DATA_DIR=str(tmp_path / "data"),
             MOWER_MANAGED="0",
+            # 外层 -k 等选项可能只选中前置用例，让同步请求被跳过。
+            PYTEST_ADDOPTS="",
             PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
         ),
         capture_output=True,

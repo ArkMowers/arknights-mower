@@ -39,6 +39,8 @@ def _run_refresh():
     ]
     factory_outputs = []
     with (
+        # save_param 会原地更新共享请求头，签名函数也持有同一个字典。
+        patch.dict(cultivate_depot.header),
         patch("arknights_mower.solvers.cultivate_depot.config.conf", conf),
         patch(
             "arknights_mower.solvers.cultivate_depot.get_cred_by_token",
@@ -95,7 +97,9 @@ def _run_refresh():
 
 def test_cultivate_player_get_re_signs_per_attempt():
     # 养成数据 GET：headers_factory 每次尝试现算签名头（用正确参数签名）
+    previous_header = cultivate_depot.header.copy()
     result, request_mock, sign, factories = _run_refresh()
+    assert cultivate_depot.header == previous_header
     assert result is True
     assert factories[0] == {"sign": "fresh"}
     # 语义与原单次签名一致：url/method/body/token 原样进签名
