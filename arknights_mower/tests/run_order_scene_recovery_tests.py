@@ -180,6 +180,72 @@ def test_periodic_check_uses_slot_numbers_instead_of_card_order(
     assert state.now == 90
 
 
+@pytest.mark.parametrize(
+    "failures,slots,interrupted,reselect",
+    [
+        (1, {"但书": 1}, False, False),
+        (1, {}, False, False),
+        (2, {}, False, False),
+        (1, {"但书": 2}, False, True),
+        (1, {"但书": 1}, True, True),
+    ],
+)
+def test_unstable_periodic_read_keeps_original_page_rules(
+    trade, monkeypatch, failures, slots, interrupted, reselect
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    monkeypatch.setattr(base.config, "screenshot_avg", 0)
+    target = ["但书", "龙舌兰", "深巡"]
+    solver.task.plan[ROOM] = target
+    deadlines = []
+
+    def read_roster(names, *, ordered, slot_numbers, quick_check):
+        deadlines.append(solver._observation_deadline)
+        if len(deadlines) <= failures:
+            solver.sleep(0.25)
+            if interrupted:
+                state.scene = Scene.CONNECTING
+            raise base.AgentSelectionNotReady()
+        slot_numbers.update(slots)
+        return target[::-1]
+
+    def reconnect():
+        state.scene = Scene.INFRA_ARRANGE_ORDER
+        return True
+
+    solver.waiting_solver = Mock(side_effect=reconnect)
+    solver.wait_for_arranged_agents = read_roster
+    solver.choose_agent = Mock()
+    solver._wait_for_run_order_selection(ROOM, 90)
+
+    assert deadlines == [67.5, 67.5]
+    assert state.now == 90
+    assert solver.waiting_solver.call_count == int(interrupted)
+    if reselect:
+        solver.choose_agent.assert_called_once_with(target, ROOM, fast_mode=False)
+    else:
+        solver.choose_agent.assert_not_called()
+
+
+def test_periodic_read_exhausts_its_own_budget_without_moving_confirm(
+    trade, monkeypatch
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    monkeypatch.setattr(base.config, "screenshot_avg", 0)
+    solver.wait_for_arranged_agents = Mock(
+        side_effect=lambda *a, **kw: solver.sleep(7.5)
+    )
+    solver.choose_agent = Mock()
+
+    solver._wait_for_run_order_selection(ROOM, 90)
+
+    solver.wait_for_arranged_agents.assert_called_once()
+    solver.choose_agent.assert_not_called()
+    assert state.now == 90
+
+
 def test_interrupted_selection_requires_all_slot_numbers(trade):
     solver, _ = trade
     target = ["但书", "龙舌兰", "深巡"]
