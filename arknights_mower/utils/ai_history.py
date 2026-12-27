@@ -206,6 +206,8 @@ class HistoryStore:
             db.executescript(
                 "CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY, profile TEXT NOT NULL, payload TEXT NOT NULL, created REAL NOT NULL, claimed INTEGER NOT NULL DEFAULT 0);"
                 "CREATE TABLE IF NOT EXISTS turn_attachments(turn_id INTEGER NOT NULL REFERENCES turns(id) ON DELETE CASCADE, attachment_id TEXT NOT NULL REFERENCES attachments(id) ON DELETE CASCADE, direct INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(turn_id, attachment_id));"
+                "CREATE INDEX IF NOT EXISTS turn_attachments_by_attachment "
+                "ON turn_attachments(attachment_id);"
             )
             if "direct" not in {
                 row[1] for row in db.execute("PRAGMA table_info(turn_attachments)")
@@ -405,7 +407,7 @@ class HistoryStore:
                 )
                 break
 
-    def _evict(self, db):
+    def _evict(self, db, admitting):
         rows = db.execute(
             "SELECT id,profile FROM conversations ORDER BY updated DESC,id DESC"
         ).fetchall()
@@ -419,6 +421,10 @@ class HistoryStore:
                 counts[profile] > MAX_CONVERSATIONS
                 or total > MAX_INSTANCE_CONVERSATIONS
             ):
+                if row["id"] == admitting:
+                    raise HistoryError(
+                        "历史容量已满，无法保留本次会话，请检查系统时间或清理历史后重试"
+                    )
                 if self._key(row["id"]) in _active:
                     raise HistoryError("历史容量已满且旧会话正在回复，请稍后重试")
                 db.execute("DELETE FROM conversations WHERE id=?", (row["id"],))
@@ -727,7 +733,7 @@ class HistoryStore:
                     (time.time(), identifier),
                 )
                 self._prune(db, identifier)
-                self._evict(db)
+                self._evict(db, identifier)
             _active.add(key)
         try:
             yield turn
