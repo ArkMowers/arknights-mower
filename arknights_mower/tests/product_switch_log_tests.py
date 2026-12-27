@@ -32,7 +32,7 @@ def production(batch, caplog, monkeypatch):
     ui.entered = []
     ui.available = 3
     ui.idle = False
-    ui.solver.op_data = SimpleNamespace(facility_states={}, plan={})
+    ui.solver.op_data = SimpleNamespace(facility_states={}, plan={}, run_order_rooms={})
 
     def cache(room, facility, product):
         ui.solver.op_data.facility_states[room] = {
