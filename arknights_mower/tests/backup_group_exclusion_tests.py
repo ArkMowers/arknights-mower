@@ -159,7 +159,9 @@ def test_invalid_exclusions_are_rejected(groups):
         PlanModel.model_validate({"backup_groups": groups})
 
 
-@pytest.mark.parametrize("eligibility", itertools.product([False, True], repeat=3))
+@pytest.mark.parametrize(
+    "eligibility", tuple(itertools.product([False, True], repeat=3))
+)
 @pytest.mark.parametrize("edges", [[], [("a", "b")], [("a", "b"), ("b", "c")]])
 def test_validation_matches_runtime_for_priorities_shared_slots_and_retention(
     eligibility, edges

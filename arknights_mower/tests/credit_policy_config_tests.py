@@ -16,7 +16,9 @@ LEGACY_POLICIES = {
 
 
 @pytest.mark.parametrize("legacy", [{}, LEGACY_POLICIES])
-@pytest.mark.parametrize("visits,shopping", itertools.product([False, True], repeat=2))
+@pytest.mark.parametrize(
+    "visits,shopping", tuple(itertools.product([False, True], repeat=2))
+)
 def test_credit_policy_migration_preserves_task_switches_and_purchase_preferences(
     legacy, visits, shopping
 ):
