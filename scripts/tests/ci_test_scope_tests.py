@@ -120,6 +120,83 @@ def test_native_deduplication_only_applies_when_compatibility_job_runs():
     assert delegated <= regular
 
 
+def _bash():
+    if os.name == "nt" and (git := shutil.which("git")):
+        git_bash = Path(git).parents[1] / "bin/bash.exe"
+        if git_bash.is_file():
+            return str(git_bash)
+    return "bash"
+
+
+def test_macos_update_requires_successful_installs_before_tests(tmp_path):
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/format-check-and-test.yml").read_text("utf-8")
+    )
+    job = workflow["jobs"]["update-compatibility"]
+    steps = job["steps"]
+    zbar = next(s for s in steps if s.get("name") == "Install macOS system library")
+    packages = next(s for s in steps if s.get("name") == "Install Python dependencies")
+    first_test = next(
+        step
+        for step in steps
+        if any(
+            f"python -m {runner}" in step.get("run", "")
+            for runner in ("pytest", "unittest")
+        )
+    )
+    assert steps.index(zbar) < steps.index(packages) < steps.index(first_test)
+    assert zbar["if"] == "runner.os == 'macOS'"
+    assert "if" not in packages and "if" not in first_test
+
+    # Keep package managers off PATH. Record each command's arguments and
+    # fail one call at a time to verify that later commands never run.
+    probe = r"""
+    PATH=/nonexistent
+    calls=0
+    record() {
+        printf '%s\0' "$@" ''
+        calls=$((calls + 1))
+        if (( calls == FAIL_AT )); then return 23; fi
+    }
+    brew() { record brew "$@"; }
+    python() { record python "$@"; }
+    """
+    bash = _bash()
+    for step, commands in (
+        (zbar, ["brew install zbar"]),
+        (
+            packages,
+            [
+                "python -m pip install -r requirements.txt pytest",
+                "python -m pip check",
+                "python scripts/prune_opencv.py",
+            ],
+        ),
+    ):
+        assert not step.get("continue-on-error")
+        shell = step.get("shell")
+        for parent in (job, workflow):
+            shell = shell or parent.get("defaults", {}).get("run", {}).get("shell")
+        assert shell in (None, "bash")
+        flags = ["-eo", "pipefail"] if shell else ["-e"]
+        for fail_at in range(len(commands) + 1):
+            result = subprocess.run(
+                [bash, "--noprofile", "--norc", *flags, "-c", probe + step["run"]],
+                cwd=tmp_path,
+                env=dict(
+                    os.environ, BASH_ENV="", RUNNER_OS="macOS", FAIL_AT=str(fail_at)
+                ),
+                capture_output=True,
+                timeout=5,
+            )
+            assert result.returncode == (23 if fail_at else 0), result.stderr
+            expected = commands[:fail_at] if fail_at else commands
+            calls = result.stdout.decode().split("\0\0")
+            assert [call.split("\0") for call in calls if call] == [
+                cmd.split() for cmd in expected
+            ]
+
+
 def _unconditional_commands(job):
     for step in job["steps"]:
         if "if" in step or step.get("continue-on-error"):
@@ -287,13 +364,8 @@ def test_manifest_check_precedes_pytest_in_every_job(
         return 23
     }
     """
-    bash = "bash"
-    if os.name == "nt" and (git := shutil.which("git")):
-        git_bash = Path(git).parents[1] / "bin/bash.exe"
-        if git_bash.is_file():
-            bash = str(git_bash)
     result = subprocess.run(
-        [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", probe + command],
+        [_bash(), "--noprofile", "--norc", "-eo", "pipefail", "-c", probe + command],
         cwd=ROOT,
         env=dict(
             os.environ,
