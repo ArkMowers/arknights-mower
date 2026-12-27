@@ -211,7 +211,7 @@ def test_saved_optional_countdown_still_reads_at_deadline(
 
 @pytest.mark.parametrize("dependency", [False, True])
 def test_idle_summary_preserves_failure_classification_and_task_name(
-    dispatch_solver, clock, monkeypatch, dependency
+    dispatch_solver, clock, monkeypatch, dependency, offline_maintenance
 ):
     solver = dispatch_solver
     sync_replacement_checks(solver)
