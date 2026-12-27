@@ -118,6 +118,7 @@ def test_reconfirmation_restart_and_recreated_plan_never_pay_twice(
     record.save_inventory_counts({"技巧概要·卷3": 70, "D32钢": 20})
     record.workshop_inventory_changed.clear()
     assert confirm(training) == "started"
+    assert email.send_message.call_count == 1
     assert_paid_once()
     assert record.workshop_inventory_changed.is_set()
 
@@ -126,6 +127,7 @@ def test_reconfirmation_restart_and_recreated_plan_never_pay_twice(
     training.plan = recreated
     record.workshop_inventory_changed.clear()
     assert confirm(training) == "started"
+    assert email.send_message.call_count == 2
     assert_paid_once()
     assert not record.workshop_inventory_changed.is_set()
 
