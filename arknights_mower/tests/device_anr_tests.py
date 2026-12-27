@@ -160,6 +160,18 @@ class SystemUiRecoveryResponses:
             if self.cancel_after_dump:
                 config.stop_mower.set()
             return data
+        if command.startswith("dumpsys input "):
+            # 前台应用仍是游戏时，系统错误弹窗也可能已经拿到输入焦点。
+            if self.mumu_display is None:
+                return b""
+            return (
+                f"  FocusedDisplayId: {self.mumu_display}\n"
+                "  FocusedApplications:\n"
+                f"    displayId=0, name='ActivityRecord{{abc u0 {self.game_focus} t42}}', dispatchingTimeout=5000ms\n"
+                "  FocusedWindows:\n"
+                f"    displayId=0, name='123 {self.focus}'\n"
+                "  FocusRequests:\n"
+            ).encode()
         if command in ("dumpsys window | grep mCurrentFocus", MUMU_FOCUS_COMMAND):
             if self.launch_started and self.game_wait_error is not None:
                 raise self.game_wait_error
@@ -327,6 +339,7 @@ def test_mumu_system_ui_rechecks_display_after_hierarchy(
         assert device.check_current_focus()
         assert responses.commands.count(CLOSE_SYSTEM_UI) == 1
     assert responses.commands.count(UI_DUMP_COMMAND) == 1
+    assert responses.commands.count(MUMU_FOCUS_COMMAND) >= 2
 
 
 def test_system_ui_close_waits_for_initially_disabled_button(system_ui_recovery):
