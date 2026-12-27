@@ -3005,10 +3005,7 @@ def test_recovery_reopens_beds_for_overestimated_ready_members(solver, monkeypat
     assert not solver._emergency_ready()
 
 
-@pytest.mark.parametrize("full", [False, True])
-def test_recovery_rechecks_idle_primary_at_estimated_personal_cap(
-    solver, monkeypatch, full
-):
+def setup_estimated_cap(solver, monkeypatch, full, source="measured"):
     from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
 
     name = PRIMARY[0]
@@ -3024,13 +3021,34 @@ def test_recovery_rechecks_idle_primary_at_estimated_personal_cap(
         data.operators[n].mood = 15
     op = data.operators[name]
     op.mood = 19
-    enable(data, NOW, monkeypatch)
-    data.mood_model.observe(name, 20, NOW)
-    state["targets"][name] = target = 20 if full else 19.2
+    if source == "card":
+        op.time_stamp = None
+        data._projection_now = NOW
+        data.dorm_mood_estimates[name] = (20, NOW)
+    else:
+        enable(data, NOW, monkeypatch)
+        data.mood_model.observe(name, 20, NOW)
+        if source == "prediction":
+            op.mood, op.mood_is_prediction = 20, True
+        elif source == "unknown":
+            op.mood, op.time_stamp = -1, None
+    state["targets"][name] = 20 if full else 19.2
+    return state, data, op
+
+
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("source", ["measured", "prediction", "unknown", "card"])
+def test_recovery_rechecks_idle_primary_at_estimated_personal_cap(
+    solver, monkeypatch, full, source
+):
+    state, data, op = setup_estimated_cap(solver, monkeypatch, full, source)
+    name, target = op.name, state["targets"][op.name]
+    before = op.mood, op.time_stamp, op.mood_is_prediction
     state["ready_members"] = [name]
     state["observed_at"] = state["next_read"] = NOW
     solver._emergency_sync_reservations()
     assert data.rest_mood_complete(name)
+    assert data.rest_mood_complete(name, recovery_target=op.upper_limit + 1)
     assert not solver._emergency_ready()
 
     solver._emergency_tick()
@@ -3048,7 +3066,7 @@ def test_recovery_rechecks_idle_primary_at_estimated_personal_cap(
     )
     assert name in plan["dormitory_1"]
     assert data.rest_mood_complete(name)
-    assert op.mood == 19
+    assert (op.mood, op.time_stamp, op.mood_is_prediction) == before
 
     # 合并离宿和补床时使用同一判据，普通补位仍服从调度上限。
     combined = SchedulerTask(task_plan=copy.deepcopy(task.plan))
@@ -3068,6 +3086,42 @@ def test_recovery_rechecks_idle_primary_at_estimated_personal_cap(
     assert release.time == NOW
     assert release.release_dorm_targets() == {name: ("dormitory_1", index)}
     assert solver.prepare_release_dorm(release)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_strict_release_waits_without_certifying_rescue_target(
+    solver, monkeypatch, full
+):
+    state, data, op = setup_estimated_cap(solver, monkeypatch, full)
+    room = "dormitory_1"
+    data.update_detail(op.name, 19, room, 2, True)
+    data.mood_model.observe(op.name, 20, NOW)
+    solver._emergency_replan_releases()
+    release = next(t for t in solver.tasks if t.strict_mood_limit)
+    solver.task = release
+    assert release.time == NOW and solver.prepare_release_dorm(release)
+    after = data.get_current_room(room, True)
+    after[2] = ""
+    solver._reconcile_room_observation(
+        room, [{"agent": n} for n in after], expected_agents=after
+    )
+    solver.tasks.remove(release)
+    solver.task = None
+    assert not op.current_room and op.rest_mood_release_limit == 20
+
+    state["observed_at"] = state["next_read"] = NOW
+    solver._emergency_tick(completed_task=release)
+
+    assert op.mood == 19 and op.rest_mood_release_limit == 20
+    assert data.rest_mood_complete(op.name, recovery_target=state["targets"][op.name])
+    assert op.name not in state.get("ready_members", [])
+    assert not solver._emergency_ready()
+    assert all(
+        op.name not in row
+        for task in solver.tasks
+        if getattr(task, "emergency_dorm", False)
+        for row in task.plan.values()
+    )
 
 
 def test_exit_uses_normal_free_beds_not_rescue_manager_capacity(solver):

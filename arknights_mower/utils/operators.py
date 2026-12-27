@@ -1123,11 +1123,13 @@ class Operators:
             ):
                 return True
             measured = measured_recovery_mood(op)
-            if measured is not None:
-                if measured >= op.upper_limit:
-                    return True
-                if measured < recovery_target <= op.upper_limit:
-                    return False
+            if measured is not None and measured >= op.upper_limit:
+                return True
+            if recovery_target <= op.upper_limit and (
+                measured is None or measured < recovery_target
+            ):
+                # 空闲时无法进房复读，先给未确认的主班分床，入住后再实读。
+                return False
         mood = dorm_candidate_mood(self, name, now)
         return mood is not None and (
             mood >= op.upper_limit
