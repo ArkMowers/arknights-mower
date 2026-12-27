@@ -17,6 +17,8 @@ from arknights_mower.utils.screenshot import (
     ARCHIVE_METADATA_RESERVE,
     MAX_ARCHIVE_BYTES,
     ScreenshotStore,
+    archive_event_times,
+    read_archive_event,
 )
 
 _LOG_START = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
@@ -56,9 +58,9 @@ def screenshots_between(folder: Path, start: datetime, end: datetime):
 def archive_window(folder: Path, center: datetime):
     """返回报错合并后的完整窗口；旧归档沿用单次报错窗口。"""
     try:
-        event = json.loads((folder / "event.json").read_text(encoding="utf-8"))
-        first = int(event["time_ns"])
-        last = max(first, int(event.get("last_error_ns", first)))
+        event = read_archive_event(folder / "event.json")
+        first, last = archive_event_times(event)
+        last = max(first, last)
         return (
             datetime.fromtimestamp(first / 10**9) - _WINDOW,
             datetime.fromtimestamp(last / 10**9) + _WINDOW,
@@ -299,9 +301,7 @@ def export_bundle(
             payload_bytes += size
         images = selected
         try:
-            event = json.loads(
-                (archive_root / archive_id / "event.json").read_text("utf-8")
-            )
+            event = read_archive_event(archive_root / archive_id / "event.json")
             truncated |= bool(event.get("truncated"))
         except (OSError, ValueError):
             pass
@@ -373,18 +373,23 @@ def error_events(screenshot_folder: Path):
         return []
     events = []
     for folder in root.iterdir():
-        if not folder.is_dir() or not folder.name.isdigit():
+        if not folder.name.isdigit():
             continue
-        manifest = folder / "event.json"
         try:
-            event = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            if not folder.is_dir():
+                continue
+            manifest = folder / "event.json"
+            event = read_archive_event(manifest)
+            timestamp, _ = archive_event_times(event)
+            event["id"] = folder.name
+            event["screenshots"] = [
+                f"errors/{folder.name}/{image.name}"
+                for image in sorted(folder.iterdir())
+                if ScreenshotStore._timestamp(image.name) is not None
+            ]
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            # 清单损坏或目录在枚举图片前被清理，只跳过这一条归档。
             continue
-        event["id"] = folder.name
-        event["screenshots"] = [
-            f"errors/{folder.name}/{image.name}"
-            for image in sorted(folder.iterdir())
-            if ScreenshotStore._timestamp(image.name) is not None
-        ]
-        events.append(event)
-    return sorted(events, key=lambda item: item["time_ns"], reverse=True)
+        events.append((timestamp, event))
+    events.sort(key=lambda item: item[0], reverse=True)
+    return [event for _, event in events]
