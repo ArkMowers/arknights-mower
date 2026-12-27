@@ -1005,25 +1005,32 @@ def load_state(*, strict=False):
 
 
 def clear_data(date_time):
+    """清理已有心情记录，提交失败时由调用方报告错误。"""
+    path = get_path("@app/tmp/data.db")
     try:
-        with _conn() as connection:
-            cursor = connection.cursor()
+        path.stat()
+    except FileNotFoundError:
+        return
 
-            # Ensure date_time is in the correct format
-            if isinstance(date_time, datetime):
-                date_time_str = date_time.strftime("%Y-%m-%d %H:%M:%S")
-            else:
-                date_time_str = date_time
+    # 同一时刻可能写成整秒或不同位数的小数。严格小于最短表示才算早于截止时间。
+    if isinstance(date_time, datetime):
+        date_time = date_time.isoformat(" ", "microseconds").rstrip("0").rstrip(".")
 
-            # Execute the DELETE statement with parameterized query
-            cursor.execute(
-                "DELETE FROM agent_action WHERE `current_time` < ?", (date_time_str,)
-            )
-            connection.commit()
-        logger.info(f"已删除 早于 {date_time_str} 的干员心情记录")
-
-    except sqlite3.Error as e:
-        logger.error(f"SQLite error: {e}")
+    # 清理请求持有配置锁，遇到占用立即返回。只打开现有库，不在清理时触发建表迁移。
+    with (
+        closing(
+            sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True, timeout=0)
+        ) as db,
+        db,
+    ):
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_action'"
+        ).fetchone():
+            return
+        db.execute(
+            "DELETE FROM agent_action WHERE agent_action.current_time < ?", (date_time,)
+        )
+    logger.info("已删除早于 %s 的干员心情记录", date_time)
 
 
 def _mood_report_bindings():

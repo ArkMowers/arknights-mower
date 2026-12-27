@@ -2,7 +2,9 @@
 
 import json
 import os
+import runpy
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +13,7 @@ import pytest
 import yaml
 
 from scripts import ci_test_scope as scope
+from scripts import verify_ci_test_manifest as manifest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -62,30 +65,70 @@ def test_missing_or_invalid_filter_output_runs_all_checks(raw):
     assert scope.scope_outputs(raw)["backend"] == "true"
 
 
-def test_three_shards_cover_every_discovered_file_exactly_once():
-    groups = [scope.select_tests(ROOT, shard=shard, count=3) for shard in range(3)]
-    flattened = [path for group in groups for path in group]
-    assert sorted(flattened) == scope.test_files(ROOT)
-    assert len(flattened) == len(set(flattened))
+def _manifest(monkeypatch, capsys, *options):
+    script = str(ROOT / "scripts/ci_test_scope.py")
+    monkeypatch.setattr(sys, "argv", [script, "tests", *options])
+    runpy.run_path(script, run_name="__main__")
+    return capsys.readouterr().out.splitlines()
 
 
-def test_frontend_scope_retains_source_readers_shared_runtime_and_web_routing():
-    files = scope.select_tests(ROOT, frontend=True)
-    assert "arknights_mower/tests/ai_prompt_contract_tests.py" in files
-    assert "arknights_mower/tests/mastery_task_contract_tests.py" in files
-    assert "arknights_mower/tests/calculated_mood_tests.py" in files
-    assert "arknights_mower/tests/web_routing_tests.py" in files
-    assert "arknights_mower/tests/ui_state_tests.py" in files
+@pytest.mark.parametrize("native", [False, True])
+def test_three_shards_cover_every_discovered_file_exactly_once(
+    monkeypatch, capsys, native
+):
+    configured = manifest.configured_files(ROOT)
+    assert sorted(configured) == scope.test_files(ROOT)
+    expected = configured - manifest.DELEGATED if native else configured
+    options = ["--native-update"] if native else []
+    groups = []
+    for index in range(3):
+        files = _manifest(
+            monkeypatch, capsys, "--shard", str(index), "--count", "3", *options
+        )
+        manifest.verify(
+            configured,
+            files,
+            index=index,
+            total=3,
+            backend="true",
+            update="true" if native else "false",
+        )
+        groups.extend(files)
+    assert set(groups) == expected
+    assert len(groups) == len(set(groups))
+
+
+def test_frontend_scope_retains_source_readers_shared_runtime_and_web_routing(
+    monkeypatch, capsys
+):
+    files = _manifest(monkeypatch, capsys, "--frontend")
+    assert sorted(files) == sorted(manifest.FRONTEND)
+    manifest.verify(
+        manifest.configured_files(ROOT),
+        files,
+        index=0,
+        total=1,
+        backend="false",
+        update="",
+    )
 
 
 def test_native_deduplication_only_applies_when_compatibility_job_runs():
     regular = set(scope.select_tests(ROOT))
     delegated = set(scope.select_tests(ROOT, native_update=True))
-    assert regular - delegated == {
-        "arknights_mower/tests/shared_ocr_tests.py",
-        "arknights_mower/tests/software_update_transaction_tests.py",
-    }
+    assert regular - delegated == manifest.DELEGATED
     assert delegated <= regular
+
+
+def _unconditional_commands(job):
+    for step in job["steps"]:
+        if "if" in step or step.get("continue-on-error"):
+            continue
+        command = step.get("run", "").replace("\\\n", " ").strip()
+        if "PYTEST_ADDOPTS" in step.get("env", {}):
+            continue
+        if "\n" not in command:
+            yield shlex.split(command, comments=True)
 
 
 def test_delegated_modules_run_completely_on_linux_with_failure_fallback():
@@ -93,13 +136,187 @@ def test_delegated_modules_run_completely_on_linux_with_failure_fallback():
         (ROOT / ".github/workflows/format-check-and-test.yml").read_text("utf-8")
     )
     job = workflow["jobs"]["update-compatibility"]
-    assert "ubuntu-latest" in job["strategy"]["matrix"]["os"]
-    assert "outputs.update != 'false'" in job["if"]
-    commands = "\n".join(step.get("run", "") for step in job["steps"])
-    arguments = shlex.split(commands.replace("\\\n", ""))
-    for path in scope.NATIVE_UPDATE_TESTS:
-        module = path.removesuffix(".py").replace("/", ".")
-        assert module in arguments or path in arguments
+    assert set(job["strategy"]["matrix"]["os"]) == {
+        "ubuntu-latest",
+        "macos-latest",
+        "windows-latest",
+    }
+    assert " ".join(job["if"].split()) == (
+        "${{ !cancelled() && needs.changes.outputs.code != 'false' "
+        "&& needs.changes.outputs.update != 'false' }}"
+    )
+    assert "PYTEST_ADDOPTS" not in workflow.get("env", {})
+    assert "PYTEST_ADDOPTS" not in job.get("env", {})
+    assert not job.get("continue-on-error")
+    assert not job["strategy"]["matrix"].get("exclude")
+    targets = {
+        "unittest": "arknights_mower.tests.software_update_transaction_tests",
+        "pytest": "arknights_mower/tests/shared_ocr_tests.py",
+    }
+    assert manifest.DELEGATED == {
+        targets["unittest"].replace(".", "/") + ".py",
+        targets["pytest"],
+    }
+    for runner, target in targets.items():
+        matches = [
+            args[3:]
+            for args in _unconditional_commands(job)
+            if args[:3] == ["python", "-m", runner] and target in args[3:]
+        ]
+        assert len(matches) == 1, target
+        args = matches[0]
+        assert args.count(target) == 1
+        # Require a full module invocation. Filters and shell fallbacks must fail.
+        if runner == "unittest":
+            assert all(
+                arg == "-v" or all(part.isidentifier() for part in arg.split("."))
+                for arg in args
+            )
+        else:
+            assert all(
+                arg in ("-q", "-o")
+                or arg.startswith("faulthandler_timeout=")
+                or arg.endswith(".py")
+                and not arg.startswith("-")
+                for arg in args
+            )
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        ["a_tests.py"],
+        ["a_tests.py", "a_tests.py"],
+        ["a_tests.py", "c_tests.py", "c_tests.py"],
+        ["b_tests.py", "d_tests.py"],
+        ["a_tests.py", "c_tests.py", "extra.py"],
+    ],
+)
+def test_fixed_check_rejects_incomplete_repeated_or_wrong_job_files(files):
+    inventory = {f"{letter}_tests.py" for letter in "abcd"}
+    with pytest.raises(ValueError, match="incorrect regression files"):
+        manifest.verify(
+            inventory, files, index=0, total=2, backend="true", update="false"
+        )
+
+
+@pytest.mark.parametrize(
+    "workflow,job_name,filename,options",
+    [
+        (
+            "format-check-and-test",
+            "python-tests",
+            "python-test-files.txt",
+            ["$BACKEND", "$NATIVE_UPDATE"],
+        ),
+        (
+            "release-build",
+            "validate-python",
+            "release-test-files.txt",
+            ["true", "false"],
+        ),
+    ],
+)
+@pytest.mark.parametrize("malformed", [False, True], ids=["complete", "help-option"])
+def test_manifest_check_precedes_pytest_in_every_job(
+    workflow, job_name, filename, options, malformed, tmp_path
+):
+    jobs = yaml.safe_load(
+        (ROOT / f".github/workflows/{workflow}.yml").read_text("utf-8")
+    )["jobs"]
+    (step,) = [
+        step
+        for step in jobs[job_name]["steps"]
+        if "scripts/verify_ci_test_manifest.py" in step.get("run", "")
+    ]
+    assert "if" not in step and not step.get("continue-on-error")
+    if job_name == "python-tests":
+        assert step["env"]["BACKEND"] == "${{ needs.changes.outputs.backend }}"
+        assert step["env"]["NATIVE_UPDATE"] == "${{ needs.changes.outputs.update }}"
+    command = step["run"].replace("\\\n", " ")
+    lines = command.splitlines()
+    assert lines[0] == f'mapfile -t tests < "${{RUNNER_TEMP}}/{filename}"'
+    assert step["shell"] == "bash"
+    assert lines[1] == "readonly -a tests"
+    check = (
+        lines[2]
+        .replace("${{ strategy.job-index }}", "INDEX")
+        .replace("${{ strategy.job-total }}", "TOTAL")
+    )
+    assert shlex.split(check) == [
+        "./venv/bin/python",
+        "scripts/verify_ci_test_manifest.py",
+        "--index",
+        "INDEX",
+        "--total",
+        "TOTAL",
+        "--backend",
+        options[0],
+        "--update",
+        options[1],
+        "--",
+        "${tests[@]}",
+    ]
+    assert lines[3] == "status=0"
+    assert lines[4].startswith("timeout ") and '"${tests[@]}"' in lines[4]
+
+    # Replay the step with its real verifier. Capture the launch arguments instead
+    # of starting the regression suite, and make the runner return a known error.
+    files = ["--help"] if malformed else sorted(manifest.configured_files(ROOT))[1::3]
+    (tmp_path / filename).write_bytes(("\n".join(files) + "\n").encode())
+    command = (
+        step["run"]
+        .replace("${{ strategy.job-index }}", "1")
+        .replace("${{ strategy.job-total }}", "3")
+        .replace("./venv/bin/python scripts/", '"$CHECK_PYTHON" scripts/')
+    )
+    # Apple's Bash 3.2 lacks mapfile. Only emulate the exact read asserted above.
+    probe = r"""
+    if (( BASH_VERSINFO[0] < 4 )); then
+        mapfile() {
+            [[ $# == 2 && $1 == -t && $2 == tests ]] || return 2
+            local line
+            tests=()
+            while IFS= read -r line || [[ -n $line ]]; do
+                tests+=("$line")
+            done
+        }
+    fi
+    timeout() {
+        printf '%s\0' "$@" > "$RUNNER_TEMP/launch"
+        return 23
+    }
+    """
+    bash = "bash"
+    if os.name == "nt" and (git := shutil.which("git")):
+        git_bash = Path(git).parents[1] / "bin/bash.exe"
+        if git_bash.is_file():
+            bash = str(git_bash)
+    result = subprocess.run(
+        [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", probe + command],
+        cwd=ROOT,
+        env=dict(
+            os.environ,
+            CHECK_PYTHON=Path(sys.executable).as_posix(),
+            RUNNER_TEMP=tmp_path.as_posix(),
+            BACKEND="true",
+            NATIVE_UPDATE="false",
+            BASH_ENV="",
+        ),
+        capture_output=True,
+        timeout=15,
+    )
+    launch = tmp_path / "launch"
+    if malformed:
+        assert not launch.exists()
+        assert result.returncode != 0
+        assert b"incorrect regression files" in result.stderr
+        assert b"--help" in result.stderr
+    else:
+        assert result.returncode == 23, result.stderr
+        args = launch.read_bytes().decode().split("\0")
+        assert args[5:7] == ["-m", "pytest"]
+        assert args[args.index("faulthandler_timeout=60") + 1 :] == [*files, ""]
 
 
 def test_test_discovery_matches_pytest_patterns_including_nested_files(tmp_path):
