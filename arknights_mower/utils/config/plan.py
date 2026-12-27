@@ -45,13 +45,15 @@ def retire_rescue_backups(data):
     return result, indices
 
 
-def migrate_backup_tasks(tasks, old_names, new_names, indices, *, retired=False):
+def migrate_backup_tasks(
+    tasks, old_names, new_names, indices, *, retired=False, copy_task=copy.deepcopy
+):
     """迁移可识别的条件向量；移除退役副表的派生任务，保留专项任务。"""
     from arknights_mower.utils.scheduler_task import TaskTypes
 
     result = []
     for original in tasks:
-        task = copy.deepcopy(original)
+        task = copy_task(original)
         flags = getattr(task, "backup_shift_conditions", None)
         derived = (
             flags is not None

@@ -47,17 +47,22 @@ def authorize():
 @config_backup_bp.get("/export")
 def export_backup():
     try:
-        raw = export_archive()
+        # Let BytesIO own the ZIP before Werkzeug requests its writable buffer.
+        stream = BytesIO(export_archive())
     except LocalConfigError as exc:
         return {"ok": False, "message": str(exc)}, 409
-    result = send_file(
-        BytesIO(raw),
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name=f"mower-config-{datetime.now():%Y%m%d-%H%M%S}.zip",
-        max_age=0,
-    )
-    result.headers["Cache-Control"] = "no-store"
+    try:
+        result = send_file(
+            stream,
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=f"mower-config-{datetime.now():%Y%m%d-%H%M%S}.zip",
+            max_age=0,
+        )
+        result.headers["Cache-Control"] = "no-store"
+    except BaseException:
+        stream.close()
+        raise
     return result
 
 
