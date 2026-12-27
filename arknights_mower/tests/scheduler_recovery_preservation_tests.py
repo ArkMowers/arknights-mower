@@ -1,7 +1,6 @@
 import importlib
 import socket
 import subprocess
-import sys
 from datetime import datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
@@ -52,7 +51,6 @@ def scheduler(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", forbidden_io)
     monkeypatch.setattr(socket.socket, "connect_ex", forbidden_io)
     monkeypatch.setattr(subprocess, "Popen", forbidden_io)
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
     base_schedule = importlib.import_module("arknights_mower.solvers.base_schedule")
     main = importlib.import_module("arknights_mower.__main__")
 
@@ -280,6 +278,9 @@ def test_critical_overdue_task_does_not_trigger_ordinary_rebuild(scheduler, task
 def test_real_run_preserves_manual_task_until_its_own_dispatch_time(
     scheduler, monkeypatch, manual_type
 ):
+    from arknights_mower.solvers import clue_credit
+
+    monkeypatch.setattr(clue_credit, "get_server_time", scheduler.clock.now)
     now = scheduler.clock.now()
     manual = SchedulerTask(
         now + timedelta(hours=1), task_type=manual_type, meta_data="蜜莓"

@@ -9,13 +9,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# base_schedule 的导入链会初始化森空岛模块；回调转译测试不依赖网络。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-import arknights_mower.solvers.base_schedule as base_schedule  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.tests.maa_process_helpers import fake_sdk_worker  # noqa: E402
-from arknights_mower.utils.maa_callback import (  # noqa: E402
+import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
+from arknights_mower.utils.maa_callback import (
     BLACKFLOW_CALLBACKS,
     CONNECTION_TEXT,
     SUB_TASK_INFO,

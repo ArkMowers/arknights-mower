@@ -39,11 +39,17 @@ def _scope(x0, y0, x1, y1, image):
     )
 
 
+def _channel_bounds(pixels):
+    """逐像素取 RGB 极值。最大值减最小值仍在 uint8 范围内。"""
+    red, green, blue = np.moveaxis(pixels, -1, 0)
+    low = np.minimum(red, np.minimum(green, blue))
+    high = np.maximum(red, np.maximum(green, blue))
+    return low, high
+
+
 def _colored_centers(image, origin):
-    pixels = image.astype(np.int16)
-    mask = ((pixels.max(axis=2) >= 140) & (np.ptp(pixels, axis=2) >= 70)).astype(
-        np.uint8
-    ) * 255
+    low, high = _channel_bounds(image)
+    mask = ((high >= 140) & (high - low >= 70)).astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     height = image.shape[0] / 0.32
@@ -165,9 +171,10 @@ def detect_progress(image):
     disk = xx * xx + yy * yy <= radius * radius
     for index, (x, y) in enumerate(points, 1):
         pixels = image[y - radius : y + radius + 1, x - radius : x + radius + 1][disk]
-        pixels = pixels.astype(np.int16)
-        white = (pixels.min(axis=1) >= 180) & (np.ptp(pixels, axis=1) <= 45)
-        colored = (pixels.max(axis=1) >= 120) & (np.ptp(pixels, axis=1) >= 65)
+        low, high = _channel_bounds(pixels)
+        spread = high - low
+        white = (low >= 180) & (spread <= 45)
+        colored = (high >= 120) & (spread >= 65)
         if np.mean(white | colored) >= 0.08:
             unlocked = index
     x0 = points[0][0] - 35 * scale

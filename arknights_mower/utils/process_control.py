@@ -122,6 +122,19 @@ def restart_command(record, frozen):
 
 def restart_environment(record, job):
     env = runtime.launch_environment(record, job["id"], record.get("background", False))
+    if previous := record.get("rolling_job"):
+        # 手动重启复用当前副本的可执行文件，继续与原安装目录共享管理器和配置。
+        origin = runtime.read_json(
+            Path(job["state_dir"]) / "jobs" / previous / "job.json", {}
+        )
+        if origin.get("id") != previous or origin.get("root") != record["root"]:
+            raise ValueError("无法确认滚动更新实例的安装目录")
+        env.update(
+            MOWER_ROLLING_JOB=previous,
+            MOWER_ROLLING_INSTALL=origin["root"],
+            MOWER_ROLLING_DATA=origin["data_root"],
+            MOWER_ROLLING_COMMIT=origin.get("commit", ""),
+        )
     if job["action"] == "restart_resume" and record.get("running"):
         env["MOWER_RESUME_MODE"] = "0"
     else:

@@ -9,7 +9,10 @@ from arknights_mower.solvers.record import get_inventory_counts
 from arknights_mower.utils import config
 from arknights_mower.utils.datetime import the_same_time
 from arknights_mower.utils.dorm_candidates import (
+    dorm_candidate_mood,
     dorm_candidates,
+    dorm_mood_snapshot,
+    dorm_mood_time,
     dorm_task_reservations,
     retained_task_reservations,
     vacant_dorm_slots,
@@ -351,6 +354,14 @@ def merge_restored_waiting_shifts(waiting, *, replacements=None):
     return result
 
 
+def remove_queued_task(tasks, target):
+    """撤销队列中对该任务的全部引用，保留安排和时间相同的其他任务。"""
+    remaining = [task for task in tasks if task is not target]
+    if len(remaining) == len(tasks):
+        raise ValueError("待移除的任务已不在队列中")
+    tasks[:] = remaining
+
+
 def find_next_task(
     tasks,
     compare_time: datetime | None = None,
@@ -360,48 +371,42 @@ def find_next_task(
     *,
     scope=TaskScope.DISPATCH,
     op_data=None,
+    operator_name: str | None = None,
 ):
-    """找符合条件的下一个任务
+    """按队列顺序返回指定范围内首个符合条件的任务。
 
-    Args:
-        tasks: 任务列表
-        compare_time: 截止时间
-        scope: 派发、普通重规划或全部未完成任务（去重／预约）
+    meta_data 保留原有的包含查询。用尽下班和宿舍清退用 operator_name
+    在逗号分隔的名单中匹配完整姓名。
     """
-    tasks = task_view(tasks, scope, op_data)
-    if compare_type == "=":
-        return next(
-            (
-                e
-                for e in tasks
-                if the_same_time(e.time, compare_time)
-                and (True if task_type == "" else task_type == e.type)
-                and (True if meta_data == "" else meta_data in e.meta_data)
-            ),
-            None,
+
+    def matches_time(task):
+        if compare_type == "=":
+            return the_same_time(task.time, compare_time)
+        if compare_time is None:
+            return True
+        return (
+            task.time > compare_time
+            if compare_type == ">"
+            else task.time < compare_time
         )
-    elif compare_type == ">":
-        return next(
-            (
-                e
-                for e in tasks
-                if (True if compare_time is None else e.time > compare_time)
-                and (True if task_type == "" else task_type == e.type)
-                and (True if meta_data == "" else meta_data in e.meta_data)
-            ),
-            None,
-        )
-    else:
-        return next(
-            (
-                e
-                for e in tasks
-                if (True if compare_time is None else e.time < compare_time)
-                and (True if task_type == "" else task_type == e.type)
-                and (True if meta_data == "" else meta_data in e.meta_data)
-            ),
-            None,
-        )
+
+    for task in task_view(tasks, scope, op_data):
+        if not matches_time(task):
+            continue
+        if task_type != "" and task_type != task.type:
+            continue
+        if meta_data != "" and meta_data not in task.meta_data:
+            continue
+        if operator_name is not None:
+            names = task.meta_data
+            if isinstance(names, str):
+                names = names.split(",")
+            elif not isinstance(names, (tuple, list, set, frozenset, dict)):
+                continue
+            if not operator_name or operator_name not in names:
+                continue
+        return task
+    return None
 
 
 def scheduling(
@@ -2534,6 +2539,8 @@ def sync_fiammetta_recovery(op_data, tasks, now=None):
         sync_model(op_data, now).revision += 1
         if getattr(op_data, "_projection_deadlines", None):
             op_data._projection_deadlines.clear()
+        return True
+    return False
 
 
 def plan_metadata(
@@ -3251,12 +3258,16 @@ def _dorm_recovery_rank(data, name, now):
     if not name:
         return _FILLER_TIER
     op = data.operators[name]
-    if (
-        not data.is_free_room_excluded(name)
-        and has_resting_mood(op, now)
-        and resting_mood(op, now) >= op.upper_limit
-    ):
-        return _FILLER_TIER
+    if not data.is_free_room_excluded(name):
+        if (
+            getattr(data, "mood_calculation_enabled", False)
+            and op.current_room != "train"
+        ):
+            mood = dorm_candidate_mood(data, name, now)
+        else:
+            mood = resting_mood(op, now) if has_resting_mood(op, now) else None
+        if mood is not None and mood >= op.upper_limit:
+            return _FILLER_TIER
     return resting_key(data, name, now)[:2]
 
 
@@ -3276,7 +3287,7 @@ def _dorm_roster_observed(data):
 
 def _allocate_dorm_beds(projected, beds, actual, previous, first, groups):
     """先按生效床序分配各组的恢复名额，再在同一组内尽量保留原住客。"""
-    now = getattr(projected, "_projection_now", None) or datetime.now()
+    now = dorm_mood_time(projected) or datetime.now()
     ranks = {bed.name: _dorm_recovery_rank(projected, bed.name, now) for bed in beds}
     ranks[""] = _FILLER_TIER
 
@@ -3464,33 +3475,39 @@ def prioritize_new_dorm_recovery(
             and (op.current_room, op.current_index) != bed.position
         ):
             locked_rooms.add(bed.position[0])
-    for bed in beds:
-        if bed.name and (
-            bed.name not in op_data.operators
-            or bed.name in reserved_names
-            or projected.rest_mood_complete(bed.name)
-            and not projected.is_free_room_excluded(bed.name)
-            or resting_tier(projected, bed.name) == RestingTier.EXCLUDED
+    now = getattr(projected, "_projection_now", None) or datetime.now()
+    with dorm_mood_snapshot(projected, now):
+        for bed in beds:
+            if bed.name and (
+                bed.name not in op_data.operators
+                or bed.name in reserved_names
+                or projected.rest_mood_complete(bed.name)
+                and not projected.is_free_room_excluded(bed.name)
+                or resting_tier(projected, bed.name) == RestingTier.EXCLUDED
+            ):
+                locked_rooms.add(bed.position[0])
+        first, groups = _dorm_bed_groups(beds, locked_rooms)
+        beds = [bed for group in groups for bed in group]
+        actual = {
+            bed.position: old.name
+            if (old := op_data.get_current_operator(*bed.position))
+            else ""
+            for bed in beds
+        }
+        previous = {
+            bed.position: previous_arrangements[bed.position[0]][bed.position[1]]
+            if previous_arrangements and bed.position[0] in previous_arrangements
+            else actual[bed.position]
+            for bed in beds
+        }
+        if not configuration_changed and all(
+            previous[b.position] == b.name for b in beds
         ):
-            locked_rooms.add(bed.position[0])
-    first, groups = _dorm_bed_groups(beds, locked_rooms)
-    beds = [bed for group in groups for bed in group]
-    actual = {
-        bed.position: old.name
-        if (old := op_data.get_current_operator(*bed.position))
-        else ""
-        for bed in beds
-    }
-    previous = {
-        bed.position: previous_arrangements[bed.position[0]][bed.position[1]]
-        if previous_arrangements and bed.position[0] in previous_arrangements
-        else actual[bed.position]
-        for bed in beds
-    }
-    if not configuration_changed and all(previous[b.position] == b.name for b in beds):
-        return plan
+            return plan
 
-    allocations = _allocate_dorm_beds(projected, beds, actual, previous, first, groups)
+        allocations = _allocate_dorm_beds(
+            projected, beds, actual, previous, first, groups
+        )
     if (
         not configuration_changed
         and not (op_data.runtime_conf or config.conf).dorm_isolation
@@ -3586,17 +3603,6 @@ def plan_dorm_isolation(
         return plan
     result = copy.deepcopy(plan)
 
-    def room_cost(room):
-        row = projected.get_current_room(room, True)
-        for bed in beds:
-            if bed.position[0] == room:
-                row[bed.position[1]] = bed.name
-        names = set(row) - {"", "Free", "Current"}
-        return sum(
-            len(shared := names.intersection(group)) * (len(shared) - 1) // 2
-            for group in config.conf.dorm_isolation
-        )
-
     now = getattr(projected, "_projection_now", None) or datetime.now()
     # 隔离只比较层级，不撤销单回提供者在同层级内为避开目标床所做的交换。
     ranks = {
@@ -3604,6 +3610,34 @@ def plan_dorm_isolation(
         for bed in beds
         if bed.name in projected.operators
     }
+
+    # 一轮入住的人员集合不变，只记录这些人两两同属的隔离组数。
+    # 固定驻员和预约床仍参与计分，动态床以投影中的床位记录为准。
+    movable_rooms = {bed.position[0] for bed in movable}
+    rows = {room: projected.get_current_room(room, True) for room in movable_rooms}
+    for bed in beds:
+        room, index = bed.position
+        if room in rows:
+            rows[room][index] = bed.name
+    residents = set().union(*rows.values()) - {"", "Free", "Current"}
+    conflicts = defaultdict(Counter)
+    for group in config.conf.dorm_isolation:
+        shared = residents.intersection(group)
+        for name in shared:
+            conflicts[name].update(shared - {name})
+
+    def bed_costs(bed):
+        """移出原住客后，各人入住这张床会新增多少对同组室友。"""
+        room, index = bed.position
+        row = rows[room]
+        others = set(row[:index] + row[index + 1 :])
+        costs = Counter()
+        for name in others:
+            costs.update(conflicts[name])
+        # 同一房间按姓名去重，重复出现的姓名不新增室友。
+        for name in others:
+            costs.pop(name, None)
+        return costs
 
     def recovery_score():
         return tuple(
@@ -3616,23 +3650,33 @@ def plan_dorm_isolation(
     # 隔离及层级评分严格下降，单回让位后仍可继续补回更高层级的对象。
     for _ in range(len(movable) ** 2):
         best = None
-        best_key = (0, recovery_score(), 0, 0)
+        current_rank = recovery_score()
+        best_key = (0, current_rank, 0, 0)
+        costs = {bed.position: bed_costs(bed) for bed in movable}
         for offset, first in enumerate(movable):
             for second in movable[offset + 1 :]:
-                rooms = {first.position[0], second.position[0]}
-                target_moves = sum(
-                    bed.position == first_positions[bed.position[0]]
-                    for bed in (first, second)
-                )
-                if first.name == second.name or len(rooms) < 2 and not target_moves:
+                same_room = first.position[0] == second.position[0]
+                target_moves = (
+                    first.position == first_positions[first.position[0]]
+                ) + (second.position == first_positions[second.position[0]])
+                if first.name == second.name or same_room and not target_moves:
                     continue
-                before = sum(room_cost(room) for room in rooms)
-                first.name, second.name = second.name, first.name
-                gain = before - sum(room_cost(room) for room in rooms)
-                rank = recovery_score()
-                first.name, second.name = second.name, first.name
-                if gain < 0 or gain == 0 and not target_moves:
+                # 同房交换不改变室友。跨房只改变两位住客与各自室友的关系。
+                gain = 0
+                if not same_room:
+                    a, b = costs[first.position], costs[second.position]
+                    gain = (
+                        a[first.name] + b[second.name] - a[second.name] - b[first.name]
+                    )
+                if -gain > best_key[0] or gain == 0 and not target_moves:
                     continue
+                rank = current_rank
+                if ranks.get(first.name, _FILLER_TIER[0]) != ranks.get(
+                    second.name, _FILLER_TIER[0]
+                ):
+                    first.name, second.name = second.name, first.name
+                    rank = recovery_score()
+                    first.name, second.name = second.name, first.name
                 key = (
                     -gain,
                     rank,
@@ -3650,6 +3694,7 @@ def plan_dorm_isolation(
         first.name, second.name = second.name, first.name
         for bed in best:
             room, index = bed.position
+            rows[room][index] = bed.name
             result.setdefault(room, ["Current"] * len(projected.plan[room]))[index] = (
                 bed.name or "Free"
             )
@@ -4035,7 +4080,7 @@ def add_release_dorm(tasks, op_data, name, *, now=None, before=None):
         and find_next_task(
             tasks,
             task_type=TaskTypes.RELEASE_DORM,
-            meta_data=name,
+            operator_name=name,
             scope=TaskScope.PENDING,
         )
         is None

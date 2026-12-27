@@ -16,6 +16,8 @@ def omit_empty_mumu_binding_fields(data):
         for key in ("mumu_manual_serial", "mumu_created_timestamp")
         if device.get(key) == ""
     }
+    if "mumu_app_index" in device and device["mumu_app_index"] is None:
+        unused.add("mumu_app_index")
     if not unused:
         return data
     result = dict(data)

@@ -130,7 +130,7 @@ onUnmounted(() => {
   <SettingsGroup
     anchor="relay"
     title="远程访问（中转）"
-    description="没有公网地址时，可以通过中转服务从外网打开 Mower。中转凭据由中转服务的管理员发放。"
+    description="无公网地址时，可通过中转服务远程访问 Mower。请向管理员申请中转凭据。"
   >
     <SettingsRow label="启用中转">
       <template v-if="ready && !canEnable" #description>
@@ -145,7 +145,7 @@ onUnmounted(() => {
     </SettingsRow>
     <SettingsNote v-if="error" type="error">{{ error }}</SettingsNote>
     <template v-if="enabled">
-      <SettingsRow label="中转凭据" description="管理员发放给你的独立凭据。">
+      <SettingsRow label="中转凭据" description="管理员签发的独立凭据。">
         <n-input
           v-model:value="credential"
           type="password"
@@ -156,7 +156,7 @@ onUnmounted(() => {
           :input-props="{ 'aria-label': '中转凭据', autocomplete: 'off' }"
         />
       </SettingsRow>
-      <SettingsRow label="登录用户名" description="打开远程访问链接后用于登录。">
+      <SettingsRow label="登录用户名" description="用于登录远程访问页面。">
         <n-input
           v-model:value="username"
           :disabled="!ready || busy"

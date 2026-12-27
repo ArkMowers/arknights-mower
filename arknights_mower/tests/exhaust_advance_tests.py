@@ -1,15 +1,11 @@
 """用尽下班提前量沿用个人及所属组的回满要求。"""
 
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-with pytest.MonkeyPatch.context() as imports:
-    imports.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
-    from arknights_mower.solvers import base_schedule as base
-
+from arknights_mower.solvers import base_schedule as base
 from arknights_mower.utils import config, operators, scheduler_task
 from arknights_mower.utils.operators import Operators
 from arknights_mower.utils.plan import Plan, PlanConfig, Room

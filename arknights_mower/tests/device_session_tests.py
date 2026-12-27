@@ -1,7 +1,9 @@
 """Session policy at the application seam, with no host or device I/O."""
 
+import gc
 import subprocess
 import unittest
+import weakref
 from unittest.mock import Mock
 
 import pytest
@@ -677,6 +679,42 @@ class DeviceSessionTests(unittest.TestCase):
         self.assertEqual(result.readiness.state, "offline")
         self.assertEqual(self.adb.actions, [])
         self.assertEqual(self.simulator.actions, [])
+
+    def test_repeated_recovery_keeps_only_the_latest_failure(self):
+        self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"
+        device = self.control.start().unwrap()
+        self.adb.rows = [("USB-A", "unauthorized")]
+        failures = []
+        for _ in range(10):
+            result = self.control.recover()
+            self.assertEqual(result.error.code, "device_unauthorized")
+            failures.append(weakref.ref(result.error.cause))
+        del result
+        gc.collect()
+        self.assertTrue(all(ref() is None for ref in failures[:-1]))
+        self.assertIs(self.control.start().error.cause, failures[-1]())
+        self.adb.rows = [("USB-A", "device")]
+        self.assertIs(self.control.recover().unwrap(), device)
+        gc.collect()
+        self.assertIsNone(failures[-1]())
+
+    def test_failed_first_frame_does_not_keep_previous_tracebacks(self):
+        self.simulator.state, self.simulator.serial = "running", "USB-A"
+        self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"
+        self.adb.frame = (1080, 1920)
+        failures = []
+        for _ in range(5):
+            result = self.control.recover()
+            self.assertEqual(result.error.code, "frame_failed")
+            failures.append(weakref.ref(result.error.cause))
+        del result
+        gc.collect()
+        self.assertTrue(all(ref() is None for ref in failures[:-1]))
+        self.assertEqual(self.simulator.actions, [])
+        self.adb.frame = (1920, 1080)
+        self.assertTrue(self.control.recover().ok)
+        gc.collect()
+        self.assertIsNone(failures[-1]())
 
     def test_boot_probe_failure_keeps_the_instance_and_recovers_in_place(self):
         self.simulator.state, self.simulator.serial = "running", "USB-A"

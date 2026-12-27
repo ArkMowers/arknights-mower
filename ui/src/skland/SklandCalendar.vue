@@ -335,6 +335,7 @@ async function onGridKeydown(event) {
   gap: var(--slot-gap);
   margin: 0;
   padding: 12px;
+  border: 1px solid var(--mower-divider);
   border-radius: var(--skland-inner-radius, 12px);
   corner-shape: var(--mower-corner-shape);
   background: var(--mower-control-surface);
@@ -593,7 +594,7 @@ async function onGridKeydown(event) {
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--mower-divider);
-  border-radius: calc(10px * var(--mower-corner-scale));
+  border-radius: var(--skland-inner-radius, 12px);
   corner-shape: var(--mower-corner-shape);
   background: var(--mower-control-surface);
   contain: size;
@@ -692,9 +693,17 @@ async function onGridKeydown(event) {
   border-radius: calc(7px * var(--mower-corner-scale));
 }
 .slot-detail__name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 600;
+}
+.slot-detail__name::after {
+  content: '';
+  flex: 1;
+  border-bottom: 1px dotted var(--mower-border);
 }
 .slot-detail__count {
   font-size: 15px;

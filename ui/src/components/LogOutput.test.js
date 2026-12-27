@@ -272,6 +272,54 @@ describe('explicit grouped observations', () => {
     expect(visibleText(page.rows()[0])).toContain(terminal.event.summary)
   })
 
+  it('expands every short mood calculation with its own duration and original details', async () => {
+    const lines = [123, 456, 210].flatMap((elapsed, index) => {
+      const parent = { type: 'mood-calculation', id: `batch-${index}` }
+      const label = '基建调度'
+      return ['正在推算', '推算心情和变化速度', `心情推算完成，耗时 ${elapsed} 微秒`].map(
+        (summary, step) => ({
+          id: `${index}-${step}`,
+          at: 1000 * index + step,
+          text: `20:35:0${index} INFO ${summary}`,
+          group: 'base-scheduler',
+          parent,
+          event:
+            step === 1
+              ? null
+              : {
+                  ...parent,
+                  label,
+                  summary,
+                  phase: step ? 'completed' : 'started',
+                  anchor: !step,
+                  elapsed_us: step ? elapsed : undefined
+                }
+        })
+      )
+    })
+    const page = mount({ lines: lines.slice(0, -1), running: true })
+    const headings = () =>
+      page
+        .all()
+        .filter((node) => hasClass(node, 'log-mood-calculation'))
+        .map(visibleText)
+    const toggle = () => page.all().find((node) => hasClass(node, 'log-detail-toggle'))
+    const sources = () => page.rows().map((row) => row.props['data-log-source'])
+    expect(headings()).toEqual(['基建调度：完成 2 次心情推算，累计耗时 579 微秒', '正在推算'])
+    page.props.lines.push(lines.at(-1))
+    await nextTick()
+    expect(headings()).toEqual(['基建调度：完成 3 次心情推算，累计耗时 789 微秒'])
+    expect(sources()).toEqual(lines.map((line) => line.text))
+    await toggle().props.onClick()
+    expect(headings()).toEqual([123, 456, 210].map((value) => `心情推算完成，耗时 ${value} 微秒`))
+    expect(
+      page.rows().filter((row) => visibleText(row).includes('推算心情和变化速度'))
+    ).toHaveLength(3)
+    expect(sources()).toEqual(lines.map((line) => line.text))
+    await toggle().props.onClick()
+    expect(headings()).toHaveLength(1)
+  })
+
   it('previews only the latest owned mood detail and opens the original chronological records', async () => {
     const parent = { type: 'mood-calculation', id: 'planning-batch' }
     const label = '基建调度'
@@ -3343,6 +3391,184 @@ describe('running log output', () => {
     expect(all(summary).some((entry) => hasClass(entry, 'log-lifecycle-active'))).toBe(false)
   })
 
+  async function mountObservedLog(geometry, zoom = 1) {
+    const page = mount({ lines: ['INFO 记录'], autoScroll: false })
+    vi.useFakeTimers({ toFake: ['performance'] })
+    const fonts = new EventTarget()
+    const themeRoot = { style: { zoom } }
+    const observe = vi.fn()
+    const pending = []
+    let resize, mutate, scroll
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback) {
+          resize = callback
+        }
+        observe() {}
+        disconnect() {}
+      }
+    )
+    vi.stubGlobal(
+      'MutationObserver',
+      class {
+        constructor(callback) {
+          mutate = callback
+        }
+        observe = observe
+        takeRecords() {
+          return pending.splice(0)
+        }
+        disconnect = disconnect
+      }
+    )
+
+    const container = Object.assign(geometry, {
+      ownerDocument: { documentElement: themeRoot, fonts },
+      addEventListener(type, listener) {
+        if (type === 'scroll') scroll = listener
+      },
+      removeEventListener() {}
+    })
+    page.all().find((entry) => hasClass(entry, 'log-output')).querySelector = () => container
+    await nextTick()
+    return {
+      page,
+      container,
+      observe,
+      mutate,
+      scroll,
+      resize,
+      fonts,
+      themeRoot,
+      disconnect,
+      pending
+    }
+  }
+
+  it.each([
+    [0.8, 21, 0, 41],
+    [0.8, 21, 3, 41],
+    [1.25, 21, 3, 41],
+    [0.8, 20.9999, 3, 20.9999]
+  ])(
+    'restores overlapping anchors after local reflow at zoom %s, scrollTop %s with %s evictions',
+    async (zoom, position, evictions, expected) => {
+      let shift = 0
+      const bounds = [
+        [3, 21],
+        [6, 21],
+        [20, 35],
+        [35, 70],
+        [70, 120],
+        [120, 150]
+      ]
+      const rows = bounds.map(row)
+      const container = {
+        clientHeight: 40,
+        scrollHeight: 220,
+        scrollTop: 0,
+        getBoundingClientRect: () => ({ top: 20, width: 400 }),
+        querySelectorAll: (selector) => (selector === '[data-log-anchor]' ? rows : [])
+      }
+      const { scroll, resize, mutate } = await mountObservedLog(container, zoom)
+      function row([start, end], index) {
+        return {
+          getAttribute: () => String(index),
+          getBoundingClientRect() {
+            const offset = (index < 2 ? 0 : shift) - container.scrollTop
+            return { top: 20 + (start + offset) * zoom, bottom: 20 + (end + offset) * zoom }
+          }
+        }
+      }
+      container.scrollTop = 30
+      scroll()
+      container.scrollTop = position
+      scroll()
+      // The first two overlapping rows end exactly at the edge, or just inside it.
+      // Eviction may leave the next retained anchor below the viewport.
+      rows.splice(2, evictions)
+      shift = 20
+      container.scrollHeight += 20
+      mutate()
+      resize()
+      expect(container.scrollTop).toBeCloseTo(expected, 6)
+    }
+  )
+
+  it('updates the scroll snapshot after an equal-height replacement and disconnects on unmount', async () => {
+    let width = 420
+    let ids = [1, 2, 3, 4, 5, 6]
+    const measure = vi.fn()
+    const container = {
+      clientHeight: 40,
+      scrollHeight: 120,
+      scrollTop: 0,
+      getBoundingClientRect: () => ({ top: 0, width }),
+      querySelectorAll: (selector) =>
+        selector === '[data-log-anchor]'
+          ? ids.map((id, index) => ({
+              getAttribute: () => String(id),
+              getBoundingClientRect: () => {
+                measure()
+                const top = index * 20 - container.scrollTop
+                return { top, bottom: top + 20 }
+              }
+            }))
+          : []
+    }
+    const { page, observe, mutate, scroll, resize, fonts, themeRoot, disconnect, pending } =
+      await mountObservedLog(container)
+    pending.push({ type: 'childList' })
+    container.scrollTop = 16
+    scroll()
+    expect(pending).toHaveLength(0)
+    measure.mockClear()
+    container.scrollTop = 26
+    scroll()
+    expect(measure).not.toHaveBeenCalled()
+
+    expect(observe).toHaveBeenCalledWith(
+      themeRoot,
+      expect.objectContaining({
+        attributeFilter: expect.arrayContaining(['data-mower-theme', 'data-window-shell-theme'])
+      })
+    )
+    for (const invalidate of [
+      () => {
+        width += 0.125
+      },
+      () => {
+        themeRoot.style.zoom = 0.8
+      },
+      () => {
+        pending.push({ type: 'attributes' })
+      },
+      () => fonts.dispatchEvent(new Event('loadingdone')),
+      () => fonts.dispatchEvent(new Event('loadingerror'))
+    ]) {
+      measure.mockClear()
+      invalidate()
+      container.scrollTop++
+      scroll()
+      expect(measure.mock.calls.length).toBeGreaterThanOrEqual(ids.length)
+    }
+    themeRoot.style.zoom = 1
+    container.scrollTop++
+    scroll()
+    ids = [2, 3, 4, 5, 6, 7]
+    mutate()
+    container.scrollTop = 35
+    scroll()
+    ids = [1, 2, 3, 4, 5, 6, 7]
+    container.scrollHeight = 140
+    resize()
+    expect(container.scrollTop).toBe(55)
+    page.unmount()
+    expect(disconnect).toHaveBeenCalledOnce()
+  })
+
   it('follows appended records at the tail and keeps equivalent refreshes in place', async () => {
     const lines = Array.from({ length: 10 }, (_, index) => ({
       id: index + 1,
@@ -5165,7 +5391,7 @@ describe('log grouping, folding and scene waits', () => {
       ],
       ['depot-recognition', '仓库扫描未到时间，将在 1.0小时之内开始扫描'],
       ['maa-integration', '2 小时 40 分钟后开始做日常任务'],
-      ['device-control', '切回主界面'],
+      ['device-control', '返回设备桌面'],
       ['base-scheduler', '第73次任务结束'],
       ['base-scheduler', '休息 21 分 51 秒，至 10:56:29，随后执行「跑单」']
     ]

@@ -1,4 +1,6 @@
 import axios from 'axios'
+import { createPinia } from 'pinia'
+import { useGuiStore } from '../src/stores/gui.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
@@ -43,6 +45,56 @@ describe('offline preview', () => {
       inventory_config: { enabled: false }
     })
     expect((await client.post(path, { active: '活动方案' })).data.plan).toEqual(saved)
+  })
+
+  it('keeps recycling totals and quality counts in the selected date range', async () => {
+    const data = createPreviewData({})
+    const client = axios.create({ adapter: createPreviewAdapter(data) })
+    const path = '/report/recycling_history'
+    const { data: all } = await client.get(path)
+    expect(all.total).toBe(4)
+    expect(all.qualities.reduce((sum, item) => sum + item.count, 0)).toBe(20)
+    const { today } = data.recycling
+    const { data: daily } = await client.get(path, { params: { startDate: today, endDate: today } })
+    expect(daily.records).toEqual(all.records.slice(0, 1))
+    expect(daily.materials).toHaveLength(3)
+    expect(daily.qualities).toEqual([
+      { rarity: 2, count: 3 },
+      { rarity: 3, count: 2 },
+      { rarity: 4, count: 1 }
+    ])
+    expect(daily.comparison.expected_sanity).toBeCloseTo(6 * daily.comparison.per_material)
+    expect(daily.comparison.actual_sanity).toBeLessThan(all.comparison.actual_sanity)
+    expect((await client.get(path + '?endDate=2000-01-01')).data.total).toBe(0)
+  })
+
+  it('retries one failed collection in memory and keeps the period totals', async () => {
+    vi.stubGlobal('location', { search: '?recycling=retry' })
+    const client = axios.create({ adapter: createPreviewAdapter(createPreviewData({})) })
+    const path = '/report/recycling_history'
+    const before = (await client.get(path)).data
+    const failed = before.records.find((row) => row.upload_status === 'failed')
+    const retry = path + '/' + failed.id + '/retry'
+    await client.post(retry)
+    expect(
+      (await client.get(path)).data.records.find((row) => row.id === failed.id).upload_status
+    ).toBe('pending')
+    const after = (await client.get(path)).data
+    expect(after.records.every((row) => row.upload_status === 'submitted')).toBe(true)
+    expect(after.materials).toEqual(before.materials)
+    await expect(client.post(retry)).rejects.toMatchObject({ response: { status: 409 } })
+  })
+
+  it('distinguishes an empty recycling report from a failed read', async () => {
+    const read = (mode) => {
+      vi.stubGlobal('location', { search: `?recycling=${mode}` })
+      const client = axios.create({ adapter: createPreviewAdapter(createPreviewData({})) })
+      return client.get('/report/recycling_history')
+    }
+    await expect(read('empty')).resolves.toMatchObject({
+      data: { total: 0, records: [], materials: [], qualities: [] }
+    })
+    await expect(read('error')).rejects.toMatchObject({ response: { status: 503 } })
   })
 
   it('generates date records and ordinal rewards from the same sign-ins across a missed day', async () => {
@@ -243,6 +295,7 @@ describe('offline preview', () => {
       configuration_navigation_width: null,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     })
@@ -280,6 +333,7 @@ describe('offline preview', () => {
       configuration_navigation_width: 320,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: customLayout
     })
@@ -292,6 +346,7 @@ describe('offline preview', () => {
       task_settings_layout: 'checklist',
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     })
@@ -307,6 +362,7 @@ describe('offline preview', () => {
       configuration_navigation_width: 320,
       base_report_mode: 'standard',
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     })
@@ -341,6 +397,11 @@ describe('offline preview', () => {
     { base_report_mode: null },
     { base_report_mode: true },
     { base_report_mode: 'stock', task_settings_layout: 'grid' },
+    { christmas_mode: 'ON', halloween_mode: 'auto' },
+    { christmas_mode: 'on', halloween_mode: 'on' },
+    { christmas_mode: null },
+    { christmas_mode: 1 },
+    { christmas_mode: ['on'] },
     { halloween_mode: null },
     { halloween_mode: true },
     { halloween_mode: 1 },
@@ -367,24 +428,52 @@ describe('offline preview', () => {
     expect(data.appearance).toEqual(original)
   })
 
-  it('stores each Halloween mode independently of other preferences', async () => {
-    const data = createPreviewData({ theme: 'light' })
-    const original = structuredClone(data.appearance)
+  it('switches holidays from two pages that loaded the same initial choices', async () => {
+    const data = createPreviewData({})
     const client = axios.create({ adapter: createPreviewAdapter(data) })
-    for (const mode of ['off', 'on', 'auto']) {
-      await expect(client.put('/gui/appearance', { halloween_mode: mode })).resolves.toMatchObject({
-        data: { halloween_mode: mode }
-      })
-      expect((await client.get('/gui/appearance')).data).toEqual({
-        ...original,
-        halloween_mode: mode
-      })
+    const get = vi.spyOn(axios, 'get').mockImplementation(client.get)
+    const put = vi.spyOn(axios, 'put').mockImplementation(client.put)
+    const first = useGuiStore(createPinia())
+    const second = useGuiStore(createPinia())
+    try {
+      await Promise.all([first.load(), second.load()])
+      expect(await first.setChristmasMode('on')).toBe(true)
+      expect(await second.setHalloweenMode('on')).toBe(true)
+      expect(data.appearance).toMatchObject({ christmas_mode: 'auto', halloween_mode: 'on' })
+      expect(second.christmasMode).toBe('auto')
+      expect(second.halloweenMode).toBe('on')
+      expect(await first.setChristmasMode('off')).toBe(true)
+      expect(first.halloweenMode).toBe('on')
+      expect(data.appearance.christmas_mode).toBe('off')
+    } finally {
+      get.mockRestore()
+      put.mockRestore()
+      first.$dispose()
+      second.$dispose()
     }
-    await client.put('/gui/appearance', { halloween_mode: 'off' })
-    await client.put('/gui/appearance', { software_version_language: 'zh' })
-    expect((await client.get('/gui/appearance')).data.halloween_mode).toBe('off')
-    expect(data.config).toEqual({ theme: 'light' })
   })
+
+  it.each(['halloween_mode', 'christmas_mode'])(
+    'stores %s independently of other preferences',
+    async (key) => {
+      const data = createPreviewData({ theme: 'light' })
+      const original = structuredClone(data.appearance)
+      const client = axios.create({ adapter: createPreviewAdapter(data) })
+      for (const mode of ['off', 'on', 'auto']) {
+        await expect(client.put('/gui/appearance', { [key]: mode })).resolves.toMatchObject({
+          data: { [key]: mode }
+        })
+        expect((await client.get('/gui/appearance')).data).toEqual({
+          ...original,
+          [key]: mode
+        })
+      }
+      await client.put('/gui/appearance', { [key]: 'off' })
+      await client.put('/gui/appearance', { software_version_language: 'zh' })
+      expect((await client.get('/gui/appearance')).data[key]).toBe('off')
+      expect(data.config).toEqual({ theme: 'light' })
+    }
+  )
 
   it('stores the base report mode preference and rejects unknown modes', async () => {
     const data = createPreviewData({ theme: 'light' })

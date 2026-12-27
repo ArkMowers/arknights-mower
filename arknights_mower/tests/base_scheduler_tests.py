@@ -1,5 +1,4 @@
 import itertools
-import sys
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -7,37 +6,32 @@ from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
-# base_schedule 导入链（cultivate_depot→skland）会在 skland 模块加载时调用
-# SecuritySm.get_d_id() 发网络请求（环境性 flake，与测试无关）。与
-# mastery_choose_train_tests.py 同款 stub，避免单测依赖外网。
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-import arknights_mower.solvers.base_schedule as base_schedule  # noqa: E402
-from arknights_mower.solvers import mastery_reader  # noqa: E402
-from arknights_mower.solvers.base_mixin import (  # noqa: E402
+import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers import mastery_reader
+from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     BaseMixin,
 )
-from arknights_mower.solvers.base_schedule import (  # noqa: E402
+from arknights_mower.solvers.base_schedule import (
     BaseSchedulerSolver,
     _add_group_to_fix_plan,
 )
-from arknights_mower.utils.config.device_profile import DeviceProfile  # noqa: E402
-from arknights_mower.utils.device.recovery import DeviceRecoveryError  # noqa: E402
-from arknights_mower.utils.device.session import (  # noqa: E402
+from arknights_mower.utils.config.device_profile import DeviceProfile
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
+from arknights_mower.utils.device.session import (
     ReadinessResult,
     SessionFailure,
 )
-from arknights_mower.utils.device.touch_backend import TouchFailure  # noqa: E402
-from arknights_mower.utils.logic_expression import LogicExpression  # noqa: E402
-from arknights_mower.utils.operators import Operator, Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.recognize import (  # noqa: E402
+from arknights_mower.utils.device.touch_backend import TouchFailure
+from arknights_mower.utils.logic_expression import LogicExpression
+from arknights_mower.utils.operators import Operator, Operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.recognize import (
     RecognizeError,
     Recognizer,
     Scene,
 )
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     find_next_task,
@@ -3202,10 +3196,14 @@ class TestWorkshopMaterialScope(unittest.TestCase):
                         operator=name, items=[WorkShopItem(item_names=[material])]
                     )
                 ]
+                # 库存变更可能让加工计划重算并替换整个配置，退出时恢复原对象。
                 with (
                     patch.object(
-                        base_schedule.config.conf, "workshop_settings", settings
+                        base_schedule.config,
+                        "conf",
+                        base_schedule.config.Conf(workshop_settings=settings),
                     ),
+                    patch.object(base_schedule.config, "save_conf"),
                     patch.object(base_schedule, "cultivateDepotSolver"),
                     patch.object(
                         base_schedule, "get_inventory_counts", return_value={}

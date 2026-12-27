@@ -8,6 +8,7 @@ from arknights_mower.utils.dorm_candidates import (
 )
 from arknights_mower.utils.group_recovery import (
     completed_mood_limit_release,
+    group_recovery_workers,
     observed_recovery_deadline,
     recovery_mood_complete,
 )
@@ -15,7 +16,13 @@ from arknights_mower.utils.operation_timing import estimate_dorm_minutes
 
 
 def arrangement_recovery_required_members(
-    data, name, *, now, require_mood_limit=True, bypass_automatic_wait=False
+    data,
+    name,
+    *,
+    now,
+    require_mood_limit=True,
+    bypass_automatic_wait=False,
+    group_deadline=None,
 ):
     """普通进房和续航预演共用本轮明确回满及组内等待要求。"""
     from arknights_mower.utils.group_recovery import group_recovery_deadline
@@ -26,14 +33,46 @@ def arrangement_recovery_required_members(
         if op.rest_in_full or require_mood_limit and data.has_rest_mood_limit(name)
         else set()
     )
-    if op.group:
-        members, _ = group_recovery_deadline(data, op.group, now=now)
+    if op.group and bypass_automatic_wait:
+        # 召回只保护明确回满者，不预演整组期限，也不登记新的时间差等待。
         required.update(
-            member
-            for member in members
-            if not bypass_automatic_wait or data.operators[member].rest_in_full
+            worker.name
+            for worker in group_recovery_workers(data, op.group)
+            if worker.rest_in_full
         )
+    elif op.group:
+        members, _ = (
+            group_deadline(op.group)
+            if group_deadline is not None
+            else group_recovery_deadline(data, op.group, now=now)
+        )
+        required.update(members)
     return required
+
+
+def recall_recovery_ready(data, names, *, now):
+    """召回选人和交接复核使用相同的进房要求，跳过自动组内等待。"""
+    calculated = getattr(data, "mood_calculation_enabled", False)
+    required = set()
+    for name in names:
+        required.update(
+            arrangement_recovery_required_members(
+                data,
+                name,
+                now=now,
+                require_mood_limit=calculated or data.operators[name].is_working(),
+                bypass_automatic_wait=True,
+            )
+        )
+    if calculated:
+        # 首次提交时必须已达到目标，操作提前量不能证明当前可回班。
+        return all(
+            recovery_mood_complete(data, data.operators[name], now) for name in required
+        )
+    return all(
+        recovery_ready_for_arrangement(data, name, sampled_after=None, now=now)
+        for name in required
+    )
 
 
 def recovery_ready_for_arrangement(data, name, *, sampled_after, now):

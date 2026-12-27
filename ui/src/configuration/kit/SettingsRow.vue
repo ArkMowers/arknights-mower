@@ -2,7 +2,7 @@
 import { computed, useId, useSlots } from 'vue'
 
 // 设置行：左侧说明这一项做什么，右侧是控件。stacked 用于地址、列表等较宽的输入，
-// 控件放到说明下方；分组较窄时，除开关外的控件也移到说明下方。
+// 控件放到说明下方。分组较窄时，开关和短选项仍与标签同行，说明放在下一行。
 // 默认插槽提供说明的 id，控件可以用 aria-describedby 关联这段说明。
 const props = defineProps({
   label: { type: String, default: '' },

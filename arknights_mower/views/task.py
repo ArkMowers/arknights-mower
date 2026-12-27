@@ -9,6 +9,7 @@
 import json
 from copy import copy
 from datetime import datetime
+from threading import Lock
 
 import pytz
 from flask import Blueprint, request
@@ -25,6 +26,7 @@ from arknights_mower.utils.scheduler_task import (
 from arknights_mower.utils.web_auth import require_token
 
 task_bp = Blueprint("task", __name__)
+_quick_pause_lock = Lock()
 
 # server.py 注入：当前 mower 线程（None = 未运行）。路由用它判定「mower 正在运行」。
 mower_thread = None
@@ -33,6 +35,24 @@ mower_thread = None
 def set_mower_thread(thread):
     global mower_thread
     mower_thread = thread
+
+
+def _append_task(scheduler, task, quick_pause):
+    if quick_pause is False:
+        scheduler.tasks.append(task)
+        return
+    if (
+        quick_pause is not True
+        or task.type != TaskTypes.FLASH_UPDATE
+        or task.maintenance_mode != "pause"
+        or task.duration_minutes != 10
+    ):
+        raise ValueError("立即暂停仅支持直接暂停 10 分钟")
+    with _quick_pause_lock:
+        if any(getattr(item, "quick_pause", False) for item in scheduler.tasks):
+            raise ValueError("已有立即暂停任务，请勿重复添加")
+        task.quick_pause = True
+        scheduler.tasks.append(task)
 
 
 def _task_response(task, op_data):
@@ -154,7 +174,9 @@ def add_task():
                             "专精任务请通过专精计划接口创建（POST /mastery-plan），"
                             "系统会自动调度训练"
                         )
-                    base_scheduler.tasks.append(new_task)
+                    _append_task(
+                        base_scheduler, new_task, task.get("quick_pause", False)
+                    )
                     if new_task.type in MANUAL_TASK_TYPES | MAINTENANCE_TASK_TYPES | {
                         TaskTypes.WORKSHOP,
                         TaskTypes.FURNITURE,

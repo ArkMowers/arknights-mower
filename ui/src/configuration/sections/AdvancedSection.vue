@@ -30,10 +30,7 @@ const sceneNames = {
 <template>
   <div class="settings-stack">
     <SettingsGroup v-if="!managed" anchor="capture-timing" title="截图与选人">
-      <SettingsRow
-        label="截图最短间隔"
-        description="两次截图之间至少间隔多久。调大可以降低 CPU 占用。"
-      >
+      <SettingsRow label="截图最短间隔" description="延长间隔可降低 CPU 占用。">
         <mower-input-number
           v-model:value="screenshot_interval"
           :precision="0"
@@ -42,10 +39,7 @@ const sceneNames = {
           <template #suffix>毫秒</template>
         </mower-input-number>
       </SettingsRow>
-      <SettingsRow
-        label="选人采样间隔"
-        description="在基建选人界面，每隔多久采样一帧来判断画面是否已经稳定。"
-      >
+      <SettingsRow label="选人采样间隔" description="按此间隔采集基建选人画面，判断画面是否稳定。">
         <mower-input-number
           v-model:value="selection_poll_interval"
           :min="0.1"
@@ -57,7 +51,7 @@ const sceneNames = {
       </SettingsRow>
       <SettingsRow
         label="操作反馈超时"
-        description="基建中点击后等待界面反馈的最长时间。设备较慢、经常误判为没有反应时调大。"
+        description="基建操作后等待界面响应的时限。经常误判为无响应时可适当延长。"
       >
         <mower-input-number
           v-model:value="selection_transition_timeout"
@@ -73,37 +67,34 @@ const sceneNames = {
     <SettingsGroup
       anchor="waiting"
       title="页面等待"
-      description="游戏加载或等待服务器时 Mower 的等待时间。网络较慢时调大可以减少误判。"
+      description="网络较慢时，可延长游戏加载和服务器响应的等待时间。"
     >
       <SettingsRow>
         <template #label>
           等待场景网络自适应
           <help-text label="等待场景网络自适应的规则" :max-width="460">
-            <div>仅延长“正在提交反馈至神经”和“场景跳转时的等待界面”；“登录中”和“未知”不参与。</div>
-            <div>只记录“正在提交反馈至神经”的实际连续等待耗时，保留15分钟，不截断原始记录。</div>
+            <div>仅对“正在提交反馈至神经”和“场景跳转时的等待界面”生效，不影响登录和未知场景。</div>
+            <div>只记录“正在提交反馈至神经”的实际连续等待时长，保留 15 分钟。</div>
             <div>
-              原等待上限＝截图间隔 ×
-              等待次数。取近15分钟内尚未用于普通等待、且严格超过原上限一半的最长记录，等于一半不触发。
+              原等待上限为截图间隔乘以等待次数。未用于普通等待的记录中，只有超过上限一半的时长才参与计算。
             </div>
             <div>
-              最多补偿90秒，仅用于下一段连续等待，开始使用时消费；两种场景相互切换不重新增加补偿。
+              下次等待按其中最长的时长延长，最多延长 90
+              秒。每条记录仅用于一次普通等待，两个场景之间切换时不重复延长。
             </div>
-            <div>
-              被补偿的跑单期间直接沿用本单补偿，即使此开关关闭也生效；两项补偿取较大值，不相加。
-            </div>
-            <div>不改原截图间隔和等待次数；页面恢复后立即继续，不会强制等满。</div>
+            <div>关闭此项不影响跑单已有的补偿。两种补偿同时生效时取较大值，不叠加。</div>
+            <div>截图间隔和等待次数保持不变。页面恢复后立即继续。</div>
           </help-text>
         </template>
         <template #description>
-          最近等待明显变长时，下一次等待自动延长，每次最多补偿 90
-          秒；页面恢复后立即继续，不会强制等满。
+          根据近期网络延迟调整下次等待上限，最多延长 90 秒。页面恢复后立即继续。
         </template>
         <n-switch v-model:value="waiting_scene_network_adaptive" aria-label="等待场景网络自适应" />
       </SettingsRow>
       <SettingsRow
         v-if="!managed"
         label="各场景的等待时间"
-        description="等待上限 = 截图间隔 × 等待次数。超过上限仍未恢复时，Mower 会按异常处理。"
+        description="等待上限 = 截图间隔 × 等待次数。超时未恢复时按异常处理。"
         stacked
       >
         <div class="waiting-scroll" tabindex="0" role="region" aria-label="场景等待参数">

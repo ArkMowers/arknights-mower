@@ -43,7 +43,7 @@ function applyMode(mode) {
       </help-text>
     </template>
     <template #description>
-      极高、高优先速度；中、低在操作后多确认画面，适合性能较弱或经常卡顿的设备。
+      “极高”和“高”优先保证速度。“中”和“低”增加画面确认次数，适合运行较慢的设备。
     </template>
     <n-radio-group
       v-if="!config.manager_owned_device"

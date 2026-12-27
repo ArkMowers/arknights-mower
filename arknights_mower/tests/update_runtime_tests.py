@@ -1,6 +1,7 @@
 """Cross-platform update coordination; all processes and files are test-owned."""
 
 import errno
+import gc
 import io
 import json
 import logging
@@ -11,10 +12,11 @@ import sys
 import tempfile
 import threading
 import unittest
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.request import getproxies_environment
 
 from arknights_mower.utils import path as mower_path
@@ -285,6 +287,24 @@ class RegistrationIdentityTests(unittest.TestCase):
         self.assertEqual(registration.software_update_shutdown_job(), job)
         runtime.write_json(self.state / "active/owner.json", {"id": "b" * 32})
         self.assertIsNone(registration.software_update_shutdown_job())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows process snapshot")
+    def test_legacy_scans_reuse_process_entry_type_and_close_each_snapshot(self):
+        import ctypes
+
+        kernel = Mock()
+        kernel.CreateToolhelp32Snapshot.side_effect = [11, 12]
+        kernel.Process32FirstW.return_value = False
+        with (
+            patch.object(runtime, "process_alive", return_value=True),
+            patch.object(ctypes, "WinDLL", return_value=kernel),
+        ):
+            self.assertTrue(runtime.registered_process_alive(self.record))
+            pointer = kernel.Process32FirstW.argtypes[1]
+            self.assertTrue(runtime.registered_process_alive(self.record))
+            self.assertIs(kernel.Process32FirstW.argtypes[1], pointer)
+            self.assertIs(kernel.Process32NextW.argtypes[1], pointer)
+        self.assertEqual(kernel.CloseHandle.call_args_list, [call(11), call(12)])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows manager registration")
     def test_manager_can_start_after_legacy_registration_pid_is_reused(self):
@@ -799,14 +819,84 @@ class RuntimeRegistrationTests(unittest.TestCase):
         state = patch.object(runtime, "state_dir", return_value=self.directory)
         state.start()
         self.addCleanup(state.stop)
-        backups = patch.object(
-            runtime.RuntimeRegistration, "_retry_backups", return_value=None
+        self.registration = runtime.RuntimeRegistration(
+            "instance", name="test", maintenance=False
         )
-        backups.start()
-        self.addCleanup(backups.stop)
-        self.registration = runtime.RuntimeRegistration("instance", name="test")
-        runtime.atexit.unregister(self.registration.close)
         self.addCleanup(self.registration.close)
+
+    def test_close_releases_registration_and_its_callbacks(self):
+        registration = runtime.RuntimeRegistration("instance", maintenance=False)
+        registration.running = Mock(return_value=False)
+        owner = weakref.ref(registration)
+        callback = weakref.ref(registration.running)
+        registration.close()
+        del registration
+        gc.collect()
+        self.assertIsNone(owner())
+        self.assertIsNone(callback())
+
+    def capture_exit_callbacks(self):
+        callbacks = []
+        hooks = SimpleNamespace(register=callbacks.append, unregister=callbacks.remove)
+        self.enterContext(patch.object(runtime, "atexit", hooks))
+        return callbacks
+
+    def test_close_failure_preserves_exit_cleanup(self):
+        callbacks = self.capture_exit_callbacks()
+        registration = runtime.RuntimeRegistration("instance", maintenance=False)
+        try:
+            with patch.object(Path, "unlink", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    registration.close()
+            self.assertTrue(registration.path.exists())
+            self.assertEqual(len(callbacks), 1)
+            callbacks.pop()()
+            self.assertFalse(registration.path.exists())
+            self.assertFalse(registration.thread.is_alive())
+        finally:
+            registration.closed.set()
+            registration.thread.join(3)
+
+    def test_failed_heartbeat_start_removes_registration_and_exit_hook(self):
+        callbacks = self.capture_exit_callbacks()
+        directory = self.directory / "failed-start"
+        with (
+            patch.object(threading.Thread, "start", side_effect=RuntimeError("busy")),
+            self.assertRaisesRegex(RuntimeError, "busy"),
+        ):
+            runtime.RuntimeRegistration(
+                "instance", directory=directory, maintenance=False
+            )
+        self.assertFalse(callbacks)
+        self.assertEqual(list((directory / "instances").glob("*.json")), [])
+
+    def test_maintenance_start_failure_survives_failed_registration_cleanup(self):
+        callbacks = self.capture_exit_callbacks()
+        directory = self.directory / "failed-maintenance"
+        start_thread = threading.Thread.start
+        unlink = Path.unlink
+
+        def start(thread):
+            if thread.name == "mower-backup-cleanup":
+                raise RuntimeError("maintenance unavailable")
+            start_thread(thread)
+
+        def remove(path, **kwargs):
+            if path.parent == directory / "instances" and path.suffix == ".json":
+                raise PermissionError("registration locked")
+            unlink(path, **kwargs)
+
+        with (
+            patch.object(threading.Thread, "start", start),
+            patch.object(Path, "unlink", remove),
+            self.assertRaisesRegex(RuntimeError, "maintenance unavailable") as error,
+        ):
+            runtime.RuntimeRegistration("instance", directory=directory)
+        self.assertIn("registration locked", error.exception.__notes__[0])
+        self.assertEqual(len(callbacks), 1)
+        (path,) = (directory / "instances").glob("*.json")
+        callbacks.pop()()
+        self.assertFalse(path.exists())
 
     def test_relay_heartbeat_clears_link_on_disconnect(self):
         status = {
@@ -833,6 +923,20 @@ class RuntimeRegistrationTests(unittest.TestCase):
         registration.publish()
         self.assertTrue(runtime.read_json(registration.path)["running_trade_order"])
         self.assertFalse(registration.shutdown_requested())
+        job = "a" * 32
+        runtime.write_json(registration.request, {"job": job, "force_restart": True})
+        self.assertFalse(registration.shutdown_requested())
+        runtime.write_json(registration.directory / "active/owner.json", {"id": job})
+        runtime.write_json(
+            registration.directory / "jobs" / job / "job.json", {"id": job}
+        )
+        self.assertFalse(registration.shutdown_requested())
+        runtime.write_json(
+            registration.directory / "active/force-restart.json", {"id": job}
+        )
+        self.assertTrue(registration.shutdown_requested())
+        self.assertTrue(registration.force_restart_requested(job))
+        self.assertFalse(registration.force_restart_requested("b" * 32))
         runtime.write_json(registration.request, {"manager": True})
         self.assertTrue(registration.shutdown_requested())
         runtime.write_json(registration.request, {"job": "manual"})

@@ -35,10 +35,32 @@ def installation_root():
     return executable.parent
 
 
+# 打包版和源码版均携带此文件。旧目标缺少协议标记时沿用统一重启。
+ROLLING_UPDATE_PROTOCOL = 1
+
+
+def update_root():
+    """更新、实例登记和配置共享安装身份，代码与 OCR 使用实际运行目录。"""
+    root = os.environ.get("MOWER_ROLLING_INSTALL")
+    return Path(root) if root else installation_root()
+
+
+def rolling_tasks_allowed():
+    """仅放行已由本次滚动更新启动的实例，其他维护操作仍受更新锁保护。"""
+    job = os.environ.get("MOWER_ROLLING_JOB")
+    if not job or job != os.environ.get("MOWER_RESTART_JOB"):
+        return False
+    active = state_dir() / "active"
+    return (
+        read_json(active / "owner.json", {}).get("id") == job
+        and read_json(active / "rolling.json", {}).get("id") == job
+    )
+
+
 def state_dir(root=None):
     from .path import get_path
 
-    root = Path(root or installation_root()).resolve()
+    root = Path(root or update_root()).resolve()
     key = hashlib.sha256(os.fsencode(root)).hexdigest()[:20]
     return get_path("@app/tmp/updates", space="") / key
 
@@ -317,12 +339,12 @@ def process_identity(pid):
     return {"process_created_at": created_at}
 
 
-def _windows_process_name(pid):
-    """Read the registered PID's image name even without access to its handle."""
+if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
 
-    class ProcessEntry(ctypes.Structure):
+    # ctypes caches pointer types, so all snapshots must share the entry type.
+    class _ProcessEntry(ctypes.Structure):
         _fields_ = [
             ("dwSize", wintypes.DWORD),
             ("cntUsage", wintypes.DWORD),
@@ -336,18 +358,21 @@ def _windows_process_name(pid):
             ("szExeFile", wintypes.WCHAR * 260),
         ]
 
+
+def _windows_process_name(pid):
+    """Read the registered PID's image name even without access to its handle."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     for read_entry in (kernel.Process32FirstW, kernel.Process32NextW):
-        read_entry.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
+        read_entry.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry)]
         read_entry.restype = wintypes.BOOL
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     if snapshot == ctypes.c_void_p(-1).value:
         return None
     try:
-        entry = ProcessEntry(dwSize=ctypes.sizeof(ProcessEntry))
+        entry = _ProcessEntry(dwSize=ctypes.sizeof(_ProcessEntry))
         present = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
         while present:
             if entry.th32ProcessID == pid:
@@ -501,6 +526,24 @@ def submission_lock(directory):
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(stream, fcntl.LOCK_UN)
+
+
+def claim_rolling_shutdown(registration, job):
+    """停任务前认领退出请求，与安装器撤回请求互斥。"""
+    request = registration.request
+    if not job:
+        return request.is_file()
+    active = registration.directory / "active"
+    if read_json(active / "rolling.json", {}).get("id") != job:
+        return request.is_file()
+    try:
+        with submission_lock(registration.directory):
+            if read_json(request, {}).get("job") != job:
+                return False
+            write_json(active / "claimed" / request.name, {"job": job})
+            return True
+    except LockBusyError:
+        return False
 
 
 @contextmanager
@@ -759,7 +802,8 @@ class RuntimeRegistration:
             "space": str(space or ""),
             "name": name,
             "port": port,
-            "root": str(installation_root()),
+            "root": str(update_root()),
+            "rolling_job": os.environ.get("MOWER_ROLLING_JOB", ""),
             "data_dir": os.environ.get("MOWER_DATA_DIR", ""),
             "executable": sys.executable,
             "argv": list(sys.argv),
@@ -773,14 +817,21 @@ class RuntimeRegistration:
             else "",
         }
         self.record.update(process_identity(self.record["pid"]))
-        self.publish()
-        atexit.register(self.close)
         self.thread = threading.Thread(target=self._heartbeat, daemon=True)
-        self.thread.start()
-        if maintenance:
-            threading.Thread(
-                target=self._retry_backups, name="mower-backup-cleanup", daemon=True
-            ).start()
+        self.publish()
+        atexit.register(self._close)
+        try:
+            self.thread.start()
+            if maintenance:
+                threading.Thread(
+                    target=self._retry_backups, name="mower-backup-cleanup", daemon=True
+                ).start()
+        except BaseException as exc:
+            try:
+                self.close()
+            except Exception as cleanup:
+                exc.add_note(f"实例登记清理失败，退出时重试：{cleanup}")
+            raise
 
     def _retry_backups(self):
         # A copied stdlib runtime has no application backup-cleanup service.
@@ -845,12 +896,31 @@ class RuntimeRegistration:
         if not self.request.exists():
             return False
         request = read_json(self.request, {})
-        if request.get("job") and self.running_trade_order():
+        if (
+            request.get("job")
+            and self.running_trade_order()
+            and not (
+                request.get("force_restart") is True
+                and self.force_restart_requested(self.software_update_shutdown_job())
+            )
+        ):
             return False
         return (
             not request.get("idle_only")
             or self.record["kind"] != "instance"
             or bool(self.idle())
+        )
+
+    def force_restart_requested(self, job):
+        if not job:
+            return False
+        request = read_json(self.request, {})
+        return (
+            request.get("job") == job
+            and request.get("force_restart") is True
+            and not request.get("idle_only")
+            and read_json(self.directory / "active/force-restart.json", {}).get("id")
+            == job
         )
 
     def automatic_shutdown_requested(self):
@@ -879,6 +949,11 @@ class RuntimeRegistration:
         return actions
 
     def close(self):
+        # 关闭失败时保留退出清理机会，退出回调本身不修改回调列表。
+        self._close()
+        atexit.unregister(self._close)
+
+    def _close(self):
         from shutil import rmtree
 
         self.closed.set()
@@ -890,7 +965,8 @@ class RuntimeRegistration:
             rmtree(self.directory / "commands" / self.id, ignore_errors=True)
         finally:
             self._publication_lock.release()
-        self.thread.join(timeout=3)
+        if self.thread.ident is not None:
+            self.thread.join(timeout=3)
 
 
 def hide_macos_dock_icon():
@@ -920,6 +996,13 @@ def hidden_console_options():
 
 def launch_environment(record, job_id="", background=False):
     env = os.environ.copy()
+    for key in (
+        "MOWER_ROLLING_JOB",
+        "MOWER_ROLLING_INSTALL",
+        "MOWER_ROLLING_COMMIT",
+        "MOWER_ROLLING_DATA",
+    ):
+        env.pop(key, None)
     env.pop("MOWER_RECOVERY_RUN", None)
     env.pop("MOWER_UPDATE_REPLAN", None)
     env.pop("MOWER_UPDATE_TASK_STOPPED", None)

@@ -8,8 +8,11 @@ _received = ContextVar("received_capture_time", default=None)
 
 
 class CaptureRequest:
-    def __init__(self, requested_at: datetime | None = None):
+    def __init__(
+        self, requested_at: datetime | None = None, display_id: int | None = None
+    ):
         self.requested_at = requested_at
+        self.display_id = display_id
 
     def start(self):
         if _received.get() is not None:
@@ -18,8 +21,17 @@ class CaptureRequest:
 
     def received(self, frame):
         if self.requested_at is not None and _received.get() is not None:
-            _received.set((ref(frame), self.requested_at))
+            _received.set((ref(frame), self))
         return frame
+
+    @staticmethod
+    def for_frame(frame):
+        received = _received.get()
+        if received is not None:
+            rgb_ref, request = received
+            if rgb_ref is not None and rgb_ref() is frame:
+                return request
+        return None
 
 
 class CapturedFrame(tuple):
@@ -37,10 +49,8 @@ def with_capture_time(screencap):
         token = _received.set((None, None))
         try:
             frame = screencap(*args, **kwargs)
-            rgb_ref, requested_at = _received.get()
-            if rgb_ref is None or rgb_ref() is not frame[1]:
-                requested_at = None
-            return CapturedFrame(frame, requested_at)
+            request = CaptureRequest.for_frame(frame[1])
+            return CapturedFrame(frame, request.requested_at if request else None)
         finally:
             _received.reset(token)
 

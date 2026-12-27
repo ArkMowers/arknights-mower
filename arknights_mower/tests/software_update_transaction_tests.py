@@ -79,6 +79,7 @@ class SourceTransactionTests(unittest.TestCase):
         unchanged=False,
         fail_install=False,
         selected_source=False,
+        rolling=False,
     ):
         with tempfile.TemporaryDirectory(prefix="mower-transaction-中文 ") as temporary:
             directory = Path(temporary)
@@ -141,6 +142,8 @@ class SourceTransactionTests(unittest.TestCase):
                 f"r.state_dir = lambda: Path({str(state)!r})\n"
                 f"r.installation_root = lambda: Path({str(root)!r})\n"
                 "registration = r.RuntimeRegistration('instance', space=sys.argv[1], name=sys.argv[2], port=int(os.environ['MOWER_RESTART_PORT']), running=lambda: os.environ['MOWER_RESUME_RUN']=='1')\n"
+                "registration.running_trade_order = lambda: (r.state_dir() / sys.argv[1]).is_file() and not os.getenv('MOWER_ROLLING_JOB')\n"
+                "registration.record['resumed'] = r.rolling_tasks_allowed()\n"
                 "registration.record.update(ready=True, fixture_version=Path('version.txt').read_text(), fixture_prefix=sys.prefix, fixture_dependency=__import__('mower_update_fixture').VERSION)\nregistration.publish()\n"
                 "while not registration.shutdown_requested(): time.sleep(.05)\nregistration.close()\n",
                 encoding="utf-8",
@@ -237,9 +240,13 @@ class SourceTransactionTests(unittest.TestCase):
             original = []
             replacements = []
             try:
+                if rolling:
+                    state.mkdir()
+                    for space in ("data1", "data2"):
+                        (state / space).touch()
                 for index in range(3):
                     env = runtime.launch_environment(
-                        {"port": 58300 + index, "running": index != 1}
+                        {"port": 58300 + index, "running": rolling or index != 1}
                     )
                     process = subprocess.Popen(
                         [
@@ -264,6 +271,8 @@ class SourceTransactionTests(unittest.TestCase):
                     "root": str(root),
                     "state_dir": str(state),
                     "deployment": "source",
+                    "data_root": str(directory),
+                    "python_prefix": str(environment),
                     "version": "alpha@" + target_commit[:7],
                     "background": True,
                     "force": local_changes == "force",
@@ -331,7 +340,10 @@ class SourceTransactionTests(unittest.TestCase):
                         self.assertTrue(
                             all(process.poll() is None for process in original)
                         )
-                    preparing = not (state / "active/installing.json").exists()
+                    preparing = not any(
+                        (state / "active" / name).exists()
+                        for name in ("installing.json", "rolling.json")
+                    )
                     if preparing:
                         self.assertTrue(
                             all(process.poll() is None for process in original)
@@ -365,14 +377,44 @@ class SourceTransactionTests(unittest.TestCase):
                     npm_config_audit="false",
                     npm_config_fund="false",
                 )
+                early = {}
+                if rolling:
+                    roll = worker.roll_released
+
+                    def release_next(applications, deadline):
+                        roll(applications, deadline)
+                        current = {
+                            r["space"]: r
+                            for r in runtime.instances(state)
+                            if r.get("ready") and r.get("rolling_job")
+                        }
+                        if time.monotonic() - started > 90:
+                            raise TimeoutError("rolling test timed out")
+                        for i, space in enumerate(("data0", "data1")):
+                            if space not in current or space in early:
+                                continue
+                            row = current[space]
+                            self.assertTrue(row["resumed"])
+                            self.assertEqual(row["fixture_version"], "new")
+                            self.assertEqual((root / "version.txt").read_text(), "old")
+                            self.assertIsNone(original[i + 1].poll())
+                            early[space] = row["pid"]
+                            (state / f"data{i + 1}").unlink()
+
+                    worker.roll_released = release_next
+                    started = time.monotonic()
                 worker.execute()
-                replacements = worker.new_processes + worker.recovery_processes
+                replacements = (
+                    worker.new_processes
+                    + worker.recovery_processes
+                    + worker.rolling_processes
+                )
                 records = sorted(
                     self.wait_for_ready_instances(state), key=lambda row: row["name"]
                 )
                 self.assertEqual(len(records), 3)
                 self.assertEqual(
-                    [row["running"] for row in records], [True, False, True]
+                    [row["running"] for row in records], [True, rolling, True]
                 )
                 status = runtime.read_json(state / "status.json")
                 if fail_build or cancel_build or fail_install:
@@ -415,6 +457,25 @@ class SourceTransactionTests(unittest.TestCase):
                     self.assertTrue(
                         all(row["fixture_version"] == target_version for row in records)
                     )
+                if rolling:
+                    self.assertEqual(set(early), {"data0", "data1"})
+                    if not fail_install:
+                        self.assertEqual(len(worker.rolling_processes), 3)
+                        for row in records:
+                            self.assertTrue(row["resumed"])
+                            self.assertEqual(
+                                row["pid"], early.get(row["space"], row["pid"])
+                            )
+                            self.assertEqual(row["root"], str(root))
+                            self.assertEqual(
+                                Path(row["cwd"]).resolve(),
+                                worker.rolling_root.resolve(),
+                            )
+                        self.assertTrue(
+                            (worker.rolling_root / "ui/dist/index.html").exists()
+                        )
+                    else:
+                        self.assertFalse((work / "rolling").exists())
                 if external or unchanged:
                     self.assertTrue((environment / "old-marker").exists())
                     self.assertTrue(
@@ -473,6 +534,15 @@ class SourceTransactionTests(unittest.TestCase):
                 deadline = time.monotonic() + 5
                 while runtime.instances(state) and time.monotonic() < deadline:
                     time.sleep(0.05)
+
+    def test_rolling_restart_resumes_each_instance_before_the_next_order_ends(self):
+        self.transaction(rolling=True)
+
+    def test_rolling_restart_reuses_unchanged_environment(self):
+        self.transaction(rolling=True, unchanged=True)
+
+    def test_rolling_restart_recovers_original_instances_on_install_failure(self):
+        self.transaction(rolling=True, fail_install=True)
 
     def test_selected_pr_source_restores_three_instances_without_using_origin(self):
         self.transaction(selected_source=True)

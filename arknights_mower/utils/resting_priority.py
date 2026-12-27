@@ -128,10 +128,10 @@ def is_full_dorm_filler(op_data, name, now=None):
         and RestingTier.PRIORITY_REPLACEMENT
         < resting_tier(op_data, name, now)
         < RestingTier.EXCLUDED
-        and has_resting_mood(op, now)
         and (
             getattr(op_data, "mood_calculation_enabled", False)
-            or op.time_stamp is not None
+            or has_resting_mood(op, now)
+            and op.time_stamp is not None
             and op.time_stamp <= now
             and not getattr(op, "mood_is_prediction", False)
             and op.mood >= op.upper_limit
@@ -141,15 +141,18 @@ def is_full_dorm_filler(op_data, name, now=None):
 
 def bed_takeover_allowed(op_data, requester, resident):
     """先让实读回满补位者腾床；保留申请者沿用层级，不受心情门槛限制。"""
-    now = getattr(op_data, "_projection_now", None) or datetime.now()
+    from arknights_mower.utils.dorm_candidates import (
+        dorm_candidate_mood,
+        dorm_mood_time,
+    )
+
+    now = dorm_mood_time(op_data) or datetime.now()
     requester_tier = resting_tier(op_data, requester, now)
     resident_tier = resting_tier(op_data, resident, now)
     if is_full_dynamic_candidate(op_data, requester, now):
         return False
     if requester_tier == RestingTier.EXCLUDED or resident_tier <= RestingTier.LOW_MAIN:
         return False
-    from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
-
     op = op_data.operators.get(requester)
     mood = dorm_candidate_mood(op_data, requester, now)
     retained = op_data.is_free_room_excluded(requester)

@@ -1,17 +1,13 @@
 """排序局部转换须保留整图判定、房型差异和多箭头优先级。"""
 
 import itertools
-import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import cv2
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers.base_mixin import BaseMixin  # noqa: E402
+from arknights_mower.solvers.base_mixin import BaseMixin
 
 ROOMS = ["room_1_1", "meeting", "train", "dormitory_1", "central"]
 ARROW = cv2.cvtColor(np.array([[[100, 220, 220]]], dtype=np.uint8), cv2.COLOR_HSV2RGB)[

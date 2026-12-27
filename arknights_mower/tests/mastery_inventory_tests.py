@@ -239,7 +239,7 @@ def test_later_plan_admission_uses_paid_stock_instead_of_old_cloud_cache(
     monkeypatch.setattr(
         mastery_recommendation,
         "get_mastery_recommendations",
-        lambda: {
+        lambda *, for_dispatch=False: {
             "has_data": True,
             "operators": [
                 {

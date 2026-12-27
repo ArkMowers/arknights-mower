@@ -53,7 +53,7 @@ describe('settings overview', () => {
     })
     expect(sectionSummary('intervals', current, direct)).toEqual({
       tone: 'ok',
-      lines: ['每 3 小时执行一次日常任务', '打开后自动开始 · 空闲时关闭模拟器']
+      lines: ['日常任务间隔 3 小时', '自动开始任务 · 空闲时关闭模拟器']
     })
     expect(sectionSummary('mower-notifications', current, direct)).toEqual({
       tone: 'off',
@@ -65,6 +65,11 @@ describe('settings overview', () => {
       '截图保留 1 小时'
     ])
     expect(settingsAttention(current, direct)).toEqual([])
+  })
+
+  it('names the device desktop in the idle action summary', () => {
+    const current = config({ return_home_when_idle: true })
+    expect(sectionSummary('intervals', current, direct).lines[1]).toContain('空闲时返回设备桌面')
   })
 
   it('lists what keeps tasks from running, with a direct way to fix each one', () => {
@@ -139,7 +144,7 @@ describe('settings overview', () => {
     expect(sectionSummary('maa', current, android).tone).toBe('managed')
     expect(sectionSummary('mower-updates', current, managed).lines).toEqual(['由多开管理器管理'])
     expect(sectionSummary('intervals', current, managed).lines).toEqual([
-      '每 3 小时执行一次日常任务',
+      '日常任务间隔 3 小时',
       '启动与空闲动作由多开管理器管理'
     ])
   })

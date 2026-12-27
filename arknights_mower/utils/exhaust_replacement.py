@@ -283,42 +283,14 @@ def _plan_exhaust_support_attempt(
 
         if name in active_urgent_recovery(state):
             return True
-        from arknights_mower.utils.group_recovery import group_recovery_deadline
-        from arknights_mower.utils.recovery_execution import (
-            recovery_ready_for_arrangement,
-        )
+        from arknights_mower.utils.backup_group_tasks import held_rest_groups
+        from arknights_mower.utils.recovery_execution import recall_recovery_ready
 
         op = state.operators[name]
-        if op.is_working() and (op.rest_in_full or state.has_rest_mood_limit(name)):
-            now = getattr(state, "_projection_now", None) or datetime.now()
-            return not recovery_ready_for_arrangement(
-                state, name, sampled_after=None, now=now
-            )
-        if not op.is_resting():
-            return False
-        from arknights_mower.utils.backup_group_tasks import held_rest_groups
-
-        if op.group in held_rest_groups(state, forced_only=True):
+        if op.is_resting() and op.group in held_rest_groups(state, forced_only=True):
             return True
         now = getattr(state, "_projection_now", None) or datetime.now()
-        if op.rest_in_full and not recovery_ready_for_arrangement(
-            state, name, sampled_after=None, now=now
-        ):
-            return True
-        if op.group:
-            required, _ = group_recovery_deadline(state, op.group, now=now)
-            # 自动整组等待可由救急召回打断；明确回满仍受保护。
-            # 普通召回稍后仍需通过救急线与完整续航检查。
-            required = [
-                member for member in required if state.operators[member].rest_in_full
-            ]
-            return any(
-                not recovery_ready_for_arrangement(
-                    state, member, sampled_after=None, now=now
-                )
-                for member in required
-            )
-        return False
+        return not recall_recovery_ready(state, [name], now=now)
 
     def recall(state, previous, names):
         if recall_blocked:
@@ -522,7 +494,11 @@ def _plan_exhaust_support_attempt(
         # 所有可换替班的方案优先于叫回任一休息组。
         for cover, owner in occupied:
             actual = data.get_current_operator(owner.room, owner.index)
-            if actual is None or actual.name != cover:
+            if (
+                actual is None
+                or actual.name != cover
+                or cover not in replacements(data, owner)
+            ):
                 continue
             alternate = next(
                 (
@@ -574,6 +550,7 @@ def _plan_exhaust_support_attempt(
         ),
         reverse=True,
     )
+    tried_groups = set()
     for bed in beds:
         op = data.operators.get(bed.name)
         depend_on(data, op)
@@ -586,10 +563,16 @@ def _plan_exhaust_support_attempt(
             or not data.is_effective_free_slot(bed)
         ):
             continue
+        # 同一阵容下，从同组的任一床位发起召回都会展开成相同的整组安排。
+        if op.group:
+            if op.group in tried_groups:
+                continue
+            tried_groups.add(op.group)
         result = recall(data, plan, op.name)
         if result is None or result[0] == plan:
             continue
         plan, data = result
+        tried_groups.clear()
         if can_rest(data):
             return plan
     return None

@@ -12,7 +12,8 @@ from arknights_mower.tests.manager_instance_controls_tests import manager as man
 from arknights_mower.tests.manager_instance_controls_tests import record
 from arknights_mower.utils import instance_supervisor as supervisor
 from arknights_mower.utils import manager_instances as controls
-from arknights_mower.utils import path
+from arknights_mower.utils import path, software_update
+from arknights_mower.utils import software_update_worker as installer
 from arknights_mower.utils import update_runtime as runtime
 
 
@@ -50,20 +51,32 @@ def test_manager_does_not_reopen_unavailable_instance(manager, monkeypatch, stat
 
 
 @pytest.mark.parametrize("managed", [False, True])
-@pytest.mark.parametrize("updating", [False, True])
+@pytest.mark.parametrize(
+    "updating, force", [(False, False), (True, False), (True, True)]
+)
 def test_background_desktop_processes_show_requests_without_replacing_window(
-    tmp_path, monkeypatch, managed, updating
+    tmp_path, monkeypatch, managed, updating, force
 ):
     import webview_ui
     from arknights_mower import utils
-    from arknights_mower.utils import crash_recovery, lifecycle, log, network
+    from arknights_mower.utils import (
+        config_backup,
+        config_profiles,
+        crash_recovery,
+        lifecycle,
+        log,
+        network,
+    )
 
     conf = SimpleNamespace(
         webview=SimpleNamespace(tray=False, token="", port=0),
         start_automatically=False,
         resource_update=SimpleNamespace(enable=False),
     )
+    monkeypatch.setattr(software_update, "instance_idle", lambda _: True)
     config = Mock(conf=conf, stop_mower=Event(), updates_enabled=False)
+    monkeypatch.setattr(config_backup, "config", config)
+    monkeypatch.setattr(config_profiles, "config", config)
     monkeypatch.setattr(utils, "config", config, raising=False)
     monkeypatch.setattr(path, "global_space", None)
     monkeypatch.setattr(path, "_data_dir", tmp_path)
@@ -88,18 +101,41 @@ def test_background_desktop_processes_show_requests_without_replacing_window(
     registration.request = state / "shutdown" / "instance.json"
     job = "a" * 32
     if updating:
-        runtime.write_json(registration.request, {"job": job})
+        runtime.write_json(registration.request, {"job": job, "force_restart": force})
+        if force:
+            runtime.write_json(state / "active/force-restart.json", {"id": job})
         runtime.write_json(state / "active/owner.json", {"id": job})
         runtime.write_json(state / "jobs" / job / "job.json", {"id": job})
     else:
         runtime.write_json(registration.request, {"manager": True})
+    force_check = runtime.RuntimeRegistration.force_restart_requested
+    registration.force_restart_requested.side_effect = lambda job: force_check(
+        registration, job
+    )
     shutdown_job = runtime.RuntimeRegistration.software_update_shutdown_job
     registration.software_update_shutdown_job.side_effect = lambda: shutdown_job(
         registration
     )
     messages = [["show"], ["show"]]
     registration.take_commands.side_effect = lambda: messages.pop(0)
-    registration.shutdown_requested.side_effect = lambda: not messages
+    registration.shutdown_requested.side_effect = lambda: (
+        not messages and registration.request.exists()
+    )
+    if updating:
+        runtime.write_json(state / "active/rolling.json", {"id": job})
+        updater = installer.Worker.__new__(installer.Worker)
+        updater.state = state
+        updater.job = {"id": job}
+        original = {"id": "instance", "kind": "instance"}
+        updater.original = [original]
+
+        def rollback_during_stop(**kwargs):
+            # 旧实例已停止任务，尚未复查退出请求。这时回滚必须等它退出。
+            assert updater.withdraw_unclaimed_shutdowns(deadline=0) == [original]
+            assert registration.request.exists()
+            return "true"
+
+        server.stop.side_effect = rollback_during_stop
     monkeypatch.setattr(runtime, "RuntimeRegistration", lambda *a, **kw: registration)
     monkeypatch.setattr(runtime, "active_job", lambda: False)
     monkeypatch.setattr(runtime, "state_dir", lambda: tmp_path / "runtime")
@@ -137,7 +173,9 @@ def test_background_desktop_processes_show_requests_without_replacing_window(
     assert [call.args[0] for call in children.call_args_list].count("window") == 1
     connection.send.assert_called_once_with("show")
     server.start.assert_not_called()
-    server.stop.assert_called_once_with(user_requested=False, for_update=updating)
+    server.stop.assert_called_once_with(
+        user_requested=False, for_update=updating, force_restart=force
+    )
     if updating:
         server._shutdown_for_software_update.assert_called_once_with(job)
     else:

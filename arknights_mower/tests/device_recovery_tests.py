@@ -15,6 +15,13 @@ from arknights_mower.utils.device.recovery import (
 )
 
 
+class ExitCallbacks(list):
+    register = list.append
+
+    def unregister(self, callback):
+        self[:] = [entry for entry in self if entry != callback]
+
+
 def disconnected_device():
     device = object.__new__(Device)
     device.owner_pid = os.getpid()
@@ -162,8 +169,9 @@ class TestDeviceConnectionChain(unittest.TestCase):
         self.enterContext(patch.object(config.conf, "touch_method", "scrcpy"))
         self.enterContext(patch.object(config.conf, "mumu12IPC", False))
         self.enterContext(patch.object(config.conf.droidcast, "enable", False))
-        self.register = self.enterContext(
-            patch("arknights_mower.utils.device.device.atexit.register")
+        self.exit_callbacks = ExitCallbacks()
+        self.enterContext(
+            patch("arknights_mower.utils.device.device.atexit", self.exit_callbacks)
         )
         self.enterContext(
             patch.object(ADBClient, "_Client__check_adb", return_value=True)
@@ -242,7 +250,7 @@ class TestDeviceConnectionChain(unittest.TestCase):
                     ipc.assert_not_called()
         self.shell.assert_not_called()
         self.push.assert_not_called()
-        self.register.assert_not_called()
+        self.assertFalse(self.exit_callbacks)
 
     def test_runtime_adb_failure_stops_old_control_without_starting_scrcpy(self):
         device = disconnected_device()
@@ -286,7 +294,7 @@ class TestDeviceConnectionChain(unittest.TestCase):
         self.push.assert_called_once()
         self.assertEqual(self.stream.call_count, 2)
         self.restart.assert_not_called()
-        self.register.assert_called_once()
+        self.assertEqual(self.exit_callbacks, [solver.device._close_helpers])
 
     def test_droidcast_must_succeed_before_touch_and_recognition(self):
         from arknights_mower.utils.solver import BaseSolver
@@ -334,7 +342,7 @@ class TestDeviceConnectionChain(unittest.TestCase):
         self.stream.assert_not_called()
         self.retry_sleep.assert_not_called()
         self.restart.assert_not_called()
-        self.register.assert_not_called()
+        self.assertFalse(self.exit_callbacks)
 
     def test_service_failure_closes_owned_droidcast_session(self):
         capture = MagicMock()
@@ -350,7 +358,7 @@ class TestDeviceConnectionChain(unittest.TestCase):
         ):
             Device()
         capture.close.assert_called_with()
-        self.register.assert_not_called()
+        self.assertFalse(self.exit_callbacks)
 
     def test_resolution_failure_does_not_start_scrcpy_or_restart(self):
         self.shell.return_value = "Physical size: 1280x720"

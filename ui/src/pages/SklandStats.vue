@@ -1,4 +1,5 @@
 <script setup>
+import InlineChoice from '@/components/InlineChoice.vue'
 import { settingsAnchorLocation } from '@/configuration/catalog'
 import { storeToRefs } from 'pinia'
 import { computed, inject, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
@@ -949,7 +950,7 @@ onUnmounted(() => {
 <template>
   <PageLayout class="skland-page" max-width="1240px">
     <template #header>
-      <PageHeader class="calendar-page-header">
+      <PageHeader>
         森空岛签到统计
         <help-text>
           <div>
@@ -1283,24 +1284,20 @@ onUnmounted(() => {
       >
         <template #controls>
           <div class="stats-controls" aria-label="奖励统计筛选">
-            <n-select
+            <InlineChoice
               :value="activeStatsAccount"
               :options="statsAccountOptions"
               class="account-filter"
-              size="small"
-              :consistent-menu-width="false"
-              :input-props="{ 'aria-label': '统计账号' }"
+              label="统计账号"
               :disabled="preferencesDisabled"
               @update:value="selectStatsAccount"
             />
-            <n-select
+            <InlineChoice
               v-if="statsGameOptions.length"
               :value="activeStatsGame"
               :options="statsGameOptions"
               class="game-filter"
-              size="small"
-              :consistent-menu-width="false"
-              :input-props="{ 'aria-label': '统计游戏区服' }"
+              label="统计游戏区服"
               :disabled="preferencesDisabled"
               @update:value="statsGame = $event"
             />
@@ -1370,6 +1367,7 @@ onUnmounted(() => {
 }
 .stats-controls {
   flex-wrap: wrap;
+  gap: 4px 8px;
 }
 .stats-period {
   display: flex;
@@ -1388,7 +1386,7 @@ onUnmounted(() => {
   flex: none;
 }
 .stats-mode-button {
-  min-width: 86px;
+  min-height: 34px;
 }
 .stats-mode-icon {
   margin-inline-start: 6px;
@@ -1423,11 +1421,8 @@ onUnmounted(() => {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.game-filter {
-  width: 158px;
-}
-.account-filter {
-  width: 144px;
+.stats-controls .mower-inline-choice {
+  max-width: min(100%, 18em);
 }
 .month-empty {
   display: flex;
@@ -1460,10 +1455,8 @@ onUnmounted(() => {
   color: var(--skland-link);
 }
 @container main-content (max-width: 640px) {
-  .calendar-page-header :deep(.page-header__actions) {
-    width: auto;
-  }
-  .calendar-workspace {
+  .calendar-workspace,
+  .reward-report {
     padding: 12px;
   }
   .month-navigation {
@@ -1471,10 +1464,28 @@ onUnmounted(() => {
     flex-wrap: wrap;
   }
 }
+@container main-content (max-width: 360px) {
+  .month-picker {
+    width: 136px;
+  }
+  .month-picker :deep(.n-input-wrapper) {
+    padding-inline: 4px;
+  }
+}
 @container main-content (max-width: 400px) {
+  .stats-controls {
+    column-gap: 4px;
+  }
   .stats-controls .account-filter,
   .stats-controls .game-filter {
-    flex: 1 1 104px;
+    flex: 0 1 auto;
+    max-width: min(40%, 12em);
+  }
+  .stats-mode-button {
+    padding-inline: 6px;
+  }
+  .stats-controls .mower-inline-choice {
+    font-size: 12px;
   }
   .stats-period {
     flex-basis: 100%;

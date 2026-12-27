@@ -1,43 +1,5 @@
 [
   {
-    "activity": "星星不愿入睡",
-    "activity_id": "act56side",
-    "start_ts": 1796166000,
-    "end_ts": 1797364799,
-    "reward_end_ts": 1797969599,
-    "entry_names": [
-      "嬉闹惊梦",
-      "美梦时间"
-    ],
-    "chapters": {
-      "normal": "美梦时间",
-      "ex": "嬉闹惊梦"
-    },
-    "chapter_windows": {
-      "normal": {
-        "startTs": 1796166000,
-        "endTs": 1797364799
-      },
-      "ex": {
-        "startTs": 1796803200,
-        "endTs": 1797364799
-      }
-    },
-    "operator_token_names": [
-      "初旬的信物"
-    ],
-    "furniture_names": [
-      "“前进的小床”",
-      "“听谁的？”",
-      "“落单的星星”",
-      "“馋嘴一刻”",
-      "月儿弯弯椅"
-    ],
-    "token_ids": [
-      "act56side_token_gift"
-    ]
-  },
-  {
     "activity": "未许之地",
     "activity_id": "act47sre",
     "start_ts": 1797364800,

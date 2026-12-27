@@ -1,4 +1,4 @@
-/* 统一的响应式断点系统 - Mobile First */
+/* 页面尺寸、间距和响应式排版 */
 
 :root {
   /* 断点值 */
@@ -11,6 +11,12 @@
   --content-width-default: 1200px;
   --content-width-form: 600px;
   --content-width-wide: 1400px;
+
+  /* 页面层级与摘要读数 */
+  --page-title-size: 24px;
+  --section-title-size: 16px;
+  --caption-size: 12px;
+  --metric-value-size: 28px;
 
   /* 标准间距 */
   --spacing-xs: 4px;
@@ -27,13 +33,13 @@
   --radius-xl: 12px;
 
   /* 页面内边距 */
-  --page-padding: 12px;
-  --page-padding-mobile: 8px;
+  --page-padding: var(--spacing-md);
+  --page-padding-mobile: var(--spacing-sm);
 }
 
-/* 移动端优先的媒体查询帮助类 - 供文档参考 */
-/*
-  @media (min-width: 640px) { } // tablet+
-  @media (min-width: 1024px) { } // desktop+
-  @media (min-width: 1400px) { } // wide+
-*/
+@media (max-width: 640px) {
+  :root {
+    --page-title-size: 20px;
+    --metric-value-size: 22px;
+  }
+}

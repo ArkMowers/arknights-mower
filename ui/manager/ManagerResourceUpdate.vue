@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ResourceUpdatePanel from '@/components/ResourceUpdatePanel.vue'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 import { managerCall } from './bridge'
 
 const props = defineProps({ api: { type: Object, required: true }, disabled: Boolean })
@@ -8,6 +10,7 @@ const info = ref({})
 const checking = ref(false)
 const job = ref({ status: 'idle' })
 const busy = ref(false)
+defineExpose({ busy: computed(() => busy.value) })
 const error = ref('')
 const running = computed(() => job.value.status === 'running')
 const blocked = computed(() => busy.value || running.value || props.disabled)
@@ -96,40 +99,26 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="update-card" :aria-busy="busy">
-    <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
-    <ResourceUpdatePanel
-      :info="info"
-      :job="job.status === 'idle' ? null : job"
-      :loading="checking"
-      :installing="running"
-      :can-install="canInstall"
-      :disabled="blocked"
-      @check="check"
-      @install="install()"
-    >
-      <template #actions>
-        <n-button :disabled="busy" @click="run(refresh)">刷新状态</n-button>
-      </template>
-    </ResourceUpdatePanel>
-    <div class="local">
-      <n-text depth="3">支持完整资源包和对应当前版本的 OTA 增量包（ZIP）。</n-text>
-      <n-button :disabled="blocked" @click="install(true)">选择并安装本地资源包</n-button>
+  <SettingsGroup :aria-busy="busy">
+    <div class="settings-block update-card">
+      <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
+      <ResourceUpdatePanel
+        :info="info"
+        :job="job.status === 'idle' ? null : job"
+        :loading="checking"
+        :installing="running"
+        :can-install="canInstall"
+        :disabled="blocked"
+        @check="check"
+        @install="install()"
+      >
+        <template #actions>
+          <n-button :disabled="busy" @click="run(refresh)">刷新状态</n-button>
+        </template>
+      </ResourceUpdatePanel>
     </div>
-  </div>
+    <SettingsRow label="本地安装" description="支持完整资源包和对应当前版本的 OTA 增量包（ZIP）。">
+      <n-button :disabled="blocked" @click="install(true)">选择并安装本地资源包</n-button>
+    </SettingsRow>
+  </SettingsGroup>
 </template>
-
-<style scoped>
-.local {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-  border-top: 1px solid var(--mower-divider);
-  padding-top: 14px;
-}
-.local > :first-child {
-  margin-right: auto;
-}
-</style>

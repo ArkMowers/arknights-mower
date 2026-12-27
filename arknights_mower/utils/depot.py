@@ -130,10 +130,10 @@ def restore_cached_inventory():
     except (OSError, ValueError, TypeError, KeyError):
         logger.warning("仓库扫描: 森空岛本地缓存不可用，保留现有库存")
     for filename in ("depotresult.csv", "depotmerged.csv"):
-        for timestamp, counts, complete in _读取历史行(
-            get_path(f"@app/tmp/{filename}")
-        ):
-            remember(timestamp, counts, merged=complete)
+        for timestamp, row in _读取历史行(get_path(f"@app/tmp/{filename}")):
+            counts = _快照物品(row)
+            if counts is not None:
+                remember(timestamp, counts, merged=_完整库存标记(row))
     snapshots = [
         (timestamp, {name: count})
         for name, (timestamp, count) in latest.items()
@@ -365,23 +365,32 @@ def _读取快照行(path):
         return rows
 
 
-def _解析快照行(row):
-    """把一行 CSV 解析成 (秒级时戳, 物品字典)，坏行返回 None。
-
-    列顺序固定为 Timestamp,Data,json；列数异常、时戳或 JSON 坏掉的残行一律跳过，
-    占位行"还未开始过扫描"没有可比较的物料，也一并跳过。
-    """
+def _快照时间(row):
     if len(row) < 2:
         return None
     try:
-        at = int(float(row[0]))
+        return int(float(row[0]))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _快照物品(row):
+    try:
         payload = json.loads(row[1])
     except (TypeError, ValueError, OverflowError):
-        # OverflowError 也要收：int(float("inf")) 会抛它，而 json.loads 也接受 Infinity。
         return None
     if not isinstance(payload, dict) or "还未开始过扫描" in payload:
         return None
-    return at, payload
+    return payload
+
+
+def _解析快照行(row):
+    """返回秒级时间戳和物品字典，跳过损坏的记录和占位行。"""
+    at = _快照时间(row)
+    if at is None:
+        return None
+    payload = _快照物品(row)
+    return (at, payload) if payload is not None else None
 
 
 def 最后有效快照(rows):
@@ -673,14 +682,9 @@ def 读取仓库(记录快照时刻=None):
 
 
 def _读取历史行(path):
-    """读一份快照 CSV，返回 [(秒级时戳, 物品字典, 是否完整库存)]。
-
-    列顺序固定为 Timestamp,Data,json；列数异常、时戳或 JSON 坏掉的残行直接跳过。
-    第三列只有合并快照会写 {"完整": true}，扫描行写的是别的占位内容，解析不出来就
-    当"部分快照"处理。
-    """
+    """按文件顺序返回秒级时间戳和原始 CSV 行，读取物品时再解析 JSON。"""
     if not path or not os.path.exists(path) or os.path.getsize(path) == 0:
-        return []
+        return
 
     try:
         rows = _读取快照行(path)
@@ -688,23 +692,22 @@ def _读取历史行(path):
         # UnicodeDecodeError 也要收：文件可能被别的编辑器存成 GBK，或写入中途被截断，
         # 让这点瑕疵把整个 /depot/history 变成 500 不值得。
         logger.warning(f"仓库历史: 读取 {path} 失败，按无历史处理：{error}")
-        return []
+        return
 
-    parsed = []
     for row in rows:
-        entry = _解析快照行(row)
-        if entry is None:
-            continue
-        at, payload = entry
-        完整 = False
-        if len(row) > 2:
-            try:
-                标记 = json.loads(row[2])
-            except (TypeError, ValueError):
-                标记 = None
-            完整 = isinstance(标记, dict) and 标记.get("完整") is True
-        parsed.append((at, payload, 完整))
-    return parsed
+        at = _快照时间(row)
+        if at is not None:
+            yield at, row
+
+
+def _完整库存标记(row):
+    if len(row) < 3:
+        return False
+    try:
+        标记 = json.loads(row[2])
+    except (TypeError, ValueError):
+        return False
+    return isinstance(标记, dict) and 标记.get("完整") is True
 
 
 def 读取仓库历史(limit=60):
@@ -734,24 +737,30 @@ def 读取仓库历史(limit=60):
     前端当成"这次扫描抽数为 0"，在环比里造出一次假的 −20 抽。完整快照不一样，
     没列出来就是 0，所以一律补算。
     """
-    # 同一次扫描的两行先按时间戳归拢：扫描行给"看到了什么"，合并行给"完整库存"。
-    逐条 = {}
-    for at, payload, _完整 in _读取历史行(get_path("@app/tmp/depotresult.csv")):
-        逐条.setdefault(at, {"items": {}, "完整": False})["items"].update(payload)
-    for at, payload, 完整 in _读取历史行(_合并历史路径()):
-        记录 = 逐条.setdefault(at, {"items": {}, "完整": False})
-        记录["items"].update(payload)
-        # 只认带标记的那种：没有标记的行（老版本写的）不能当成完整库存。
-        记录["完整"] = 记录["完整"] or 完整
+    # 文件内可能乱序。同一秒先读扫描行，再按原顺序用合并行覆盖同名物品。
+    rows_by_time = {}
+    for at, row in _读取历史行(get_path("@app/tmp/depotresult.csv")):
+        rows_by_time.setdefault(at, []).append((row, False))
+    for at, row in _读取历史行(_合并历史路径()):
+        rows_by_time.setdefault(at, []).append((row, True))
 
     snapshots = []
-    for at in sorted(逐条):
-        记录 = 逐条[at]
+    for at in sorted(rows_by_time, reverse=True):
+        counts = {}
+        完整 = False
+        for row, 合并行 in rows_by_time[at]:
+            payload = _快照物品(row)
+            if payload is None:
+                continue
+            counts.update(payload)
+            if 合并行 and _完整库存标记(row):
+                完整 = True
+
         items = {}
-        for name, count in 记录["items"].items():
+        for name, count in counts.items():
             if not isinstance(name, str):
                 continue
-            if count is None and 记录["完整"]:
+            if count is None and 完整:
                 items[name] = None
                 continue
             try:
@@ -759,28 +768,25 @@ def 读取仓库历史(limit=60):
                 items[name] = int(count)
             except (TypeError, ValueError, OverflowError):
                 continue
-        if not items and not 记录["完整"]:
+        if not items and not 完整:
             continue
         # 旧快照里可能残留上一版公式写下的同名键，无论这次算不算都要先剔掉：
         # 留着会被下一层当成"原始物料"，也会把上一版的值当成本次观测。
         for 档位 in 抽数档位:
             items.pop(档位, None)
-        if 记录["完整"] or any(来源 in items for 来源 in 抽数来源):
+        if 完整 or any(来源 in items for 来源 in 抽数来源):
             items.update(折算库存抽数(items))
         快照 = {"at": at, "items": items}
-        if 记录["完整"]:
+        if 完整:
             for name in EXCHANGE_ITEMS:
                 items.setdefault(name, None)
             快照["complete"] = True
         snapshots.append(快照)
+        if limit and len(snapshots) == limit:
+            break
 
-    # 排序必须先于截断：CSV 正常是追加写的，但换机/合并/时钟回拨都可能留下乱序行，
-    # 若先截断就会取到"文件里最后 limit 行"而不是"最近 limit 次扫描"。
-    snapshots.sort(key=lambda entry: entry["at"])
-
-    if limit is None or limit <= 0:
-        return snapshots
-    return snapshots[-limit:]
+    snapshots.reverse()
+    return snapshots
 
 
 def 创建csv():

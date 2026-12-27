@@ -238,6 +238,55 @@ class ScreenshotTests(unittest.TestCase):
         self.store._save_error_logs(archive_id)
         self.assertFalse(archive.exists())
 
+    def test_deletion_cancels_both_active_frame_and_manifest_writes(self):
+        self.retention = 0
+        self.store.start()
+        with self.store._archive_lock:
+            now = time.time_ns()
+            archive_id = self.store.mark_error(now, "运行失败")
+            archive = self.root / "errors" / archive_id
+            archive.mkdir(parents=True)
+            (archive / "event.json").write_text(json.dumps({"time_ns": now}))
+            self.store.submit(b"late frame")
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                with self.store._lock:
+                    if self.store._archive_writers[archive_id] == 2:
+                        break
+                Event().wait(0.005)
+            else:
+                self.fail("截图和清单写入未同时进入归档")
+            self.assertTrue(self.store._delete_error_archive_locked(archive_id))
+            self.assertIn(archive_id, self.store._deleted_archives)
+        self.assertFalse(self.store.close()["remaining_threads"])
+        self.assertFalse(archive.exists())
+        self.assertFalse(self.store._deleted_archives)
+        self.assertFalse(self.store._archive_writers)
+
+    def test_deletion_cancels_log_snapshot_until_its_reader_finishes(self):
+        entered, release = Event(), Event()
+
+        def delayed_rows(*args):
+            entered.set()
+            release.wait(3)
+            return []
+
+        with patch("arknights_mower.utils.diagnostics._log_rows", delayed_rows):
+            self.store.start()
+            try:
+                archive_id = self.store.mark_error(
+                    time.time_ns() - 6 * 60 * 10**9, "运行失败"
+                )
+                self.assertTrue(entered.wait(2))
+                self.assertTrue(self.store.delete_error_archive(archive_id))
+                self.assertIn(archive_id, self.store._deleted_archives)
+            finally:
+                release.set()
+            self.assertFalse(self.store.close()["remaining_threads"])
+        self.assertFalse((self.root / "errors" / archive_id).exists())
+        self.assertFalse(self.store._deleted_archives)
+        self.assertFalse(self.store._archive_writers)
+
     def test_pending_screenshots_in_error_window_are_not_evicted(self):
         self.limit_store(max_pending_count=2)
         before = self.store.submit(b"before")
@@ -949,7 +998,7 @@ class ScreenshotTests(unittest.TestCase):
                 (archive / "large.jpg").write_bytes(b"x" * (1024**2 + 1))
                 self.store.cleanup()
                 self.assertFalse(archive.exists())
-                self.assertIn(archive_id, self.store._deleted_archives)
+                self.assertFalse(self.store._deleted_archives)
                 self.assertEqual(self.store._error_windows, [])
                 self.assertEqual(list(self.store._archive_queue), [])
                 self.assertEqual(self.store._log_archive_queue, [])
@@ -1053,14 +1102,11 @@ class ScreenshotTests(unittest.TestCase):
         self.store.submit(b"x" * (1024**2 - 50))
         self.assertTrue(self.store._archive_frame(self.store._queue[0]))
         self.store.start()
-        deadline = time.monotonic() + 3
-        while (
-            archive_id not in self.store._deleted_archives
-            and time.monotonic() < deadline
-        ):
-            Event().wait(0.005)
+        with self.store._ready:
+            self.assertTrue(
+                self.store._ready.wait_for(lambda: not self.store._error_windows, 3)
+            )
         with self.store._archive_lock:
-            self.assertIn(archive_id, self.store._deleted_archives)
             self.assertFalse((self.root / "errors" / archive_id).exists())
             self.assertLessEqual(self.store._archive_bytes, 1024**2)
 

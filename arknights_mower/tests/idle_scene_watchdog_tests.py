@@ -1,7 +1,6 @@
 """Scheduler idle intervals do not count toward active scene timeouts."""
 
 import os
-import sys
 from datetime import datetime, timedelta
 from threading import Event, RLock
 from types import SimpleNamespace
@@ -11,29 +10,27 @@ from weakref import ref
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower import __main__ as main  # noqa: E402
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.solvers import record  # noqa: E402
-from arknights_mower.tests.device_session_tests import (  # noqa: E402
+from arknights_mower import __main__ as main
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers import record
+from arknights_mower.tests.device_session_tests import (
     ADB,
     Clock,
     Preflight,
     Simulator,
 )
-from arknights_mower.utils import config, recognize, scheduler_task  # noqa: E402
-from arknights_mower.utils import solver as solver_module  # noqa: E402
-from arknights_mower.utils.csleep import MowerExit  # noqa: E402
-from arknights_mower.utils.device import recovery  # noqa: E402
-from arknights_mower.utils.device.application import DeviceControl  # noqa: E402
-from arknights_mower.utils.device.device import Device  # noqa: E402
-from arknights_mower.utils.device.session import DeviceSession  # noqa: E402
-from arknights_mower.utils.news_checker import MaintenanceInfo  # noqa: E402
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer, Scene  # noqa: E402
-from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes  # noqa: E402
-from arknights_mower.utils.screenshot import ScreenshotStore  # noqa: E402
+from arknights_mower.utils import config, recognize, scheduler_task
+from arknights_mower.utils import solver as solver_module
+from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.device import recovery
+from arknights_mower.utils.device.application import DeviceControl
+from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.device.session import DeviceSession
+from arknights_mower.utils.news_checker import MaintenanceInfo
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.recognize import Recognizer, Scene
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+from arknights_mower.utils.screenshot import ScreenshotStore
 
 
 @pytest.fixture
@@ -104,6 +101,20 @@ def idle_scheduler(monkeypatch, offline_maintenance):
     for module in (base, main, solver_module, recovery):
         monkeypatch.setattr(module, "csleep", advance)
     return SimpleNamespace(solver=solver, clock=Clock, release_ocr=release_ocr)
+
+
+@pytest.mark.parametrize("index", [0, 2])
+def test_selected_mumu_app_preserves_the_shared_instance(idle_scheduler, index):
+    solver = idle_scheduler.solver
+    config.conf.device.mumu_app_index = index
+    config.conf.return_home_when_idle = True
+    config.conf.close_simulator_when_idle = True
+    config.conf.exit_game_when_idle = False
+    assert solver._get_idle_action(3600) == "idle"
+    config.conf.exit_game_when_idle = True
+    assert solver._get_idle_action(3600) == "exit"
+    with pytest.raises(RuntimeError, match="MAA 无法指定"):
+        solver.initialize_maa()
 
 
 @pytest.fixture
@@ -328,7 +339,8 @@ def test_idle_lifecycle_uses_replacement_device_for_next_focus_check(
             assert handles[-2].client is None
             clients[-2].run.assert_not_called()
             clients[-1].run.assert_called_once_with(
-                "dumpsys window | grep mCurrentFocus"
+                "dumpsys window | grep -E "
+                "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId='"
             )
             assert not solver.sleeping
             assert not solver._simulator_closed_for_idle

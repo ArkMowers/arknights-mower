@@ -1,7 +1,7 @@
 // 任务配置与设置两个页面共用的目录。
 // 任务配置回答“Mower 做什么、什么时候做、怎么做”，设置回答“Mower 怎样连接和运行、自身如何表现”。
 // 每个条目有稳定的 id（侧栏快捷入口等已保存的偏好使用）和页面地址中的 path。
-import { matchesSettingsSearch } from '@/utils/settingsSearch'
+import { createSettingsMatcher, settingsSearchText } from '@/utils/settingsSearch'
 import { localMumuSettings } from '@/utils/deviceSettings'
 
 export const TASKS_PATH = '/tasks'
@@ -292,14 +292,14 @@ const sectionDefinitions = [
     group: 'run',
     title: '连接与启动',
     shortTitle: '连接',
-    description: 'Mower 操作哪台模拟器或设备、用什么方式截图和点击，以及怎样打开游戏。',
+    description: '选择模拟器或设备，设置截图、触控和游戏启动方式。',
     keywords: '设备 连接 模拟器 ADB',
     anchors: [
       {
         id: 'target',
         title: '模拟器与设备',
         keywords:
-          'MuMu 雷电 夜神 BlueStacks AVD Waydroid redroid Genymotion 实体设备 检测实例 测试连接 选择实例 安装目录 多开 ADB 地址 端口 服务器 官服 B服 Bilibili'
+          'MuMu 应用分身 分身编号 后台保活 雷电 夜神 BlueStacks AVD Waydroid redroid Genymotion 实体设备 检测实例 测试连接 选择实例 安装目录 多开 ADB 地址 端口 服务器 官服 B服 Bilibili'
       },
       {
         id: 'mumu-ads',
@@ -352,7 +352,7 @@ const sectionDefinitions = [
     path: 'maa',
     group: 'run',
     title: 'MAA',
-    description: '刷理智、信用作战和部分长期任务由 MAA 执行。',
+    description: '配置 MAA 连接和更新，用于刷理智、信用作战等任务。',
     keywords: 'MAA',
     anchors: [
       {
@@ -364,9 +364,9 @@ const sectionDefinitions = [
       },
       {
         id: 'maa-theme',
-        title: '日常结束后',
+        title: '游戏主题',
         rows: ['日常任务结束后恢复主题', '目标主题'],
-        keywords: '恢复主题 日常任务结束后恢复主题 目标主题 游戏主题'
+        keywords: '恢复主题 日常结束后 日常任务结束后恢复主题 目标主题 游戏主题'
       },
       {
         id: 'maa-update',
@@ -382,8 +382,8 @@ const sectionDefinitions = [
     group: 'run',
     title: '运行',
     shortcutTitle: '运行设置',
-    description: '什么时候开始、日常任务多久执行一次、两项任务之间做什么。',
-    keywords: '运行节奏',
+    description: '设置任务启动方式、执行间隔和空闲操作。',
+    keywords: '运行节奏 什么时候开始 多久执行一次 两项任务之间',
     anchors: [
       {
         id: 'start',
@@ -396,23 +396,30 @@ const sectionDefinitions = [
         id: 'rhythm',
         title: '执行频率',
         rows: [{ label: '日常任务间隔', keywords: '执行间隔' }],
-        keywords: '日常任务间隔 执行间隔 MAA 日常 刷理智 仓库扫描 制造站补货 小时'
+        keywords: '日常任务间隔 执行间隔 MAA 日常 刷理智 活动商店兑换 仓库扫描 制造站补货 小时'
       },
       {
         id: 'idle',
         title: '任务之间',
         rows: [
-          { label: '任务结束后', keywords: '空闲动作 返回首页 退出游戏 关闭模拟器 省电' },
+          {
+            label: '任务结束后',
+            keywords: '空闲动作 返回设备桌面 返回桌面 返回首页 退出游戏 关闭模拟器 省电'
+          },
           '关闭 MuMu 12 时断开该实例的 ADB 连接'
         ],
         keywords:
-          '任务结束后 空闲动作 空闲 返回首页 退出游戏 关闭模拟器 省电 功耗 关闭MuMu模拟器12时断开该实例的adb连接 adb disconnect',
+          '任务结束后 空闲动作 空闲 返回设备桌面 返回桌面 返回首页 退出游戏 关闭模拟器 省电 功耗 关闭MuMu模拟器12时断开该实例的adb连接 adb disconnect',
         when: ({ managed, android }) => !managed && !android
       },
       {
         id: 'process',
         title: '进程',
-        rows: ['重启续接', '重启 Mower 进程', '结束 Mower 进程'],
+        rows: [
+          { label: '保留任务队列', keywords: '重启续接' },
+          { label: '重置运行缓存', keywords: '重启 Mower 进程' },
+          { label: '关闭当前实例', keywords: '结束 Mower 进程' }
+        ],
         keywords: '重启续接 重启 Mower 进程 结束 退出 进程操作',
         when: ({ android, relay }) => !android && !relay
       }
@@ -424,8 +431,8 @@ const sectionDefinitions = [
     group: 'reach',
     title: '通知',
     shortcutTitle: '通知设置',
-    description: '不在电脑前时，用邮件了解 Mower 做了什么、哪里出了问题。',
-    keywords: '通知 提醒',
+    description: '通过邮件接收任务报告、警告和错误提醒。',
+    keywords: '通知 提醒 邮件',
     anchors: [
       {
         id: 'email',
@@ -447,7 +454,7 @@ const sectionDefinitions = [
           '端口号',
           'QQ 邮箱',
           '授权码',
-          '发送测试邮件'
+          { label: '发件测试', keywords: '发送测试邮件' }
         ],
         keywords:
           '发件邮箱 发件人 QQ邮箱 授权码 自定义邮箱 SMTP SMTP服务器 加密方式 SSL/TLS STARTTLS 端口号 账号 密码 测试邮件'
@@ -466,19 +473,19 @@ const sectionDefinitions = [
     group: 'reach',
     title: '账号与服务',
     shortTitle: '账号',
-    description: 'Mower 使用的外部账号与服务。',
+    description: '管理森空岛账号、一图流同步和 AI 模型服务。',
     keywords: '账号',
     anchors: [
       {
         id: 'skland-accounts',
         title: '森空岛账号',
-        rows: ['测试账号'],
+        rows: [{ label: '登录验证', keywords: '测试账号 森空岛账号' }],
         keywords: '森空岛 森空岛账号 签到 测试 手机号 密码'
       },
       {
         id: 'yituliu',
         title: '一图流干员同步',
-        rows: ['同步状态', '干员只写 PAT', '立即同步'],
+        rows: ['同步状态', '干员只写 PAT', { label: '手动同步', keywords: '立即同步' }],
         keywords: '一图流 一图流干员同步 只写 PAT OAuth token access_token 同步 干员练度'
       },
       {
@@ -504,7 +511,7 @@ const sectionDefinitions = [
     group: 'reach',
     title: '网络与远程访问',
     shortTitle: '网络',
-    description: '下载更新时使用的代理，以及从手机或其他电脑访问 Mower 的方式。',
+    description: '配置下载代理和远程访问方式。',
     keywords: '网络',
     anchors: [
       {
@@ -513,8 +520,8 @@ const sectionDefinitions = [
         rows: [
           { label: '全局网络代理', keywords: 'socks5 http' },
           { label: 'GitHub 下载代理站点', keywords: '镜像 ghfast' },
-          'GitHub Token',
-          '测试连接'
+          { label: 'GitHub Token', keywords: 'Token 权限设置' },
+          { label: 'GitHub 连接', keywords: '测试连接' }
         ],
         keywords:
           '代理 网络代理 全局网络代理 下载代理 下载源 GitHub 下载代理站点 GitHub Token 镜像 ghfast 测试连接 socks5 http',
@@ -542,7 +549,7 @@ const sectionDefinitions = [
     group: 'app',
     title: '界面',
     shortcutTitle: '界面设置',
-    description: '主题与缩放、运行日志外观与版本显示；桌面版还包括窗口行为。',
+    description: '调整界面外观、运行日志布局和桌面窗口行为。',
     keywords: '外观 显示',
     anchors: [
       {
@@ -580,8 +587,8 @@ const sectionDefinitions = [
       {
         id: 'decoration',
         title: '节日装饰',
-        rows: ['万圣节装饰'],
-        keywords: '万圣节 万圣节装饰 节日 装饰'
+        rows: ['万圣节装饰', '圣诞节装饰'],
+        keywords: '万圣节 巫异盛宴 圣诞节 圣诞主题 平安夜 圣诞帽 灯串 节日 装饰'
       },
       {
         id: 'window',
@@ -601,7 +608,7 @@ const sectionDefinitions = [
     path: 'updates',
     group: 'app',
     title: '更新',
-    description: 'Mower 和游戏资源的版本，以及它们怎样更新。',
+    description: '管理 Mower 和游戏资源的版本。',
     keywords: '更新 软件更新 版本 正式版 公测版 自动更新 自动检查更新',
     anchors: [
       {
@@ -622,7 +629,7 @@ const sectionDefinitions = [
     group: 'app',
     title: '数据与备份',
     shortTitle: '数据',
-    description: '档案与备份、磁盘占用，以及报表计算收益时使用的材料价值。',
+    description: '管理档案与备份，设置数据保留期限和基报收益算法。',
     keywords: '数据 维护',
     anchors: [
       {
@@ -667,7 +674,7 @@ const sectionDefinitions = [
     group: 'app',
     title: '高级',
     shortcutTitle: '高级设置',
-    description: '截图频率和页面等待的底层参数。通常保持默认；识别跟不上画面或网络较慢时再调整。',
+    description: '调整截图频率和等待时间。建议保留默认值。',
     keywords: '高级参数',
     anchors: [
       {
@@ -855,10 +862,10 @@ export function updateAvailability(context, subject = 'Mower') {
   return {
     editable: false,
     note: relay
-      ? '通过远程访问打开时不能检查或安装更新，请在运行 Mower 的电脑上操作。'
+      ? '远程访问不支持检查或安装更新。请在运行 Mower 的电脑上操作。'
       : managed
         ? '此实例的更新由多开管理器统一管理。'
-        : `当前运行方式不支持在这里更新 ${subject}。`
+        : `当前运行方式不支持更新 ${subject}。`
   }
 }
 
@@ -870,7 +877,7 @@ export function sectionAvailability(id, context) {
   if (id === 'runtime' && managed)
     return {
       editable: true,
-      note: '截图与等待参数由多开管理器统一设置，这里只保留本实例的等待场景网络自适应。'
+      note: '多开管理器统一设置截图与等待参数。本实例可单独设置等待场景网络自适应。'
     }
   if (id === 'mower-updates') {
     const updates = updateAvailability(context)
@@ -883,13 +890,43 @@ export function sectionAvailability(id, context) {
 
 const groupTitle = (groups, id) => groups.find((group) => group.id === id)?.title ?? ''
 
+// 目录文字固定，首次搜索时整理一次。可见性取决于当前实例和访问方式，每次查询时判断。
+let searchIndex
+function buildSearchIndex() {
+  const tasks = configurationTasks.map((task) => ({
+    task,
+    text: settingsSearchText(task.title, task.description, task.keywords)
+  }))
+  const sections = settingsSections.map((section) => ({
+    section,
+    text: settingsSearchText(section.title, section.description, section.ownKeywords),
+    anchors: section.anchors.map((anchor) => ({
+      anchor,
+      title: settingsSearchText(anchor.title),
+      text: settingsSearchText(anchor.title, anchor.keywords, rowsText(anchor), section.title)
+    }))
+  }))
+  return { tasks, sections }
+}
+
+// 只有命中分组且需要查找具体设置项时，才整理这个分组的行。
+function indexedRows(entry) {
+  entry.rows ??= anchorRows(entry.anchor).map((row) => ({
+    row,
+    text: settingsSearchText(row.label, row.keywords)
+  }))
+  return entry.rows
+}
+
 // 跨两个页面搜索：任务、设置分类和分类中的分组都参与。分类按自己的名称、说明和关键词匹配，
 // 分组单独匹配并跟在所属分类之后；当前运行环境中没有的分组不出现。结果标明所在位置，选择后直接打开。
 export function searchConfiguration(query, context = null) {
   if (!String(query ?? '').trim()) return []
-  const results = configurationTasks
-    .filter((task) => matchesSettingsSearch(query, task.title, task.description, task.keywords))
-    .map((task) => ({
+  searchIndex ??= buildSearchIndex()
+  const matches = createSettingsMatcher(query)
+  const results = searchIndex.tasks
+    .filter(({ text }) => matches(text))
+    .map(({ task }) => ({
       id: task.id,
       icon: task.id,
       kind: 'task',
@@ -897,22 +934,8 @@ export function searchConfiguration(query, context = null) {
       to: task.to,
       place: `任务配置 · ${groupTitle(taskGroups, task.group)}`
     }))
-  for (const section of settingsSections) {
-    const anchors =
-      context && !sectionAvailability(section.id, context).editable
-        ? []
-        : section.anchors.filter(
-            (anchor) =>
-              (!context || anchorVisible(anchor, context)) &&
-              matchesSettingsSearch(
-                query,
-                anchor.title,
-                anchor.keywords,
-                rowsText(anchor),
-                section.title
-              )
-          )
-    if (matchesSettingsSearch(query, section.title, section.description, section.ownKeywords)) {
+  for (const { section, text, anchors } of searchIndex.sections) {
+    if (matches(text)) {
       results.push({
         id: section.id,
         icon: section.id,
@@ -922,15 +945,16 @@ export function searchConfiguration(query, context = null) {
         place: '设置'
       })
     }
-    for (const anchor of anchors) {
+    if (context && !sectionAvailability(section.id, context).editable) continue
+    for (const entry of anchors) {
+      const { anchor } = entry
+      if ((context && !anchorVisible(anchor, context)) || !matches(entry.text)) continue
       // 查询命中分组中的设置项（名称或别名）而不是分组名称时，结果写出这些项，打开后滚到并标出
       // 那一行；查询是分组名称、或只命中分组的关键词时，结果是整个分组。
-      const rows = matchesSettingsSearch(query, anchor.title)
+      const rows = matches(entry.title)
         ? []
-        : anchorRows(anchor).filter(
-            (row) =>
-              (!context || anchorVisible(row, context)) &&
-              matchesSettingsSearch(query, row.label, row.keywords)
+        : indexedRows(entry).filter(
+            ({ row, text }) => (!context || anchorVisible(row, context)) && matches(text)
           )
       if (!rows.length) {
         results.push({
@@ -943,7 +967,7 @@ export function searchConfiguration(query, context = null) {
         })
         continue
       }
-      for (const row of rows) {
+      for (const { row } of rows) {
         results.push({
           id: `${section.id}#${anchor.id}:${row.label}`,
           icon: section.id,

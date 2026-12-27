@@ -334,6 +334,24 @@ def test_worker_registration_precedes_model_construction(tmp_path, monkeypatch):
             assert future.result(timeout=10) == (None, None)
 
 
+def test_rolling_old_ocr_can_start_only_until_last_old_instance_exits(
+    tmp_path, monkeypatch
+):
+    active = tmp_path / "active"
+    runtime.write_json(active / "owner.json", {"id": "update", "pid": os.getpid()})
+    runtime.write_json(active / "rolling.json", {"id": "update"})
+    monkeypatch.delenv("MOWER_RESTART_JOB", raising=False)
+    assert ocr_service._recycle_allowed(tmp_path)
+    registration = ocr_service._register("ocr-worker", tmp_path, tmp_path)
+    registration.close()
+    runtime.write_json(active / "installing.json", {"id": "update"})
+    assert not ocr_service._recycle_allowed(tmp_path)
+    with pytest.raises(RuntimeError):
+        ocr_service._register("ocr-worker", tmp_path, tmp_path)
+    monkeypatch.setenv("MOWER_RESTART_JOB", "update")
+    assert ocr_service._recycle_allowed(tmp_path)
+
+
 def test_restarted_worker_may_start_for_matching_active_update(tmp_path, monkeypatch):
     monkeypatch.setenv("MOWER_RESTART_JOB", "fixture-update")
     state = tmp_path / "updates"

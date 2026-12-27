@@ -51,6 +51,7 @@ TRADE_ORDER_AGENTS = ["但书", "龙舌兰", "佩佩", "可露希尔"]
 DORMITORY_ROOMS = [f"dormitory_{index}" for index in range(1, 5)]
 _OPERATOR_SCALAR_TYPES = frozenset({type(None), bool, int, float, complex, str, bytes})
 MAX_BACKUP_VALIDATION_COMBINATIONS = 16384
+_MAX_VALIDATION_TRANSITIONS = 256
 FACILITY_TYPE_IDS = {
     "贸易站": "trade",
     "制造站": "manufacture",
@@ -552,22 +553,7 @@ class Operators:
         self.maintenance_primary_slots = set()
         for index, success in enumerate(condition):
             if success:
-                self.plan, self.config = self.merge_plan(index, self.config, self.plan)
-                backup = self.global_plan["backup_plans"][index]
-                self.products.update(backup.products)
-                maintenance = backup.uses_condition(
-                    "major_maintenance_remaining_hours",
-                    backup_group or self.backup_group,
-                )
-                for room, slots in backup.plan.items():
-                    if room not in self.plan:
-                        continue
-                    for slot_index, slot in enumerate(slots):
-                        if slot.agent == "Current":
-                            continue
-                        self.maintenance_primary_slots.discard((room, slot_index))
-                        if maintenance and slot.agent in TRADE_ORDER_AGENTS:
-                            self.maintenance_primary_slots.add((room, slot_index))
+                self._apply_backup(index, backup_group)
         self.plan_condition = condition
         if backup_group is not None:
             self.backup_group = backup_group
@@ -577,6 +563,24 @@ class Operators:
             self.first_init = False
             if error:
                 return error
+
+    def _apply_backup(self, index, backup_group=None):
+        self.plan, self.config = self.merge_plan(index, self.config, self.plan)
+        backup = self.global_plan["backup_plans"][index]
+        self.products.update(backup.products)
+        maintenance = backup.uses_condition(
+            "major_maintenance_remaining_hours",
+            backup_group or self.backup_group,
+        )
+        for room, slots in backup.plan.items():
+            if room not in self.plan:
+                continue
+            for slot_index, slot in enumerate(slots):
+                if slot.agent == "Current":
+                    continue
+                self.maintenance_primary_slots.discard((room, slot_index))
+                if maintenance and slot.agent in TRADE_ORDER_AGENTS:
+                    self.maintenance_primary_slots.add((room, slot_index))
 
     def merge_plan(self, idx, ext_config, default_plan=None):
         if default_plan is None:
@@ -1054,7 +1058,9 @@ class Operators:
         if cached is not None and key in cached:
             due = cached[key]
             return max(now, due) if due is not None and now is not None else due
-        due = model.deadline(name, target, now, max_hours)
+        op = self.operators.get(name)
+        exhaustion = op is not None and target == op.lower_limit and op.is_working()
+        due = model.deadline(name, target, now, max_hours, exhaustion=exhaustion)
         if cached is not None:
             cached[key] = due
         return due
@@ -3061,7 +3067,7 @@ class Operators:
 
         return sorted(candidates, key=mood_order)
 
-    def average_mood(self):
+    def average_mood(self, *, moods=None):
         total_mood = 0
         current_mood = 0
         count = 0
@@ -3075,7 +3081,11 @@ class Operators:
                 and (not v.group or self.is_group_shift_anchor(v))
                 and not self.is_standby(k)
             ):
-                mood = v.current_mood()
+                mood = (
+                    moods.get(k)
+                    if moods is not None and v.current_room != "train"
+                    else v.current_mood()
+                )
                 if not isinstance(mood, (int, float)) or not 0 <= mood <= 24:
                     continue
                 current_mood += mood - v.lower_limit
@@ -3414,6 +3424,7 @@ class Operators:
         use_configured_order=False,
         preferred_slots=(),
     ):
+        from arknights_mower.utils.dorm_candidates import dorm_mood_time
         from arknights_mower.utils.dorm_recovery import (
             possible_recovery_provider,
             single_recovery_bed_cost,
@@ -3421,9 +3432,10 @@ class Operators:
 
         if self.rest_mood_complete(name) and not self.is_free_room_excluded(name):
             return None
-        if resting_tier(self, name) == RestingTier.EXCLUDED:
+        tier = resting_tier(self, name)
+        if tier == RestingTier.EXCLUDED:
             return None
-        is_high = resting_tier(self, name) <= RestingTier.MAIN
+        is_high = tier <= RestingTier.MAIN
         max_count = sum(1 for key in self.plan if key.startswith("dorm"))
         indices = {bed.position: index for index, bed in enumerate(self.dorm)}
         order = [
@@ -3444,7 +3456,7 @@ class Operators:
                 plan=plan,
             )
         ]
-        now = getattr(self, "_projection_now", None) or datetime.now()
+        now = dorm_mood_time(self) or datetime.now()
         compatible_beds = [
             self.dorm[index]
             for index in order
@@ -3507,6 +3519,10 @@ class Operators:
 
     def standby_candidates(self, names):
         """返回本轮有床则休息、无床可待命的显式候补。"""
+        names = tuple(names)
+        eligible = [name for name in names if self._can_standby(self.operators[name])]
+        if not eligible:
+            return set()
         # 必需组员确实需要恢复心情时才允许同组候补待命，避免满心情组员在选人
         # 阶段被释放后，整组既没有恢复心情者，也没有回班计时来源。
         anchor_groups = {
@@ -3525,9 +3541,8 @@ class Operators:
 
         return {
             name
-            for name in names
-            if self._can_standby(self.operators[name])
-            and (
+            for name in eligible
+            if (
                 has_anchor(self.operators[name].group)
                 or self.operators[name].independent_rest
                 and any(
@@ -3551,56 +3566,60 @@ class Operators:
         preferred_slots_by_name=None,
     ):
         """先保障必需床位；候补有床则休息，无床则随组离岗待命。"""
-        # 保留干员随组离岗仍须有床；上限完成不能授权将其安排为空闲。
-        names = [
-            name
-            for name in names
-            if not self.rest_mood_complete(name) or self.is_free_room_excluded(name)
-        ]
-        used = {
-            index
-            for index, bed in enumerate(self.dorm)
-            if bed.position in reserved_slots
-        }
-        assignments = []
-        optional = {
-            name
-            for name in self.standby_candidates(names)
-            if not self.is_free_room_excluded(name)
-        }
-        ordered_names = sorted(
-            names,
-            key=lambda name: (
-                name in optional,
-                is_full_dynamic_candidate(self, name),
-                resting_key(self, name),
-            ),
-        )
-        pending = copy.deepcopy(plan or {})
-        for name in ordered_names:
-            blocked = used | {
+        from arknights_mower.utils.dorm_candidates import dorm_mood_snapshot
+
+        now = getattr(self, "_projection_now", None) or datetime.now()
+        with dorm_mood_snapshot(self, now):
+            # 保留干员随组离岗仍须有床；上限完成不能授权将其安排为空闲。
+            names = [
+                name
+                for name in names
+                if not self.rest_mood_complete(name) or self.is_free_room_excluded(name)
+            ]
+            used = {
                 index
                 for index, bed in enumerate(self.dorm)
-                if bed.position in (reserved_slots_by_name or {}).get(name, ())
+                if bed.position in reserved_slots
             }
-            index = self._find_dorm_slot(
-                name,
-                blocked,
-                active_groups=active_groups,
-                plan=pending,
-                preferred_slots=(preferred_slots_by_name or {}).get(name, ()),
-            )
-            if index is None:
-                if name in optional:
-                    continue
-                logger.debug(f"没有足够宿舍位可安排整组必需休息成员{names}")
-                return None
-            used.add(index)
-            assignments.append((name, index))
-            room, position = self.dorm[index].position
-            pending.setdefault(room, ["Current"] * len(self.plan[room]))[position] = (
+            assignments = []
+            optional = {
                 name
+                for name in self.standby_candidates(names)
+                if not self.is_free_room_excluded(name)
+            }
+            ordered_names = sorted(
+                names,
+                key=lambda name: (
+                    name in optional,
+                    is_full_dynamic_candidate(self, name),
+                    resting_key(self, name),
+                ),
             )
+            pending = copy.deepcopy(plan or {})
+            for name in ordered_names:
+                blocked = used | {
+                    index
+                    for index, bed in enumerate(self.dorm)
+                    if bed.position in (reserved_slots_by_name or {}).get(name, ())
+                }
+                index = self._find_dorm_slot(
+                    name,
+                    blocked,
+                    active_groups=active_groups,
+                    plan=pending,
+                    preferred_slots=(preferred_slots_by_name or {}).get(name, ()),
+                )
+                if index is None:
+                    if name in optional:
+                        continue
+                    logger.debug(f"没有足够宿舍位可安排整组必需休息成员{names}")
+                    return None
+                used.add(index)
+                assignments.append((name, index))
+                room, position = self.dorm[index].position
+                pending.setdefault(room, ["Current"] * len(self.plan[room]))[
+                    position
+                ] = name
 
         rooms = []
         for name, index in assignments:
@@ -3645,44 +3664,130 @@ class Operators:
         ret += "'dorms': [" + ",".join(dorm) + "]}"
         return ret
 
-    def _schedule_validation_key(self):
-        """Identify all effective configuration consumed by merged-plan validation."""
-        return (
-            tuple(
+    def _schedule_validation_key(self, room_ids):
+        """用本次校验内的房间编号共享相同工位，保留房间声明顺序。"""
+        layout = []
+        for room, slots in self.plan.items():
+            occupants = tuple(
                 (
-                    room,
+                    slot.agent,
+                    slot.facility,
+                    slot.product,
                     tuple(
-                        (
-                            slot.agent,
-                            slot.facility,
-                            slot.product,
-                            tuple(
-                                (binding["group"], tuple(binding["replacement"]))
-                                for binding in slot.bindings
-                            ),
-                        )
-                        for slot in slots
+                        (binding["group"], tuple(binding["replacement"]))
+                        for binding in slot.bindings
                     ),
                 )
-                for room, slots in self.plan.items()
-            ),
+                for slot in slots
+            )
+            layout.append((room, room_ids.setdefault(occupants, len(room_ids))))
+        return (
+            tuple(layout),
             json.dumps(vars(self.config), sort_keys=True, default=sorted),
             tuple(sorted(self.products.items())),
             tuple(sorted(self.maintenance_primary_slots)),
-            tuple(
+        )
+
+    def _validation_schedules(self, selections, deadline):
+        """逐组合返回排班和是否需要校验。只有上一个组合通过才继续。"""
+        from arknights_mower.utils.backup_validation import check_validation_deadline
+
+        # 主表校验会规范化宿舍顺序和黑名单，副表始终从原始主表开始合并。
+        primary = self.global_plan["default_plan"]
+        initial = copy.copy(self)
+        initial.plan, initial.config, initial.products = (
+            primary.plan,
+            primary.config,
+            primary.products,
+        )
+        room_ids = {}
+        initial_key = initial._schedule_validation_key(room_ids)
+        validated = {(initial_key, ())}
+        schedules = {initial_key: (initial, initial_key)}
+        # 仅有切入任务且设置相同时，任意非空组合的排班和产物都相同。
+        task_only = all(
+            not backup.plan
+            and not backup.products
+            and not backup.group_tasks
+            and vars(backup.config) == vars(self.backup_plans[0].config)
+            for backup in self.backup_plans
+        )
+        checked_task_roster = False
+        group_requests = [
+            (index, backup.group_tasks)
+            for index, backup in enumerate(self.backup_plans)
+            if backup.group_tasks
+        ]
+        # 相同排班叠加同一张副表，结果仍相同。切入任务和绑组任务另按完整组合检查。
+        transitions = {}
+        for flags, selected in selections:
+            check_validation_deadline(deadline)
+            if task_only and checked_task_roster:
+                yield flags, initial, False
+                continue
+            schedule, key = initial, initial_key
+            for index, enabled in enumerate(flags):
+                if not enabled:
+                    continue
+                if key is not None:
+                    step = (schedule, index, selected)
+                    if step in transitions:
+                        schedule, key = transitions[step]
+                        continue
+                    # 合并只替换工位并生成新配置。独立复制会被就地修改的容器。
+                    schedule = copy.copy(schedule)
+                    schedule.plan = {
+                        room: list(slots) for room, slots in schedule.plan.items()
+                    }
+                    schedule.products = schedule.products.copy()
+                    schedule.maintenance_primary_slots = (
+                        schedule.maintenance_primary_slots.copy()
+                    )
+                schedule._apply_backup(index, selected)
+                if len(transitions) < _MAX_VALIDATION_TRANSITIONS:
+                    key = schedule._schedule_validation_key(room_ids)
+                    schedule, key = schedules.setdefault(key, (schedule, key))
+                    transitions[step] = schedule, key
+                else:
+                    # 缓存已满时，在独立副本上直接合并余下的副表。
+                    key = None
+            if key is None:
+                key = schedule._schedule_validation_key(room_ids)
+            # 绑组任务随生效副表累加，不参与工位和配置的覆盖。
+            group_tasks = tuple(
                 sorted(
                     (task["group"], task["action"], task.get("mode", "once"))
-                    for backup, active in zip(self.backup_plans, self.plan_condition)
-                    if active
-                    for task in backup.group_tasks
+                    for index, tasks in group_requests
+                    if flags[index]
+                    for task in tasks
                 )
-            ),
-        )
+            )
+            signature = key, group_tasks
+            needs_check = signature not in validated
+            yield flags, schedule, needs_check
+            if needs_check:
+                validated.add(signature)
+            if task_only and any(flags):
+                checked_task_roster = True
+
+    def _validate_merged_schedule(self, flags):
+        if error := trade_run_order_roster_error(self.plan, self.products):
+            return error
+        # 校验可以修改干员和排班设置。缓存中的排班仍须能供其他组合继续合并。
+        simulation = copy.copy(self)
+        simulation.operators, simulation.dorm = {}, []
+        simulation.plan_condition = list(flags)
+        simulation.plan = copy.deepcopy(self.plan)
+        simulation.config = copy.deepcopy(self.config)
+        simulation.products = self.products.copy()
+        simulation.maintenance_primary_slots = self.maintenance_primary_slots.copy()
+        return simulation.init_and_validate(True)
 
     def validate_backup_plans(self, *, max_seconds=None, check_owned=True):
         """独立检查可能的副表组合；可选耗时预算覆盖条件分析和组合检查。"""
         from arknights_mower.utils.backup_validation import (
             BackupValidationLimitExceeded,
+            MaintenanceSelections,
             OrundumEntryTargets,
             check_validation_deadline,
             possible_backup_conditions,
@@ -3710,7 +3815,6 @@ class Operators:
             warnings = collect_roster_warnings(self.global_plan)
 
         baseline = Operators(self.global_plan, runtime_conf=self.runtime_conf)
-        validated = {baseline._schedule_validation_key()}
         if error := baseline.init_and_validate():
             return {
                 "warnings": warnings,
@@ -3723,52 +3827,27 @@ class Operators:
         tested_count = 1
         # 仅按条件证明互斥；主力不重叠不能证明合并配置互不影响。
         try:
+            maintenance = MaintenanceSelections(self.backup_plans, TRADE_ORDER_AGENTS)
             combinations = possible_backup_conditions(
                 self.backup_plans,
                 MAX_BACKUP_VALIDATION_COMBINATIONS,
                 known_operators=baseline.operators,
                 deadline=deadline,
                 groups=self.backup_groups,
+                maintenance=maintenance,
             )
 
             entry_targets = OrundumEntryTargets(
                 self.backup_plans, combinations, TRADE_ORDER_AGENTS, deadline
             )
-            # 只有换人任务且各表的排班设置相同时，重复合并相同设置不会改变驻员或产物。
-            task_only = all(
-                not backup.plan
-                and not backup.products
-                and not backup.group_tasks
-                and vars(backup.config) == vars(self.backup_plans[0].config)
-                for backup in self.backup_plans
-            )
-            checked_task_roster = False
-            for flags in combinations:
-                check_validation_deadline(deadline)
-                if task_only and checked_task_roster:
-                    error = entry_targets.error(flags, baseline.plan, baseline.products)
-                else:
-                    # 每个新排班从独立模型开始；失败及检查顺序不影响实际排班和驻员。
-                    simulation = copy.copy(baseline)
-                    simulation.operators, simulation.dorm = {}, []
-                    error = simulation.swap_plan(list(flags))
-                    if error is None:
-                        error = entry_targets.error(
-                            flags, simulation.plan, simulation.products
-                        )
-                    if error is None:
-                        key = simulation._schedule_validation_key()
-                        if key not in validated:
-                            error = trade_run_order_roster_error(
-                                simulation.plan, simulation.products
-                            )
-                            if error is None:
-                                error = simulation.init_and_validate(True)
-                            tested_count += 1
-                            if error is None:
-                                validated.add(key)
-                        if task_only and any(flags):
-                            checked_task_roster = True
+            for flags, schedule, needs_check in baseline._validation_schedules(
+                maintenance.selections(combinations), deadline
+            ):
+                # 切入任务还取决于上一轮激活的副表，排班相同也要逐个检查。
+                error = entry_targets.error(flags, schedule.plan, schedule.products)
+                if error is None and needs_check:
+                    error = schedule._validate_merged_schedule(flags)
+                    tested_count += 1
                 if error is not None:
                     active = "、".join(
                         backup.name or f"副表{index + 1}"
@@ -4152,7 +4231,9 @@ class Operator:
             if cached is not None and key in cached:
                 deadline = cached[key]
             else:
-                deadline = model.deadline(self.name, self.lower_limit, now)
+                deadline = model.deadline(
+                    self.name, self.lower_limit, now, exhaustion=self.is_working()
+                )
                 if cached is not None:
                     cached[key] = deadline
             return (

@@ -206,6 +206,43 @@ def test_snapshots_are_sorted_ascending_and_limited(history_path):
     assert [entry["at"] for entry in history] == [200, 300]
 
 
+def test_history_limit_counts_valid_merged_times_before_decoding_older_items(
+    depot_lines, monkeypatch
+):
+    old = snapshot(100, {"糖": 1})
+    write_rows(
+        depot_lines["@app/tmp/depotresult.csv"],
+        [
+            snapshot(300, {"糖": 3, "赤金": 1}),
+            snapshot(500, {"糖": None}),
+            old,
+            snapshot(200, {"糖": 2}),
+            snapshot(300, {"赤金": 4}),
+            snapshot(600, {"还未开始过扫描": 0}),
+        ],
+    )
+    write_rows(
+        depot_lines["@app/tmp/depotmerged.csv"],
+        [
+            ["300.9", '{"糖": 5, "固源岩组": null}', '{"完整": true}'],
+            [400, "{", '{"完整": true}'],
+            snapshot(300, {"糖": 6}),
+        ],
+    )
+    decoder = Mock(wraps=json)
+    monkeypatch.setattr(module, "json", decoder)
+
+    older, newer = module.读取仓库历史(limit=2)
+
+    assert older == {"at": 200, "items": {"糖": 2}}
+    assert newer["at"] == 300
+    assert newer["complete"] is True
+    assert newer["items"]["糖"] == 6
+    assert newer["items"]["赤金"] == 4
+    assert newer["items"]["固源岩组"] is None
+    assert call(old[1]) not in decoder.loads.call_args_list
+
+
 def test_limit_none_keeps_everything(history_path):
     write_rows(history_path, [snapshot(at, {"龙门币": at}) for at in (1, 2, 3)])
 

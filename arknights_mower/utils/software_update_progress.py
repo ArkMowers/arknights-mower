@@ -31,6 +31,7 @@ def read_status(state):
         result.get("status") == "running"
         and result.get("cancellable", False)
         and not (state / "active/installing.json").exists()
+        and not (state / "active/rolling.json").exists()
         and not (state / "active/cancel.json").exists()
     )
     if result.get("status") == "running" and (state / "active/cancel.json").exists():
@@ -68,7 +69,9 @@ def cancel_update(state, job_id):
         owner = runtime.read_json(state / "active/owner.json", {})
         if not job_id or owner.get("id") != job_id or not runtime.active_job(state):
             raise ValueError("该更新任务已经结束，请刷新状态")
-        if (state / "active/installing.json").exists():
+        if (state / "active/installing.json").exists() or (
+            state / "active/rolling.json"
+        ).exists():
             raise ValueError("已开始替换程序，请等待安装和重启完成")
         runtime.write_json(state / "active/cancel.json", {"id": job_id})
     return {"ok": True, "message": "正在取消更新，等待下载或构建进程退出"}

@@ -395,6 +395,12 @@
     "description": "累计满时爆发（普通、精英敌人1000点、领袖2000点累计值），敌人攻击速度+20，但每秒受到逐渐提升的元素伤害（最多2110）。15秒冷却",
     "buffer": []
   },
+  "ba_nightmare": {
+    "termId": "ba.nightmare",
+    "termName": "噩梦",
+    "description": "无法行动，但受到相当于最大生命值40%的伤害时会惊醒；效果期间无法再次进入噩梦",
+    "buffer": []
+  },
   "cc_bd_A_1": {
     "termId": "cc.bd_A_1",
     "termName": "念力",
@@ -496,9 +502,10 @@
   "cc_bd_a1_a2": {
     "termId": "cc.bd_a1_a2",
     "termName": "梦境",
-    "description": "可影响<$cc.bd_a1><@cc.rem>感知信息</></>相关变量\n由以下干员的基建技能提供\n爱丽丝",
+    "description": "可影响<$cc.bd_a1><@cc.rem>感知信息</></>相关变量\n可影响<$cc.bd_morpheus_1><@cc.rem>去吧！卡尔顿们</></>相关技能\n由以下干员的基建技能提供\n爱丽丝",
     "buffer": [
-      "cc_bd_a1"
+      "cc_bd_a1",
+      "cc_bd_morpheus_1"
     ]
   },
   "cc_bd_a1_a3": {
@@ -508,6 +515,12 @@
     "buffer": [
       "cc_bd_a1"
     ]
+  },
+  "cc_bd_morpheus_1": {
+    "termId": "cc.bd_morpheus_1",
+    "termName": "去吧！卡尔顿们",
+    "description": "拥有该基建技能的干员\n莫菲丝",
+    "buffer": []
   },
   "cc_bd_costdrop": {
     "termId": "cc.bd.costdrop",

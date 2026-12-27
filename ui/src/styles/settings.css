@@ -1,7 +1,7 @@
 /*
  * 设置与任务配置共用的设计语言。
  *
- * 一个分组 = 外部标题 + 一块带边框的表面；表面里是一行一行的设置，行间以细线分隔。
+ * 一组设置共用标题和外框。增减行只改变组内分隔线，控件和提示各自保留底色。
  * 每一行左侧说明“这一项做什么”，右侧放控件；地址、列表等较宽的输入放到说明下方。
  * 设置页的分组由 configuration/kit 中的组件绘制；仍使用 n-card 与 n-form 的面板
  * （更新、任务编辑器）由本文件后半部分对齐到同一套外观。
@@ -12,9 +12,10 @@
 .settings-page {
   --settings-radius: calc(12px * var(--mower-corner-scale));
   --settings-radius-small: calc(8px * var(--mower-corner-scale));
-  --settings-border: color-mix(in srgb, var(--mower-border) 82%, transparent);
+  --settings-border: color-mix(in srgb, var(--mower-text) 12%, transparent);
+  --settings-divider: color-mix(in srgb, var(--mower-text) 7%, transparent);
   --settings-card-border: var(--settings-border);
-  --settings-row-block: 14px;
+  --settings-row-block: 13px;
   --settings-row-inline: 18px;
   --settings-control-width: 22rem;
   --settings-number-width: 11rem;
@@ -27,6 +28,158 @@
 .provider--dark .settings-shell,
 .provider--dark .settings-page {
   --settings-backdrop: var(--window-shell-content-surface, rgb(16, 16, 20));
+}
+
+/* 顶栏保留一个搜索框，左右两侧分别是当前分类和跨页入口。 */
+.settings-page :is(.settings-config-narrow, .task-config-narrow) {
+  grid-area: 1 / 1;
+  display: none;
+  align-items: center;
+  grid-template-columns: min(44%, 154px) minmax(0, 1fr) 36px;
+  gap: 6px;
+  padding-block: 9px;
+}
+
+.settings-page :is(.settings-config-narrow, .task-config-narrow) > .mower-inline-choice {
+  width: 100%;
+}
+
+.settings-page .mower-inline-choice select {
+  min-height: 36px;
+}
+
+@container main-content (max-width: 400px) {
+  .settings-page :is(.settings-config-narrow, .task-config-narrow) select {
+    font-size: 12px;
+  }
+}
+
+.configuration-jump,
+.configuration-order {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.configuration-order {
+  font-size: 16px;
+  color: var(--mower-text);
+  border-radius: 50%;
+}
+
+:is(.configuration-jump, .configuration-order):is(:hover, :focus-visible) {
+  background: var(--mower-control-hover);
+}
+
+.configuration-jump {
+  color: var(--mower-primary-ink);
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--settings-radius-small);
+}
+
+@container main-content (max-width: 760px) {
+  .settings-page :is(.settings-config-narrow, .task-config-narrow) {
+    display: grid;
+  }
+}
+
+/* 任务和设置分类的标题各自吸顶，合并显示时沿用同一条对齐线。 */
+.settings-category-header,
+.task-page-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 calc(-1 * var(--settings-page-inline, 0px)) 12px;
+  padding: 24px var(--settings-page-inline, 0px) 14px;
+  background: var(--settings-backdrop);
+}
+
+.settings-category-icon,
+.task-page-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  color: var(--mower-primary-ink);
+}
+
+.settings-category-heading,
+.task-page-titles {
+  min-width: 0;
+}
+
+.settings-category-heading h2,
+.task-page-title {
+  margin: 0;
+  font-size: var(--page-title-size);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 30px;
+}
+
+.settings-category-heading p,
+.task-page-group {
+  max-width: 68ch;
+  margin: 2px 0 0;
+  color: var(--mower-supporting-ink);
+  font-size: 13px;
+  line-height: 20px;
+  text-wrap: pretty;
+}
+
+.task-page-header {
+  margin-bottom: 4px;
+}
+
+@container main-content (max-width: 720px) {
+  .settings-category-header,
+  .task-page-header {
+    gap: 10px;
+    padding-top: 16px;
+  }
+}
+
+@container main-content (max-width: 360px) {
+  .settings-category-heading h2,
+  .task-page-title {
+    font-size: 18px;
+  }
+}
+
+/* 以实际滚动区的高度为准。高度不足时，顶部分类选择器仍显示当前位置。 */
+@container (max-height: 280px) {
+  .settings-category-header,
+  .task-page-header {
+    gap: 8px;
+    padding-block: 5px;
+  }
+  .settings-category-heading h2,
+  .task-page-title {
+    font-size: 17px;
+    line-height: 24px;
+  }
+  .settings-category-heading p,
+  .task-page-group {
+    display: none;
+  }
+}
+
+@container (max-height: 156px) {
+  .settings-category-header,
+  .task-page-header {
+    position: static;
+  }
 }
 
 /* ---------- 分类内容：分组自上而下排列，间距一致 ---------- */
@@ -63,7 +216,7 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 8px 16px;
-  margin: 0 2px 10px;
+  margin: 0 0 12px;
 }
 
 .settings-group-heading {
@@ -76,17 +229,17 @@
   align-items: center;
   gap: 6px;
   margin: 0;
-  font-size: 14px;
+  font-size: var(--section-title-size);
   font-weight: 600;
-  line-height: 22px;
+  line-height: 24px;
 }
 
 .settings-group-description {
   max-width: 72ch;
   margin: 2px 0 0;
-  color: var(--mower-text-muted);
-  font-size: 12.5px;
-  line-height: 1.6;
+  color: var(--mower-supporting-ink);
+  font-size: 13px;
+  line-height: 20px;
   text-wrap: pretty;
 }
 
@@ -98,22 +251,27 @@
   gap: 8px;
 }
 
-.settings-group-surface {
+.settings-group-surface,
+.task-fields-grid,
+.settings-page .settings-card-grid .n-card > .n-card-content,
+.settings-surface {
   border: 1px solid var(--settings-border);
   border-radius: var(--settings-radius);
   corner-shape: var(--mower-corner-shape);
   background: var(--mower-surface);
 }
 
-.settings-group-surface > * + * {
-  border-top: 1px solid var(--settings-border);
+.settings-group-surface > * + *,
+.task-fields-grid > * + *,
+.settings-page .n-form > .n-form-item + .n-form-item {
+  border-top: 1px solid var(--settings-divider);
 }
 
 .settings-group-footer {
   max-width: 80ch;
   margin: 8px 2px 0;
-  color: var(--mower-text-muted);
-  font-size: 12.5px;
+  color: var(--mower-supporting-ink);
+  font-size: 13px;
   line-height: 1.6;
   text-wrap: pretty;
 }
@@ -162,7 +320,7 @@
 .settings-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: 'text control' 'extra extra';
+  grid-template-areas: 'text control';
   align-items: center;
   column-gap: 24px;
   box-sizing: border-box;
@@ -187,12 +345,13 @@
 }
 
 .settings-row-description,
-.settings-page .settings-row-description {
+.settings-page .settings-row-description,
+.task-field-hint {
   margin: 2px 0 0;
-  color: var(--mower-text-muted);
-  font-size: 12.5px;
+  color: var(--mower-supporting-ink);
+  font-size: 13px;
   font-weight: 400;
-  line-height: 1.6;
+  line-height: 20px;
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
@@ -212,9 +371,9 @@
   max-width: 100%;
 }
 
-/* 设置行中决定行为的几个选项用紧凑的下拉选择（SettingsChoice），宽度按选项的长度而不是整条输入框。 */
-.settings-row-control > .n-select.settings-choice {
-  width: var(--settings-choice-width, 12rem);
+.settings-row-control > .settings-choice {
+  width: var(--settings-number-width);
+  font-size: 14px;
 }
 
 .settings-row-control > .n-input-number {
@@ -223,7 +382,7 @@
 }
 
 .settings-row-extra {
-  grid-area: extra;
+  grid-column: 1 / -1;
   min-width: 0;
   margin-top: 12px;
 }
@@ -232,9 +391,31 @@
   display: none;
 }
 
+.settings-details {
+  color: var(--mower-supporting-ink);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.settings-details summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--mower-text);
+}
+
+.settings-details summary:focus-visible {
+  outline: 2px solid var(--mower-primary);
+  outline-offset: 2px;
+}
+
+.settings-details p {
+  margin: 6px 0 0;
+}
+
 .settings-row--stacked {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: 'text' 'control' 'extra';
+  grid-template-areas: 'text' 'control';
   row-gap: 10px;
 }
 
@@ -250,7 +431,16 @@
 }
 
 .settings-row--disabled .settings-row-text {
-  opacity: 0.6;
+  color: var(--mower-text-muted);
+}
+
+/* 当前选项的说明换行时，选择器仍对齐标签和第一行说明。 */
+@container settings-group (width > 560px) {
+  .settings-row:not(.settings-row--stacked):has(.settings-row-description)
+    > .settings-row-control:has(> .settings-choice) {
+    align-self: start;
+    padding-top: 4px;
+  }
 }
 
 /* 表面中不是一行设置的内容（说明、结果、表格）使用相同的内边距。 */
@@ -270,14 +460,34 @@
 }
 
 @container settings-group (max-width: 560px) {
-  .settings-row:not(:has(> .settings-row-control > .n-switch:only-child)) {
+  .settings-row {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'text' 'control' 'extra';
+    grid-template-areas: 'text' 'control';
     row-gap: 10px;
   }
 
-  .settings-row:not(:has(> .settings-row-control > .n-switch:only-child)) .settings-row-control {
+  .settings-row-control {
     justify-content: flex-start;
+  }
+
+  /* 简短的值与标签同行。说明单独占满下一行，文字变化时不挪动控件。 */
+  .settings-row:not(.settings-row--stacked):has(
+      > .settings-row-control > :is(.n-switch, .settings-choice, .settings-inline-number):only-child
+    ) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'text control';
+    gap: 6px 10px;
+
+    & > .settings-row-text {
+      display: contents;
+    }
+    & .settings-row-label {
+      grid-area: text;
+    }
+    & .settings-row-description {
+      grid-column: 1 / -1;
+      margin-top: 0;
+    }
   }
 
   .settings-row-control > :is(.n-select, .n-input, .n-input-group, .n-auto-complete) {
@@ -287,6 +497,7 @@
 
   .settings-group-surface {
     --settings-row-inline: 14px;
+    --settings-number-width: clamp(156px, 52cqw, 11rem);
   }
 }
 
@@ -313,25 +524,17 @@
 }
 
 .task-fields-title {
-  margin: 0 2px 10px;
+  margin: 0 0 12px;
   color: var(--mower-text);
-  font-size: 14px;
+  font-size: var(--section-title-size);
   font-weight: 600;
-  line-height: 22px;
+  line-height: 24px;
 }
 
 .task-fields-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  border: 1px solid var(--settings-border);
-  border-radius: var(--settings-radius);
-  corner-shape: var(--mower-corner-shape);
-  background: var(--mower-surface);
-}
-
-.task-fields-grid > * + * {
-  border-top: 1px solid var(--settings-border);
 }
 
 /* 分组中不是一项参数的内容（说明、列表等）使用相同的内边距。 */
@@ -389,10 +592,7 @@
 .task-field-hint {
   grid-area: hint;
   min-width: 0;
-  color: var(--mower-text-muted);
-  font-size: 12.5px;
-  line-height: 1.6;
-  text-wrap: pretty;
+  margin: 0;
 }
 
 .task-field--disabled .task-field-label {
@@ -629,8 +829,13 @@
   color: var(--mower-error);
 }
 
+.settings-row-description .settings-link {
+  display: inline-block;
+  max-width: 100%;
+}
+
 .settings-link {
-  color: var(--mower-primary);
+  color: var(--mower-primary-ink);
   text-decoration: none;
 }
 
@@ -670,23 +875,19 @@
 }
 
 .settings-page .settings-card-grid .n-card > .n-card-header {
-  padding: 0 2px 10px;
+  padding: 0 0 12px;
 }
 
 .settings-page .settings-card-grid .n-card > .n-card-header .n-card-header__main,
 .settings-page .settings-card-grid .card-title {
-  font-size: 14px;
+  font-size: var(--section-title-size);
   font-weight: 600;
-  line-height: 22px;
+  line-height: 24px;
 }
 
 .settings-page .settings-card-grid .n-card > .n-card-content,
 .settings-surface {
   padding: 16px var(--settings-row-inline);
-  border: 1px solid var(--settings-border);
-  border-radius: var(--settings-radius);
-  corner-shape: var(--mower-corner-shape);
-  background: var(--mower-surface);
 }
 
 .settings-page .settings-card-grid .n-card > .n-card-content:empty {
@@ -710,10 +911,6 @@
 
 .settings-page .n-form > .n-form-item:last-child {
   padding-bottom: 0;
-}
-
-.settings-page .n-form > .n-form-item + .n-form-item {
-  border-top: 1px solid var(--settings-border);
 }
 
 .settings-page .n-form > .n-form-item--left-labelled,

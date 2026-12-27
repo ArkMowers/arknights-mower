@@ -1,15 +1,12 @@
 import json
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule  # noqa: E402
-from arknights_mower.tests import maa_copilot_tests as helpers  # noqa: E402
-from arknights_mower.utils.scene import Scene  # noqa: E402
+from arknights_mower.solvers import base_schedule
+from arknights_mower.tests import maa_copilot_tests as helpers
+from arknights_mower.utils.scene import Scene
 
 files = helpers.files
 scheduler = helpers.scheduler

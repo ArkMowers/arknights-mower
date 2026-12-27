@@ -614,12 +614,14 @@ export function buildItemHistory(snapshots, itemName) {
   const drawTier = DRAW_TIERS.some((tier) => tier.key === itemName)
   for (const entry of usableSnapshots(snapshots)) {
     const items = entry.items || {}
-    const hasItem = (name) => Object.prototype.hasOwnProperty.call(items, name)
+    // in 让 Vue 跟踪尚未出现的物品，补录时刷新对应曲线。只认快照自身的键。
+    const hasItem = (name) => name in items && Object.hasOwn(items, name)
+    const missing = !hasItem(itemName)
     let value = snapshotCount(entry, itemName)
-    if (!hasItem(itemName) && drawTier && DRAW_SOURCE_KEYS.some(hasItem)) {
+    if (missing && drawTier && DRAW_SOURCE_KEYS.some(hasItem)) {
       value = computeDrawCount(items, itemName)
     } else if (
-      !hasItem(itemName) &&
+      missing &&
       itemName === '全部经验（计算）' &&
       Object.keys(EXP_SOURCE_WEIGHTS).some(hasItem)
     ) {

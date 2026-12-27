@@ -155,24 +155,26 @@ def _installation_lease(target, *, exclusive, purpose):
         raise
 
 
+if os.name == "nt":
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class _Overlapped(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_size_t),
+            ("InternalHigh", ctypes.c_size_t),
+            ("Offset", wintypes.DWORD),
+            ("OffsetHigh", wintypes.DWORD),
+            ("hEvent", wintypes.HANDLE),
+        ]
+
+
 def _file_lease(lock_path, *, exclusive, stream=None):
     if stream is None:
         stream = lock_path.open("a+b")
     try:
         if os.name == "nt":
-            import ctypes
-            import msvcrt
-            from ctypes import wintypes
-
-            class Overlapped(ctypes.Structure):
-                _fields_ = [
-                    ("Internal", ctypes.c_size_t),
-                    ("InternalHigh", ctypes.c_size_t),
-                    ("Offset", wintypes.DWORD),
-                    ("OffsetHigh", wintypes.DWORD),
-                    ("hEvent", wintypes.HANDLE),
-                ]
-
             lock = ctypes.WinDLL("kernel32", use_last_error=True).LockFileEx
             lock.argtypes = [
                 wintypes.HANDLE,
@@ -180,10 +182,10 @@ def _file_lease(lock_path, *, exclusive, stream=None):
                 wintypes.DWORD,
                 wintypes.DWORD,
                 wintypes.DWORD,
-                ctypes.POINTER(Overlapped),
+                ctypes.POINTER(_Overlapped),
             ]
             lock.restype = wintypes.BOOL
-            overlapped = Overlapped()
+            overlapped = _Overlapped()
             if not lock(
                 msvcrt.get_osfhandle(stream.fileno()),
                 1 | (2 if exclusive else 0),
@@ -216,9 +218,6 @@ def maa_client_mutex_name(path):
 
 
 def _windows_mutex_api():
-    import ctypes
-    from ctypes import wintypes
-
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     for function, arguments, result in (
         (

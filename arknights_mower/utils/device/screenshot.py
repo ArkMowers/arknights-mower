@@ -122,10 +122,11 @@ def decode_adb_frame(compressed: bytes | bytearray, *, header_size: int) -> np.n
     if sys.byteorder == "big":
         pixels = pixels[:, :, ::-1]
     rgb = cv2.cvtColor(pixels, cv2.COLOR_BGR5652RGB)
-    # Replicate the high bits to preserve the existing RGB565 expansion.
-    for channel, bits in zip(rgb.transpose(2, 0, 1), (5, 6, 5)):
-        channel |= channel >> bits
-    return rgb
+    # OpenCV leaves the low bits zero. Replicate the high bits in place
+    # without allocating a shifted 1080p channel for each pass.
+    values = np.arange(256, dtype=np.uint8).reshape(256, 1, 1)
+    lut = values | (values >> np.array([5, 6, 5], dtype=np.uint8))
+    return cv2.LUT(rgb, lut, dst=rgb)
 
 
 @contextmanager

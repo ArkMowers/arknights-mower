@@ -226,8 +226,9 @@ def test_idle_summary_preserves_failure_classification_and_task_name(
     solver._schedule_maintenance_backup_check = MagicMock()
     solver._queue_missing_run_order_reads = MagicMock()
     solver.handle_idle_action = MagicMock()
+    # 只记录调度模块的告警，避免共享日志队列的丢弃提示干扰断言。
     warnings = MagicMock()
-    monkeypatch.setattr(base.logger, "warning", warnings)
+    monkeypatch.setattr(base, "logger", MagicMock(warning=warnings))
     # 验证真实休眠入口在输出摘要之后，不实际等待。
     solver.handle_idle_action.side_effect = RuntimeError("idle boundary")
 

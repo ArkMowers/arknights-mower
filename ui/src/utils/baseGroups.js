@@ -16,8 +16,12 @@ export const groupFacilities = [
   [...builtinGroups, ...singleRecommendations].some((group) => group.facility === value)
 )
 
+export function groupRoster(items) {
+  return items instanceof Map ? items : new Map(items.map((item) => [item.avatar, item]))
+}
+
 export function groupMembers(group, items) {
-  const operators = new Map(items.map((operator) => [operator.avatar, operator]))
+  const operators = groupRoster(items)
   return [
     ...group.core.map((name) => [name, 'core']),
     ...group.support.map((name) => [name, 'support']),
@@ -60,6 +64,7 @@ export function filterGroups(
     ].join(' ')
     if (query && !text.includes(query) && !pinyin_match(text, query, { precision: 'every' }))
       return false
+    if (!ownership) return true
     const members = groupMembers(group, items)
     if (ownership === 'core-owned')
       return members

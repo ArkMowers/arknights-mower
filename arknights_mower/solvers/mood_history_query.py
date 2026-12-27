@@ -147,6 +147,38 @@ def _point(timestamp, mood, related, event):
     return point
 
 
+def _prepare_selected_history(connection, names, columns):
+    """旧库没有索引时，只在本次只读连接的临时表中索引所选干员。"""
+    if connection.execute("PRAGMA index_list(agent_action)").fetchone() is not None:
+        return
+
+    # 临时表遮蔽同名主表，让曲线、上一间设施和充能窗口共用一次扫描。
+    # 保留同一时刻的原始顺序，以及可能影响后续曲线的空心情和较早记录。
+    fields = ["rowid AS rowid", "name", '"current_time"', "mood"]
+    fields.extend(
+        field
+        for field in (
+            "agent_current_room",
+            "current_room",
+            "related_operator",
+            "mood_event",
+        )
+        if field in columns
+    )
+    placeholders = ",".join("?" for _ in names)
+    connection.execute(
+        f"""
+        CREATE TEMP TABLE agent_action AS
+        SELECT {", ".join(fields)} FROM main.agent_action
+        WHERE name IN ({placeholders}) AND "current_time" IS NOT NULL
+        """,
+        names,
+    )
+    connection.execute(
+        'CREATE INDEX temp.selected_mood_time ON agent_action(name, "current_time", rowid)'
+    )
+
+
 def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
     """Read at most 600 newest valid observations per selected operator."""
     names = _names(names)
@@ -161,6 +193,7 @@ def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
         }
         related_column = "related_operator" if "related_operator" in columns else "NULL"
         event_column = "mood_event" if "mood_event" in columns else "NULL"
+        _prepare_selected_history(connection, names, columns)
         curve_filter = mood_curve_filter(columns)
         result = []
         for name in names:

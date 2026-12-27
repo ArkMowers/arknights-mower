@@ -326,6 +326,20 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("release-assets/arknights-mower_*", publish["with"]["files"])
         self.assertIn("release-assets/SHA256SUMS", publish["with"]["files"])
 
+    def test_android_dispatch_forwards_the_published_tag(self):
+        step = find_step(self.jobs["release"], "Request Android APK packaging")
+        self.assertEqual(step["env"]["RELEASE_TAG"], TAG_NAME)
+        self.assertIn("event_type=mower-release", step["run"])
+        self.assertIn('"client_payload[tag]=$RELEASE_TAG"', step["run"])
+        notice = subprocess.check_output(
+            ["bash", "-c", step["run"]],
+            env={**os.environ, "GH_TOKEN": "", "RELEASE_TAG": "v4.1.6-alpha.17"},
+            text=True,
+        )
+        self.assertNotIn("scheduled check", notice)
+        self.assertIn("Resend mower-release with tag v4.1.6-alpha.17", notice)
+        self.assertIn("mower_channel=beta", notice)
+
     def test_android_links_to_host_downloads_without_mirroring_binaries(self):
         commands = all_run_commands(self.workflow)
         self.assertNotIn("gradlew", commands)
@@ -838,6 +852,26 @@ if __name__ == "__main__":
 
 
 class UpdateCompatibilityScopeTests(unittest.TestCase):
+    def test_macos_check_keeps_its_name_and_uses_the_release_arm64_runner(self):
+        desktop = load_workflow(
+            REPO_ROOT / ".github/workflows/format-check-and-test.yml"
+        )["jobs"]["update-compatibility"]
+        release = load_workflow(BUILD_WORKFLOW_PATH)["jobs"]["build-macos"]
+        arm64 = next(
+            row
+            for row in release["strategy"]["matrix"]["include"]
+            if row["arch"] == "arm64"
+        )
+        matrix = desktop["strategy"]["matrix"]
+        self.assertEqual(desktop["name"], "Update compatibility (${{ matrix.os }})")
+        self.assertCountEqual(
+            matrix["os"], ["windows-latest", "macos-latest", "ubuntu-latest"]
+        )
+        self.assertEqual(
+            matrix["include"], [{"os": "macos-latest", "runner": arm64["runner"]}]
+        )
+        self.assertEqual(desktop["runs-on"], "${{ matrix.runner || matrix.os }}")
+
     def test_native_ci_checks_dependencies_and_opencv_after_installation(self):
         jobs = load_workflow(REPO_ROOT / ".github/workflows/format-check-and-test.yml")[
             "jobs"

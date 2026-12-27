@@ -17,6 +17,27 @@ function working(mood: number) {
 }
 
 describe('runtime mood preparation', () => {
+  it('reports rate boundaries for the active skills and measured timers only', () => {
+    const input = {
+      moods: { 令: 14, 夕: 8, 刺玫: 24, 芬: 12, 香草: 22, 桃金娘: 19 },
+      rooms: {
+        central: { roster: ['令', '夕'], level: 5 },
+        dormitory_1: { roster: ['刺玫', '芬'], level: 5 },
+        dormitory_2: {
+          roster: ['香草'], level: 5,
+          recoveryTimers: { 香草: { rate: 4, baseline: { 香草: 16 } } },
+        },
+        room_1_1: { roster: ['桃金娘'], facility: 'trade', level: 3 },
+      },
+    }
+    expect(rates(input).rateThresholds).toEqual({
+      令: [12], 夕: [12], 刺玫: [18, 20], 芬: [18, 20], 香草: [18, 20],
+    })
+    expect(rates({ ...input, stages: { 刺玫: [0, 1] } }).rateThresholds).toEqual({
+      令: [12], 夕: [12], 香草: [18, 20],
+    })
+  })
+
   it('evaluates work rates once when no threshold adjustment changes mood', () => {
     const calculate = vi.spyOn(morale, 'currentMoraleRates')
     const prepare = vi.spyOn(globalContext, 'buildRiicGlobalContext')

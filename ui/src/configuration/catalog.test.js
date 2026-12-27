@@ -253,6 +253,63 @@ describe('configuration catalog', () => {
     ])
   })
 
+  it.each([
+    ['重启续接', '保留任务队列'],
+    ['重启 Mower 进程', '重置运行缓存'],
+    ['结束 Mower 进程', '关闭当前实例']
+  ])('搜索进程操作 %s 或当前行名时都定位到同一行', (action, label) => {
+    for (const query of [action, label]) {
+      expect(searchConfiguration(query, direct)).toContainEqual(
+        expect.objectContaining({ title: label, focus: label, to: '/settings/run#process' })
+      )
+      expect(searchConfiguration(query, relay)).toEqual([])
+      expect(searchConfiguration(query, android)).toEqual([])
+    }
+  })
+
+  it.each([
+    ['发送测试邮件', '发件测试', '/settings/notifications#sender'],
+    ['测试账号', '登录验证', '/settings/accounts#skland-accounts'],
+    ['立即同步', '手动同步', '/settings/accounts#yituliu'],
+    ['测试连接', 'GitHub 连接', '/settings/network#proxy'],
+    ['Token 权限设置', 'GitHub Token', '/settings/network#proxy']
+  ])('搜索操作名 %s 仍能定位到对应设置行', (query, label, to) => {
+    expect(searchConfiguration(query, direct)).toContainEqual(
+      expect.objectContaining({ title: label, focus: label, to })
+    )
+  })
+
+  it('checks availability for the current instance even after a matching row was found', () => {
+    const query = '恢复当前配置'
+    const rows = searchConfiguration(query, direct)
+    expect(rows).toEqual([
+      expect.objectContaining({
+        kind: 'row',
+        to: '/settings/data#backup',
+        focus: query
+      })
+    ])
+    expect(searchConfiguration(query, relay)).toEqual([
+      expect.objectContaining({
+        kind: 'group',
+        to: '/settings/data#backup',
+        title: '完整备份与恢复'
+      })
+    ])
+    expect(searchConfiguration(query, managed)).toEqual([])
+    expect(searchConfiguration(query, direct)).toEqual(rows)
+  })
+
+  it('keeps aliases, compatibility characters and word boundaries across queries', () => {
+    expect(searchConfiguration('　ＭａＡ　更新 ', direct)).toEqual(
+      searchConfiguration('maa 更新', direct)
+    )
+    expect(searchConfiguration('五星  公招', direct).map(({ id }) => id)).toEqual(['recruit'])
+    expect(searchConfiguration('五星+公招', direct)).toEqual([])
+    expect(searchConfiguration('触摸', direct)).toEqual(searchConfiguration('触控', direct))
+    expect(searchConfiguration('　\n', direct)).toEqual([])
+  })
+
   it('points every searchable group at an anchor that a settings component renders', () => {
     const sources = Object.values({
       ...import.meta.glob('./sections/*.vue', { query: '?raw', import: 'default', eager: true }),
@@ -270,6 +327,8 @@ describe('configuration catalog', () => {
   it.each([
     ['自动开始', '/settings/run#start'],
     ['关闭模拟器', '/settings/run#idle'],
+    ['返回设备桌面', '/settings/run#idle'],
+    ['返回首页', '/settings/run#idle'],
     ['截图最短间隔', '/settings/advanced#capture-timing'],
     ['截图与触控', '/settings/device#capture'],
     ['MAA 目录', '/settings/maa#maa-connection'],
@@ -348,7 +407,7 @@ describe('configuration catalog', () => {
     expect(updateAvailability(relay, 'MAA').note).toContain('远程访问')
     expect(updateAvailability(configurationContext({ runtime_platform: 'win32' }), 'MAA')).toEqual({
       editable: false,
-      note: '当前运行方式不支持在这里更新 MAA。'
+      note: '当前运行方式不支持更新 MAA。'
     })
     expect(
       sectionAvailability(
@@ -387,6 +446,15 @@ describe('configuration catalog', () => {
     expect(canonicalShortcutKey('settings-unknown')).toBe('settings-unknown')
     expect(canonicalShortcutKey('log')).toBe('log')
   })
+
+  it.each(['圣诞节装饰', '圣诞帽', '灯串', '平安夜', '万圣节装饰'])(
+    'locates holiday preferences by %s',
+    (query) => {
+      expect(searchConfiguration(query, direct).map(({ to }) => to)).toContain(
+        '/settings/interface#decoration'
+      )
+    }
+  )
 
   it('lists a single setting named by the query and keeps whole groups for group names', () => {
     const rows = searchConfiguration('界面缩放').filter((result) => result.kind === 'row')

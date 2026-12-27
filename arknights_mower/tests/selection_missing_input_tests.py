@@ -1,21 +1,18 @@
 """卡片名字正确，但实际选择缺人或多人的回归。"""
 
-import sys
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_mixin  # noqa: E402
-from arknights_mower.solvers.base_schedule import BaseSchedulerSolver  # noqa: E402
-from arknights_mower.tests.agent_page_observation_tests import page  # noqa: E402
-from arknights_mower.tests.visible_production_target_tests import (  # noqa: E402
+from arknights_mower.solvers import base_mixin
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.tests.agent_page_observation_tests import page
+from arknights_mower.tests.visible_production_target_tests import (
     LivePageRecognizer,
 )
-from arknights_mower.utils import config  # noqa: E402
-from arknights_mower.utils.operators import Operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig  # noqa: E402
+from arknights_mower.utils import config
+from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.plan import Plan, PlanConfig
 
 
 @pytest.mark.parametrize("enabled", [False, True])

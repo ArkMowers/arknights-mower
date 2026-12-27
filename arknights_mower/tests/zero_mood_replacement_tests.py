@@ -2,12 +2,9 @@
 
 # ruff: noqa: E402
 
-import sys
 from unittest.mock import MagicMock
 
 import pytest
-
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
 
 from arknights_mower.utils import config
 from arknights_mower.utils.operators import Operators

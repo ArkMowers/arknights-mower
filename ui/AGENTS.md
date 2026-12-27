@@ -1,6 +1,6 @@
 # UI Subtree Contract
 
-Local contract for the Vue 3 frontend application under `ui/`. For layout, visual surfaces, navigation, configuration pages or interaction details, use [mower-ui](../.agents/skills/mower-ui/SKILL.md) and read only the reference for the affected surface.
+Local contract for the Vue 3 frontend application under `ui/`. Use [mower-ui](../.agents/skills/mower-ui/SKILL.md) to choose a page layout, reuse controls and [review visible changes](../.agents/skills/mower-ui/SKILL.md#review-the-result).
 
 ## 1. Frontend State & Configuration Contracts
 
@@ -14,7 +14,7 @@ Local contract for the Vue 3 frontend application under `ui/`. For layout, visua
 
 ## 2. Pages and Navigation
 
-- When adding a page, a task or a settings category, or when changing navigation entries, apply the [navigation shell](../.agents/skills/mower-ui/references/navigation-shell.md) and [configuration pages](../.agents/skills/mower-ui/references/configuration-pages.md) references; they name the route, manifest, navigation and catalog entries that each addition needs.
+- For a new page or navigation change, follow [Add a destination](../.agents/skills/mower-ui/references/navigation-shell.md#add-a-destination). For tasks and settings categories, use the [catalog procedure](../.agents/skills/mower-ui/references/configuration-pages.md#ownership-and-entries).
 
 ## 3. Build and Styling Pitfalls
 

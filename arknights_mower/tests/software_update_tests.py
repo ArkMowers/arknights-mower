@@ -909,6 +909,26 @@ class AdmissionAndRoutesTests(unittest.TestCase):
             )
             self.assertEqual(list((Path(temporary) / "uploads").iterdir()), [])
 
+    def test_force_restart_requires_confirmation_and_update_header(self):
+        with patch.object(update, "force_restart") as restart:
+            for value in (False, None, 1, "true"):
+                self.assertEqual(
+                    self.client.post(
+                        "/software-update/force-restart",
+                        json={"id": "manual", "confirm": value},
+                        headers={"X-Mower-Update": "1"},
+                    ).status_code,
+                    400,
+                )
+            self.assertEqual(
+                self.client.post(
+                    "/software-update/force-restart",
+                    json={"id": "manual", "confirm": True},
+                ).status_code,
+                403,
+            )
+            restart.assert_not_called()
+
     def test_force_route_requires_explicit_boolean_and_forwards_it(self):
         with patch.object(update, "submit", return_value={"ok": True}) as submit:
             for value in ("false", "true", 1, None):
@@ -1068,6 +1088,7 @@ class AdmissionAndRoutesTests(unittest.TestCase):
         for path, function, payload in (
             ("check", "check", {"channel": "dev"}),
             ("start", "submit", {"check_id": "channel-target"}),
+            ("force-restart", "force_restart", {"id": "manual", "confirm": True}),
         ):
             with (
                 self.subTest(path=path),
@@ -1589,7 +1610,9 @@ class WorkerTests(unittest.TestCase):
             patch.dict(os.environ, process.call_args.kwargs["env"]),
             patch.object(runtime, "state_dir", return_value=self.state),
         ):
-            restarted = runtime.RuntimeRegistration("instance", name="test")
+            restarted = runtime.RuntimeRegistration(
+                "instance", name="test", maintenance=False
+            )
             try:
                 self.assertEqual(runtime.managed_instances(), [restarted.record])
             finally:
@@ -1785,8 +1808,9 @@ class WorkerTests(unittest.TestCase):
             ["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(content)],
             check=True,
             capture_output=True,
+            timeout=60,
         )
-        package = self.work / "fixture.dmg"
+        image = self.work / "created.dmg"
         subprocess.run(
             [
                 "/usr/bin/hdiutil",
@@ -1795,12 +1819,15 @@ class WorkerTests(unittest.TestCase):
                 str(content.parent),
                 "-format",
                 "UDZO",
-                str(package),
+                str(image),
             ],
             check=True,
             stdout=subprocess.DEVNULL,
             timeout=60,
         )
+        # 创建镜像后文件锁可能尚未释放，模拟上传时将内容复制到独立文件。
+        package = self.work / "fixture.dmg"
+        shutil.copyfile(image, package)
         root = self.root / "mower.app"
         root.mkdir()
         (root / "old-version").write_text("original")
@@ -1813,6 +1840,7 @@ class WorkerTests(unittest.TestCase):
         )
         worker = self.worker()
         worker.prepare_package()
+        self.assertFalse((self.work / "mount").is_mount())
         worker.install_package()
         self.assertTrue((root / "Contents/MacOS/_internal").is_symlink())
         self.assertFalse((root / "old-version").exists())

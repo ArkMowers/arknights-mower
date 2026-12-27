@@ -5,7 +5,7 @@ import { useMessage } from 'naive-ui'
 import AlarmOutline from '@vicons/ionicons5/es/AlarmOutline'
 import PlayIcon from '@vicons/ionicons5/es/PlayOutline'
 import { useMowerStore } from '@/stores/mower'
-import { useHalloweenSeason } from '@/composables/halloween'
+import { useHoliday } from '@/composables/holiday'
 import { useLazyForm } from '@/composables/lazyForm'
 import FormLoadNotice from './FormLoadNotice.vue'
 
@@ -15,9 +15,9 @@ const {
   failed: scheduleLoadFailed,
   open: openModal
 } = useLazyForm(() => import('./ScheduledStartDialog.vue'))
-const halloweenActive = useHalloweenSeason()
+const holiday = useHoliday()
 const halloweenButtonTheme = computed(() =>
-  halloweenActive.value
+  holiday.value === 'halloween'
     ? {
         colorPrimary: '#f0bb76',
         colorHoverPrimary: '#facd90',
@@ -130,7 +130,7 @@ function select(key) {
       type="primary"
       :up="true"
       :glass-menu="glassMenu"
-      :class="{ 'halloween-start': halloweenActive }"
+      :class="{ 'halloween-start': holiday === 'halloween' }"
     >
       <n-button
         v-if="scheduled_start_at"
@@ -152,7 +152,7 @@ function select(key) {
         :loading="waiting || busy"
         :disabled="waiting || busy"
         :theme-overrides="halloweenButtonTheme"
-        :class="{ 'halloween-start__button': halloweenActive }"
+        :class="{ 'halloween-start__button': holiday === 'halloween' }"
         aria-label="开始执行"
       >
         <template #icon

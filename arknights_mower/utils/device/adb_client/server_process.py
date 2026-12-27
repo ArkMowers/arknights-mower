@@ -103,6 +103,38 @@ def _listener_pid(query, remaining):
     return next(iter(owners), None)
 
 
+def windows_process_listeners(pid, *, remaining):
+    """Return one owner's listening addresses only after both tables succeed."""
+    remaining()
+    try:
+        _, query = _windows_api()
+    except AttributeError as exc:
+        raise OSError("无法加载 Windows 监听端口查询接口") from exc
+    listeners = []
+    buffer, count = _tcp_table(query, remaining, socket.AF_INET, 24)
+    for index in range(count):
+        remaining()
+        state, address, port, _, _, owner = struct.unpack_from(
+            "<6I", buffer, _TCP_ROW_OFFSET + index * 24
+        )
+        if state == 2 and owner == pid:
+            host = socket.inet_ntoa(struct.pack("<I", address))
+            listeners.append((host, socket.ntohs(port & 0xFFFF)))
+
+    row_size = ctypes.sizeof(_TCP6Row)
+    buffer, count = _tcp_table(query, remaining, socket.AF_INET6, row_size)
+    for index in range(count):
+        remaining()
+        row = _TCP6Row.from_buffer(buffer, _TCP_ROW_OFFSET + index * row_size)
+        if row.state == 2 and row.pid == pid:
+            host = socket.inet_ntop(socket.AF_INET6, bytes(row.local_address))
+            if row.local_scope:
+                host += f"%{socket.ntohl(row.local_scope)}"
+            listeners.append((host, socket.ntohs(row.local_port & 0xFFFF)))
+    remaining()
+    return listeners
+
+
 def adb_listener_absent(*, remaining):
     """Confirm absence through both Windows tables within the caller's budget.
 

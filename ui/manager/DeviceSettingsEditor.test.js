@@ -29,6 +29,7 @@ beforeEach(async () => {
       touch_backend: 'scrcpy',
       last_serial: 'saved',
       mumu_manual_serial: '',
+      mumu_app_index: null,
       mumu_created_timestamp: '',
       instance_uuid: 'saved-uuid',
       topology_fingerprint: 'saved-fingerprint'
@@ -60,10 +61,19 @@ beforeEach(async () => {
         { key: 'device.config_path', group: '设备', kind: 'file' },
         { key: 'device.instance_id', group: '设备', kind: 'text' },
         { key: 'device.instance_name', group: '设备', kind: 'text' },
-        { key: 'device.game_package', group: '设备', kind: 'select' },
+        {
+          key: 'device.game_package',
+          group: '模拟器与设备',
+          kind: 'select',
+          options: [
+            ['com.hypergryph.arknights', '官服'],
+            ['com.hypergryph.arknights.bilibili', 'Bilibili 服']
+          ]
+        },
         { key: 'device.screenshot_backend', group: '截图', kind: 'select' },
         { key: 'device.touch_backend', group: '截图', kind: 'select' },
         { key: 'device.last_serial', group: '设备', kind: 'text' },
+        { key: 'device.mumu_app_index', group: '设备', kind: 'integer', nullable: true },
         { key: 'device.mumu_manual_serial', group: '设备', kind: 'text' },
         { key: 'device.mumu_created_timestamp', group: '设备', kind: 'text', read_only: true },
         { key: 'device.instance_uuid', group: '设备', kind: 'text', read_only: true },
@@ -131,9 +141,14 @@ it('keeps a slow device-settings save pending until the manager responds', async
   const saving = component.save()
   await vi.advanceTimersByTimeAsync(16000)
   expect(component.pending.value).toBe(true)
+  expect(component.saving.value).toBe(true)
+  expect(component.connectionStatus.value).toBe('尚未检测')
+  expect(component.detecting.value).toBe(false)
+  expect(component.testing.value).toBe(false)
   expect(component.error.value).toBe('')
   finish({ ok: true })
   await saving
+  expect(component.saving.value).toBe(false)
   expect(emit).toHaveBeenCalledWith('saved')
   vi.useRealTimers()
 })
@@ -212,6 +227,7 @@ it('labels Air ADB candidates and saves only the explicitly selected address', a
   expect(api.update_device_settings).not.toHaveBeenCalled()
 
   component.selectCandidate('127.0.0.1:5555')
+  expect(component.connectionStatus.value).toBe('已选择，未测试连接')
   expect(component.draft.value).toMatchObject({
     'device.preset_id': 'macos.bluestacks_air',
     'device.installation_path': '/Applications/BlueStacks.app',
@@ -416,6 +432,54 @@ async function loadPolicy(independent = false) {
   await component.load()
   return originalPolicy
 }
+
+it('keeps the server editable beside a shared preset without duplicating it in advanced fields', async () => {
+  await loadPolicy()
+  expect(component.profileFields.value).toEqual([])
+  expect(component.packageOptions.value.map(({ label }) => label)).toEqual(['官服', 'Bilibili 服'])
+  component.editProfile('game_package', 'com.hypergryph.arknights.bilibili')
+  expect(component.changes.value).toEqual({
+    'device.game_package': 'com.hypergryph.arknights.bilibili'
+  })
+  component.advanced.value = true
+  expect(component.profileFields.value.some(({ key }) => key === 'game_package')).toBe(false)
+  expect(component.additionalFields.value.some(({ key }) => key === 'device.game_package')).toBe(
+    false
+  )
+  expect(component.profileFields.value.find(({ key }) => key === 'preset_id').disabled).toBe(true)
+})
+
+it('shows both detected servers in a single selector without changing the draft', async () => {
+  await loadPolicy()
+  api.test_device_settings = vi.fn(async () => ({
+    ok: false,
+    packages: ['com.hypergryph.arknights.bilibili', 'com.hypergryph.arknights'],
+    error: { fields: ['game_package'] }
+  }))
+  await component.testConnection()
+  expect(component.packageOptions.value).toEqual([
+    { value: 'com.hypergryph.arknights.bilibili', label: 'Bilibili 服' },
+    { value: 'com.hypergryph.arknights', label: '官服' }
+  ])
+  expect(component.profileFields.value).toEqual([])
+  expect(component.hasChanges.value).toBe(false)
+})
+
+it('labels whole groups only when all fields use the same source', async () => {
+  await loadPolicy()
+  const performance = () => component.groups.value.find(({ name }) => name === '性能')
+  expect(performance()).toBeUndefined()
+  component.advanced.value = true
+  expect(performance().source).toBe('来自通用设置')
+  component.fields.value.push({ key: 'screenshot_interval', group: '性能', kind: 'integer' })
+  component.overrideKeys.value = ['screenshot_interval']
+  expect(performance().source).toBe('')
+  component.requestIndependent(true)
+  expect(component.fieldSource('performance_mode')).toBe('本实例值')
+  expect(component.fieldSource('screenshot_interval')).toBe('来自通用设置')
+  component.advanced.value = false
+  expect(component.profileFields.value.map(({ key }) => key)).toEqual(['preset_id'])
+})
 
 it('shows inherited connection values but rejects editing them', async () => {
   await loadPolicy()
@@ -944,7 +1008,9 @@ it('tests the draft through the manager bridge without saving or replacing the t
   component.edit('device.last_serial', 'chosen:5555')
   const result = { ok: true, status: 'ready', serial: 'chosen:5555' }
   api.test_device_settings = vi.fn(async () => result)
-  await component.testConnection()
+  const testing = component.testConnection()
+  expect(component.connectionStatus.value).toBe('正在测试连接')
+  await testing
   expect(api.test_device_settings).toHaveBeenCalledExactlyOnceWith(
     0,
     { 'device.last_serial': 'chosen:5555' },
@@ -985,4 +1051,113 @@ it('asks before discarding independent connection edits and leaves the draft int
   component.confirmIndependentChange()
   expect(component.independentConfiguration.value).toBe(false)
   expect(component.draft.value.performance_mode).toBe('high')
+})
+
+it.each([true, false])('binds one MuMu app with independent settings %s', async (independent) => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc'
+  })
+  await loadPolicy(independent)
+  expect(component.showMumuApp.value).toBe(true)
+  expect(
+    component.additionalFields.value.some((field) => field.key === 'device.mumu_app_index')
+  ).toBe(false)
+  component.editProfile('mumu_app_index', 2)
+  expect(component.changes.value).toEqual({ 'device.mumu_app_index': 2 })
+  expect(component.backendFields.value.every((field) => field.disabled)).toBe(true)
+  component.editProfile('mumu_app_index', 0)
+  expect(component.appSelected.value).toBe(true)
+  api.test_device_settings = vi.fn(async () => ({ ok: true }))
+  await component.testConnection()
+  expect(api.test_device_settings.mock.calls[0][1]).toEqual({ 'device.mumu_app_index': 0 })
+  await component.save()
+  expect(api.update_device_settings.mock.calls[0][1]).toEqual({ 'device.mumu_app_index': 0 })
+})
+
+it('clears a saved app when disabled or another MuMu instance is chosen', async () => {
+  expect(component.showMumuApp.value).toBe(false)
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    mumu_app_index: 3
+  })
+  await loadPolicy()
+  component.editProfile('mumu_app_index', null)
+  expect(component.changes.value).toEqual({ 'device.mumu_app_index': null })
+  component.editProfile('mumu_app_index', 1)
+  component.discovery.value = { candidates: [{ key: 'other', binding: { instance_id: '2' } }] }
+  component.selectCandidate('other')
+  expect(component.changes.value['device.mumu_app_index']).toBeNull()
+})
+
+it('shows the current shared backends as soon as the app binding is cleared', async () => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    mumu_app_index: 2,
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc'
+  })
+  const policy = await loadPolicy()
+  policy.shared_values['device.screenshot_backend'] = 'droidcast'
+  policy.shared_values['device.touch_backend'] = 'scrcpy'
+  component.editProfile('mumu_app_index', null)
+  expect(component.profile.value).toMatchObject({
+    screenshot_backend: 'droidcast',
+    touch_backend: 'scrcpy'
+  })
+  expect(component.changes.value).toEqual({ 'device.mumu_app_index': null })
+})
+
+it('requires a successful preflight for the current app binding before saving', async () => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    mumu_app_index: 1
+  })
+  await loadPolicy()
+  component.editProfile('mumu_app_index', 2)
+  await component.save()
+  expect(component.error.value).toContain('测试')
+  api.test_device_settings = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValue({ ok: true })
+  await component.testConnection()
+  await component.save()
+  expect(api.update_device_settings).not.toHaveBeenCalled()
+  await component.testConnection()
+  expect(component.appTestRequired.value).toBe(false)
+  component.editProfile('mumu_app_index', 0)
+  await component.save()
+  expect(api.update_device_settings).not.toHaveBeenCalled()
+  await component.testConnection()
+  component.editProfile('game_package', 'com.hypergryph.arknights.bilibili')
+  await component.save()
+  expect(api.update_device_settings).not.toHaveBeenCalled()
+  component.editProfile('mumu_app_index', null)
+  await component.save()
+  expect(api.update_device_settings).toHaveBeenCalledOnce()
+})
+
+it('submits a reselected app number explicitly after changing the emulator instance', async () => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    mumu_app_index: 1
+  })
+  await loadPolicy()
+  component.editProfile('instance_id', '2')
+  component.editProfile('mumu_app_index', 1)
+  expect(component.appTestRequired.value).toBe(true)
+  api.test_device_settings = vi.fn(async () => ({ ok: true }))
+  await component.testConnection()
+  await component.save()
+  const tested = api.test_device_settings.mock.calls[0][1]
+  expect(tested).toMatchObject({ 'device.instance_id': '2', 'device.mumu_app_index': 1 })
+  expect(api.update_device_settings.mock.calls[0][1]).toEqual(tested)
 })

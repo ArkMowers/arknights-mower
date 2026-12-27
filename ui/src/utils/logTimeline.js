@@ -16,13 +16,69 @@ import {
 // Only explicit operation references associate a record with an earlier summary.
 export function analyzeLogTimeline(lines) {
   const lifecycle = logLifecycles(lines)
+  const operations = operationLogDetails(lines, lifecycle)
   return {
     lines,
     lifecycle,
     rescue: rescueGroups(lines, lifecycle),
     facility: facilityLogDetails(lines, lifecycle),
-    operations: operationLogDetails(lines, lifecycle)
+    operations,
+    moodRuns: shortMoodRuns(lines, lifecycle, operations)
   }
+}
+
+// 只合并相邻、完整的短批次。来源记录、各自的时间和详情仍按原顺序展开。
+function shortMoodRuns(lines, lifecycle, operations) {
+  const runs = new Map()
+  let run
+  for (const [index, event] of lifecycle.anchors) {
+    if (event.type !== 'mood-calculation' || event.phase !== 'completed') continue
+    const start = lines[index]
+    const details = operations.byAnchor.get(index) ?? []
+    const end = index + details.length + 1
+    const finish = lines[end]
+    if (
+      finish?.event !== event ||
+      start.level !== 'INFO' ||
+      finish.level !== 'INFO' ||
+      details.some((source, i) => source !== index + i + 1 || lines[source].level !== 'INFO') ||
+      !Number.isFinite(start.at) ||
+      !Number.isFinite(finish.at) ||
+      finish.at < start.at ||
+      finish.at - start.at > 50 ||
+      event.elapsed_us > 50000
+    )
+      continue
+    if (
+      !run ||
+      index !== run.end + 1 ||
+      start.at < lines[run.end].at ||
+      finish.at - lines[run.first].at > 5000 ||
+      start.stamp?.date !== lines[run.first].stamp?.date ||
+      start.group !== lines[run.first].group ||
+      event.label !== run.label
+    ) {
+      run = { first: index, label: event.label, count: 0, elapsed: 0 }
+    }
+    run.end = end
+    run.count += 1
+    run.elapsed =
+      run.elapsed !== null && Number.isSafeInteger(event.elapsed_us) && event.elapsed_us >= 0
+        ? run.elapsed + event.elapsed_us
+        : null
+    if (run.count > 1) {
+      runs.set(run.first, run)
+      runs.set(index, run)
+    }
+  }
+  return runs
+}
+
+function moodRunSummary({ label, count, elapsed }) {
+  const summary = `${label}：完成 ${count} 次心情推算`
+  if (elapsed === null) return summary
+  const duration = elapsed < 1000 ? `${elapsed} 微秒` : `${(elapsed / 1e6).toFixed(3)} 秒`
+  return `${summary}，累计耗时 ${duration}`
 }
 
 export function buildLogTimeline(analysis, options) {
@@ -77,7 +133,7 @@ function groupLogRows(rows, rowDates, ownerOf) {
 }
 
 function buildTimelineItems(
-  { lifecycle, rescue, facility: details, operations: scopedDetails },
+  { lifecycle, rescue, facility: details, operations: scopedDetails, moodRuns },
   {
     rows,
     present,
@@ -115,7 +171,8 @@ function buildTimelineItems(
   )
   const recruitment = recruitmentSlotDetails(rows, rowDates)
   const recruitKey = (group) => `recruit-slot:${rows[group.index].key}`
-  const operationKey = (entry) => `operation:${entry.key}`
+  const operationKey = (entry) =>
+    `operation:${rows[moodRuns.get(entry.index)?.first ?? entry.index].key}`
   const recruitDetailKey = (group) =>
     group.startPhase === 'started' ? `operation:${recruitKey(group)}` : recruitKey(group)
   const latestRecruit = [...recruitment.byAnchor.values()].findLast(
@@ -308,7 +365,10 @@ function buildTimelineItems(
             : null
         })
       }
+      const run = moodRuns.get(index)
+      const folded = run && !detailsVisible(operationKey(entry))
       if (
+        (folded && index !== run.first) ||
         lifecycle.sourceOnly.has(index) ||
         recruitment.terminals.has(index) ||
         hiddenDetail(entry)
@@ -339,7 +399,9 @@ function buildTimelineItems(
           row: entry.row,
           sourceIndex: index,
           facilityCopy: detail?.indices.length > 1 ? index : null,
-          expandable: detailIndices?.some((source) => detailOwner(source) === detailKey),
+          expandable: run
+            ? index === run.first
+            : detailIndices?.some((source) => detailOwner(source) === detailKey),
           idleNames: concise ? detail?.idle : undefined,
           rescue: arrangement.type === 'rescue-staffing' ? arrangement : null,
           facilityHeading:
@@ -364,7 +426,7 @@ function buildTimelineItems(
           production: arrangement.type === 'production-switch' ? arrangement : null,
           orderRead: arrangement.type === 'order-read' ? arrangement : null,
           observation,
-          calculation,
+          calculation: folded ? { ...calculation, summary: moodRunSummary(run) } : calculation,
           depot,
           observationTokens: observation
             ? present(

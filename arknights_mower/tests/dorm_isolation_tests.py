@@ -541,3 +541,92 @@ def test_complete_shift_separates_mechanist_and_reallocates_by_priority(
     )
     assert plan_dorm_isolation(projected, task.plan) == task.plan
     solver.enter_room.assert_not_called()
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_each_isolation_group_counts_the_same_pair_once(data, overlap):
+    # 两边各有一名同组固定驻员。只有杜林和空爆又同属另一组时，交换才有收益。
+    groups = [["空爆", "杜林"], ["空爆", "爱丽丝"]]
+    if overlap:
+        groups.append(["空爆", "初雪", "杜林"])
+    config.conf.dorm_isolation = groups
+    plan = {
+        "dormitory_1": ["Current"] * 3 + ["空爆", "Current"],
+        "dormitory_2": ["Current"] * 3 + ["黑角", "Current"],
+    }
+    reserved = {bed.position for bed in data.dorm} - {
+        ("dormitory_1", 3),
+        ("dormitory_2", 3),
+    }
+
+    result = plan_dorm_isolation(data, plan, reserved)
+
+    assert result["dormitory_1"][3] == ("黑角" if overlap else "空爆")
+    assert result["dormitory_2"][3] == ("空爆" if overlap else "黑角")
+
+
+def test_multiple_swaps_use_updated_roommates_without_rescanning(data, monkeypatch):
+    config.conf.dorm_isolation = [GUESTS[:3], GUESTS[3:]]
+    plan = {
+        "dormitory_1": ["Current"] * 2 + GUESTS[:3],
+        "dormitory_2": ["Current"] * 2 + GUESTS[3:],
+    }
+    before = positions(data), copy.deepcopy(plan)
+    reads = Counter()
+    read = Operators.get_current_room
+
+    def counted(instance, room, *args, **kwargs):
+        reads[room] += 1
+        return read(instance, room, *args, **kwargs)
+
+    monkeypatch.setattr(Operators, "get_current_room", counted)
+    result = plan_dorm_isolation(data, plan)
+
+    assert reads == Counter({room: 1 for room in data.plan})
+    assert (positions(data), plan) == before
+    projected = data.project_arrangements([result])
+    for group in config.conf.dorm_isolation:
+        assert len({projected.operators[name].current_room for name in group}) == 3
+        assert all(projected.operators[name].is_resting() for name in group)
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_isolation_samples_recovery_tiers_before_room_scan(data, monkeypatch, expired):
+    from arknights_mower.utils import scheduler_task
+
+    start = datetime.now()
+
+    class Clock(datetime):
+        at = start
+
+        @classmethod
+        def now(cls):
+            return cls.at
+
+    config.conf.dorm_isolation = [["初雪", "泥岩"]]
+    data.config.ope_resting_priority = ["空爆"]
+    data.config.resting_standby = ["黑角"]
+    data.operators["空爆"].time_stamp = start - timedelta(hours=2)
+    # 卡牌的满心情估计满一小时即过期，此后按旧实读恢复高优层级。
+    data.dorm_mood_estimates["空爆"] = (
+        24,
+        start - timedelta(hours=1) + timedelta(seconds=0 if expired else 1),
+    )
+    plan = {"dormitory_1": ["Current", "Current", "黑角", "空爆", "Current"]}
+    reserved = {bed.position for bed in data.dorm} - {
+        ("dormitory_1", 2),
+        ("dormitory_1", 3),
+    }
+    read = Operators.get_current_room
+
+    def delayed(instance, *args, **kwargs):
+        Clock.at += timedelta(seconds=1)
+        return read(instance, *args, **kwargs)
+
+    monkeypatch.setattr(scheduler_task, "datetime", Clock)
+    monkeypatch.setattr(Operators, "get_current_room", delayed)
+    result = plan_dorm_isolation(data, plan, reserved)
+
+    assert result["dormitory_1"][2:4] == (
+        ["空爆", "黑角"] if expired else ["黑角", "空爆"]
+    )

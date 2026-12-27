@@ -1,22 +1,19 @@
 """令夕上限独立离宿，不等待同组或不养闲人。"""
 
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.utils import (  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils import (
     config,
     operators,
     resting_correction,
     scheduler_task,
 )
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
-from arknights_mower.utils.scheduler_task import (  # noqa: E402
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
+from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskTypes,
     merge_release_dorm,
@@ -243,6 +240,7 @@ def test_early_release_preparation_keeps_actual_mood_and_return_task(solver):
     assert (op.mood, op.time_stamp) == (11, NOW)
 
 
+@pytest.mark.usefixtures("offline_maintenance")
 def test_strict_release_is_not_delayed_by_merging_or_run_order(solver):
     solver.op_data.operators[limited_name(solver)].mood = 12
     solver.plan_metadata()
@@ -362,6 +360,7 @@ def test_selection_rejects_explicit_completed_ling_xi_even_when_preserving(solve
     assert agents[3] == "Free"
 
 
+@pytest.mark.usefixtures("offline_maintenance")
 def test_near_limit_member_can_dispatch_at_reserved_operation_start(
     solver, monkeypatch
 ):

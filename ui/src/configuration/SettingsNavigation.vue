@@ -220,7 +220,7 @@ onBeforeUnmount(() => observer?.disconnect())
 .settings-nav-heading {
   margin: 0;
   padding: 4px 10px;
-  color: var(--mower-text-muted);
+  color: var(--mower-supporting-ink);
   font-size: 12px;
   font-weight: 600;
   line-height: 20px;
@@ -254,7 +254,7 @@ onBeforeUnmount(() => observer?.disconnect())
 .settings-nav-link {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   box-sizing: border-box;
   min-width: 0;
   min-height: 48px;
@@ -274,8 +274,8 @@ onBeforeUnmount(() => observer?.disconnect())
   flex: 0 0 28px;
   align-items: center;
   justify-content: center;
-  align-self: flex-start;
   height: 20px;
+  color: var(--mower-supporting-ink);
   font-size: 18px;
 }
 
@@ -299,15 +299,16 @@ onBeforeUnmount(() => observer?.disconnect())
 
 .settings-nav-lock {
   flex: none;
-  color: var(--mower-text-muted);
+  color: var(--mower-supporting-ink);
   font-size: 12px;
 }
 
 .settings-nav-description {
   display: block;
   overflow: hidden;
-  color: var(--mower-text-muted);
+  color: var(--mower-supporting-ink);
   font-size: 12px;
+  font-weight: 400;
   line-height: 17px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -319,11 +320,13 @@ onBeforeUnmount(() => observer?.disconnect())
 }
 
 .settings-nav-description--issue {
-  color: var(--mower-warning-text);
+  color: var(--mower-warning-ink);
 }
 
+.settings-nav-row--active .settings-nav-icon,
 .settings-nav-row--active .settings-nav-link {
-  color: var(--mower-primary-text);
+  color: var(--mower-primary-ink);
+  font-weight: 600;
 }
 
 .settings-nav-row--off:not(.settings-nav-row--active) .settings-nav-icon {

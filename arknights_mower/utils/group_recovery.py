@@ -1,6 +1,7 @@
 """工作主班的回满要求与本轮延迟回班期限。"""
 
 from datetime import datetime, timedelta
+from functools import cache
 from uuid import uuid4
 
 from arknights_mower.utils import config
@@ -93,7 +94,9 @@ def group_recovery_deadline(data, group, *, now=None):
     if anchors is None:
         anchors = data.group_recovery_return_time = {}
 
-    def completed_at(op):
+    @cache
+    def completed_at(name):
+        op = data.operators[name]
         if recovery_mood_complete(data, op, now) or completed_mood_limit_release(
             data, op
         ):
@@ -110,7 +113,7 @@ def group_recovery_deadline(data, group, *, now=None):
             if op.is_resting() or op.name in latches[group]
         ]
     elif conf.group_rest_in_full_on_mood_gap:
-        times = [at for op in gap_workers if (at := completed_at(op)) is not None]
+        times = [at for op in gap_workers if (at := completed_at(op.name)) is not None]
         threshold = conf.group_mood_gap_threshold_minutes
         if threshold is None:
             threshold = 90 if data.power_plant_count == 2 else 60
@@ -124,7 +127,7 @@ def group_recovery_deadline(data, group, *, now=None):
         times = [
             at
             for op in high or residents or gap_workers
-            if (at := completed_at(op)) is not None
+            if (at := completed_at(op.name)) is not None
         ]
         if times:
             anchors[group] = max(now, min(times) - timedelta(minutes=8))
@@ -138,11 +141,11 @@ def group_recovery_deadline(data, group, *, now=None):
     required = list(
         dict.fromkeys(explicit + (gap_names if cap is None or now < cap else []))
     )
-    explicit_times = [completed_at(data.operators[name]) for name in explicit]
+    explicit_times = [completed_at(name) for name in explicit]
     # 缺少个别读数时沿用可用期限，不把补读变成整组回班的前置条件。
     deadlines = [at for at in explicit_times if at is not None]
     if gap_names:
-        times = [completed_at(data.operators[name]) for name in gap_names]
+        times = [completed_at(name) for name in gap_names]
         known = [at for at in times if at is not None]
         if len(known) != len(times) and cap is not None:
             deadlines.append(cap)

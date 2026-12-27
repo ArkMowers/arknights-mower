@@ -109,7 +109,7 @@
         </div>
         <mood-rate-legend
           :group-name="group.groupName"
-          :entries="rateEntries.get(group.boardKey) ?? []"
+          :entries="group.rateEntries"
           @toggle="toggleLine(group.boardKey, $event)"
         />
         <div class="line-outer-container">
@@ -118,12 +118,7 @@
             class="line-inner-container"
             :style="{ width: (expandChart[group.boardKey] ?? 100) + '%' }"
           >
-            <Line
-              :key="group.boardKey"
-              :ref="(instance) => setChartRef(group.boardKey, instance)"
-              :data="group.moodData"
-              :options="chartOptions"
-            />
+            <Line :key="group.boardKey" :data="group.moodData" :options="chartOptions" />
           </div>
           <div v-else class="no-history">暂无可绘制的心情记录，等待 Mower 采样后会自动显示。</div>
         </div>
@@ -145,7 +140,7 @@
       <template v-if="fullscreenGroup">
         <mood-rate-legend
           :group-name="fullscreenGroup.groupName"
-          :entries="rateEntries.get(fullscreenGroup.boardKey) ?? []"
+          :entries="fullscreenGroup.rateEntries"
           @toggle="toggleLine(fullscreenGroup.boardKey, $event)"
         />
         <div class="fullscreen-chart">
@@ -198,7 +193,6 @@ import {
   calculateMoodIntervals,
   describeMoodEvent,
   describeMoodInterval,
-  setAllMoodDatasetsVisible,
   summarizeMoodRates
 } from '@/utils/mood_rate'
 
@@ -231,7 +225,6 @@ const editingId = ref('')
 const fullscreenKey = ref('')
 const expandChart = ref({})
 const hiddenLines = computed(() => board.hiddenLines)
-const chartRefs = new Map()
 const chartIntervalCache = new WeakMap()
 // 横轴刻度在绘图区里的大致位置（比例），图表读完后换成按时间排的真实刻度。
 const CHART_PLACEHOLDER_X = [0.29, 0.62, 0.96]
@@ -241,60 +234,69 @@ const editingView = computed(() => board.views.find((view) => view.id === editin
 const fullscreenGroup = computed(
   () => orderedReportData.value.find((group) => group.boardKey === fullscreenKey.value) || null
 )
-const orderedReportData = computed(() => {
-  return groups.value.map((group) => {
-    const key = group.boardKey
-    const hidden = Array.isArray(hiddenLines.value[key]) ? hiddenLines.value[key] : []
-    return {
-      ...group,
-      moodData: {
-        ...group.moodData,
-        datasets: (group.moodData?.datasets || []).map((dataset, index) => {
-          const color = moodStroke(index)
-          return {
-            ...dataset,
-            backgroundColor: color,
-            borderColor: color,
-            pointBackgroundColor: color,
-            hidden: hidden.includes(dataset.label),
-            tension: 0.14,
-            borderWidth: 2,
-            pointRadius: 2
-          }
-        })
+// 报表或自选历史变化时重建卡片。切换显隐不改变采样点和平均速率。
+const chartSources = computed(() =>
+  groups.value.map((group) => {
+    const datasets = (group.moodData?.datasets || []).map((dataset, index) => {
+      const color = moodStroke(index)
+      return {
+        ...dataset,
+        backgroundColor: color,
+        borderColor: color,
+        pointBackgroundColor: color,
+        tension: 0.14,
+        borderWidth: 2,
+        pointRadius: 2
       }
+    })
+    return {
+      group,
+      moodData: { ...group.moodData, datasets },
+      rates: datasets.map((dataset) => summarizeMoodRates(dataset.data))
     }
   })
-})
-const rateEntries = computed(
-  () =>
-    new Map(
-      orderedReportData.value.map((group) => [
-        group.boardKey,
-        group.moodData.datasets.map((dataset, index) => ({
-          name: dataset.label,
-          color: moodStroke(index),
-          visible: !dataset.hidden,
-          ...summarizeMoodRates(dataset.data)
-        }))
-      ])
-    )
+)
+
+// 偏好保存会重新生成所有组的隐藏名单。按实际显隐复用未变的卡片，
+// 避免 vue-chartjs 复制整组历史并重绘。普通和全屏图表都由 dataset.hidden 驱动。
+const lastCard = new WeakMap()
+const orderedReportData = computed(() =>
+  chartSources.value.map((source) => {
+    const { group, moodData, rates } = source
+    const names = hiddenLines.value[group.boardKey]
+    const hidden = Array.isArray(names) ? names : []
+    const previous = lastCard.get(source)
+    if (previous?.moodData.datasets.every((item) => item.hidden === hidden.includes(item.label))) {
+      return previous
+    }
+
+    const datasets = moodData.datasets.map((item) => ({
+      ...item,
+      hidden: hidden.includes(item.label)
+    }))
+    const card = {
+      ...group,
+      moodData: { ...moodData, datasets },
+      rateEntries: datasets.map((item, index) => ({
+        name: item.label,
+        color: item.borderColor,
+        visible: !item.hidden,
+        ...rates[index]
+      }))
+    }
+    lastCard.set(source, card)
+    return card
+  })
 )
 
 function reorderCards(source, target) {
   board.reorder(orderedReportData.value, source, target)
 }
 
-function setChartRef(key, instance) {
-  if (instance) chartRefs.set(key, instance)
-  else chartRefs.delete(key)
-}
-
 function setGroupVisibility(key, visible) {
   const group = orderedReportData.value.find((item) => item.boardKey === key)
   if (!group) return
   board.setHiddenLines(key, visible ? [] : group.moodData.datasets.map((dataset) => dataset.label))
-  setAllMoodDatasetsVisible(chartRefs.get(key)?.chart, visible)
 }
 
 function toggleLine(key, index) {
@@ -305,11 +307,6 @@ function toggleLine(key, index) {
   if (next.has(name)) next.delete(name)
   else next.add(name)
   board.setHiddenLines(key, [...next])
-  const chart = chartRefs.get(key)?.chart
-  if (chart) {
-    chart.setDatasetVisibility(index, !next.has(name))
-    chart.update('none')
-  }
 }
 
 function adjustWidth(key) {

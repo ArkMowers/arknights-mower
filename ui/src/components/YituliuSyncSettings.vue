@@ -64,7 +64,7 @@ onMounted(loadStatus)
   <SettingsGroup
     anchor="yituliu"
     title="一图流干员同步"
-    description="把干员练度同步到一图流，方便在一图流规划养成。仓库和登录凭据不会上传。"
+    description="仅上传游戏 UID 和干员练度，不上传仓库数据和登录凭据。"
   >
     <SettingsRow label="同步状态">
       <template #description>
@@ -72,8 +72,8 @@ onMounted(loadStatus)
           最近同步：{{ new Date(status.last_synced_at * 1000).toLocaleString() }} ·
           {{ status.last_synced_count }} 名干员
         </template>
-        <template v-else-if="status.configured">保存令牌后，森空岛刷新成功时自动同步。</template>
-        <template v-else>填入一图流令牌后开启自动同步。</template>
+        <template v-else-if="status.configured">森空岛刷新成功后自动同步。</template>
+        <template v-else>保存一图流令牌后开启自动同步。</template>
       </template>
       <n-tag :bordered="false" round :type="status.configured ? 'success' : 'default'">
         {{ status.configured ? '自动同步已开启' : '未配置' }}
@@ -81,8 +81,8 @@ onMounted(loadStatus)
     </SettingsRow>
     <SettingsRow label="干员只写 PAT" stacked>
       <template #description>
-        在一图流个人中心的“第三方 API PAT”中选择“生成干员只写
-        PAT”，将令牌粘贴到下方。无前缀的旧令牌仍使用 OAuth 接口。
+        在一图流个人中心的“第三方 API PAT”中选择“生成干员只写 PAT”。无前缀的旧令牌仍使用 OAuth
+        接口。
         <a
           class="settings-link"
           href="https://ark.yituliu.cn/account/home"
@@ -104,10 +104,7 @@ onMounted(loadStatus)
         清除本地令牌
       </n-button>
     </SettingsRow>
-    <SettingsRow
-      label="立即同步"
-      description="先刷新森空岛，再上传游戏 UID 和干员练度；内容没有变化时跳过上传。"
-    >
+    <SettingsRow label="手动同步" description="刷新森空岛数据，仅在数据变化时上传。">
       <n-button
         type="primary"
         :disabled="busy || !status.configured || !!token.trim()"

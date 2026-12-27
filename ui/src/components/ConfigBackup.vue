@@ -124,7 +124,7 @@ function reload() {
   >
     <SettingsRow
       label="导出完整备份"
-      description="把当前实例的设置、排班与本地数据打包为 ZIP。"
+      description="将当前实例的设置、排班和本地数据导出为 ZIP。"
       data-settings-label="导出完整备份"
     >
       <n-button :loading="busy" :disabled="busy || savesPaused" @click="exportConfig">
@@ -134,7 +134,7 @@ function reload() {
     <SettingsRow
       v-if="!isRelayPage()"
       label="恢复当前配置"
-      description="用 ZIP 备份覆盖当前档案的设置与对应数据，不新建档案；恢复前自动备份现有数据。"
+      description="自动备份现有数据后，用 ZIP 覆盖当前档案的设置和对应数据，不新建档案。"
       data-settings-label="恢复当前配置"
     >
       <n-button :disabled="busy || savesPaused" @click="input.click()">恢复当前配置</n-button>
@@ -163,8 +163,11 @@ function reload() {
       </template>
     </SettingsNote>
     <template #footer>
-      <details class="config-backup-details" data-settings-label="备份内容与恢复说明">
-        <summary>备份包含什么、恢复时保留什么</summary>
+      <details
+        class="settings-details config-backup-details"
+        data-settings-label="备份内容与恢复说明"
+      >
+        <summary>备份范围与恢复规则</summary>
         <dl>
           <div>
             <dt>备份内容</dt>
@@ -217,17 +220,6 @@ function reload() {
 .recovery-path {
   color: var(--mower-text-muted);
   overflow-wrap: anywhere;
-}
-
-.config-backup-details summary {
-  width: fit-content;
-  cursor: pointer;
-  color: var(--mower-text);
-}
-
-.config-backup-details summary:focus-visible {
-  outline: 2px solid var(--mower-primary);
-  outline-offset: 2px;
 }
 
 .config-backup-details dl {

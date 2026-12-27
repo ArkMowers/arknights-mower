@@ -1,18 +1,15 @@
 """基础技能等级与专精等级分开读取，未满 7 级不得添加或执行专精。"""
 
 import json
-import sys
 from unittest.mock import MagicMock
 
 import pytest
 from flask import Flask
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import mastery  # noqa: E402
-from arknights_mower.utils import mastery_db as db  # noqa: E402
-from arknights_mower.utils import mastery_recommendation as rec  # noqa: E402
-from arknights_mower.views import mastery as view  # noqa: E402
+from arknights_mower.solvers import mastery
+from arknights_mower.utils import mastery_db as db
+from arknights_mower.utils import mastery_recommendation as rec
+from arknights_mower.views import mastery as view
 
 CHAR_ID = "char_4186_tmoris"
 

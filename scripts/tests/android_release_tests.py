@@ -194,6 +194,8 @@ class AndroidDownloadLinkTests(unittest.TestCase):
             self.assertIn(f"https://github.com/{REPO}/releases", text)
             self.assertIn("Mower 热更新包", text)
             self.assertIn("无需等待新 APK", text)
+            self.assertIn("按发布标签选取 Mower 更新包", text)
+            self.assertNotIn("定期检测", text)
             self.assertEqual(list(root.iterdir()), [body])
             append_download_link(body)
             self.assertEqual(body.read_text(encoding="utf-8"), text)
@@ -208,7 +210,6 @@ class AndroidRuntimeBuildTests(unittest.TestCase):
             "rapidocr/models/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
             "ddddocr/common_det.onnx",
             "ddddocr/common_old.onnx",
-            "pnnx/pnnx",
         )
         unused = (
             "rapidocr/models/PP-OCRv6_det_small.onnx",

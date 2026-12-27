@@ -461,7 +461,11 @@ def test_latest_card_cap_removes_priority_without_fabricating_real_reading(incid
     data = incident
     data.config.ope_resting_priority = ["斑点"]
     op = data.operators["斑点"]
-    data.dorm_mood_estimates = {op.name: (24, datetime.now())}
+    now = datetime.now()
+    op.time_stamp = now - timedelta(seconds=1)
+    data.dorm_mood_estimates = {op.name: (24, op.time_stamp)}
+    assert resting_tier(data, op.name) == RestingTier.PRIORITY
+    data.dorm_mood_estimates = {op.name: (24, now)}
     assert resting_tier(data, op.name) == RestingTier.IDLE
     assert op.mood == 15.17
     assert not resting_priority.is_full_dorm_filler(data, op.name)

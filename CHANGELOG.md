@@ -1,5 +1,151 @@
 # CHANGELOG
 
+## 4.1.6-alpha.17 - 2026-12-21
+
+### New
+
+- 支持按编号控制 Windows MuMu 12 的应用分身 [PR](https://github.com/ArkMowers/arknights-mower/pull/2278) @ALEXsun0
+- 支持按跑单状态滚动更新桌面实例 [PR](https://github.com/ArkMowers/arknights-mower/pull/2270) @ALEXsun0
+- 支持在 Windows 上逐项调整和恢复 MuMu 广告设置 [PR](https://github.com/ArkMowers/arknights-mower/pull/2253) @NiceAfternoon
+- 将 `mower@dotmail.com` 加入反馈表单和 Mower AI 的反馈邮件收件人名单。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2245) @ALEXsun0
+- 支持在自动救急或关闭实时心情计算调控时通过进驻总览巡检和换班 [PR](https://github.com/ArkMowers/arknights-mower/pull/2240) @ALEXsun0
+- 支持按商品类别和指定的 SS 复刻活动设置活动商店黑名单 [PR](https://github.com/ArkMowers/arknights-mower/pull/2241) @ALEXsun0
+- 支持在刷理智周计划中同时选择当期和复刻关卡并按活动一键绑定 [PR](https://github.com/ArkMowers/arknights-mower/pull/2230) @ALEXsun0
+- 支持从进驻总览为会客室、回收站和训练室换班 [PR](https://github.com/ArkMowers/arknights-mower/pull/2216) @ALEXsun0
+- 新增设备恢复失败邮件提醒，连续三轮恢复失败时提示用户手动检查设备。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2214) @Fui-Reconk
+- 支持通过进驻总览巡检基建并执行普通换班 [PR](https://github.com/ArkMowers/arknights-mower/pull/2206) @ALEXsun0
+- 将回收站材料统计的默认范围改为全时段 [PR](https://github.com/ArkMowers/arknights-mower/pull/2208) @ALEXsun0
+- 高亮公开招募邮件中上次同步森空岛数据时未持有的干员。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2207) @ALEXsun0
+- 恢复养成规划的技能专精开关，并支持通过任务状态标签启停任务 [PR](https://github.com/ArkMowers/arknights-mower/pull/2181) @NiceAfternoon
+- 重做 Web UI 的任务配置与设置 [PR](https://github.com/ArkMowers/arknights-mower/pull/2168) @NiceAfternoon
+- 适配「星星不愿入睡」活动及莫菲丝、初旬、罗兰三名干员 [PR](https://github.com/ArkMowers/arknights-mower/pull/2164) @ALEXsun0
+- 优先合成低库存精英材料并支持取消成品库存上限 [PR](https://github.com/ArkMowers/arknights-mower/pull/2157) @ALEXsun0
+- 支持使用一图流干员只写 PAT 同步练度 [PR](https://github.com/ArkMowers/arknights-mower/pull/2141) @ALEXsun0
+
+### Bug Fixes
+
+- 修复 Windows MuMu 12 开启后台保活后可能漏掉前台游戏窗口、在桌面上截图或点击的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2273) @ALEXsun0
+- 修复干员在控制中枢恢复心情时反复报耗尽倒计时未核实的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2276) @ALEXsun0
+- 减少宿舍清退后刚入住的干员因单回优先而立即换宿舍的情况。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2272) @ALEXsun0
+- 修复进驻总览切换设施时，因原名单中的长名刚滚到末尾或卡片上下偏移一像素而放弃点击、改为进房复核的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2271) @ALEXsun0
+- 减少单回位优先时普通床空缺引起的跨房调动 [PR](https://github.com/ArkMowers/arknights-mower/pull/2268) @ALEXsun0
+- 修复桌面版点击“导入排班”后无法选择文件的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2267) @ALEXsun0
+- 修复葛朗台跑单等待确认时重启导致的漏单，减少宿舍清退后的重复调床 [PR](https://github.com/ArkMowers/arknights-mower/pull/2266) @ALEXsun0
+- 修复进驻总览切换设施时因多人姓名交替滚动或截图延迟而额外进房复核的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2264) @ALEXsun0
+- 修复基建干员推荐中误计公招联络速度和漏算宿舍心情恢复的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2265) @ALEXsun0
+- 修复进驻总览换班时因确认按钮残影而重复点击或超时进房复核的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2263) @ALEXsun0
+- 修复进驻总览在长名滚到末尾时切换设施后，同一行的驻员姓名持续空白的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2262) @ALEXsun0
+- 修复进驻总览因心情数字或驻员姓名识别失败而额外进房复核的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2261) @ALEXsun0
+- 修复在进驻总览中切换设施时因驻员姓名短暂空白而转为进房复核的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2259) @ALEXsun0
+- 修复从选人页返回进驻总览时，因选中白框显示较晚而重复点击原宿舍并进房复核的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2258) @ALEXsun0
+- 修复贸易站跑单时已识别到“可交付”标记却误报“未确认出单”的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2254) @ALEXsun0
+- 修复了向一图流同步干员练度时因未注明数据来自森空岛而上传失败的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2252) @ALEXsun0
+- 修复完整换班预演遗漏普通替班接管床位导致宿舍重复换人的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2244) @ALEXsun0
+- 修复基建初始化和更新重启时漏查待办的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2243) @ALEXsun0
+- 修复基建调度未扣除休眠前操作耗时导致的唤醒延迟 [PR](https://github.com/ArkMowers/arknights-mower/pull/2190) @CarrotLouis
+- 修复基建连续换班时反复打开进驻总览的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2242) @ALEXsun0
+- 修复更换活动关卡后刷理智方案提前切换和复刻普通关未确认结算后不重试的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2238) @ALEXsun0
+- 修复宿舍反复腾床和充能后回岗延误，调整基建内跑单避让时机 [PR](https://github.com/ArkMowers/arknights-mower/pull/2237) @ALEXsun0
+- 修复进驻总览换班二次确认后误进房间复核的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2236) @ALEXsun0
+- 修复仓库扫描在翻页时因误把边缘亮背景当作标签笔画而中断的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2235) @ALEXsun0
+- 修复基建启动时未按副表选择菲亚梅塔的充能目标、充能归位后又从头巡检的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2231) @ALEXsun0
+- 补齐多开管理器缺失的 Mower 资源更新页面 [PR](https://github.com/ArkMowers/arknights-mower/pull/2229) @ALEXsun0
+- 修复初始化换班时重复补床和进驻总览漏判单回目标的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2225) @ALEXsun0
+- 修复宿舍补位时因卡片变红而漏选心情为 0 的空闲干员、反复翻页的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2224) @ALEXsun0
+- 修复葛朗台跑单重复返回首页导致的漏单和换班确认时机错误 [PR](https://github.com/ArkMowers/arknights-mower/pull/2223) @ALEXsun0
+- 修复基建巡检时多余的进房操作和替班心情检查反复调度的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2222) @ALEXsun0
+- 修复菲亚梅塔充能和恢复原班时无法从进驻总览选人的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2219) @ALEXsun0
+- 修复 DroidCast 返回错误尺寸的截图时直接提示修改显示设置、跳过截图恢复的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2221) @ALEXsun0
+- 修复从进驻总览读取干员心情时误判房间不符的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2218) @ALEXsun0
+- 修复基建巡检时进驻总览可读却仍进房核对的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2215) @ALEXsun0
+- 修复进驻总览切页时因画面尚未更新而退回地图逐间进房的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2213) @ALEXsun0
+- 修复进驻总览因笔画偏移漏认“闪灵”等短名的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2212) @ALEXsun0
+- 修复模拟器自动重启时关停被拒后仍等待实例退出的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2210) @ALEXsun0
+- 修复进驻总览误读设施编号导致换班时逐间进房的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2211) @ALEXsun0
+- 修复模拟器启动期间过早重启和截图持续失败后不重启的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2204) @ALEXsun0
+- 修复当日关卡全部达到库存上限时跳过刷理智计划的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2209) @ALEXsun0
+- 修复 Mower 已选中目标关卡，却因将白色方块误认成关号的一部分而未向 MAA 提交自动战斗作业的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2205) @CarrotLouis
+- 修复 MuMu Pro 启动时一次实例状态查询超时就中断本轮设备就绪检查的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2202) @ALEXsun0
+- 修复葛朗台跑单误判换入失败后在收单前恢复原班的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2203) @CarrotLouis
+- 修复葛朗台跑单因点击未生效或页面短暂中断而提前失败的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2201) @ALEXsun0
+- 修复 DroidCast 取图失败后反复重连导致任务长期暂停的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2187) @ALEXsun0
+- 修复葛朗台跑单等待时离开目标页面后中断的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2196) @CarrotLouis
+- 修复同一批心情推算中反复提示同一干员单回来源尚未确定的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2199) @Fui-Reconk
+- 修复开启「实时心情计算调控」后，排班表未列出控制中枢导致基建启动时反复报错的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2200) @ALEXsun0
+- 修复预载复刻资源后，正在开放的活动关卡从刷理智周计划的可选列表中消失的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2198) @ALEXsun0
+- 修复宿舍换人后实时心情计算误报单回来源不明的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2195) @ALEXsun0
+- 修复自动救急接管让行后重复排到队首，导致临近的跑单等关键任务无法按时执行的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2193) @CarrotLouis
+- 修复公招结算时因右侧亮点干扰而无法识别 12F 的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2197) @NiceAfternoon
+- 修复游戏启动画面被误判为未知场景后误按返回键的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2194) @NiceAfternoon
+- 修复 Windows 下共享 OCR 按需启动时偶尔弹出黑色命令行窗口的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2192) @NiceAfternoon
+- 修正多开管理器中「场景跳转时的等待界面」和「登录中」的设置名称。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2189) @CarrotLouis
+- 修复自动救急接管时主班无法换班入宿的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2185) @CarrotLouis
+- 修复活动首页出现较晚时，程序因确认超时而跳过活动商店兑换的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2186) @ALEXsun0
+- 修复与独立 MAA 客户端共用安装目录时的活动关卡提交失败 [PR](https://github.com/ArkMowers/arknights-mower/pull/2184) @NiceAfternoon
+- 修复养成完成后仍反复进店核对芯片助剂库存的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2183) @ALEXsun0
+- 修复在岗的用尽下班干员心情显示为 0、工作倒计时仍有剩余时，自动救急可能提前启动的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2182) @ALEXsun0
+- 修复按需领取信息板信用时，已经回到会客室却又退回基建全局视角的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2180) @NiceAfternoon
+- 修复自动切换信赖在活动室选人页尚未打开时中断的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2177) @NiceAfternoon
+- 修复贸易站跑单提交换人后因提前读取驻员而中断的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2176) @NiceAfternoon
+- 公招结算的姓名得分接近识别门槛时，增加半秒补读，并保留原有的每秒识别机会。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2179) @NiceAfternoon
+- 修复芯片助剂兑换选错数量及中断后库存失准的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2174) @ALEXsun0
+- 修复点击截图预览中的下载按钮时，页面直接打开原图而无法退出预览的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2178) @NiceAfternoon
+- 修复仓库扫描后自动专精误查无待训练技能的干员，导致日志提示副表缺少替班的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2175) @ALEXsun0
+- 修复「星星不愿入睡」自动兑换时因点错「星光集市」入口而跳过兑换的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2170) @ALEXsun0
+- 修复自动救急反复补位及达标干员滞留宿舍的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2158) @CarrotLouis
+- 修复养成目标缺料时仍向 MAA 下发前置培养任务的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2169) @ALEXsun0
+- 修复活动商店连续滑动十次仍未选中下一件商品、正常结束兑换后未按设置切换刷理智方案的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2162) @ALEXsun0
+- 修复按需领取信息板信用时，已能从会客室进入信用兑换处却仍先退回基建全局视角的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2159) @NiceAfternoon
+- 修复进入基建房间时因联网响应较慢而提前返回首页的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2155) @NiceAfternoon
+- 从基建全局视角前往信用兑换处时优先经导航栏进店，省去确认离开基建和经过首页的步骤。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2154) @NiceAfternoon
+- 修复纠错任务确认实际驻员符合安排后，因返回基建全局视角超时而被暂缓的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2153) @NiceAfternoon
+- 修复仓库扫描把中坚寻访凭证计入普通寻访凭证的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2152) @Fui-Reconk
+- 修复会客室信息板在联网响应较慢时过早退出的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2151) @NiceAfternoon
+- 修复基建选人时相邻卡片蓝框干扰选中状态判断、导致选人中断的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2150) @NiceAfternoon
+- 修复跑单临时换入干员或恢复原班时，程序在选人页切换完成前就报错的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2149) @NiceAfternoon
+- 修复释放宿舍空位时因截图噪声误读满心情干员的恢复倒计时，导致任务暂停派发的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2148) @NiceAfternoon
+- 修复初始化时因漏算已预约的菲亚梅塔充能而误启动自动救急的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2143) @ALEXsun0
+- 修复 Mower 在窗口焦点暂时为空时过早尝试恢复游戏前台，随后等待游戏窗口超时的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2147) @NiceAfternoon
+- 修复读取贸易站订单类型后首次进入选人页失败的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2144) @NiceAfternoon
+- 修复向一图流同步干员练度时，将无前缀的 64 位小写十六进制 OAuth 令牌误发至 PAT 接口的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2142) @ALEXsun0
+- 修复返回基建技能页时筛选条件丢失的问题 [PR](https://github.com/ArkMowers/arknights-mower/pull/2132) @ALEXsun0
+- 修复空白房间行导致任务反复报错、新增任务时遗漏未选房间的干员，以及宿舍干员满心情后仍尝试读取恢复倒计时的问题。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2140) @NiceAfternoon
+
+### Improvements
+
+- 重构多开管理器界面，将通用设置和批量配置拆成独立页面 [PR](https://github.com/ArkMowers/arknights-mower/pull/2279) @ALEXsun0
+- 避免同一游戏日已提醒月卡到期后，重启 Mower 仍重复识别游戏首页的到期提示。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2260) @Fui-Reconk
+- 调整进驻总览的宿舍换班顺序，先按最终阵容入住再核对单回归属 [PR](https://github.com/ArkMowers/arknights-mower/pull/2257) @ALEXsun0
+- 减少宿舍选人的多余翻页和同批清退后的重复调床 [PR](https://github.com/ArkMowers/arknights-mower/pull/2255) @ALEXsun0
+- 改用进驻总览核对基建初始化时的训练室状态 [PR](https://github.com/ArkMowers/arknights-mower/pull/2239) @ALEXsun0
+- 减少中档下基建选人时的翻页次数，读全五列干员姓名后每次多翻一列。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2234) @ALEXsun0
+- 减少进驻总览读取驻员名单时的额外核对 [PR](https://github.com/ArkMowers/arknights-mower/pull/2232) @ALEXsun0
+- 减少在进驻总览中依次查看工作设施时的滑动和等待次数。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2233) @ALEXsun0
+- 减少基建初始化时打开订单列表的次数，已有跑单任务的贸易站可通过进驻总览核对上次实测的订单类型。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2228) @ALEXsun0
+- 调整进驻总览的换班顺序，减少训练室留任核对时往返地图的次数 [PR](https://github.com/ArkMowers/arknights-mower/pull/2227) @ALEXsun0
+- 减少基建换班时的重复心情推算和选人操作 [PR](https://github.com/ArkMowers/arknights-mower/pull/2226) @ALEXsun0
+- 减少基建换班时读取驻员、筛选候选干员和生成回班计划所需的心情推算次数。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2220) @ALEXsun0
+- 开启「实时心情计算调控」后，按进驻总览从工作区到休息区的顺序读取干员心情。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2217) @ALEXsun0
+- 缩短 Mower 启动和切换资源包时加载全量关卡数据与物品映射的时间。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2146) @NiceAfternoon
+
+### Dependencies
+
+- 将 FAQ 关键词匹配所用的分词库 rjieba 升级至 0.2.2。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2145) @NiceAfternoon
+
+### Maintenance
+
+- 改写项目文档以明确行为条件和决策依据 [PR](https://github.com/ArkMowers/arknights-mower/pull/2173) @NiceAfternoon
+- 完善外部调用限时和 Web 请求校验，扩展代码检查 [PR](https://github.com/ArkMowers/arknights-mower/pull/2172) @NiceAfternoon
+- 精简决策记录并生成 Claude Code 技能入口 [PR](https://github.com/ArkMowers/arknights-mower/pull/2171) @NiceAfternoon
+- 忽略实例本地的 AI 助手对话历史数据库 [PR](https://github.com/ArkMowers/arknights-mower/pull/2166) @NiceAfternoon
+
+### Documentation
+
+- 补充贸易站漏单告警的排查方法，说明如何核对下一单开始计时那一刻的进驻情况。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2277) @ALEXsun0
+- 补充游戏版本更新指引，明确跳过旧热更仓库 MowerHotUpdate。 [PR](https://github.com/ArkMowers/arknights-mower/pull/2165) @ALEXsun0
+
+**Full Changelog**: [v4.1.6-alpha.16...v4.1.6-alpha.17](https://github.com/ArkMowers/arknights-mower/compare/v4.1.6-alpha.16...v4.1.6-alpha.17)
+
 ## 4.1.6-alpha.16 - 2026-11-27
 
 ### New

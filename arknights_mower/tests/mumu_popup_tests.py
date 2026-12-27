@@ -453,7 +453,8 @@ def ui_cli_exit_139(ui_cli, monkeypatch):
     "mode,running",
     [
         ("tap", "main"),
-        ("tap", "pushcore"),
+        ("adb", "pushcore"),
+        ("custom", "pushcore"),
         ("adb", "main"),
         ("custom", "main"),
         ("adb", None),
@@ -475,7 +476,7 @@ def test_ui_dump_exit_139_cannot_block_direct_game_recovery(
 
     expected = (
         responses.custom_command
-        if running is None and mode == "custom"
+        if running != "main" and mode == "custom"
         else responses.start_command
     )
     assert responses.commands.count(expected) == 1
@@ -658,6 +659,24 @@ def test_normal_mumu_desktop_only_taps_the_configured_icon(android):
     assert responses.commands.count(ICON_COMMAND) == 1
 
 
+def test_game_resumes_during_process_query_without_an_icon_tap(android):
+    device, responses, conf = android
+    conf.tap_to_launch_game.mode = "tap"
+    responses.running = "pushcore"
+
+    def run(command):
+        result = responses.run(command)
+        if command.startswith("ps -A "):
+            responses.focus = responses.game_focus
+        return result
+
+    device.client.run.side_effect = run
+    assert device.check_current_focus() is True
+    assert ICON_COMMAND not in responses.commands
+    assert DUMP_COMMAND not in responses.commands
+    assert responses.start_command not in responses.commands
+
+
 def test_game_foreground_confirmed_after_close_returns_without_an_icon_tap(android):
     device, responses, _ = android
 
@@ -725,19 +744,18 @@ def test_direct_launch_preserves_the_selected_non_tap_command(android, mode):
 
 
 @pytest.mark.parametrize("mode", ["tap", "adb", "custom"])
-@pytest.mark.parametrize("running", ["main", "pushcore"])
 @pytest.mark.parametrize(
     "data",
     [b"", b" " * (1024 * 1024 + 1)],
     ids=["empty", "oversized"],
 )
 def test_home_wakeup_restores_running_game_without_reading_launcher_ui(
-    android, mode, running, data
+    android, mode, data
 ):
     device, responses, conf = android
     conf.tap_to_launch_game.mode = mode
     responses.focus = responses.game_focus
-    responses.running = running
+    responses.running = "main"
     responses.dump_override = data
     bound_client = device.client
     original_profile = device.profile.model_copy(deep=True)
@@ -772,14 +790,18 @@ def test_home_wakeup_restores_running_game_without_reading_launcher_ui(
 
 
 @pytest.mark.parametrize("mode", ["adb", "custom"])
+@pytest.mark.parametrize("running", [None, "pushcore"])
 @pytest.mark.parametrize(
     "data",
     [b"", b" " * (1024 * 1024 + 1)],
     ids=["empty", "oversized"],
 )
-def test_stopped_game_direct_recovery_does_not_require_launcher_ui(android, mode, data):
+def test_stopped_game_direct_recovery_does_not_require_launcher_ui(
+    android, mode, running, data
+):
     device, responses, conf = android
     conf.tap_to_launch_game.mode = mode
+    responses.running = running
     responses.dump_override = data
 
     assert device.check_current_focus() is True
@@ -796,9 +818,17 @@ def test_stopped_game_direct_recovery_does_not_require_launcher_ui(android, mode
     device._connect_once.assert_not_called()
 
 
-@pytest.mark.parametrize("entry", ["launch", "check_current_focus"])
-def test_empty_launcher_ui_still_blocks_tap_launch(android, entry):
+@pytest.mark.parametrize(
+    "entry,running",
+    [
+        ("launch", None),
+        ("check_current_focus", None),
+        ("check_current_focus", "pushcore"),
+    ],
+)
+def test_empty_launcher_ui_still_blocks_tap_launch(android, entry, running):
     device, responses, _ = android
+    responses.running = running
     responses.dump_override = b""
 
     with pytest.raises(DeviceRecoveryError):
@@ -905,13 +935,12 @@ def test_recognizer_continues_with_new_frames_after_direct_foreground_restore(an
 
 
 @pytest.mark.parametrize("mode", ["tap", "adb", "custom"])
-@pytest.mark.parametrize("running", ["main", "pushcore"])
 def test_running_game_popup_recovery_keeps_game_and_uses_foreground_restore(
-    android, mode, running
+    android, mode
 ):
     device, responses, conf = android
     conf.tap_to_launch_game.mode = mode
-    responses.running = running
+    responses.running = "main"
     assert device.check_current_focus() is True
     assert CLOSE_COMMAND not in responses.commands
     assert DUMP_COMMAND not in responses.commands
@@ -927,9 +956,11 @@ def test_running_game_popup_recovery_keeps_game_and_uses_foreground_restore(
 
 
 @pytest.mark.parametrize("mode", ["tap", "adb", "custom"])
-def test_stopped_game_popup_recovery_uses_the_saved_launch_mode(android, mode):
+@pytest.mark.parametrize("running", [None, "pushcore"])
+def test_stopped_game_popup_recovery_uses_the_saved_launch_mode(android, mode, running):
     device, responses, conf = android
     conf.tap_to_launch_game.mode = mode
+    responses.running = running
     assert device.check_current_focus() is True
     expected = {
         "tap": ICON_COMMAND,
@@ -938,6 +969,8 @@ def test_stopped_game_popup_recovery_uses_the_saved_launch_mode(android, mode):
     }[mode]
     assert responses.commands.count(CLOSE_COMMAND) == int(mode == "tap")
     assert responses.commands.count(expected) == 1
+    assert responses.commands.count(responses.start_command) == int(mode == "adb")
+    assert not any("force-stop" in command for command in responses.commands)
     if mode == "tap":
         assert responses.commands.index(CLOSE_COMMAND) < responses.commands.index(
             expected

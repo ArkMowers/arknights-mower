@@ -62,7 +62,7 @@ async function test_maa() {
         return
       }
     }
-    maa_msg.value = data.message || '测试失败，请检查MAA日志！'
+    maa_msg.value = data.message || '测试失败，请检查 MAA 日志'
   } catch (error) {
     maa_msg.value = `测试失败：${error.message}`
   } finally {
@@ -125,7 +125,7 @@ onUnmounted(() => {
       <template v-else>
         <SettingsRow
           label="MAA 目录"
-          description="@app/MAA 表示 Mower 全局数据目录中的 MAA，所有实例共用，更新 Mower 时保留；也可以选择自己安装的 MAA。"
+          description="默认目录 @app/MAA 位于全局数据目录，所有实例共用。更新 Mower 时保留。"
         >
           <n-input-group>
             <n-input
@@ -136,10 +136,7 @@ onUnmounted(() => {
             <n-button @click="select_maa_dir">浏览</n-button>
           </n-input-group>
         </SettingsRow>
-        <SettingsRow
-          label="连接配置"
-          description="MAA 连接模拟器时使用的预设，通常选择与模拟器同名的一项。"
-        >
+        <SettingsRow label="连接配置" description="建议选择与模拟器同名的预设。">
           <n-select
             v-model:value="maa_conn_preset"
             :options="maa_conn_presets"
@@ -148,10 +145,7 @@ onUnmounted(() => {
           />
           <n-button aria-label="刷新连接配置" @click="get_maa_conn_presets">刷新</n-button>
         </SettingsRow>
-        <SettingsRow
-          label="触控模式"
-          description="MAA 点击屏幕的方式。maatouch 最常用；点击没有反应时再换其他方式。"
-        >
+        <SettingsRow label="触控模式" description="建议使用 maatouch。点击无响应时可切换模式。">
           <n-select
             v-model:value="maa_touch_option"
             :options="maa_touch_options"
@@ -160,7 +154,7 @@ onUnmounted(() => {
             class="maa-touch"
           />
         </SettingsRow>
-        <SettingsRow label="检查连接" description="用当前设置启动一次 MAA，确认它能连上模拟器。">
+        <SettingsRow label="检查连接" description="按当前设置启动 MAA，测试与模拟器的连接。">
           <n-button :loading="maa_testing" :disabled="maa_testing" @click="test_maa">
             测试连接
           </n-button>
@@ -171,24 +165,23 @@ onUnmounted(() => {
       </template>
     </SettingsGroup>
 
-    <SettingsGroup anchor="maa-theme" title="日常结束后">
+    <SettingsGroup anchor="maa-theme" title="游戏主题">
       <SettingsRow>
         <template #label>
           日常任务结束后恢复主题
           <help-text label="恢复主题说明" :max-width="420">
-            大型任务结束后不切换主题；手动停止、异常退出或调度时间不足时跳过。
+            大型任务不切换主题。手动停止、异常退出或调度时间不足时跳过。
           </help-text>
         </template>
         <template #description>
-          本轮 MAA 日常任务结束后、休息前，把游戏主界面切换回指定的主题。需要 MAA v6.17.3
-          或更高版本。
+          休息前切换至指定的游戏主界面主题。需要 MAA v6.17.3 或更高版本。
         </template>
         <n-switch v-model:value="maa_restore_theme_enable" aria-label="日常任务结束后恢复主题" />
       </SettingsRow>
       <SettingsRow
         v-if="maa_restore_theme_enable"
         label="目标主题"
-        description="列表包含国服游戏主题，请选择账号已解锁的主题；清空后不恢复。"
+        description="请选择账号已解锁的国服主题。留空时不恢复。"
       >
         <n-select
           :value="maa_restore_theme || null"

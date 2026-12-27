@@ -73,6 +73,52 @@ class DeviceShutdownTests(unittest.TestCase):
             wait.assert_called_once()
             cancel.assert_not_called()
 
+    def test_legacy_android_update_waits_for_order_and_keeps_reservation(self):
+        from arknights_mower import __main__ as main
+        from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
+
+        order = SchedulerTask(task_type=TaskTypes.RUN_ORDER)
+        scheduler = SimpleNamespace(task=order, sleeping=False)
+        self.server.mower_thread = Mock(is_alive=lambda: True)
+        stop = self.server.stop.__wrapped__
+        with (
+            patch.object(main, "base_scheduler", scheduler),
+            patch.object(self.server, "_wait_mower_stop", return_value=True) as wait,
+            patch.object(self.server, "_cancel_scheduled_start") as cancel,
+        ):
+            self.assertEqual(
+                stop(user_requested=False, preserve_scheduled_start=True), "false"
+            )
+            self.assertFalse(config.stop_mower.is_set())
+            wait.assert_not_called()
+            scheduler.sleeping = True
+            self.assertEqual(
+                stop(user_requested=False, preserve_scheduled_start=True), "true"
+            )
+            self.assertTrue(config.stop_mower.is_set())
+            wait.assert_called_once()
+            cancel.assert_not_called()
+
+    def test_confirmed_restart_stops_active_order_without_cancelling_reservation(self):
+        with (
+            self.server.app.test_request_context(headers=self.headers),
+            patch(
+                "arknights_mower.utils.software_update.running_trade_order",
+                return_value=True,
+            ),
+            patch.object(self.server, "_wait_mower_stop", return_value=True) as wait,
+            patch.object(self.server, "_cancel_scheduled_start") as cancel,
+        ):
+            self.assertEqual(
+                self.server.stop(
+                    user_requested=False, for_update=True, force_restart=True
+                ),
+                "true",
+            )
+            self.assertTrue(config.stop_mower.is_set())
+            wait.assert_called_once()
+            cancel.assert_not_called()
+
     def test_process_exit_rejects_new_and_scheduled_starts(self):
         shutdown = Shutdown()
         shutdown.request("tray")

@@ -19,6 +19,7 @@ from arknights_mower.utils.device.mumu12ipc.paths import (
     renderer_candidates,
     resolve_mumu_paths,
 )
+from arknights_mower.utils.device.mumu_app import MuMuApp
 from arknights_mower.utils.device.native_capture import bottom_up_to_rgb
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.update_runtime import hidden_console_options
@@ -31,22 +32,33 @@ class MuMuIpcError(RuntimeError):
         super().__init__(message)
 
 
-def bind_display(dll, connection: int, package: str = "") -> int:
-    """Return this instance's render display; a package binding is a fallback.
-
-    The renderer resolves a display per package, so binding the game package
-    failed with -1 whenever that app was not rendering, even while the emulator
-    displayed fine. The instance's own display is 0 and serves both capture and
-    input, so the emulator alone keeps the IPC channel usable.
-    """
-    whole = dll.nemu_get_display_id(connection, b"", 0)
-    if whole >= 0:
-        return whole
+def bind_display(
+    dll, connection: int, package: str | MuMuApp = "", *, require_game: bool = False
+) -> int:
+    """优先使用游戏所在的显示屏，游戏未渲染时仍可连接模拟器。"""
+    if isinstance(package, MuMuApp):
+        display = dll.nemu_get_display_id(
+            connection, package.package.encode(), package.index
+        )
+        if display <= 0:
+            raise MuMuIpcError(
+                f"MuMu 应用编号 {package.index} 的独立显示屏不可用，请检查后台保活和游戏窗口。",
+                return_code=display,
+            )
+        return display
     bound = -1
     if package:
         bound = dll.nemu_get_display_id(connection, package.encode("utf-8"), 0)
         if bound >= 0:
             return bound
+    if require_game:
+        raise MuMuIpcError(
+            f"MuMu IPC 无法确定游戏显示屏，未发送输入：原生返回码 {bound}",
+            return_code=bound,
+        )
+    whole = dll.nemu_get_display_id(connection, b"", 0)
+    if whole >= 0:
+        return whole
     raise MuMuIpcError(
         f"MuMu IPC 获取 Display ID 失败：实例显示 {whole}，游戏包 {bound}；"
         "请确认实例已启动并完成渲染后重试。",
@@ -361,7 +373,7 @@ class MuMu12IPC:
 
     def get_display_id(self):
         """
-        Bind the instance display; the configured package stays a fallback.
+        Bind the game display when available.
         """
         self._display_id = bind_display(self._dll, self._conn, config.conf.APPNAME)
         logger.debug(f"Display bound: id={self._display_id}")

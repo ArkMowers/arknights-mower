@@ -1,5 +1,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import SettingsChoice from '@/components/SettingsChoice.vue'
+import SettingsGroup from '@/configuration/kit/SettingsGroup.vue'
+import SettingsRow from '@/configuration/kit/SettingsRow.vue'
+import '@/styles/updates.css'
 import { managerCall } from './bridge'
 
 const props = defineProps({ api: { type: Object, required: true }, disabled: Boolean })
@@ -10,6 +14,7 @@ const checked = ref(null)
 const confirmation = ref(null)
 const job = ref({ status: 'idle' })
 const busy = ref(false)
+defineExpose({ busy: computed(() => busy.value) })
 const error = ref('')
 const running = computed(() => job.value.status === 'running')
 const blocked = computed(() => !info.value || info.value.blockers.length > 0)
@@ -105,37 +110,69 @@ onUnmounted(() => {
 
 <template>
   <div class="software-update" :aria-busy="busy">
-    <p class="description">
-      更新此安装目录下的 Mower，并重启管理器及原本运行的实例。实例 Web 中仍可使用原有软件更新功能。
-    </p>
     <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
     <n-alert v-for="message in info?.blockers || []" :key="message" type="warning">{{
       message
     }}</n-alert>
-    <p>
-      当前版本：{{ info?.version || '—'
-      }}<span v-if="info"
-        >（{{ info.deployment === 'source' ? '源码部署' : 'Release 独立包' }}）</span
+    <SettingsGroup>
+      <div class="settings-block update-card">
+        <div class="update-overview">
+          <div class="update-installed">
+            <span class="update-caption">当前版本</span>
+            <strong class="update-version">{{ info?.version || '—' }}</strong>
+            <span v-if="info" class="update-caption">{{
+              info.deployment === 'source' ? '源码部署' : 'Release 独立包'
+            }}</span>
+          </div>
+          <div class="update-actions">
+            <n-button :disabled="busy" @click="load">刷新状态</n-button>
+            <n-button
+              :loading="busy"
+              :disabled="busy || running || disabled || !info"
+              @click="check"
+              >检查更新</n-button
+            >
+            <n-button
+              type="primary"
+              :disabled="busy || running || disabled || blocked || !checked?.available"
+              @click="requestInstall"
+              >下载并安装</n-button
+            >
+            <n-button v-if="running && job.cancellable" :disabled="busy" @click="cancel"
+              >取消更新</n-button
+            >
+          </div>
+        </div>
+        <div v-if="checked" class="update-status" role="status">
+          <n-tag size="small" :bordered="false" :type="checked.available ? 'warning' : 'success'">
+            {{ checked.available ? '可更新' : '已与渠道一致' }}
+          </n-tag>
+          <span>目标版本 {{ checked.version }}</span>
+          <span v-if="checked.message" class="update-caption">{{ checked.message }}</span>
+        </div>
+      </div>
+      <SettingsRow
+        label="本次更新渠道"
+        :description="channels.find((item) => item.value === channel)?.description"
       >
-    </p>
-    <n-form label-placement="top">
-      <n-form-item label="本次更新渠道">
-        <n-select
+        <SettingsChoice
+          label="本次更新渠道"
           v-model:value="channel"
           :options="channels"
           :disabled="busy || running || disabled || !info"
-          :consistent-menu-width="false"
         />
-      </n-form-item>
-      <p class="description">{{ channels.find((item) => item.value === channel)?.description }}</p>
-      <n-checkbox v-model:checked="background" :disabled="busy || running || disabled"
-        >更新后后台静默重启</n-checkbox
+      </SettingsRow>
+      <SettingsRow
+        label="更新后后台静默重启"
+        description="安装更新后，管理器和此安装目录下原本运行的实例都会重启。"
       >
-    </n-form>
-    <n-alert v-if="checked" :type="checked.available ? 'info' : 'success'" role="status">
-      目标版本：{{ checked.version }}；{{ checked.available ? '可更新' : '已与渠道一致' }}
-      <p v-if="checked.message">{{ checked.message }}</p>
-    </n-alert>
+        <n-switch
+          aria-label="更新后后台静默重启"
+          v-model:value="background"
+          :disabled="busy || running || disabled"
+        />
+      </SettingsRow>
+    </SettingsGroup>
     <n-alert
       v-if="job.status !== 'idle'"
       :type="job.status === 'failed' ? 'error' : 'info'"
@@ -146,21 +183,6 @@ onUnmounted(() => {
         更新程序会暂时关闭此窗口，完成后恢复管理器和原本运行的实例。
       </p>
     </n-alert>
-    <div class="actions">
-      <n-button :disabled="busy" @click="load">刷新状态</n-button>
-      <n-button :loading="busy" :disabled="busy || running || disabled || !info" @click="check"
-        >检查更新</n-button
-      >
-      <n-button
-        type="primary"
-        :disabled="busy || running || disabled || blocked || !checked?.available"
-        @click="requestInstall"
-        >下载并安装</n-button
-      >
-      <n-button v-if="running && job.cancellable" :disabled="busy" @click="cancel"
-        >取消更新</n-button
-      >
-    </div>
     <n-modal
       :show="!!confirmation"
       preset="dialog"
@@ -179,7 +201,7 @@ onUnmounted(() => {
     >
       将安装 {{ confirmation?.version }}，并重启管理器及同一安装目录下的
       {{ info?.instances.length || 0 }}
-      个运行实例。原本运行中的实例保留已保存的心情、位置和任务队列继续运行；安装失败时尝试恢复原版本。
+      个运行实例。原本运行中的实例保留已保存的心情、位置和任务队列继续运行。安装失败时尝试恢复原版本。
     </n-modal>
   </div>
 </template>
@@ -189,16 +211,5 @@ onUnmounted(() => {
   min-width: 0;
   display: grid;
   gap: 12px;
-}
-.description {
-  color: #666;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 </style>

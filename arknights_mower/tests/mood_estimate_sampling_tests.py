@@ -1,18 +1,15 @@
 """Cached room reads must not turn estimated mood into another measured sample."""
 
-import sys
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
-sys.modules.setdefault("arknights_mower.utils.skland", MagicMock())
-
-from arknights_mower.solvers import base_schedule as base  # noqa: E402
-from arknights_mower.solvers import record  # noqa: E402
-from arknights_mower.utils import config, operators  # noqa: E402
-from arknights_mower.utils.plan import Plan, PlanConfig, Room  # noqa: E402
+from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers import record
+from arknights_mower.utils import config, operators
+from arknights_mower.utils.plan import Plan, PlanConfig, Room
 
 
 @pytest.fixture

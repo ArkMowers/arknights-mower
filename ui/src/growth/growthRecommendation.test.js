@@ -328,3 +328,96 @@ describe('剩余比例与排序', () => {
     ])
   })
 })
+
+describe('值得练排序的样本与同分处理', () => {
+  function card(name, skillRate, moduleRate = null) {
+    return {
+      operator: operator({
+        name,
+        recommendations: [{ skill_index: '0', current_level: 1 }],
+        modules: [{ id: 'mod', current_level: 0, max_level: 3 }]
+      }),
+      survey: {
+        skills: [{ index: 0, rate: skillRate }],
+        modules: [{ id: 'mod', rate: moduleRate }]
+      }
+    }
+  }
+
+  it('零比例排在缺样本之前，专三率和模组解锁率分别排除已练完的目标', () => {
+    const a = card('阿', 99, 0)
+    const b = card('白', 0, 99)
+    a.operator.recommendations[0].current_level = 3
+    b.operator.modules[0].current_level = 3
+    expect(sortRecommendedCards([a, b])).toEqual([b, a])
+    expect(sortRecommendedCards([b, a], 'module')).toEqual([a, b])
+    expect(hasRemainingTarget(a.operator)).toBe(true)
+    a.operator.modules[0].current_level = 3
+    expect(hasRemainingTarget(a.operator)).toBe(false)
+  })
+
+  it('等级相同时优先比较默认推荐比例，稀有度相同时先按中文名称排列', () => {
+    const a = card('阿', 10, 90)
+    const b = card('白', null, 70)
+    const c = card('白', 80)
+    const cards = [b, a, c]
+    expect(sortRecommendedCards(cards, 'level')).toEqual([c, b, a])
+    expect(sortRecommendedCards(cards, 'rarity')).toEqual([a, c, b])
+    expect(compareRecommendedCards(b, a, 'level')).toBeLessThan(0)
+    expect(compareRecommendedCards(b, a, 'rarity')).toBeGreaterThan(0)
+    expect(cards).toEqual([b, a, c])
+  })
+
+  it('每次排序独立读取练度和样本，完全相同时保留输入顺序及卡片引用', () => {
+    const a = card('白', 80)
+    const b = card('白', 60)
+    const cards = [b, a]
+    expect(sortRecommendedCards(cards)[0]).toBe(a)
+    b.survey.skills[0].rate = 80
+    expect(sortRecommendedCards(cards)[0]).toBe(b)
+    b.operator.recommendations[0].current_level = 3
+    expect(sortRecommendedCards(cards)[0]).toBe(a)
+    expect(sortRecommendedCards([])).toEqual([])
+  })
+
+  it('技能名缺失时沿用快照和序数，公开比例为零仍可推荐', () => {
+    const op = operator({
+      skill_names: ['旧名', '二技能真名'],
+      recommendations: [
+        { skill_index: 0, skill_name: '新名', current_level: 1 },
+        { skill_index: 1, current_level: 2 },
+        { skill_index: 2, current_level: 0 }
+      ]
+    })
+    const sample = { skills: [{ index: 2, rate: 0 }] }
+    expect(remainingSkillTargets(op, sample).map((row) => row.name)).toEqual([
+      '新名',
+      '二技能真名',
+      '三技能'
+    ])
+    expect(recommendedTarget(op, sample)).toMatchObject({ index: 2, rate: 0 })
+  })
+
+  it('一次排序中每张卡片的单项比例最多读取一次', () => {
+    let reads = 0
+    const cards = [15, 75, 45, 10, 60].map((rate) => {
+      const entry = card(String(rate), rate)
+      entry.survey.skills[0] = {
+        index: 0,
+        get rate() {
+          reads++
+          return rate
+        }
+      }
+      return entry
+    })
+    expect(sortRecommendedCards(cards).map((entry) => entry.operator.name)).toEqual([
+      '75',
+      '60',
+      '45',
+      '15',
+      '10'
+    ])
+    expect(reads).toBeLessThanOrEqual(cards.length)
+  })
+})

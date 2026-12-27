@@ -16,6 +16,10 @@ CLOSE_SYSTEM_DIALOGS = "am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALO
 CLOSE_SYSTEM_UI = "input tap 959 565"
 SYSTEM_UI_ANR = "Application Not Responding: com.android.systemui"
 LAUNCHER = "com.mumu.launcher/com.mumu.launcher.Launcher"
+MUMU_FOCUS_COMMAND = (
+    "dumpsys window | grep -E "
+    "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId='"
+)
 SDK_COMMAND = "getprop ro.build.version.sdk"
 USER_COMMAND = "am get-current-user"
 GLOBAL_CONFIG_COMMAND = "dumpsys activity activities 2>/dev/null | grep mGlobalConfig"
@@ -62,6 +66,8 @@ class SystemUiRecoveryResponses:
         self.include_color_scheme = True
         self.ui_states = None
         self.focus_before_click = None
+        self.mumu_display = 0
+        self.mumu_other_display = None
         self.cancel_after_dump = False
         self.dump_error = None
         self.focus = SYSTEM_UI_ANR
@@ -154,7 +160,7 @@ class SystemUiRecoveryResponses:
             if self.cancel_after_dump:
                 config.stop_mower.set()
             return data
-        if command == "dumpsys window | grep mCurrentFocus":
+        if command in ("dumpsys window | grep mCurrentFocus", MUMU_FOCUS_COMMAND):
             if self.launch_started and self.game_wait_error is not None:
                 raise self.game_wait_error
             if (
@@ -169,7 +175,22 @@ class SystemUiRecoveryResponses:
                 and self.clock[0] >= self.after_launch_ready_at
             ):
                 self.focus = self.game_focus
-            return f"mCurrentFocus=Window{{123 u0 {self.focus}}}\n".encode()
+            focus = f"mCurrentFocus=Window{{123 u0 {self.focus}}}\n"
+            if command == MUMU_FOCUS_COMMAND:
+                if self.mumu_display is None:
+                    return focus.encode()
+                other = ""
+                if self.mumu_other_display is not None:
+                    other = (
+                        f"  Display: mDisplayId={self.mumu_other_display} rootTasks=1\n"
+                        "  mCurrentFocus=null\n"
+                    )
+                return (
+                    f"{other}  Display: mDisplayId={self.mumu_display} rootTasks=1\n"
+                    f"  {focus}"
+                    f"  mTopFocusedDisplayId={self.mumu_display}\n"
+                ).encode()
+            return focus.encode()
         if command == "pidof com.android.systemui":
             if not self.close_sent:
                 return self.old_pid
@@ -257,6 +278,55 @@ def test_system_ui_close_clicks_only_verified_error_dialog(system_ui_recovery):
     assert UI_DUMP_COMMAND not in [
         call.args[0] for call in device.client.run.call_args_list
     ]
+
+
+@pytest.mark.parametrize(
+    "title", [SYSTEM_UI_ANR, "Application Error: com.android.systemui"]
+)
+@pytest.mark.parametrize("display,other", [(2, 0), (0, 2), (2, None), (None, None)])
+def test_mumu_system_ui_requires_one_confirmed_default_display(
+    system_ui_recovery, title, display, other
+):
+    device, responses, _ = system_ui_recovery
+    device._profile.preset_id = "windows.mumu12"
+    responses.focus = title
+    responses.mumu_display = display
+    responses.mumu_other_display = other
+
+    with pytest.raises(DeviceRecoveryError, match="显示屏"):
+        device.check_current_focus()
+
+    assert UI_DUMP_COMMAND not in responses.commands
+    assert not any(
+        command.startswith(("input ", "am start")) for command in responses.commands
+    )
+    device._connect_once.assert_not_called()
+
+
+@pytest.mark.parametrize("change_display", [False, True])
+def test_mumu_system_ui_rechecks_display_after_hierarchy(
+    system_ui_recovery, change_display
+):
+    device, responses, _ = system_ui_recovery
+    device._profile.preset_id = "windows.mumu12"
+
+    def dump(args):
+        data = responses.run(args[1])
+        if change_display:
+            responses.mumu_display = 2
+        return data
+
+    device.client.cmd.side_effect = dump
+    if change_display:
+        with pytest.raises(DeviceRecoveryError, match="显示屏"):
+            device.check_current_focus()
+        assert not any(
+            command.startswith(("input ", "am start")) for command in responses.commands
+        )
+    else:
+        assert device.check_current_focus()
+        assert responses.commands.count(CLOSE_SYSTEM_UI) == 1
+    assert responses.commands.count(UI_DUMP_COMMAND) == 1
 
 
 def test_system_ui_close_waits_for_initially_disabled_button(system_ui_recovery):

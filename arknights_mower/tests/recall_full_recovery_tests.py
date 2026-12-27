@@ -1,5 +1,6 @@
 """普通救急召回支撑实际完整回班，既有事件不能替代恢复交接。"""
 
+import threading
 from copy import deepcopy
 from datetime import datetime, timedelta
 from unittest.mock import Mock
@@ -9,6 +10,7 @@ import pytest
 from arknights_mower.tests import exhaust_replacement_tests
 from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
 from arknights_mower.utils import (
+    calculated_mood,
     config,
     recall_estimates,
     replacement_coordination,
@@ -79,6 +81,47 @@ def admitted_recall(solver):
         [{"room_2_2": ["苍苔"], "contact": ["絮雨"]}]
     )
     return solver._coordination_admission(supported, ["机械师"])
+
+
+def test_successful_recall_rechecks_endurance_only_on_new_projection(
+    recall, monkeypatch
+):
+    solver, _, calculated = recall
+    set_recalled_mood(solver, 12, calculated=calculated)
+    sustain = Mock(wraps=recall_can_sustain)
+    monkeypatch.setattr(replacement_coordination, "recall_can_sustain", sustain)
+
+    plan = solver._plan_exhaust_support(["机械师"])
+    assert plan and plan["room_2_2"] == ["苍苔"]
+    assert sustain.call_count == 1
+
+    set_recalled_mood(solver, 1, calculated=calculated)
+    assert not solver._coordination_support_valid(plan, ["机械师"])
+    assert sustain.call_count == 2
+
+
+def test_return_preview_only_checks_group_once_per_instant(recall, monkeypatch):
+    from arknights_mower.utils import group_recovery
+
+    solver, _, calculated = recall
+    data = solver.op_data
+    set_recalled_mood(solver, 12, calculated=calculated)
+    data.group_recovery_full_members["感知"] = ["苍苔", "絮雨"]
+    task = SchedulerTask(
+        time=NOW,
+        task_plan={"room_2_2": ["苍苔"], "contact": ["絮雨"]},
+        task_type=TaskTypes.SHIFT_ON,
+    )
+    deadline = Mock(wraps=group_recovery.group_recovery_deadline)
+    monkeypatch.setattr(group_recovery, "group_recovery_deadline", deadline)
+    ready = replacement_coordination.ordinary_return_ready_time(
+        data, task, now=NOW, recovery_rates={"苍苔": 3, "絮雨": 3}
+    )
+    assert ready is not None and ready > NOW
+    checks = [(call.args[1], call.kwargs["now"]) for call in deadline.call_args_list]
+    assert ("感知", NOW) in checks
+    assert ("感知", ready) in checks
+    assert len(checks) == len(set(checks))
 
 
 @pytest.mark.parametrize("kind", ["order", "replacement", "patrol"])
@@ -526,4 +569,41 @@ def test_return_endpoint_obeys_recovery_gate_and_known_zero_rate(
             request_names=["机械师"],
         )
         is allowed
+    )
+
+
+def test_ordinary_recall_keeps_direct_owner_after_backup_cover_change(recall):
+    solver, _, calculated = recall
+    data = solver.op_data
+    set_recalled_mood(solver, 12, calculated=calculated)
+    data.operators["苍苔"].replacement = ["结城理"]
+    data.plan["room_2_2"][0].replacement = ["结城理"]
+    plan = {"room_2_2": ["苍苔"], "contact": ["絮雨"]}
+    assert solver._coordination_support_valid(plan, ["机械师"])
+    assert solver._plan_exhaust_support(["机械师"]) == plan
+
+
+@pytest.mark.parametrize("recall", [True], indirect=True)
+@pytest.mark.parametrize("rate", [0, -0.5])
+def test_calculated_work_without_drain_can_sustain_recall(recall, monkeypatch, rate):
+    solver, _, _ = recall
+    set_recalled_mood(solver, 12, calculated=True)
+    monkeypatch.setattr(calculated_mood, "_runtime", threading.local())
+    original = calculated_mood._roster_rates
+
+    def rates(payload):
+        result = original(payload)
+        if any(
+            "苍苔" in room["roster"] and not key.startswith("dormitory_")
+            for key, room in payload["rooms"].items()
+        ):
+            return {**result, "rates": {**result["rates"], "苍苔": rate}}
+        return result
+
+    monkeypatch.setattr(calculated_mood, "_roster_rates", rates)
+    admitted = admitted_recall(solver)
+    assert admitted.calculated_mood_rates(NOW)["苍苔"] == rate
+    assert admitted.operators["苍苔"].predict_exhaust(NOW) == NOW + timedelta(hours=24)
+    assert recall_can_sustain(
+        solver.op_data, admitted, ["苍苔", "絮雨"], ["机械师"], now=NOW
     )

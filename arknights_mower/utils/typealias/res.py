@@ -65,6 +65,7 @@ Res = Literal[
     "infra_oru_complete",
     "infra_overview",
     "infra_overview_in",
+    "infra_resting",
     "infra_todo",
     "infra_trust_complete",
     "loading",

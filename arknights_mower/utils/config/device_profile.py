@@ -98,6 +98,7 @@ class DeviceProfile(BaseModel):
     instance_uuid: str = ""
     topology_fingerprint: str = ""
     last_serial: str = ""
+    mumu_app_index: int | None = Field(default=None, strict=True, ge=0, le=2147483638)
     mumu_manual_serial: str = ""
     mumu_created_timestamp: str = ""
     game_package: GamePackage = "com.hypergryph.arknights"
@@ -130,6 +131,10 @@ class DeviceProfile(BaseModel):
             self.touch_backend == "mumu_ipc"
         ):
             raise ValueError("MuMu IPC 必须同时用于截图与触控")
+        if self.mumu_app_index is not None and (
+            self.preset_id != "windows.mumu12" or self.screenshot_backend != "mumu_ipc"
+        ):
+            raise ValueError("应用分身仅支持 Windows MuMu 12 的 MuMu IPC 截图与触控")
         if self.mumu_manual_serial and self.preset_id != "windows.mumu12":
             raise ValueError("手动 MuMu 连接地址仅适用于 MuMu 12")
         if self.mumu_manual_serial and self.screenshot_backend == "mumu_ipc":

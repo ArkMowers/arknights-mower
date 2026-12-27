@@ -2,7 +2,6 @@
 
 import copy
 import pickle
-import sys
 from datetime import datetime, timedelta
 from threading import Event
 from unittest.mock import MagicMock
@@ -180,8 +179,7 @@ def test_unrelated_waiting_work_preserves_order_and_identity():
 
 
 @pytest.fixture
-def mower_module(monkeypatch):
-    monkeypatch.setitem(sys.modules, "arknights_mower.utils.skland", MagicMock())
+def mower_module():
     from arknights_mower import __main__ as mower
 
     return mower

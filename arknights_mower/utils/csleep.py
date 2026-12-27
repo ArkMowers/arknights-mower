@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 
-from arknights_mower.utils import config
 from arknights_mower.utils.operation_timing import timed_step
 
 
@@ -27,7 +26,12 @@ def cancellation_scope(cancelled: Callable[[], bool]):
 
 
 def check_cancelled():
-    cancelled = _cancelled.get() or config.stop_mower.is_set
+    cancelled = _cancelled.get()
+    if not cancelled:
+        # 仅默认停止信号依赖配置，避免计算设备超时时触发配置迁移。
+        from arknights_mower.utils import config
+
+        cancelled = config.stop_mower.is_set
     if cancelled():
         raise MowerExit
 

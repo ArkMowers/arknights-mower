@@ -630,7 +630,14 @@ class DesktopStartupTests(unittest.TestCase):
                 server.start.assert_called_once_with("0", automatic=True)
 
     def launch_during_maintenance(
-        self, kind, *, cancel=None, handoff=False, waits=1, result="success"
+        self,
+        kind,
+        *,
+        cancel=None,
+        handoff=False,
+        waits=1,
+        result="success",
+        rolling=False,
     ):
         import server as task_server
         from arknights_mower.utils import crash_recovery
@@ -716,7 +723,8 @@ class DesktopStartupTests(unittest.TestCase):
                 (task_server, "config", config),
                 (task_server, "mower_thread", None),
                 (task_server, "shutdown", SimpleNamespace(closing=False)),
-                (task_server, "active_job", lambda: False),
+                (task_server, "active_job", lambda: rolling),
+                (task_server, "rolling_tasks_allowed", lambda: rolling),
                 (task_server, "get_path", Mock()),
                 (task_server, "load_state", Mock(return_value={})),
                 (task_server, "Thread", Mock(return_value=worker)),
@@ -738,6 +746,15 @@ class DesktopStartupTests(unittest.TestCase):
             configure_startup=configure,
         )
         return events, server, outcome
+
+    def test_rolling_restart_admits_real_task_during_update(self):
+        with patch.object(
+            runtime, "rolling_tasks_allowed", return_value=True
+        ) as allowed:
+            _, server, outcome = self.launch_during_maintenance("core", rolling=True)
+        allowed.assert_called()
+        server.start.assert_called_once_with("3", automatic=True)
+        outcome["worker"].start.assert_called_once()
 
     def test_update_restart_waits_for_maintenance_before_real_task_admission(self):
         for kind in ("core", "maa_resource", "resource"):

@@ -822,6 +822,97 @@ describe('shared base report mode preference', () => {
   })
 })
 
+describe('Christmas decoration preference', () => {
+  it('reads older instances as automatic and saves only the requested change', async () => {
+    const { store } = createStore()
+    expect(await store.setChristmasMode('on')).toBe(false)
+    axios.get.mockResolvedValueOnce({
+      data: { software_version_display: 'version', halloween_mode: 'off' }
+    })
+    await store.load()
+    expect(store.christmasMode).toBe('auto')
+    for (const invalid of [null, true, 1, 'ON', ['off']]) {
+      expect(await store.setChristmasMode(invalid)).toBe(false)
+    }
+    expect(await store.setChristmasMode('auto')).toBe(true)
+    expect(axios.put).not.toHaveBeenCalled()
+    expect(await store.setChristmasMode('on')).toBe(true)
+    expect(axios.put).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/\/gui\/appearance$/),
+      { christmas_mode: 'on' },
+      { timeout: 5000 }
+    )
+    expect(store.halloweenMode).toBe('off')
+  })
+
+  it('locks all appearance edits until a valid Christmas preference is read', async () => {
+    const { store } = createStore()
+    axios.get.mockResolvedValueOnce({
+      data: { software_version_display: 'channel', halloween_mode: 'on', christmas_mode: false }
+    })
+    expect(await store.load()).toBe(false)
+    expect(store.christmasError).toContain('读取失败')
+    expect(store.displayDisabled).toBe(true)
+    expect(store.halloweenMode).toBe('auto')
+    expect(store.softwareVersionDisplay).toBe('version')
+    axios.get.mockResolvedValueOnce({
+      data: { software_version_display: 'version', christmas_mode: 'off' }
+    })
+    expect(await store.retryChristmasMode()).toBe(true)
+    expect(store.christmasError).toBe('')
+    expect(store.christmasMode).toBe('off')
+    expect(axios.put).not.toHaveBeenCalled()
+  })
+
+  it('switches the forced decoration in one write, rolls back both and retries', async () => {
+    const { store } = createStore()
+    axios.get.mockResolvedValueOnce({
+      data: { software_version_display: 'version', halloween_mode: 'on', christmas_mode: 'off' }
+    })
+    await store.load()
+    const save = deferred()
+    axios.put.mockReturnValueOnce(save.promise)
+    const pending = store.setChristmasMode('on')
+    expect(store.christmasSaving).toBe(true)
+    expect(store.christmasMode).toBe('on')
+    expect(store.halloweenMode).toBe('auto')
+    expect(await store.setHalloweenMode('on')).toBe(false)
+    expect(await store.setBaseReportMode('stock')).toBe(false)
+    save.resolve({ data: { christmas_mode: 'on' } })
+    expect(await pending).toBe(false)
+    expect(store.christmasMode).toBe('off')
+    expect(store.halloweenMode).toBe('on')
+    expect(store.christmasError).toContain('已恢复原来的显示')
+    axios.put.mockResolvedValueOnce({ data: { christmas_mode: 'on', halloween_mode: 'auto' } })
+    expect(await store.retryChristmasMode()).toBe(true)
+    expect(store.christmasError).toBe('')
+    expect(store.christmasMode).toBe('on')
+    expect(store.halloweenMode).toBe('auto')
+    axios.put.mockResolvedValueOnce({ data: { christmas_mode: 'auto', halloween_mode: 'on' } })
+    expect(await store.setHalloweenMode('on')).toBe(true)
+    expect(store.christmasMode).toBe('auto')
+    expect(store.halloweenMode).toBe('on')
+    expect(axios.put.mock.calls.map(([, body]) => body)).toEqual([
+      { christmas_mode: 'on' },
+      { christmas_mode: 'on' },
+      { halloween_mode: 'on' }
+    ])
+  })
+
+  it('keeps a holiday disabled when another page has since turned it off', async () => {
+    const { store } = createStore()
+    axios.get.mockResolvedValueOnce({
+      data: { software_version_display: 'version', halloween_mode: 'on', christmas_mode: 'auto' }
+    })
+    await store.load()
+    axios.put.mockResolvedValueOnce({ data: { halloween_mode: 'off', christmas_mode: 'on' } })
+    expect(await store.setChristmasMode('on')).toBe(true)
+    expect(axios.put.mock.calls[0][1]).toEqual({ christmas_mode: 'on' })
+    expect(store.halloweenMode).toBe('off')
+    expect(store.christmasMode).toBe('on')
+  })
+})
+
 describe('shared Halloween decoration preference', () => {
   it('defaults to automatic mode and disables writes until the initial read succeeds', async () => {
     const { store } = createStore()

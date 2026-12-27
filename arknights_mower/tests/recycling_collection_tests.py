@@ -2,7 +2,6 @@
 
 import shutil
 import sqlite3
-import sys
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from datetime import datetime
@@ -16,10 +15,8 @@ import cv2
 import numpy as np
 import pytest
 
-with pytest.MonkeyPatch.context() as import_patch:
-    import_patch.setitem(sys.modules, "arknights_mower.utils.skland", Mock())
-    from arknights_mower.solvers import base_mixin, base_schedule, record
-    from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers import base_mixin, base_schedule, record
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 from arknights_mower.utils import recycling
 from arknights_mower.utils.recognize import Recognizer
 from arknights_mower.utils.scene import Scene

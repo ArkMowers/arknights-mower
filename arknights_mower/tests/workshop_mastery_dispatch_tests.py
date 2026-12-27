@@ -82,7 +82,9 @@ def crafting(tmp_path, monkeypatch):
         ],
     }
     monkeypatch.setattr(
-        mastery_recommendation, "get_mastery_recommendations", lambda: recommendations
+        mastery_recommendation,
+        "get_mastery_recommendations",
+        lambda *, for_dispatch=False: recommendations,
     )
     monkeypatch.setattr(
         "arknights_mower.utils.mastery_support_data.trainee_schedule_conflict",

@@ -1,9 +1,11 @@
 ---
 name: mower-riic
-description: 维护 Mower AI 基建知识、现有排班只读检查、排班收益演算或收益图片导入导出时使用；不用于与这些功能无关的普通调度修复。
+description: 分析贸易站跑单日志、截图、漏单告警或误报，维护 Mower AI 基建知识、现有排班只读检查、排班收益演算或收益图片导入导出时使用。
 ---
 
 # Mower RIIC
+
+排查跑单时，按[跑单诊断](references/run-order.md)核对同一贸易站的两笔订单。上一单完成时，本次跑单影响的是下一单。核对下一单开始计时的那一刻谁已进驻，不能凭刚收取的但书订单判定本次跑单成功。
 
 先区分机制资料、Mower AI 现有排班检查和前端收益演算。Mower AI 围绕现有表纠错、局部优化，以及提出仅针对已拥有干员的基建养成建议；不从零生成排班，不为了提高收益擅自更换布局或设施等级。维护时扩展共享知识中的 `plan_review` 主题及现有工具，不复制目录、引入另一套 skill 执行器或恢复排班生成器。读取[AI 助手子系统说明](../../../docs/subsystems/ai-assistant.md#riic-tools)或[排班编辑器说明](../../../docs/subsystems/plan-editor.md#income-export)中本次操作对应的输入与边界。
 

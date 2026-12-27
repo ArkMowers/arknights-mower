@@ -273,7 +273,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          # Keep the check name while using the same Arm64 image as the macOS build.
+          - os: macos-latest
+            runner: macos-15
+    runs-on: ${{ matrix.runner || matrix.os }}
     timeout-minutes: 30
     env:
       MOWER_DATA_DIR: ${{ github.workspace }}/.cache/update-tests

@@ -83,12 +83,16 @@ function selectedLabels(html) {
   )
 }
 
-// 分段按钮中按下的选项，按页面顺序。
-// 设置行中下拉选择当前显示的选项。
+// 按设置行的顺序，将原生选择器绑定的配置值对应到选项文字。
 function selectedChoices(html) {
   return Array.from(
-    html.matchAll(/class="n-base-selection-input__content"[^>]*>([\s\S]*?)<\/div>/g),
-    ([, content]) => content.replace(/<!--[\s\S]*?-->|<[^>]*>/g, '').trim()
+    html.matchAll(/<select\b[^>]* value="([^"]*)"[^>]*>([\s\S]*?)<\/select>/g),
+    ([, value, content]) => {
+      const options = Array.from(
+        content.matchAll(/<option\b[^>]* value="([^"]*)"[^>]*>([^<]*)<\/option>/g)
+      )
+      return options.find(([, key]) => key === value)?.[2].trim()
+    }
   )
 }
 
@@ -244,9 +248,9 @@ describe('partial configuration saves', () => {
   })
 
   it.each([
-    ['INFO', '全部', '基建报告、公招汇总和 MAA 作战掉落汇总，以及所有警告和错误。'],
-    ['WARNING', '警告和错误', '公招出现稀有标签、月卡即将到期、贸易站漏单等警告，以及所有错误。'],
-    ['ERROR', '仅错误', '只在 Mower 启动失败、专精训练安排失败、MAA 调用出错等错误时发送。']
+    ['INFO', '全部', '接收基建报告、公招汇总、MAA 作战掉落汇总及所有警告和错误。'],
+    ['WARNING', '警告和错误', '接收公招稀有标签、月卡即将到期、贸易站漏单等警告及所有错误。'],
+    ['ERROR', '仅错误', '仅接收 Mower 启动失败、专精安排失败、MAA 调用出错等错误。']
   ])(
     'shows the notification level %s and what it sends without changing its saved value',
     async (level, choice, description) => {
@@ -266,12 +270,12 @@ describe('partial configuration saves', () => {
   it('reminds below the sender that email notifications are still off', async () => {
     const context = await setup({ custom_smtp_server: { enable: false }, mail_enable: false })
     const off = await renderSettings(Email, context)
-    expect(off).toContain('邮件提醒尚未开启，Mower 不会发送提醒邮件。')
-    expect(off.indexOf('邮件提醒尚未开启')).toBeGreaterThan(off.indexOf('发送测试邮件'))
+    expect(off).toContain('邮件提醒已关闭，仅可发送测试邮件。')
+    expect(off.indexOf('邮件提醒已关闭')).toBeGreaterThan(off.indexOf('发送测试邮件'))
     expect(off).toContain('开启邮件提醒')
     store.mail_enable = true
     const on = await renderSettings(Email, context)
-    expect(on).not.toContain('邮件提醒尚未开启')
+    expect(on).not.toContain('邮件提醒已关闭')
   })
 
   it('explains the notification level in the row on mobile without a hover hint', async () => {
@@ -282,7 +286,7 @@ describe('partial configuration saves', () => {
     const html = await renderSettings(Email, { ...context, mobile: true })
     // 触屏无法悬停，等级说明直接写在设置行里，不放进需要点开的提示。
     expect(rowDescriptions(html)).toContain(
-      '公招出现稀有标签、月卡即将到期、贸易站漏单等警告，以及所有错误。'
+      '接收公招稀有标签、月卡即将到期、贸易站漏单等警告及所有错误。'
     )
   })
 

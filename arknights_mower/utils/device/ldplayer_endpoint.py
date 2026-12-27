@@ -7,7 +7,10 @@ import subprocess
 import time
 from pathlib import Path
 
-from arknights_mower.utils.device.adb_client.server import guard_adb
+from arknights_mower.utils.device.adb_client.server import SharedADBError, guard_adb
+from arknights_mower.utils.device.adb_client.server_process import (
+    windows_process_listeners,
+)
 from arknights_mower.utils.device.endpoint_identity import (
     BOOT_ID_COMMAND,
     InstanceBindingError,
@@ -15,7 +18,7 @@ from arknights_mower.utils.device.endpoint_identity import (
     parse_boot_id,
     run_endpoint_command,
 )
-from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
 from arknights_mower.utils.device.manager_io import (
     MAX_INSTANCES,
     run_manager_command,
@@ -142,7 +145,7 @@ class LDPlayerEndpointResolver:
             ports = (
                 self._listener_ports(instance["vbox_pid"], remaining())
                 if self._listener_ports is not None
-                else self._windows_listeners(instance["vbox_pid"], run)
+                else self._windows_listeners(instance["vbox_pid"], run, remaining)
             )
             if len(ports) > MAX_INSTANCES:
                 raise ValueError("所选雷电实例的监听端口超过 64 个")
@@ -208,12 +211,51 @@ class LDPlayerEndpointResolver:
             message += "；无法读取该实例的当前监听端口"
         raise LDPlayerBindingError("endpoint_unresolved", message)
 
-    @staticmethod
-    def _windows_listeners(vbox_pid, run):
+    def _windows_listeners(self, vbox_pid, run, remaining):
         if os.name != "nt":
             return []
         if type(vbox_pid) is not int or vbox_pid <= 0:
             raise ValueError("雷电 VBox 进程 ID 无效")
+        deadline = self._monotonic() + remaining()
+
+        def listener_remaining():
+            seconds = deadline - self._monotonic()
+            if seconds <= 0:
+                raise TimeoutError("雷电监听端口查询超时")
+            return seconds
+
+        # The compatibility command can only spend the unused part of this query.
+        with device_io_budget(listener_remaining):
+            try:
+                listeners = windows_process_listeners(vbox_pid, remaining=remaining)
+            except TimeoutError:
+                raise
+            except (OSError, SharedADBError):
+                listeners = None
+            if not listeners:
+                listeners = self._powershell_listeners(vbox_pid, run)
+            return self._listener_candidates(listeners)
+
+    @staticmethod
+    def _listener_candidates(listeners):
+        candidates = []
+        for host, port in listeners:
+            address = ipaddress.ip_address(host)
+            if not 0 < port < 65536:
+                raise ValueError("雷电进程监听端口无效")
+            if address.is_unspecified:
+                address = ipaddress.ip_address(
+                    "127.0.0.1" if address.version == 4 else "::1"
+                )
+            if address.is_loopback:
+                host = str(address) if address.version == 4 else f"[{address}]"
+                candidates.append(f"{host}:{port}")
+                if port % 2 == 0:
+                    candidates.append(f"emulator-{port}")
+        return candidates
+
+    @staticmethod
+    def _powershell_listeners(vbox_pid, run):
         command = (
             "$ErrorActionPreference='Stop'; "
             "Get-NetTCPConnection -State Listen -OwningProcess "
@@ -227,21 +269,12 @@ class LDPlayerEndpointResolver:
         output = run(
             [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command]
         )
-        candidates = []
+        listeners = []
         for line in output.decode("ascii", "strict").splitlines():
             if not line.strip():
                 continue
             host, port = line.strip().split(",")
-            address = ipaddress.ip_address(host)
-            if not port.isdecimal() or not 0 < int(port) < 65536:
+            if not port.isdecimal():
                 raise ValueError("雷电进程监听端口无效")
-            if address.is_unspecified:
-                address = ipaddress.ip_address(
-                    "127.0.0.1" if address.version == 4 else "::1"
-                )
-            if address.is_loopback:
-                host = str(address) if address.version == 4 else f"[{address}]"
-                candidates.append(f"{host}:{port}")
-                if int(port) % 2 == 0:
-                    candidates.append(f"emulator-{port}")
-        return candidates
+            listeners.append((host, int(port)))
+        return listeners

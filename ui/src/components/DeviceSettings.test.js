@@ -787,3 +787,43 @@ it('keeps manual MuMu serial checks read-only and sends manager preparation only
   await component.detect('discover')
   expect(state.client.post.mock.calls[1][1].start_manager).toBe(true)
 })
+
+it('saves only a verified MuMu app and keeps the old binding on failure', async () => {
+  const previous = {
+    preset_id: 'windows.mumu12',
+    manager_path: 'C:/MuMuManager.exe',
+    instance_id: '0',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc',
+    last_serial: '127.0.0.1:16384',
+    game_package: 'com.hypergryph.arknights',
+    game_package_confirmed: true,
+    mumu_app_index: 1
+  }
+  state.config.device_profile = { ...previous }
+  component.draft.value = { ...previous }
+  component.metadata.value = { host_platform: 'windows' }
+  state.config.flush_config_saves = vi.fn(async () => {})
+  expect(component.state.value.showMumuApp).toBe(true)
+  component.edit('mumu_app_index', 3)
+  expect(component.dirty.value).toBe(true)
+  expect(component.draft.value.game_package_confirmed).toBe(false)
+  expect(state.config.device_profile).toEqual(previous)
+  state.client.post = vi.fn(async () => ({
+    data: { ok: false, error: { code: 'mumu_app_missing' } }
+  }))
+  await component.detect('preflight', null, false)
+  expect(state.client.post.mock.calls[0][1].device.mumu_app_index).toBe(3)
+  expect(state.config.save_config).not.toHaveBeenCalled()
+  expect(state.config.device_profile).toEqual(previous)
+  component.edit('mumu_app_index', 0)
+  state.client.post = vi.fn(async () => ({
+    data: { ok: true, serial: previous.last_serial, game_package: previous.game_package }
+  }))
+  await component.detect('preflight', null, false)
+  expect(state.config.device_profile.mumu_app_index).toBe(0)
+  component.edit('mumu_app_index', null)
+  await component.detect('preflight', null, false)
+  expect(state.client.post.mock.calls[1][1].device.mumu_app_index).toBeNull()
+  expect(state.config.device_profile.mumu_app_index).toBeNull()
+})

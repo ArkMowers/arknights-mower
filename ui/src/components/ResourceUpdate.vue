@@ -152,7 +152,7 @@ function set_auto_update(checked) {
             <template #label>
               <span class="settings-row-copy">
                 <span>自动检查更新</span>
-                <span class="settings-row-description">打开 Mower 时自动检查资源包</span>
+                <span class="settings-row-description">启动 Mower 时检查资源更新。</span>
               </span>
             </template>
             <n-switch
@@ -165,7 +165,7 @@ function set_auto_update(checked) {
             <template #label>
               <span class="settings-row-copy">
                 <span>自动更新</span>
-                <span class="settings-row-description">发现新资源包后自动安装</span>
+                <span class="settings-row-description">发现新资源包后自动安装。</span>
               </span>
             </template>
             <n-switch

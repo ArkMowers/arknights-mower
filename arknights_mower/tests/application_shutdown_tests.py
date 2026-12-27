@@ -1,7 +1,10 @@
 """Application exit contract with injected resource/process adapters."""
 
+import gc
 import os
 import unittest
+import weakref
+from multiprocessing import Pipe
 from threading import Event, Thread
 from unittest.mock import patch
 
@@ -45,6 +48,16 @@ class ApplicationShutdownTests(unittest.TestCase):
         shutdown.own("late", lambda: closed.append("duplicate"), Phase.UI)
         shutdown.close()
         self.assertEqual(closed, ["late"])
+
+    def test_temporary_resources_close_in_order_and_late_ones_close_immediately(self):
+        shutdown = Shutdown()
+        closed = []
+        shutdown.own_temporary("pipe", lambda: closed.append("pipe"), Phase.CHANNEL)
+        shutdown.own_temporary("window", lambda: closed.append("window"), Phase.UI)
+        shutdown.close()
+        shutdown.own_temporary("late", lambda: closed.append("late"), Phase.UI)
+        self.assertEqual(closed, ["window", "pipe", "late"])
+        self.assertFalse(shutdown._owned)
 
     def test_concurrent_exit_waits_for_the_single_cleanup(self):
         entered, release, returned = Event(), Event(), Event()
@@ -101,6 +114,46 @@ class ChildShutdownTests(unittest.TestCase):
         self.enterContext(
             patch("arknights_mower.utils.lifecycle.shutdown", self.shutdown)
         )
+
+    def test_reopened_windows_release_process_and_pipe_records(self):
+        from webview_ui import close_channel, close_child, own_channel, own_child
+
+        def open_and_close():
+            child = Child()
+            channel, peer = Pipe()
+            peer.close()
+            own_channel(channel)
+            record = own_child(child, channel)
+            close_child(child)
+            close_channel(channel)
+            self.assertTrue(channel.closed)
+            self.assertIs(own_child(child, channel), record)
+            close_child(child)
+            self.assertEqual(child.events.count("handle"), 1)
+            return weakref.ref(child), weakref.ref(channel), weakref.ref(record)
+
+        refs = [open_and_close() for _ in range(10)]
+        gc.collect()
+        self.assertTrue(all(ref() is None for group in refs for ref in group))
+        self.assertFalse(self.shutdown._resources)
+        self.assertFalse(self.shutdown._owned)
+
+    def test_closed_channel_is_not_registered_again_after_cleanup_error(self):
+        from unittest.mock import Mock
+
+        from webview_ui import close_channel, own_channel
+
+        channel = Mock()
+        channel.close.side_effect = OSError("pipe closed")
+        own_channel(channel)
+        with self.assertRaisesRegex(OSError, "pipe closed"):
+            close_channel(channel)
+        own_channel(channel)
+        close_channel(channel)
+        self.assertFalse(self.shutdown._resources)
+        self.assertFalse(self.shutdown._owned)
+        self.shutdown.close()
+        channel.close.assert_called_once()
 
     def test_exited_and_joined_children_are_not_terminated(self):
         from webview_ui import close_child, own_child

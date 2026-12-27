@@ -1,5 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createSSRApp, effectScope, nextTick, reactive, ref } from 'vue'
+import { readFileSync } from 'node:fs'
+import { parse } from '@vue/compiler-sfc'
+import {
+  compile,
+  createRenderer,
+  createSSRApp,
+  effectScope,
+  h,
+  nextTick,
+  proxyRefs,
+  reactive,
+  ref
+} from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { THEME_KEY } from 'vue-echarts'
@@ -860,5 +872,95 @@ describe('基报读取 Mower 收益设置', () => {
     } finally {
       scope.stop()
     }
+  })
+
+  it('收益数字动画不重复渲染逐日明细，切换日期时仍更新明细', async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    const request = vi.fn(() => 1)
+    vi.stubGlobal('requestAnimationFrame', request)
+    state.report.unshift({ 日期: '2026-10-11', 赤金: 0, 龙门币订单: 0, 作战录像: 0 })
+    const scope = effectScope()
+    onTestFinished(() => scope.stop())
+    const page = scope.run(() => Report.setup({}, { expose: vi.fn() }))
+    const cell = vi.spyOn(page, 'cell')
+    const text = vi.fn()
+    const node = () => ({ children: [], parent: null })
+    function remove(child) {
+      if (!child.parent) return
+      const siblings = child.parent.children
+      siblings.splice(siblings.indexOf(child), 1)
+      child.parent = null
+    }
+    const renderer = createRenderer({
+      createElement: node,
+      createText: node,
+      createComment: node,
+      setText: text,
+      setElementText: text,
+      insert(child, parent, anchor) {
+        remove(child)
+        child.parent = parent
+        const index = anchor ? parent.children.indexOf(anchor) : parent.children.length
+        parent.children.splice(index, 0, child)
+      },
+      remove,
+      patchProp() {},
+      parentNode: (child) => child.parent,
+      nextSibling: (child) => child.parent?.children[child.parent.children.indexOf(child) + 1]
+    })
+    // Vitest 默认编译服务端模板，使用客户端模板检查动画帧触发的实际渲染。
+    const { descriptor } = parse(readFileSync(new URL('./report.vue', import.meta.url), 'utf8'))
+    const render = compile(descriptor.template.content, { hoistStatic: false })
+    const view = proxyRefs(page)
+    const app = renderer.createApp({ render: () => render(view, []) })
+    app.component('PageLayout', (_, { slots }) => h('div', slots.default()))
+    app.component('AnimatedIncomeText', page.AnimatedIncomeText)
+    for (const name of [
+      'PageHeader',
+      'BaseReportHelp',
+      'LoadingSkeleton',
+      'SkeletonBarChart',
+      'SessionLink',
+      'StockReport',
+      'VChart',
+      'HelpText',
+      'NModal',
+      'NButton',
+      'NRadioGroup',
+      'NRadioButton',
+      'NDropdown',
+      'NCard',
+      'NSpace',
+      'NInputNumber',
+      'NAlert',
+      'NIcon'
+    ])
+      app.component(name, () => null)
+
+    await state.mounted()
+    app.mount(node())
+    onTestFinished(() => app.unmount())
+    expect(cell).toHaveBeenCalled()
+    cell.mockClear()
+    const target = page.incomeCompare.value.value
+    for (const time of [350, 700]) {
+      text.mockClear()
+      request.mock.lastCall[0](time)
+      await nextTick()
+      expect(cell).not.toHaveBeenCalled()
+      expect(text).toHaveBeenCalledWith(
+        expect.anything(),
+        (target * (time === 350 ? 0.875 : 1)).toFixed(2)
+      )
+    }
+    page.stepDay(-1)
+    await nextTick()
+    expect(cell).toHaveBeenCalled()
+    cell.mockClear()
+    text.mockClear()
+    request.mock.lastCall[0](700)
+    await nextTick()
+    expect(cell).not.toHaveBeenCalled()
+    expect(text).toHaveBeenCalledWith(expect.anything(), '0.00')
   })
 })

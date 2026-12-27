@@ -1,5 +1,12 @@
 <template>
-  <div class="page" :class="{ 'page--fill': fill }">
+  <div
+    class="page"
+    :class="{
+      'page--fill': fill,
+      'page--parent-scroll': parentScroll && !fill,
+      'page--spacious': spacious && !fill
+    }"
+  >
     <div class="page__inner">
       <header v-if="$slots.header && !fill" class="page__header">
         <slot name="header" />
@@ -17,8 +24,12 @@ defineOptions({ name: 'PageLayout' })
 defineProps({
   maxWidth: {
     type: String,
-    default: '1200px'
+    default: 'var(--content-width-default)'
   },
+  // 固定工具栏、视图切换和浮层共同跟随外层滚动时，页面随内容增高。
+  parentScroll: Boolean,
+  // 内容直接排在页面上时，用页边距和组间距代替每组的面板内边距。
+  spacious: Boolean,
   // 填满内容区：去掉页头与外层留白，由页面自己管理内部滚动（股票模式等沉浸式页面）。
   fill: {
     type: Boolean,
@@ -35,6 +46,13 @@ defineProps({
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+.page--parent-scroll {
+  flex: none;
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
 }
 
 /* 填满模式：页面铺满内容区且自身不滚动，滚动交给页面内部的面板。 */
@@ -61,7 +79,7 @@ defineProps({
   width: 100%;
   max-width: v-bind(maxWidth);
   margin: 0 auto;
-  padding: 12px;
+  padding: var(--page-padding);
   box-sizing: border-box;
 }
 
@@ -69,30 +87,38 @@ defineProps({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: var(--spacing-lg);
+  margin-bottom: var(--spacing-lg);
   flex-wrap: wrap;
 }
 
 .page__content {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--spacing-md);
   min-height: 0;
+}
+
+.page--spacious .page__inner {
+  padding: clamp(var(--spacing-lg), 2.6vw, var(--spacing-2xl));
+}
+
+.page--spacious .page__content {
+  gap: clamp(var(--spacing-lg), 2vw, var(--spacing-xl));
 }
 
 @media (max-width: 640px) {
   .page__inner {
-    padding: 8px;
+    padding: var(--page-padding-mobile);
   }
 
   .page__header {
-    margin-bottom: 12px;
-    gap: 12px;
+    margin-bottom: var(--spacing-md);
+    gap: var(--spacing-md);
   }
 
   .page__content {
-    gap: 8px;
+    gap: var(--spacing-sm);
   }
 }
 </style>

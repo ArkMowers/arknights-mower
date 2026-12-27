@@ -964,7 +964,7 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag_name }}
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
-            echo '::notice::ANDROID_RELEASE_TOKEN is unset; Android will find this release during its scheduled check.'
+            echo "::notice::ANDROID_RELEASE_TOKEN is unset; Android was not notified. Resend mower-release with tag ${RELEASE_TAG}. For a manual Android APK build, choose mower_channel=beta and verify the planned Mower tag before publishing. If a newer release exists, resend the original tag instead."
             exit 0
           fi
           gh api --method POST repos/ALEXsun0/arknights-mower-android/dispatches \

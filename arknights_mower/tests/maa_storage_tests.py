@@ -135,6 +135,31 @@ def test_different_data_roots_still_exclude_update_and_recover_after_crash(
     assert not list(tmp_path.glob(".*.mower-maa.lock"))
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows native leases")
+def test_repeated_leases_reuse_native_structure_types(tmp_path, monkeypatch):
+    import ctypes
+
+    monkeypatch.setattr(path, "_data_dir", tmp_path / "data")
+    pointer = ctypes.POINTER
+    structures = set()
+
+    def track_pointer(target):
+        if issubclass(target, ctypes.Structure):
+            structures.add(target)
+        return pointer(target)
+
+    monkeypatch.setattr(ctypes, "POINTER", track_pointer)
+    with maa_process.installation_lease(tmp_path):
+        pass
+    # The host mutex and the file lock each need one pointer type.
+    assert len(structures) == 2
+    with maa_process.installation_lease(tmp_path, exclusive=True):
+        pass
+    with maa_process.navigation_lease(tmp_path):
+        pass
+    assert len(structures) == 2
+
+
 def test_lease_can_be_closed_by_cleanup_thread(tmp_path, monkeypatch):
     monkeypatch.setattr(path, "_data_dir", tmp_path / "data")
     lease = maa_process.installation_lease(tmp_path)

@@ -226,12 +226,39 @@ class WeeklyPlanManager:
     def _write_state(self, data: dict):
         write_app_state(data)
 
+    def get_overview(self) -> dict:
+        """从同一份周计划数据生成概览，每次请求重新读取。"""
+        selected = self._read_selected_plan()
+        data = self._read_weekly_plans()
+        plans = self._plan_keys(data)
+        active = self._resolve_active_plan(selected, plans)
+        fallbacks = self._activity_fallbacks(data)
+        return {
+            "active": active,
+            "plans": plans,
+            "growth_chip_farming": self._growth_chip_farming_settings(data),
+            "inventory_config": self._inventory_config(data, active),
+            "activity_fallbacks": fallbacks,
+            "activity_fallback_switch_times": self._switch_times(data, fallbacks),
+            "activity_plan_end_times": self._plan_end_times(
+                data, self._current_stages()
+            ),
+        }
+
+    @staticmethod
+    def _plan_keys(data: dict) -> list[str]:
+        return list((data.get("plans") or {}).keys())
+
     def get_plans(self) -> list[str]:
-        return list((self._read_weekly_plans().get("plans") or {}).keys())
+        return self._plan_keys(self._read_weekly_plans())
+
+    def _read_selected_plan(self) -> str:
+        return self._read_state().get("active_weekly_plan", "").strip()
 
     def get_active_plan_key(self) -> str:
-        active = self._read_state().get("active_weekly_plan", "").strip()
-        plans = self.get_plans()
+        return self._resolve_active_plan(self._read_selected_plan(), self.get_plans())
+
+    def _resolve_active_plan(self, active: str, plans: list[str]) -> str:
         if active in plans:
             return active
         if self.DEFAULT_PLAN_KEY in plans:
@@ -251,8 +278,10 @@ class WeeklyPlanManager:
     def get_inventory_config(self, key: str) -> dict:
         if not key:
             return self._empty_inventory_config()
-        data = self._read_weekly_plans()
-        if key not in (data.get("plans") or {}):
+        return self._inventory_config(self._read_weekly_plans(), key)
+
+    def _inventory_config(self, data: dict, key: str) -> dict:
+        if not key or key not in (data.get("plans") or {}):
             return self._empty_inventory_config()
         raw_configs = data.get(self.INVENTORY_CONFIGS_KEY) or {}
         try:
@@ -317,7 +346,9 @@ class WeeklyPlanManager:
         return True
 
     def get_activity_fallbacks(self) -> dict[str, str]:
-        data = self._read_weekly_plans()
+        return self._activity_fallbacks(self._read_weekly_plans())
+
+    def _activity_fallbacks(self, data: dict) -> dict[str, str]:
         plans = data.get("plans") or {}
         raw_fallbacks = data.get(self.ACTIVITY_FALLBACKS_KEY) or {}
         if not isinstance(raw_fallbacks, dict):
@@ -342,7 +373,9 @@ class WeeklyPlanManager:
 
     def get_activity_fallback_switch_times(self) -> dict[str, int]:
         data = self._read_weekly_plans()
-        fallbacks = self.get_activity_fallbacks()
+        return self._switch_times(data, self._activity_fallbacks(data))
+
+    def _switch_times(self, data: dict, fallbacks: dict[str, str]) -> dict[str, int]:
         raw_switch_times = data.get(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY) or {}
         if not isinstance(raw_switch_times, dict):
             return {}
@@ -361,10 +394,16 @@ class WeeklyPlanManager:
     def get_activity_plan_end_times(self, stages=None) -> dict[str, int]:
         """返回各方案可识别或已缓存的活动结束时间。"""
         if stages is None:
-            from arknights_mower.data import stage_data_full
+            stages = self._current_stages()
+        return self._plan_end_times(self._read_weekly_plans(), stages)
 
-            stages = list(stage_data_full)
-        data = self._read_weekly_plans()
+    @staticmethod
+    def _current_stages() -> list:
+        from arknights_mower.data import stage_data_full
+
+        return list(stage_data_full)
+
+    def _plan_end_times(self, data: dict, stages) -> dict[str, int]:
         plans = data.get("plans") or {}
         raw_end_times = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY) or {}
         cached_end_times = raw_end_times if isinstance(raw_end_times, dict) else {}

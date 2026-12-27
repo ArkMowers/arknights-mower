@@ -38,7 +38,7 @@
       >
         <span class="app-menu-bar__wordmark">
           Mower
-          <HalloweenDecor v-if="halloweenActive" kind="wordmark" />
+          <HalloweenDecor v-if="holiday === 'halloween'" kind="wordmark" />
         </span>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
           <path d="m4 6 4 4 4-4" />
@@ -85,10 +85,10 @@
 import { NDropdown } from 'naive-ui'
 import { computed, h, ref, useId, watch } from 'vue'
 import HalloweenDecor from '@/components/HalloweenDecor.vue'
-import { useHalloweenSeason } from '@/composables/halloween'
+import { useHoliday } from '@/composables/holiday'
 import { corner } from '@/theme/corner'
 
-const halloweenActive = useHalloweenSeason()
+const holiday = useHoliday()
 
 const titlebarDropdownTheme = {
   borderRadius: corner(10),

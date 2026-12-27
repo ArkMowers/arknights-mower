@@ -153,6 +153,26 @@ function timedRecovery(
   }
 }
 
+// Only changes to work consumption or dormitory recovery require a new rate.
+// Production efficiency thresholds alone do not change the mood forecast.
+function rateThresholds(config: AppConfig, input: DormitoryInput) {
+  const thresholds: Record<string, number[]> = {}
+  for (const id of config.controlOperatorIds) {
+    if (id === 'char_2023_ling' || id === 'char_2015_dusk') {
+      thresholds[config.operatorRecords![id].name] = [12]
+    }
+  }
+  for (const [index, ids] of config.facilityOperatorIds.dormitories.entries()) {
+    const occupants = ids.map(id => config.operatorRecords![id])
+    const timers = input.rooms[`dormitory_${index + 1}`]?.recoveryTimers
+    const fatigue = occupants.some(op => op.skills.some(skill => skill.buffId.startsWith('dorm_rec_all&tired[')))
+    for (const { name } of occupants) {
+      if (fatigue || timers?.[name]?.baseline) thresholds[name] = [18, 20]
+    }
+  }
+  return thresholds
+}
+
 // 共享运行时仅接收 JSON；嵌入式引擎没有浏览器的克隆 API。
 if (typeof globalThis.structuredClone !== 'function') {
   globalThis.structuredClone = value => JSON.parse(JSON.stringify(value))
@@ -249,6 +269,7 @@ export function rates(input: any) {
     rates: Object.fromEntries([...names].map(([id, name]) => [name, unknown.has(id) ? null : result.rates[id] ?? 0])),
     unquantified: result.unquantified,
     thresholds: [0, ...MORALE_SKILL_THRESHOLDS, 24],
+    rateThresholds: rateThresholds(config, input),
     automaticTargets,
   }
 }

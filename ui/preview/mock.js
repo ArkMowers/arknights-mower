@@ -1,5 +1,6 @@
 import axios, { AxiosError } from 'axios'
 import { createMumuAdPreview } from './mumuAds'
+import { previewRecyclingHistory } from './recycling'
 import { items as materialCatalog } from '../../arknights_mower/data/skill_data.json'
 import workshopFormula from '../../arknights_mower/data/workshop_formula.json'
 import screenshot from './screenshot.svg?raw'
@@ -761,6 +762,10 @@ export function createPreviewData(config) {
     },
     status: 'running',
     baseReport: previewBaseReport(date),
+    recycling: {
+      today: date,
+      mode: new URLSearchParams(globalThis.location?.search).get('recycling')
+    },
     skland: previewSklandHistory(date),
     incomeSettings: {
       base_algorithm: 2,
@@ -784,6 +789,7 @@ export function createPreviewData(config) {
       configuration_navigation_width: null,
       base_report_mode: previewReportMode(),
       halloween_mode: 'auto',
+      christmas_mode: 'auto',
       task_queue_display: 'portraits',
       running_log_layout: 'right_rail'
     }
@@ -838,6 +844,23 @@ function unavailableDevicePreview() {
       fields: []
     }
   }
+}
+
+function previewDecorations(appearance, changes = {}) {
+  const modes = {
+    halloween_mode: appearance.halloween_mode,
+    christmas_mode: appearance.christmas_mode
+  }
+  if (modes.halloween_mode === 'on' && modes.christmas_mode === 'on') modes.halloween_mode = 'auto'
+  for (const key of Object.keys(modes)) {
+    if (key in changes) modes[key] = changes[key]
+    else if (
+      modes[key] === 'on' &&
+      (changes.christmas_mode === 'on' || changes.halloween_mode === 'on')
+    )
+      modes[key] = 'auto'
+  }
+  return modes
 }
 
 export function createPreviewAdapter(data, requests = []) {
@@ -1235,6 +1258,22 @@ export function createPreviewAdapter(data, requests = []) {
       '/report/getReportData': () => clone(data.baseReport.report),
       '/report/getOrundumData': () => clone(data.baseReport.orundum),
       '/report/trading_history': () => clone(data.baseReport.trading),
+      '/report/recycling_history': () => {
+        const { today, mode } = data.recycling
+        if (mode === 'error') fail(config, '回收站统计读取失败', 503)
+        const history = previewRecyclingHistory(
+          today,
+          { ...Object.fromEntries(requestUrl.searchParams), ...config.params },
+          mode === 'empty'
+        )
+        const sample = history.records.find((row) => row.id === 'preview-1')
+        if (sample && mode === 'retry') sample.upload_status = 'failed'
+        if (sample && mode === 'pending') {
+          sample.upload_status = 'pending'
+          data.recycling.mode = null
+        }
+        return history
+      },
       '/skland/statistics': () =>
         previewSklandPayload(data.skland, {
           ...Object.fromEntries(requestUrl.searchParams),
@@ -1432,7 +1471,10 @@ export function createPreviewAdapter(data, requests = []) {
       '/gui/sidebar': () => ({ sidebar: clone(data.sidebar) }),
       '/gui/depot': () => ({ depot: clone(data.depotPreferences) }),
       '/gui/skland': () => ({ skland: clone(data.sklandPreferences) }),
-      '/gui/appearance': () => clone(data.appearance),
+      '/gui/appearance': () => ({
+        ...clone(data.appearance),
+        ...previewDecorations(data.appearance)
+      }),
       '/db-admin/stats': () => ({ log: 64, task: 5 }),
       '/diagnostics/errors': () => ({ events: [] }),
       '/diagnostics/timeline': () => {
@@ -1607,6 +1649,10 @@ export function createPreviewAdapter(data, requests = []) {
         }
       }
       result = { depot: clone(data.depotPreferences) }
+    } else if (method === 'POST' && path === '/report/recycling_history/preview-1/retry') {
+      if (data.recycling.mode !== 'retry') fail(config, '这条记录无需重试', 409)
+      data.recycling.mode = 'pending'
+      result = { upload_status: 'pending' }
     } else if (method === 'PUT' && path === '/report/recycling_settings') {
       data.incomeSettings = { ...body, base_algorithm_saved: true }
       result = clone(data.incomeSettings)
@@ -1620,6 +1666,7 @@ export function createPreviewAdapter(data, requests = []) {
         configuration_layout: ['separate', 'combined'],
         base_report_mode: ['standard', 'stock'],
         halloween_mode: ['auto', 'on', 'off'],
+        christmas_mode: ['auto', 'on', 'off'],
         task_queue_display: ['portraits', 'names']
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) fail(config, '外观配置无效')
@@ -1645,6 +1692,10 @@ export function createPreviewAdapter(data, requests = []) {
           changes[key] = { groups: changes[key].groups ?? [], entries: changes[key].entries ?? [] }
         }
       }
+      if (changes.halloween_mode === 'on' && changes.christmas_mode === 'on')
+        fail(config, '一次只能开启一个节日装饰')
+      if ('halloween_mode' in changes || 'christmas_mode' in changes)
+        Object.assign(changes, previewDecorations(data.appearance, changes))
       Object.assign(data.appearance, clone(changes))
       result = clone(changes)
     } else if (method === 'POST' && path === '/network/settings') {

@@ -189,6 +189,9 @@ def validate_patch(values):
     for key, value in values.items():
         field = definitions[key]
         kind = field["kind"]
+        if key == "device.mumu_app_index" and value is None:
+            patch.setdefault("device", {})["mumu_app_index"] = None
+            continue
         if kind == "waiting_scene":
             patch[key] = validate_waiting_scene(value)
             continue
@@ -366,6 +369,7 @@ def fields():
             "device.instance_uuid": "实例 UUID",
             "device.topology_fingerprint": "实例拓扑指纹",
             "device.last_serial": "ADB 连接地址",
+            "device.mumu_app_index": "MuMu 应用分身编号",
             "device.mumu_manual_serial": "MuMu 手动连接地址",
             "device.mumu_created_timestamp": "MuMu 实例创建时间",
             "device.game_package": "游戏包名",
@@ -395,7 +399,7 @@ def fields():
             "tap_to_launch_game.command": "自定义游戏启动命令",
             "close_simulator_when_idle": "空闲时关闭模拟器",
             "exit_game_when_idle": "空闲时退出游戏",
-            "return_home_when_idle": "空闲时返回首页",
+            "return_home_when_idle": "空闲时返回设备桌面",
             "fix_mumu12_adb_disconnect": "关闭 MuMu 12 时断开当前 ADB 连接",
         },
         "运行参数": {"waiting_scene": "页面等待参数"},
@@ -424,6 +428,11 @@ def fields():
             field = dict(key=key, label=label, group=group)
             if key in {f"device.{name}" for name in DERIVED_IDENTITY_FIELDS}:
                 field["read_only"] = True
+            if key == "device.mumu_app_index":
+                schema = next(
+                    item for item in schema["anyOf"] if item.get("type") == "integer"
+                )
+                field["nullable"] = True
             kind = schema.get("type", "string")
             field["kind"] = {
                 "boolean": "boolean",

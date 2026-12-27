@@ -87,7 +87,11 @@ describe('network adaptive switches', () => {
 
     const advancedHtml = await render(AdvancedSection)
     expect(advancedHtml).toContain('截图最短间隔')
-    expect(advancedHtml).toContain('即使此开关关闭也生效；两项补偿取较大值，不相加')
+    expect(advancedHtml).toContain(
+      '关闭此项不影响跑单已有的补偿。两种补偿同时生效时取较大值，不叠加。'
+    )
+    expect(advancedHtml).toContain('只有超过上限一半的时长才参与计算')
+    expect(advancedHtml).toContain('最多延长 90 秒')
     check('等待场景网络自适应').update(true)
     await render(RunOrderTask)
     check('跑单网络自适应').update(false)
