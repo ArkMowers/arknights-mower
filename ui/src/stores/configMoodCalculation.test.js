@@ -6,6 +6,7 @@ import { useConfigStore } from './config'
 import { usePlanStore } from './plan'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
+const confUrl = `${import.meta.env.VITE_HTTP_URL}/conf`
 let config
 let plan
 let loaded
@@ -39,13 +40,18 @@ it('实时心情计算调控默认关闭，单独保存开关并随排班导出'
   await config.flush_config_saves()
   axios.patch.mockClear()
   config.test_mood_calculation = true
-  await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(1))
-  expect(axios.patch.mock.lastCall[1]).toEqual({ test_mood_calculation: true })
+  await nextTick()
+  await config.flush_config_saves()
+  expect(axios.patch.mock.calls).toStrictEqual([[confUrl, { test_mood_calculation: true }]])
   await plan.save_plan()
   expect(axios.post.mock.lastCall[1].advanced_settings.test_mood_calculation).toBe(true)
   config.test_mood_calculation = false
-  await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledTimes(2))
-  expect(axios.patch.mock.lastCall[1]).toEqual({ test_mood_calculation: false })
+  await nextTick()
+  await config.flush_config_saves()
+  expect(axios.patch.mock.calls).toStrictEqual([
+    [confUrl, { test_mood_calculation: true }],
+    [confUrl, { test_mood_calculation: false }]
+  ])
 })
 
 it('读取显式开启状态，旧配置不继承之前加载的开启状态', async () => {
