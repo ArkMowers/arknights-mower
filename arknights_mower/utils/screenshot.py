@@ -956,10 +956,11 @@ class ScreenshotStore:
         if self._archive_bytes is None or self._archive_bytes + additional > limit:
             # 外部可能已释放空间，删除前按现存文件重新核算。
             candidates = self._refresh_archive_usage_locked()
-        if image and self._archive_bytes and current + additional + reserve > limit:
-            # 首份清单尚未落盘时，不能为一张会挤掉清单的图片丢失已有证据。
+        if image and current + additional + reserve > limit:
+            # 写图线程可能抢先写入空目录，首帧也须为清单留出空间。
+            # 启动前直接落盘的孤立图片仍由归档线程在写清单时复核。
             pending = self._pending_event_locked(protected_id)
-            if pending:
+            if pending and (self._archive_bytes or self._threads):
                 initial = json.dumps(pending, ensure_ascii=False).encode("utf-8")
                 if current + additional + len(initial) > limit:
                     pending["truncated"] = True
@@ -982,11 +983,15 @@ class ScreenshotStore:
             if pending:
                 pending["truncated"] = True
             return
-        event = read_archive_event(manifest)
-        if event.get("truncated"):
+        try:
+            event = read_archive_event(manifest)
+            if event.get("truncated"):
+                return
+            event["truncated"] = True
+            contents = json.dumps(event, ensure_ascii=False).encode("utf-8")
+        except (ValueError, RecursionError):
+            # 无法解析或重新编码的清单保持原样，继续处理同一帧的其他归档。
             return
-        event["truncated"] = True
-        contents = json.dumps(event, ensure_ascii=False).encode("utf-8")
         previous = manifest.stat().st_size
         limit = self.archive_limit_mb() * 1024**2
         peak = self._archive_size(manifest.parent) + len(contents)

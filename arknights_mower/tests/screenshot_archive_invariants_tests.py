@@ -241,8 +241,19 @@ def test_disappearing_file_does_not_clear_other_files_from_usage(store, monkeypa
         assert store._archive_size(store.folder) == 123
 
 
-@pytest.mark.parametrize("size, with_old", [(5000, True), (6000, True), (5000, False)])
-def test_images_before_first_manifest_preserve_evidence(store, size, with_old):
+@pytest.mark.parametrize(
+    "frames, with_old, kept",
+    [
+        ((5000, 5000), True, 1),
+        ((6000, 6000), True, 1),
+        ((5000, 5000), False, 1),
+        ((9950,), False, 0),
+    ],
+)
+@pytest.mark.parametrize("queue_first", [False, True])
+def test_images_before_first_manifest_preserve_evidence(
+    store, frames, with_old, kept, queue_first
+):
     now = time.time_ns()
     if with_old:
         old = archive(store, now - 1800 * 10**9)
@@ -257,11 +268,14 @@ def test_images_before_first_manifest_preserve_evidence(store, size, with_old):
             archiver()
 
     store._archiver = delayed_archiver
-    store.start()
+    if not queue_first:
+        store.start()
     try:
         identifier = store.mark_error(now, "延迟写入清单")
-        for _ in range(2):
+        for size in frames:
             store.submit(b"x" * size)
+        if queue_first:
+            store.start()
         wait_until(lambda: store.stats()["pending_count"] == 0)
     finally:
         start.set()
@@ -269,9 +283,39 @@ def test_images_before_first_manifest_preserve_evidence(store, size, with_old):
     current = store.folder / "errors" / identifier
     if with_old:
         assert old.exists()
-    assert len(list(current.glob("*.jpg"))) == 1
+    assert len(list(current.glob("*.jpg"))) == kept
     event = json.loads((current / "event.json").read_bytes())
     assert event["truncated"] and event["error_count"] == 1
+    store.logger.warning.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "bad", ["{", "null", '{"time_ns":1e400}', r'{"message":"\ud800"}']
+)
+def test_bad_manifest_does_not_interrupt_same_frame(store, monkeypatch, bad):
+    now = time.time_ns()
+    store.start()
+    # 校时回拨会产生两个时间重叠、但未合并的报错窗口。
+    errors = store.folder / "errors"
+    full = errors / store.mark_error(now - 10**9, "已满")
+    healthy = errors / store.mark_error(now - 2 * 10**9, "正常")
+    wait_until(lambda: archive_idle(store))
+    manifest = full / "event.json"
+    manifest.write_text(bad, "utf-8")
+    (full / "1.jpg").write_bytes(b"x" * 4200)
+    monkeypatch.setattr(
+        screenshot, "MAX_ARCHIVE_BYTES", screenshot.ARCHIVE_METADATA_RESERVE + 4400
+    )
+    data = b"x" * 512
+    filename = store.submit(data)
+    wait_until(lambda: store.stats()["pending_count"] == 0)
+    assert (store.folder / filename).read_bytes() == data
+    assert (healthy / Path(filename).name).read_bytes() == data
+    assert not (full / Path(filename).name).exists()
+    assert manifest.read_text("utf-8") == bad
+    assert store.stats()["failed"] == 0
+    assert store.stats()["saved"] == 1
+    store.logger.warning.assert_called_once()
 
 
 def test_invalid_last_error_time_cannot_expire_recent_archive(store):
