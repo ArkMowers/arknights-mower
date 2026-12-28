@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -5,7 +6,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.utils import solver as solver_utils
-from arknights_mower.utils.recognize import Scene
+from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.scheduler_task import TaskTypes
 
 ROOM = "room_2_1"
@@ -61,6 +62,252 @@ def trade(monkeypatch):
         solver_utils, "time", SimpleNamespace(monotonic=lambda: state.now)
     )
     return solver, state
+
+
+@pytest.mark.parametrize(
+    "scene", [Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT]
+)
+def test_long_selection_countdown_only_excludes_planned_wait_from_freeze(
+    trade, monkeypatch, scene
+):
+    solver, state = trade
+    monkeypatch.setattr(base.config.conf, "run_order_delay", 3)
+    monkeypatch.setattr(base.config, "screenshot_avg", 0)
+    started = datetime(2026, 1, 1)
+    clock = SimpleNamespace(now=lambda: started + timedelta(seconds=state.now))
+    monkeypatch.setattr(base, "datetime", clock)
+    solver.recog = Recognizer(Mock())
+    exits = []
+    solver.recog.device.exit.side_effect = lambda: exits.append(state.now)
+
+    def observe():
+        solver.recog.scene = scene
+        solver.recog.check_freeze(clock.now())
+        return solver.recog.scene
+
+    solver.scene = observe
+    solver.find = lambda name: name == "confirm_blue"
+    solver.wait_for_arranged_agents = Mock(return_value=["但书"])
+    solver.choose_agent = Mock()
+
+    solver._wait_for_run_order_selection(ROOM, 358.7)
+
+    assert state.now == pytest.approx(358.7)
+    assert not exits
+    solver.choose_agent.assert_not_called()
+    assert solver.wait_for_arranged_agents.call_count > 1
+    state.now += 271
+    observe()
+    assert exits == [state.now]
+
+
+def test_long_selection_wait_restores_changed_roster_without_delaying_confirm(
+    trade, monkeypatch
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    monkeypatch.setattr(base.config, "screenshot_avg", 0)
+    solver.wait_for_arranged_agents = Mock(side_effect=[None, ["但书"]])
+    solver.choose_agent = Mock(side_effect=lambda *args, **kwargs: solver.sleep(2))
+
+    solver._wait_for_run_order_selection(ROOM, 150)
+
+    solver.wait_for_arranged_agents.assert_called_with(
+        ["但书"], quick_check=True, interrupt_on_connecting=True
+    )
+    solver.choose_agent.assert_called_once_with(["但书"], ROOM, fast_mode=False)
+    assert state.now == 150
+
+
+def test_network_during_periodic_roster_check_resumes_with_original_deadline(
+    trade, monkeypatch
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    monkeypatch.setattr(base.config, "screenshot_avg", 0)
+
+    def read_roster(*args, **kwargs):
+        if state.scene == Scene.INFRA_ARRANGE_ORDER and state.now == 60:
+            state.scene = Scene.CONNECTING
+            raise base.AgentSelectionNotReady()
+        return ["但书"]
+
+    def reconnect():
+        solver.sleep(4)
+        state.scene = Scene.INFRA_ARRANGE_ORDER
+        return True
+
+    solver.wait_for_arranged_agents = Mock(side_effect=read_roster)
+    solver.waiting_solver = Mock(side_effect=reconnect)
+    solver.choose_agent = Mock()
+
+    solver._wait_for_run_order_selection(ROOM, 126)
+
+    assert state.now == 126
+    solver.waiting_solver.assert_called_once_with()
+    # 恢复后立即复核，距确认仅剩 2 秒时不再启动下一轮。
+    assert solver.wait_for_arranged_agents.call_count == 2
+    solver.choose_agent.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "slots,reselect",
+    [
+        ({"但书": 1, "龙舌兰": 2, "深巡": 3}, False),
+        ({"深巡": 3}, False),
+        ({"深巡": 1, "龙舌兰": 2, "但书": 3}, True),
+    ],
+)
+def test_periodic_check_uses_slot_numbers_instead_of_card_order(
+    trade, monkeypatch, slots, reselect
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    monkeypatch.setattr(base.config, "screenshot_avg", 0)
+    target = ["但书", "龙舌兰", "深巡"]
+    solver.task.plan[ROOM] = target
+
+    def read_roster(
+        names, *, ordered, slot_numbers, quick_check, interrupt_on_connecting
+    ):
+        assert names == target and not ordered and quick_check
+        assert interrupt_on_connecting
+        slot_numbers.update(slots)
+        return ["深巡", "龙舌兰", "但书"]
+
+    solver.wait_for_arranged_agents = Mock(side_effect=read_roster)
+    solver.choose_agent = Mock()
+    solver._wait_for_run_order_selection(ROOM, 90)
+
+    solver.wait_for_arranged_agents.assert_called_once()
+    if reselect:
+        solver.choose_agent.assert_called_once_with(target, ROOM, fast_mode=False)
+    else:
+        solver.choose_agent.assert_not_called()
+    assert state.now == 90
+
+
+@pytest.mark.parametrize(
+    "failures,slots,interrupted,reselect",
+    [
+        (1, {"但书": 1}, False, False),
+        (1, {}, False, False),
+        (2, {}, False, False),
+        (1, {"但书": 2}, False, True),
+        (1, {"但书": 1}, True, True),
+    ],
+)
+def test_unstable_periodic_read_keeps_original_page_rules(
+    trade, monkeypatch, failures, slots, interrupted, reselect
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    monkeypatch.setattr(base.config, "screenshot_avg", 0)
+    target = ["但书", "龙舌兰", "深巡"]
+    solver.task.plan[ROOM] = target
+    deadlines = []
+
+    def read_roster(
+        names, *, ordered, slot_numbers, quick_check, interrupt_on_connecting=False
+    ):
+        assert interrupt_on_connecting == (not deadlines or not interrupted)
+        deadlines.append(solver._observation_deadline)
+        if len(deadlines) <= failures:
+            solver.sleep(0.25)
+            if interrupted:
+                state.scene = Scene.CONNECTING
+            raise base.AgentSelectionNotReady()
+        slot_numbers.update(slots)
+        return target[::-1]
+
+    def reconnect():
+        state.scene = Scene.INFRA_ARRANGE_ORDER
+        return True
+
+    solver.waiting_solver = Mock(side_effect=reconnect)
+    solver.wait_for_arranged_agents = read_roster
+    solver.choose_agent = Mock()
+    solver._wait_for_run_order_selection(ROOM, 90)
+
+    assert deadlines == [67.5, 67.5]
+    assert state.now == 90
+    assert solver.waiting_solver.call_count == int(interrupted)
+    if reselect:
+        solver.choose_agent.assert_called_once_with(target, ROOM, fast_mode=False)
+    else:
+        solver.choose_agent.assert_not_called()
+
+
+def test_periodic_read_exhausts_its_own_budget_without_moving_confirm(
+    trade, monkeypatch
+):
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    monkeypatch.setattr(base.config, "screenshot_avg", 0)
+    solver.wait_for_arranged_agents = Mock(
+        side_effect=lambda *a, **kw: solver.sleep(7.5)
+    )
+    solver.choose_agent = Mock()
+
+    solver._wait_for_run_order_selection(ROOM, 90)
+
+    solver.wait_for_arranged_agents.assert_called_once()
+    solver.choose_agent.assert_not_called()
+    assert state.now == 90
+
+
+@pytest.mark.parametrize(
+    "interrupted,complete,reselect",
+    [(False, False, False), (True, False, True), (True, True, False)],
+)
+def test_inner_network_frame_requires_fresh_slot_numbers(
+    trade, monkeypatch, interrupted, complete, reselect
+):
+    from arknights_mower.solvers import base_mixin
+
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    target = ["但书", "龙舌兰", "深巡"]
+    solver.task.plan[ROOM] = target
+    solver._selection_profile_snapshot.low_frame_rate = False
+    solver._selection_profile_snapshot.stable_page_matches = 1
+    cards = [
+        (name, ((400 + i * 100, 100), (490 + i * 100, 300)))
+        for i, name in enumerate(target)
+    ]
+    solver.agent_page_reader = Mock(return_value=lambda image: cards)
+    solver.choose_agent = Mock()
+    find = solver.find
+    deadlines = []
+
+    def observe(name, **kwargs):
+        if name == "connecting":
+            deadlines.append(solver._observation_deadline)
+            return interrupted and len(deadlines) == 1
+        return find(name, **kwargs)
+
+    solver.find = observe
+    monkeypatch.setattr(
+        base_mixin,
+        "selection_slot",
+        lambda image, scope: (scope[0][0] - 400) // 100 + 1 if complete else None,
+    )
+
+    solver._wait_for_run_order_selection(ROOM, 90)
+
+    assert deadlines == [67.5] * (2 if interrupted else 1)
+    if reselect:
+        solver.choose_agent.assert_called_once_with(target, ROOM, fast_mode=False)
+    else:
+        solver.choose_agent.assert_not_called()
+    assert state.now == 90
+
+
+def test_interrupted_selection_requires_all_slot_numbers(trade):
+    solver, _ = trade
+    target = ["但书", "龙舌兰", "深巡"]
+    solver.wait_for_arranged_agents = Mock(return_value=target)
+    assert not solver._run_order_selection_matches(target, periodic=False)
 
 
 def test_selection_wait_reenters_and_reselects_with_original_confirmation_time(

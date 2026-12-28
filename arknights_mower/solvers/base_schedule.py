@@ -18399,8 +18399,30 @@ class BaseSchedulerSolver(
             - run_order_buffer_seconds(task, config.conf)
         )
 
+    def _run_order_selection_matches(self, target, *, periodic):
+        # 卡片显示顺序不代表进驻顺序。多人跑单按卡片上的岗位序号核对。
+        slots = {}
+        options = {"ordered": False, "slot_numbers": slots} if len(target) > 1 else {}
+        if periodic:
+            # 即使联网只出现在名单读取的某一帧，也要按中断恢复核对全部岗位。
+            options["interrupt_on_connecting"] = True
+        actual = self.wait_for_arranged_agents(target, quick_check=True, **options)
+        if actual is None:
+            return False
+        if len(target) <= 1:
+            return True
+        # 原页复核只在读到错位时重选。中断后须重新确认全部岗位。
+        return all(
+            slots.get(name, index if periodic else None) == index
+            for index, name in enumerate(target, 1)
+        )
+
     def _wait_for_run_order_selection(self, room, seconds):
-        ready_at = monotonic() + seconds
+        started = monotonic()
+        ready_at = started + seconds
+        recheck_interval = 60
+        recheck_at = started + recheck_interval
+        retry_by = None
         profile = self.performance_profile
         # 截图均值只用于安排确认前的取图，不改变确认时刻。
         capture = min(profile.transition_timeout, (config.screenshot_avg or 0) / 1000)
@@ -18415,22 +18437,57 @@ class BaseSchedulerSolver(
                 and not self.find("double_confirm/main")
                 and not self.find("arrange_confirm")
             ):
-                if deadline is not None:
-                    with self.observation_deadline(deadline):
-                        self.require_agent_selection_page()
+                now = monotonic()
+                # 长时间停在选人页时每分钟复核一次，临近确认不再主动发起复核。
+                if retry_by is not None and now >= retry_by:
+                    retry_by = None
+                    recheck_at = now + recheck_interval
+                check_by = retry_by or now + 3 * profile.transition_timeout
+                periodic = (
+                    deadline is None and now >= recheck_at and check_by < ready_at
+                )
+                if periodic or deadline is not None:
+                    with self.observation_deadline(check_by if periodic else deadline):
                         target = [name for name in self.task.plan[room] if name]
-                        if (
-                            self.wait_for_arranged_agents(target, quick_check=True)
-                            is None
-                        ):
+                        try:
+                            self.require_agent_selection_page()
+                            matches = self._run_order_selection_matches(
+                                target, periodic=periodic
+                            )
+                        except (AgentSelectionNotReady, ObservationTimeout) as error:
+                            if not periodic:
+                                raise
+                            if isinstance(error, AgentSelectionPageChanged):
+                                deadline = check_by
+                                network_scenes = {Scene.CONNECTING, Scene.LOADING}
+                                retry_by = None
+                            elif retry_by is None and monotonic() < check_by:
+                                # 原页名单暂时不稳，在本轮期限内再读一次。
+                                retry_by = check_by
+                            else:
+                                # 两次都没读稳，保留暂选名单，按原时刻等待确认。
+                                retry_by = None
+                                recheck_at = monotonic() + recheck_interval
+                            self.recog.update()
+                            continue
+                        if not matches:
                             self.choose_agent(
                                 self.task.plan[room], room, fast_mode=False
                             )
                     deadline = None
+                    retry_by = None
+                    recheck_at = monotonic() + recheck_interval
+                    if periodic and matches:
+                        # 复核耗时计入本轮等待，避免错过确认前的取图时刻。
+                        pause = min(now + 3, ready_at - capture) - monotonic()
+                        if pause > 0:
+                            self.sleep(pause)
                     continue
-                remaining = ready_at - monotonic()
+                remaining = ready_at - now
                 if remaining <= 0:
                     return
+                # 仅在选人页仍符合预期且尚未到确认时刻时，刷新同场景计时。
+                self.recog.last_scene_time = datetime.now()
                 # 核对提前结束时，等到确认时刻再取新帧，避免按旧画面点击。
                 if remaining > capture:
                     remaining -= capture
@@ -18438,7 +18495,8 @@ class BaseSchedulerSolver(
                 continue
 
             if deadline is None:
-                deadline = min(
+                # 离开选人页或实际遇到联网遮罩后，恢复时必须确认全部岗位。
+                deadline = retry_by or min(
                     ready_at
                     + min(
                         profile.transition_timeout,
@@ -18446,6 +18504,7 @@ class BaseSchedulerSolver(
                     ),
                     monotonic() + 3 * profile.transition_timeout,
                 )
+                retry_by = None
                 network_scenes = {Scene.CONNECTING, Scene.LOADING}
                 logger.info("%s 跑单确认前选人页已变化，恢复暂选名单", room)
             if scene in network_scenes:
@@ -18467,6 +18526,7 @@ class BaseSchedulerSolver(
                     self.task.plan[room], room, fast_mode=False, fresh_room_entry=True
                 )
             deadline = None
+            recheck_at = monotonic() + recheck_interval
 
     def _wait_for_run_order_network(self, scene, deadline, network_scenes):
         # 同一步导航或收单确认共用联网等待，补点和重新读屏不刷新预算。

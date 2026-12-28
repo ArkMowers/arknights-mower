@@ -93,7 +93,7 @@ class AgentPageNotAdvanced(AgentSelectionNotReady):
 
 
 class AgentSelectionPageChanged(AgentSelectionNotReady):
-    """选人已退出到入住信息页，禁止继续筛选复位或选人输入。"""
+    """选人页已变化或被遮挡，交给调用方重新确认页面后再操作。"""
 
 
 class RoomEntryUnconfirmed(RuntimeError):
@@ -1477,6 +1477,7 @@ class BaseMixin:
         visible_only=False,
         card_scopes=None,
         quick_check=None,
+        interrupt_on_connecting=False,
     ):
         """校验当前名单；低帧率适配还要求连续两帧的位置和名字一致。"""
         seed_image = observation.image if observation is not None else None
@@ -1513,6 +1514,8 @@ class BaseMixin:
             connecting = self.find("connecting")
             capture_time = perf_counter() - started
             if connecting:
+                if interrupt_on_connecting:
+                    raise AgentSelectionPageChanged("选人名单复核遇到联网遮罩")
                 previous = None
                 stable = False
                 stable_matches = 0
