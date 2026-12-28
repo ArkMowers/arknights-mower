@@ -129,6 +129,28 @@ def build_maa_bridge(directory=None):
         raise RuntimeError("Building MowerBridge on Windows requires GCC or Clang.")
     args = [compiler, "-O2", "-std=c11", str(source), "-o", str(output)]
     if windows:
+        if Path(compiler).stem.lower() == "gcc":
+            args.append("-static-libgcc")
         args.append("-lws2_32")
     subprocess.run(args, check=True, timeout=60)
     return str(output)
+
+
+def verify_windows_maa_bridge(executable):
+    """Check the collected helper without relying on the build host's PATH."""
+    import pefile
+
+    with pefile.PE(str(executable)) as pe:
+        imports = {
+            entry.dll.decode("ascii").lower()
+            for table in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT")
+            for entry in getattr(pe, table, ())
+        }
+    if not {"kernel32.dll", "ws2_32.dll"} <= imports:
+        raise RuntimeError(f"Missing Windows runtime imports in {executable}")
+    allowed = {"kernel32.dll", "ws2_32.dll", "msvcrt.dll", "ucrtbase.dll"}
+    unexpected = sorted(
+        name for name in imports - allowed if not name.startswith("api-ms-win-crt-")
+    )
+    if unexpected:
+        raise RuntimeError(f"Unexpected DLL dependencies in {executable}: {unexpected}")
