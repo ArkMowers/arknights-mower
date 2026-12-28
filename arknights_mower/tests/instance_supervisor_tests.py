@@ -939,45 +939,63 @@ def test_replacement_waits_for_guardian_release_without_terminating_it(
 def test_surviving_child_excludes_new_launcher_after_guardian_exit(
     isolated_runtime, monkeypatch
 ):
-    directory = isolated_runtime / "configuration/tmp/process-supervision"
+    configuration = isolated_runtime / "configuration"
+    directory = configuration / "tmp/process-supervision"
+    ready = isolated_runtime / "child-ready"
+    release = isolated_runtime / "child-release"
     script = isolated_runtime / "survivor.py"
     script.write_text(
-        "import os,time\nfrom pathlib import Path\n"
+        "import time\nfrom pathlib import Path\n"
         "from arknights_mower.utils.instance_supervisor import instance_lock\n"
+        f"release = Path({str(release)!r})\n"
         f"with instance_lock({str(directory)!r},timeout=0,child=True):\n"
-        f" Path({str(isolated_runtime / 'child-ready')!r}).write_text(str(os.getpid()))\n"
-        " time.sleep(2)\n",
+        f" Path({str(ready)!r}).touch()\n"
+        " deadline = time.monotonic() + 4\n"
+        " while time.monotonic() < deadline:\n"
+        "  if release.exists(): break\n"
+        "  time.sleep(0.01)\n"
+        " else: raise SystemExit('child release timed out')\n"
+        "print('released', flush=True)\n",
         encoding="utf-8",
     )
     guardian = subprocess.Popen(
         [
             sys.executable,
             "-c",
-            "import subprocess,time\nfrom arknights_mower.utils.instance_supervisor import instance_lock\n"
+            "import subprocess,sys,time\nfrom arknights_mower.utils.instance_supervisor import instance_lock\n"
             f"with instance_lock({str(directory)!r},timeout=0):\n"
-            f" subprocess.Popen([{sys.executable!r},{str(script)!r}])\n time.sleep(5)\n",
-        ]
+            f" subprocess.Popen([sys.executable,{str(script)!r}],stdout=sys.stdout)\n"
+            " time.sleep(5)\n",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
     )
     try:
         deadline = time.monotonic() + 5
-        while not (isolated_runtime / "child-ready").exists():
+        while not ready.exists():
             assert guardian.poll() is None and time.monotonic() < deadline
             time.sleep(0.01)
+        assert guardian.poll() is None
         guardian.terminate()
         guardian.wait(timeout=5)
-        monkeypatch.setattr(supervisor, "supervisor_directory", lambda args: directory)
         launch = Mock()
         monkeypatch.setattr(supervisor, "supervise", launch)
-        with pytest.raises(RuntimeError):
-            supervisor.run_launcher([])
+        with pytest.raises(RuntimeError, match="已有运行实例"):
+            supervisor.run_launcher([str(configuration)])
         launch.assert_not_called()
     finally:
+        release.touch()
         if guardian.poll() is None:
             guardian.terminate()
-            guardian.wait(timeout=5)
-        # The temporary surviving child self-exits; no PID-based termination.
-        with supervisor.instance_lock(directory, timeout=5, child=True):
-            pass
+        # The survivor inherits stdout. Wait for EOF even after the guardian exits.
+        output, _ = guardian.communicate(timeout=5)
+    assert output == "released\n"
+    with supervisor.instance_lock(directory, timeout=0, child=True):
+        pass
+
+    supervisor.run_launcher([str(configuration)])
+    launch.assert_called_once()
+    assert launch.call_args.args[1] == directory
 
 
 def test_source_and_frozen_arguments_keep_instance_identity():
