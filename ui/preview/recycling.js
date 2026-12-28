@@ -1,4 +1,5 @@
 import model from '../../arknights_mower/data/recycling_model.json'
+import { recyclingExtraRate } from '../src/riic/recycling'
 
 // 离线示例取同一份材料价值快照。切换日期时，明细、品质图和收益都随选中的记录变化。
 const collections = [
@@ -7,8 +8,20 @@ const collections = [
   { operators: [], materials: { 糖: 2, 聚酸酯: 1, 全新装置: 2 } },
   { operators: ['拜松'], materials: { 固源岩: 1, D32钢: 1, 固源岩组: 2 } }
 ]
-const perMaterial = 22.465256
-const probabilities = [0.408697, 0.468358, 0.117906, 0.005039]
+const extraRate = recyclingExtraRate(model)
+const probabilities = new Map()
+let perMaterial = 0
+for (const [pool, rate] of [
+  [model.ordinary, 1],
+  [model.extra, extraRate]
+]) {
+  const total = pool.reduce((sum, item) => sum + item.weight, 0)
+  for (const { weight, rarity, sanity } of pool) {
+    const probability = (weight / total) * (rate / (1 + extraRate))
+    probabilities.set(rarity, (probabilities.get(rarity) ?? 0) + probability)
+    perMaterial += probability * sanity
+  }
+}
 
 export function previewRecyclingHistory(today, { startDate, endDate }, empty) {
   const records = []
@@ -39,7 +52,10 @@ export function previewRecyclingHistory(today, { startDate, endDate }, empty) {
     expected += count * perMaterial
     return { name, count, rarity }
   })
-  const qualities = probabilities.map((probability, index) => ({ rarity: index + 2, probability }))
+  const qualities = Array.from(probabilities, ([rarity, probability]) => ({
+    rarity,
+    probability
+  })).sort((a, b) => a.rarity - b.rarity)
   return {
     total: records.length,
     records,
@@ -55,7 +71,7 @@ export function previewRecyclingHistory(today, { startDate, endDate }, empty) {
       expected_sanity: expected,
       difference: actual - expected,
       per_material: perMaterial,
-      extra_rate: 0.052613,
+      extra_rate: extraRate,
       unknown_materials: [],
       qualities,
       valuation: { source: '离线示例 · 材料价值快照' },

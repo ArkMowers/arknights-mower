@@ -211,17 +211,25 @@ it('uses editable marginal yellow certificate and credit values, including zero'
   expect(changed.unitValues.recruitment).toBeCloseTo(2.8)
   expect(changed.unitValues.clue).toBe(0.4)
 })
-it('values one ordinary recycle cycle plus its long-run extra rewards', () => {
+it.each([50, 60])('resets recycling points after two scoring draws of %i', (points) => {
   const model = {
     ordinary: [
-      { name: 'A', weight: 1, points: 20 },
+      { name: 'A', weight: 1, points },
       { name: 'B', weight: 3, points: 0 }
     ],
     extra: [{ name: 'C', weight: 1 }],
     point_threshold: 100
   }
-  expect(recyclingIncomeValue({ A: 4, B: 8, C: 20 }, model)).toBe(8)
+  expect(recyclingIncomeValue({ A: 4, B: 8, C: 20 }, model)).toBe(7 + 20 / 8)
   expect(recyclingIncomeValue({ A: 4, B: 8 }, model)).toBeNull()
+})
+it('uses the bundled reset rate for automatic recycling income only', () => {
+  expect(createIncomeSanityValuation(sharedPrices).unitValues.recycle).toBeCloseTo(
+    23.84885829879,
+    9
+  )
+  const manual = { ...sharedPrices, income_unit_values: { recycle: 0 } }
+  expect(createIncomeSanityValuation(manual).unitValues.recycle).toBe(0)
 })
 it('marks nonzero unpriced costs as partial and keeps zero prices distinct', () => {
   const values = valuation()

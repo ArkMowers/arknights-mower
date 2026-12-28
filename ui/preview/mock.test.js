@@ -53,6 +53,12 @@ describe('offline preview', () => {
     const path = '/report/recycling_history'
     const { data: all } = await client.get(path)
     expect(all.total).toBe(4)
+    expect(all.comparison.extra_rate).toBeCloseTo(0.05137464987935782, 10)
+    expect(all.comparison.per_material).toBeCloseTo(22.401288933610097, 10)
+    expect(all.comparison.qualities.find((row) => row.rarity === 5).probability).toBeCloseTo(
+      0.004925517947796719,
+      10
+    )
     expect(all.qualities.reduce((sum, item) => sum + item.count, 0)).toBe(20)
     const { today } = data.recycling
     const { data: daily } = await client.get(path, { params: { startDate: today, endDate: today } })

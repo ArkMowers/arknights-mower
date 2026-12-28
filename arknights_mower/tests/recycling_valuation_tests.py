@@ -490,20 +490,20 @@ def test_default_prices_and_production_conversion(db):
     assert result["actual_sanity"] == pytest.approx(16.284566)
     assert result["ordinary_sanity"] == pytest.approx(19.822108878663865)
     assert result["extra_sanity"] == pytest.approx(78.38008491701859)
-    assert result["per_material"] == pytest.approx(22.749025792388053)
+    assert result["per_material"] == pytest.approx(22.68350135846115)
     assert result["source"]["source"] == "回收站收益计算器"
     calculator = result["calculator"]
-    assert calculator["daily_sanity"] == pytest.approx(11.374512896194027)
-    assert calculator["manufacturing_equivalent"] == pytest.approx(0.4127804812407833)
-    assert calculator["ten_percent_equivalent"] == pytest.approx(0.04127804812407833)
+    assert calculator["daily_sanity"] == pytest.approx(11.341750679230575)
+    assert calculator["manufacturing_equivalent"] == pytest.approx(0.4115915420916428)
+    assert calculator["ten_percent_equivalent"] == pytest.approx(0.04115915420916428)
     with record.export_recycling_history("2026-10-10", "2026-10-10") as workbook:
         _, _, rows = workbook_rows(workbook, 1)
         values = {row[0]: row[1] for row in rows[1:]}
         assert float(values["100%回收站理论日产理智"]) == pytest.approx(
-            11.374512896194027
+            11.341750679230575
         )
         assert float(values["10%回收站效率等效制造站效率"]) == pytest.approx(
-            0.04127804812407833
+            0.04115915420916428
         )
 
 
@@ -515,9 +515,9 @@ def test_fixed_reference_conversions_ignore_retired_efficiency(db, efficiency):
     calculator = record.get_recycling_history("2026-10-10", "2026-10-10")["comparison"][
         "calculator"
     ]
-    assert calculator["configured_daily_sanity"] == pytest.approx(11.374512896194027)
-    assert calculator["manufacturing_equivalent"] == pytest.approx(0.4127804812407833)
-    assert calculator["ten_percent_equivalent"] == pytest.approx(0.04127804812407833)
+    assert calculator["configured_daily_sanity"] == pytest.approx(11.341750679230575)
+    assert calculator["manufacturing_equivalent"] == pytest.approx(0.4115915420916428)
+    assert calculator["ten_percent_equivalent"] == pytest.approx(0.04115915420916428)
 
 
 @pytest.mark.parametrize("imported", [False, True])
