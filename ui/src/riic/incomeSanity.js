@@ -36,8 +36,8 @@ export function recyclingIncomeValue(prices, model = recyclingModel) {
   const extra = average(model.extra, (item) => prices?.[item.name])
   const extraRate = recyclingExtraRate(model)
   if (ordinary === null || extra === null || extraRate === null) return null
-  // The existing timer counts ordinary production cycles; extra rewards add long-run value.
-  return ordinary + extraRate * extra
+  // Each production cycle yields one material, including cycles spent on the extra pool.
+  return (ordinary + extraRate * extra) / (1 + extraRate)
 }
 
 export function createIncomeSanityValuation(valuation, roster) {

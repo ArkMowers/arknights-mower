@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { items as sharedItems } from '../../arknights_mower/data/growth_values.json'
 import { createPinia } from 'pinia'
 import { useGuiStore } from '../src/stores/gui.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -76,11 +77,13 @@ describe('offline preview', () => {
     const { data: all } = await client.get(path)
     expect(all.total).toBe(4)
     expect(all.comparison.extra_rate).toBeCloseTo(0.05137464987935782, 10)
-    expect(all.comparison.per_material).toBeCloseTo(22.401288933610097, 10)
-    expect(all.comparison.qualities.find((row) => row.rarity === 5).probability).toBeCloseTo(
-      0.004925517947796719,
-      10
-    )
+    expect(all.comparison.per_material).toBeCloseTo(22.683501358461147, 10)
+    expect(all.comparison.qualities).toEqual([
+      { rarity: 2, probability: expect.closeTo(0.4091785930442247, 10) },
+      { rarity: 3, probability: expect.closeTo(0.46890991717992275, 10) },
+      { rarity: 4, probability: expect.closeTo(0.11698597182805576, 10) },
+      { rarity: 5, probability: expect.closeTo(0.004925517947796719, 10) }
+    ])
     expect(all.qualities.reduce((sum, item) => sum + item.count, 0)).toBe(20)
     const { today } = data.recycling
     const { data: daily } = await client.get(path, { params: { startDate: today, endDate: today } })
@@ -92,6 +95,10 @@ describe('offline preview', () => {
       { rarity: 4, count: 1 }
     ])
     expect(daily.comparison.expected_sanity).toBeCloseTo(6 * daily.comparison.per_material)
+    expect(daily.comparison.actual_sanity).toBeCloseTo(
+      2 * sharedItems['30063'].value + 3 * sharedItems['30012'].value + sharedItems['30034'].value,
+      10
+    )
     expect(daily.comparison.actual_sanity).toBeLessThan(all.comparison.actual_sanity)
     expect((await client.get(path + '?endDate=2000-01-01')).data.total).toBe(0)
   })

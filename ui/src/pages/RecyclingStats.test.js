@@ -161,7 +161,7 @@ describe('回收站理论收益换算', () => {
     const html = await render(undefined)
     expect(html).toContain('收益计算')
     expect(html).toContain('22.6835')
-    expect(html).toContain('积分清零')
+    expect(html).toContain('积分清零，下一次产出由额外池替代普通池')
     expect(html).toContain('0.051375')
     expect(html).not.toContain('10%回收站效率等效制造站')
   })

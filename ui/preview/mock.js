@@ -1,7 +1,7 @@
 import axios, { AxiosError } from 'axios'
 import { createMumuAdPreview } from './mumuAds'
 import { previewRecyclingHistory } from './recycling'
-import { items as materialCatalog } from '../../arknights_mower/data/skill_data.json'
+import { materialRarities } from '../src/riic/recycling'
 import workshopFormula from '../../arknights_mower/data/workshop_formula.json'
 import screenshot from './screenshot.svg?raw'
 import { DEFAULT_SKLAND_PREFERENCES } from '../src/stores/sklandPreferences.js'
@@ -18,9 +18,6 @@ import {
 } from '@zip.js/zip.js'
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
-const materialRarities = new Map(
-  Object.values(materialCatalog).map(({ name, rarity }) => [name, rarity])
-)
 const previewGroups = [
   ['连接与运行', 'device', '设备与游戏连接', '示例设备身份、路径、截图与触控方式'],
   ['连接与运行', 'runtime', '运行参数', '示例性能与自动启动设置'],

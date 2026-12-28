@@ -282,17 +282,27 @@ def read_recycling_materials(image):
 
 @lru_cache(maxsize=1)
 def recycling_model():
-    """Load the supplied calculator's probability and valuation snapshot."""
+    """Load the recycling pools, weights and scoring rules."""
     return json.loads(
         (Path(__rootdir__) / "data/recycling_model.json").read_text("utf-8")
     )
 
 
-def _extra_draw_rate(ordinary, threshold):
+@lru_cache(maxsize=1)
+def _material_rarities():
+    """Use the same bundled item catalog as the scheduling income calculation."""
+    catalog = json.loads(
+        (Path(__rootdir__) / "data/skill_data.json").read_text("utf-8")
+    )
+    return {item["name"]: item["rarity"] for item in catalog["items"].values()}
+
+
+def _extra_draw_rate(model, rarities):
     """One extra draw follows each trip from zero points to the threshold."""
     weights = {}
-    for item in ordinary:
-        points = item["points"]
+    for item in model["ordinary"]:
+        rarity = rarities[item["name"]]
+        points = model["points_by_rarity"][str(rarity)]
         weights[points] = weights.get(points, 0) + item["weight"]
     total = sum(weights.values())
     weights.pop(0, None)
@@ -313,7 +323,7 @@ def _extra_draw_rate(ordinary, threshold):
             )
         ) / scoring
 
-    return 1 / draws_needed(threshold)
+    return 1 / draws_needed(model["point_threshold"])
 
 
 def recycling_expectation(materials, unknown_collections=0, valuation=None):
@@ -326,7 +336,8 @@ def recycling_expectation(materials, unknown_collections=0, valuation=None):
     ordinary, extra = model["ordinary"], model["extra"]
     normal_weight = sum(item["weight"] for item in ordinary)
     extra_weight = sum(item["weight"] for item in extra)
-    extra_rate = _extra_draw_rate(ordinary, model["point_threshold"])
+    rarities = _material_rarities()
+    extra_rate = _extra_draw_rate(model, rarities)
     valuations = valuation["prices"]
     normal_ev = sum(
         valuations[item["name"]] * item["weight"] / normal_weight for item in ordinary
@@ -341,7 +352,7 @@ def recycling_expectation(materials, unknown_collections=0, valuation=None):
         (extra, extra_weight, extra_rate),
     ):
         for item in pool:
-            rarity = item["rarity"]
+            rarity = rarities[item["name"]]
             probabilities[rarity] = probabilities.get(rarity, 0) + item[
                 "weight"
             ] / weight * rate / (1 + extra_rate)
