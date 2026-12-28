@@ -1,11 +1,14 @@
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.utils.image import loadres
 from arknights_mower.utils.scheduler_task import TaskTypes
 from arknights_mower.utils.trading_order import TradingOrder
 
@@ -362,6 +365,58 @@ def test_trading_order_tequila_2500_when_no_proviso_tag(monkeypatch):
 
     assert order.buff == "龙舌兰"
     assert order.price == 2500
+
+
+@pytest.mark.parametrize(
+    ("price", "top", "buff", "price_reads"),
+    [
+        pytest.param(2500, 705, "龙舌兰", 1, id="price-without-markers"),
+        pytest.param(1200, 717, "可露希尔", 0, id="tag-over-brighter-originium"),
+    ],
+)
+def test_accept_order_records_rgb_order(income_db, price, top, buff, price_reads):
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ready = loadres("order_ready")
+    frame[675 : 675 + ready.shape[0], 450 : 450 + ready.shape[1]] = ready
+    amount = loadres(f"price_{price}")
+    frame[top : top + amount.shape[0], 575 : 575 + amount.shape[1]] = amount
+    if price == 1200:
+        # 只补可露希尔标签，源石采样区的亮像素来自金额数字。
+        frame[220:269, 561:566] = 255
+
+    order = TradingOrder()
+    scores = order.get_buff_scores(frame)
+    if price == 2500:
+        assert scores == dict.fromkeys(
+            ("佩佩", "但书", "可露希尔", "龙舌兰", "源石"), 0
+        )
+    else:
+        assert scores["源石"] > scores["可露希尔"] > 40
+
+    solver = object.__new__(base.BaseSchedulerSolver)
+    solver.order_reader = order
+    solver.recog = SimpleNamespace(
+        img=frame, w=1920, h=1080, update=Mock(), save_screencap=Mock()
+    )
+    solver.find = Mock(side_effect=[True, True, None])
+    solver.sleep = Mock()
+    solver.tap = Mock()
+    with (
+        patch.object(
+            order, "_match_price", new_callable=Mock, wraps=order._match_price
+        ) as read_price,
+        patch("arknights_mower.utils.trading_order.send_message") as notify,
+        patch("arknights_mower.utils.trading_order.save_log") as warn,
+    ):
+        assert solver.accept_order(room="room_2_1") is True
+
+    solver.tap.assert_called_once()
+    assert read_price.call_count == price_reads
+    with closing(sqlite3.connect(income_db)) as db:
+        rows = db.execute("SELECT type, price FROM trading_history").fetchall()
+    assert rows == [(buff, price)]
+    notify.assert_not_called()
+    warn.assert_not_called()
 
 
 def test_trading_order_regular_order_is_missed_order(monkeypatch):
