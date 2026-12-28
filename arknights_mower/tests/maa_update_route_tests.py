@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -134,19 +135,111 @@ class TestMaaUpdateRoutes(unittest.TestCase):
         server.maa_resource_update_job.update({"thread": None, "status": "idle"})
         self.temp.cleanup()
 
-    def test_maa_busy_gate_uses_actual_maa_activity_not_mower_process(self):
-        server.maa_check_job.update({"status": "idle"})
+    def test_maa_updates_reuse_check_after_maa_activity_ends(self):
         with (
-            patch.object(server, "_collect_maa_check_result"),
-            patch.object(server, "mower_thread", _FakeThread()),
-            patch("arknights_mower.utils.maa_backup.maa_in_use", return_value=False),
+            patch.object(server, "__system__", "darwin"),
+            patch.object(server, "mower_thread", Mock(is_alive=lambda: True)),
+            patch.object(server, "active_job", return_value=False),
+            patch(
+                "arknights_mower.utils.maa_update.has_maa_installation",
+                return_value=True,
+            ),
+            patch(
+                "arknights_mower.utils.maa_update.read_installed_version",
+                return_value="v6.17.0",
+            ),
+            patch(
+                "arknights_mower.utils.maa_update.get_latest_release",
+                return_value=_maa_release("v6.18.0"),
+            ),
+            patch(
+                "arknights_mower.utils.maa_resource_update.read_maa_resource_info",
+                return_value={"version": "2026-09-03 01:00:00.000", "release_note": ""},
+            ),
+            patch(
+                "arknights_mower.utils.maa_resource_update.get_maa_resource_release",
+                return_value=MaaResourceRelease(
+                    version="2026-09-04 01:00:00.000", source="github"
+                ),
+            ),
         ):
-            self.assertIsNone(server._maa_busy_response())
+            for route, check, job, worker in (
+                (
+                    "/maa-update",
+                    server.maa_update_check,
+                    server.maa_update_job,
+                    server._run_maa_update,
+                ),
+                (
+                    "/maa-resource-update",
+                    server.maa_resource_update_check,
+                    server.maa_resource_update_job,
+                    server._run_maa_resource_update,
+                ),
+            ):
+                for outcome in (
+                    "task",
+                    "success",
+                    "connection_failed",
+                    "error",
+                    "timeout",
+                ):
+                    with self.subTest(route=route, outcome=outcome):
+                        self._assert_busy_retry(route, check, job, worker, outcome)
+
+    def _assert_busy_retry(self, route, check, job, worker, outcome):
+        future = None if outcome == "task" else Future()
         with (
-            patch.object(server, "_collect_maa_check_result"),
-            patch("arknights_mower.utils.maa_backup.maa_in_use", return_value=True),
+            patch.dict(check),
+            patch.dict(job),
+            patch.dict(
+                server.maa_check_job,
+                status="idle" if future is None else "running",
+                result=future,
+            ),
+            patch(
+                "arknights_mower.utils.maa_backup.maa_in_use",
+                return_value=outcome == "task",
+            ) as in_use,
+            patch.object(server, "Thread") as launch,
         ):
-            self.assertIn("MAA 正在使用中", server._maa_busy_response()["message"])
+            payload = {"maa_path": self.target, "source": "github"}
+            checked = self.client.post(
+                f"{route}/check", json=payload, headers=self.headers
+            ).get_json()
+            self.assertTrue(checked["ok"], checked)
+            self.assertTrue(checked["check_id"])
+            payload["check_id"] = checked["check_id"]
+
+            rejected = self.client.post(
+                f"{route}/start", json=payload, headers=self.headers
+            ).get_json()
+            self.assertFalse(rejected["ok"])
+            self.assertIn("MAA 正在使用中", rejected["message"])
+            self.assertEqual(check["id"], checked["check_id"])
+            self.assertEqual(job["status"], "idle")
+            launch.assert_not_called()
+            if future is None:
+                in_use.return_value = False
+            else:
+                self.assertIs(server.maa_check_job["result"], future)
+                self.assertEqual(server.maa_check_job["status"], "running")
+                future.set_result({"status": outcome, "message": "连接测试结束"})
+
+            # 浏览器尚未轮询连接状态时，重试更新也应收取已完成的结果。
+            started = self.client.post(
+                f"{route}/start", json=payload, headers=self.headers
+            ).get_json()
+            self.assertTrue(started["ok"], started)
+            self.assertEqual(started["job"]["status"], "running")
+            self.assertEqual(check["id"], "")
+            if future is not None:
+                self.assertIsNone(server.maa_check_job["result"])
+                self.assertEqual(server.maa_check_job["status"], outcome)
+                self.assertEqual(server.maa_check_job["message"], "连接测试结束")
+            launch.assert_called_once()
+            self.assertIs(launch.call_args.kwargs["target"], worker)
+            launch.return_value.start.assert_called_once_with()
 
     def test_android_saved_mirror_config_uses_official_default_and_rejects_requests(
         self,
