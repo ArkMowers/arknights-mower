@@ -460,6 +460,59 @@ def test_cached_ready_member_below_target_returns_to_rest_during_handoff(
     assert_temporary_workers_unchanged(solver)
 
 
+def test_handoff_keeps_normal_cover_for_overestimated_recovery(
+    group_return, monkeypatch
+):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    solver = group_return.solver
+    assert solver._emergency_release_ready()
+    data = solver.op_data
+    for name in PRIMARY[2:]:
+        op = data.operators[name]
+        data.update_detail(name, 24, op.current_room, op.current_index, True)
+    name = PRIMARY[0]
+    data.update_detail(name, 15.9, "", -1, True)
+    for primary in PRIMARY:
+        room = data.operators[primary].room
+        data.global_plan["default_plan"].plan[room][0].facility = "manufacture"
+    enable(data, NOW, monkeypatch)
+    data.mood_model.observe(name, 16.2, NOW)
+
+    plan = solver._emergency_resting_handoff({})
+    assert plan is not None
+    projected = data.project_arrangements([plan])
+    assert all(projected.operators[n].is_resting() for n in PRIMARY[:2])
+    assert all(projected.operators[n].is_working() for n in PRIMARY[2:])
+    assert solver._emergency_ready()
+
+
+@pytest.mark.parametrize(
+    ("measured", "estimate", "leaving"), [(15, 16.2, False), (16, 15.9, True)]
+)
+def test_departing_residents_use_the_same_measurement_as_release(
+    group_return, monkeypatch, measured, estimate, leaving
+):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    solver = group_return.solver
+    data, name = solver.op_data, PRIMARY[0]
+    op = data.operators[name]
+    op.mood = measured
+    enable(data, NOW, monkeypatch)
+    data.mood_model.observe(name, estimate, NOW)
+    room = op.current_room
+    plan = {room: data.get_current_room(room, True)}
+    plan[room][op.current_index] = ""
+    solver.task = SchedulerTask(task_plan=plan)
+    solver.task.emergency_recovery_release = True
+    solver.task.emergency_staffing_members = [name]
+
+    _, departing = solver._protect_dorm_residents(room, plan, {})
+
+    assert (name in departing) is leaving
+
+
 def test_final_exit_restores_all_working_primaries_together(group_return):
     solver = group_return.solver
     assert solver._emergency_release_ready()

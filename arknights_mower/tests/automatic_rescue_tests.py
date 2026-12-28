@@ -2637,6 +2637,33 @@ def test_startup_checks_normal_coverage_for_low_primaries_already_resting(
     solver.enter_room.assert_not_called()
 
 
+@pytest.mark.parametrize("available", [False, True])
+def test_startup_handoff_uses_newer_card_mood_before_admission(solver, available):
+    setup_startup(solver)
+    config.conf.automatic_rescue_enable = True
+    solver.op_data = data = solver.op_data.project_arrangements(
+        [{"dormitory_1": ["冰酿", "闪灵", *PRIMARY[:2], "Free"]}]
+    )
+    data._projection_now = NOW
+    data.operators[PRIMARY[3]].mood = 24
+    name = PRIMARY[2]
+    data.operators[name].mood = 16
+    data.operators[name].time_stamp = NOW - timedelta(seconds=1)
+    data.dorm_mood_estimates[name] = (14, NOW)
+    data.operators[COVERS[2]].mood = 24 if available else 0
+
+    solver._emergency_startup()
+
+    assert solver._emergency_active() is (not available)
+    if available:
+        task = next(
+            task for task in solver.tasks if task.meta_data == "初始化正常轮休交接"
+        )
+        assert task.plan[data.operators[name].room] == [COVERS[2]]
+    assert data.operators[name].mood == 16
+    solver.enter_room.assert_not_called()
+
+
 def test_ready_primaries_can_exit_without_future_replacement_capacity(solver):
     make_episode(solver)
     for name in COVERS:
@@ -2943,6 +2970,229 @@ def test_current_coverage_exit_retains_measured_and_replacement_checks(solver, i
     else:
         solver.op_data.operators[COVERS[0]].mood = 0
     assert not solver._emergency_handoff_feasible(plan)
+
+
+@pytest.mark.parametrize("name", [PRIMARY[1], PRIMARY[0], COVERS[0]])
+def test_final_handoff_requires_current_readings_even_with_a_live_model(
+    solver, monkeypatch, name
+):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    state = make_episode(solver)
+    data = solver.op_data
+    data.operators[PRIMARY[0]].mood = 8
+    solver.op_data = data.project_arrangements([state["rescue_plan"]])
+    plan = solver._emergency_resting_handoff({})
+    assert plan is not None
+    data = solver.op_data = solver.op_data.project_arrangements([plan])
+    data._projection_now = NOW
+    enable(data, NOW, monkeypatch)
+    assert solver._emergency_handoff_feasible({})
+
+    # 实际交接不能借用模型补足回班主班、留宿主班或在岗替班的失效读数。
+    op = data.operators[name]
+    op.time_stamp = None
+    assert data.calculated_mood(name, NOW) is not None
+    assert solver._emergency_handoff_feasible({}, admission=True)
+    assert not solver._emergency_handoff_feasible({})
+
+
+def test_recovery_reopens_beds_for_overestimated_ready_members(solver, monkeypatch):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    state = make_episode(solver)
+    solver.op_data = solver.op_data.project_arrangements([state["rescue_plan"]])
+    data = solver.op_data
+    data.config.resting_threshold = 0.7
+    for name in PRIMARY:
+        data.operators[name].mood = 15
+    enable(data, NOW, monkeypatch)
+    for name in PRIMARY:
+        state["targets"][name] = 16
+        data.mood_model.observe(name, 16.2, NOW)
+        assert data.calculated_mood(name, NOW) >= state["targets"][name]
+    state["ready_members"] = list(PRIMARY)
+    state["observed_at"] = state["next_read"] = NOW
+    solver._emergency_sync_reservations()
+
+    solver._emergency_tick()
+
+    assert not state["ready_members"]
+    assigned = {
+        name
+        for task in solver.tasks
+        if getattr(task, "emergency_dorm", False)
+        for row in task.plan.values()
+        for name in row
+    }
+    assert set(PRIMARY) <= assigned
+    assert all(data.operators[name].mood == 15 for name in PRIMARY)
+    assert not solver._emergency_ready()
+
+
+@pytest.mark.parametrize("deliberate", [True, False])
+def test_recovery_rechecks_unexpected_departure_with_a_live_model(
+    solver, monkeypatch, deliberate
+):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    state = make_episode(solver)
+    data = solver.op_data = solver.op_data.project_arrangements([state["rescue_plan"]])
+    data.config.resting_threshold = 0.7
+    # 保持另一岗缺少可用替班，下一轮仍需在救急表内分床。
+    data.operators[COVERS[1]].mood = 0
+    for name in PRIMARY:
+        data.operators[name].mood = 15
+    room = "dormitory_1"
+    op = data.operators[PRIMARY[0]]
+    data.update_detail(op.name, 20, room, 2, True)
+    enable(data, NOW, monkeypatch)
+    data.mood_model.observe(op.name, 12, NOW)
+
+    after = data.get_current_room(room, True)
+    after[2] = ""
+    if deliberate:
+        solver.task = SchedulerTask(
+            task_plan={room: after},
+            task_type=TaskTypes.RELEASE_DORM,
+            meta_data=op.name,
+        )
+    solver._reconcile_room_observation(room, [{"agent": n} for n in after])
+    assert op.current_room == "" and op.mood == 20 and not op.mood_is_prediction
+    assert (op.time_stamp is not None) == deliberate
+    assert data.calculated_mood(op.name, NOW) == pytest.approx(12)
+    state["ready_members"] = [op.name]
+    state["observed_at"] = state["next_read"] = NOW
+    solver._emergency_sync_reservations()
+    release, solver.task = solver.task, None
+    solver._emergency_tick(completed_task=release)
+    assigned = any(
+        op.name in row
+        for task in solver.tasks
+        if getattr(task, "emergency_dorm", False)
+        for row in task.plan.values()
+    )
+    assert (op.name in state["ready_members"]) == deliberate
+    assert assigned != deliberate
+
+
+def setup_estimated_cap(solver, monkeypatch, full, source="measured"):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    name = PRIMARY[0]
+    main = solver.op_data.global_plan["default_plan"].config
+    main.operator_mood_limits[name] = {"lower": 0, "upper": 20}
+    main.resting_threshold = 0.96
+    if full:
+        main.rest_in_full = [name]
+    assert solver.op_data.swap_plan([], refresh=True) is None
+    state = make_episode(solver)
+    data = solver.op_data = solver.op_data.project_arrangements([state["rescue_plan"]])
+    for n in PRIMARY:
+        data.operators[n].mood = 15
+    op = data.operators[name]
+    op.mood = 19
+    if source == "card":
+        op.time_stamp = None
+        data._projection_now = NOW
+        data.dorm_mood_estimates[name] = (20, NOW)
+    else:
+        enable(data, NOW, monkeypatch)
+        data.mood_model.observe(name, 20, NOW)
+        if source == "prediction":
+            op.mood, op.mood_is_prediction = 20, True
+        elif source == "unknown":
+            op.mood, op.time_stamp = -1, None
+    state["targets"][name] = 20 if full else 19.2
+    return state, data, op
+
+
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("source", ["measured", "prediction", "unknown", "card"])
+def test_recovery_rechecks_idle_primary_at_estimated_personal_cap(
+    solver, monkeypatch, full, source
+):
+    state, data, op = setup_estimated_cap(solver, monkeypatch, full, source)
+    name, target = op.name, state["targets"][op.name]
+    before = op.mood, op.time_stamp, op.mood_is_prediction
+    state["ready_members"] = [name]
+    state["observed_at"] = state["next_read"] = NOW
+    solver._emergency_sync_reservations()
+    assert data.rest_mood_complete(name)
+    assert data.rest_mood_complete(name, recovery_target=op.upper_limit + 1)
+    assert not solver._emergency_ready()
+
+    solver._emergency_tick()
+
+    assert state["targets"][name] == target
+    assert name not in state["ready_members"]
+    task = next(t for t in solver.tasks if getattr(t, "emergency_dorm", False))
+    assert name in task.plan["dormitory_1"]
+    solver.task = task
+    plan = copy.deepcopy(task.plan)
+    solver._cancel_dorm_recovery_targets(plan, {})
+    assert name in plan["dormitory_1"]
+    solver.prepare_dorm_selection(
+        plan["dormitory_1"], "dormitory_1", preserve_dorm_occupants=True
+    )
+    assert name in plan["dormitory_1"]
+    assert data.rest_mood_complete(name)
+    assert (op.mood, op.time_stamp, op.mood_is_prediction) == before
+
+    # 合并离宿和补床时使用同一判据，普通补位仍服从调度上限。
+    combined = SchedulerTask(task_plan=copy.deepcopy(task.plan))
+    combined.emergency_recovery_release = True
+    solver._cancel_dorm_recovery_targets(combined.plan, {}, task=combined)
+    assert name in combined.plan["dormitory_1"]
+    normal = SchedulerTask(task_plan=copy.deepcopy(task.plan))
+    solver._cancel_dorm_recovery_targets(normal.plan, {}, task=normal)
+    assert name not in normal.plan["dormitory_1"]
+
+    solver.tasks.remove(task)
+    solver.task = None
+    index = plan["dormitory_1"].index(name)
+    data.update_detail(name, 20, "dormitory_1", index, True)
+    solver._emergency_replan_releases()
+    release = next(t for t in solver.tasks if t.strict_mood_limit)
+    assert release.time == NOW
+    assert release.release_dorm_targets() == {name: ("dormitory_1", index)}
+    assert solver.prepare_release_dorm(release)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_strict_release_waits_without_certifying_rescue_target(
+    solver, monkeypatch, full
+):
+    state, data, op = setup_estimated_cap(solver, monkeypatch, full)
+    room = "dormitory_1"
+    data.update_detail(op.name, 19, room, 2, True)
+    data.mood_model.observe(op.name, 20, NOW)
+    solver._emergency_replan_releases()
+    release = next(t for t in solver.tasks if t.strict_mood_limit)
+    solver.task = release
+    assert release.time == NOW and solver.prepare_release_dorm(release)
+    after = data.get_current_room(room, True)
+    after[2] = ""
+    solver._reconcile_room_observation(
+        room, [{"agent": n} for n in after], expected_agents=after
+    )
+    solver.tasks.remove(release)
+    solver.task = None
+    assert not op.current_room and op.rest_mood_release_limit == 20
+
+    state["observed_at"] = state["next_read"] = NOW
+    solver._emergency_tick(completed_task=release)
+
+    assert op.mood == 19 and op.rest_mood_release_limit == 20
+    assert data.rest_mood_complete(op.name, recovery_target=state["targets"][op.name])
+    assert op.name not in state.get("ready_members", [])
+    assert not solver._emergency_ready()
+    assert all(
+        op.name not in row
+        for task in solver.tasks
+        if getattr(task, "emergency_dorm", False)
+        for row in task.plan.values()
+    )
 
 
 def test_exit_uses_normal_free_beds_not_rescue_manager_capacity(solver):

@@ -1,5 +1,7 @@
 """救急按余量先补每房一名群回，再补每房一名单回。"""
 
+from datetime import timedelta
+
 import pytest
 
 from arknights_mower.tests.mass_mood_recovery_tests import COVERS, NOW, PRIMARY
@@ -569,6 +571,41 @@ def test_manager_restoration_does_not_evict_unready_recovery_resident(solver):
         or solver.tasks[0].plan.get("dormitory_1", ["Current"] * 5)[0] == "Current"
     )
     assert resident.current_room == "dormitory_1"
+
+
+@pytest.mark.parametrize("manager", ["冰酿", "菲亚梅塔"])
+def test_reserved_resident_does_not_block_other_recovery_deadlines(solver, manager):
+    room = "dormitory_1"
+    data, state = setup_episode(solver, 2, fiammetta=manager == "菲亚梅塔")
+    ready, resting = (data.operators[name] for name in PRIMARY[:2])
+    data.operators[manager]._current_room, data.operators[manager].current_index = (
+        "",
+        -1,
+    )
+    ready._current_room, ready.current_index, ready.mood = room, 0, 20
+    resting._current_room, resting.current_index = room, 2
+    bed = next(bed for bed in data.dorm if bed.position == (room, 2))
+    bed.name, bed.time = resting.name, NOW + timedelta(hours=4)
+    state["ready_members"] = [ready.name]
+    state["dorm_replan_pending"] = True
+    solver._emergency_sync_reservations()
+
+    solver._open_emergency_beds()
+    state["dorm_replan_plan"] = {
+        room: [manager, "Current", resting.name, "Current", "Current"]
+    }
+    solver._emergency_plan_beds(state)
+    solver._emergency_replan_releases()
+
+    assert not state["dorm_replan_pending"]
+    assert data.plan[room][0].agent == "Free"
+    assert data.get_current_operator(room, 0) is ready
+    assert any(
+        getattr(task, "emergency_recovery_release", False)
+        and resting.name in task.release_dorm_targets()
+        and task.time == NOW + timedelta(hours=2)
+        for task in solver.tasks
+    )
 
 
 def test_manager_used_in_working_facility_is_not_pulled_back(solver):

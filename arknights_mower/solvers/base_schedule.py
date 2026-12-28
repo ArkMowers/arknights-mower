@@ -174,6 +174,7 @@ from arknights_mower.utils.dorm_recovery import (
     remember_roommate_target,
 )
 from arknights_mower.utils.email import maa_template, send_message, task_template
+from arknights_mower.utils.emergency_recovery import recovery_target_reached
 from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.image import cropimg, loadres, thres2
 from arknights_mower.utils.log import log_parent_context, logger
@@ -19083,6 +19084,16 @@ class BaseSchedulerSolver(
             },
         )
 
+    def _dorm_assignment_at_limit(self, task, name):
+        if getattr(task, "emergency_dorm", False) or getattr(
+            task, "emergency_recovery_release", False
+        ):
+            state = getattr(self, "emergency_state", None) or {}
+            return self.op_data.rest_mood_complete(
+                name, recovery_target=state.get("targets", {}).get(name)
+            )
+        return self.op_data.rest_mood_complete(name)
+
     def _cancel_dorm_recovery_targets(self, plan, group_transitions, *, task=None):
         """整批合法取消先于任何容量检查，确认目标与首次改写同步。"""
         if task is None:
@@ -19107,7 +19118,7 @@ class BaseSchedulerSolver(
                     room, index, name, group_transitions=group_transitions
                 ):
                     continue
-                capped = self.op_data.rest_mood_complete(name)
+                capped = self._dorm_assignment_at_limit(task, name)
                 if resting_tier(self.op_data, name) != RestingTier.EXCLUDED and (
                     not capped or self.op_data.is_free_room_excluded(name)
                 ):
@@ -19234,7 +19245,7 @@ class BaseSchedulerSolver(
                     and op.current_room == room
                     and target is not None
                     and not self.op_data.is_free_room_excluded(name)
-                    and scheduling_mood_reaches(self.op_data, name, target)
+                    and recovery_target_reached(op, target)
                 ):
                     # 救急清退名单已核对恢复目标，补位不能把本人选回原床。
                     departing.add(name)
@@ -19549,7 +19560,7 @@ class BaseSchedulerSolver(
                 preserve_dorm_occupants
                 and room.startswith("dorm")
                 and agents[idx] in self.op_data.operators
-                and self.op_data.rest_mood_complete(agents[idx])
+                and self._dorm_assignment_at_limit(task, agents[idx])
                 and not self.op_data.is_free_room_excluded(agents[idx])
                 and self.op_data.is_dynamic_dorm_position(
                     room, idx, agents[idx], group_transitions=group_transitions
@@ -21837,11 +21848,14 @@ class BaseSchedulerSolver(
                 and (calculated_mood or self._product_switching_enabled())
             )
             overview = session.read(length, capture_product)
-            if overview and not retain_dorm_time and room not in ("factory", "recycle"):
-                exhaust_moods = self._overview_work_moods(
-                    room, overview, read_time_index
-                )
-                if exhaust_moods is None:
+            if overview and not retain_dorm_time and room != "factory":
+                if room != "recycle":
+                    exhaust_moods = self._overview_work_moods(
+                        room, overview, read_time_index
+                    )
+                if exhaust_moods is None or self._emergency_handoff_needs_detail(
+                    room, overview
+                ):
                     session.leave()
                     session.enter_detail(room)
                     overview = None

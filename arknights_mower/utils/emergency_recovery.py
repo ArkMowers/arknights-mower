@@ -38,6 +38,25 @@ def _known_mood(data, op, now=None):
     return op.current_mood(now) if has_resting_mood(op, now) else None
 
 
+def measured_recovery_mood(op):
+    """推算值可以安排复查，离宿和交接只认实际读到的心情。"""
+    if (
+        op is None
+        # 意外离宿会清除实读时间，心情模型仍可能返回估值。
+        or op.time_stamp is None
+        or op.mood_is_prediction
+        or not 0 <= op.mood <= 24
+        or not has_resting_mood(op)
+    ):
+        return None
+    return op.mood
+
+
+def recovery_target_reached(op, target):
+    mood = measured_recovery_mood(op)
+    return mood is not None and mood >= target
+
+
 def _full_mood(data, op, now=None):
     if getattr(data, "mood_calculation_enabled", False):
         mood = _known_mood(data, op, now)
@@ -639,7 +658,6 @@ def emergency_dorm_plan(
         dorm_candidate_mood,
         dorm_candidates,
         dorm_task_reservations,
-        scheduling_mood_reaches,
     )
 
     reserved, slots = dorm_task_reservations(data, tasks, excluded=reserved_names)
@@ -666,8 +684,8 @@ def emergency_dorm_plan(
         and name not in reserved | ready
         and (op := data.operators.get(name)) is not None
         and not op.room.startswith("dorm")
-        and (not scheduling_mood_reaches(data, name, targets[name]))
-        and not data.rest_mood_complete(name)
+        and not recovery_target_reached(op, targets[name])
+        and not data.rest_mood_complete(name, recovery_target=targets[name])
         and not op.is_working()
         and resting_tier(data, name) != RestingTier.EXCLUDED
     }
@@ -679,9 +697,9 @@ def emergency_dorm_plan(
         and op.is_working()
         and not op.room.startswith("dorm")
         and not data._can_standby(op)
-        and not data.rest_mood_complete(name)
+        and not data.rest_mood_complete(name, recovery_target=target)
         and resting_tier(data, name) != RestingTier.EXCLUDED
-        and (not scheduling_mood_reaches(data, name, target))
+        and not recovery_target_reached(op, target)
         for name, target in targets.items()
     )
     # 等待主班离岗期间，已离岗者仍可入宿，余床按实际住客增量补位。
@@ -704,7 +722,7 @@ def emergency_dorm_plan(
         if name not in ready
         and (op := data.operators.get(name)) is not None
         and op.is_resting()
-        and (not scheduling_mood_reaches(data, name, target))
+        and not recovery_target_reached(op, target)
     }
     beds = [
         bed
@@ -797,6 +815,7 @@ def emergency_dorm_plan(
             plan=plan,
             isolation=not reallocate,
             use_configured_order=name in need,
+            recovery_target=targets.get(name),
         )
         if index is None:
             if name in retained:
