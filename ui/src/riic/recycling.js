@@ -1,9 +1,16 @@
+import { items } from '../../../arknights_mower/data/skill_data.json'
+
+export const materialRarities = new Map(
+  Object.values(items).map(({ name, rarity }) => [name, rarity])
+)
+
 // One extra draw follows each trip from zero points to the threshold.
-export function recyclingExtraRate({ ordinary, point_threshold: threshold }) {
+export function recyclingExtraRate({ ordinary, point_threshold: threshold, points_by_rarity }) {
   if (!Number.isSafeInteger(threshold) || threshold <= 0) return null
   const weights = new Map()
   let total = 0
-  for (const { points, weight } of ordinary) {
+  for (const { name, weight } of ordinary) {
+    const points = points_by_rarity[materialRarities.get(name)]
     if (!Number.isSafeInteger(points) || points < 0) return null
     total += weight
     weights.set(points, (weights.get(points) ?? 0) + weight)

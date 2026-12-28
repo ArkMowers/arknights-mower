@@ -19,7 +19,7 @@ The source-bound collection helper serves both entry paths. Existing material ic
 
 ## Probability and Value Snapshot
 
-The bundled `recycling_model.json` preserves the supplied workbook's calculation inputs, including its sanity valuations. Production reads JSON without an Excel runtime dependency. Equal material quantity is the comparison denominator because a collection can contain several materials and does not expose the underlying ordinary or extra draw counts. This benchmark describes a long-run mixture, not operator efficiency or a short-run guarantee.
+The recycling model stores pool membership, weights and scoring rules. Reusing the shared item catalog and material prices keeps the preview and income calculation consistent when default prices change. Production reads JSON without an Excel runtime dependency. Equal material quantity is the comparison denominator because a collection can contain several materials and does not expose the underlying ordinary or extra draw counts. This benchmark describes a long-run mixture, not operator efficiency or a short-run guarantee.
 
 The ordinary and extra weights each sum to 10000. The extra pool replaces the ordinary pool for one cycle, so both pools count toward the number of materials produced. The [recycling comparison](../../../../docs/subsystems/base-scheduler.md#recycling-expectation) and scheduling income use the same per-material expectation. Dividing mean points by 10000 would carry surplus points into the next round. Since the score resets, the extra-draw rate depends on the expected number of ordinary draws needed to reach the threshold from zero.
 

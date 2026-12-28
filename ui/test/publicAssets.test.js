@@ -83,6 +83,7 @@ it.each([undefined, 'custom-dist'])(
       '../arknights_mower/data/riic/example.json',
       '../arknights_mower/data/building_skill.json',
       '../arknights_mower/data/recycling_model.json',
+      '../arknights_mower/data/skill_data.json',
       '../CHANGELOG.md'
     ])
       write(file, 'fixture')
@@ -95,7 +96,10 @@ it.each([undefined, 'custom-dist'])(
       return build
     }
     await runBuild(root, options)
-    const before = publishedId()
+    const original = publishedId()
+    write('../arknights_mower/data/skill_data.json', '{"items":{}}')
+    const before = relayBuildId(project)
+    expect(before).not.toBe(original)
     const source = path.join(root, 'public/settings.json')
     const { atime, mtime } = fs.statSync(source)
     write('public/settings.json', '{"state":2}')

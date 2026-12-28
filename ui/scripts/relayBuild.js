@@ -36,6 +36,7 @@ export function relayBuildId(root) {
     'arknights_mower/data/riic',
     'arknights_mower/data/building_skill.json',
     'arknights_mower/data/recycling_model.json',
+    'arknights_mower/data/skill_data.json',
     'CHANGELOG.md'
   ])
     add(name)

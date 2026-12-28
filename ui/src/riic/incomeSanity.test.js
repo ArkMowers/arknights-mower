@@ -213,15 +213,19 @@ it('uses editable marginal yellow certificate and credit values, including zero'
 })
 it.each([50, 60])('resets recycling points after two scoring draws of %i', (points) => {
   const model = {
+    points_by_rarity: { 2: points, 4: 0 },
     ordinary: [
-      { name: 'A', weight: 1, points },
-      { name: 'B', weight: 3, points: 0 }
+      { name: '装置', weight: 1 },
+      { name: '改量装置', weight: 3 }
     ],
-    extra: [{ name: 'C', weight: 1 }],
+    extra: [{ name: '聚合剂', weight: 1 }],
     point_threshold: 100
   }
-  expect(recyclingIncomeValue({ A: 4, B: 8, C: 20 }, model)).toBeCloseTo((8 * 7 + 20) / 9, 10)
-  expect(recyclingIncomeValue({ A: 4, B: 8 }, model)).toBeNull()
+  expect(recyclingIncomeValue({ 装置: 4, 改量装置: 8, 聚合剂: 20 }, model)).toBeCloseTo(
+    (8 * 7 + 20) / 9,
+    10
+  )
+  expect(recyclingIncomeValue({ 装置: 4, 改量装置: 8 }, model)).toBeNull()
 })
 it('counts one material per recycling cycle, including extra-pool draws', () => {
   const automatic = createIncomeSanityValuation(sharedPrices)

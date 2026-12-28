@@ -124,8 +124,10 @@ def test_probability_snapshot_reconciles_with_calculation_sheet():
     from arknights_mower.utils.recycling_valuation import default_valuation
 
     valuation = default_valuation()
+    assert model["points_by_rarity"] == {"2": 650, "3": 500, "4": 0}
     for row in model["ordinary"] + model["extra"]:
-        assert row["sanity"] == valuation["prices"][row["name"]]
+        assert set(row) == {"name", "weight"}
+        assert row["name"] in valuation["prices"]
     stats = recycling.recycling_expectation(
         [{"name": "装置", "count": 2}], valuation=valuation
     )
@@ -154,11 +156,12 @@ def test_extra_draw_resets_points_and_counts_zero_point_draws(monkeypatch, point
     model = {
         **recycling.recycling_model(),
         "point_threshold": 100,
+        "points_by_rarity": {"2": points, "4": 0},
         "ordinary": [
-            {"name": "装置", "weight": 1, "points": points, "rarity": 2},
-            {"name": "改量装置", "weight": 3, "points": 0, "rarity": 4},
+            {"name": "装置", "weight": 1},
+            {"name": "改量装置", "weight": 3},
         ],
-        "extra": [{"name": "聚合剂", "weight": 1, "rarity": 5}],
+        "extra": [{"name": "聚合剂", "weight": 1}],
     }
     monkeypatch.setattr(recycling, "recycling_model", lambda: model)
     stats = recycling.recycling_expectation([])
@@ -1193,7 +1196,13 @@ def test_excel_values_match_report_and_text_never_becomes_formula(db):
         quality, namespace, rows = workbook_rows(workbook, 4)
         assert sum(int(row[1]) for row in rows[1:]) == 5
         assert sum(float(row[2]) for row in rows[1:]) == pytest.approx(1)
-        assert sum(float(row[3]) for row in rows[1:]) == pytest.approx(1)
+        labels = {2: "绿色材料", 3: "蓝色材料", 4: "紫色材料", 5: "金色材料"}
+        assert {row[0]: float(row[3]) for row in rows[1:]} == pytest.approx(
+            {
+                labels[item["rarity"]]: item["probability"]
+                for item in report["comparison"]["qualities"]
+            }
+        )
         assert (
             quality.find("s:sheetData/s:row[@r='2']/s:c[@r='C2']", namespace).attrib[
                 "s"

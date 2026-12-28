@@ -1,5 +1,6 @@
 import model from '../../arknights_mower/data/recycling_model.json'
-import { recyclingExtraRate } from '../src/riic/recycling'
+import { items, _meta } from '../../arknights_mower/data/growth_values.json'
+import { materialRarities, recyclingExtraRate } from '../src/riic/recycling'
 
 // 离线示例取同一份材料价值快照。切换日期时，明细、品质图和收益都随选中的记录变化。
 const collections = [
@@ -8,6 +9,7 @@ const collections = [
   { operators: [], materials: { 糖: 2, 聚酸酯: 1, 全新装置: 2 } },
   { operators: ['拜松'], materials: { 固源岩: 1, D32钢: 1, 固源岩组: 2 } }
 ]
+const prices = new Map(Object.values(items).map(({ name, value }) => [name, value]))
 const extraRate = recyclingExtraRate(model)
 const probabilities = new Map()
 let perMaterial = 0
@@ -16,10 +18,11 @@ for (const [pool, rate] of [
   [model.extra, extraRate]
 ]) {
   const total = pool.reduce((sum, item) => sum + item.weight, 0)
-  for (const { weight, rarity, sanity } of pool) {
+  for (const { name, weight } of pool) {
+    const rarity = materialRarities.get(name)
     const probability = (weight / total) * (rate / (1 + extraRate))
     probabilities.set(rarity, (probabilities.get(rarity) ?? 0) + probability)
-    perMaterial += probability * sanity
+    perMaterial += probability * prices.get(name)
   }
 }
 
@@ -43,12 +46,11 @@ export function previewRecyclingHistory(today, { startDate, endDate }, empty) {
       counts.set(name, (counts.get(name) || 0) + count)
     }
   }
-  const prices = [...model.ordinary, ...model.extra]
   let actual = 0
   let expected = 0
   const materials = Array.from(counts, ([name, count]) => {
-    const { rarity, sanity } = prices.find((item) => item.name === name)
-    actual += count * sanity
+    const rarity = materialRarities.get(name)
+    actual += count * prices.get(name)
     expected += count * perMaterial
     return { name, count, rarity }
   })
@@ -74,7 +76,7 @@ export function previewRecyclingHistory(today, { startDate, endDate }, empty) {
       extra_rate: extraRate,
       unknown_materials: [],
       qualities,
-      valuation: { source: '离线示例 · 材料价值快照' },
+      valuation: { source: '离线示例 · ' + _meta.source },
       source: { source: model.source, sheet: model.sheet, ranges: model.ranges }
     }
   }
