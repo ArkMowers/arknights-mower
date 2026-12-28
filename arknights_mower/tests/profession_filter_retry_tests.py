@@ -289,6 +289,129 @@ def test_stop_before_input_or_during_retry_prevents_further_input(
     assert all(tapped_at < stop_at for tapped_at in panel.panel_taps)
 
 
+def reset_solver(monkeypatch, *, accept_at=2):
+    solver, panel = filter_solver(monkeypatch, opened=True)
+    times = []
+
+    def tap(position):
+        assert position == (1918, 135)
+        times.append(panel.now)
+        if len(times) == accept_at:
+            panel.label = "ALL"
+
+    solver.device.tap.side_effect = tap
+    solver._profession_filter_buttons = lambda **kw: (("confirm_blue", 1609, 990),)
+    solver.get_color = lambda pos: (
+        0,
+        0,
+        255 if solver.profession_labels[(pos[1] - 135) // 110] == panel.label else 0,
+    )
+    return solver, panel, times
+
+
+@pytest.mark.parametrize("poll", [0.1, 0.5])
+def test_retry_all_after_a_lost_label_tap(monkeypatch, poll):
+    solver, panel, times = reset_solver(monkeypatch)
+    monkeypatch.setattr(config.conf, "selection_poll_interval", poll)
+    monkeypatch.setattr(config.conf, "selection_transition_timeout", 6.0)
+
+    solver.profession_filter("ALL")
+
+    assert panel.label == "ALL"
+    assert len(times) == 2
+    assert times[1] - times[0] >= max(1.0, 3 * poll)
+
+
+def test_retry_all_exhausts_original_observation_budget(monkeypatch):
+    solver, panel, times = reset_solver(monkeypatch, accept_at=None)
+    monkeypatch.setattr(config.conf, "selection_transition_timeout", 6.0)
+    poll, attempts = solver.selection_transition_timing()
+
+    with pytest.raises(AgentSelectionNotReady, match="职业筛选尚未生效"):
+        solver.profession_filter("ALL")
+
+    assert len(times) == 3
+    assert panel.now == pytest.approx(0.1 + (attempts - 1) * poll)
+
+
+@pytest.mark.parametrize("case", ["closed", "unknown", "moving", "conflict", "network"])
+def test_retry_all_needs_one_stationary_open_filter(monkeypatch, case):
+    solver, panel, times = reset_solver(monkeypatch, accept_at=None)
+    button = ("confirm_blue", 1609, 990)
+
+    def buttons(*, stationary_only=False):
+        if not stationary_only:
+            return (button,)
+        if case == "closed":
+            return (("confirm_blue", 1724, 990),)
+        if case == "moving":
+            return ()
+        return (button,)
+
+    solver._profession_filter_buttons = buttons
+    if case == "network":
+        solver.find = lambda name: name == "connecting"
+    if case in ("unknown", "conflict"):
+        solver.get_color = lambda pos: (
+            0,
+            0,
+            255 if case == "conflict" and pos[1] in (795, 905) else 0,
+        )
+    with pytest.raises(AgentSelectionNotReady, match="职业筛选尚未生效"):
+        solver.profession_filter("ALL")
+
+    assert times == [0]
+
+
+def test_different_highlight_restarts_stability_wait(monkeypatch):
+    solver, panel, times = reset_solver(monkeypatch)
+    color = solver.get_color
+
+    def change(position):
+        if 0.5 <= panel.now < 0.8:
+            panel.label = "CASTER"
+        elif panel.label == "CASTER":
+            panel.label = "MEDIC"
+        return color(position)
+
+    solver.get_color = change
+    solver.profession_filter("ALL")
+    assert len(times) == 2
+    assert times[1] >= 1.8
+
+
+def test_unacknowledged_single_profession_is_not_tapped_again(monkeypatch):
+    solver, panel, _ = reset_solver(monkeypatch)
+    panel.label = "ALL"
+    solver.device.tap.side_effect = None
+    with pytest.raises(AgentSelectionNotReady, match="职业筛选尚未生效"):
+        solver.profession_filter("MEDIC")
+    solver.device.tap.assert_called_once_with((1918, 795))
+
+
+def test_delayed_all_feedback_does_not_repeat_input(monkeypatch):
+    solver, panel, times = reset_solver(monkeypatch, accept_at=None)
+    color = solver.get_color
+
+    def delayed(position):
+        if panel.now >= 0.6:
+            panel.label = "ALL"
+        return color(position)
+
+    solver.get_color = delayed
+    solver.profession_filter("ALL")
+    assert times == [0]
+    assert panel.now == pytest.approx(0.6)
+
+
+def test_stop_during_all_reset_prevents_further_input(monkeypatch):
+    solver, panel, times = reset_solver(monkeypatch)
+    panel.stop_at = 0.8
+    with pytest.raises(MowerExit):
+        solver.profession_filter("ALL")
+    assert times == [0]
+
+
 def test_profession_filter_logs_at_debug(monkeypatch, caplog):
     """打开和关闭职业筛选的日志记录在 DEBUG，不进入 INFO。"""
     solver = BaseMixin()
