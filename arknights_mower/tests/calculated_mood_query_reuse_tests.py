@@ -47,17 +47,15 @@ def test_current_value_reuses_valid_rates_without_copy_or_mutation(monkeypatch):
         "__deepcopy__",
         lambda *args: pytest.fail("同刻已知速率不应复制模型"),
     )
-    monkeypatch.setattr(
-        calculated_mood.json,
-        "dumps",
-        lambda *args, **kwargs: pytest.fail("输入未变时不应重复序列化"),
-    )
+    local_json = MagicMock(wraps=json)
+    monkeypatch.setattr(calculated_mood, "json", local_json)
     monkeypatch.setattr(
         calculated_mood,
         "bisect_left",
         lambda *args: pytest.fail("心情和阈值未变时不应重复计算区间"),
     )
     assert value.value("worker", NOW) == 24
+    local_json.dumps.assert_not_called()
     assert len(calls) == 1
     assert pickle.dumps(value) == before
 

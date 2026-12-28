@@ -181,9 +181,27 @@ class QRCodeDecodeTests(unittest.TestCase):
         self.assertEqual(qrcode.decode(small), plan)
 
     def test_blank_image_returns_none(self):
-        self.assertIsNone(
-            qrcode.decode(Image.new("RGB", (1000, 1000), (255, 255, 255)))
-        )
+        decode = qrcode.pyzbar.decode
+        scanned = []
+
+        def scan(image, *args, **kwargs):
+            scanned.append(image.size)
+            return decode(image, *args, **kwargs)
+
+        # 窄图保留最长边恰好 8000 和超过上限的情况，避免创建 8000×8000 的空图。
+        scales = (1, 2, 3, 4, 6, 8)
+        for width, height, expected in (
+            (200, 200, scales),
+            (1000, 32, scales),
+            (1001, 32, scales[:-1]),
+            (32, 1001, scales[:-1]),
+        ):
+            with self.subTest(width=width, height=height):
+                scanned.clear()
+                image = Image.new("RGB", (width, height), "white")
+                with patch.object(qrcode.pyzbar, "decode", scan):
+                    self.assertIsNone(qrcode.decode(image))
+                self.assertEqual(scanned, [(width * s, height * s) for s in expected])
 
 
 if __name__ == "__main__":

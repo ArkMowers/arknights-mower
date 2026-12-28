@@ -354,8 +354,10 @@ def test_only_full_fillers_do_not_move_to_empty_faster_beds(residents):
 
 @pytest.mark.parametrize(
     "tiers",
-    product(
-        (RestingTier.MAIN, RestingTier.LOW_MAIN, RestingTier.REPLACEMENT), repeat=4
+    tuple(
+        product(
+            (RestingTier.MAIN, RestingTier.LOW_MAIN, RestingTier.REPLACEMENT), repeat=4
+        )
     ),
 )
 @pytest.mark.parametrize("promoted", [False, True])

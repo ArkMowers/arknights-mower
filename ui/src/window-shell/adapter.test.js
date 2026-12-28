@@ -526,13 +526,16 @@ describe('window shell adapter', () => {
   it('keeps the title bar up when the injected bridge is not the desktop shell', async () => {
     // A frameless window whose title bar hides itself has no controls and no way
     // back, so a bridge we refuse costs the controls and nothing else.
+    vi.useFakeTimers()
     const desktopWindow = makeWindow()
     const refused = makeBridge('unknown')
     desktopWindow.pywebview = { api: refused }
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const adapter = createWindowShellAdapter({ windowObject: desktopWindow, readyTimeoutMs: 50 })
 
-    await expect(adapter.initialize()).resolves.toBe(false)
+    const initializing = adapter.initialize()
+    await vi.advanceTimersByTimeAsync(50)
+    await expect(initializing).resolves.toBe(false)
     expect(adapter.active.value).toBe(true)
     expect(adapter.connected.value).toBe(false)
     expect(adapter.controls.value.map((control) => control.id)).toEqual([
@@ -545,27 +548,29 @@ describe('window shell adapter', () => {
 
     // The refused bridge is not asked again on every poll tick...
     const asked = refused.get_platform.mock.calls.length
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    await vi.advanceTimersByTimeAsync(150)
     expect(refused.get_platform).toHaveBeenCalledTimes(asked)
 
     // ...nor by a later readiness signal.
     desktopWindow.dispatchEvent(new Event('focus'))
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.advanceTimersByTimeAsync(20)
     expect(refused.get_platform).toHaveBeenCalledTimes(asked)
 
     // A replacement bridge is still picked up, and the controls come alive with it.
     desktopWindow.pywebview = { api: makeBridge('windows') }
     desktopWindow.dispatchEvent(new Event('focus'))
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await vi.advanceTimersByTimeAsync(20)
     expect(adapter.connected.value).toBe(true)
     expect(adapter.active.value).toBe(true)
     expect(adapter.controls.value.some((control) => !control.disabled)).toBe(true)
 
     warn.mockRestore()
     adapter.dispose()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('keeps polling when the bridge answers with a state it cannot read yet', async () => {
+    vi.useFakeTimers()
     const desktopWindow = makeWindow()
     const bridge = makeBridge()
     bridge.get_window_state.mockResolvedValueOnce({
@@ -580,17 +585,22 @@ describe('window shell adapter', () => {
     const adapter = createWindowShellAdapter({ windowObject: desktopWindow, readyTimeoutMs: 50 })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    await expect(adapter.initialize()).resolves.toBe(false)
+    const initializing = adapter.initialize()
+    await vi.advanceTimersByTimeAsync(50)
+    await expect(initializing).resolves.toBe(false)
     expect(adapter.connected.value).toBe(false)
 
     // An unreadable state is not a wrong contract: the same bridge keeps its
     // remaining poll budget instead of being written off.
-    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(bridge.get_window_state).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(250)
+    expect(bridge.get_window_state).toHaveBeenCalledTimes(2)
     expect(adapter.connected.value).toBe(true)
     expect(adapter.active.value).toBe(true)
 
     warn.mockRestore()
     adapter.dispose()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('delegates valid resize edges to the native window frame', async () => {

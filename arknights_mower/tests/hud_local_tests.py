@@ -135,9 +135,15 @@ def test_local_hud_close_releases_its_listener(local_hud):
 def test_incomplete_headers_do_not_block_another_hud_request(local_hud):
     service, _ = local_hud
     with socket.create_connection(("127.0.0.1", service.port), timeout=1) as slow:
-        slow.sendall(b"GET /mowerhud HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: ")
+        slow.sendall(
+            f"GET /mowerhud HTTP/1.1\r\nHost: 127.0.0.1:{service.port}\r\nX-Slow: ".encode()
+        )
         time.sleep(0.2)
         assert request(service, timeout=1)[0] == 200
+        slow.sendall(b"done\r\n\r\n")
+        with http.client.HTTPResponse(slow) as response:
+            response.begin()
+            assert response.status == 200
 
 
 def test_close_finishes_while_client_trickles_incomplete_headers(
@@ -352,6 +358,13 @@ def test_trickling_request_headers_have_a_total_deadline(
     service, _ = local_hud
     calls = Mock(wraps=server.app.test_client)
     monkeypatch.setattr(server.app, "test_client", calls)
+    # 请求行保留真实默认预算，其余两种请求头用较短预算验证同一截止时间。
+    if partial_line:
+        assert hud_local._HEADER_TIMEOUT == 2
+    else:
+        monkeypatch.setattr(hud_local, "_HEADER_TIMEOUT", 1)
+    budget = hud_local._HEADER_TIMEOUT
+    started = time.monotonic()
     with socket.create_connection(("127.0.0.1", service.port), timeout=1) as slow:
         initial = (
             b"GET /mow"
@@ -361,18 +374,19 @@ def test_trickling_request_headers_have_a_total_deadline(
             ).encode("ascii")
         )
         slow.sendall(initial)
-        deadline = time.monotonic() + 4.5
-        disconnected = False
-        while time.monotonic() < deadline:
-            time.sleep(0.1)
+        fragments = 0
+        while time.monotonic() < started + budget + 1:
             try:
-                slow.sendall(fragment)
-                if select.select([slow], [], [], 0.05)[0]:
-                    disconnected = not slow.recv(1)
+                if select.select([slow], [], [], 0.1)[0]:
+                    assert not slow.recv(1)
                     break
-            except OSError:
-                disconnected = True
+                slow.sendall(fragment)
+                fragments += 1
+            except ConnectionError:
                 break
-    assert disconnected
+        else:
+            pytest.fail("持续收到分片时未按总时限断开")
+        assert fragments >= 2
+        assert time.monotonic() - started >= budget
     calls.assert_not_called()
     assert request(service, timeout=1)[0] == 200
