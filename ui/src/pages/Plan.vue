@@ -727,7 +727,7 @@ function movePlanForward() {
         </n-button-group>
         <n-button-group class="mower-sub-plan-controls plan-sort-controls">
           <n-button
-            title="副表上移"
+            data-tip="副表上移"
             aria-label="副表上移"
             :disabled="edit_locked || sub_plan == 'main' || sub_plan == 0"
             @click="movePlanBackward"
@@ -737,7 +737,7 @@ function movePlanForward() {
             </template>
           </n-button>
           <n-button
-            title="副表下移"
+            data-tip="副表下移"
             aria-label="副表下移"
             :disabled="edit_locked || sub_plan == 'main' || sub_plan == backup_plans.length - 1"
             @click="movePlanForward"
@@ -766,7 +766,7 @@ function movePlanForward() {
           </n-button>
         </n-button-group>
         <n-button-group>
-          <n-button title="新建副表" :disabled="edit_locked" @click="create_sub_plan">
+          <n-button data-tip="新建副表" :disabled="edit_locked" @click="create_sub_plan">
             <template #icon>
               <n-icon :size="22"><plus-round /></n-icon>
             </template>
@@ -774,7 +774,7 @@ function movePlanForward() {
           </n-button>
           <n-button
             v-if="sub_plan == 'main'"
-            title="验证排班"
+            data-tip="验证排班"
             :loading="validating_plan"
             :disabled="validating_plan"
             @click="validate_plan"
@@ -786,7 +786,7 @@ function movePlanForward() {
           </n-button>
           <n-button
             v-else
-            title="编辑触发条件"
+            data-tip="编辑触发条件"
             :disabled="edit_locked"
             @click="show_trigger_editor = true"
           >
@@ -797,7 +797,7 @@ function movePlanForward() {
           </n-button>
           <n-button
             v-if="sub_plan == 'main'"
-            title="一键替换干员"
+            data-tip="一键替换干员"
             :disabled="edit_locked"
             @click="show_replace_dialog = true"
           >
@@ -806,14 +806,14 @@ function movePlanForward() {
             </template>
             一键替换干员
           </n-button>
-          <n-button v-else title="编辑任务" :disabled="edit_locked" @click="show_task = true">
+          <n-button v-else data-tip="编辑任务" :disabled="edit_locked" @click="show_task = true">
             <template #icon>
               <n-icon><add-task-round /></n-icon>
             </template>
             编辑任务
           </n-button>
           <n-button
-            title="删除此副表"
+            data-tip="删除此副表"
             :disabled="edit_locked || sub_plan == 'main'"
             @click="delete_sub_plan"
           >
@@ -838,7 +838,7 @@ function movePlanForward() {
         </component>
         <drop-down :select="export_json" :options="export_options">
           <n-button
-            title="导出图片"
+            data-tip="导出图片"
             @click="save"
             :loading="generating_image"
             :disabled="generating_image"

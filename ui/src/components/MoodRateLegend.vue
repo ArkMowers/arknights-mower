@@ -34,7 +34,7 @@ const emit = defineEmits(['toggle'])
         formatMoodRate(entry.recovery) +
         ' 点每小时，点击切换曲线'
       "
-      :title="
+      :data-tip="
         entry.name +
         '｜↓平均消耗 ' +
         formatMoodRate(entry.consumption) +

@@ -27,7 +27,12 @@ function yiLabel(amount) {
   return trimTrailingZeros((amount / YI).toFixed(2)) + '亿'
 }
 
-// 库存与需求数量：万/亿紧凑显示，精确值由调用方保留在 title 提示里。
+// 页面按万或亿显示数量，悬停和读屏时提供精确值。
+export function materialStockDescription(material) {
+  const owned = (material.display_owned ?? material.owned)?.toLocaleString('zh-CN') ?? '—'
+  return `${material.name}：库存 ${owned} / 需要 ${material.required.toLocaleString('zh-CN')}`
+}
+
 export function formatMaterialAmount(value) {
   if (value === null) return '—'
   const amount = Number(value)

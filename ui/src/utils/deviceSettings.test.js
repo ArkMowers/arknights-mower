@@ -2367,6 +2367,11 @@ describe('device settings state', () => {
       'start'
     ])
     expect(state.actions.detect.options[0].label).toBe('启动并检测')
+    const hint = '只读取当前连接状态，不启动或重启模拟器及其管理器。'
+    expect(state.actions.detect.options[1].props).toEqual({
+      'data-tip': hint,
+      'aria-description': hint
+    })
     // The read-only rule and the save rule sit next to the status tag, not in a
     // notice above the buttons.
     expect(state.bindingHelp).toBe('')

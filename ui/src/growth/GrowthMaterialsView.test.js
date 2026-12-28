@@ -17,6 +17,20 @@ function setup(summary) {
 }
 
 describe('材料页成品与合成状态', () => {
+  it('按万显示时悬停提示和读屏说明保留精确数量', async () => {
+    const material = { id: '4001', name: '龙门币', owned: 12345, required: 10000 }
+    const html = await renderToString(
+      createSSRApp(GrowthMaterialsView, {
+        totalGoals: 1,
+        summary: { materials: [material], missing: [], crafting: [] }
+      })
+    )
+    expect(html).toContain('1.2万')
+    const exact = '龙门币：库存 12,345 / 需要 10,000'
+    expect(html).toContain(`data-tip="${exact}"`)
+    expect(html).toContain(`aria-description="${exact}"`)
+  })
+
   it('在重点资源和材料明细中显示未知库存并保留实测零值', async () => {
     const materials = [
       { id: '32001', name: '芯片助剂', owned: 0, required: 3 },
@@ -28,8 +42,10 @@ describe('材料页成品与合成状态', () => {
         summary: { materials, missing: [{ ...materials[1], count: 270 }], crafting: [] }
       })
     )
-    expect(html.match(/采购凭证：库存 —/g)).toHaveLength(2)
-    expect(html.match(/芯片助剂：库存 0/g)).toHaveLength(2)
+    expect(html.match(/data-tip="采购凭证：库存 —/g)).toHaveLength(2)
+    expect(html.match(/aria-description="采购凭证：库存 —/g)).toHaveLength(2)
+    expect(html.match(/data-tip="芯片助剂：库存 0/g)).toHaveLength(2)
+    expect(html.match(/aria-description="芯片助剂：库存 0/g)).toHaveLength(2)
     expect(html).toContain('采购凭证 —')
   })
 
@@ -47,7 +63,8 @@ describe('材料页成品与合成状态', () => {
         }
       })
     )
-    expect(html.match(/芯片助剂：库存 3/g)).toHaveLength(2)
+    expect(html.match(/data-tip="芯片助剂：库存 3/g)).toHaveLength(2)
+    expect(html.match(/aria-description="芯片助剂：库存 3/g)).toHaveLength(2)
     expect(html).toContain('资源待备')
     expect(html).not.toContain('库存可以覆盖当前计划')
   })

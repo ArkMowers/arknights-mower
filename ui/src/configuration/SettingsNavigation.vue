@@ -136,7 +136,7 @@ onBeforeUnmount(() => observer?.disconnect())
             match-hash
             exact-active-class="is-active"
             class="settings-nav-link"
-            :title="item.detail ? `${item.section.title}：${item.detail}` : item.section.title"
+            :data-tip="item.detail ? `${item.section.title}：${item.detail}` : item.section.title"
             @click.exact="emit('select', item.section.id)"
           >
             <span class="settings-nav-icon" aria-hidden="true">

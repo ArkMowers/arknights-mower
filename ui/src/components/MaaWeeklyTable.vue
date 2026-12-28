@@ -208,7 +208,13 @@ async function applyStageOrder() {
               :class="{ 'today-header': isToday(weekday) }"
             >
               {{ weekday.slice(1) }}
-              <span v-if="isToday(weekday)" class="today-dot" title="今天"></span>
+              <span
+                v-if="isToday(weekday)"
+                class="today-dot"
+                role="img"
+                aria-label="今天"
+                data-tip="今天"
+              ></span>
             </th>
           </tr>
         </thead>
@@ -242,12 +248,12 @@ async function applyStageOrder() {
                 />
               </td>
               <td class="stage-column">
-                <div class="stage-label" :title="option.label">
+                <div class="stage-label" :data-tip="option.label">
                   <button
                     type="button"
                     class="stage-drag-handle"
                     :aria-label="`拖动调整 ${option.label} 的优先级`"
-                    title="拖动调整上下顺序"
+                    data-tip="拖动调整上下顺序"
                   >
                     ⋮⋮
                   </button>

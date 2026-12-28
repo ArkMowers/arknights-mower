@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { configurationLocation } from '@/configuration/catalog'
 import { publicAsset } from '@/utils/publicAsset'
 import { computed, inject, onMounted, onUnmounted, reactive, ref } from 'vue'
@@ -387,7 +388,7 @@ onUnmounted(() => {
               secondary
               :loading="exporting"
               :disabled="loading"
-              title="导出当前统计范围的全部记录与收益统计"
+              data-tip="导出当前统计范围的全部记录与收益统计"
               @click="exportExcel"
             >
               <template #icon><n-icon :component="DownloadOutline" /></template>
@@ -399,7 +400,7 @@ onUnmounted(() => {
               size="small"
               :loading="loading"
               aria-label="刷新回收站统计"
-              title="刷新回收站统计"
+              data-tip="刷新回收站统计"
               @click="load()"
             >
               <template #icon><n-icon :component="RefreshOutline" /></template>
@@ -595,10 +596,12 @@ onUnmounted(() => {
                 <div class="upload-state" aria-live="polite">
                   <span
                     :class="['upload-label', row.upload_status]"
-                    :title="
-                      row.upload_status === 'submitted'
-                        ? '请求已提交，接口不提供入库确认'
-                        : undefined
+                    v-bind="
+                      tipProps(
+                        row.upload_status === 'submitted'
+                          ? '请求已提交，接口不提供入库确认'
+                          : undefined
+                      )
                     "
                     >{{ uploadLabels[row.upload_status] || '待上传' }}</span
                   >

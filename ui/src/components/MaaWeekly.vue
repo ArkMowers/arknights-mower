@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { storeToRefs } from 'pinia'
 import { NTag, NCheckbox } from 'naive-ui'
 import axios from 'axios'
@@ -430,7 +431,7 @@ function cancelCopyDialogLongPress() {
     <section class="weekly-week" aria-labelledby="weekly-week-title">
       <div class="weekly-week-head">
         <h4 id="weekly-week-title" class="weekly-section-title">每天的关卡</h4>
-        <span class="weekly-plan-tag" :title="`随方案“${planName}”保存`">
+        <span class="weekly-plan-tag" v-bind="tipProps(`随方案“${planName}”保存`)">
           <span class="weekly-visually-hidden">方案</span>
           <n-icon :component="DocumentTextOutline" :size="12" aria-hidden="true" />
           {{ planName }}
@@ -457,7 +458,7 @@ function cancelCopyDialogLongPress() {
               :key="mode.value"
               :type="editorMode === mode.value ? 'primary' : 'default'"
               :secondary="editorMode === mode.value"
-              :title="`${mode.label}视图`"
+              :data-tip="`${mode.label}视图`"
               :aria-label="`${mode.label}视图`"
               :aria-pressed="editorMode === mode.value"
               @click="editorMode = mode.value"
@@ -488,7 +489,7 @@ function cancelCopyDialogLongPress() {
                 <span
                   class="weekday-pill"
                   :class="{ 'weekday-pill--today': isToday(plan.weekday) }"
-                  :title="isToday(plan.weekday) ? '今天' : undefined"
+                  v-bind="tipProps(isToday(plan.weekday) ? '今天' : undefined)"
                 >
                   {{ plan.weekday }}
                 </span>
@@ -636,7 +637,7 @@ function cancelCopyDialogLongPress() {
     <section class="weekly-inventory" aria-labelledby="weekly-inventory-title">
       <div class="weekly-section-head">
         <h4 id="weekly-inventory-title" class="weekly-section-title">库存选关</h4>
-        <span class="weekly-plan-tag" :title="`随方案“${planName}”保存`">
+        <span class="weekly-plan-tag" v-bind="tipProps(`随方案“${planName}”保存`)">
           <span class="weekly-visually-hidden">方案</span>
           <n-icon :component="DocumentTextOutline" :size="12" aria-hidden="true" />
           {{ planName }}

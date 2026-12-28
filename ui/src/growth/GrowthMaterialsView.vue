@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { computed } from 'vue'
 import { NButton, NIcon } from 'naive-ui'
 import RefreshOutline from '@vicons/ionicons5/es/RefreshOutline'
@@ -7,7 +8,8 @@ import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
 import {
   formatMaterialAmount as formatAmount,
   materialStatus,
-  materialStatusType
+  materialStatusType,
+  materialStockDescription
 } from '@/utils/masteryMaterials'
 import { materialIcon } from './growthFormatters'
 
@@ -209,13 +211,7 @@ const missingList = computed(() =>
               <span class="growth-materials__tile-name">{{ row.name }}</span>
               <span
                 class="growth-materials__tile-value gp-mono"
-                :title="
-                  row.name +
-                  '：库存 ' +
-                  ((row.display_owned ?? row.owned)?.toLocaleString('zh-CN') ?? '—') +
-                  ' / 需要 ' +
-                  row.required.toLocaleString('zh-CN')
-                "
+                v-bind="tipProps(materialStockDescription(row))"
               >
                 {{ formatAmount(row.display_owned ?? row.owned) }}
                 <em>/ {{ formatAmount(row.required) }}</em>
@@ -238,7 +234,7 @@ const missingList = computed(() =>
               <span class="growth-materials__missing-name">{{ row.name }}</span>
               <span
                 class="gp-mono growth-materials__missing-count"
-                :title="row.name + ' ×' + row.count.toLocaleString('zh-CN')"
+                v-bind="tipProps(row.name + ' ×' + row.count.toLocaleString('zh-CN'))"
                 >×{{ formatAmount(row.count) }}</span
               >
             </div>
@@ -252,9 +248,11 @@ const missingList = computed(() =>
               v-for="resource in resourceMissing"
               :key="resource.id"
               class="gp-chip gp-chip--signal"
-              :title="
-                resource.name +
-                (resource.owned === null ? ' —' : ' ×' + resource.count.toLocaleString('zh-CN'))
+              v-bind="
+                tipProps(
+                  resource.name +
+                    (resource.owned === null ? ' —' : ' ×' + resource.count.toLocaleString('zh-CN'))
+                )
               "
             >
               <img

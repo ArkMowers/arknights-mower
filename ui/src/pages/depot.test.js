@@ -252,9 +252,8 @@ describe('depot page preference persistence', () => {
     })
     expect(node('select').props.value).toBe('name')
     expect(node('baseline-picker').props.modelValue.preset).toBe('7d')
-    expect(
-      node('button', (item) => item.props.class?.includes('card-star-btn starred')).props.title
-    ).toBe('取消关注')
+    const star = node('button', (item) => item.props.class?.includes('card-star-btn starred'))
+    expect(star.props['data-tip']).toBe('取消关注')
     expect(storage.getItem).not.toHaveBeenCalled()
     expect(axios.put).not.toHaveBeenCalled()
   })
@@ -308,7 +307,7 @@ describe('depot page preference persistence', () => {
 describe('depot card sparklines', () => {
   function points(name) {
     const card = node('article', (item) =>
-      descendants(item).some((child) => child.props.title === name)
+      descendants(item).some((child) => child.props['data-tip'] === name)
     )
     return descendants(card).find((item) => item.type === 'polyline')?.props.points
   }
@@ -475,7 +474,7 @@ describe('depot derived item trends', () => {
       'article',
       (item) =>
         item.props.class?.includes('is-derived') &&
-        descendants(item).some((child) => child.props.title === name)
+        descendants(item).some((child) => child.props['data-tip'] === name)
     )
   }
 

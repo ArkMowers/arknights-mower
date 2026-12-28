@@ -85,7 +85,7 @@ watch([theme, guideColors], syncTheme, { flush: 'post' })
     <div class="doc-stage">
       <iframe
         ref="guideFrame"
-        title="Mower 一条龙入门说明"
+        aria-label="Mower 一条龙入门说明"
         :src="docSrc"
         :inert="!guideLoaded"
         :tabindex="guideLoaded ? undefined : -1"

@@ -283,7 +283,7 @@ describe('自定义侧边栏', () => {
   it('drags entries directly without showing handles or repeated empty group hints', async () => {
     const html = await render()
     expect(html.match(/<a\b[^>]*href="\/"[^>]*>/)?.[0]).toContain('draggable="false"')
-    expect(html).toMatch(/<button[^>]*draggable="false"[^>]*title="Mower AI 助手"/)
+    expect(html).toMatch(/<button[^>]*draggable="false"[^>]*data-tip="Mower AI 助手"/)
     expect(html).not.toContain('app-sidebar__drag')
     expect(html).not.toContain('拖动入口到这里')
     expect(html).not.toContain('data-sidebar-group="pinned"')
@@ -716,6 +716,10 @@ describe('自定义侧边栏', () => {
       label: '取消置顶',
       disabled: true,
       description: '原位置已有此页面，可移除此处的入口。'
+    })
+    expect(component.menuNodeProps(options[0])).toEqual({
+      'data-tip': options[0].description,
+      'aria-description': options[0].description
     })
     expect(options.at(-1).label).toBe('移除此入口')
     component.selectItemAction('remove', pinned)

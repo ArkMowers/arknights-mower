@@ -1,9 +1,9 @@
-// 悬停提示：鼠标停在带 title 的元素上，或用键盘把焦点移到它上面时，显示应用自己的提示，
-// 代替出现慢、外观随系统变化的原生提示。第一次停留约 0.3 秒后出现；刚有提示显示过时，
-// 移到相邻元素立即出现。按下鼠标、按键或滚动时收起，移开后恢复元素的 title。
+// 鼠标悬停或键盘聚焦时显示 data-tip。连续浏览相邻提示时跳过首次等待。
 
 export const SHOW_DELAY = 300
 export const WARM_WINDOW = 600
+
+export const tipProps = (text) => ({ 'data-tip': text, 'aria-description': text })
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max))
 
@@ -53,7 +53,7 @@ export function formatShortcuts(value) {
 
 const normalize = (text) => text.replace(/\s+/g, ' ').trim()
 
-// title 与元素上完整显示的文字相同时提示是多余的；文字被截断（例如省略号）时仍然显示。
+// 文字被截断（例如省略号）时仍然显示提示。
 export function repeatsVisibleText(element, text) {
   if (normalize(element.innerText ?? '') !== normalize(text)) return false
   const nodes = [element, ...Array.from(element.querySelectorAll('*')).slice(0, 40)]
@@ -65,43 +65,23 @@ export function repeatsVisibleText(element, text) {
   )
 }
 
-// 提示显示期间取下元素的 title，避免原生提示同时出现；只靠 title 得到名称或说明的元素，
-// 暂时用 aria-label 或 aria-description 保留，屏幕阅读器读到的内容不变。
-function take(element) {
-  const title = element.getAttribute('title')
-  if (title === null) return element.dataset.mowerTitle ?? ''
-  element.dataset.mowerTitle = title
-  element.removeAttribute('title')
-  const named =
-    element.hasAttribute('aria-label') ||
-    element.hasAttribute('aria-labelledby') ||
-    Boolean(element.textContent.trim())
-  const described =
-    element.hasAttribute('aria-describedby') || element.hasAttribute('aria-description')
-  if (!named) {
-    element.setAttribute('aria-label', title)
-    element.dataset.mowerTitleAria = 'aria-label'
-  } else if (!described) {
-    element.setAttribute('aria-description', title)
-    element.dataset.mowerTitleAria = 'aria-description'
-  }
-  return title
-}
-
-function giveBack(element) {
-  const title = element.dataset.mowerTitle
-  if (title === undefined) return
-  delete element.dataset.mowerTitle
-  // 提示期间 title 若被页面更新过，保留新值。
-  if (!element.hasAttribute('title')) element.setAttribute('title', title)
-  const added = element.dataset.mowerTitleAria
-  if (added) {
-    delete element.dataset.mowerTitleAria
-    element.removeAttribute(added)
+// 只清理提示补充的无障碍属性，保留控件自行更新的名称和说明。
+function describe(element, text) {
+  const label = element.getAttribute('aria-label')
+  if (label === text) return
+  const named = label || element.hasAttribute('aria-labelledby') || element.textContent.trim()
+  if (
+    named &&
+    (element.hasAttribute('aria-describedby') || element.hasAttribute('aria-description'))
+  )
+    return
+  const name = named ? 'aria-description' : 'aria-label'
+  element.setAttribute(name, text)
+  return () => {
+    if (element.getAttribute(name) === text) element.removeAttribute(name)
   }
 }
 
-// 监听整个文档，找到指针或焦点所在、带 title 的元素。show(element, text, keys) 显示提示，hide() 收起。
 export function createHoverTips({
   root = globalThis.document,
   show,
@@ -110,37 +90,48 @@ export function createHoverTips({
   warm = WARM_WINDOW,
   now = () => globalThis.performance?.now() ?? Date.now()
 }) {
-  let anchor = null
+  let pointer = null
+  let target = null
   let byKeyboard = false
+  let muted = null
+  let anchor = null
+  let text = ''
+  let clearDescription
+  let dismissed = false
   let timer = 0
   let visible = false
   let hiddenAt = -Infinity
-  const holderOf = (target) => target?.closest?.('[title], [data-mower-title]') ?? null
 
-  // 页面在提示期间重新写入 title（例如“已复制”）时，取下新值并更新提示。
-  const observer =
-    typeof MutationObserver === 'undefined'
-      ? null
-      : new MutationObserver(() => {
-          if (!anchor?.hasAttribute('title')) return
-          giveBack(anchor)
-          const text = take(anchor).trim()
-          if (visible) {
-            if (text) show(anchor, text, formatShortcuts(anchor.getAttribute('aria-keyshortcuts')))
-            else conceal()
-          }
-        })
+  // Naive UI 等组件也会写入 title。空 title 阻断浏览器向上查找祖先的提示，
+  // 即使焦点移到别处或提示已收起，也要等鼠标离开后才能还原。
+  function muteNativeTitle(records) {
+    const element = pointer?.closest?.('[title]')
+    if (muted) {
+      const updated = records.some(
+        (record) => record.target === muted.element && record.attributeName === 'title'
+      )
+      if (!updated && muted.element.getAttribute('title') === '') {
+        if (element === muted.element) return
+        muted.element.setAttribute('title', muted.value)
+      }
+      muted.clearDescription?.()
+      muted = null
+    }
+    const value = element?.getAttribute('title')
+    if (value) {
+      muted = { element, value, clearDescription: describe(element, value) }
+      element.setAttribute('title', '')
+    }
+  }
 
   function reveal() {
     timer = 0
     if (!anchor?.isConnected) return release()
-    const text = (anchor.dataset.mowerTitle ?? '').trim()
-    if (!text) return
+    if (!byKeyboard && repeatsVisibleText(anchor, text)) return conceal()
     visible = true
     show(anchor, text, formatShortcuts(anchor.getAttribute('aria-keyshortcuts')))
   }
 
-  // 收起提示，但在指针离开之前不还原 title，避免点击后原生提示又冒出来。
   function conceal({ cool = false } = {}) {
     clearTimeout(timer)
     timer = 0
@@ -150,53 +141,88 @@ export function createHoverTips({
     hide()
   }
 
-  function release() {
-    conceal()
-    observer?.disconnect()
-    if (anchor) giveBack(anchor)
-    anchor = null
-    byKeyboard = false
+  function dismiss() {
+    dismissed = true
+    conceal({ cool: true })
   }
 
   function engage(element, keyboard) {
-    if (element === anchor) return
-    release()
+    const value =
+      element?.getAttribute('data-tip') ??
+      (element === muted?.element ? muted.value : element?.getAttribute('title'))
+    const next = (value ?? '').trim()
+    const changed = anchor !== element || byKeyboard !== keyboard
+    if (!changed && next === text) return
+    if (changed) {
+      conceal()
+      dismissed = false
+    }
+    clearDescription?.()
     anchor = element
     byKeyboard = keyboard
-    const text = take(element).trim()
-    observer?.observe(element, { attributes: true, attributeFilter: ['title'] })
-    if (!text || (!keyboard && repeatsVisibleText(element, text))) return
-    const wait = now() - hiddenAt < warm ? 0 : delay
-    timer = setTimeout(reveal, wait)
+    text = next
+    clearDescription = text && anchor.hasAttribute('data-tip') ? describe(anchor, text) : undefined
+    if (!text || dismissed) return conceal()
+    if (visible) return reveal()
+    if (!timer) timer = setTimeout(reveal, now() - hiddenAt < warm ? 0 : delay)
+  }
+
+  // 只观察提示属性。控件可在指针不动时首次设置、修改或清除提示。
+  const observer =
+    typeof MutationObserver === 'undefined'
+      ? null
+      : new MutationObserver((records) => {
+          if (records.some((r) => r.target.contains(pointer) || r.target.contains(target)))
+            sync(byKeyboard, records)
+        })
+
+  function sync(keyboard = byKeyboard, records = observer?.takeRecords() ?? []) {
+    observer?.disconnect()
+    muteNativeTitle(records)
+    engage(target?.closest?.('[data-tip], [title]') ?? null, keyboard)
+    if (target || pointer) {
+      observer?.observe(root, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['title', 'data-tip']
+      })
+    }
+  }
+
+  function release() {
+    pointer = target = null
+    sync(false)
   }
 
   const listeners = {
     pointerover(event) {
       if (event.pointerType === 'touch') return
-      const holder = holderOf(event.target)
-      if (holder) engage(holder, false)
-      else if (anchor && !byKeyboard) release()
+      pointer = target = event.target
+      sync(false)
     },
     pointerout(event) {
-      if (!anchor || byKeyboard) return
-      if (event.relatedTarget && anchor.contains(event.relatedTarget)) return
-      release()
+      if (event.pointerType === 'touch' || !pointer) return
+      if (!byKeyboard && event.relatedTarget && anchor?.contains(event.relatedTarget)) return
+      if (!byKeyboard) target = null
+      pointer = null
+      sync()
     },
     focusin(event) {
-      const holder = holderOf(event.target)
-      if (holder && event.target.matches?.(':focus-visible')) engage(holder, true)
+      if (!event.target.matches?.(':focus-visible')) return
+      target = event.target
+      sync(true)
     },
     focusout(event) {
-      if (!anchor || !byKeyboard) return
-      if (event.relatedTarget && anchor.contains(event.relatedTarget)) return
-      release()
+      if (!byKeyboard || (event.relatedTarget && anchor?.contains(event.relatedTarget))) return
+      target = null
+      sync(false)
     },
-    pointerdown: () => conceal({ cool: true }),
+    pointerdown: dismiss,
     keydown(event) {
-      if (event.key === 'Escape' || !byKeyboard) conceal({ cool: true })
+      if (event.key === 'Escape' || !byKeyboard) dismiss()
     },
-    wheel: () => conceal({ cool: true }),
-    scroll: () => conceal({ cool: true })
+    wheel: dismiss,
+    scroll: dismiss
   }
   const options = { capture: true, passive: true }
   for (const [name, listener] of Object.entries(listeners)) {

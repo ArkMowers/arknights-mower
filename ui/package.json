@@ -17,7 +17,8 @@
     "lint": "eslint . --fix",
     "lint:check": "eslint .",
     "format": "prettier --write src/",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:tips": "vitest run src/nativeTooltips.test.js src/utils/hoverTips.test.js src/components/HelpText.test.js"
   },
   "dependencies": {
     "@vicons/fluent": "^0.13.0",

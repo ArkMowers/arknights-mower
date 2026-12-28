@@ -67,7 +67,7 @@ const secondary = computed(() => related.value.filter((item) => !item.primary))
         :key="item.to"
         :to="item.to"
         class="task-panel-link"
-        :title="item.description"
+        :data-tip="item.description"
       >
         {{ item.title }}
         <n-icon :component="ChevronForward" :size="12" aria-hidden="true" />

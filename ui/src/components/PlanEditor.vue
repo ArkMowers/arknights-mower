@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { publicAsset } from '@/utils/publicAsset'
 import PlanFacilityLevels from './PlanFacilityLevels.vue'
 import { storeToRefs } from 'pinia'
@@ -576,7 +577,7 @@ function set_facility(e) {
           }"
           :draggable="!edit_locked"
           :aria-label="`${right_room_names[r]}，拖动交换设施位置`"
-          title="拖动交换办公室、训练室与回收站位置；仅保存在本机，不随排班导出"
+          v-bind="tipProps('拖动交换办公室、训练室与回收站位置；仅保存在本机，不随排班导出')"
           @dragstart="drag_right_facility(r, $event)"
           @dragover.prevent="hover_facility(r, $event)"
           @dragenter.prevent="hover_facility(r, $event)"
@@ -729,7 +730,7 @@ function set_facility(e) {
               <n-button
                 ghost
                 :disabled="edit_locked"
-                title="用主表此设施的配置覆盖当前副表的此设施"
+                v-bind="tipProps('用主表此设施的配置覆盖当前副表的此设施')"
                 @click="!edit_locked && plan_store.import_main_facility(facility)"
               >
                 从主表导入此设施
@@ -804,7 +805,7 @@ function set_facility(e) {
                     v-if="bindingIndex === 0"
                     class="add-binding"
                     aria-label="新增绑组"
-                    title="新增绑组"
+                    data-tip="新增绑组"
                     :disabled="
                       edit_locked ||
                       ['', 'Free', 'Current', '菲亚梅塔'].includes(
@@ -818,7 +819,7 @@ function set_facility(e) {
                     v-if="bindingIndex > 0"
                     class="remove-binding"
                     aria-label="删除此绑组"
-                    title="删除此绑组"
+                    data-tip="删除此绑组"
                     :disabled="edit_locked"
                     @click="removePlanBinding(current_plan[facility].plans[i - 1], bindingIndex)"
                     >−</n-button

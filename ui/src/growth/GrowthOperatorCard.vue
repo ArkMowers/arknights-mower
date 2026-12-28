@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { computed, ref, watch } from 'vue'
 import GrowthAvatar from './GrowthAvatar.vue'
 import GrowthGameIcon from './GrowthGameIcon.vue'
@@ -251,7 +252,7 @@ function stopKeydownPropagation(event) {
     role="button"
     tabindex="0"
     :aria-label="operator.name + ' 的养成档案' + (surveyMatchLabel ? '，' + surveyMatchLabel : '')"
-    :title="surveyMatchLabel || undefined"
+    :data-tip="surveyMatchLabel || undefined"
     @click="open"
     @keydown="keydown"
   >
@@ -270,8 +271,12 @@ function stopKeydownPropagation(event) {
       />
       <div class="growth-opcard__id">
         <div class="growth-opcard__identity">
-          <h3 class="growth-opcard__name" :title="operator.name">{{ operator.name }}</h3>
-          <span class="growth-opcard__level gp-mono" :title="levelLabel" :aria-label="levelLabel">
+          <h3 class="growth-opcard__name" :data-tip="operator.name">{{ operator.name }}</h3>
+          <span
+            class="growth-opcard__level gp-mono"
+            :data-tip="levelLabel"
+            :aria-label="levelLabel"
+          >
             <GrowthGameIcon kind="elite" :value="operator.elite ?? 0" />
             <span class="growth-opcard__level-text">
               <span class="growth-opcard__level-prefix">Lv</span>
@@ -319,7 +324,7 @@ function stopKeydownPropagation(event) {
           :aria-label="
             row.name + ' ' + masteryLabel(row.current) + (row.highlighted ? '，达到筛选门槛' : '')
           "
-          :title="row.name + ' · ' + masteryLabel(row.current)"
+          :data-tip="row.name + ' · ' + masteryLabel(row.current)"
           @click.stop="selectSkill(row.index)"
           @keydown="stopKeydownPropagation"
         >
@@ -353,7 +358,7 @@ function stopKeydownPropagation(event) {
             (module.current ? module.current + ' 级' : '未解锁') +
             (module.highlighted ? '，达到筛选门槛' : '')
           "
-          :title="
+          :data-tip="
             [module.type, module.name, module.current ? module.current + ' 级' : '未解锁']
               .filter(Boolean)
               .join(' · ')
@@ -382,7 +387,7 @@ function stopKeydownPropagation(event) {
       <span
         v-else-if="activeRate !== null"
         class="growth-opcard__probe gp-mono"
-        :title="activeRateTitle"
+        v-bind="tipProps(activeRateTitle)"
         >{{ activeRateLabel }} {{ formatRate(activeRate) }}</span
       >
       <span v-else class="growth-opcard__probe gp-mono">暂无样本</span>

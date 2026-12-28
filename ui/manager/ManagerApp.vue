@@ -4,6 +4,7 @@ import { darkTheme, zhCN, dateZhCN } from 'naive-ui'
 import SunnyIcon from '@vicons/ionicons5/es/SunnyOutline'
 import MoonIcon from '@vicons/ionicons5/es/MoonOutline'
 import MowerManager from './MowerManager.vue'
+import HoverTips from '../src/components/HoverTips.vue'
 import {
   mowerLightThemeOverrides,
   mowerDarkThemeOverrides,
@@ -62,6 +63,7 @@ onUnmounted(() => media.removeEventListener('change', followSystem))
         </n-button>
       </template>
     </MowerManager>
+    <HoverTips />
   </n-config-provider>
 </template>
 

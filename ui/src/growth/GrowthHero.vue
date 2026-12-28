@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { publicAsset } from '@/utils/publicAsset'
 import { computed } from 'vue'
 import { NButton, NIcon, NSwitch } from 'naive-ui'
@@ -169,7 +170,7 @@ const syncLabel = computed(() => {
               :disabled="masteryState.disabled"
               :loading="loading"
               aria-label="启用技能专精"
-              :title="masteryState.blockedReason || undefined"
+              v-bind="tipProps(masteryState.blockedReason || undefined)"
               @update:value="emit('update:autoMastery', $event)"
             />
             <SessionLink :to="masteryLocation">技能专精</SessionLink>

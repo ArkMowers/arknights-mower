@@ -21,6 +21,8 @@ const clock = (minutes) => (minutes >= DAY ? '24:00' : formatClock(minutes))
 const rows = computed(() =>
   props.days.map((item) => ({
     ...item,
+    nowLabel:
+      item.day === props.today && props.now !== null ? `现在 ${clock(props.now)}` : undefined,
     blocks: item.blocks.map((block) => ({
       ...block,
       style: {
@@ -163,7 +165,12 @@ onBeforeUnmount(cleanup)
       :class="{ 'long-task-week-row--today': row.day === today }"
     >
       <span class="long-task-week-name">{{ row.name }}</span>
-      <div class="long-task-week-track" role="img" :aria-label="row.label">
+      <div
+        class="long-task-week-track"
+        role="img"
+        :aria-label="row.label"
+        :aria-description="row.nowLabel"
+      >
         <span
           v-for="(block, index) in row.blocks"
           :key="index"
@@ -196,10 +203,10 @@ onBeforeUnmount(cleanup)
           />
         </span>
         <span
-          v-if="row.day === today && now !== null"
+          v-if="row.nowLabel"
           class="long-task-week-now"
           :style="{ left: percent(now) }"
-          :title="`现在 ${clock(now)}`"
+          :data-tip="row.nowLabel"
         />
       </div>
     </div>

@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { useMessage } from 'naive-ui'
 import { computed, inject, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
@@ -1418,7 +1419,7 @@ onBeforeUnmount(() => {
         <n-button
           v-if="state.result?.success && openIncomeReview"
           :disabled="state.running || submitting || resultValuationBusy || archiveLoading"
-          title="使用这份成功演算保存的原排班、参数和结果创建 AI 草稿，核对后自行发送"
+          v-bind="tipProps('使用这份成功演算保存的原排班、参数和结果创建 AI 草稿，核对后自行发送')"
           @click="reviewIncome"
           >{{ lastAttemptSucceeded ? '分析本次排班' : '分析上次成功排班' }}</n-button
         >

@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { configurationLocation } from '@/configuration/catalog'
 import { instanceToken, relaySocketUrl } from '@/utils/instanceToken'
 import { computed, h, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -1144,7 +1145,7 @@ onBeforeUnmount(() => {
           class="icon-button"
           :disabled="historyOptionsDisabled"
           aria-label="历史会话"
-          title="历史会话"
+          data-tip="历史会话"
           @click="toggleHistory"
         >
           <template #icon><n-icon :component="TimeOutline" /></template>
@@ -1155,7 +1156,7 @@ onBeforeUnmount(() => {
           class="icon-button"
           :disabled="historyOptionsDisabled || !historyReady"
           aria-label="新对话"
-          title="新对话，保留历史"
+          data-tip="新对话，保留历史"
           @click="newConversation"
         >
           <template #icon><n-icon :component="AddOutline" /></template>
@@ -1165,7 +1166,7 @@ onBeforeUnmount(() => {
           circle
           class="icon-button expand-button"
           :aria-label="layoutMode === 'expanded' ? '返回侧栏' : '展开工作区'"
-          :title="layoutMode === 'expanded' ? '返回侧栏' : '展开工作区'"
+          :data-tip="layoutMode === 'expanded' ? '返回侧栏' : '展开工作区'"
           @click="selectLayout(layoutMode === 'expanded' ? 'docked' : 'expanded')"
         >
           <template #icon
@@ -1178,7 +1179,7 @@ onBeforeUnmount(() => {
             circle
             class="icon-button"
             aria-label="显示方式与设置"
-            title="显示方式与设置"
+            data-tip="显示方式与设置"
           >
             <template #icon><n-icon :component="EllipsisHorizontal" /></template>
           </n-button>
@@ -1188,7 +1189,7 @@ onBeforeUnmount(() => {
           circle
           class="icon-button"
           aria-label="收起助手"
-          title="收起助手，保留当前对话"
+          data-tip="收起助手，保留当前对话"
           @click="show = false"
         >
           <template #icon><n-icon :component="CloseOutline" /></template>
@@ -1299,7 +1300,7 @@ onBeforeUnmount(() => {
                     @click="inspectAttachment(file)"
                     v-for="file in msg.attachments"
                     :key="file.id"
-                    :title="file.truncated ? '仅包含末尾 6000 字符' : file.name"
+                    :data-tip="file.truncated ? '仅包含末尾 6000 字符' : file.name"
                   >
                     <n-icon :component="Attach" />{{ file.name }}
                   </button>
@@ -1430,7 +1431,9 @@ onBeforeUnmount(() => {
                 v-for="file in draftAttachments"
                 :key="file.id"
                 class="attachment-chip"
-                :title="file.truncated ? `${file.name}：仅发送文字摘录，内容有省略` : file.name"
+                v-bind="
+                  tipProps(file.truncated ? `${file.name}：仅发送文字摘录，内容有省略` : file.name)
+                "
               >
                 <button
                   type="button"
@@ -1446,7 +1449,7 @@ onBeforeUnmount(() => {
                   circle
                   size="tiny"
                   :aria-label="`移除 ${file.name}`"
-                  :title="`移除 ${file.name}`"
+                  :data-tip="`移除 ${file.name}`"
                   @click="removeAttachment(file)"
                   ><template #icon><n-icon :component="CloseOutline" /></template
                 ></n-button>
@@ -1470,14 +1473,14 @@ onBeforeUnmount(() => {
                 circle
                 size="small"
                 aria-label="添加文件"
-                title="添加文件"
+                data-tip="添加文件"
                 :loading="attachmentsBusy"
                 :disabled="attachmentsBusy || loading"
                 @click="fileInputRef?.click()"
                 ><template #icon><n-icon :component="AddOutline" /></template
               ></n-button>
               <n-dropdown :options="composerActions" trigger="click" @select="selectComposerAction">
-                <n-button quaternary circle size="small" aria-label="更多操作" title="更多操作">
+                <n-button quaternary circle size="small" aria-label="更多操作" data-tip="更多操作">
                   <template #icon><n-icon :component="EllipsisHorizontal" /></template>
                 </n-button>
               </n-dropdown>
@@ -1486,7 +1489,7 @@ onBeforeUnmount(() => {
               <n-icon
                 v-if="contextInfo?.limited"
                 :component="InformationCircleOutline"
-                :title="contextHint"
+                :data-tip="contextHint"
                 :aria-label="contextHint"
                 class="context-info"
               />
@@ -1498,7 +1501,7 @@ onBeforeUnmount(() => {
                 circle
                 size="small"
                 class="send-button"
-                :title="stopping ? '停止中' : '停止'"
+                :data-tip="stopping ? '停止中' : '停止'"
                 :aria-label="stopping ? '停止中' : '停止'"
                 :loading="stopping"
                 :disabled="!activeReply?.turn_id || controlBusy || stopping"
@@ -1511,7 +1514,7 @@ onBeforeUnmount(() => {
                 circle
                 size="small"
                 class="send-button"
-                :title="continueMode ? '继续处理' : '发送'"
+                :data-tip="continueMode ? '继续处理' : '发送'"
                 :aria-label="continueMode ? '继续处理' : '发送'"
                 :disabled="!canSend"
                 @click="sendMessage"

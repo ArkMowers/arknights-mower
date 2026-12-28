@@ -14,13 +14,7 @@
           :key="material.id"
           class="mm__item"
           :class="quantityClass(material)"
-          :title="
-            material.name +
-            '：库存 ' +
-            ((material.display_owned ?? material.owned)?.toLocaleString('zh-CN') ?? '—') +
-            ' / 需要 ' +
-            material.required.toLocaleString('zh-CN')
-          "
+          v-bind="tipProps(materialStockDescription(material))"
         >
           <img :src="iconFor(material)" :alt="material.name" loading="lazy" />
           <div class="mm__item-body">
@@ -50,8 +44,12 @@
       <div
         v-if="summary.crafting_gold"
         class="mm__hint"
-        :title="
-          '加工费 ' + summary.crafting_gold.toLocaleString('zh-CN') + ' 龙门币，已计入龙门币总需求'
+        v-bind="
+          tipProps(
+            '加工费 ' +
+              summary.crafting_gold.toLocaleString('zh-CN') +
+              ' 龙门币，已计入龙门币总需求'
+          )
         "
       >
         含加工费 {{ formatAmount(summary.crafting_gold) }} 龙门币，已计入龙门币总需求。
@@ -70,13 +68,7 @@
               :key="material.id"
               class="mm__item"
               :class="quantityClass(material)"
-              :title="
-                material.name +
-                '：库存 ' +
-                ((material.display_owned ?? material.owned)?.toLocaleString('zh-CN') ?? '—') +
-                ' / 需要 ' +
-                material.required.toLocaleString('zh-CN')
-              "
+              v-bind="tipProps(materialStockDescription(material))"
             >
               <img :src="iconFor(material)" :alt="material.name" loading="lazy" />
               <div class="mm__item-body">
@@ -97,9 +89,11 @@
           v-for="material in blueMissing.concat(otherMissing)"
           :key="material.id"
           class="mm__tag mm__tag--signal"
-          :title="
-            material.name +
-            (material.owned === null ? ' —' : ' ×' + material.count.toLocaleString('zh-CN'))
+          v-bind="
+            tipProps(
+              material.name +
+                (material.owned === null ? ' —' : ' ×' + material.count.toLocaleString('zh-CN'))
+            )
           "
         >
           {{ material.name }}
@@ -111,12 +105,14 @@
 </template>
 
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { publicAsset } from '@/utils/publicAsset'
 import { computed } from 'vue'
 import {
   formatMaterialAmount as formatAmount,
   materialStatus,
-  materialStatusType
+  materialStatusType,
+  materialStockDescription
 } from '@/utils/masteryMaterials'
 
 const props = defineProps({

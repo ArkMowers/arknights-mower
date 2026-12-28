@@ -43,7 +43,7 @@ function imageFailed(event) {
     }"
     :style="{ '--log-operator-size': `${size}px` }"
     :data-operator-name="displayName"
-    :title="hideHint ? '' : description"
+    :data-tip="hideHint ? '' : description"
     :role="showName ? undefined : 'img'"
     :aria-label="showName ? undefined : description"
     :tabindex="showName ? undefined : 0"

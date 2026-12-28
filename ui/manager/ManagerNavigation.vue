@@ -46,7 +46,7 @@ const entries = [
           "
           class="draft-mark"
           aria-label="未保存"
-          title="未保存"
+          data-tip="未保存"
         ></span>
       </button>
     </nav>

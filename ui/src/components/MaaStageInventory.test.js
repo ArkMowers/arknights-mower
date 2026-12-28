@@ -144,6 +144,21 @@ beforeEach(() => {
 })
 
 describe('库存选关生效状态', () => {
+  it('无需悬停即可读取比例分数的计算方式和不参与原因', async () => {
+    state.config.maa_stage_ratio_rules[0].members[1].ratio = 0
+    const { html } = await renderInventory()
+    const scores = html.match(/<span class="rule-score"[^>]*>[^<]*<\/span>/g)
+    expect(scores).toHaveLength(2)
+    for (const [index, text, hint] of [
+      [0, '÷ 3.00', '库存 ÷ 比例'],
+      [1, '不参与', '比例为 0 或没有物品时不参与']
+    ]) {
+      expect(scores[index]).toContain(text)
+      expect(scores[index]).toContain(`data-tip="${hint}"`)
+      expect(scores[index]).toContain(`aria-description="${hint}"`)
+    }
+  })
+
   it('只在一键绑定的规则上标明随过期关卡清理', async () => {
     state.config.maa_stage_ratio_rules.push({
       name: '复刻',

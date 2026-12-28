@@ -328,7 +328,7 @@ describe('sidebar version badges', () => {
       expect(textContent(part('version-badge-build'))).toBe(buildSuffix)
       expect(view.button().props['aria-pressed']).toBeUndefined()
       expect(view.button().props.class).toContain(`sidebar-brand-channel--${channel}`)
-      expect(view.button().props.title).toContain(`软件版本 ${version}`)
+      expect(view.button().props['data-tip']).toContain(`软件版本 ${version}`)
       view.button().props.onClick()
       await nextTick()
       expect(check).toHaveBeenCalledOnce()
@@ -339,7 +339,7 @@ describe('sidebar version badges', () => {
       expect(textContent(view.button())).toBe(channel)
       expect(textContent(part('version-badge-release'))).toBe(channel)
       expect(part('version-badge-build')).toBeUndefined()
-      expect(view.button().props.title).toContain('点击检查软件更新')
+      expect(view.button().props['data-tip']).toContain('点击检查软件更新')
       view.button().props.onClick()
       expect(check).toHaveBeenCalledTimes(2)
       props.displayMode = 'version'
@@ -404,8 +404,8 @@ describe('sidebar version badges', () => {
       expect(buttons().map(textContent)).toEqual([chinese, chinese])
       for (const button of buttons()) {
         if (channel) expect(button.props.class).toContain(`sidebar-brand-channel--${channel}`)
-        expect(button.props.title).toContain(version)
-        expect(button.props.title).toContain('点击检查软件更新')
+        expect(button.props['data-tip']).toContain(version)
+        expect(button.props['data-tip']).toContain('点击检查软件更新')
         button.props.onClick()
       }
       expect(check).toHaveBeenCalledTimes(2)

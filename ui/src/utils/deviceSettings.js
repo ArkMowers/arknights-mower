@@ -1,4 +1,5 @@
 import { configPatch } from './configPatch'
+import { tipProps } from './hoverTips'
 
 // DeviceProfile contains only scalar fields; key order has no identity meaning.
 export function sameDeviceProfile(left, right) {
@@ -961,25 +962,25 @@ export function deviceSettingsState({
               {
                 label: '启动并检测',
                 key: 'detect',
-                props: { title: '核验所选实例；已停止时先启动，再检测连接。' }
+                props: tipProps('核验所选实例；已停止时先启动，再检测连接。')
               },
               {
                 label: '测试连接（只读）',
                 key: 'preflight',
-                props: { title: '只读取当前连接状态，不启动或重启模拟器及其管理器。' }
+                props: tipProps('只读取当前连接状态，不启动或重启模拟器及其管理器。')
               },
               {
                 label: '启动并测试连接',
                 key: 'start',
                 disabled: locked,
-                props: { title: '按恢复策略启动或恢复所选实例，然后验证连接。' }
+                props: tipProps('按恢复策略启动或恢复所选实例，然后验证连接。')
               }
             ]
           : [
               {
                 label: errors.length ? '重试连接' : '测试连接',
                 key: 'detect',
-                props: { title: '只读取当前连接状态，不启动或重启模拟器及其管理器。' }
+                props: tipProps('只读取当前连接状态，不启动或重启模拟器及其管理器。')
               }
             ]
       },

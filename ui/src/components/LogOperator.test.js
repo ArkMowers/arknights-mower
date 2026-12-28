@@ -79,7 +79,7 @@ describe('log operator portraits', () => {
     expect(image.props.alt).toBe('')
     expect(image.props['aria-hidden']).toBe('true')
     expect(page.root().props.tabindex).toBe(0)
-    expect(page.root().props.title).toBe('阿米娅')
+    expect(page.root().props['data-tip']).toBe('阿米娅')
     expect(page.root().props['aria-label']).toBe('阿米娅')
     expect(page.root().props['data-operator-name']).toBe('阿米娅')
     expect(page.text()).toBe('')
@@ -107,7 +107,7 @@ describe('log operator portraits', () => {
   it('can show the portrait and name without a duplicate tooltip', () => {
     const page = mount({ showName: true, hideHint: true })
     expect(page.text()).toBe('阿米娅')
-    expect(page.root().props.title).toBe('')
+    expect(page.root().props['data-tip']).toBe('')
   })
 
   it('preserves the focus target after failure and ignores errors from a previous portrait', async () => {
@@ -143,7 +143,7 @@ describe('log operator portraits', () => {
         const page = mount({ name, showName })
         expect(page.image().props.src).toBe(`/avatar/${name}.webp`)
         expect(page.image().props.alt).toBe('')
-        expect(page.root().props.title).toBe(description)
+        expect(page.root().props['data-tip']).toBe(description)
         expect(page.root().props['aria-label']).toBe(showName ? undefined : description)
         expect(page.root().props['data-operator-name']).toBe(name)
         expect(page.root().props.tabindex).toBe(showName ? undefined : 0)
@@ -156,7 +156,7 @@ describe('log operator portraits', () => {
     for (const showName of [false, true]) {
       const page = mount({ name, showName })
       expect(page.image().props.src).toBe(emptyAvatar)
-      expect(page.root().props.title).toBe('Empty（留空）')
+      expect(page.root().props['data-tip']).toBe('Empty（留空）')
       expect(page.root().props['aria-label']).toBe(showName ? undefined : 'Empty（留空）')
       expect(page.text()).toBe(showName ? 'Empty' : '')
     }
