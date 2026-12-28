@@ -41,6 +41,12 @@ def preview(name):
     return Recognizer(MagicMock(), cv2.imencode(".png", img)[1].tobytes())
 
 
+def selection_preview(name):
+    # 固定 FLANN 建树的随机序列，避免前序用例影响动画帧的确认按钮匹配。
+    cv2.setRNGSeed(18)
+    return preview(name)
+
+
 @pytest.mark.parametrize("page", ["room", "dashboard", "room_small", "dashboard_small"])
 def test_official_preview_room_identity(page):
     solver = BaseMixin()
@@ -63,7 +69,7 @@ def test_dashboard_cannot_be_read_as_operator_cards():
     [("selection_empty", []), ("selection_two", ["艾雅法拉", "安洁莉娜"])],
 )
 def test_official_animation_uses_shared_two_person_selection(page, selected):
-    recog = preview(page)
+    recog = selection_preview(page)
     assert recog.find("confirm_blue") is not None
     assert recog.find("recycle/dashboard") is None
     cards = operator_list(recog.img)
@@ -80,7 +86,7 @@ def test_official_animation_returns_to_occupied_dashboard():
 
 
 def test_confirm_accepts_official_recycle_dashboard_return():
-    frames = [preview("selection_two"), preview("dashboard_two")]
+    frames = [selection_preview("selection_two"), preview("dashboard_two")]
     solver = object.__new__(BaseSchedulerSolver)
     solver.task = SchedulerTask()
     solver.op_data = SimpleNamespace(run_order_rooms={})
