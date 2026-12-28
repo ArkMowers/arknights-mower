@@ -737,7 +737,7 @@ describe('partial configuration saves', () => {
     expect(store.config_save_error).toBe('设备配置组合无效')
     expect(store.device_profile.last_serial).toBe('usb-device')
     axios.patch.mockResolvedValueOnce({ data: {} })
-    await store.save_config()
+    await store.retry_config_save()
     expect(axios.patch.mock.lastCall[1]).toEqual({ device: { last_serial: 'usb-device' } })
     expect(store.config_save_error).toBe('')
   })
@@ -882,7 +882,6 @@ it('自动切换后的保存冲突提示刷新并保留本页草稿', async () =
   expect(store.maa_stage_ratio_rules[0].members[0].ratio).toBe(5)
 
   axios.post.mockRejectedValueOnce(conflict)
-  store.config_save_error = ''
   store.maa_weekly_plan[0].stage = ['1-7']
   await nextTick()
   await expect(store.flush_config_saves()).rejects.toBe(conflict)
@@ -1131,5 +1130,112 @@ describe('刷理智周计划连续编辑', () => {
     expect(store.config_save_error).toBe(error.message)
     expect(store.maa_weekly_plan_active).toBe('默认')
     expect(store.maa_weekly_plan[0].stage).toEqual(['LS-6'])
+  })
+
+  it.each(['切换', '新建', '删除'])('断网后再次%s方案先重试原草稿', async (action) => {
+    await setup()
+    axios.post.mockRejectedValueOnce(new Error('网络中断'))
+    axios.post.mockImplementation(async (url, body) => ({ data: { plan: [], ...body } }))
+    axios.delete.mockResolvedValueOnce({ data: { active: '常规', plan: [] } })
+    store.maa_weekly_plan[0].stage = ['LS-6']
+    await nextTick()
+    const change = () => {
+      if (action === '删除') return store.delete_weekly_plan('默认')
+      if (action === '新建')
+        return store.update_weekly_plan_active('常规', store.maa_weekly_plan, { createOnly: true })
+      return store.update_weekly_plan_active('常规')
+    }
+    await expect(change()).rejects.toThrow('网络中断')
+    expect(axios.delete).not.toHaveBeenCalled()
+    expect(store.config_save_error).toBe('网络中断')
+    await change()
+    const payloads = axios.post.mock.calls.map(([, body]) => body)
+    expect(payloads.map((body) => body.active)).toEqual(
+      action === '删除' ? ['默认', '默认'] : ['默认', '默认', '常规']
+    )
+    expect(payloads[1].plan[0].stage).toEqual(['LS-6'])
+    expect(store.config_save_error).toBe('')
+    expect(store.maa_weekly_plan_active).toBe('常规')
+  })
+
+  it('重试保存提交最新周计划，普通配置保存成功不会提前清除错误', async () => {
+    await setup()
+    vi.useFakeTimers()
+    axios.post.mockRejectedValueOnce(new Error('网络中断'))
+    store.maa_weekly_plan[0].stage = ['LS-6']
+    await nextTick()
+    await expect(store.flush_config_saves()).rejects.toThrow('网络中断')
+    await expect(store.flush_config_saves()).rejects.toThrow('网络中断')
+    store.device_profile.last_serial = 'usb-device'
+    await nextTick()
+    await store.save_config()
+    expect(store.config_save_error).toBe('网络中断')
+    expect(axios.post).toHaveBeenCalledTimes(1)
+    store.maa_weekly_plan[1].stage = ['1-7']
+    await nextTick()
+    const pending = Promise.withResolvers()
+    axios.post.mockImplementationOnce(() => pending.promise)
+    const retry = store.retry_config_save()
+    const duplicate = store.retry_config_save()
+    await vi.advanceTimersByTimeAsync(350)
+    expect(axios.post).toHaveBeenCalledTimes(2)
+    const [url, saved] = axios.post.mock.lastCall
+    expect(url).toMatch(/\/weekly-plans\/active$/)
+    expect(saved.plan.slice(0, 2).map((day) => day.stage)).toEqual([['LS-6'], ['1-7']])
+    expect(store.config_saving).toBe(true)
+    pending.resolve({ data: saved })
+    await Promise.all([retry, duplicate])
+    expect(store.config_save_error).toBe('')
+    expect(store.config_saving).toBe(false)
+    expect(axios.patch).toHaveBeenCalledTimes(1)
+  })
+
+  it('重试再次失败时阻止切换，恢复后能直接用提示按钮保存', async () => {
+    await setup()
+    axios.post.mockRejectedValueOnce(new Error('断网')).mockRejectedValueOnce(new Error('超时'))
+    store.maa_weekly_plan[0].stage = ['LS-6']
+    await nextTick()
+    await expect(store.flush_config_saves()).rejects.toThrow('断网')
+    await expect(store.update_weekly_plan_active('常规')).rejects.toThrow('超时')
+    expect(store.maa_weekly_plan_active).toBe('默认')
+    expect(store.config_save_error).toBe('超时')
+    axios.post.mockImplementationOnce(async (url, body) => ({ data: body }))
+    await store.retry_config_save()
+    await store.flush_config_saves()
+    expect(axios.post.mock.calls.map(([, body]) => body.active)).toEqual(['默认', '默认', '默认'])
+    expect(store.config_save_error).toBe('')
+    expect(axios.patch).not.toHaveBeenCalled()
+  })
+
+  it('方案冲突后不重放排队或手动重试的修改，保留最新草稿', async () => {
+    await setup()
+    vi.useFakeTimers()
+    const conflict = { response: { status: 409, data: { message: '请刷新页面后重试' } } }
+    const pending = Promise.withResolvers()
+    axios.post.mockImplementationOnce(() => pending.promise)
+    store.maa_weekly_plan[0].stage = ['LS-6']
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    store.maa_weekly_plan[1].stage = ['1-7']
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    pending.reject(conflict)
+    await expect(store.flush_config_saves()).rejects.toBe(conflict)
+    await expect(store.retry_config_save()).rejects.toBe(conflict)
+    await expect(store.update_weekly_plan_active('常规')).rejects.toBe(conflict)
+    expect(axios.post).toHaveBeenCalledTimes(1)
+    expect(store.maa_weekly_plan[1].stage).toEqual(['1-7'])
+    expect(store.config_save_error).toBe('请刷新页面后重试')
+    expect(store.weekly_plan_conflict).toBe(true)
+    await store.load_config()
+    expect(store.weekly_plan_conflict).toBe(false)
+    expect(store.config_save_error).toBe('')
+    axios.post.mockImplementationOnce(async (url, body) => ({ data: body }))
+    store.maa_weekly_plan[2].stage = ['LS-6']
+    await nextTick()
+    await store.flush_config_saves()
+    expect(axios.post).toHaveBeenCalledTimes(2)
+    expect(axios.post.mock.lastCall[1].plan[1].stage).toEqual([])
+    expect(axios.post.mock.lastCall[1].plan[2].stage).toEqual(['LS-6'])
   })
 })

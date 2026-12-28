@@ -16,7 +16,12 @@ const { config_save_error, config_saving } = storeToRefs(config)
     :content="`${config_save_error}。修改仍保留在当前页面。`"
   >
     <template #action>
-      <n-button size="small" :loading="config_saving" @click="config.save_config().catch(() => {})">
+      <n-button
+        v-if="!config.weekly_plan_conflict"
+        size="small"
+        :loading="config_saving"
+        @click="config.retry_config_save().catch(() => {})"
+      >
         重试保存
       </n-button>
     </template>
