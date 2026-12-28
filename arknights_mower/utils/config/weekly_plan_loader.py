@@ -587,6 +587,15 @@ class WeeklyPlanManager:
         starts, ends, events = self._selected_activity_windows(
             data, key, plan_data, stages
         )
+        if bind_switch:
+            if not isinstance(data.get(self.SWITCH_EVENTS_KEY), dict):
+                data[self.SWITCH_EVENTS_KEY] = {}
+            data[self.SWITCH_EVENTS_KEY][key] = (
+                sorted(events) if starts.keys() == ends.keys() else []
+            )
+        else:
+            self._check_switch_activity(data, key, starts, ends, events, now)
+        # 旧预约可能只靠方案结束时间识别所属活动，确认归属后再清理。
         cached = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
         if (
             not ends
@@ -597,14 +606,6 @@ class WeeklyPlanManager:
             del cached[key]
             if not cached:
                 del data[self.ACTIVITY_FALLBACK_END_TIMES_KEY]
-        if bind_switch:
-            if not isinstance(data.get(self.SWITCH_EVENTS_KEY), dict):
-                data[self.SWITCH_EVENTS_KEY] = {}
-            data[self.SWITCH_EVENTS_KEY][key] = (
-                sorted(events) if starts.keys() == ends.keys() else []
-            )
-        else:
-            self._check_switch_activity(data, key, starts, ends, events, now)
         raw = data.get(self.ACTIVITY_STAGE_END_TIMES_KEY)
         by_plan = dict(raw) if isinstance(raw, dict) else {}
         if ends:

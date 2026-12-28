@@ -103,6 +103,47 @@ def test_regular_plan_keeps_custom_switch_and_can_use_next_activity(
     assert weekly_manager.get_plan("常规")[0]["stage"] == ["1-7"]
 
 
+def test_legacy_switch_stays_bound_to_previous_activity_after_refresh(
+    weekly_manager, monkeypatch
+):
+    stages = [{"id": "1-7", "stageType": "MAIN"}]
+    monkeypatch.setattr(data, "stage_data_full", stages)
+    weekly_manager._write_weekly_plans(
+        {
+            "plans": {
+                "常规": [{"weekday": "周一", "stage": ["1-7"]}],
+                "目标": [{"weekday": "周一", "stage": ["AP-5"]}],
+            },
+            "activity_fallbacks": {"常规": "目标"},
+            "activity_fallback_end_times": {"常规": 200},
+            "activity_fallback_switch_times": {"常规": 250},
+        }
+    )
+    assert weekly_manager.set_active_plan("常规")
+    assert weekly_manager.maybe_switch_expired_activity_plan(now=201) is None
+    assert weekly_manager.get_activity_fallback_switch_times() == {"常规": 250}
+    saved = weekly_manager._read_weekly_plans()
+    assert saved["activity_switch_bound_ends"] == {"常规": 200}
+    assert "activity_fallback_end_times" not in saved
+    stages.append(
+        {
+            "id": "NEW-1",
+            "stageType": "ACTIVITY",
+            "endTs": {"startTs": 300, "endTs": 400},
+        }
+    )
+    monkeypatch.setattr(weekly_manager, "_current_server_timestamp", lambda: 301)
+    assert weekly_manager.create_or_update_plan(
+        "常规", [{"weekday": "周一", "stage": ["1-7", "NEW-1"]}]
+    )
+    assert weekly_manager.maybe_switch_expired_activity_plan(now=301) is None
+    assert weekly_manager.get_activity_fallback_switch_times() == {}
+    assert weekly_manager.get_active_plan_key() == "常规"
+    assert (
+        weekly_manager.maybe_switch_expired_activity_plan(now=400)["target"] == "目标"
+    )
+
+
 @pytest.mark.parametrize("extra", [[], [{"id": "ACT-1", "stageType": "ACTIVITY"}]])
 def test_legacy_deadline_survives_missing_activity_window(weekly_manager, extra):
     stages = [{"id": "1-7", "stageType": "MAIN"}, *extra]
