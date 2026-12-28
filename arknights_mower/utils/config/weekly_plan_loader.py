@@ -422,7 +422,7 @@ class WeeklyPlanManager:
                 cached = self._timestamp(cached_end_times.get(key))
             except ValueError:
                 cached = None
-            if cached is not None:
+            if cached is not None and not self._only_regular_stages(plan_data, stages):
                 result[str(key)] = cached
         return result
 
@@ -441,7 +441,7 @@ class WeeklyPlanManager:
         raw_fallbacks = data.get(self.ACTIVITY_FALLBACKS_KEY)
         fallbacks = dict(raw_fallbacks) if isinstance(raw_fallbacks, dict) else {}
         raw_end_times = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
-        end_times = dict(raw_end_times) if isinstance(raw_end_times, dict) else {}
+        end_times = raw_end_times if isinstance(raw_end_times, dict) else {}
         raw_switch_times = data.get(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY)
         switch_times = (
             dict(raw_switch_times) if isinstance(raw_switch_times, dict) else {}
@@ -502,6 +502,24 @@ class WeeklyPlanManager:
                 if isinstance(stage, str) and stage.strip():
                     result.append(stage.strip())
         return result
+
+    def _only_regular_stages(self, plan_data, stages) -> bool:
+        """只有逐关确认是主线、资源关或剿灭时，才能丢弃旧方案的结束时间。"""
+        selected = set(self._plan_stage_ids(plan_data))
+        if not selected:
+            return False
+        selected.discard("Annihilation")
+        if not selected:
+            return True
+        regular = set()
+        for stage in self._current_stages() if stages is None else stages:
+            code = stage.get("id") or stage.get("code")
+            if code not in selected:
+                continue
+            if stage.get("stageType") not in ("MAIN", "DAILY"):
+                return False
+            regular.add(code)
+        return selected == regular
 
     def _activity_end_ts_for_plan_data(
         self, plan_data, stages=None, *, stage_ends
@@ -569,6 +587,16 @@ class WeeklyPlanManager:
         starts, ends, events = self._selected_activity_windows(
             data, key, plan_data, stages
         )
+        cached = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
+        if (
+            not ends
+            and isinstance(cached, dict)
+            and key in cached
+            and self._only_regular_stages(plan_data, stages)
+        ):
+            del cached[key]
+            if not cached:
+                del data[self.ACTIVITY_FALLBACK_END_TIMES_KEY]
         if bind_switch:
             if not isinstance(data.get(self.SWITCH_EVENTS_KEY), dict):
                 data[self.SWITCH_EVENTS_KEY] = {}
@@ -673,6 +701,11 @@ class WeeklyPlanManager:
 
         plan_data = self.get_plan(source) or []
         data = self._read_weekly_plans()
+        before = deepcopy(data)
+        current_ts = self._current_server_timestamp() if now is None else int(now)
+        stage_ends = self._refresh_activity_windows(
+            data, source, plan_data, stages, now=current_ts
+        )
         raw_end_times = data.get(self.ACTIVITY_FALLBACK_END_TIMES_KEY)
         end_times = dict(raw_end_times) if isinstance(raw_end_times, dict) else {}
         stored_end_ts = end_times.get(source)
@@ -680,11 +713,6 @@ class WeeklyPlanManager:
             stored_end_ts = int(stored_end_ts) if stored_end_ts is not None else None
         except (TypeError, ValueError):
             stored_end_ts = None
-        before = deepcopy(data)
-        current_ts = self._current_server_timestamp() if now is None else int(now)
-        stage_ends = self._refresh_activity_windows(
-            data, source, plan_data, stages, now=current_ts
-        )
         detected_end_ts = self._activity_end_ts_for_plan_data(
             plan_data, stages, stage_ends=stage_ends
         )
