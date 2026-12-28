@@ -14,8 +14,8 @@ from arknights_mower.data import base_room_list
 
 MAX_OPERATORS = 16
 MAX_NAME_LENGTH = 40
-# 两种报表都把本次查询的 UTC 时间绑定到 ?1，再由 SQLite 换算为本地日期。
-MOOD_CURVE_START_SQL = "DATE(?1, '-7 day', 'localtime')"
+# 先把 ?1 的 UTC 时间换成本地日期，再回退七个日历日，避免夏令时切换使起点偏移一天。
+MOOD_CURVE_START_SQL = "DATE(?1, 'localtime', '-7 day')"
 _ROOMS_SQL = ", ".join("'" + room.replace("'", "''") + "'" for room in base_room_list)
 _WORKING_ROOMS_SQL = ", ".join(
     "'" + room.replace("'", "''") + "'"

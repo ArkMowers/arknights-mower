@@ -37,12 +37,11 @@ def report_history(monkeypatch, request):
     monkeypatch.setattr(record, "_fetchall", fetch)
     monkeypatch.setattr(config, "conf", config.Conf())
     monkeypatch.setattr(config, "plan", PlanModel())
-    week, month = (
-        datetime.fromisoformat(value)
-        for value in connection.execute(
-            "SELECT DATE('now', '-7 day', 'localtime'), "
-            "DATE('now', '-1 month', 'localtime')"
-        ).fetchone()
+    week = datetime.combine(datetime.now().date(), datetime.min.time()) - timedelta(
+        days=7
+    )
+    month = datetime.fromisoformat(
+        connection.execute("SELECT DATE('now', '-1 month', 'localtime')").fetchone()[0]
     )
     recent = week + timedelta(days=1)
 
