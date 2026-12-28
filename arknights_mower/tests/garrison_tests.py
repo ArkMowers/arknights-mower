@@ -3,6 +3,8 @@
 import copy
 import json
 import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -46,9 +48,31 @@ def replay_unchanged_lobby(monkeypatch, worker, lobby):
         nonlocal elapsed
         elapsed += seconds
 
-    monkeypatch.setattr(solver.time, "monotonic", lambda: elapsed)
+    clock = SimpleNamespace(**vars(solver.time))
+    clock.monotonic = lambda: elapsed
+    monkeypatch.setattr(solver, "time", clock)
     worker.capture = Mock(return_value=lobby)
     worker.sleep = advance
+
+
+def test_lobby_replay_keeps_other_threads_on_real_time(monkeypatch):
+    worker = SimpleNamespace()
+    real_clock = time.monotonic
+
+    def read_clock():
+        return time.monotonic()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        before = pool.submit(read_clock).result(timeout=5)
+        replay_unchanged_lobby(monkeypatch, worker, None)
+        assert solver.time.monotonic() == 0
+        during = pool.submit(read_clock).result(timeout=5)
+        worker.sleep(4)
+        assert solver.time.monotonic() == 4
+        after = pool.submit(read_clock).result(timeout=5)
+
+    assert before <= during <= after <= real_clock()
+    assert time.monotonic is real_clock
 
 
 @pytest.mark.parametrize(
@@ -659,19 +683,19 @@ def test_lobby_waits_for_reconnect_button_during_transition():
 
 
 @pytest.mark.parametrize(
-    ("target", "observed", "selected"), [(3, 3, False), (6, 3, True)]
+    ("target", "observed", "selected"), [(3, 3, False), (6, 3, True), (6, 6, False)]
 )
 def test_choose_strategy_from_count_even_with_unreadable_name(
-    target, observed, selected
+    monkeypatch, target, observed, selected
 ):
     s = solver.GarrisonSolver(Mock(), Mock(), {"wins": {}}, Mock(), target_wins=target)
     current = Frame(None, [Text("确认选择", 1650, 920, 50, 40)], "strategy", True)
     s.click = Mock()
-    s.capture = Mock(return_value=current)
-    s.wait = Mock(return_value=frame("prep"))
+    replay_unchanged_lobby(monkeypatch, s, current)
     game = Mock(GRID_Y=[400], GRID_X=[700], GRID_TOP=250, GRID_BOTTOM=1050)
     game.framed_cells.return_value = {}
     game.has_color_badge.return_value = game.has_badge.return_value = False
+    game.shot = object  # 用独立标记区分每次截图。
     game.grid_shift.return_value = 0
     game.ocr.return_value = [
         (1600, 220, f"已通过模拟{observed}次"),
@@ -679,13 +703,23 @@ def test_choose_strategy_from_count_even_with_unreadable_name(
     ]
     game.detect_rows.return_value = []
     if selected:
+        s.wait = Mock(return_value=frame("prep"))
         assert s.choose_strategy(game).screen == "prep"
         assert s.click.call_args.args == ((1675, 940),)
+        game.scroll_grid.assert_not_called()
     else:
         with pytest.raises(model.GarrisonError, match="待核对"):
             s.choose_strategy(game)
         s.click.assert_called_once_with((1500, 580))
+        game.scroll_grid.assert_called_once_with()
+        # 滚动后网格未移动，每次重新截图，直到四秒截止。
+        assert game.grid_shift.call_count == 20
+        assert len({c.args[1] for c in game.grid_shift.call_args_list}) == 20
+        assert solver.time.monotonic() == pytest.approx(4)
+    game.tap.assert_called_once_with(700, 400, 0.7)
+    game.ocr.assert_called_once()
     assert s.progress["wins"] == {}
+    s.save.assert_not_called()
 
 
 @pytest.mark.parametrize(
