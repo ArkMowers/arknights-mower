@@ -591,7 +591,9 @@ class LocalProxyIntegrationTests(ProxySettingsBase):
                 pass
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -688,10 +690,23 @@ class LocalProxyIntegrationTests(ProxySettingsBase):
         for sent in headers_seen:
             self.assertNotIn("token", {key.lower() for key in sent})
             self.assertNotIn("authorization", {key.lower() for key in sent})
-        with patch("requests.Session.head", side_effect=requests.Timeout):
+
+        head = Mock(side_effect=requests.Timeout)
+        download = view.request_download
+
+        def timeout(session, *args, **kwargs):
+            with patch.object(session, "head", head):
+                return download(session, *args, **kwargs)
+
+        with patch.object(view, "request_download", timeout):
             result = client.post("/network/test", headers=headers).get_json()
-        self.assertTrue(all(not item["ok"] for item in result["results"]))
-        self.assertTrue(all("超时" in item["message"] for item in result["results"]))
+        head.assert_called_once()
+        self.assertEqual(head.call_args.kwargs["timeout"], (10, 10))
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(result["results"]), 1)
+        failure = result["results"][0]
+        self.assertIs(failure["ok"], False)
+        self.assertIn("超时", failure["message"])
 
     def test_connection_test_follows_redirects_without_requesting_body(self):
         from arknights_mower.views.network import _probe_connection
@@ -1038,14 +1053,15 @@ class GithubTokenTests(ProxySettingsBase):
             self.assertEqual(result.stdout.strip(), expected)
 
     def test_routes_reject_tokens_before_read_save_or_network(self):
+        from arknights_mower.views import network as view
+
         app = Flask(__name__)
         app.token = "instance_token"
         app.register_blueprint(network_bp)
         client = app.test_client()
         with (
-            patch.object(network, "get_settings") as read,
-            patch.object(network, "save_settings") as save,
-            patch.object(requests, "get") as get,
+            patch.object(view, "network_settings", spec=network) as settings_api,
+            patch.object(view, "requests", spec=requests) as http,
         ):
             for credential in ({}, {"token": "wrong"}):
                 for method, path in (
@@ -1062,21 +1078,23 @@ class GithubTokenTests(ProxySettingsBase):
                         ).status_code,
                         403,
                     )
-            read.assert_not_called()
-            save.assert_not_called()
-            get.assert_not_called()
+            settings_api.get_settings.assert_not_called()
+            settings_api.get_effective_settings.assert_not_called()
+            settings_api.apply_http_proxy.assert_not_called()
+            settings_api.proxy_for_url.assert_not_called()
+            settings_api.save_settings.assert_not_called()
+            http.get.assert_not_called()
+            http.Session.assert_not_called()
         settings = self.token_settings()
         from unittest.mock import MagicMock
 
         response = MagicMock(status_code=401)
         response.__enter__.return_value = response
         with (
-            patch(
-                "arknights_mower.views.network._probe_connection",
-                return_value={"ok": True},
-            ),
-            patch.object(requests, "get", return_value=response) as get,
+            patch.object(view, "_probe_connection", return_value={"ok": True}),
+            patch.object(view, "requests", spec=requests) as http,
         ):
+            http.get.return_value = response
             tested = client.post(
                 "/network/test",
                 json={},
@@ -1086,7 +1104,8 @@ class GithubTokenTests(ProxySettingsBase):
         self.assertIn("无效", tested["results"][1]["message"])
         self.assertNotIn(settings["github_token"], str(tested["results"]))
         self.assertEqual(
-            get.call_args.kwargs["headers"]["Authorization"], "Bearer github_pat_test"
+            http.get.call_args.kwargs["headers"]["Authorization"],
+            "Bearer github_pat_test",
         )
 
     def test_real_software_check_uses_token(self):
