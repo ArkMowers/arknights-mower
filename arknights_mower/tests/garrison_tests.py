@@ -3,6 +3,8 @@
 import copy
 import json
 import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -46,9 +48,31 @@ def replay_unchanged_lobby(monkeypatch, worker, lobby):
         nonlocal elapsed
         elapsed += seconds
 
-    monkeypatch.setattr(solver.time, "monotonic", lambda: elapsed)
+    clock = SimpleNamespace(**vars(solver.time))
+    clock.monotonic = lambda: elapsed
+    monkeypatch.setattr(solver, "time", clock)
     worker.capture = Mock(return_value=lobby)
     worker.sleep = advance
+
+
+def test_lobby_replay_keeps_other_threads_on_real_time(monkeypatch):
+    worker = SimpleNamespace()
+    real_clock = time.monotonic
+
+    def read_clock():
+        return time.monotonic()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        before = pool.submit(read_clock).result(timeout=5)
+        replay_unchanged_lobby(monkeypatch, worker, None)
+        assert solver.time.monotonic() == 0
+        during = pool.submit(read_clock).result(timeout=5)
+        worker.sleep(4)
+        assert solver.time.monotonic() == 4
+        after = pool.submit(read_clock).result(timeout=5)
+
+    assert before <= during <= after <= real_clock()
+    assert time.monotonic is real_clock
 
 
 @pytest.mark.parametrize(
