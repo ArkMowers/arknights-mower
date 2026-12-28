@@ -8,6 +8,7 @@ import sys
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -206,7 +207,8 @@ def test_selected_connection_test_uses_private_overlay(tmp_path, monkeypatch, se
     sessions[0].close.assert_called_once()
 
 
-def test_scheduler_worker_loads_and_uses_preset(tmp_path, sessions, monkeypatch):
+@pytest.mark.parametrize("index", [0, 2])
+def test_scheduler_worker_loads_and_uses_preset(tmp_path, sessions, monkeypatch, index):
     from arknights_mower.solvers import base_schedule
     from arknights_mower.tests.maa_process_tests import SDK
     from arknights_mower.utils import maa_runtime
@@ -255,15 +257,17 @@ Asst.connect = connect
         maa_runtime, "read_installed_version", lambda *a, **kw: "v1.test"
     )
     monkeypatch.setattr(base_schedule, "guard_adb", Mock())
+    monkeypatch.setattr(base_schedule, "battle_inventory_active", Event())
     solver = base_schedule.BaseSchedulerSolver.__new__(
         base_schedule.BaseSchedulerSolver
     )
     solver.device = SimpleNamespace(
-        profile=profile(0), client=SimpleNamespace(adb_bin="sdk-adb", device_id="real")
+        profile=profile(index),
+        client=SimpleNamespace(adb_bin="sdk-adb", device_id="real"),
     )
     solver.update_maa_navigation = Mock()
     conf = SimpleNamespace(
-        device=profile(0),
+        device=profile(index),
         maa_path=str(target),
         maa_growth_enabled=False,
         maa_touch_option="maatouch",
@@ -272,6 +276,7 @@ Asst.connect = connect
     monkeypatch.setattr(base_schedule.config, "conf", conf)
     try:
         solver.initialize_maa()
+        capture.MuMuCaptureSession.assert_called_once_with(profile(index))
         sessions[1].tap.assert_called_once_with(72, 60)
         assert conf.maa_conn_preset == "General"
     finally:

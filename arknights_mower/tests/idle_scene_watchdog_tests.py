@@ -13,6 +13,7 @@ import pytest
 from arknights_mower import __main__ as main
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import record
+from arknights_mower.tests.device_mumu_app_tests import profile
 from arknights_mower.tests.device_session_tests import (
     ADB,
     Clock,
@@ -106,15 +107,13 @@ def idle_scheduler(monkeypatch, offline_maintenance):
 @pytest.mark.parametrize("index", [0, 2])
 def test_selected_mumu_app_preserves_the_shared_instance(idle_scheduler, index):
     solver = idle_scheduler.solver
-    config.conf.device.mumu_app_index = index
+    config.conf.device = profile(index)
     config.conf.return_home_when_idle = True
     config.conf.close_simulator_when_idle = True
     config.conf.exit_game_when_idle = False
     assert solver._get_idle_action(3600) == "idle"
     config.conf.exit_game_when_idle = True
     assert solver._get_idle_action(3600) == "exit"
-    with pytest.raises(RuntimeError, match="MAA 无法指定"):
-        solver.initialize_maa()
 
 
 @pytest.fixture
