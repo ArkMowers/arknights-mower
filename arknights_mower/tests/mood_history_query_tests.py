@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from arknights_mower.solvers.mood_history_query import (
     MAX_OPERATORS,
@@ -15,6 +16,12 @@ from arknights_mower.solvers.mood_history_query import (
 
 class MoodHistoryQueryTests(unittest.TestCase):
     def setUp(self):
+        clock = patch(
+            "arknights_mower.solvers.mood_history_query.mood_report_time",
+            return_value="2026-09-23 12:00:00",
+        )
+        clock.start()
+        self.addCleanup(clock.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.database = Path(self.tmp.name) / "data.db"

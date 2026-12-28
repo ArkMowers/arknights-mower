@@ -14,7 +14,7 @@ from threading import Event, Lock
 import pytz
 from tzlocal import get_localzone
 
-from arknights_mower.solvers.mood_history_query import mood_curve_filter
+from arknights_mower.solvers import mood_history_query
 from arknights_mower.utils import config
 from arknights_mower.utils.activity_observations import snapshot_observations
 from arknights_mower.utils.log import logger
@@ -1076,14 +1076,12 @@ def _mood_report_members(bindings):
     members = f"""
         SELECT DISTINCT b.name
         FROM agent_action b
-        WHERE b.current_time >= DATE(?1, '-7 day', 'localtime')
+        WHERE b.current_time >= {mood_history_query.MOOD_CURVE_START_SQL}
           AND b.is_high = 1 AND b.current_room NOT LIKE 'dormitory%'
         UNION SELECT '菲亚梅塔' AS name
         {extra}
     """
-    # SQLite 先在 UTC 上减去一周或一个月，再换算到本地日期。整份报表共用同一时刻。
-    now = datetime.now().astimezone(pytz.utc).strftime("%Y-%m-%d %H:%M:%S")
-    return members, (now, *names)
+    return members, (mood_history_query.mood_report_time(), *names)
 
 
 class _WorkRestHistory:
@@ -1158,7 +1156,7 @@ def get_mood_ratios(*, include_work_rest=True):
     members, params = _mood_report_members(bindings)
     try:
         columns = {row[1] for row in _fetchall("PRAGMA table_info(agent_action)")}
-        curve = mood_curve_filter(columns)
+        curve = mood_history_query.mood_curve_filter(columns)
         if include_work_rest:
             related = "a.related_operator" if "related_operator" in columns else "NULL"
             event = "a.mood_event" if "mood_event" in columns else "NULL"
@@ -1173,7 +1171,7 @@ def get_mood_ratios(*, include_work_rest=True):
                            a.agent_group, a.mood, a.current_time AS observed_at,
                            {related}, {event}
                     FROM agent_action a JOIN members m ON a.name = m.name
-                    WHERE a.current_time >= DATE(?1, '-7 day', 'localtime')
+                    WHERE a.current_time >= {mood_history_query.MOOD_CURVE_START_SQL}
                     UNION ALL
                     SELECT h.name, 0, h.current_room, h.rowid,
                            NULL, NULL, h.current_time, NULL, NULL
@@ -1182,7 +1180,7 @@ def get_mood_ratios(*, include_work_rest=True):
                         SELECT a.rowid
                         FROM agent_action a JOIN members m ON a.name = m.name
                         WHERE a.current_time >= DATE(?1, '-1 month', 'localtime')
-                          AND a.current_time < DATE(?1, '-7 day', 'localtime')
+                          AND a.current_time < {mood_history_query.MOOD_CURVE_START_SQL}
                     )
                 )
                 ORDER BY observed_at, operator_name, observation_id
@@ -1194,7 +1192,7 @@ def get_mood_ratios(*, include_work_rest=True):
                 f"""
                 SELECT a.*
                 FROM agent_action a JOIN ({members}) m ON a.name = m.name
-                WHERE a.current_time >= DATE(?1, '-7 day', 'localtime')
+                WHERE a.current_time >= {mood_history_query.MOOD_CURVE_START_SQL}
                   AND {curve}
                 ORDER BY a.agent_group DESC, a.current_time, a.name, a.rowid
                 """,

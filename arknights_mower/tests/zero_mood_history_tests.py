@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from arknights_mower.solvers import record
+from arknights_mower.solvers import mood_history_query, record
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 from arknights_mower.solvers.mood_history_query import selected_mood_series
 from arknights_mower.tests.mood_estimate_sampling_tests import (
@@ -340,7 +340,10 @@ def test_curves_filter_stored_zero_mood_and_preserve_raw_events(
             ).fetchone() == (2,)
 
 
-def test_selected_curve_filters_zero_before_sample_limit(income_db):
+def test_selected_curve_keeps_transitions_before_repeated_zeros(income_db, monkeypatch):
+    monkeypatch.setattr(
+        mood_history_query, "mood_report_time", lambda: "2026-09-12 00:00:00"
+    )
     with sqlite3.connect(income_db) as connection:
         connection.execute(
             "INSERT INTO agent_action (name, mood, current_time, current_room) "
@@ -455,8 +458,11 @@ def test_curves_preserve_working_transitions_in_legacy_history(
 @pytest.mark.parametrize("room_column", [None, "agent_current_room", "current_room"])
 @pytest.mark.parametrize("include_events", [False, True])
 def test_minimal_history_without_facility_pair_keeps_only_confirmed_zero(
-    tmp_path, room_column, include_events
+    tmp_path, monkeypatch, room_column, include_events
 ):
+    monkeypatch.setattr(
+        mood_history_query, "mood_report_time", lambda: "2026-10-28 00:00:00"
+    )
     database = tmp_path / "minimal.db"
     fields = ["name TEXT", "mood REAL", "current_time TEXT"]
     if room_column:
