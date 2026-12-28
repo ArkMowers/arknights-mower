@@ -1,8 +1,8 @@
 import { createPinia, setActivePinia } from 'pinia'
 import axios from 'axios'
 import { readFileSync } from 'node:fs'
-import { compileScript, parse } from '@vue/compiler-sfc'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parse } from '@vue/compiler-sfc'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   compile,
   createRenderer,
@@ -27,33 +27,6 @@ import { logViewMenuKey } from '@/stores/logWorkspace'
 import { windowMinimizedKey } from '@/window-shell/context.js'
 import { bootRevealed, holdBoot } from '@/boot/bootScreen'
 
-const { descriptor } = parse(readFileSync(new URL('./Log.vue', import.meta.url), 'utf8'))
-const script = compileScript(descriptor, { id: 'task-dialog-loading-test' })
-const openDialogNode = script.scriptSetupAst.find((node) => node.id?.name === 'openTaskDialog')
-const openDialogCode = descriptor.scriptSetup.content
-  .slice(openDialogNode.start, openDialogNode.end)
-  .replace("import('@/components/TaskDialog.vue')", 'loadTaskDialog()')
-  .replaceAll('task_dialog_active', 'page.task_dialog_active')
-
-function taskDialogHandler(component, loadTaskDialog, message) {
-  return new Function(
-    'loadTaskDialog',
-    'TaskDialog',
-    'task_dialog_loading',
-    'show_task',
-    'db_message',
-    'page',
-    `${openDialogCode}; return { openTaskDialog }`
-  )(
-    loadTaskDialog,
-    component.TaskDialog,
-    component.task_dialog_loading,
-    component.show_task,
-    message,
-    component
-  )
-}
-
 const state = vi.hoisted(() => ({
   client: null,
   mower: null,
@@ -62,6 +35,7 @@ const state = vi.hoisted(() => ({
   warning: null,
   error: null,
   taskVisibility: null,
+  addTask: null,
   route: null,
   router: null,
   mobile: null,
@@ -83,6 +57,9 @@ vi.mock('vue', async (original) => ({
   useSSRContext: () => ({ modules: new Set() }),
   useId: () => 'log-toolbar',
   inject: (key) => {
+    if (key === 'show_task') return state.taskVisibility
+    if (key === 'add_task') return state.addTask
+    if (key === 'planStore') return state.plan
     if (key === 'axios') return state.client
     if (key === routeLocationKey) return state.route
     if (key === routerKey) return state.router
@@ -97,6 +74,7 @@ vi.mock('vue', async (original) => ({
   onUnmounted: vi.fn(),
   provide: vi.fn((key, value) => {
     if (key === 'show_task') state.taskVisibility = value
+    if (key === 'add_task') state.addTask = value
   })
 }))
 vi.mock('naive-ui', () => ({
@@ -110,9 +88,6 @@ vi.mock('@/boot/bootScreen', async () => {
 })
 vi.mock('@/stores/plan', () => ({ usePlanStore: () => state.plan }))
 vi.mock('@/stores/config', () => ({ useConfigStore: () => state.config }))
-vi.mock('@/components/TaskDialog.vue', () => ({
-  default: { name: 'TaskDialog', render: () => h('div', { 'data-task-form': true }) }
-}))
 vi.mock('@/utils/screenshotPreview', async (original) => {
   const actual = await original()
   return {
@@ -169,6 +144,7 @@ describe('log page', () => {
       }
     }
     state.taskVisibility = null
+    state.addTask = null
     state.route = reactive({ hash: '', query: {}, redirectedFrom: null })
     state.router = { push: vi.fn(), replace: vi.fn() }
     state.mobile = ref(false)
@@ -668,11 +644,15 @@ describe('log page', () => {
       remove: (target) => target.parent.children.splice(target.parent.children.indexOf(target), 1)
     })
     const { descriptor } = parse(readFileSync(new URL('./Log.vue', import.meta.url), 'utf8'))
+    let page
     app = renderer.createApp({
       ...LogPage,
       ssrRender: undefined,
       render: compile(descriptor.template.content, { hoistStatic: false }),
-      setup: (props, context) => ({ ...LogPage.setup(props, context) })
+      setup(props, context) {
+        page = LogPage.setup(props, context)
+        return { ...page }
+      }
     })
     const wrapper = {
       setup:
@@ -691,7 +671,13 @@ describe('log page', () => {
       'DropDown',
       'StartSchedule',
       'ProcessControl',
-      'TaskDialog',
+      'NCard',
+      'NCode',
+      'NDatePicker',
+      'NDivider',
+      'NDynamicTags',
+      'NInputNumber',
+      'NSelect',
       'HelpText',
       'StopIcon',
       'PlayIcon',
@@ -701,6 +687,7 @@ describe('log page', () => {
       'ExpandIcon'
     ])
       app.component(name, wrapper)
+    app.component('NDynamicInput', () => h('div'))
     app.component('NPopover', {
       props: ['show'],
       emits: ['update:show'],
@@ -765,7 +752,7 @@ describe('log page', () => {
       expect(target).toBeTruthy()
       return target
     }
-    return { root, find, all }
+    return { root, find, all, page }
   }
 
   async function openViewOptions(find) {
@@ -1935,7 +1922,7 @@ describe('log page', () => {
   )
 
   it('opens task creation and database management directly from colored toolbar buttons', async () => {
-    const { find, all } = mountWorkspace()
+    const { find, all } = mountTaskForm()
     const addTask = find((target) => target.props.type === 'warning')
     const database = find((target) => target.props.type === 'info')
     const databaseModal = find(
@@ -2461,77 +2448,112 @@ describe('log page', () => {
     expect(applySchedule).toHaveBeenCalledOnce()
   })
 
+  function mountTaskForm({ wait, fail } = {}) {
+    Object.assign(state.plan.refs, { sub_plan: ref('main'), backup_plans: ref([]) })
+    const started = Promise.withResolvers()
+    const load = vi.fn(async (original) => {
+      started.resolve()
+      if (wait) await wait
+      if (fail) throw new Error('offline')
+      // Vitest 加载的是服务端渲染版本，沿用页面测试的渲染器运行原组件和模板。
+      const { default: dialog } = await original()
+      const { descriptor } = parse(
+        readFileSync(new URL('../components/TaskDialog.vue', import.meta.url), 'utf8')
+      )
+      return {
+        default: {
+          ...dialog,
+          ssrRender: undefined,
+          render: compile(descriptor.template.content),
+          setup: (props, context) => ({ ...dialog.setup(props, context) })
+        }
+      }
+    })
+    vi.doMock('@/components/TaskDialog.vue', load)
+    onTestFinished(() => vi.doUnmock('@/components/TaskDialog.vue'))
+    const { find, all, page } = mountWorkspace()
+    const button = find((target) => target.props['aria-label'] === '新增任务')
+    const database = find((target) => target.props.preset === 'card')
+    const form = () => all().find((target) => target.props.preset === 'card' && target !== database)
+    return { find, all, page, button, form, load, started: started.promise }
+  }
+
   it('mounts the task form on first opening and retains it after closing', async () => {
-    const component = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
-    const dialog = { name: 'TaskForm' }
-    const load = vi.fn().mockResolvedValue({ default: dialog })
-    const { openTaskDialog } = taskDialogHandler(component, load, { error: vi.fn() })
-    expect(component.TaskDialog.value).toBe(null)
-
-    await Promise.all([openTaskDialog(), openTaskDialog()])
-    expect(load).toHaveBeenCalledOnce()
-    expect(component.TaskDialog.value).toBe(dialog)
-    expect(component.show_task.value).toBe(true)
-
-    component.show_task.value = false
+    const pending = Promise.withResolvers()
+    const { all, button, form, load, started } = mountTaskForm({ wait: pending.promise })
+    expect(form()).toBeUndefined()
+    expect(load).not.toHaveBeenCalled()
+    const opening = button.props.onClick()
+    await Promise.race([started, opening])
+    expect(button.props.loading).toBe(true)
+    const returned = vi.fn()
+    const secondClick = button.props.onClick().then(returned)
     await nextTick()
-    expect(component.TaskDialog.value).toBe(dialog)
-    await openTaskDialog()
+    expect(returned).toHaveBeenCalledOnce()
+    expect(button.props.loading).toBe(true)
+    expect(state.taskVisibility.value).toBe(false)
+    pending.resolve()
+    await Promise.all([opening, secondClick])
+    await nextTick()
     expect(load).toHaveBeenCalledOnce()
-    expect(component.show_task.value).toBe(true)
+    expect(button.props.loading).toBe(false)
+    const dialog = form()
+    expect(dialog?.props.show).toBe(true)
+    expect(all().some((target) => target.text === '添加至任务队列')).toBe(true)
+
+    dialog.props['onUpdate:show'](false)
+    await nextTick()
+    expect(dialog.props.show).toBe(false)
+    const reopening = button.props.onClick()
+    expect(state.taskVisibility.value).toBe(true)
+    await reopening
+    expect(form()).toBe(dialog)
+    expect(dialog.props.show).toBe(true)
+    expect(load).toHaveBeenCalledOnce()
   })
 
   it('reports a failed task form load and retries only on the next user action', async () => {
-    const component = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
-    const dialog = { name: 'TaskForm' }
-    const load = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce({ default: dialog })
-    const message = { error: vi.fn() }
-    const { openTaskDialog } = taskDialogHandler(component, load, message)
-    await openTaskDialog()
-    expect(message.error).toHaveBeenCalledWith('新增任务表单加载失败，请点击「新增任务」重试')
-    expect(component.task_dialog_loading.value).toBe(false)
-    expect(component.TaskDialog.value).toBe(null)
-    expect(component.show_task.value).toBe(false)
+    const { button, form, load } = mountTaskForm()
+    load.mockRejectedValueOnce(new Error('offline'))
+    await button.props.onClick()
     await nextTick()
+    expect(state.error).toHaveBeenCalledExactlyOnceWith(
+      '新增任务表单加载失败，请点击「新增任务」重试'
+    )
+    expect(button.props.loading).toBe(false)
+    expect(form()).toBeUndefined()
+    expect(state.taskVisibility.value).toBe(false)
     expect(load).toHaveBeenCalledOnce()
 
-    await openTaskDialog()
+    await button.props.onClick()
+    await nextTick()
     expect(load).toHaveBeenCalledTimes(2)
-    expect(component.TaskDialog.value).toBe(dialog)
-    expect(component.show_task.value).toBe(true)
+    expect(form()?.props.show).toBe(true)
+    expect(button.props.loading).toBe(false)
+    expect(state.error).toHaveBeenCalledOnce()
   })
 
   it.each([false, true])(
     'ignores a task form load after leaving the page (failure=%s)',
     async (fail) => {
-      const component = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
-      let resolve
-      let reject
-      const load = vi.fn(
-        () =>
-          new Promise((resolvePromise, rejectPromise) => {
-            resolve = resolvePromise
-            reject = rejectPromise
-          })
-      )
-      const message = { error: vi.fn() }
-      const { openTaskDialog } = taskDialogHandler(component, load, message)
-      const loading = openTaskDialog()
-      expect(component.task_dialog_loading.value).toBe(true)
-      expect(component.TaskDialog.value).toBe(null)
-      expect(component.show_task.value).toBe(false)
-      expect(component.task_dialog_active).toBe(true)
-      onUnmounted.mock.lastCall[0]()
-      expect(component.task_dialog_active).toBe(false)
-      if (fail) reject(new Error('offline'))
-      else resolve({ default: { name: 'TaskForm' } })
+      onUnmounted.mockImplementationOnce((await vi.importActual('vue')).onUnmounted)
+      const pending = Promise.withResolvers()
+      const { page, button, load, started } = mountTaskForm({ wait: pending.promise, fail })
+      const loading = button.props.onClick()
+      await Promise.race([started, loading])
+      expect(button.props.loading).toBe(true)
+      expect(page.TaskDialog.value).toBe(null)
+      expect(state.taskVisibility.value).toBe(false)
+      app.unmount()
+      app = null
+      pending.resolve()
       await loading
-      expect(component.TaskDialog.value).toBe(null)
-      expect(component.show_task.value).toBe(false)
-      expect(message.error).not.toHaveBeenCalled()
+      expect(load.mock.settledResults.map((result) => result.type)).toEqual([
+        fail ? 'rejected' : 'fulfilled'
+      ])
+      expect(page.TaskDialog.value).toBe(null)
+      expect(state.taskVisibility.value).toBe(false)
+      expect(state.error).not.toHaveBeenCalled()
     }
   )
 
