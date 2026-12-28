@@ -91,7 +91,9 @@ class SocksProxyTests(ProxySettingsBase):
 
         server = ThreadingTCPServer(("127.0.0.1", 0), SocksHandler)
         server.daemon_threads = True
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        ).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return f"socks5h://127.0.0.1:{server.server_address[1]}", targets, requests_seen
