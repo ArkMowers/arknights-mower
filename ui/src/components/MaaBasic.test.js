@@ -181,6 +181,22 @@ describe('MAA connection and theme settings', () => {
     expect(state.config.maa_touch_option.value).toBe('maatouch')
   })
 
+  it('switches to the device backend without losing touch settings', async () => {
+    state.config.runtime_platform.value = 'linux'
+    state.config.maa_touch_option.value = 'minitouch'
+    state.client.get.mockResolvedValueOnce({ data: ['General', 'MowerBridge'] })
+    await component.get_maa_conn_presets()
+    expect(component.maa_conn_presets.value.map((x) => x.value)).toEqual(['General', 'MowerBridge'])
+    state.config.maa_conn_preset.value = 'MowerBridge'
+    const html = await renderToString(createSSRApp(Component))
+    expect(html).not.toContain('触控模式')
+    expect(html).toContain('刷新')
+    expect(html).toContain('增加延迟')
+    state.config.maa_conn_preset.value = 'General'
+    expect(await renderToString(createSSRApp(Component))).toContain('触控模式')
+    expect(state.config.maa_touch_option.value).toBe('minitouch')
+  })
+
   it('never loads update endpoints from the MAA connection panel', async () => {
     await Promise.all(state.mounted.map((callback) => callback()))
     expect(state.client.get).toHaveBeenCalledOnce()

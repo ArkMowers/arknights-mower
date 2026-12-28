@@ -201,6 +201,8 @@ function change(field, value) {
         />
         <n-select
           v-else-if="field.kind === 'select'"
+          :filterable="field.key === 'maa_conn_preset'"
+          :tag="field.key === 'maa_conn_preset'"
           :value="values[field.key] ?? field.default"
           :options="options(field)"
           :consistent-menu-width="false"

@@ -358,7 +358,7 @@ class TestMaaUpdateRoutes(unittest.TestCase):
                 '{"connection":[{"configName":"CompatMac"}]}'
             )
             response = self.client.get("/maa-conn-preset", headers=self.headers)
-            self.assertEqual(response.get_json(), ["CompatMac"])
+            self.assertEqual(response.get_json(), ["CompatMac", "MowerBridge"])
 
     def test_maa_check_returns_check_id_only_for_new_version(self):
         with (
@@ -821,7 +821,7 @@ class TestMaaUpdateRoutes(unittest.TestCase):
             response = self.client.get(
                 "/maa-conn-preset", headers=self.headers
             ).get_json()
-        self.assertEqual(response, ["General"])
+        self.assertEqual(response, ["General", "MowerBridge"])
 
     def test_resource_check_and_start_use_separate_check_result(self):
         current = {"version": "2026-09-03 01:00:00.000", "release_note": ""}

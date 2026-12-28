@@ -150,7 +150,14 @@ onUnmounted(() => {
           <n-input value="MowerBridge" aria-label="连接配置" disabled />
         </SettingsRow>
         <template v-else>
-          <SettingsRow label="连接配置" description="建议选择与模拟器同名的预设。">
+          <SettingsRow
+            label="连接配置"
+            :description="
+              maa_conn_preset === 'MowerBridge'
+                ? '沿用设备的截图和触控方式。转发画面和操作会增加延迟。'
+                : '建议选择与模拟器同名的预设。'
+            "
+          >
             <n-select
               v-model:value="maa_conn_preset"
               :options="maa_conn_presets"
@@ -159,7 +166,11 @@ onUnmounted(() => {
             />
             <n-button aria-label="刷新连接配置" @click="get_maa_conn_presets">刷新</n-button>
           </SettingsRow>
-          <SettingsRow label="触控模式" description="建议使用 maatouch。点击无响应时可切换模式。">
+          <SettingsRow
+            v-if="maa_conn_preset !== 'MowerBridge'"
+            label="触控模式"
+            description="建议使用 maatouch。点击无响应时可切换模式。"
+          >
             <n-select
               v-model:value="maa_touch_option"
               :options="maa_touch_options"
@@ -169,7 +180,7 @@ onUnmounted(() => {
             />
           </SettingsRow>
         </template>
-        <SettingsRow label="检查连接" description="按当前设置启动 MAA，测试与模拟器的连接。">
+        <SettingsRow label="检查连接" description="按当前设置启动 MAA，测试与设备的连接。">
           <n-button :loading="maa_testing" :disabled="maa_testing" @click="test_maa">
             测试连接
           </n-button>

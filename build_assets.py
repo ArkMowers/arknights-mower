@@ -115,3 +115,20 @@ def get_pyinstaller_common_datas():
         (_require_path("CHANGELOG.md"), "."),
         *[(src, dst) for src, dst in _collect_ui_dist_datas()],
     ]
+
+
+def build_maa_bridge(directory=None):
+    """Build the single-command helper for the current desktop platform."""
+    directory = Path(directory or PROJECT_ROOT / "build")
+    directory.mkdir(parents=True, exist_ok=True)
+    windows = sys.platform == "win32"
+    output = directory / ("mower-bridge.exe" if windows else "mower-bridge")
+    source = PROJECT_ROOT / "scripts" / "maa_bridge_client.c"
+    compiler = (shutil.which("gcc") or shutil.which("clang")) if windows else "cc"
+    if not compiler:
+        raise RuntimeError("Building MowerBridge on Windows requires GCC or Clang.")
+    args = [compiler, "-O2", "-std=c11", str(source), "-o", str(output)]
+    if windows:
+        args.append("-lws2_32")
+    subprocess.run(args, check=True, timeout=60)
+    return str(output)

@@ -1,9 +1,11 @@
-"""An isolated MaaCore command preset for one selected Windows MuMu app."""
+"""An isolated MaaCore command preset for one desktop device."""
 
 import hashlib
 import hmac
 import json
+import os
 import secrets
+import shlex
 import socket
 import struct
 import subprocess
@@ -15,7 +17,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from arknights_mower.utils.device.capture_time import CaptureRequest, with_capture_time
-from arknights_mower.utils.device.io_budget import device_io_budget
+from arknights_mower.utils.device.io_budget import device_io_budget, io_timeout
 from arknights_mower.utils.device.mumu_app import MuMuApp
 
 PRESET = "MowerBridge"
@@ -29,8 +31,11 @@ def selected_profile(conf, device=None):
     active = getattr(device, "profile", None)
     if not isinstance(getattr(profile, "mumu_app_index", None), int):
         if isinstance(getattr(active, "mumu_app_index", None), int):
-            raise RuntimeError("MuMu 应用选择已变化，请重新连接设备。")
-        return None
+            raise RuntimeError("设备选择已变化，请重新连接设备。")
+        if getattr(conf, "maa_conn_preset", None) != PRESET:
+            return None
+        if profile is None:
+            raise RuntimeError("请先配置 Mower 设备。")
     if device is not None and (
         active is None
         or any(
@@ -40,6 +45,9 @@ def selected_profile(conf, device=None):
                 "instance_id",
                 "installation_path",
                 "manager_path",
+                "instance_uuid",
+                "last_serial",
+                "adb_path",
                 "game_package",
                 "mumu_app_index",
                 "screenshot_backend",
@@ -47,21 +55,34 @@ def selected_profile(conf, device=None):
             )
         )
     ):
-        raise RuntimeError("MuMu 应用选择已变化，请重新连接设备。")
+        raise RuntimeError("设备选择已变化，请重新连接设备。")
     return profile
 
 
-def connection_preset():
-    command = (
-        [sys.executable, "--maa-bridge"]
-        if getattr(sys, "frozen", False)
-        else [
-            sys.executable,
-            "-IS",
-            str(Path(__file__).with_name("maa_bridge_client.py")),
-        ]
+def helper_command():
+    frozen = getattr(sys, "frozen", False)
+    root = (
+        Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        if frozen
+        else Path(__file__).resolve().parents[2] / "build"
     )
-    prefix = subprocess.list2cmdline(command) + " "
+    native = root / ("mower-bridge.exe" if os.name == "nt" else "mower-bridge")
+    if native.is_file() and os.access(native, os.X_OK):
+        return [str(native)]
+    if frozen:
+        return [sys.executable, "--maa-bridge"]
+    return [
+        sys.executable,
+        "-IS",
+        str(Path(__file__).with_name("maa_bridge_client.py")),
+    ]
+
+
+def connection_preset():
+    command = helper_command()
+    prefix = (
+        subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
+    ) + " "
     # Do not inherit General. Every executable command must target the helper.
     return {
         "configName": PRESET,
@@ -92,7 +113,7 @@ def load_preset(asst_type, paths):
     resource = Path(paths["path"]) / "resource" / "config.json"
     config = json.loads(resource.read_text(encoding="utf-8-sig"))
     config["connection"] = [connection_preset()]
-    # MuMu IPC accepts the original swipe coordinates and duration.
+    # Device backends accept the original swipe coordinates and duration.
     config["options"]["adbSwipeXDistanceMultiplier"] = 1.0
     config["options"]["adbSwipeDurationMultiplier"] = 1.0
     config["options"]["adbExtraSwipeDuration"] = -1
@@ -101,25 +122,24 @@ def load_preset(asst_type, paths):
         overlay.mkdir()
         (overlay / "config.json").write_text(json.dumps(config), encoding="utf-8")
         if not asst_type._Asst__lib.AsstLoadResource(directory.encode("utf-8")):
-            raise RuntimeError("MAA 无法加载 MuMu 应用分身连接预设。")
+            raise RuntimeError("MAA 无法加载 MowerBridge 连接预设。")
 
 
-class MuMuBridge:
+class MowerBridge:
     """Own a single display history and command channel for one MaaCore worker."""
 
-    def __init__(self, profile, client=None):
+    def __init__(self, profile, *, device=None, preview=None):
         self.profile = profile.model_copy(deep=True)
         self.app = MuMuApp.selected(self.profile)
-        if (
-            not self.app
-            or self.profile.preset_id != "windows.mumu12"
-            or (
-                self.profile.screenshot_backend != "mumu_ipc"
-                or self.profile.touch_backend != "mumu_ipc"
-            )
+        if self.app and (
+            self.profile.preset_id != "windows.mumu12"
+            or self.profile.screenshot_backend != "mumu_ipc"
+            or self.profile.touch_backend != "mumu_ipc"
         ):
             raise ValueError("MAA 分身连接需要 Windows MuMu 12 和 MuMu IPC。")
-        self.client = client
+        self.device = device
+        self._preview = preview
+        self._ready = False
         self._mumu_frame = None
         self._input = None
         self._capture = None
@@ -134,7 +154,7 @@ class MuMuBridge:
             self._listener.settimeout(0.2)
             self.endpoint = f"{self._listener.getsockname()[1]}:{self._token}"
             self._thread = threading.Thread(
-                target=self._serve, daemon=True, name="maa-mumu"
+                target=self._serve, daemon=True, name="maa-bridge"
             )
             self._thread.start()
         except BaseException:
@@ -143,6 +163,8 @@ class MuMuBridge:
 
     @property
     def has_frame(self):
+        if not self.app:
+            return self._ready
         frame = self._mumu_frame
         return frame is not None and bool(frame.display_id)
 
@@ -151,7 +173,7 @@ class MuMuBridge:
         self._listener.close()
         self._thread.join(15)
         if self._thread.is_alive():
-            raise TimeoutError("MuMu 分身中继未能按时关闭")
+            raise TimeoutError("MowerBridge 未能按时关闭")
 
     def _serve(self):
         with self._resources:
@@ -200,7 +222,7 @@ class MuMuBridge:
                 channel.sendall(result)
         except Exception as exc:
             # A disconnected command may already have delivered its input.
-            self.error = f"MAA 的 MuMu 分身操作失败：{exc}"
+            self.error = f"MowerBridge 操作失败：{exc}"
 
     @with_capture_time
     def _read_frame(self):
@@ -216,70 +238,116 @@ class MuMuBridge:
             return f"{CONNECTION[1]}\tdevice\n".encode()
         if args == ["uuid"]:
             identity = (
+                self.profile.preset_id,
                 self.profile.installation_path,
                 self.profile.instance_id,
-                self.app.package,
-                self.app.index,
+                self.profile.last_serial,
+                self.profile.game_package,
+                self.profile.mumu_app_index,
             )
             return (
                 hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:16].encode()
             )
-        # The preset presents one virtual Android 12 display to MaaCore.
         if args == ["version"]:
             return b"12"
         if args == ["display"]:
             return b"1920 1080"
+
+        if self.device is None and args != ["capture"]:
+            raise RuntimeError("MAA 连接测试只允许截图。")
         if args == ["capture"]:
             import cv2
 
-            from arknights_mower.utils.device.mumu12ipc.capture import (
-                MuMuCaptureSession,
-            )
+            from arknights_mower.utils.device.screenshot_backend import validate_frame
 
-            if self._capture is None:
-                self._capture = MuMuCaptureSession(self.profile)
-                self._resources.callback(self._capture.close)
+            self._ready = False
             self._mumu_frame = None
-            _, frame, _ = self._read_frame()
-            ok, encoded = cv2.imencode(".bmp", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
-            if not ok:
-                raise RuntimeError("MuMu 截图编码失败")
-            return encoded.tobytes()
-        if self.client is None:
-            raise RuntimeError("MAA 连接测试只允许截图。")
-        if args in (["start", self.app.package], ["stop", self.app.package]):
-            from arknights_mower.utils import config
+            if self.app:
+                from arknights_mower.utils.device.mumu12ipc.capture import (
+                    MuMuCaptureSession,
+                )
 
-            self._mumu_frame = None
-            if args[0] == "start":
-                self.app.launch(self.client.run, config.APP_ACTIVITY_NAME)
+                if self._capture is None:
+                    self._capture = MuMuCaptureSession(self.profile)
+                    self._resources.callback(self._capture.close)
+                _, frame, _ = self._read_frame()
+            elif self._preview is not None:
+                frame = self._preview()
             else:
-                self.app.stop(self.client.run)
+                owner = getattr(self.device, "session_control", None)
+                frame = self._execute(
+                    lambda device: (
+                        owner.capture_once() if owner else device.capture_frame()
+                    )
+                )
+            ok, encoded = cv2.imencode(
+                ".bmp", cv2.cvtColor(validate_frame(frame), cv2.COLOR_RGB2BGR)
+            )
+            if not ok:
+                raise RuntimeError("设备截图编码失败")
+            self._ready = True
+            return memoryview(encoded)
+
+        if args in (
+            ["start", self.profile.game_package],
+            ["stop", self.profile.game_package],
+        ):
+            self._ready = False
+            self._mumu_frame = None
+            if self.app:
+                from arknights_mower.utils import config
+
+                if args[0] == "start":
+                    self.app.launch(self.device.client.run, config.APP_ACTIVITY_NAME)
+                else:
+                    self.app.stop(self.device.client.run)
+            else:
+                self._execute(
+                    lambda device: (
+                        device.launch() if args[0] == "start" else device.exit()
+                    )
+                )
             return b"OK"
         if not self.has_frame:
-            raise RuntimeError("尚未获取所选 MuMu 应用的画面。")
+            raise RuntimeError("尚未获取所选设备的画面。")
         if args == ["back"]:
-            self._touch().back()
+            if self.app:
+                self._touch().back()
+            else:
+                self._execute(lambda device: device.send_keyevent(4))
         elif args[:1] == ["tap"] and len(args) == 3:
             x, y = map(int, args[1:])
             if not (0 <= x < 1920 and 0 <= y < 1080):
                 raise ValueError("点击坐标超出画面")
-            self._touch().tap(x, y)
+            if self.app:
+                self._touch().tap(x, y)
+            else:
+                self._execute(lambda device: device.tap((x, y)))
         elif args[:1] == ["swipe"] and len(args) in (5, 6):
             x, y, end_x, end_y = map(int, args[1:5])
             duration = int(args[5]) if len(args) == 6 else 200
             if not (0 <= x < 1920 and 0 <= y < 1080 and 0 <= duration <= 10000):
                 raise ValueError("滑动起点或时长无效")
-            self._touch().swipe(
-                x,
-                y,
-                min(1919, max(0, end_x)),
-                min(1079, max(0, end_y)),
-                duration=duration / 1000,
-            )
+            end = min(1919, max(0, end_x)), min(1079, max(0, end_y))
+            if self.app:
+                self._touch().swipe(x, y, *end, duration=duration / 1000)
+            else:
+                self._execute(lambda device: device.swipe((x, y), end, duration))
         else:
-            raise RuntimeError("所选 MuMu 应用不支持该操作，已阻止全局输入。")
+            raise RuntimeError("MowerBridge 不支持该操作。")
         return b"OK"
+
+    def _execute(self, operation):
+        def dispatch(device):
+            io_timeout(0)
+            if device is not self.device or device.profile != self.profile:
+                raise RuntimeError("设备会话已变化，请重新连接。")
+            return operation(device)
+
+        control = getattr(self.device, "session_control", None)
+        if control is None:
+            return dispatch(self.device)
+        return control.execute(dispatch).unwrap()
 
     def _touch(self):
         from arknights_mower.utils.device.mumu12ipc.input import MuMuInputSession

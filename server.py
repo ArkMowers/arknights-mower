@@ -595,11 +595,16 @@ maa_maintenance_lock = RLock()
 resource_update = ResourceUpdateJob()
 
 
-def _run_maa_connectivity_check(command, result):
+def _run_maa_connectivity_check(command, result, preview_command=None):
     try:
         output = run_command(
             command,
             timeout=MAA_CHECK_TIMEOUT,
+            **(
+                {"env": {**os.environ, "MOWER_MAA_PREVIEW_COMMAND": preview_command}}
+                if preview_command
+                else {}
+            ),
             capture_output=True,
             text=True,
             errors="replace",
@@ -3858,10 +3863,16 @@ def get_maa_adb_version():
                     if device_control.active
                     else maa_check_params()
                 )
+                preview_command = (
+                    config.conf.custom_screenshot.command
+                    if params.get("bridge_profile", {}).get("screenshot_backend")
+                    == "custom"
+                    else None
+                )
             result = Future()
             Thread(
                 target=_run_maa_connectivity_check,
-                args=(maa_check_command(params), result),
+                args=(maa_check_command(params), result, preview_command),
                 daemon=True,
             ).start()
         except Exception as e:
@@ -4461,9 +4472,9 @@ def _start_maa_resource_update():
 @app.route("/maa-conn-preset")
 @require_token
 def get_maa_conn_presets():
-    if config.conf.device.mumu_app_index is not None:
-        from arknights_mower.utils.maa_bridge import PRESET
+    from arknights_mower.utils.maa_bridge import PRESET
 
+    if config.conf.device.mumu_app_index is not None:
         return [PRESET]
     config_path = os.path.join(
         resolve_config_path(config.conf.maa_path), "resource", "config.json"
@@ -4488,6 +4499,8 @@ def get_maa_conn_presets():
     except Exception as e:
         logger.exception(e)
         presets = []
+    if PRESET not in presets:
+        presets.append(PRESET)
     return presets
 
 

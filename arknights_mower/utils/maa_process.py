@@ -340,7 +340,9 @@ def close_idle_maa_processes(target=None):
 class MaaProcess:
     _mower_process_isolated = True
 
-    def __init__(self, target, callback, *, timeout=COMMAND_TIMEOUT, mumu_device=None):
+    def __init__(
+        self, target, callback, *, timeout=COMMAND_TIMEOUT, bridge_device=None
+    ):
         self.target = Path(target).expanduser().absolute()
         self._callback = callback
         self._timeout = timeout
@@ -363,10 +365,12 @@ class MaaProcess:
                 listener.listen(4)
                 env = os.environ.copy()
                 env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-                if mumu_device is not None:
-                    from arknights_mower.utils.maa_bridge import MuMuBridge
+                if bridge_device is not None:
+                    from arknights_mower.utils.maa_bridge import MowerBridge
 
-                    self._bridge = MuMuBridge(mumu_device.profile, mumu_device.client)
+                    self._bridge = MowerBridge(
+                        bridge_device.profile, device=bridge_device
+                    )
                     env["MOWER_MAA_BRIDGE"] = self._bridge.endpoint
                 kwargs = {}
                 if os.name == "nt":
@@ -398,7 +402,7 @@ class MaaProcess:
                 startup = {
                     "port": listener.getsockname()[1],
                     "token": token,
-                    "mumu_bridge": self._bridge is not None,
+                    "use_bridge": self._bridge is not None,
                     "target": str(self.target),
                     "load_options": {
                         key: str(value)
@@ -466,7 +470,7 @@ class MaaProcess:
                         raise MaaProcessError(self._bridge.error)
                     if method == "connect" and not self._bridge.has_frame:
                         raise MaaProcessError(
-                            "MAA 未获取所选 MuMu 应用的独立画面，请先启动游戏。"
+                            "MowerBridge 未获取设备画面，请检查截图设置。"
                         )
                 events = response.get("events", [])
                 event_bytes = sum(len(detail.encode("utf-8")) for _, detail in events)
@@ -587,7 +591,7 @@ def worker_main():
                         )
 
                         raise resource_load_error(target)
-                    if startup["mumu_bridge"]:
+                    if startup["use_bridge"]:
                         from arknights_mower.utils.maa_bridge import load_preset
 
                         load_preset(asst_type, load_paths)

@@ -27251,7 +27251,7 @@ class BaseSchedulerSolver(
         path = pathlib.Path(resolve_config_path(conf.maa_path))
         self.maa_callback = MaaCallbackLog()
         selected = selected_profile(conf, self.device)
-        options = {"mumu_device": self.device} if selected is not None else {}
+        options = {"bridge_device": self.device} if selected is not None else {}
         self.MAA = load_maa_with_navigation(
             path, callback, self.update_maa_navigation, **options
         )
@@ -27279,7 +27279,7 @@ class BaseSchedulerSolver(
             "adb" if selected is not None else conf.maa_touch_option,
         )
         if selected is not None and not touch_set:
-            raise RuntimeError("MAA 无法使用分身触控模式。")
+            raise RuntimeError("MAA 无法使用 MowerBridge 触控模式。")
         adb_path = getattr(self.device.client, "adb_bin", None) or resolve_config_path(
             conf.maa_adb_path
         )

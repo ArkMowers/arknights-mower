@@ -29,6 +29,21 @@ export function idleOptions(values) {
 export function connectionFields(fields, values) {
   return fields.flatMap((field) => {
     const key = field.key
+    if (key === 'maa_touch_option' && values.maa_conn_preset === 'MowerBridge') return []
+    if (key === 'maa_conn_preset') {
+      const presets = new Set([values[key], field.default, 'General', 'CompatMac', 'MowerBridge'])
+      return [
+        {
+          ...field,
+          kind: 'select',
+          options: [...presets].filter(Boolean).map((name) => [name, name]),
+          help:
+            values[key] === 'MowerBridge'
+              ? '沿用设备的截图和触控方式。转发画面和操作会增加延迟。'
+              : '可输入 MAA 的其他预设名称后按回车。'
+        }
+      ]
+    }
     if (key === 'device.mumu_manual_serial' && values['device.preset_id'] !== 'windows.mumu12')
       return []
     if (['exit_game_when_idle', 'return_home_when_idle'].includes(key)) return []

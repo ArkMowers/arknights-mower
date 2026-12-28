@@ -838,6 +838,8 @@ onUnmounted(() => {
           />
           <n-select
             v-else-if="field.kind === 'select'"
+            :filterable="field.key === 'maa_conn_preset'"
+            :tag="field.key === 'maa_conn_preset'"
             :value="draft[field.key]"
             :options="options(field)"
             :consistent-menu-width="false"

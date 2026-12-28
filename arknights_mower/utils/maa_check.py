@@ -65,13 +65,51 @@ def maa_check_params(adb: str | None = None, *, device: "Device | None" = None) 
     }
     if (profile := selected_profile(config.conf, device)) is not None:
         params.update(
-            mumu_profile=profile.model_dump(mode="json"),
+            bridge_profile=profile.model_dump(mode="json"),
             maa_adb_path=CONNECTION[0],
             adb=CONNECTION[1],
             maa_conn_preset=CONNECTION[2],
             maa_touch_option="adb",
         )
+        if profile.mumu_app_index is None:
+            serial = (
+                device.client.device_id
+                if device is not None
+                else adb or profile.last_serial
+            )
+            if not serial:
+                raise RuntimeError("请先在设备设置中测试并保存连接。")
+            params["bridge_serial"] = serial
+            params["bridge_adb"] = device.client.adb_bin if device is not None else ""
+            if profile.screenshot_backend == "droidcast":
+                params["bridge_rotate"] = config.conf.droidcast.rotate
     return params
+
+
+def _check_bridge(params):
+    from types import SimpleNamespace
+
+    from arknights_mower.utils.config.device_profile import DeviceProfile
+    from arknights_mower.utils.maa_bridge import MowerBridge
+
+    profile = DeviceProfile.model_validate(params["bridge_profile"])
+    if profile.mumu_app_index is not None:
+        return MowerBridge(profile)
+
+    from arknights_mower.utils.device.preflight import PreflightService
+    from arknights_mower.utils.device.preflight_io import ProductionPreflightIO
+
+    settings = SimpleNamespace(
+        droidcast=SimpleNamespace(rotate=params.get("bridge_rotate", False)),
+        custom_screenshot=SimpleNamespace(
+            command=os.environ.pop("MOWER_MAA_PREVIEW_COMMAND", "")
+        ),
+    )
+    io = ProductionPreflightIO(lambda: settings)
+    adb = params["bridge_adb"] or PreflightService(io).resolve_adb(profile)
+    return MowerBridge(
+        profile, preview=lambda: io.capture_frame(adb, params["bridge_serial"], profile)
+    )
 
 
 def run_maa_check(params: dict) -> dict[str, str]:
@@ -107,12 +145,11 @@ def run_maa_check(params: dict) -> dict[str, str]:
                 f"MAA 资源加载失败：{maa_path}，请检查资源文件读取权限及 Mower 数据目录/tmp/maa 下的日志"
             )
         bridge = None
-        if "mumu_profile" in params:
-            from arknights_mower.utils.config.device_profile import DeviceProfile
-            from arknights_mower.utils.maa_bridge import MuMuBridge, load_preset
+        if "bridge_profile" in params:
+            from arknights_mower.utils.maa_bridge import load_preset
 
             load_preset(Asst, options)
-            bridge = MuMuBridge(DeviceProfile.model_validate(params["mumu_profile"]))
+            bridge = _check_bridge(params)
             resources.callback(bridge.close)
             os.environ["MOWER_MAA_BRIDGE"] = bridge.endpoint
             resources.callback(os.environ.pop, "MOWER_MAA_BRIDGE", None)
@@ -121,7 +158,7 @@ def run_maa_check(params: dict) -> dict[str, str]:
         touch_set = asst.set_instance_option(2, params["maa_touch_option"])
         if bridge:
             if not touch_set:
-                raise RuntimeError("MAA 无法使用分身触控模式。")
+                raise RuntimeError("MAA 无法使用 MowerBridge 触控模式。")
             asst.set_instance_option(4, "0")  # Disable AdbLite for helper commands.
             asst.set_instance_option(5, "0")  # Leave the shared ADB server running.
         connected = asst.connect(
@@ -129,7 +166,7 @@ def run_maa_check(params: dict) -> dict[str, str]:
         )
         if bridge and (bridge.error or not bridge.has_frame):
             raise RuntimeError(
-                bridge.error or "请先启动所选 MuMu 应用，再测试 MAA 连接。"
+                bridge.error or "未获取设备画面，请检查 Mower 截图设置。"
             )
         if connected:
             return {"status": "success", "message": f"MAA {version} 连接成功"}

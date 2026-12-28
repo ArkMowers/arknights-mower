@@ -1079,6 +1079,11 @@ it.each([0, 2])('locks MAA to the bridge while MuMu app %i is selected', async (
   expect(maaFields()).toEqual(['maa_conn_preset', 'maa_touch_option'])
   expect(component.draft.value.maa_conn_preset).toBe('General')
   expect(component.draft.value.maa_touch_option).toBe('maatouch')
+  component.edit('maa_conn_preset', 'MowerBridge')
+  expect(maaFields()).toEqual(['maa_conn_preset'])
+  component.edit('maa_conn_preset', 'CustomPreset')
+  expect(maaFields()).toEqual(['maa_conn_preset', 'maa_touch_option'])
+  expect(component.draft.value.maa_touch_option).toBe('maatouch')
 })
 
 it.each([true, false])('binds one MuMu app with independent settings %s', async (independent) => {

@@ -70,8 +70,18 @@ describe('settings overview', () => {
   it('shows the selected MuMu app connection even for the original app', () => {
     const current = config({ device_profile: { mumu_app_index: 0 } })
     for (const context of [direct, managed]) {
-      expect(sectionSummary('maa', current, context).lines[0]).toContain('MowerBridge')
+      expect(sectionSummary('maa', current, context).lines[0]).toContain('所选 MuMu 应用')
     }
+  })
+
+  it('describes the manual bridge without showing the inactive touch choice', () => {
+    const current = config({ maa_conn_preset: 'MowerBridge' })
+    for (const context of [direct, managed]) {
+      const summary = sectionSummary('maa', current, context).lines.join(' ')
+      expect(summary).toContain('沿用设备的截图和触控方式')
+      expect(summary).not.toContain('maatouch')
+    }
+    expect(sectionSummary('maa', current, android).lines.join(' ')).not.toContain('MowerBridge')
   })
 
   it('names the device desktop in the idle action summary', () => {

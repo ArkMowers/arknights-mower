@@ -1,9 +1,10 @@
-"""Run the preset commands against offline MuMu frames and input sessions."""
+"""Run the preset commands against offline desktop devices."""
 
 import ctypes
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from contextlib import closing
@@ -20,6 +21,7 @@ import pytest
 from arknights_mower.tests.device_mumu_app_tests import GAME, profile
 from arknights_mower.utils import maa_bridge as bridge
 from arknights_mower.utils import maa_bridge_client, maa_check
+from arknights_mower.utils.config.device_profile import DeviceProfile
 from arknights_mower.utils.device.capture_time import CaptureRequest
 from arknights_mower.utils.device.mumu12ipc import capture, input
 
@@ -61,7 +63,9 @@ def test_preset_isolates_screen_input_and_android_user(index, user, sessions):
         b"",
         b"",
     ]
-    with closing(bridge.MuMuBridge(profile(index), client)) as server:
+    with closing(
+        bridge.MowerBridge(profile(index), device=SimpleNamespace(client=client))
+    ) as server:
         assert command(server, "devices").stdout == b"mower-bridge\tdevice\n"
         assert command(server, "start", PackageName=GAME).returncode == 0
         raw = command(server, "screencapEncode")
@@ -93,13 +97,14 @@ def test_preset_isolates_screen_input_and_android_user(index, user, sessions):
 
 
 def test_frame_check_reads_one_snapshot_during_capture():
-    class RefreshingBridge(bridge.MuMuBridge):
+    class RefreshingBridge(bridge.MowerBridge):
         @property
         def _mumu_frame(self):
             return next(frames)
 
     frames = iter([SimpleNamespace(display_id=37), None])
     server = object.__new__(RefreshingBridge)
+    server.app = True
     assert server.has_frame
     assert not server.has_frame
 
@@ -109,7 +114,7 @@ def test_windowed_helper_rejects_missing_stdout(handle, monkeypatch):
     kernel = Mock()
     kernel.GetStdHandle.return_value = handle
     crt = Mock()
-    with closing(bridge.MuMuBridge(profile())) as server:
+    with closing(bridge.MowerBridge(profile())) as server:
         monkeypatch.setenv("MOWER_MAA_BRIDGE", server.endpoint)
         monkeypatch.setattr(
             ctypes, "windll", SimpleNamespace(kernel32=kernel), raising=False
@@ -123,7 +128,7 @@ def test_windowed_helper_rejects_missing_stdout(handle, monkeypatch):
 
 def test_credentials_are_private_and_check_cannot_touch(sessions):
     frames, touch = sessions
-    with closing(bridge.MuMuBridge(profile())) as server:
+    with closing(bridge.MowerBridge(profile())) as server:
         port = server.endpoint.split(":")[0]
         for key in ("", "another-worker"):
             assert command(
@@ -139,7 +144,7 @@ def test_credentials_are_private_and_check_cannot_touch(sessions):
 def test_unknown_input_is_never_replayed(sessions):
     _, touch = sessions
     touch.tap.side_effect = TimeoutError("交付未知")
-    with closing(bridge.MuMuBridge(profile(), Mock())) as server:
+    with closing(bridge.MowerBridge(profile(), device=Mock())) as server:
         assert command(server, "screencapEncode").returncode == 0
         assert command(server, "click", x=7, y=8).returncode
         assert command(server, "connect").returncode
@@ -153,7 +158,7 @@ def test_preset_has_no_real_device_fallback(sessions):
     assert "baseConfig" not in preset
     assert "[Adb]" not in json.dumps(preset)
     assert "[text]" not in preset["input"]
-    with closing(bridge.MuMuBridge(profile(), Mock())) as server:
+    with closing(bridge.MowerBridge(profile(), device=Mock())) as server:
         for field in ("screencapRawByNC", "screencapRawWithGzip", "release"):
             assert command(server, field).returncode
         assert command(server, "click", x=1, y=2).returncode
@@ -164,7 +169,7 @@ def test_preset_has_no_real_device_fallback(sessions):
 def test_no_display_no_gesture(sessions):
     frames, _ = sessions
     frames.capture_frame.side_effect = lambda: np.zeros((1080, 1920, 3), np.uint8)
-    with closing(bridge.MuMuBridge(profile(), Mock())) as server:
+    with closing(bridge.MowerBridge(profile(), device=Mock())) as server:
         assert command(server, "screencapEncode").returncode
         assert "独立显示屏" in server.error
         assert command(server, "pressEsc").returncode
@@ -180,19 +185,32 @@ def test_changed_selection_cannot_reuse_active_session():
             )
 
 
-def test_selected_connection_test_uses_private_overlay(tmp_path, monkeypatch, sessions):
+@pytest.mark.parametrize("selected", [True, False])
+def test_selected_connection_test_uses_private_overlay(
+    tmp_path, monkeypatch, sessions, selected
+):
+    from arknights_mower.utils.device.preflight import PreflightService
+    from arknights_mower.utils.device.preflight_io import ProductionPreflightIO
+
+    preview = Mock(return_value=np.zeros((1080, 1920, 3), np.uint8))
+    monkeypatch.setattr(ProductionPreflightIO, "capture_frame", preview)
+    monkeypatch.setattr(
+        PreflightService, "resolve_adb", lambda self, profile: "verified-adb"
+    )
     (tmp_path / "resource").mkdir()
     original = tmp_path / "resource/config.json"
     original.write_text(
         '{"options": {"adbSwipeXDistanceMultiplier": 0.8}, "connection": []}'
     )
     conf = SimpleNamespace(
-        device=profile(0),
+        device=profile(0)
+        if selected
+        else DeviceProfile(last_serial="usb", screenshot_backend="adb_gzip"),
         maa_path=str(tmp_path),
         maa_adb_path="adb",
         adb="real",
         maa_touch_option="maatouch",
-        maa_conn_preset="General",
+        maa_conn_preset="General" if selected else "MowerBridge",
     )
     monkeypatch.setattr(maa_check.config, "conf", conf)
     monkeypatch.setattr(
@@ -200,8 +218,9 @@ def test_selected_connection_test_uses_private_overlay(tmp_path, monkeypatch, se
         lambda target: {"path": tmp_path, "user_dir": tmp_path},
     )
     params = maa_check.maa_check_params()
-    assert params["mumu_profile"]["mumu_app_index"] == 0
-    assert conf.maa_touch_option == "maatouch" and conf.maa_conn_preset == "General"
+    assert params["bridge_profile"]["mumu_app_index"] == (0 if selected else None)
+    assert conf.maa_touch_option == "maatouch"
+    assert conf.maa_conn_preset == ("General" if selected else "MowerBridge")
     sdk = Mock()
     overlays = []
 
@@ -241,10 +260,14 @@ def test_selected_connection_test_uses_private_overlay(tmp_path, monkeypatch, se
         json.loads(original.read_text())["options"]["adbSwipeXDistanceMultiplier"]
         == 0.8
     )
-    sessions[0].close.assert_called_once()
+    if selected:
+        sessions[0].close.assert_called_once()
+    else:
+        preview.assert_called_once_with("verified-adb", "usb", conf.device)
+        capture.MuMuCaptureSession.assert_not_called()
 
 
-@pytest.mark.parametrize("index", [0, 2])
+@pytest.mark.parametrize("index", [None, 0, 2])
 def test_scheduler_worker_loads_and_uses_preset(tmp_path, sessions, monkeypatch, index):
     from arknights_mower.solvers import base_schedule
     from arknights_mower.tests.maa_process_tests import SDK
@@ -298,34 +321,46 @@ Asst.connect = connect
     solver = base_schedule.BaseSchedulerSolver.__new__(
         base_schedule.BaseSchedulerSolver
     )
+    target_profile = (
+        profile(index) if index is not None else DeviceProfile(last_serial="real")
+    )
     solver.device = SimpleNamespace(
-        profile=profile(index),
+        profile=target_profile,
+        capture_frame=Mock(return_value=np.zeros((1080, 1920, 3), np.uint8)),
+        tap=Mock(),
         client=SimpleNamespace(adb_bin="sdk-adb", device_id="real"),
     )
     solver.update_maa_navigation = Mock()
     conf = SimpleNamespace(
-        device=profile(index),
+        device=target_profile.model_copy(),
         maa_path=str(target),
         maa_growth_enabled=False,
         maa_touch_option="maatouch",
-        maa_conn_preset="General",
+        maa_conn_preset="MowerBridge" if index is None else "General",
     )
     monkeypatch.setattr(base_schedule.config, "conf", conf)
     try:
         solver.initialize_maa()
-        capture.MuMuCaptureSession.assert_called_once_with(profile(index))
-        sessions[1].tap.assert_called_once_with(72, 60)
-        assert conf.maa_conn_preset == "General"
+        if index is None:
+            solver.device.capture_frame.assert_called_once_with()
+            solver.device.tap.assert_called_once_with((72, 60))
+            capture.MuMuCaptureSession.assert_not_called()
+            assert conf.maa_conn_preset == "MowerBridge"
+        else:
+            capture.MuMuCaptureSession.assert_called_once_with(profile(index))
+            sessions[1].tap.assert_called_once_with(72, 60)
+            assert conf.maa_conn_preset == "General"
     finally:
         if getattr(solver, "MAA", None) is not None:
             solver.MAA.close()
-    sessions[0].close.assert_called_once()
-    sessions[1].close.assert_called_once()
+    if index is not None:
+        sessions[0].close.assert_called_once()
+        sessions[1].close.assert_called_once()
 
 
 def test_launcher_handles_binary_output_before_opening_gui(sessions, monkeypatch):
     launcher = Path(__file__).resolve().parents[2] / "webview_ui.py"
-    with closing(bridge.MuMuBridge(profile())) as server:
+    with closing(bridge.MowerBridge(profile())) as server:
         monkeypatch.setattr(sys, "frozen", True, raising=False)
         assert bridge.connection_preset()["screencapEncode"].endswith(
             "--maa-bridge capture"
@@ -343,7 +378,9 @@ def test_launcher_handles_binary_output_before_opening_gui(sessions, monkeypatch
 @pytest.mark.parametrize("field", ["input", "back_to_home", "stop"])
 def test_global_or_wrong_package_command_is_refused(sessions, field):
     client = Mock()
-    with closing(bridge.MuMuBridge(profile(1), client)) as server:
+    with closing(
+        bridge.MowerBridge(profile(1), device=SimpleNamespace(client=client))
+    ) as server:
         assert command(server, "screencapEncode").returncode == 0
         result = command(server, field, PackageName="wrong.package")
         assert result.returncode != 0
@@ -351,3 +388,112 @@ def test_global_or_wrong_package_command_is_refused(sessions, field):
         assert server.error
         input.MuMuInputSession.assert_not_called()
         client.run.assert_not_called()
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_device_bridge_uses_selected_backend_and_keeps_session_open(
+    tmp_path, monkeypatch, native
+):
+    if native:
+        if not any(
+            shutil.which(cc)
+            for cc in (("gcc", "clang") if os.name == "nt" else ("cc",))
+        ):
+            pytest.skip("native bridge test requires a C compiler")
+        from build_assets import build_maa_bridge
+
+        helper = build_maa_bridge(tmp_path / "packaged app")
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.setattr(sys, "_MEIPASS", str(Path(helper).parent), raising=False)
+        assert bridge.helper_command() == [helper]
+    else:
+        source = tmp_path / "source" / "utils"
+        source.mkdir(parents=True)
+        client = source / "maa_bridge_client.py"
+        shutil.copyfile(maa_bridge_client.__file__, client)
+        monkeypatch.setattr(bridge, "__file__", str(source / "maa_bridge.py"))
+        assert bridge.helper_command() == [sys.executable, "-IS", str(client)]
+
+    p = DeviceProfile(
+        last_serial="usb", screenshot_backend="adb_gzip", touch_backend="scrcpy"
+    )
+    device = Mock(profile=p, session_control=None)
+    pixels = np.zeros((1080, 1920, 3), np.uint8)
+    pixels[-1, -1] = [21, 47, 220]
+    device.capture_frame.return_value = pixels
+    with closing(bridge.MowerBridge(p, device=device)) as server:
+        assert command(server, "devices").stdout == b"mower-bridge\tdevice\n"
+        assert command(server, "start", PackageName=GAME).returncode == 0
+        device.launch.assert_called_once_with()
+        frame = command(server, "screencapEncode")
+        assert frame.returncode == 0
+        image = cv2.imdecode(np.frombuffer(frame.stdout, np.uint8), cv2.IMREAD_COLOR)
+        assert image[-1, -1].tolist() == [220, 47, 21]
+        assert command(server, "click", x=20, y=10).returncode == 0
+        device.tap.assert_called_once_with((20, 10))
+        assert (
+            command(
+                server, "swipe", x1=100, y1=220, x2=-1, y2=2000, duration=300
+            ).returncode
+            == 0
+        )
+        device.swipe.assert_called_once_with((100, 220), (0, 1079), 300)
+        assert command(server, "pressEsc").returncode == 0
+        device.send_keyevent.assert_called_once_with(4)
+        assert command(server, "stop", PackageName=GAME).returncode == 0
+        device.exit.assert_called_once_with()
+        assert not server.has_frame
+        assert command(server, "click", x=2, y=3).returncode
+        device.tap.assert_called_once()
+    device.close.assert_not_called()
+
+
+def test_device_bridge_does_not_follow_replaced_session():
+    p = DeviceProfile(last_serial="usb")
+    owner = Mock()
+    current = device = Mock(profile=p, session_control=owner)
+    owner.capture_once.return_value = np.zeros((1080, 1920, 3), np.uint8)
+    owner.execute.side_effect = lambda fn: SimpleNamespace(unwrap=lambda: fn(current))
+    with closing(bridge.MowerBridge(p, device=device)) as server:
+        assert command(server, "screencapEncode").returncode == 0
+        owner.capture_once.assert_called_once()
+        current = Mock(profile=p)
+        assert command(server, "click", x=15, y=18).returncode
+        device.tap.assert_not_called()
+        current.tap.assert_not_called()
+
+
+def test_standard_desktop_defaults_do_not_enable_bridge():
+    from arknights_mower.utils.config.conf import Conf
+
+    conf = Conf()
+    assert conf.maa_conn_preset == (
+        "CompatMac" if sys.platform == "darwin" else "General"
+    )
+    assert bridge.selected_profile(conf) is None
+
+
+def test_manual_bridge_requires_a_target_and_rejects_invalid_frames(monkeypatch):
+    p = DeviceProfile(screenshot_backend="adb_gzip")
+    conf = SimpleNamespace(
+        device=p,
+        maa_conn_preset="General",
+        maa_path="MAA",
+        maa_adb_path="adb",
+        adb="",
+        maa_touch_option="maatouch",
+    )
+    assert bridge.selected_profile(conf) is None
+    conf.maa_conn_preset = "MowerBridge"
+    monkeypatch.setattr(maa_check.config, "conf", conf)
+    monkeypatch.setattr(
+        "arknights_mower.utils.maa_storage.load_options", lambda target: {}
+    )
+    with pytest.raises(RuntimeError, match="设备设置"):
+        maa_check.maa_check_params()
+    with closing(
+        bridge.MowerBridge(p, preview=lambda: np.zeros((720, 1280, 3), np.uint8))
+    ) as server:
+        assert command(server, "screencapEncode").returncode
+        assert not server.has_frame
+        assert "1920" in server.error
