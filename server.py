@@ -4461,6 +4461,10 @@ def _start_maa_resource_update():
 @app.route("/maa-conn-preset")
 @require_token
 def get_maa_conn_presets():
+    if config.conf.device.mumu_app_index is not None:
+        from arknights_mower.utils.maa_bridge import PRESET
+
+        return [PRESET]
     config_path = os.path.join(
         resolve_config_path(config.conf.maa_path), "resource", "config.json"
     )

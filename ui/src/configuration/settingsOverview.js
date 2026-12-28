@@ -134,6 +134,8 @@ function maaSummary(config, context) {
       ? `日常结束后恢复主题“${text(config.maa_restore_theme)}”`
       : ''
   if (context.android) return { tone: 'managed', lines: ['MAA 由 Android 应用管理', theme] }
+  if (config.device_profile?.mumu_app_index != null && (context.managed || text(config.maa_path)))
+    return { tone: 'managed', lines: ['MAA 通过 MowerBridge 连接所选 MuMu 应用', theme] }
   if (context.managed) return { tone: 'managed', lines: ['MAA 连接由多开管理器配置', theme] }
   if (!text(config.maa_path))
     return enabledMaaTasks(config).length

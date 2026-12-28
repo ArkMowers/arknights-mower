@@ -80,10 +80,13 @@ const templateFields = [
   'device.config_path'
 ]
 const sharedConfiguration = computed(() => policySupported.value && !independentConfiguration.value)
+const lockedMaaField = (key) =>
+  appSelected.value && ['maa_conn_preset', 'maa_touch_option'].includes(key)
 const editableField = (key) =>
-  overrideKeys.value.includes(key)
+  !lockedMaaField(key) &&
+  (overrideKeys.value.includes(key)
     ? usesLocalValue(key)
-    : !sharedConfiguration.value || instanceFields.has(key)
+    : !sharedConfiguration.value || instanceFields.has(key))
 const patchField = (key) => editableField(key) || derivedIdentityFields.has(key)
 const profile = computed(() =>
   Object.fromEntries(
@@ -183,7 +186,9 @@ const backendFields = computed(() =>
     }))
 )
 const visibleFields = computed(() =>
-  connectionFields(fields.value, draft.value).filter((field) => !field.read_only)
+  connectionFields(fields.value, draft.value).filter(
+    (field) => !field.read_only && !lockedMaaField(field.key)
+  )
 )
 const additionalFields = computed(() =>
   visibleFields.value.filter(
@@ -393,7 +398,7 @@ function setIndependent(value) {
 
 function setLocalValue(key, local) {
   testResult.value = null
-  if (disabled.value || !overrideKeys.value.includes(key)) return
+  if (disabled.value || lockedMaaField(key) || !overrideKeys.value.includes(key)) return
   if (managerOnlyKeys.has(key)) {
     if (local) instanceOverride.value.manager_values[key] = draft.value[key]
     else delete instanceOverride.value.manager_values[key]
@@ -706,9 +711,8 @@ onUnmounted(() => {
               />
             </n-space>
             <n-text v-if="appSelected" depth="3">
-              编号只用于此实例。0 代表主应用，1 对应 N1，依此类推。请开启后台保活并重启模拟器，关闭
-              MAA
-              任务。预检只检查游戏安装、后台保活和实例画面。主应用和分身均在运行时检查独立显示屏。
+              编号只用于此实例。0 代表主应用，1 对应
+              N1，依此类推。请开启后台保活并重启模拟器。预检只检查游戏安装、后台保活和实例画面。主应用和分身均在运行时检查独立显示屏。
               <span v-if="appTestRequired">请先测试连接，预检通过后再保存。</span>
             </n-text>
             <n-text v-else-if="profile.screenshot_backend !== 'mumu_ipc'" depth="3">
@@ -767,6 +771,13 @@ onUnmounted(() => {
             :disabled="field.disabled"
             @update:value="(value) => editProfile(field.key, value)"
           />
+        </SettingsRow>
+        <SettingsRow
+          v-if="appSelected"
+          label="MAA 连接预设"
+          description="指定应用时锁定，取消指定后恢复原设置。不支持输入文字或返回桌面。"
+        >
+          <n-input value="MowerBridge" aria-label="MAA 连接预设" disabled />
         </SettingsRow>
       </SettingsGroup>
       <SettingsGroup

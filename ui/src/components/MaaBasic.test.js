@@ -21,7 +21,7 @@ vi.mock('naive-ui', async () => {
       () =>
         h('div', [slots.header?.(), slots.label?.() || props.label, slots.default?.()])
   }
-  return Object.fromEntries(
+  const components = Object.fromEntries(
     [
       'NA',
       'NAlert',
@@ -32,7 +32,6 @@ vi.mock('naive-ui', async () => {
       'NForm',
       'NFormItem',
       'NIcon',
-      'NInput',
       'NInputGroup',
       'NProgress',
       'NRadio',
@@ -42,6 +41,7 @@ vi.mock('naive-ui', async () => {
       'NSwitch'
     ].map((name) => [name, wrapper])
   )
+  return { ...components, NInput: { setup: () => () => h('input') } }
 })
 vi.mock('./HelpText.vue', () => ({
   default: {
@@ -78,6 +78,7 @@ describe('MAA connection and theme settings', () => {
     state.config = Object.fromEntries(
       Object.entries({
         manager_owned_device: false,
+        device_profile: {},
         runtime_platform: 'android',
         updates_enabled: true,
         maa_path: '/maa',
@@ -159,6 +160,25 @@ describe('MAA connection and theme settings', () => {
     // MAA 更新在同一分类中，连接面板不再链接到“更新”。
     expect(html).not.toContain('/settings/updates')
     expect(html).not.toContain('前往更新')
+  })
+
+  it.each([0, 1])('shows the effective connection for MuMu app %i', async (index) => {
+    state.config.runtime_platform.value = 'windows'
+    state.config.device_profile.value = { mumu_app_index: index }
+    state.config.maa_conn_preset.value = 'General'
+    state.config.maa_touch_option.value = 'maatouch'
+    const html = await renderToString(createSSRApp(Component))
+    expect(html).toMatch(/<input[^>]*value="MowerBridge"[^>]*disabled/)
+    await component.get_maa_conn_presets()
+    expect(state.client.get).not.toHaveBeenCalled()
+    expect(html).toContain('测试连接')
+    expect(html).not.toContain('刷新连接配置')
+    state.config.device_profile.value = { mumu_app_index: null }
+    const normal = await renderToString(createSSRApp(Component))
+    expect(normal).not.toContain('MowerBridge')
+    expect(normal).toContain('触控模式')
+    expect(state.config.maa_conn_preset.value).toBe('General')
+    expect(state.config.maa_touch_option.value).toBe('maatouch')
   })
 
   it('never loads update endpoints from the MAA connection panel', async () => {

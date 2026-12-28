@@ -67,6 +67,13 @@ describe('settings overview', () => {
     expect(settingsAttention(current, direct)).toEqual([])
   })
 
+  it('shows the selected MuMu app connection even for the original app', () => {
+    const current = config({ device_profile: { mumu_app_index: 0 } })
+    for (const context of [direct, managed]) {
+      expect(sectionSummary('maa', current, context).lines[0]).toContain('MowerBridge')
+    }
+  })
+
   it('names the device desktop in the idle action summary', () => {
     const current = config({ return_home_when_idle: true })
     expect(sectionSummary('intervals', current, direct).lines[1]).toContain('空闲时返回设备桌面')

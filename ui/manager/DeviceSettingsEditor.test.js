@@ -1053,6 +1053,34 @@ it('asks before discarding independent connection edits and leaves the draft int
   expect(component.draft.value.performance_mode).toBe('high')
 })
 
+it.each([0, 2])('locks MAA to the bridge while MuMu app %i is selected', async (index) => {
+  Object.assign(original.device, {
+    preset_id: 'windows.mumu12',
+    screenshot_backend: 'mumu_ipc',
+    touch_backend: 'mumu_ipc'
+  })
+  Object.assign(original, { maa_conn_preset: 'General', maa_touch_option: 'maatouch' })
+  const legacy = await api.get_device_settings()
+  legacy.fields.push(
+    { key: 'maa_conn_preset', group: '截图与触控', kind: 'text' },
+    { key: 'maa_touch_option', group: '截图与触控', kind: 'select' }
+  )
+  api.get_device_settings.mockResolvedValue(legacy)
+  await loadPolicy(true)
+  const maaFields = () =>
+    component.visibleFields.value.map(({ key }) => key).filter((key) => key.startsWith('maa_'))
+  expect(maaFields()).toEqual(['maa_conn_preset', 'maa_touch_option'])
+  component.editProfile('mumu_app_index', index)
+  expect(maaFields()).toEqual([])
+  component.edit('maa_conn_preset', 'MuMuEmulator12')
+  component.edit('maa_touch_option', 'minitouch')
+  expect(component.changes.value).toEqual({ 'device.mumu_app_index': index })
+  component.editProfile('mumu_app_index', null)
+  expect(maaFields()).toEqual(['maa_conn_preset', 'maa_touch_option'])
+  expect(component.draft.value.maa_conn_preset).toBe('General')
+  expect(component.draft.value.maa_touch_option).toBe('maatouch')
+})
+
 it.each([true, false])('binds one MuMu app with independent settings %s', async (independent) => {
   Object.assign(original.device, {
     preset_id: 'windows.mumu12',

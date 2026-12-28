@@ -27186,12 +27186,6 @@ class BaseSchedulerSolver(
         return cached if isinstance(cached, dict) and cached else None
 
     def initialize_maa(self, *, on_task_event=None):
-        if (
-            getattr(getattr(config.conf, "device", None), "mumu_app_index", None)
-            is not None
-        ):
-            raise RuntimeError("MAA 无法指定 MuMu 应用分身，请关闭由 MAA 执行的任务。")
-
         from arknights_mower.utils.maa_backup import (
             MaaCallError,
             VerifiedAsst,
@@ -27250,12 +27244,17 @@ class BaseSchedulerSolver(
             if not self.MAA.connect():
                 raise RuntimeError("安卓 MAA 引擎未连接")
             return
+        from arknights_mower.utils.maa_bridge import CONNECTION, selected_profile
         from arknights_mower.utils.maa_runtime import load_maa_with_navigation
 
         conf = config.conf
         path = pathlib.Path(resolve_config_path(conf.maa_path))
         self.maa_callback = MaaCallbackLog()
-        self.MAA = load_maa_with_navigation(path, callback, self.update_maa_navigation)
+        selected = selected_profile(conf, self.device)
+        options = {"mumu_device": self.device} if selected is not None else {}
+        self.MAA = load_maa_with_navigation(
+            path, callback, self.update_maa_navigation, **options
+        )
         InstanceOptionType = self.MAA.instance_options
 
         resource = read_json(path / "resource" / "version.json", {})
@@ -27275,9 +27274,12 @@ class BaseSchedulerSolver(
             extra={"log_group": "maa-runtime"},
         )
         self.stages = []
-        self.MAA.set_instance_option(
-            InstanceOptionType.touch_type, conf.maa_touch_option
+        touch_set = self.MAA.set_instance_option(
+            InstanceOptionType.touch_type,
+            "adb" if selected is not None else conf.maa_touch_option,
         )
+        if selected is not None and not touch_set:
+            raise RuntimeError("MAA 无法使用分身触控模式。")
         adb_path = getattr(self.device.client, "adb_bin", None) or resolve_config_path(
             conf.maa_adb_path
         )
@@ -27286,11 +27288,12 @@ class BaseSchedulerSolver(
             if option is not None:
                 self.MAA.set_instance_option(option, "0")
         guard_adb(adb_path, timeout=io_timeout(10))
-        if self.MAA.connect(
-            adb_path,
-            self.device.client.device_id,
-            conf.maa_conn_preset,
-        ):
+        connection = (
+            CONNECTION
+            if selected is not None
+            else (adb_path, self.device.client.device_id, conf.maa_conn_preset)
+        )
+        if self.MAA.connect(*connection):
             logger.info("MAA 连接成功", extra={"log_group": "maa-runtime"})
         else:
             logger.info("MAA 连接失败", extra={"log_group": "maa-runtime"})
