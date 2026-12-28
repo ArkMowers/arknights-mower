@@ -2,17 +2,18 @@ import { globSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
+import { camelize, capitalize } from 'vue'
 import { babelParse, parse, walk } from 'vue/compiler-sfc'
 
 const ui = fileURLToPath(new URL('..', import.meta.url))
 
 // These components render their title prop as a visible heading.
 const headings = new Set([
-  'n-alert',
-  'n-card',
-  'n-collapse-item',
-  'n-drawer-content',
-  'n-modal',
+  'NAlert',
+  'NCard',
+  'NCollapseItem',
+  'NDrawerContent',
+  'NModal',
   'CrossPageResults',
   'DeferredSettingsPanel',
   'FormLoadNotice',
@@ -96,7 +97,7 @@ function nativeTitles(source, file = 'probe.vue') {
   const { nodes, scripts } = component(source)
   const hits = scripts.flatMap(scriptTitles)
   for (const { tag, props, loc } of nodes) {
-    if (headings.has(tag)) continue
+    if (headings.has(capitalize(camelize(tag)))) continue
     if (tag === 'title') hits.push(`${loc.start.line} <title>`)
     const title = props.find(bindsTitle)
     if (!title || (tag === 'component' && cardHeading(props, title))) continue
@@ -126,6 +127,8 @@ it('finds native hints inside components with visible headings', () => {
       <SettingsGroup :title="heading"><span :data-tip="help" /></SettingsGroup>
       <component :is="compact ? 'div' : NCard" :title="compact ? undefined : heading" />
       <component :is="compact ? 'div' : NCard" title="原生提示" />
+      <NCard title="标题" />
+      <settings-group :title="heading" />
     </n-modal>
   </template>`)
   expect(hits).toEqual([

@@ -65,7 +65,7 @@ export function repeatsVisibleText(element, text) {
   )
 }
 
-// 只补充当前提示需要的无障碍属性，保留控件在悬停期间更新的名称和说明。
+// 只清理提示补充的无障碍属性，保留控件自行更新的名称和说明。
 function describe(element, text) {
   const label = element.getAttribute('aria-label')
   if (label === text) return
@@ -114,11 +114,12 @@ export function createHoverTips({
         if (element === muted.element) return
         muted.element.setAttribute('title', muted.value)
       }
+      muted.clearDescription?.()
       muted = null
     }
     const value = element?.getAttribute('title')
     if (value) {
-      muted = { element, value }
+      muted = { element, value, clearDescription: describe(element, value) }
       element.setAttribute('title', '')
     }
   }
@@ -160,7 +161,7 @@ export function createHoverTips({
     anchor = element
     byKeyboard = keyboard
     text = next
-    clearDescription = text ? describe(anchor, text) : undefined
+    clearDescription = text && anchor.hasAttribute('data-tip') ? describe(anchor, text) : undefined
     if (!text || dismissed) return conceal()
     if (visible) return reveal()
     if (!timer) timer = setTimeout(reveal, now() - hiddenAt < warm ? 0 : delay)

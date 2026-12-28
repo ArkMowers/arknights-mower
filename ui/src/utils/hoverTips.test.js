@@ -198,8 +198,25 @@ describe('shared hover tips', () => {
     advance(SHOW_DELAY)
     expect(show).toHaveBeenCalledTimes(2)
     expect(child.getAttribute('title')).toBe('')
+    expect(child.getAttribute('aria-label')).toBe('今日任务')
     fire('pointerout', { target: child, relatedTarget: null })
     expect(child.getAttribute('title')).toBe('今日任务')
+    expect(child.hasAttribute('aria-label')).toBe(false)
+  })
+
+  it('keeps the native description while the pointer stays behind after Tab', () => {
+    const { fire, update } = setup()
+    const button = element({ text: '导出', title: '导出设施甘特图' })
+    fire('focusin', { target: button })
+    fire('pointerover', { target: button })
+    fire('focusout', { target: button })
+    fire('focusin', { target: element({ tip: '下一周期' }) })
+    expect(button.getAttribute('aria-description')).toBe('导出设施甘特图')
+    update(button, 'title', '导出高清图片')
+    expect(button.getAttribute('aria-description')).toBe('导出高清图片')
+    fire('pointerout', { target: button })
+    expect(button.getAttribute('title')).toBe('导出高清图片')
+    expect(button.hasAttribute('aria-description')).toBe(false)
   })
 
   it('honours an empty hint and blocks native ancestors under custom hints', () => {
