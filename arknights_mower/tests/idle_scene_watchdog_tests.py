@@ -338,7 +338,9 @@ def test_idle_lifecycle_uses_replacement_device_for_next_focus_check(
             assert len(handles) == cycle + 2
             assert handles[-2].client is None
             clients[-2].run.assert_not_called()
-            clients[-1].run.assert_called_once_with(
+            probe, fallback = clients[-1].run.call_args_list
+            assert probe.args[0].startswith("dumpsys input ")
+            assert fallback.args[0] == (
                 "dumpsys window | grep -E "
                 "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId='"
             )

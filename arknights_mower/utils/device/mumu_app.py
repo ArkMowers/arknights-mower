@@ -21,6 +21,33 @@ def _expand_component(component: str) -> str:
     return f"{package}/{activity}"
 
 
+def mumu_game_has_input_focus(run, game: str) -> bool:
+    """仅在默认屏的应用和窗口都能确认游戏时跳过完整窗口树查询。"""
+    output = run(
+        "dumpsys input | sed -n '/^  FocusedDisplayId:/,/^  FocusRequests:/p' | head -n 7"
+    )
+    budget_sleep(0)
+    lines = [
+        line.strip() for line in output.decode("utf-8", errors="replace").splitlines()
+    ]
+    if (
+        len(lines) != 6
+        or lines[0] != "FocusedDisplayId: 0"
+        or lines[1] != "FocusedApplications:"
+        or lines[3] != "FocusedWindows:"
+        or lines[5] != "FocusRequests:"
+    ):
+        return False
+    component = re.escape(game)
+    return bool(
+        re.fullmatch(
+            rf"displayId=0, name='ActivityRecord\{{\w+ u0 {component} t\d+\}}', dispatchingTimeout=\d+ms",
+            lines[2],
+        )
+        and re.fullmatch(rf"displayId=0, name='[0-9a-fA-F]+ {component}'", lines[4])
+    )
+
+
 def read_mumu_window(run) -> str:
     output = run(
         "dumpsys window | grep -E "

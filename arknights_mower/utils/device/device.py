@@ -38,6 +38,7 @@ from arknights_mower.utils.device.mumu12ipc.input import MuMuInputSession as MuM
 from arknights_mower.utils.device.mumu_app import (
     MuMuApp,
     can_restore_mumu_game,
+    mumu_game_has_input_focus,
     mumu_restore_candidate,
     read_mumu_window,
 )
@@ -957,6 +958,9 @@ class Device:
             return app.focus(self.run)
         command = "dumpsys window | grep mCurrentFocus"
         if self.profile.preset_id == "windows.mumu12":
+            game = f"{self.game_package}/{config.APP_ACTIVITY_NAME}"
+            if mumu_game_has_input_focus(self.run, game):
+                return game
             command = (
                 "dumpsys window | grep -E "
                 "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId='"
