@@ -21,6 +21,28 @@ afterEach(() => {
 })
 
 describe('offline preview', () => {
+  it('clears a custom switch time only when leaving the active plan', async () => {
+    const client = axios.create({
+      adapter: createPreviewAdapter(createPreviewData({ maa_weekly_plan_active: '常规' }))
+    })
+    const path = '/weekly-plans/active'
+    await client.post(path, { active: '活动', plan: [] })
+    await client.post('/weekly-plans/activity-fallback', {
+      source: '活动',
+      target: '常规',
+      switch_time: 250
+    })
+    expect(
+      (await client.post(path, { active: '活动' })).data.activity_fallback_switch_times
+    ).toEqual({
+      活动: 250
+    })
+    expect((await client.post(path, { active: '常规' })).data).toMatchObject({
+      activity_fallbacks: { 活动: '常规' },
+      activity_fallback_switch_times: {}
+    })
+  })
+
   it('keeps both saved plans when a create-only request repeats a known name', async () => {
     const client = axios.create({
       adapter: createPreviewAdapter(createPreviewData({ maa_weekly_plan_active: '当前方案' }))

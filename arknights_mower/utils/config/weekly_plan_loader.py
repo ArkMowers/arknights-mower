@@ -704,18 +704,25 @@ class WeeklyPlanManager:
             return None
 
         expired = {code for code, end in stage_ends.items() if end <= current_ts}
-        if expired and source in (data.get("plans") or {}):
-            cleaned = deepcopy(plan_data)
-            for day in cleaned:
-                if isinstance(day, dict):
-                    day["stage"] = [
-                        code for code in day.get("stage", []) if code not in expired
-                    ]
-            data["plans"][source] = cleaned
-            self._remove_activity_bindings(data, source, expired)
-            remaining_ends = self._refresh_activity_windows(
-                data, source, cleaned, stages
-            )
+        expired_cache = (
+            not stage_ends and stored_end_ts is not None and stored_end_ts <= current_ts
+        )
+        if custom_switch_ts is not None and (expired or expired_cache):
+            # 切换已清除原方案的预约，不能把切换前的快照写回。
+            data = self._read_weekly_plans()
+        if (expired or expired_cache) and source in (data.get("plans") or {}):
+            remaining_ends = {}
+            if expired:
+                cleaned = data["plans"][source]
+                for day in cleaned:
+                    if isinstance(day, dict):
+                        day["stage"] = [
+                            code for code in day.get("stage", []) if code not in expired
+                        ]
+                self._remove_activity_bindings(data, source, expired)
+                remaining_ends = self._refresh_activity_windows(
+                    data, source, cleaned, stages
+                )
             if remaining_ends:
                 end_times[source] = max(remaining_ends.values())
             else:
@@ -755,13 +762,26 @@ class WeeklyPlanManager:
 
     def set_active_plan(self, key: str) -> bool:
         key = (key or "").strip()
-        if not key or key not in self.get_plans():
+        data = self._read_weekly_plans()
+        plans = self._plan_keys(data)
+        if not key or key not in plans:
             return False
         state = self._read_state()
+        source = self._resolve_active_plan(
+            state.get("active_weekly_plan", "").strip(), plans
+        )
+        if not self.sync_active_plan_to_config(key):
+            return False
         state["active_weekly_plan"] = key
         state["active_weekly_plan_revision"] = uuid4().hex
         self._write_state(state)
-        self.sync_active_plan_to_config(key)
+        # 保存当前方案也会选中它。只有实际离开该方案才清除一次性预约。
+        times = data.get(self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY)
+        if source != key and isinstance(times, dict) and source in times:
+            del times[source]
+            if not times:
+                del data[self.ACTIVITY_FALLBACK_SWITCH_TIMES_KEY]
+            self._write_weekly_plans(data)
         return True
 
     def create_or_update_plan(
@@ -844,8 +864,7 @@ class WeeklyPlanManager:
             else:
                 data.pop(self.ACTIVITY_FALLBACK_END_TIMES_KEY, None)
         self._write_weekly_plans(data)
-        self.set_active_plan(key)
-        return True
+        return self.set_active_plan(key)
 
     def delete_plan(self, key: str) -> bool:
         plans = self.get_plans()
