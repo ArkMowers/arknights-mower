@@ -100,6 +100,30 @@ class RoomEntryUnconfirmed(RuntimeError):
     """房间导航结束时尚未确认目标房间画面。"""
 
 
+class _ProfessionFilterRetry:
+    """同一次筛选操作最多补点两次，每次都要重新确认画面稳定。"""
+
+    def __init__(self, poll_interval):
+        self.interval = max(1.0, 3 * poll_interval)
+        self.remaining = 2
+        self.previous = None
+        self.stable_since = 0.0
+
+    def restart(self, state):
+        self.previous = state
+        self.stable_since = perf_counter()
+
+    def take_if_stable(self, state):
+        if state is None or state != self.previous:
+            self.restart(state)
+            return False
+        if not self.remaining or perf_counter() - self.stable_since < self.interval:
+            return False
+        self.remaining -= 1
+        self.previous = None
+        return True
+
+
 def agent_card_selected(img, scope, *, train=False):
     """读取选人卡片四周的青蓝色选中边框。
 
@@ -1786,10 +1810,7 @@ class BaseMixin:
     def _wait_for_profession_filter(self, position, others=(), *, reset_labels=()):
         # 普通设备收到反馈即继续；仅未生效时轮询，两种模式保留相同的等待预算。
         poll_interval, max_attempts = self.selection_transition_timing()
-        retry_interval = max(1.0, 3 * poll_interval)
-        previous = None
-        stable_since = 0.0
-        retries = 0
+        retry = _ProfessionFilterRetry(poll_interval) if reset_labels else None
         for attempt in range(max_attempts):
             if config.stop_mower.is_set():
                 raise MowerExit
@@ -1803,19 +1824,11 @@ class BaseMixin:
             if attempt + 1 == max_attempts:
                 break
             # 只补点“全部”。重复点击单个职业可能展开分支菜单。
-            if reset_labels and not selected and retries < 2:
-                state = self._profession_reset_state(reset_labels)
-                now = perf_counter()
-                if state is None or state != previous:
-                    stable_since = now
-                elif now - stable_since >= retry_interval:
+            if retry is not None and retry.remaining:
+                state = None if selected else self._profession_reset_state(reset_labels)
+                if retry.take_if_stable(state):
                     self.tap(position, interval=poll_interval)
-                    retries += 1
-                    previous = None
                     continue
-                previous = state
-            else:
-                previous = None
             self.sleep(poll_interval)
         raise AgentSelectionNotReady("职业筛选尚未生效，返回房间重试")
 
@@ -1855,10 +1868,8 @@ class BaseMixin:
     def _set_profession_filter_open(self, opened):
         """按确认按钮位置开关侧栏，原位置持续不变时有限补点。"""
         poll_interval, max_attempts = self.selection_transition_timing()
-        retry_interval = max(1.0, 3 * poll_interval)
-        previous = None
-        stable_since = perf_counter()
-        taps = 0
+        retry = _ProfessionFilterRetry(poll_interval)
+        first_tap = True
         for attempt in range(max_attempts + 1):
             if config.stop_mower.is_set():
                 raise MowerExit
@@ -1873,17 +1884,12 @@ class BaseMixin:
                 return
             if attempt == max_attempts:
                 break
-            now = perf_counter()
             # 缺失、冲突或移动中的按钮不能证明上一次点击未生效。
-            if state is None or buttons != previous:
-                stable_since = now
-            previous = buttons
-            if state is not None and (
-                taps == 0 or (taps < 3 and now - stable_since >= retry_interval)
-            ):
+            observation = buttons if state is not None else None
+            if (first_tap and state is not None) or retry.take_if_stable(observation):
                 self.tap((1860, 60), interval=0.1)
-                taps += 1
-                stable_since = perf_counter()
+                first_tap = False
+                retry.restart(buttons)
             else:
                 self.sleep(poll_interval)
         action = "打开" if opened else "关闭"

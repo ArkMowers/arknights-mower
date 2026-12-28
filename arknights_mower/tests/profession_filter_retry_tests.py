@@ -254,6 +254,22 @@ def test_unreadable_or_conflicting_state_never_authorizes_input(monkeypatch, but
     assert 2.5 <= round(panel.now, 6) <= 2.6
 
 
+def test_panel_retry_wait_starts_after_tap_returns(monkeypatch):
+    solver, panel = filter_solver(monkeypatch, opened=True, lost_taps=(1,))
+    panel.label = "ALL"
+
+    def slow_tap(position):
+        panel.tap(position)
+        panel.sleep(0.6)
+
+    solver.device.tap.side_effect = slow_tap
+    solver.profession_filter()
+
+    assert len(panel.panel_taps) == 2
+    # 设备输入耗时 0.6 秒，点击后等待 0.1 秒，随后才开始计时。
+    assert panel.panel_taps[1] >= 1.7
+
+
 def test_missing_feedback_restarts_stability_wait_before_retry(monkeypatch):
     solver, panel = filter_solver(monkeypatch, opened=True, lost_taps=(1,))
     panel.label = "ALL"
@@ -361,6 +377,16 @@ def test_retry_all_needs_one_stationary_open_filter(monkeypatch, case):
         solver.profession_filter("ALL")
 
     assert times == [0]
+
+
+def test_transient_connection_restarts_all_retry_wait(monkeypatch):
+    solver, panel, times = reset_solver(monkeypatch)
+    solver.find = lambda name: name == "connecting" and 0.5 <= panel.now < 0.8
+
+    solver.profession_filter("ALL")
+
+    assert len(times) == 2
+    assert times[1] >= 1.8
 
 
 def test_different_highlight_restarts_stability_wait(monkeypatch):
