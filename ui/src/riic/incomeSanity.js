@@ -1,4 +1,5 @@
 import { createCertificateValuation } from './incomeCertificates'
+import { recyclingExtraRate } from './recycling'
 import recyclingModel from '../../../arknights_mower/data/recycling_model.json'
 import { simulationOutputOrders } from './vendor/simulator/productionScore'
 
@@ -33,11 +34,10 @@ export function recyclingIncomeValue(prices, model = recyclingModel) {
   }
   const ordinary = average(model.ordinary, (item) => prices?.[item.name])
   const extra = average(model.extra, (item) => prices?.[item.name])
-  const points = average(model.ordinary, (item) => item.points)
-  if (ordinary === null || extra === null || points === null || !(model.point_threshold > 0))
-    return null
+  const extraRate = recyclingExtraRate(model)
+  if (ordinary === null || extra === null || extraRate === null) return null
   // The existing timer counts ordinary production cycles; extra rewards add long-run value.
-  return ordinary + (points / model.point_threshold) * extra
+  return ordinary + extraRate * extra
 }
 
 export function createIncomeSanityValuation(valuation, roster) {

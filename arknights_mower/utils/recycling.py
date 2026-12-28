@@ -288,8 +288,36 @@ def recycling_model():
     )
 
 
+def _extra_draw_rate(ordinary, threshold):
+    """One extra draw follows each trip from zero points to the threshold."""
+    weights = {}
+    for item in ordinary:
+        points = item["points"]
+        weights[points] = weights.get(points, 0) + item["weight"]
+    total = sum(weights.values())
+    weights.pop(0, None)
+    scoring = sum(weights.values())
+    if not scoring:
+        return 0.0
+
+    @lru_cache(maxsize=None)
+    def draws_needed(remaining):
+        if remaining <= 0:
+            return 0.0
+        # Waiting for a positive gain takes total / scoring draws on average.
+        return (
+            total
+            + sum(
+                weight * draws_needed(remaining - points)
+                for points, weight in weights.items()
+            )
+        ) / scoring
+
+    return 1 / draws_needed(threshold)
+
+
 def recycling_expectation(materials, unknown_collections=0, valuation=None):
-    """Compare equal material quantities using the calculator's long-run mixture."""
+    """Compare equal material quantities using the long-run draw mixture."""
     model = recycling_model()
     if valuation is None:
         from arknights_mower.utils.recycling_valuation import default_valuation
@@ -298,10 +326,7 @@ def recycling_expectation(materials, unknown_collections=0, valuation=None):
     ordinary, extra = model["ordinary"], model["extra"]
     normal_weight = sum(item["weight"] for item in ordinary)
     extra_weight = sum(item["weight"] for item in extra)
-    extra_rate = (
-        sum(item["weight"] * item["points"] / normal_weight for item in ordinary)
-        / model["point_threshold"]
-    )
+    extra_rate = _extra_draw_rate(ordinary, model["point_threshold"])
     valuations = valuation["prices"]
     normal_ev = sum(
         valuations[item["name"]] * item["weight"] / normal_weight for item in ordinary

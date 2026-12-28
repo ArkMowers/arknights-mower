@@ -132,12 +132,40 @@ def test_probability_snapshot_reconciles_with_calculation_sheet():
     )
     assert stats["ordinary_sanity"] == pytest.approx(19.60789962777894)
     assert stats["extra_sanity"] == pytest.approx(76.77420071774533)
-    assert stats["extra_rate"] == pytest.approx(0.052613)
+    assert stats["extra_rate"] == pytest.approx(0.05137464987935782)
     assert stats["actual_sanity"] == pytest.approx(2 * 8.159184154709665)
-    expected = (19.60789962777894 + 0.052613 * 76.77420071774533) / 1.052613
+    expected = 22.401288933610097
+    assert {
+        row["rarity"]: row["probability"] for row in stats["qualities"]
+    } == pytest.approx(
+        {
+            2: 0.4091785930442247,
+            3: 0.46890991717992275,
+            4: 0.11698597182805576,
+            5: 0.004925517947796719,
+        }
+    )
     assert stats["expected_sanity"] == pytest.approx(2 * expected)
     assert sum(row["probability"] for row in stats["qualities"]) == pytest.approx(1)
     assert sum(row["expected_count"] for row in stats["qualities"]) == pytest.approx(2)
+
+
+@pytest.mark.parametrize("points", [50, 60])
+def test_extra_draw_resets_points_and_counts_zero_point_draws(monkeypatch, points):
+    model = {
+        **recycling.recycling_model(),
+        "point_threshold": 100,
+        "ordinary": [
+            {"name": "装置", "weight": 1, "points": points, "rarity": 2},
+            {"name": "改量装置", "weight": 3, "points": 0, "rarity": 4},
+        ],
+        "extra": [{"name": "聚合剂", "weight": 1, "rarity": 5}],
+    }
+    monkeypatch.setattr(recycling, "recycling_model", lambda: model)
+    stats = recycling.recycling_expectation([])
+    # Two scoring draws at one in four take eight ordinary draws on average.
+    assert stats["extra_rate"] == pytest.approx(1 / 8)
+    assert stats["qualities"][-1]["probability"] == pytest.approx(1 / 9)
 
 
 def test_unvalued_material_never_becomes_zero_value():
@@ -1064,11 +1092,11 @@ def test_material_route_validates_and_requires_token(db, monkeypatch):
     assert response.status_code == 200
     assert response.json["total"] == 0
     assert response.json["comparison"]["calculator"]["daily_sanity"] == pytest.approx(
-        11.374512896194027
+        11.341750679230575
     )
     assert response.json["comparison"]["calculator"][
         "ten_percent_equivalent"
-    ] == pytest.approx(0.04127804812407833)
+    ] == pytest.approx(0.04115915420916428)
 
 
 def workbook_rows(workbook, sheet):

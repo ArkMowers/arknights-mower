@@ -57,8 +57,8 @@ async function render(
       actual_sanity: 0,
       expected_sanity: 0,
       difference: 0,
-      per_material: 22.749025792388053,
-      extra_rate: 0.052613,
+      per_material: 22.68350135846115,
+      extra_rate: 0.05137464987935782,
       unknown_materials: [],
       unmodeled_materials: [],
       source: { source: '计算表', sheet: '计算表', ranges: [] },
@@ -104,10 +104,10 @@ describe('回收站理论收益换算', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   const calculator = {
-    daily_sanity: 11.374512896194027,
-    configured_daily_sanity: 11.374512896194027,
-    manufacturing_equivalent: 0.4127804812407833,
-    ten_percent_equivalent: 0.04127804812407833
+    daily_sanity: 11.341750679230575,
+    configured_daily_sanity: 11.341750679230575,
+    manufacturing_equivalent: 0.4115915420916428,
+    ten_percent_equivalent: 0.04115915420916428
   }
   it('页面和环图跟随系统主题变化且保留主题偏好', async () => {
     state.theme.value = 'system'
@@ -144,7 +144,7 @@ describe('回收站理论收益换算', () => {
     const html = await render(calculator)
     expect(html).toContain('回收站理论收益')
     expect(html).toContain('10%回收站效率等效制造站')
-    for (const value of ['11.375', '41.28%', '4.13%']) {
+    for (const value of ['11.342', '41.16%', '4.12%']) {
       expect(html).toContain(value)
     }
     expect(html).not.toContain('旅骨')
@@ -160,7 +160,9 @@ describe('回收站理论收益换算', () => {
   it('缺少计算器结果时保留材料比较说明', async () => {
     const html = await render(undefined)
     expect(html).toContain('收益计算')
-    expect(html).toContain('22.7490')
+    expect(html).toContain('22.6835')
+    expect(html).toContain('积分清零')
+    expect(html).toContain('0.051375')
     expect(html).not.toContain('10%回收站效率等效制造站')
   })
 })
