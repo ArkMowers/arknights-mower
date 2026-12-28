@@ -2,8 +2,9 @@
 
 import json
 import sqlite3
+import time
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -11,6 +12,65 @@ import pytest
 from arknights_mower.solvers import mood_history_query, record
 from arknights_mower.utils import config
 from arknights_mower.utils.config.plan import PlanModel
+
+
+def test_selected_and_default_curves_keep_the_same_full_week(income_db, monkeypatch):
+    now = datetime(2026, 9, 24, 12, tzinfo=timezone.utc)
+    start = datetime.combine(
+        now.astimezone().date() - timedelta(days=7), datetime.min.time()
+    )
+    assert_full_week(income_db, monkeypatch, now.strftime("%Y-%m-%d %H:%M:%S"), start)
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="需要操作系统支持时区切换")
+@pytest.mark.parametrize(
+    "utc_now, start",
+    [
+        ("2026-03-15 04:30:00", datetime(2026, 3, 8)),
+        ("2026-11-07 04:30:00", datetime(2026, 10, 30)),
+    ],
+)
+def test_curves_start_at_local_midnight_across_dst(
+    income_db, monkeypatch, utc_now, start
+):
+    try:
+        with monkeypatch.context() as environment:
+            environment.setenv("TZ", "America/New_York")
+            time.tzset()
+            assert_full_week(income_db, monkeypatch, utc_now, start)
+    finally:
+        time.tzset()
+
+
+def assert_full_week(income_db, monkeypatch, utc_now, start):
+    monkeypatch.setattr(mood_history_query, "mood_report_time", lambda: utc_now)
+    monkeypatch.setattr(config, "conf", config.Conf(favorite="夕,令"))
+    monkeypatch.setattr(config, "plan", PlanModel())
+    with closing(sqlite3.connect(income_db)) as db, db:
+        before = start - timedelta(microseconds=1)
+        rows = [("夕", 23, before), ("夕", 22, start), ("令", 21, start)]
+        rows.extend(("令", 20, start + timedelta(minutes=i)) for i in range(1, 601))
+        db.executemany(
+            'INSERT INTO agent_action (name, mood, "current_time", current_room) '
+            "VALUES (?, ?, ?, 'central')",
+            [
+                (name, mood, stamp.isoformat(" ", timespec="microseconds"))
+                for name, mood, stamp in rows
+            ],
+        )
+
+    expected = {"夕": [22], "令": [21] + [20] * 600}
+    selected = mood_history_query.selected_mood_series(income_db, ["夕", "令"])
+    assert {
+        series["name"]: [point["y"] for point in series["data"]] for series in selected
+    } == expected
+    for include_work_rest in (False, True):
+        default = record.get_mood_ratios(include_work_rest=include_work_rest)
+        assert {
+            dataset["label"]: [point["y"] for point in dataset["data"]]
+            for group in default
+            for dataset in group["moodData"]["datasets"]
+        } == expected
 
 
 @pytest.mark.parametrize("indexed", [False, True])
@@ -23,6 +83,9 @@ def test_selected_series_keeps_prior_rows_and_charge_window(
     ):
         import server
 
+    monkeypatch.setattr(
+        mood_history_query, "mood_report_time", lambda: "2026-09-25 00:00:00"
+    )
     database = tmp_path / "data.db"
     monkeypatch.setattr(server, "get_path", lambda _: tmp_path)
     with closing(sqlite3.connect(database)) as db, db:

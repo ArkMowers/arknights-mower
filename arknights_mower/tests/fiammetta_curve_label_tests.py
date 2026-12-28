@@ -100,7 +100,7 @@ def test_fiammetta_curve_window_restarts_without_hiding_new_exchanges(
     assert [point["relatedOperator"] for point in points[:2]] == ["歌蕾蒂娅", "煌"]
 
 
-def test_selected_fiammetta_curve_filters_before_sample_limit(curve_history):
+def test_selected_fiammetta_curve_filters_dense_charge_window(curve_history):
     database, save = curve_history
     save(0, 7, event="fiammetta_charge", related="歌蕾蒂娅")
     for index in range(601):
@@ -112,15 +112,16 @@ def test_selected_fiammetta_curve_filters_before_sample_limit(curve_history):
     assert [point["y"] for point in points] == [7, 9]
 
 
-def test_grouped_curve_uses_exchange_before_displayed_date_range(curve_history):
+@pytest.mark.parametrize("source", ["grouped", "selected"])
+def test_curve_uses_exchange_before_displayed_date_range(curve_history, source):
     database, save = curve_history
-    # The grouped curve starts at midnight seven days ago; charge just before it.
+    # The curve starts at midnight seven days ago; charge just before it.
     seconds = -(7 * 24 + 10) * 3600 - 2
     save(seconds, 7, event="fiammetta_charge", related="歌蕾蒂娅")
     save(seconds + 30, 8)
     save(seconds + 600, 9)
 
-    points = curve_points(database, "grouped")["菲亚梅塔"]
+    points = curve_points(database, source)["菲亚梅塔"]
 
     assert [point["y"] for point in points] == [9]
 

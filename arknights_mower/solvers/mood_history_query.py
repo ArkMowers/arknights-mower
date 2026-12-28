@@ -7,14 +7,15 @@ packaged Mower databases and nine-column development databases.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from arknights_mower.data import base_room_list
 
 MAX_OPERATORS = 16
 MAX_NAME_LENGTH = 40
-MAX_SAMPLES_PER_OPERATOR = 600
+# 先把 ?1 的 UTC 时间换成本地日期，再回退七个日历日，避免夏令时切换使起点偏移一天。
+MOOD_CURVE_START_SQL = "DATE(?1, 'localtime', '-7 day')"
 _ROOMS_SQL = ", ".join("'" + room.replace("'", "''") + "'" for room in base_room_list)
 _WORKING_ROOMS_SQL = ", ".join(
     "'" + room.replace("'", "''") + "'"
@@ -33,6 +34,10 @@ FIAMMETTA_CURVE_FILTER = """
           AND julianday(charge.current_time) > julianday(a.current_time, '-10 minutes')
     ))
 """
+
+
+def mood_report_time() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def mood_curve_filter(columns):
@@ -180,7 +185,7 @@ def _prepare_selected_history(connection, names, columns):
 
 
 def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
-    """Read at most 600 newest valid observations per selected operator."""
+    """按默认报表的七天范围读取自选干员的心情曲线。"""
     names = _names(names)
     if not names:
         return []
@@ -189,6 +194,7 @@ def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
         return [{"name": name, "data": []} for name in names]
     try:
         # 同批干员共用一个只读快照，避免清理发生在两次查询之间。
+        now = mood_report_time()
         connection.execute("BEGIN")
         columns = {
             row["name"] for row in connection.execute("PRAGMA table_info(agent_action)")
@@ -204,20 +210,21 @@ def selected_mood_series(database: str | Path, names: list[str]) -> list[dict]:
                 SELECT "current_time", mood, {related_column} AS related,
                        {event_column} AS event
                 FROM agent_action a
-                WHERE name = ? AND "current_time" IS NOT NULL AND mood IS NOT NULL
+                WHERE a.current_time >= {MOOD_CURVE_START_SQL}
+                  AND a.name = ? AND a.mood IS NOT NULL
                   AND {curve_filter}
-                ORDER BY "current_time" DESC, rowid DESC LIMIT ?
+                ORDER BY a.current_time, a.rowid
                 """,
-                (name, MAX_SAMPLES_PER_OPERATOR),
+                (now, name),
             ).fetchall()
     finally:
         connection.close()
 
-    # 每批至多 16 人、每人 600 条，逐点转换时已释放读锁。
+    # 逐点转换前释放读锁。
     result = []
     for name, rows in history.items():
         points = []
-        for row in reversed(rows):
+        for row in rows:
             point = _point(
                 row["current_time"], row["mood"], row["related"], row["event"]
             )

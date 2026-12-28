@@ -36,6 +36,9 @@ def history(tmp_path, monkeypatch):
     ):
         import server
 
+    monkeypatch.setattr(
+        mood_history_query, "mood_report_time", lambda: "2026-10-16 00:00:00"
+    )
     database = tmp_path / "data.db"
     monkeypatch.setattr(server.app, "token", HEADERS["token"], raising=False)
     monkeypatch.setattr(server, "get_path", lambda _: tmp_path)
