@@ -628,9 +628,10 @@ describe('offline preview', () => {
     const original = structuredClone(data)
     const client = axios.create({ adapter: createPreviewAdapter(data) })
     const presets = (await client.get('/maa-conn-preset')).data
-    expect(presets).toEqual(['General'])
+    expect(presets).toEqual(['General', 'MowerBridge'])
+    expect(data.config.maa_conn_preset).toBe('General')
     presets.push('changed response')
-    expect((await client.get('/maa-conn-preset')).data).toEqual(['General'])
+    expect((await client.get('/maa-conn-preset')).data).toEqual(['General', 'MowerBridge'])
     const status = (await client.get('/device/performance-test')).data
     expect(status).toMatchObject({ status: 'idle', id: null })
     expect(status.message).toContain('离线预览')
