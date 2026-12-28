@@ -1136,6 +1136,14 @@ def _match_elimination_agency(recog: Recognizer) -> int | None:
     return None
 
 
+def _match_infra_view(recog: Recognizer) -> int | None:
+    scene = _first_scene(recog, _INFRA_VIEW_RULES)
+    # 加载标志可能误中进驻、房间详情或基建全局特征。仅在命中基建视角时核对固定位置的标志，避免误按返回。
+    if scene is not None and recog.find("loading"):
+        return Scene.LOADING
+    return scene
+
+
 def _match_infra_todo(recog: Recognizer) -> int | None:
     if recog.find("infra_todo", scope=((0, 1013), (241, 1080))):
         return Scene.INFRA_TODOLIST
@@ -1230,6 +1238,16 @@ def _match_login_captcha(recog: Recognizer) -> int | None:
     return None
 
 
+_INFRA_VIEW_RULES: tuple[_SceneRule, ...] = (
+    # 房间页仍会命中 infra_overview，先认进驻按钮。
+    ("arrange_check_in", Scene.INFRA_DETAILS),
+    ("arrange_check_in_on", Scene.INFRA_DETAILS),
+    ("room_detail", Scene.INFRA_DETAILS),
+    ("arrange_check_in_small", Scene.INFRA_DETAILS),
+    ("recycle/dashboard", Scene.INFRA_DETAILS),
+    ("infra_overview", Scene.INFRA_MAIN),
+)
+
 # 家具分类选中后变为浅色，需要单独的模板。
 _FACTORY_RULES: tuple[_SceneRule, ...] = (
     ("factory_dashboard", Scene.FACTORY_DASHBOARD),
@@ -1272,13 +1290,7 @@ _SCENE_RULES: tuple[_SceneRule, ...] = (
     _match_elimination_agency,
     ("riic/report_title", Scene.RIIC_REPORT),
     ("control_central_assistants", Scene.CTRLCENTER_ASSISTANT),
-    # 房间页仍会命中 infra_overview；先认进驻按钮，避免误报为基建全局视角。
-    ("arrange_check_in", Scene.INFRA_DETAILS),
-    ("arrange_check_in_on", Scene.INFRA_DETAILS),
-    ("room_detail", Scene.INFRA_DETAILS),
-    ("arrange_check_in_small", Scene.INFRA_DETAILS),
-    ("recycle/dashboard", Scene.INFRA_DETAILS),
-    ("infra_overview", Scene.INFRA_MAIN),
+    _match_infra_view,
     _match_infra_todo,
     ("clue/message_board_page", Scene.CLUE_MESSAGE_BOARD),
     ("clue", Scene.INFRA_CONFIDENTIAL),

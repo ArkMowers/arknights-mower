@@ -79,6 +79,33 @@ def test_next_frame_uses_current_access_record_template_before_navigation(monkey
     assert recog.get_scene() == Scene.NAVIGATION_BAR
 
 
+@pytest.mark.parametrize(
+    "marker", ["arrange_check_in", "room_detail", "infra_overview"]
+)
+def test_loading_logo_takes_precedence_over_infra_features(marker):
+    recog = observation(marker, "loading")
+
+    assert recog.get_scene() == Scene.LOADING
+    recog.device.check_current_focus.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("visible", "expected"),
+    [
+        (("room_detail", "infra_overview"), Scene.INFRA_DETAILS),
+        (("infra_overview",), Scene.INFRA_MAIN),
+        (("room_detail", "loading2"), Scene.INFRA_DETAILS),
+        (("connecting", "room_detail", "loading"), Scene.CONNECTING),
+        (("order_label", "infra_overview", "loading"), Scene.ORDER_LIST),
+        (("infra_todo", "loading"), Scene.INFRA_TODOLIST),
+    ],
+)
+def test_loading_check_preserves_other_scene_priorities(visible, expected):
+    recog = observation(*visible)
+
+    assert recog.get_scene() == expected
+
+
 def test_scoped_and_threshold_matches_keep_their_search_parameters():
     recog = observation("ope_recover_originite_on", "double_confirm/main")
 
