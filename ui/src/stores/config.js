@@ -421,32 +421,32 @@ export const useConfigStore = defineStore('config', () => {
     }
   }
 
+  async function postWeeklyPlan(activeKey, plan, createOnly = false) {
+    await configSaveRequest.catch(() => {})
+    const currentInventoryConfig = buildWeeklyPlanInventoryConfig()
+    const payload = {
+      active: activeKey,
+      ...(maa_weekly_plan_active.value ? { source_plan: maa_weekly_plan_active.value } : {}),
+      source_inventory_config: currentInventoryConfig
+    }
+    if (createOnly) payload.create_only = true
+    if (plan !== undefined) {
+      payload.plan = normalizeWeeklyPlan(plan)
+      payload.inventory_config = currentInventoryConfig
+    }
+    return axios.post(`${import.meta.env.VITE_HTTP_URL}/weekly-plans/active`, payload)
+  }
+
   async function update_weekly_plan_active(key, plan = undefined, { createOnly = false } = {}) {
     const activeKey = typeof key === 'string' ? key.trim() : ''
     if (!activeKey) {
       throw new Error('周计划方案不能为空')
     }
 
-    // Finish any autosave for the source plan before changing the active key,
-    // so an older /conf request cannot write its inventory rules into the target.
-    await configSaveRequest.catch(() => {})
+    await flushWeeklyPlanSaves()
     syncingWeeklyPlan.value = true
     try {
-      const currentInventoryConfig = buildWeeklyPlanInventoryConfig()
-      const payload = {
-        active: activeKey,
-        ...(maa_weekly_plan_active.value ? { source_plan: maa_weekly_plan_active.value } : {}),
-        source_inventory_config: currentInventoryConfig
-      }
-      if (createOnly) payload.create_only = true
-      if (plan !== undefined) {
-        payload.plan = normalizeWeeklyPlan(plan)
-        payload.inventory_config = currentInventoryConfig
-      }
-      const response = await axios.post(
-        `${import.meta.env.VITE_HTTP_URL}/weekly-plans/active`,
-        payload
-      )
+      const response = await postWeeklyPlan(activeKey, plan, createOnly)
       maa_weekly_plan_active.value = response.data.active
       skipNextWeeklyPlanSync.value = true
       maa_weekly_plan.value = normalizeWeeklyPlan(response.data.plan)
@@ -465,10 +465,18 @@ export const useConfigStore = defineStore('config', () => {
     if (!maa_weekly_plan_active.value) {
       return
     }
-    weeklyPlanSaveRequest = update_weekly_plan_active(
-      maa_weekly_plan_active.value,
-      maa_weekly_plan.value
-    )
+    // 同一方案的保存按编辑顺序提交。响应到达时用户可能又勾选了关卡，
+    // 只有显式切换方案才用服务器返回的周计划和库存规则替换草稿。
+    const active = maa_weekly_plan_active.value
+    const plan = normalizeWeeklyPlan(maa_weekly_plan.value)
+    weeklyPlanSaveRequest = weeklyPlanSaveRequest
+      .catch(() => {})
+      .then(async () => {
+        if (active !== maa_weekly_plan_active.value) return
+        const { data } = await postWeeklyPlan(active, plan)
+        if (active === maa_weekly_plan_active.value) applyWeeklyPlanMetadata(data)
+        return data
+      })
     // 定时保存没有等待方。保留原请求的失败状态，供离开页面前的检查使用。
     weeklyPlanSaveRequest.catch((error) => {
       config_save_error.value = error.response?.data?.message || error.message || '周计划保存失败'
@@ -482,6 +490,7 @@ export const useConfigStore = defineStore('config', () => {
       throw new Error('周计划方案不能为空')
     }
 
+    await flushWeeklyPlanSaves()
     await configSaveRequest.catch(() => {})
     syncingWeeklyPlan.value = true
     try {
@@ -1178,13 +1187,21 @@ export const useConfigStore = defineStore('config', () => {
     return configSaveRequest
   }
 
+  async function flushWeeklyPlanSaves() {
+    let pending
+    do {
+      if (weeklyPlanSyncTimer) {
+        clearTimeout(weeklyPlanSyncTimer)
+        weeklyPlanSyncTimer = null
+        sync_active_weekly_plan()
+      }
+      pending = weeklyPlanSaveRequest
+      await pending
+    } while (weeklyPlanSyncTimer || pending !== weeklyPlanSaveRequest)
+  }
+
   async function flush_config_saves() {
-    if (weeklyPlanSyncTimer) {
-      clearTimeout(weeklyPlanSyncTimer)
-      weeklyPlanSyncTimer = null
-      await sync_active_weekly_plan()
-    }
-    await weeklyPlanSaveRequest
+    await flushWeeklyPlanSaves()
     let pending
     do {
       pending = configSaveRequest

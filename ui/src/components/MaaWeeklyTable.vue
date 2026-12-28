@@ -238,6 +238,7 @@ async function applyStageOrder() {
             <tr>
               <td class="select-all-column">
                 <n-checkbox
+                  class="stage-all-days"
                   :checked="selectedDayCount(option.value) === selectableDays(option.value).length"
                   :indeterminate="
                     selectedDayCount(option.value) > 0 &&
@@ -367,6 +368,17 @@ async function applyStageOrder() {
 
 .select-all-column {
   width: 44px;
+}
+
+td.select-all-column {
+  position: relative;
+}
+
+.stage-all-days {
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
 }
 
 .stage-column {

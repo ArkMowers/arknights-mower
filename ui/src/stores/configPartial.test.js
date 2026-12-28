@@ -9,7 +9,9 @@ import { startPhysicalPreparation } from '@/utils/deviceSettings'
 import Email from '@/components/Email.vue'
 import ChatBotSetting from '@/components/ChatBotSetting.vue'
 
-vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
+vi.mock('axios', () => ({
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }
+}))
 let store
 
 afterEach(() => {
@@ -1019,5 +1021,115 @@ describe('growth automation dependency', () => {
     await store.load_config()
     expect(store.enable_mastery).toBe(true)
     expect(store.maa_growth_enable).toBe(true)
+  })
+})
+
+describe('刷理智周计划连续编辑', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    axios.post.mockReset()
+    axios.delete.mockReset()
+  })
+
+  it.each([true, false])('保存中再次勾选，第一次为全选 %s', async (allDays) => {
+    await setup()
+    vi.useFakeTimers()
+    const pending = Promise.withResolvers()
+    axios.post.mockImplementationOnce(() => pending.promise)
+    axios.post.mockImplementationOnce(async (url, body) => ({ data: body }))
+    const days = store.maa_weekly_plan
+    for (const day of allDays ? days : days.slice(0, 1)) day.stage = ['1-7']
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(250)
+    const first = axios.post.mock.calls[0][1]
+    if (allDays) days[1].stage = []
+    else for (const day of days) day.stage = ['1-7']
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(axios.post).toHaveBeenCalledTimes(1)
+    pending.resolve({ data: first })
+    await store.flush_config_saves()
+    const expected = days.map((_, i) => (allDays && i === 1 ? [] : ['1-7']))
+    expect(store.maa_weekly_plan.map((d) => d.stage)).toEqual(expected)
+    expect(axios.post).toHaveBeenCalledTimes(2)
+    expect(axios.post.mock.lastCall[1].plan.map((d) => d.stage)).toEqual(expected)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(axios.post).toHaveBeenCalledTimes(2)
+  })
+
+  it('等待保存期间继续编辑，最后一次提交保留新关卡和库存设置', async () => {
+    await setup()
+    const entered = Promise.withResolvers()
+    const pending = Promise.withResolvers()
+    axios.post.mockImplementationOnce((url, body) => {
+      entered.resolve(body)
+      return pending.promise
+    })
+    axios.post.mockImplementationOnce(async (url, body) => ({ data: body }))
+    store.maa_weekly_plan[0].stage = ['1-7']
+    await nextTick()
+    const flush = store.flush_config_saves()
+    const first = await entered.promise
+    store.maa_weekly_plan[0].stage = []
+    store.maa_stage_inventory_enable = true
+    await nextTick()
+    pending.resolve({ data: first })
+    await flush
+    expect(store.maa_stage_inventory_enable).toBe(true)
+    expect(store.maa_weekly_plan[0].stage).toEqual([])
+    expect(axios.post).toHaveBeenCalledTimes(2)
+    expect(axios.post.mock.lastCall[1].plan[0].stage).toEqual([])
+    expect(axios.post.mock.lastCall[1].inventory_config.enabled).toBe(true)
+  })
+
+  it('切换方案前保存尚在防抖期的修改，不把旧方案写回', async () => {
+    await setup()
+    vi.useFakeTimers()
+    axios.post.mockImplementation(async (url, body) => ({ data: { plan: [], ...body } }))
+    store.maa_weekly_plan[0].stage = ['1-7']
+    await nextTick()
+    await store.update_weekly_plan_active('常规')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(axios.post.mock.calls.map(([, body]) => body.active)).toEqual(['默认', '常规'])
+    expect(axios.post.mock.calls[0][1].plan[0].stage).toEqual(['1-7'])
+    expect(store.maa_weekly_plan_active).toBe('常规')
+    expect(store.maa_weekly_plan[0].stage).toEqual([])
+  })
+
+  it('删除当前方案前等最后一次保存完成，删除后不再写回', async () => {
+    await setup()
+    vi.useFakeTimers()
+    const pending = Promise.withResolvers()
+    axios.post.mockImplementationOnce(() => pending.promise)
+    axios.delete.mockResolvedValueOnce({ data: { active: '常规', plan: [] } })
+    store.maa_weekly_plan[0].stage = ['LS-6']
+    await nextTick()
+    const deleting = store.delete_weekly_plan('默认')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(axios.post).toHaveBeenCalledTimes(1)
+    expect(axios.delete).not.toHaveBeenCalled()
+    const saved = axios.post.mock.lastCall[1]
+    expect(saved.plan[0].stage).toEqual(['LS-6'])
+    pending.resolve({ data: saved })
+    await deleting
+    await vi.advanceTimersByTimeAsync(500)
+    expect(axios.delete).toHaveBeenCalledTimes(1)
+    expect(axios.post).toHaveBeenCalledTimes(1)
+    expect(store.maa_weekly_plan_active).toBe('常规')
+    expect(store.maa_weekly_plan[0].stage).toEqual([])
+  })
+
+  it('源方案保存失败时保留原选择并阻止切换', async () => {
+    await setup()
+    const error = new Error('周计划保存失败')
+    axios.post.mockRejectedValueOnce(error)
+    store.maa_weekly_plan[0].stage = ['LS-6']
+    await nextTick()
+    await expect(store.update_weekly_plan_active('常规')).rejects.toBe(error)
+    expect(axios.post).toHaveBeenCalledTimes(1)
+    expect(axios.post.mock.lastCall[1].active).toBe('默认')
+    expect(store.config_save_error).toBe(error.message)
+    expect(store.maa_weekly_plan_active).toBe('默认')
+    expect(store.maa_weekly_plan[0].stage).toEqual(['LS-6'])
   })
 })

@@ -25,6 +25,7 @@ defineEmits(['toggle'])
 
 <style scoped lang="scss">
 .weekly-plan-day-cell {
+  position: relative;
   height: 40px;
 }
 
@@ -40,21 +41,18 @@ defineEmits(['toggle'])
 }
 
 .weekly-plan-day-cell button {
-  display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  min-height: 40px;
+  height: 100%;
   padding: 0;
   border: 0;
   color: inherit;
   background: transparent;
   cursor: pointer;
-  transition-property: transform, background-color;
+  transition-property: background-color;
   transition-duration: 120ms;
   transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
-
-  &:active:not(:disabled) {
-    transform: scale(0.96);
-  }
 
   &:hover:not(:disabled) {
     background: var(--mower-control-hover);
