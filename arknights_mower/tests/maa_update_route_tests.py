@@ -136,9 +136,12 @@ class TestMaaUpdateRoutes(unittest.TestCase):
         self.temp.cleanup()
 
     def test_maa_updates_reuse_check_after_maa_activity_ends(self):
+        from arknights_mower import __main__ as main
+
         with (
             patch.object(server, "__system__", "darwin"),
             patch.object(server, "mower_thread", Mock(is_alive=lambda: True)),
+            patch.object(main, "base_scheduler", SimpleNamespace(sleeping=False)),
             patch.object(server, "active_job", return_value=False),
             patch(
                 "arknights_mower.utils.maa_update.has_maa_installation",
@@ -196,6 +199,7 @@ class TestMaaUpdateRoutes(unittest.TestCase):
                 server.maa_check_job,
                 status="idle" if future is None else "running",
                 result=future,
+                message="" if future is None else "正在测试……",
             ),
             patch(
                 "arknights_mower.utils.maa_backup.maa_in_use",
