@@ -42,6 +42,8 @@ def measured_recovery_mood(op):
     """推算值可以安排复查，离宿和交接只认实际读到的心情。"""
     if (
         op is None
+        # 意外离宿会清除实读时间，心情模型仍可能返回估值。
+        or op.time_stamp is None
         or op.mood_is_prediction
         or not 0 <= op.mood <= 24
         or not has_resting_mood(op)

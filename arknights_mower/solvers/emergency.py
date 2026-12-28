@@ -574,7 +574,7 @@ class EmergencyRecoveryMixin:
                 projection = native_opportunity(trial, required, now, current_only=True)
                 if (
                     projection.opportunity is not None
-                    and not trial._emergency_handoff_feasible({})
+                    and not trial._emergency_handoff_feasible({}, admission=True)
                 ):
                     projection = NativeProjection(None, True, "normal_handoff_blocked")
         else:
@@ -2716,18 +2716,23 @@ class EmergencyRecoveryMixin:
                     if saved is not None and bed.name == saved[0] and bed.time is None:
                         bed.time = saved[1]
 
-    def _emergency_handoff_feasible(self, plan):
+    def _emergency_handoff_feasible(self, plan, *, admission=False):
+        def has_reading(op):
+            # 准入预演沿用普通轮休的判断，实际交接须核实每个岗位的实读。
+            if admission:
+                return has_resting_mood(op) and not op.mood_is_prediction
+            return measured_recovery_mood(op) is not None
+
         state = self.emergency_state
         data = self.op_data.project_arrangements([plan])
         # 当前正常岗位覆盖即可交接，后续轮休由正常调度处理。
-        feasible = True
         for name in primary_names(data):
             op = data.operators[name]
             if data._can_standby(op):
                 continue
+            if not has_reading(op):
+                return False
             if op.is_resting():
-                if not has_resting_mood(op) or op.mood_is_prediction:
-                    return False
                 if any(
                     not (member := data.operators[other]).room.startswith("dorm")
                     and member.is_working()
@@ -2739,8 +2744,7 @@ class EmergencyRecoveryMixin:
                 if (
                     occupant is None
                     or occupant.name not in data.replacement_candidates(op)
-                    or not has_resting_mood(occupant)
-                    or occupant.mood_is_prediction
+                    or not has_reading(occupant)
                     or data.replacement_exhausted(occupant.name, operator=op)
                 ):
                     return False
@@ -2752,21 +2756,15 @@ class EmergencyRecoveryMixin:
                 and actual.is_working()
                 and (actual.current_room, actual.current_index) == (op.room, op.index)
             )
-            if (
-                not has_resting_mood(op)
-                or op.mood_is_prediction
-                or op.mood
-                < (
-                    data.resting_mood_threshold(op)
-                    if returned
-                    else op.upper_limit
-                    if op.rest_in_full
-                    else state["targets"].get(name, recovery_target(data, name)[0])
-                )
+            if op.mood < (
+                data.resting_mood_threshold(op)
+                if returned
+                else op.upper_limit
+                if op.rest_in_full
+                else state["targets"].get(name, recovery_target(data, name)[0])
             ):
-                feasible = False
-                break
-        return feasible
+                return False
+        return True
 
     def _emergency_handoff_needs_detail(self, room, reading):
         """交接复查时，总览整数无法判定已回岗主班是否达到下班线才进房精读。"""

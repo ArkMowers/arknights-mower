@@ -2972,6 +2972,31 @@ def test_current_coverage_exit_retains_measured_and_replacement_checks(solver, i
     assert not solver._emergency_handoff_feasible(plan)
 
 
+@pytest.mark.parametrize("name", [PRIMARY[1], PRIMARY[0], COVERS[0]])
+def test_final_handoff_requires_current_readings_even_with_a_live_model(
+    solver, monkeypatch, name
+):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    state = make_episode(solver)
+    data = solver.op_data
+    data.operators[PRIMARY[0]].mood = 8
+    solver.op_data = data.project_arrangements([state["rescue_plan"]])
+    plan = solver._emergency_resting_handoff({})
+    assert plan is not None
+    data = solver.op_data = solver.op_data.project_arrangements([plan])
+    data._projection_now = NOW
+    enable(data, NOW, monkeypatch)
+    assert solver._emergency_handoff_feasible({})
+
+    # 实际交接不能借用模型补足回班主班、留宿主班或在岗替班的失效读数。
+    op = data.operators[name]
+    op.time_stamp = None
+    assert data.calculated_mood(name, NOW) is not None
+    assert solver._emergency_handoff_feasible({}, admission=True)
+    assert not solver._emergency_handoff_feasible({})
+
+
 def test_recovery_reopens_beds_for_overestimated_ready_members(solver, monkeypatch):
     from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
 
@@ -3003,6 +3028,52 @@ def test_recovery_reopens_beds_for_overestimated_ready_members(solver, monkeypat
     assert set(PRIMARY) <= assigned
     assert all(data.operators[name].mood == 15 for name in PRIMARY)
     assert not solver._emergency_ready()
+
+
+@pytest.mark.parametrize("deliberate", [True, False])
+def test_recovery_rechecks_unexpected_departure_with_a_live_model(
+    solver, monkeypatch, deliberate
+):
+    from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
+
+    state = make_episode(solver)
+    data = solver.op_data = solver.op_data.project_arrangements([state["rescue_plan"]])
+    data.config.resting_threshold = 0.7
+    # 保持另一岗缺少可用替班，下一轮仍需在救急表内分床。
+    data.operators[COVERS[1]].mood = 0
+    for name in PRIMARY:
+        data.operators[name].mood = 15
+    room = "dormitory_1"
+    op = data.operators[PRIMARY[0]]
+    data.update_detail(op.name, 20, room, 2, True)
+    enable(data, NOW, monkeypatch)
+    data.mood_model.observe(op.name, 12, NOW)
+
+    after = data.get_current_room(room, True)
+    after[2] = ""
+    if deliberate:
+        solver.task = SchedulerTask(
+            task_plan={room: after},
+            task_type=TaskTypes.RELEASE_DORM,
+            meta_data=op.name,
+        )
+    solver._reconcile_room_observation(room, [{"agent": n} for n in after])
+    assert op.current_room == "" and op.mood == 20 and not op.mood_is_prediction
+    assert (op.time_stamp is not None) == deliberate
+    assert data.calculated_mood(op.name, NOW) == pytest.approx(12)
+    state["ready_members"] = [op.name]
+    state["observed_at"] = state["next_read"] = NOW
+    solver._emergency_sync_reservations()
+    release, solver.task = solver.task, None
+    solver._emergency_tick(completed_task=release)
+    assigned = any(
+        op.name in row
+        for task in solver.tasks
+        if getattr(task, "emergency_dorm", False)
+        for row in task.plan.values()
+    )
+    assert (op.name in state["ready_members"]) == deliberate
+    assert assigned != deliberate
 
 
 def setup_estimated_cap(solver, monkeypatch, full, source="measured"):
