@@ -1,5 +1,6 @@
 """Run the preset commands against offline MuMu frames and input sessions."""
 
+import ctypes
 import json
 import os
 import shlex
@@ -18,7 +19,7 @@ import pytest
 
 from arknights_mower.tests.device_mumu_app_tests import GAME, profile
 from arknights_mower.utils import maa_bridge as bridge
-from arknights_mower.utils import maa_check
+from arknights_mower.utils import maa_bridge_client, maa_check
 from arknights_mower.utils.device.capture_time import CaptureRequest
 from arknights_mower.utils.device.mumu12ipc import capture, input
 
@@ -91,6 +92,35 @@ def test_preset_isolates_screen_input_and_android_user(index, user, sessions):
     assert not server._thread.is_alive()
 
 
+def test_frame_check_reads_one_snapshot_during_capture():
+    class RefreshingBridge(bridge.MuMuBridge):
+        @property
+        def _mumu_frame(self):
+            return next(frames)
+
+    frames = iter([SimpleNamespace(display_id=37), None])
+    server = object.__new__(RefreshingBridge)
+    assert server.has_frame
+    assert not server.has_frame
+
+
+@pytest.mark.parametrize("handle", [None, ctypes.c_void_p(-1).value])
+def test_windowed_helper_rejects_missing_stdout(handle, monkeypatch):
+    kernel = Mock()
+    kernel.GetStdHandle.return_value = handle
+    crt = Mock()
+    with closing(bridge.MuMuBridge(profile())) as server:
+        monkeypatch.setenv("MOWER_MAA_BRIDGE", server.endpoint)
+        monkeypatch.setattr(
+            ctypes, "windll", SimpleNamespace(kernel32=kernel), raising=False
+        )
+        monkeypatch.setitem(sys.modules, "msvcrt", crt)
+        monkeypatch.setattr(sys, "stdout", None)
+        assert maa_bridge_client.main(["devices"]) == 1
+    kernel.GetStdHandle.assert_called_once_with(-11)
+    crt.open_osfhandle.assert_not_called()
+
+
 def test_credentials_are_private_and_check_cannot_touch(sessions):
     frames, touch = sessions
     with closing(bridge.MuMuBridge(profile())) as server:
@@ -153,7 +183,9 @@ def test_changed_selection_cannot_reuse_active_session():
 def test_selected_connection_test_uses_private_overlay(tmp_path, monkeypatch, sessions):
     (tmp_path / "resource").mkdir()
     original = tmp_path / "resource/config.json"
-    original.write_text('{"options": {}, "connection": []}')
+    original.write_text(
+        '{"options": {"adbSwipeXDistanceMultiplier": 0.8}, "connection": []}'
+    )
     conf = SimpleNamespace(
         device=profile(0),
         maa_path=str(tmp_path),
@@ -176,10 +208,11 @@ def test_selected_connection_test_uses_private_overlay(tmp_path, monkeypatch, se
     def load(path):
         resource = tmp_path / path.decode() / "resource/config.json"
         overlays.append(resource)
-        assert (
-            json.loads(resource.read_text())["connection"][0]["configName"]
-            == "MowerBridge"
-        )
+        config = json.loads(resource.read_text())
+        assert config["connection"][0]["configName"] == "MowerBridge"
+        assert config["options"]["adbSwipeXDistanceMultiplier"] == 1.0
+        assert config["options"]["adbSwipeDurationMultiplier"] == 1.0
+        assert config["options"]["adbExtraSwipeDuration"] == -1
         return True
 
     sdk._Asst__lib.AsstLoadResource.side_effect = load
@@ -204,6 +237,10 @@ def test_selected_connection_test_uses_private_overlay(tmp_path, monkeypatch, se
     ]
     assert len(overlays) == 1 and not overlays[0].exists()
     assert json.loads(original.read_text())["connection"] == []
+    assert (
+        json.loads(original.read_text())["options"]["adbSwipeXDistanceMultiplier"]
+        == 0.8
+    )
     sessions[0].close.assert_called_once()
 
 

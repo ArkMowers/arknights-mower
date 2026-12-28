@@ -92,7 +92,8 @@ def load_preset(asst_type, paths):
     resource = Path(paths["path"]) / "resource" / "config.json"
     config = json.loads(resource.read_text(encoding="utf-8-sig"))
     config["connection"] = [connection_preset()]
-    # MuMu IPC accepts milliseconds directly, without ADB's swipe compensation.
+    # MuMu IPC accepts the original swipe coordinates and duration.
+    config["options"]["adbSwipeXDistanceMultiplier"] = 1.0
     config["options"]["adbSwipeDurationMultiplier"] = 1.0
     config["options"]["adbExtraSwipeDuration"] = -1
     with tempfile.TemporaryDirectory(dir=paths["user_dir"]) as directory:
@@ -142,7 +143,8 @@ class MuMuBridge:
 
     @property
     def has_frame(self):
-        return self._mumu_frame is not None and bool(self._mumu_frame.display_id)
+        frame = self._mumu_frame
+        return frame is not None and bool(frame.display_id)
 
     def close(self):
         self._closed.set()

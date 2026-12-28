@@ -39,7 +39,10 @@ def _run(args):
 
         get_handle = ctypes.windll.kernel32.GetStdHandle
         get_handle.restype = ctypes.c_void_p
-        fd = msvcrt.open_osfhandle(get_handle(-11), os.O_BINARY | os.O_WRONLY)
+        handle = get_handle(-11)
+        if not handle or handle == ctypes.c_void_p(-1).value:
+            return 1
+        fd = msvcrt.open_osfhandle(handle, os.O_BINARY | os.O_WRONLY)
         with os.fdopen(fd, "wb") as output:
             output.write(data)
     return 0
