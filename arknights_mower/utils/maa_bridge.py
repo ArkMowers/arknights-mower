@@ -26,6 +26,19 @@ PRESET = "MowerBridge"
 CONNECTION = (r"?:\MowerBridge\no-adb.exe", "mower-bridge", PRESET)
 
 
+def _same_adb(left, right):
+    if left == right:
+        return True
+    if not left or not right:
+        return False
+    from arknights_mower.utils.path import resolve_config_path
+
+    return (
+        Path(resolve_config_path(left)).resolve()
+        == Path(resolve_config_path(right)).resolve()
+    )
+
+
 def selected_profile(conf, device=None):
     profile = getattr(conf, "device", None)
     active = getattr(device, "profile", None)
@@ -36,8 +49,25 @@ def selected_profile(conf, device=None):
             return None
         if profile is None:
             raise RuntimeError("请先配置 Mower 设备。")
-    if device is not None and (
-        active is None
+    if device is None:
+        return profile
+    if active is None:
+        raise RuntimeError("设备选择已变化，请重新连接设备。")
+
+    # Preflight can resolve a portable ADB path or discover a new serial.
+    # Compare the user's selections separately from the verified transport.
+    control = getattr(device, "session_control", None)
+    if control is not None:
+        adb_path, serial = control.bound_transport(device)
+        if device.client.device_id != active.last_serial or not _same_adb(
+            device.client.adb_bin, active.adb_path
+        ):
+            raise RuntimeError("设备会话已变化，请重新连接设备。")
+    else:
+        adb_path, serial = active.adb_path, active.last_serial
+    if (
+        profile.last_serial.strip() != serial.strip()
+        or not _same_adb(profile.adb_path, adb_path)
         or any(
             getattr(active, key) != getattr(profile, key)
             for key in (
@@ -46,8 +76,9 @@ def selected_profile(conf, device=None):
                 "installation_path",
                 "manager_path",
                 "instance_uuid",
-                "last_serial",
-                "adb_path",
+                "config_path",
+                "topology_fingerprint",
+                "mumu_manual_serial",
                 "game_package",
                 "mumu_app_index",
                 "screenshot_backend",
@@ -56,7 +87,7 @@ def selected_profile(conf, device=None):
         )
     ):
         raise RuntimeError("设备选择已变化，请重新连接设备。")
-    return profile
+    return active
 
 
 def helper_command():
@@ -211,7 +242,7 @@ class MowerBridge:
         def remaining():
             seconds = deadline - time.monotonic()
             if self._closed.is_set() or seconds <= 0:
-                raise TimeoutError("MuMu 分身中继已关闭或超时")
+                raise TimeoutError("MowerBridge 已关闭或超时")
             return seconds
 
         try:

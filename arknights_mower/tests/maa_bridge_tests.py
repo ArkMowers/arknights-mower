@@ -24,6 +24,7 @@ from arknights_mower.utils import maa_bridge_client, maa_check
 from arknights_mower.utils.config.device_profile import DeviceProfile
 from arknights_mower.utils.device.capture_time import CaptureRequest
 from arknights_mower.utils.device.mumu12ipc import capture, input
+from arknights_mower.utils.device.preflight_io import ProductionPreflightIO
 
 
 @pytest.fixture
@@ -185,12 +186,86 @@ def test_changed_selection_cannot_reuse_active_session():
             )
 
 
+def test_bridge_tracks_verified_transport_without_rewriting_saved_selection(
+    monkeypatch,
+):
+    from arknights_mower.tests.device_session_tests import (
+        ADB,
+        Clock,
+        Preflight,
+        Simulator,
+    )
+    from arknights_mower.utils.config.conf import Conf
+    from arknights_mower.utils.device.application import DeviceControl
+    from arknights_mower.utils.device.session import DeviceSession
+
+    saved = profile(2)
+    saved.adb_path = ""
+    conf = Conf(device=saved)
+    adb, simulator = ADB(), Simulator()
+    serial = "127.0.0.1:16416"
+    simulator.state, simulator.serial = "running", serial
+    adb.rows, adb.boot = [(serial, "device")], "1"
+    adapter = Mock()
+    adapter.open_verified.side_effect = lambda runtime, result: SimpleNamespace(
+        profile=runtime.device,
+        device_id=result.serial,
+        close=Mock(),
+        client=SimpleNamespace(adb_bin=result.adb_path, device_id=result.serial),
+    )
+    control = DeviceControl(
+        lambda: conf,
+        adapter,
+        session=DeviceSession(adb, simulator, clock=Clock()),
+        preflight=Preflight(),
+    )
+    monkeypatch.setattr(maa_check.config, "conf", conf)
+    monkeypatch.setattr("arknights_mower.utils.maa_storage.load_options", lambda _: {})
+    with closing(control):
+        device = control.start().unwrap()
+        assert device.profile.last_serial == serial != saved.last_serial
+        assert device.profile.adb_path == "verified-adb"
+        params = maa_check.maa_check_params(device=device)
+        assert params["bridge_profile"] == device.profile.model_dump(mode="json")
+        assert conf.device.last_serial == saved.last_serial
+        assert conf.device.adb_path == ""
+        for key, value in (
+            ("last_serial", "other"),
+            ("adb_path", "other-adb"),
+            ("instance_id", "1"),
+            ("mumu_app_index", 0),
+        ):
+            changed = SimpleNamespace(
+                device=conf.device.model_copy(update={key: value})
+            )
+            with pytest.raises(RuntimeError, match="重新连接"):
+                bridge.selected_profile(changed, device)
+        device.client.device_id = "another-device"
+        with pytest.raises(RuntimeError, match="重新连接"):
+            bridge.selected_profile(conf, device)
+    with pytest.raises(RuntimeError, match="重新连接"):
+        bridge.selected_profile(conf, device)
+
+
+def test_command_timeout_is_not_specific_to_mumu():
+    server = object.__new__(bridge.MowerBridge)
+    server._token = "offline"
+    server._closed = Event()
+    server.error = None
+    channel = Mock()
+    channel.recv.return_value = b"offline capture\n"
+    server._dispatch = Mock(side_effect=lambda args: server._closed.set())
+    server._request(channel)
+    assert "已关闭或超时" in server.error
+    assert "MuMu" not in server.error
+    channel.sendall.assert_not_called()
+
+
 @pytest.mark.parametrize("selected", [True, False])
 def test_selected_connection_test_uses_private_overlay(
     tmp_path, monkeypatch, sessions, selected
 ):
     from arknights_mower.utils.device.preflight import PreflightService
-    from arknights_mower.utils.device.preflight_io import ProductionPreflightIO
 
     preview = Mock(return_value=np.zeros((1080, 1920, 3), np.uint8))
     monkeypatch.setattr(ProductionPreflightIO, "capture_frame", preview)
@@ -324,15 +399,21 @@ Asst.connect = connect
     target_profile = (
         profile(index) if index is not None else DeviceProfile(last_serial="real")
     )
+    saved = target_profile.model_copy(
+        update={"adb_path": "@internal/platform-tools/adb.exe"}
+    )
+    target_profile.adb_path = ProductionPreflightIO().normalize_adb_path(saved.adb_path)
     solver.device = SimpleNamespace(
         profile=target_profile,
         capture_frame=Mock(return_value=np.zeros((1080, 1920, 3), np.uint8)),
         tap=Mock(),
-        client=SimpleNamespace(adb_bin="sdk-adb", device_id="real"),
+        client=SimpleNamespace(
+            adb_bin=target_profile.adb_path, device_id=target_profile.last_serial
+        ),
     )
     solver.update_maa_navigation = Mock()
     conf = SimpleNamespace(
-        device=target_profile.model_copy(),
+        device=saved,
         maa_path=str(target),
         maa_growth_enabled=False,
         maa_touch_option="maatouch",
@@ -347,7 +428,7 @@ Asst.connect = connect
             capture.MuMuCaptureSession.assert_not_called()
             assert conf.maa_conn_preset == "MowerBridge"
         else:
-            capture.MuMuCaptureSession.assert_called_once_with(profile(index))
+            capture.MuMuCaptureSession.assert_called_once_with(target_profile)
             sessions[1].tap.assert_called_once_with(72, 60)
             assert conf.maa_conn_preset == "General"
     finally:
