@@ -114,6 +114,110 @@ class WeeklyPlanInventoryRouteTests(unittest.TestCase):
         self.assertTrue(manager.set_active_plan(manager.DEFAULT_PLAN_KEY))
         return manager
 
+    def test_delete_active_plan_keeps_unrelated_default_schedule(self):
+        manager = self.isolated_weekly_manager()
+        data = {
+            "plans": {"其他": [], "删除": [], "默认": []},
+            "activity_fallbacks": {"默认": "其他"},
+            "activity_fallback_switch_times": {"默认": 250},
+            "activity_switch_bound_ends": {"默认": 300},
+            "activity_switch_bound_events": {"默认": ["act1"]},
+        }
+        manager._write_weekly_plans(data)
+        manager._write_state({"active_weekly_plan": "删除"})
+        response = self.client.delete("/weekly-plans/删除", headers=_headers())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["active"], "其他")
+        saved = manager._read_weekly_plans()
+        for key in data.keys() - {"plans"}:
+            self.assertEqual(saved.get(key), data[key])
+
+    def test_creating_default_consumes_the_implicitly_active_plan_schedule(self):
+        manager = self.isolated_weekly_manager()
+        manager._write_weekly_plans(
+            {
+                "plans": {"活动": [], "常规": []},
+                "activity_fallbacks": {"活动": "常规"},
+                "activity_fallback_switch_times": {"活动": 250},
+            }
+        )
+        manager._write_state({})
+        self.assertEqual(manager.get_active_plan_key(), "活动")
+        response = self.client.post(
+            "/weekly-plans/active",
+            json={
+                "active": "默认",
+                "plan": [],
+                "create_only": True,
+                "source_plan": "活动",
+            },
+            headers=_headers(),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["activity_fallback_switch_times"], {})
+        self.assertTrue(manager.set_active_plan("活动"))
+        self.assertIsNone(manager.maybe_switch_expired_activity_plan([], now=251))
+
+    def test_invalid_edit_does_not_save_plan_or_source_inventory(self):
+        manager = self.isolated_weekly_manager()
+        before = manager.WEEKLY_PLANS_FILE.read_bytes()
+        state = app_state.STATE_FILE.read_bytes()
+        for invalid in ([{"weekday": "周一", "stage": None}], [None], {}):
+            with self.subTest(plan=invalid):
+                response = self.client.post(
+                    "/weekly-plans/active",
+                    json={
+                        "active": "默认",
+                        "plan": invalid,
+                        "source_inventory_config": {"enabled": True},
+                    },
+                    headers=_headers(),
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(manager.WEEKLY_PLANS_FILE.read_bytes(), before)
+                self.assertEqual(app_state.STATE_FILE.read_bytes(), state)
+
+    def test_switch_write_failure_preserves_both_files_and_runtime(self):
+        manager = self.isolated_weekly_manager()
+        for name, stage in (("常规", "1-7"), ("活动", "ACT-1")):
+            self.assertTrue(
+                manager.create_or_update_plan(
+                    name, [{"weekday": "周一", "stage": [stage]}]
+                )
+            )
+        self.assertTrue(manager.set_activity_fallback("活动", "常规", switch_time=250))
+        before = manager.WEEKLY_PLANS_FILE.read_bytes()
+        state = app_state.STATE_FILE.read_bytes()
+        payload = {
+            "active": "常规",
+            "source_plan": "活动",
+            "source_inventory_config": {"enabled": True},
+        }
+        for method in ("_write_state", "_write_weekly_plans"):
+            with (
+                self.subTest(method=method),
+                patch.object(manager, method, side_effect=OSError("写入失败")),
+            ):
+                response = self.client.post(
+                    "/weekly-plans/active", json=payload, headers=_headers()
+                )
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(config.conf.maa_weekly_plan[0].stage, ["ACT-1"])
+                self.assertEqual(manager.WEEKLY_PLANS_FILE.read_bytes(), before)
+                self.assertEqual(app_state.STATE_FILE.read_bytes(), state)
+        with patch.object(
+            manager, "_write_weekly_plans", wraps=manager._write_weekly_plans
+        ) as save:
+            response = self.client.post(
+                "/weekly-plans/active", json=payload, headers=_headers()
+            )
+            save.assert_called_once()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["activity_fallback_switch_times"], {})
+        self.assertTrue(manager.get_inventory_config("活动")["enabled"])
+        self.assertFalse(config.conf.maa_stage_inventory_enable)
+        self.assertEqual(config.conf.maa_weekly_plan[0].stage, ["1-7"])
+
     def switch_and_clean_binding(self):
         manager = self.isolated_weekly_manager()
         plan = [{"weekday": "周一", "stage": ["DS-7"]}]
@@ -347,11 +451,12 @@ class WeeklyPlanInventoryRouteTests(unittest.TestCase):
                     self.assertEqual(response.get_json()["active"], "常规")
                     self.assertEqual(response.get_json()["plan"], plan)
                     self.assertEqual(response.get_json()["inventory_config"], inventory)
-                    self.manager.set_inventory_config.assert_called_once_with(
-                        "活动", inventory
-                    )
+                    self.manager.set_inventory_config.assert_not_called()
                     self.manager.create_or_update_plan.assert_called_once_with(
-                        "常规", plan, inventory_config=inventory
+                        "常规",
+                        plan,
+                        inventory_config=inventory,
+                        source_inventory_config=inventory,
                     )
 
     def test_switch_plan_saves_source_rules_and_returns_target_rules(self):
@@ -376,8 +481,10 @@ class WeeklyPlanInventoryRouteTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.manager.set_inventory_config.assert_called_once_with("活动", source)
-        self.manager.set_active_plan.assert_called_once_with("常规")
+        self.manager.set_inventory_config.assert_not_called()
+        self.manager.set_active_plan.assert_called_once_with(
+            "常规", source_inventory_config=source
+        )
         self.assertEqual(response.get_json()["inventory_config"], target)
 
     def test_conf_partial_inventory_edit_keeps_other_rules_for_that_plan(self):

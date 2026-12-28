@@ -288,9 +288,11 @@ async function handleFallbackTime(value) {
       v-if="hasFallbackTarget"
       label="切换时间"
       :hint="
-        fallbackTimeIsCustom ? '自定时间；清空后恢复活动结束时间' : '默认为活动关卡最晚的结束时间'
+        fallbackTimeIsCustom
+          ? '切到其他方案后清除自定时间，切回时按活动结束时间计算'
+          : '默认为活动关卡最晚的结束时间'
       "
-      help="按本机时区显示；实际切换使用活动时间戳，并用已获取的服务器时间校正本机时间误差。"
+      help="手动切换或商店兑换完成后提前切换也会清除自定时间。手动清空时间可恢复活动结束时间。按本机时区显示，实际切换时使用服务器时间校正本机时间误差。"
     >
       <n-date-picker
         :value="fallbackTime"

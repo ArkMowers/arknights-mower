@@ -5456,7 +5456,9 @@ def update_active_weekly_plan():
 
         manager = get_weekly_plan_manager()
         plan_options = {}
-        if "inventory_config" in req:
+        if "source_inventory_config" in req:
+            plan_options["source_inventory_config"] = req["source_inventory_config"]
+        if plan_data is not None and "inventory_config" in req:
             plan_options["inventory_config"] = req["inventory_config"]
         if create_only:
             # 配置请求锁覆盖名称核对与后续写入。
@@ -5466,8 +5468,6 @@ def update_active_weekly_plan():
                     "message": "同名方案已存在",
                 }, 409
             plan_options["create_only"] = True
-            if "source_inventory_config" in req:
-                plan_options["source_inventory_config"] = req["source_inventory_config"]
 
         # 在写入任一方案前检查两份草稿，防止自动切换后旧页面覆盖目标方案。
         source = manager.get_active_plan_key()
@@ -5486,19 +5486,13 @@ def update_active_weekly_plan():
                 "binding_revision"
             ):
                 return _weekly_plan_conflict()
-        if (
-            not create_only
-            and "source_inventory_config" in req
-            and not manager.set_inventory_config(source, req["source_inventory_config"])
-        ):
-            return {"error": "Invalid source plan inventory config"}, 400
-
         if plan_data is not None:
             if not manager.create_or_update_plan(active_key, plan_data, **plan_options):
                 return {"error": f"Failed to create or update plan '{active_key}'"}, 400
-        else:
-            if not manager.set_active_plan(active_key):
+        elif not manager.set_active_plan(active_key, **plan_options):
+            if active_key not in manager.get_plans():
                 return {"error": f"Plan '{active_key}' not found"}, 404
+            return {"error": "Invalid weekly plan or inventory config"}, 400
 
         new_plan = manager.get_plan(active_key) or []
         return {

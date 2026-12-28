@@ -433,6 +433,9 @@ def test_real_daily_dispatch_switches_only_on_confirmed_finite_completion(
     )
     switched = result in ("success", "short-success")
     assert manager.get_active_plan_key() == ("常规" if switched else "活动")
+    assert manager.get_activity_fallback_switch_times() == (
+        {} if switched else {"活动": 180}
+    )
     if switched:
         assert base_schedule.config.conf.maa_weekly_plan[0].stage == ["1-7"]
     assert scheduler.last_execution["maa"] is not None

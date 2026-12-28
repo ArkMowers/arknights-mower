@@ -417,6 +417,66 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             self.assertEqual(result["switch_ts"], 100)
             self.assertEqual(state["active_weekly_plan"], "常规")
 
+    def test_manual_switch_consumes_only_the_departing_plan_schedule(self):
+        with self.automatic_switch_fixture(switch_time=250) as (path, state, data, _):
+            data["activity_fallbacks"]["常规"] = "活动"
+            data["activity_fallback_switch_times"]["常规"] = 350
+            data["activity_switch_bound_ends"] = {"活动": 300, "常规": 400}
+            data["activity_switch_bound_events"] = {"活动": ["OLD"], "常规": ["NEW"]}
+            self.manager._write_weekly_plans(data)
+
+            self.assertTrue(self.manager.set_active_plan("活动"))
+            self.assertFalse(self.manager.set_active_plan("不存在"))
+            self.assertEqual(state["active_weekly_plan"], "活动")
+            self.assertEqual(yaml.safe_load(path.read_text()), data)
+            self.assertTrue(self.manager.set_active_plan("常规"))
+            saved = yaml.safe_load(path.read_text())
+            self.assertEqual(saved["activity_fallback_switch_times"], {"常规": 350})
+            self.assertEqual(saved["activity_switch_bound_ends"], {"常规": 400})
+            self.assertEqual(saved["activity_switch_bound_events"], {"常规": ["NEW"]})
+            self.assertEqual(saved["activity_fallbacks"], data["activity_fallbacks"])
+            self.assertEqual(saved["plans"], data["plans"])
+
+    def test_custom_switch_does_not_fire_again_after_reselection(self):
+        stages = [_activity_stage("ACT-1", 200), _activity_stage("NEXT-1", 300)]
+        for switch in (150, 250, 350):
+            with (
+                self.subTest(switch=switch),
+                self.automatic_switch_fixture(switch_time=switch) as (_, state, _, _),
+            ):
+                result = self.manager.maybe_switch_expired_activity_plan(stages, switch)
+                self.assertEqual(result["target"], "常规")
+                self.assertEqual(self.manager.get_activity_fallback_switch_times(), {})
+                self.assertTrue(self.manager.set_active_plan("活动"))
+                self.assertIsNone(
+                    self.manager.maybe_switch_expired_activity_plan(stages, switch + 1)
+                )
+                self.assertEqual(state["active_weekly_plan"], "活动")
+                if switch < 300:
+                    result = self.manager.maybe_switch_expired_activity_plan(
+                        stages, 300
+                    )
+                    self.assertEqual(result["switch_ts"], 300)
+
+    def test_expired_activity_does_not_restore_invalid_custom_time(self):
+        with self.automatic_switch_fixture() as (path, state, data, _):
+            data["activity_fallback_switch_times"] = {"活动": 0}
+            data["activity_switch_bound_ends"] = {"活动": 200}
+            self.manager._write_weekly_plans(data)
+            with patch.object(
+                self.manager,
+                "_write_weekly_plans",
+                wraps=self.manager._write_weekly_plans,
+            ) as write:
+                self.manager.maybe_switch_expired_activity_plan(
+                    [_activity_stage("ACT-1", 200)], now=201
+                )
+            self.assertEqual(state["active_weekly_plan"], "常规")
+            saved = yaml.safe_load(path.read_text())
+            self.assertNotIn("activity_fallback_switch_times", saved)
+            self.assertNotIn("activity_switch_bound_ends", saved)
+            write.assert_called_once()
+
     def test_early_custom_switch_preserves_still_open_activity(self):
         with self.automatic_switch_fixture(switch_time=150) as (
             path,
@@ -481,21 +541,21 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             self.assertEqual(saved["inventory_configs"], inventories)
 
     def test_failed_target_switch_keeps_source_selections(self):
-        with self.automatic_switch_fixture() as (path, state, original, config):
-            with patch.object(self.manager, "set_active_plan", return_value=False):
-                self.assertIsNone(
-                    self.manager.maybe_switch_expired_activity_plan(
-                        stages=[_activity_stage("ACT-1", 200)], now=201
-                    )
+        with self.automatic_switch_fixture(switch_time=201) as (
+            path,
+            state,
+            original,
+            config,
+        ):
+            original["plans"]["常规"][0]["stage"] = None
+            self.manager._write_weekly_plans(original)
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(
+                    stages=[_activity_stage("ACT-1", 200)], now=201
                 )
-            self.assertEqual(
-                yaml.safe_load(path.read_text())["plans"], original["plans"]
             )
             self.assertEqual(state["active_weekly_plan"], "活动")
-            self.assertEqual(
-                yaml.safe_load(path.read_text())["inventory_configs"],
-                original["inventory_configs"],
-            )
+            self.assertEqual(yaml.safe_load(path.read_text()), original)
 
     def test_removing_last_activity_clears_its_deadline_after_restart(self):
         with self.automatic_switch_fixture() as (path, state, _, _):
@@ -684,120 +744,56 @@ class WeeklyPlanManagerTests(unittest.TestCase):
         self.assertEqual(data["activity_stage_end_times"], {"活动": {"ACT-1": 200}})
 
     def test_switches_to_bound_plan_after_activity_ends(self):
-        plan = [{"weekday": "周一", "stage": ["ACT-1"]}]
-        with (
-            patch.object(self.manager, "get_active_plan_key", return_value="活动"),
-            patch.object(
-                self.manager,
-                "get_activity_fallbacks",
-                return_value={"活动": "常规"},
-            ),
-            patch.object(self.manager, "get_plan", return_value=plan),
-            patch.object(self.manager, "_read_weekly_plans", return_value={}),
-            patch.object(self.manager, "_write_weekly_plans"),
-            patch.object(
-                self.manager, "get_activity_fallback_switch_times", return_value={}
-            ),
-            patch.object(self.manager, "set_active_plan", return_value=True) as switch,
-        ):
+        with self.automatic_switch_fixture() as (_, state, _, _):
             result = self.manager.maybe_switch_expired_activity_plan(
-                stages=[_activity_stage("ACT-1", 200)],
-                now=200,
+                stages=[_activity_stage("ACT-1", 200)], now=200
             )
-
-        switch.assert_called_once_with("常规")
-        self.assertEqual(
-            result,
-            {
-                "source": "活动",
-                "target": "常规",
-                "activity_end_ts": 200,
-                "switch_ts": 200,
-            },
-        )
+            self.assertEqual(state["active_weekly_plan"], "常规")
+            self.assertEqual(
+                result,
+                {
+                    "source": "活动",
+                    "target": "常规",
+                    "activity_end_ts": 200,
+                    "switch_ts": 200,
+                },
+            )
 
     def test_keeps_activity_plan_before_detected_end_time(self):
-        plan = [{"weekday": "周一", "stage": ["ACT-1"]}]
-        with (
-            patch.object(self.manager, "get_active_plan_key", return_value="活动"),
-            patch.object(
-                self.manager,
-                "get_activity_fallbacks",
-                return_value={"活动": "常规"},
-            ),
-            patch.object(self.manager, "get_plan", return_value=plan),
-            patch.object(self.manager, "_read_weekly_plans", return_value={}),
-            patch.object(self.manager, "_write_weekly_plans"),
-            patch.object(
-                self.manager, "get_activity_fallback_switch_times", return_value={}
-            ),
-            patch.object(self.manager, "set_active_plan", return_value=True) as switch,
-        ):
-            result = self.manager.maybe_switch_expired_activity_plan(
-                stages=[_activity_stage("ACT-1", 200)],
-                now=199,
+        with self.automatic_switch_fixture() as (_, state, _, _):
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(
+                    stages=[_activity_stage("ACT-1", 200)], now=199
+                )
             )
-
-        switch.assert_not_called()
-        self.assertIsNone(result)
+            self.assertEqual(state["active_weekly_plan"], "活动")
 
     def test_uses_saved_end_time_after_activity_leaves_resource_overlay(self):
-        plan = [{"weekday": "周一", "stage": ["ACT-1"]}]
-        with (
-            patch.object(self.manager, "get_active_plan_key", return_value="活动"),
-            patch.object(
-                self.manager,
-                "get_activity_fallbacks",
-                return_value={"活动": "常规"},
-            ),
-            patch.object(self.manager, "get_plan", return_value=plan),
-            patch.object(
-                self.manager,
-                "_read_weekly_plans",
-                return_value={"activity_fallback_end_times": {"活动": 200}},
-            ),
-            patch.object(
-                self.manager, "get_activity_fallback_switch_times", return_value={}
-            ),
-            patch.object(self.manager, "set_active_plan", return_value=True) as switch,
-        ):
+        with self.automatic_switch_fixture() as (path, state, data, _):
+            data["activity_fallback_end_times"] = {"活动": 200}
+            self.manager._write_weekly_plans(data)
             result = self.manager.maybe_switch_expired_activity_plan(stages=[], now=201)
-
-        switch.assert_called_once_with("常规")
-        self.assertEqual(result["activity_end_ts"], 200)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+            self.assertEqual(result["activity_end_ts"], 200)
+            saved = yaml.safe_load(path.read_text())
+            self.assertEqual(saved["plans"], data["plans"])
+            self.assertNotIn("activity_fallback_end_times", saved)
+            self.assertTrue(self.manager.set_active_plan("活动"))
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan([], now=202)
+            )
 
     def test_custom_switch_time_overrides_detected_activity_end(self):
-        plan = [{"weekday": "周一", "stage": ["ACT-1"]}]
-        with (
-            patch.object(self.manager, "get_active_plan_key", return_value="活动"),
-            patch.object(
-                self.manager,
-                "get_activity_fallbacks",
-                return_value={"活动": "常规"},
-            ),
-            patch.object(self.manager, "get_plan", return_value=plan),
-            patch.object(self.manager, "_read_weekly_plans", return_value={}),
-            patch.object(self.manager, "_write_weekly_plans"),
-            patch.object(
-                self.manager,
-                "get_activity_fallback_switch_times",
-                return_value={"活动": 300},
-            ),
-            patch.object(self.manager, "set_active_plan", return_value=True) as switch,
-        ):
-            before = self.manager.maybe_switch_expired_activity_plan(
-                stages=[_activity_stage("ACT-1", 200)],
-                now=250,
+        with self.automatic_switch_fixture(switch_time=300) as (_, state, _, _):
+            stages = [_activity_stage("ACT-1", 200)]
+            self.assertIsNone(
+                self.manager.maybe_switch_expired_activity_plan(stages, now=250)
             )
-            after = self.manager.maybe_switch_expired_activity_plan(
-                stages=[_activity_stage("ACT-1", 200)],
-                now=301,
-            )
-
-        self.assertIsNone(before)
-        switch.assert_called_once_with("常规")
-        self.assertEqual(after["activity_end_ts"], 200)
-        self.assertEqual(after["switch_ts"], 300)
+            self.assertEqual(state["active_weekly_plan"], "活动")
+            result = self.manager.maybe_switch_expired_activity_plan(stages, now=301)
+            self.assertEqual(state["active_weekly_plan"], "常规")
+            self.assertEqual(result["activity_end_ts"], 200)
+            self.assertEqual(result["switch_ts"], 300)
 
     def test_server_clock_offset_corrects_device_time(self):
         from arknights_mower.utils import skland
@@ -812,41 +808,13 @@ class WeeklyPlanManagerTests(unittest.TestCase):
             self.assertEqual(self.manager._current_server_timestamp(), 125)
 
     def test_saved_end_time_switches_persisted_active_plan(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "weekly_plans.yml"
-            path.write_text(
-                yaml.safe_dump(
-                    {
-                        "plans": {
-                            "活动": [{"weekday": "周一", "stage": ["ACT-1"]}],
-                            "常规": [{"weekday": "周一", "stage": ["1-7"]}],
-                        },
-                        "activity_fallbacks": {"活动": "常规"},
-                        "activity_fallback_end_times": {"活动": 200},
-                    },
-                    allow_unicode=True,
-                    sort_keys=False,
-                ),
-                encoding="utf-8",
-            )
-            state = {"active_weekly_plan": "活动"}
-            with (
-                patch.object(WeeklyPlanManager, "WEEKLY_PLANS_FILE", path),
-                patch.object(
-                    self.manager, "_read_state", side_effect=lambda: dict(state)
-                ),
-                patch.object(self.manager, "_write_state", side_effect=state.update),
-                patch.object(
-                    self.manager, "sync_active_plan_to_config", return_value=True
-                ) as sync,
-            ):
-                result = self.manager.maybe_switch_expired_activity_plan(
-                    stages=[], now=201
-                )
-
-            self.assertEqual(state["active_weekly_plan"], "常规")
-            sync.assert_called_once_with("常规")
+        with self.automatic_switch_fixture() as (_, state, data, config):
+            data["activity_fallback_end_times"] = {"活动": 200}
+            self.manager._write_weekly_plans(data)
+            result = self.manager.maybe_switch_expired_activity_plan(stages=[], now=201)
             self.assertEqual(result["target"], "常规")
+            self.assertEqual(state["active_weekly_plan"], "常规")
+            self.assertEqual(config.conf.maa_weekly_plan[0].stage, ["ACT-1", "CE-6"])
 
     def test_activity_fallback_binding_is_persisted_and_can_be_cleared(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -946,33 +914,12 @@ class WeeklyPlanManagerTests(unittest.TestCase):
                 )
 
     def test_plan_update_preserves_cached_end_when_activity_data_disappears(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "weekly_plans.yml"
-            path.write_text(
-                yaml.safe_dump(
-                    {
-                        "plans": {"活动": [], "常规": []},
-                        "activity_fallbacks": {"活动": "常规"},
-                        "activity_fallback_end_times": {"活动": 200},
-                    },
-                    allow_unicode=True,
-                    sort_keys=False,
-                ),
-                encoding="utf-8",
-            )
-            with (
-                patch.object(WeeklyPlanManager, "WEEKLY_PLANS_FILE", path),
-                patch.object(
-                    self.manager,
-                    "_activity_end_ts_for_plan_data",
-                    return_value=None,
-                ),
-                patch.object(self.manager, "set_active_plan", return_value=True),
-            ):
-                self.assertTrue(self.manager.create_or_update_plan("活动", []))
-
+        with self.automatic_switch_fixture() as (path, _, data, _):
+            data["activity_fallback_end_times"] = {"活动": 200}
+            self.manager._write_weekly_plans(data)
+            self.assertTrue(self.manager.create_or_update_plan("活动", []))
             self.assertEqual(
-                yaml.safe_load(path.read_text("utf-8"))["activity_fallback_end_times"],
+                yaml.safe_load(path.read_text())["activity_fallback_end_times"],
                 {"活动": 200},
             )
 

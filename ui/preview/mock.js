@@ -1515,6 +1515,7 @@ export function createPreviewAdapter(data, requests = []) {
         weeklyPlans[key] = clone(body.plan)
         if (body.inventory_config) weeklyPlanInventory[key] = clone(body.inventory_config)
       } else if (!weeklyPlans[key]) fail(config, '方案不存在', 400)
+      if (key !== source) delete weeklyPlanSwitchTimes[source]
       data.config.maa_weekly_plan_active = key
       data.config.maa_weekly_plan = clone(weeklyPlans[key])
       result = {
