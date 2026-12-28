@@ -176,6 +176,7 @@ describe('help text', () => {
 
   it('keeps hover help open while crossing to its links and then closes after the delay', async () => {
     const page = mount()
+    expect(page.trigger().props['data-tip']).toBe('')
     dispatch(page.trigger(), 'onPointerenter')
     await nextTick()
     expect(page.tooltip()).toBeTruthy()

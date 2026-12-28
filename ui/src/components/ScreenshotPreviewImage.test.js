@@ -26,6 +26,8 @@ it('offers a native download for the screenshot alongside the preview controls',
   const html = await renderToString(createSSRApp(ScreenshotPreviewImage, { src: 'blob:frame' }))
 
   expect(html).toMatch(/<a\b[^>]*href="blob:frame"[^>]*\sdownload(?=[\s=>])/)
+  expect(html).toContain('data-tip="下载原图"')
+  expect(html).not.toContain(' title=')
   expect(html).toContain('<button>放大</button>')
   expect(html).toContain('<button>关闭</button>')
   expect(html).not.toContain('默认下载')

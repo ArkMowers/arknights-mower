@@ -22,7 +22,7 @@
             :class="{ 'is-active': activeTab === item.key }"
             aria-haspopup="dialog"
             :aria-label="`${item.label || item.title}，选择页面`"
-            :title="item.label || item.title"
+            :data-tip="item.label || item.title"
             :aria-expanded="openTab === item.key"
             :aria-controls="`${menuId}-${item.key}`"
             @keydown.esc="openTab = null"
@@ -63,7 +63,7 @@
         :class="{ 'is-active': activeTab === item.key }"
         exact-active-class="is-active"
         :aria-label="item.label"
-        :title="item.label"
+        :data-tip="item.label"
       >
         <span class="mobile-tab-bar__icon">
           <n-icon :component="item.icon" aria-hidden="true" />

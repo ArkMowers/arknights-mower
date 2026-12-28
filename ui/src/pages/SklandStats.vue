@@ -964,7 +964,7 @@ onUnmounted(() => {
             size="small"
             :loading="loading"
             aria-label="刷新签到统计"
-            title="刷新签到统计"
+            data-tip="刷新签到统计"
             @click="refreshPage"
           >
             <template #icon>
@@ -1011,7 +1011,7 @@ onUnmounted(() => {
               circle
               size="small"
               aria-label="上个月"
-              title="上个月"
+              data-tip="上个月"
               :disabled="month <= earliestMonth"
               @click="selectMonth(shiftMonth(month, -1))"
             >
@@ -1038,7 +1038,7 @@ onUnmounted(() => {
               circle
               size="small"
               aria-label="下个月"
-              title="下个月"
+              data-tip="下个月"
               :disabled="month >= currentMonth"
               @click="selectMonth(shiftMonth(month, 1))"
             >
@@ -1123,7 +1123,7 @@ onUnmounted(() => {
             <p v-if="sklandProgress || recordedDays != null" class="month-progress">
               <span
                 v-if="sklandProgress"
-                :title="`森空岛记录截至 ${formatDateLong(sklandProgress.date)}`"
+                :data-tip="`森空岛记录截至 ${formatDateLong(sklandProgress.date)}`"
               >
                 <template v-if="sklandProgress.hasDates">
                   森空岛已签到 <strong>{{ number(sklandProgress.claimed) }}</strong> 天
@@ -1305,7 +1305,7 @@ onUnmounted(() => {
               class="stats-mode-button"
               size="small"
               :aria-label="statsModeAction"
-              :title="statsModeAction"
+              :data-tip="statsModeAction"
               :disabled="preferencesDisabled"
               @click="cycleStatsPreset"
             >
@@ -1322,7 +1322,7 @@ onUnmounted(() => {
                 circle
                 size="small"
                 aria-label="上一个统计周期"
-                title="上一个统计周期"
+                data-tip="上一个统计周期"
                 :disabled="preferencesDisabled || !canPageStatsBack"
                 @click="pageStats(-1)"
               >
@@ -1343,7 +1343,7 @@ onUnmounted(() => {
                 circle
                 size="small"
                 aria-label="下一个统计周期"
-                title="下一个统计周期"
+                data-tip="下一个统计周期"
                 :disabled="preferencesDisabled || !canPageStatsForward"
                 @click="pageStats(1)"
               >

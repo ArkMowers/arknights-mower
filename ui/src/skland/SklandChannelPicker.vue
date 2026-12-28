@@ -97,7 +97,7 @@ function chipTitle(channel) {
         class="channel-chip"
         :class="`is-${channel.status}`"
         :aria-pressed="channel.key === selected?.key"
-        :title="chipTitle(channel)"
+        :data-tip="chipTitle(channel)"
         @click="emit('select', channel.key)"
       >
         <span v-if="channel.status === 'failed'" class="channel-chip__dot" aria-hidden="true" />

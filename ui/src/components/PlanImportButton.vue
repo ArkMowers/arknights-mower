@@ -100,7 +100,7 @@ async function uploadPlan(file) {
     @drop.prevent="$event.dataTransfer.files.length && importPlan($event.dataTransfer.files[0])"
   >
     <input ref="input" type="file" hidden @change="fileChanged" />
-    <n-button title="导入排班" :disabled="disabled || busy" @click="importPlan()">
+    <n-button data-tip="导入排班" :disabled="disabled || busy" @click="importPlan()">
       <template #icon>
         <n-icon><document-import /></n-icon>
       </template>

@@ -77,7 +77,7 @@ async function testSign() {
         </thead>
         <tbody>
           <tr v-for="account in skland_info" :key="account.account">
-            <th scope="row" :title="accountSummary(account)">{{ account.account }}</th>
+            <th scope="row" :data-tip="accountSummary(account)">{{ account.account }}</th>
             <td v-for="game in games" :key="game.id">
               <span
                 class="skland-servers"

@@ -184,7 +184,7 @@ onBeforeUnmount(pointerCancel)
           class="mood-drag-handle"
           type="button"
           :aria-label="'拖动或使用方向键调整 ' + group.groupName + ' 的卡片顺序'"
-          title="拖动排序，手机可长按拖动，也可用方向键"
+          data-tip="拖动排序，手机可长按拖动，也可用方向键"
           @pointerdown="pointerStart(group, $event)"
           @keydown="keyboardMove(group, index, $event)"
         >

@@ -17,7 +17,7 @@
         class="app-sidebar__retry"
         :disabled="retrying"
         :aria-label="initialized ? '重试保存侧边栏布局' : '重新加载侧边栏布局'"
-        :title="initialized ? '重试保存侧边栏布局' : '重新加载侧边栏布局'"
+        :data-tip="initialized ? '重试保存侧边栏布局' : '重新加载侧边栏布局'"
         @click="retryPreferences"
       >
         <n-icon :component="ReloadOutline" aria-hidden="true" />
@@ -148,7 +148,7 @@
                           :is="item.to ? SessionLink : item.action ? 'button' : 'a'"
                           v-bind="linkAttrs(item)"
                           class="app-sidebar__link"
-                          :title="collapsed ? undefined : item.label"
+                          :data-tip="collapsed ? undefined : item.label"
                           :aria-describedby="collapsed ? undefined : `${listId}-drag-help`"
                           @pointerdown="prepareActivation"
                           @keydown="prepareActivation"
@@ -223,7 +223,7 @@
           v-bind="linkAttrs(item)"
           class="app-sidebar__link"
           :data-sidebar-item="item.key"
-          :title="collapsed ? undefined : item.label"
+          :data-tip="collapsed ? undefined : item.label"
           @pointerdown="prepareActivation"
           @keydown="prepareActivation"
           @click.capture="guardDragClick"
@@ -271,6 +271,7 @@ import { useHoliday } from '@/composables/holiday'
 import { useSidebarPreferences } from '@/composables/sidebarPreferences'
 import { useCollapsedTips } from '@/composables/useCollapsedTips'
 import { corner } from '@/theme/corner'
+import { tipProps } from '@/utils/hoverTips'
 import { normalizeSortablePreview } from '@/utils/sortablePreview'
 import '@/styles/sidebar.css'
 import '@/styles/drag.css'
@@ -304,7 +305,7 @@ const dropdownTheme = {
   optionPrefixWidthSmall: '10px',
   optionSuffixWidthSmall: '8px'
 }
-const menuNodeProps = (option) => ({ title: option.description || undefined })
+const menuNodeProps = (option) => tipProps(option.description || undefined)
 function setMenuOpen(key, show) {
   if (show) openMenu.value = key
   else if (openMenu.value === key) openMenu.value = null

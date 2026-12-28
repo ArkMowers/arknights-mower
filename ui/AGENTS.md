@@ -18,6 +18,7 @@ Local contract for the Vue 3 frontend application under `ui/`. Use [mower-ui](..
 
 ## 3. Build and Styling Pitfalls
 
+- For **hover hints**, use [`data-tip` or HelpText](../.agents/skills/mower-ui/references/surfaces-and-motion.md#hints-and-overlays). DOM `title` and SVG `<title>` can open a second, native tooltip. Run `npm run test:tips` from `ui/` after UI changes.
 - **ES Module Icon Imports**: `@vicons` icons come from the package's `es/` files (`@vicons/<pkg>/es/<Icon>`). The per-icon files at the package root and under `lib/` are CommonJS and render blank under the Vite 8 dev server; `no-restricted-imports` in `eslint.config.js` rejects them.
 - **Scoped Global Selectors**: In a scoped style, put the whole selector inside `:global(...)`. This Vue version compiles `:global(.x) .y` to `.x` alone, which styles the root element instead of `.y`; [`scopedGlobalSelectors.test.js`](src/scopedGlobalSelectors.test.js) rejects such selectors.
 

@@ -438,7 +438,7 @@ onBeforeUnmount(() => {
         type="button"
         class="configuration-jump"
         aria-label="任务配置"
-        title="回到任务"
+        data-tip="回到任务"
         @click="open(lastTask)"
       >
         任务
@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
         :to="SETTINGS_PATH"
         class="configuration-jump"
         aria-label="设置"
-        title="设置"
+        data-tip="设置"
       >
         设置
       </SessionLink>
@@ -531,7 +531,7 @@ onBeforeUnmount(() => {
                         : undefined
                     "
                     :disabled="page.state.disabled"
-                    :title="page.state.blockedReason || undefined"
+                    :data-tip="page.state.blockedReason || undefined"
                     @click="setTaskEnabled(config, page.task.id, !page.state.enabled)"
                   >
                     <span :id="`task-page-status-${page.task.id}`">{{ page.status.label }}</span>
@@ -579,7 +579,7 @@ onBeforeUnmount(() => {
           type="button"
           class="configuration-order"
           :aria-label="combined ? '调整任务与设置分类的顺序' : '调整任务顺序'"
-          :title="combined ? '调整任务与设置分类的顺序' : '调整任务顺序'"
+          :data-tip="combined ? '调整任务与设置分类的顺序' : '调整任务顺序'"
           @click="orderEditing = true"
         >
           <n-icon :component="SwapVerticalOutline" aria-hidden="true" />
@@ -590,7 +590,7 @@ onBeforeUnmount(() => {
           type="button"
           class="configuration-jump"
           aria-label="任务配置"
-          title="回到任务"
+          data-tip="回到任务"
           @click="open(lastTask)"
         >
           任务
@@ -600,7 +600,7 @@ onBeforeUnmount(() => {
           :to="SETTINGS_PATH"
           class="configuration-jump"
           aria-label="设置"
-          title="设置"
+          data-tip="设置"
         >
           设置
         </SessionLink>

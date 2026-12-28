@@ -59,7 +59,7 @@
             type="info"
             secondary
             class="group-title"
-            :title="'点击展开或收起 ' + group.groupName + ' 的干员占比'"
+            :data-tip="'点击展开或收起 ' + group.groupName + ' 的干员占比'"
             @click="handleClick(group.boardKey)"
           >
             {{ group.groupName }}

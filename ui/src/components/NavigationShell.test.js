@@ -191,11 +191,13 @@ describe('[INV-UI-04] AppSidebar', () => {
     // 设置固定在底部，位于 AI 助手下方。
     expect(links(footer).map((link) => link.href)).toEqual(['/settings'])
     const assistant = footer.match(
-      /<button\b[^>]*title="Mower AI 助手"[^>]*>[\s\S]*?<\/button>/
+      /<button\b[^>]*data-tip="Mower AI 助手"[^>]*>[\s\S]*?<\/button>/
     )?.[0]
     const icon = await renderToString(createSSRApp(MowerAIIcon))
     expect(assistant).toContain(icon)
-    expect(footer.indexOf('title="Mower AI 助手"')).toBeLessThan(footer.indexOf('href="/settings"'))
+    expect(footer.indexOf('data-tip="Mower AI 助手"')).toBeLessThan(
+      footer.indexOf('href="/settings"')
+    )
   })
 
   it('opens external entries in a new tab without opener access', async () => {

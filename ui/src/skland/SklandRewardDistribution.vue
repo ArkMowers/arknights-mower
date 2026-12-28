@@ -128,7 +128,7 @@ function visible(cell) {
                 :class="`is-${cell.state}`"
                 role="img"
                 :aria-label="cellLabel(cell)"
-                :title="cellLabel(cell)"
+                :data-tip="cellLabel(cell)"
               />
             </td>
             <td class="reward-distribution__total">

@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { createHoverTips, placeTip } from '@/utils/hoverTips'
 
-// 应用自己的悬停提示，代替带 title 元素的原生提示（规则见 utils/hoverTips.js）。
+// 主界面和多开管理器共用的 data-tip 提示（规则见 utils/hoverTips.js）。
 // 放在 n-config-provider 里面，颜色和圆角随主题与圆角设置变化，与 Naive UI 的提示一致。
 // 元素或它的外层写 data-tip-placement（top、right、left）时，提示改到那一侧。
 const tip = ref(null)

@@ -45,7 +45,7 @@ function message(entry) {
         <slot name="retry" />
       </div>
       <ul v-if="log.reasons.length" class="failure-log__reasons" aria-label="常见失败原因">
-        <li v-for="reason in log.reasons" :key="reason.message" :title="reason.message">
+        <li v-for="reason in log.reasons" :key="reason.message" :data-tip="reason.message">
           <span>{{ reason.message }}</span>
           <strong>{{ number(reason.count) }}</strong>
         </li>

@@ -184,7 +184,7 @@ const operator_tips = [
                   v-if="function_name !== 'abs' && index === 0"
                   class="argument-action"
                   aria-label="新增项"
-                  title="新增项"
+                  data-tip="新增项"
                   @click="add_argument"
                   >+</n-button
                 >
@@ -192,7 +192,7 @@ const operator_tips = [
                   v-else-if="function_name !== 'abs'"
                   class="argument-action"
                   :aria-label="`删除第 ${index + 1} 项`"
-                  title="删除此项"
+                  data-tip="删除此项"
                   @click="remove(index)"
                   >−</n-button
                 >

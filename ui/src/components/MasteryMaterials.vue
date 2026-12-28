@@ -14,7 +14,7 @@
           :key="material.id"
           class="mm__item"
           :class="quantityClass(material)"
-          :title="
+          :data-tip="
             material.name +
             '：库存 ' +
             ((material.display_owned ?? material.owned)?.toLocaleString('zh-CN') ?? '—') +
@@ -50,7 +50,7 @@
       <div
         v-if="summary.crafting_gold"
         class="mm__hint"
-        :title="
+        :data-tip="
           '加工费 ' + summary.crafting_gold.toLocaleString('zh-CN') + ' 龙门币，已计入龙门币总需求'
         "
       >
@@ -70,7 +70,7 @@
               :key="material.id"
               class="mm__item"
               :class="quantityClass(material)"
-              :title="
+              :data-tip="
                 material.name +
                 '：库存 ' +
                 ((material.display_owned ?? material.owned)?.toLocaleString('zh-CN') ?? '—') +
@@ -97,7 +97,7 @@
           v-for="material in blueMissing.concat(otherMissing)"
           :key="material.id"
           class="mm__tag mm__tag--signal"
-          :title="
+          :data-tip="
             material.name +
             (material.owned === null ? ' —' : ' ×' + material.count.toLocaleString('zh-CN'))
           "

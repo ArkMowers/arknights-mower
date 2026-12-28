@@ -282,7 +282,7 @@ function formatCount(value) {
               v-for="material in missingItems"
               :key="material.id"
               class="gp-overview__missing-item"
-              :title="material.name + ' 缺 ' + material.count"
+              :data-tip="material.name + ' 缺 ' + material.count"
             >
               <img :src="materialIcon(material)" :alt="material.name" loading="lazy" />
               <span class="gp-mono">×{{ formatCount(material.count) }}</span>

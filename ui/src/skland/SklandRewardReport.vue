@@ -103,7 +103,7 @@ function itemKey(item) {
         <n-button v-if="!report" text @click="emit('retry')">重试</n-button>
       </div>
       <p v-if="coverage?.expectedPairDays || report?.signedDays" class="reward-report__summary">
-        <span v-if="coverage?.expectedPairDays" :title="coverageTitle">
+        <span v-if="coverage?.expectedPairDays" :data-tip="coverageTitle">
           本机签到记录率 <strong>{{ percent(coverage.coverage) }}</strong>
         </span>
         <span v-if="report?.signedDays">
@@ -123,7 +123,7 @@ function itemKey(item) {
               v-for="item in group.items"
               :key="item.name"
               class="reward-tile"
-              :title="tileLabel(item)"
+              :data-tip="tileLabel(item)"
             >
               <button
                 type="button"

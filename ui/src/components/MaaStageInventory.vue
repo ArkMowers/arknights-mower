@@ -479,7 +479,7 @@ watch(
               size="small"
               class="rule-remove"
               :aria-label="`删除${rule.stage}的物品上限`"
-              title="删除这条规则"
+              data-tip="删除这条规则"
               @click="removeLimitRule(ruleIndex)"
             >
               <template #icon><n-icon :component="TrashOutline" /></template>
@@ -525,7 +525,7 @@ watch(
               size="small"
               class="rule-remove"
               aria-label="删除物品"
-              title="删除这种物品"
+              data-tip="删除这种物品"
               @click="rule.items.splice(itemIndex, 1)"
             >
               <template #icon><n-icon :component="CloseOutline" /></template>
@@ -646,7 +646,7 @@ watch(
               size="small"
               class="rule-remove"
               :aria-label="`删除${rule.name || '比例规则'}`"
-              title="删除这条规则"
+              data-tip="删除这条规则"
               @click="removeRatioRule(ruleIndex)"
             >
               <template #icon><n-icon :component="TrashOutline" /></template>
@@ -698,7 +698,9 @@ watch(
             </label>
             <span
               class="rule-score"
-              :title="memberScore(member) === null ? '比例为 0 或没有物品时不参与' : '库存 ÷ 比例'"
+              :data-tip="
+                memberScore(member) === null ? '比例为 0 或没有物品时不参与' : '库存 ÷ 比例'
+              "
             >
               {{ memberScore(member) === null ? '不参与' : `÷ ${memberScore(member).toFixed(2)}` }}
             </span>
@@ -708,7 +710,7 @@ watch(
               size="small"
               class="rule-remove"
               aria-label="删除比例成员"
-              title="删除这个关卡"
+              data-tip="删除这个关卡"
               @click="rule.members.splice(memberIndex, 1)"
             >
               <template #icon><n-icon :component="CloseOutline" /></template>

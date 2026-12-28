@@ -482,7 +482,7 @@ describe('森空岛签到统计页面', () => {
     )
     const picker = html.split('class="channel-picker"')[1].split('aria-label="明细视图"')[0]
     expect(picker).not.toContain('今日')
-    expect(picker).toMatch(/aria-pressed="true"[^>]*title="罗德岛博士 · 今天已签到"/)
+    expect(picker).toMatch(/aria-pressed="true"[^>]*data-tip="罗德岛博士 · 今天已签到"/)
     const chips = picker.split('aria-label="签到渠道"')[1].split('</div>')[0]
     expect(chips).toContain('明日方舟 官服')
     expect(chips).toContain('终末地 官服')
@@ -730,7 +730,7 @@ describe('森空岛签到统计页面', () => {
     expect(html).toMatch(
       /data-slot="2"[^>]+aria-label="本机签到记录，龙门币 ×1,000、赤金 ×2、合成玉 ×60，今日已领取，11月3日签到"/
     )
-    expect(dayDetail).toContain('title="合成玉 ×60"')
+    expect(dayDetail).toContain('data-tip="合成玉 ×60"')
     expect(dayDetail).toContain('×60')
   })
 
@@ -745,7 +745,7 @@ describe('森空岛签到统计页面', () => {
     })
     expect(slotCell(html, 1)).toContain('sign-slot__fallback')
     expect(slotCell(html, 1)).not.toMatch(/>龙门币</)
-    expect(dayDetail).toContain('title="龙门币 ×1,000"')
+    expect(dayDetail).toContain('data-tip="龙门币 ×1,000"')
     expect(html).not.toContain('/depot/')
   })
 
@@ -809,7 +809,7 @@ describe('森空岛签到统计页面', () => {
     expect(toolbar).not.toContain('签到率')
     const summary = reportSummary(html)
     expect(summary).toMatch(/本机签到记录率 <strong[^>]*>66\.7%</)
-    expect(summary).toContain('title="本机有签到记录 2/3 天"')
+    expect(summary).toContain('data-tip="本机有签到记录 2/3 天"')
     expect(summary).toContain('失败 1')
     expect(summary).not.toContain('无记录')
     expect(slotCell(html, 1)).toContain('sign-slot__check')
@@ -834,7 +834,7 @@ describe('森空岛签到统计页面', () => {
     expect(html).not.toContain('class="month-summary"')
     const summary = reportSummary(html)
     expect(summary).toMatch(/本机签到记录率 <strong[^>]*>66.7%</)
-    expect(summary).toContain('title="本机有签到记录 2/3 天"')
+    expect(summary).toContain('data-tip="本机有签到记录 2/3 天"')
   })
 
   it.each([null, '全部游戏区服'])('旧统计区服偏好 %s 回退到日历所选区服', async (statsGame) => {
@@ -843,7 +843,7 @@ describe('森空岛签到统计页面', () => {
     })
     expect(page.activeStatsGame.value).toBe(endfield)
     expect(page.statsGameOptions.value.map((option) => option.value)).toEqual([arknights, endfield])
-    expect(reportSummary(html)).toContain('title="本机有签到记录 1/1 天"')
+    expect(reportSummary(html)).toContain('data-tip="本机有签到记录 1/1 天"')
     expect(page.rewardReport.value.items).toEqual([])
     expect(axios.put).not.toHaveBeenCalled()
     expect(statisticsReads(axios)).toHaveLength(1)
@@ -878,7 +878,7 @@ describe('森空岛签到统计页面', () => {
     })
     const report = html.split('aria-label="签到奖励统计"')[1]
     expect(report).toMatch(/本机签到记录率 <strong[^>]*>93\.3%/)
-    expect(report).toContain('title="本机有签到记录 14/15 天"')
+    expect(report).toContain('data-tip="本机有签到记录 14/15 天"')
     expect(report).toMatch(/本机记录到 <strong[^>]*>14<\/strong> 天签到/)
     expect(report).not.toContain('无本机记录')
     expect(report).not.toContain('reward-report__missing')
@@ -926,7 +926,7 @@ describe('森空岛签到统计页面', () => {
     })
     expect(html).toMatch(progressText)
     expect(html).toMatch(/本机有签到记录 <strong[^>]*>14<\/strong> 天/)
-    expect(reportSummary(html)).toContain('title="本机有签到记录 14/19 天"')
+    expect(reportSummary(html)).toContain('data-tip="本机有签到记录 14/19 天"')
     expect(dayDetail).toContain('第 18 格奖励')
   })
 
@@ -949,7 +949,7 @@ describe('森空岛签到统计页面', () => {
     expect(html).toContain('签到奖励统计')
     const report = html.split('aria-label="签到奖励统计"')[1]
     expect(report).toMatch(/本机记录到 <strong[^>]*>2<\/strong> 天签到/)
-    expect(report).toMatch(/class="reward-tile"[^>]*title="龙门币 ×2,000，2 天获得"/)
+    expect(report).toMatch(/class="reward-tile"[^>]*data-tip="龙门币 ×2,000，2 天获得"/)
     expect(report).toMatch(/class="reward-art__count"[^>]*>2,000</)
     expect(report).toContain(`/depot/${encodeURIComponent('龙门币')}.webp`)
     expect(html).not.toContain('class="inventory-card"')
@@ -1203,7 +1203,7 @@ describe('森空岛签到统计页面', () => {
       }
     })
     const monthly = rewards.html.split('aria-label="月度奖励"')[1]
-    expect(monthly).toMatch(/title="龙门币 ×2,000，签到 2 次获得"/)
+    expect(monthly).toMatch(/data-tip="龙门币 ×2,000，签到 2 次获得"/)
     expect(monthly).toMatch(/class="reward-art__count"[^>]*>2,000</)
     expect(rewards.dayDetail).toBeUndefined()
 
@@ -1300,8 +1300,8 @@ describe('森空岛签到统计页面', () => {
       { name: '龙门币', game_group: '明日方舟', count: 7000, days: 14 },
       { name: '赤金', game_group: '明日方舟', count: 26, days: 13 }
     ])
-    expect(upcoming).toMatch(/title="龙门币 ×7,000"/)
-    expect(lost).toMatch(/title="赤金 ×2"/)
+    expect(upcoming).toMatch(/data-tip="龙门币 ×7,000"/)
+    expect(lost).toMatch(/data-tip="赤金 ×2"/)
     expect(lost).not.toContain('龙门币')
     expect(monthly).not.toContain('class="reward-note"')
     expect(monthly).not.toMatch(/<h3[^>]*>[^<]*<small/)

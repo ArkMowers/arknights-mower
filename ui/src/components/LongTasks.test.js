@@ -194,7 +194,7 @@ it('marks the host weekday and time supplied by the status response', async () =
   )
   expect(state.week.today).toBe(2)
   expect(state.week.now).toBe(17)
-  expect(html).toContain('title="现在 0:17"')
+  expect(html).toContain('data-tip="现在 0:17"')
 })
 
 it('omits the time marker when the instance does not report its clock', async () => {

@@ -21,7 +21,7 @@ function renderToolbar({ nodes }) {
         class: 'screenshot-preview-download',
         href: props.src,
         download: '',
-        title: '下载原图',
+        'data-tip': '下载原图',
         'aria-label': '下载原图'
       },
       [h(NIcon, { component: DownloadOutline, size: 28, 'aria-hidden': true })]

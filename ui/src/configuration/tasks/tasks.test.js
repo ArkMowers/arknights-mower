@@ -184,7 +184,7 @@ describe('Skland sign-in editor', () => {
     expect(html.indexOf('data-skland-accounts')).toBeLessThan(html.indexOf('签到的游戏和区服'))
     expect(html).not.toContain('/settings/accounts')
     expect(html).toContain('example-account')
-    expect(html).toContain('title="签到：明日方舟 官服、B服"')
+    expect(html).toContain('data-tip="签到：明日方舟 官服、B服"')
     expect(html).toContain('终末地')
     expect(html).toContain('测试签到')
     expect(html).toContain('tmp/skland.csv')
@@ -221,7 +221,7 @@ describe('Skland sign-in editor', () => {
     const item = store.skland_info[0]
     const shownSelections = [...html.matchAll(/data-control="NCheckbox" data-checked="(\w+)"/g)]
     expect(shownSelections.map((match) => match[1])).toEqual(['false', 'false', 'false', 'false'])
-    expect(html).toContain('title="未选择区服，不会签到"')
+    expect(html).toContain('data-tip="未选择区服，不会签到"')
     expect(item.sign_in_official).toBe(true)
 
     bindings().setServer(item, arknights, 'sign_in_bilibili', true)

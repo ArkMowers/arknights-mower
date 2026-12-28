@@ -1648,7 +1648,7 @@ const orderOption = computed(() => {
             type="button"
             class="term-tool term-tool--refresh"
             :disabled="refreshing"
-            :title="refreshing ? '正在刷新行情' : '刷新行情'"
+            :data-tip="refreshing ? '正在刷新行情' : '刷新行情'"
             :aria-label="refreshing ? '正在刷新行情' : '刷新行情'"
             @click="refresh"
           >
@@ -1658,7 +1658,7 @@ const orderOption = computed(() => {
             type="button"
             class="term-tool term-tool--standard"
             :disabled="modeDisabled"
-            title="切换标准显示模式"
+            data-tip="切换标准显示模式"
             @click="switchToStandard"
           >
             标准
@@ -1667,7 +1667,7 @@ const orderOption = computed(() => {
             type="button"
             class="term-tool term-tool--fullscreen"
             :aria-pressed="isFullscreen ? 'true' : 'false'"
-            :title="isFullscreen ? '退出全屏' : '全屏显示终端'"
+            :data-tip="isFullscreen ? '退出全屏' : '全屏显示终端'"
             @click="toggleFullscreen"
           >
             {{ isFullscreen ? '退出全屏' : '全屏' }}
@@ -1678,7 +1678,7 @@ const orderOption = computed(() => {
             class="term-tool term-tool--menu"
             aria-haspopup="menu"
             :aria-expanded="menuOpen ? 'true' : 'false'"
-            title="收益算法与数据工具"
+            data-tip="收益算法与数据工具"
             @click="toggleMenu"
           >
             工具
@@ -2129,7 +2129,7 @@ const orderOption = computed(() => {
                         class="quote-table__badge quote-table__badge--muted"
                         >缺</span
                       >
-                      <span v-if="row.isBest" class="quote-table__star" title="收益最高">★</span>
+                      <span v-if="row.isBest" class="quote-table__star" data-tip="收益最高">★</span>
                       <span v-if="row.isLatest" class="quote-table__badge">最新</span>
                     </td>
                     <td class="num quote-table__close" :class="row.tone">{{ row.closeText }}</td>

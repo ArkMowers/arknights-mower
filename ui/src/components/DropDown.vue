@@ -53,7 +53,7 @@ function updateMenuOpen(show) {
         :type="type"
         :disabled="disabled"
         :aria-label="menuLabel"
-        :title="menuLabel"
+        :data-tip="menuLabel"
         aria-haspopup="menu"
         :aria-expanded="menuOpen"
         ghost
@@ -84,7 +84,6 @@ function updateMenuOpen(show) {
         :type="type"
         :disabled="disabled"
         :aria-label="menuLabel"
-        :title="menuLabel"
         aria-haspopup="menu"
         :aria-expanded="menuOpen"
         ghost

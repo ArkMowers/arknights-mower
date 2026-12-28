@@ -1118,7 +1118,7 @@ function addInstance() {
               />
               <div class="instance-identity">
                 <strong class="instance-name">{{ instance.name }}</strong>
-                <span class="folder-content" :title="instance.path">{{
+                <span class="folder-content" :data-tip="instance.path">{{
                   instance.path || '未选择保存目录'
                 }}</span>
                 <n-a
@@ -1182,7 +1182,7 @@ function addInstance() {
                   v-if="deviceSettingsAvailable()"
                   size="small"
                   :disabled="unavailable || !instance.editable || !instance.path"
-                  :title="
+                  :data-tip="
                     instance.editable
                       ? '配置设备连接与启动方式'
                       : '请先停止此 Mower 实例，再修改连接配置'

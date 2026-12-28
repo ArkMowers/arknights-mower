@@ -117,7 +117,9 @@ onBeforeUnmount(() => observer?.disconnect())
             match-hash
             exact-active-class="is-active"
             class="task-nav-link"
-            :title="item.description ? `${item.task.title}：${item.description}` : item.task.title"
+            :data-tip="
+              item.description ? `${item.task.title}：${item.description}` : item.task.title
+            "
             @click.exact="emit('select', item.task.id)"
           >
             <span class="task-nav-icon" aria-hidden="true">
@@ -142,7 +144,7 @@ onBeforeUnmount(() => observer?.disconnect())
               :value="item.state.enabled"
               :disabled="item.state.disabled"
               :aria-label="`启用${item.task.title}`"
-              :title="item.state.blockedReason || undefined"
+              :data-tip="item.state.blockedReason || undefined"
               @update:value="(value) => setTaskEnabled(config, item.task.id, value)"
             />
             <span v-else class="task-nav-fixed">{{ item.state.status }}</span>

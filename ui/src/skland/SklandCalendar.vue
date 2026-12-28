@@ -174,7 +174,7 @@ async function onGridKeydown(event) {
                 v-for="reward in slot.rewards.slice(0, rewardLimit)"
                 :key="`${reward.item}×${reward.count}`"
                 class="sign-slot__reward"
-                :title="rewardLabel(reward)"
+                :data-tip="rewardLabel(reward)"
               >
                 <SklandRewardIcon class="sign-slot__icon" :game="game" :item="reward.item">
                   <GiftOutline class="sign-slot__icon sign-slot__fallback" />
@@ -184,7 +184,7 @@ async function onGridKeydown(event) {
               <span
                 v-if="slot.rewards.length > rewardLimit"
                 class="sign-slot__more"
-                :title="`另有 ${slot.rewards.length - rewardLimit} 项奖励`"
+                :data-tip="`另有 ${slot.rewards.length - rewardLimit} 项奖励`"
               >
                 +{{ slot.rewards.length - rewardLimit }}
               </span>
@@ -262,7 +262,7 @@ async function onGridKeydown(event) {
             <li
               v-for="reward in selected.rewards"
               :key="`${reward.item}×${reward.count}`"
-              :title="rewardLabel(reward)"
+              :data-tip="rewardLabel(reward)"
             >
               <SklandRewardArt class="slot-detail__art" :game="game" :item="reward.item" />
               <span class="slot-detail__name">{{ reward.item }}</span>

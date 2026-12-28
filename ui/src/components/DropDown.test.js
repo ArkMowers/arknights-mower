@@ -238,6 +238,7 @@ describe('split action dropdown', () => {
   it('keeps hover over the entire desktop button group as the menu trigger', async () => {
     const page = mount(false)
     expect(page.dropdown().props['data-dropdown-trigger']).toBe('hover')
+    expect(page.arrow().props['data-tip']).toBeUndefined()
     dispatch(page.main(), 'onClick')
     await nextTick()
     expect(page.primary).toHaveBeenCalledOnce()

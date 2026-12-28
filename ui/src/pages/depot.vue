@@ -155,7 +155,7 @@
               class="draw-tier-pill"
               :class="{ active: tier.key === activeDrawKey }"
               @click="activeDrawKey = tier.key"
-              :title="tier.detail || tier.label"
+              :data-tip="tier.detail || tier.label"
             >
               <span class="draw-tier-name">{{ tier.name || tier.key }}</span>
               <span class="draw-tier-val">{{ formatCompact(tier.value) }} 抽</span>
@@ -206,11 +206,23 @@
             <div v-if="showcaseTab === 'favorites'" class="showcase-controls">
               <!-- 关注物品有超过1页时提供翻页 -->
               <div v-if="totalFavPages > 1" class="fav-pager">
-                <button type="button" class="pager-arrow" title="上一页" @click="prevFavPage">
+                <button
+                  type="button"
+                  class="pager-arrow"
+                  aria-label="上一页"
+                  data-tip="上一页"
+                  @click="prevFavPage"
+                >
                   ‹
                 </button>
                 <span class="pager-indicator">{{ favPage + 1 }} / {{ totalFavPages }}</span>
-                <button type="button" class="pager-arrow" title="下一页" @click="nextFavPage">
+                <button
+                  type="button"
+                  class="pager-arrow"
+                  aria-label="下一页"
+                  data-tip="下一页"
+                  @click="nextFavPage"
+                >
                   ›
                 </button>
               </div>
@@ -261,7 +273,7 @@
               />
               <div class="asset-info">
                 <div class="asset-top-row">
-                  <span class="asset-name" :title="currency.name">{{ currency.name }}</span>
+                  <span class="asset-name" :data-tip="currency.name">{{ currency.name }}</span>
                   <span
                     v-if="deltaTextFor(currency.name)"
                     class="asset-delta"
@@ -336,7 +348,7 @@
                 />
                 <div class="asset-info">
                   <div class="asset-top-row">
-                    <span class="asset-name" :title="item.name">{{ item.name }}</span>
+                    <span class="asset-name" :data-tip="item.name">{{ item.name }}</span>
                     <span
                       v-if="deltaTextFor(item.name)"
                       class="asset-delta"
@@ -350,7 +362,8 @@
                 <button
                   type="button"
                   class="fav-unstar-btn"
-                  title="取消关注"
+                  aria-label="取消关注"
+                  data-tip="取消关注"
                   @click.stop="toggleFavorite(item.name)"
                   :disabled="preferences.disabled"
                 >
@@ -618,7 +631,7 @@
               <span class="rail-badge" :style="{ background: tier.color }">
                 {{ tier.badge || tier.short || tier.key }}
               </span>
-              <span class="rail-label" :title="tier.name">{{ tier.name }}</span>
+              <span class="rail-label" :data-tip="tier.name">{{ tier.name }}</span>
               <span class="rail-counts">
                 <span class="count-owned">{{ tier.owned }}</span>
                 <span class="count-slash">/</span>
@@ -664,7 +677,7 @@
             <span class="rail-badge" :style="{ background: tier.color }">
               {{ tier.badge || tier.short || tier.key }}
             </span>
-            <span class="rail-label" :title="tier.name">{{ tier.name }}</span>
+            <span class="rail-label" :data-tip="tier.name">{{ tier.name }}</span>
             <span class="rail-counts">
               <span class="count-owned">{{ tier.owned }}</span>
               <span class="count-slash">/</span>
@@ -786,7 +799,7 @@
                 <!-- 物品信息（分行排布，防止增量标签与长数字重叠溢出） -->
                 <div class="card-details">
                   <div class="card-title-row">
-                    <span class="card-item-name" :title="row.name">{{ row.name }}</span>
+                    <span class="card-item-name" :data-tip="row.name">{{ row.name }}</span>
                     <span
                       v-if="deltaTextFor(row.name)"
                       class="card-delta-tag"
@@ -816,7 +829,8 @@
                   type="button"
                   class="card-star-btn"
                   :class="{ starred: isFavorite(row.name) }"
-                  :title="isFavorite(row.name) ? '取消关注' : '添加关注'"
+                  :aria-label="isFavorite(row.name) ? '取消关注' : '添加关注'"
+                  :data-tip="isFavorite(row.name) ? '取消关注' : '添加关注'"
                   @click.stop="toggleFavorite(row.name)"
                   :disabled="preferences.disabled"
                 >
@@ -1140,7 +1154,7 @@
                 </div>
                 <div class="export-item-details">
                   <div class="export-item-top-row">
-                    <span class="export-item-name" :title="row.name">{{ row.name }}</span>
+                    <span class="export-item-name" :data-tip="row.name">{{ row.name }}</span>
                     <span
                       v-if="deltaTextFor(row.name)"
                       class="export-item-delta"

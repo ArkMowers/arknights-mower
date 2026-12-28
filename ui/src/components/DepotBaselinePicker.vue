@@ -17,7 +17,7 @@
           class="baseline-trigger-btn"
           :class="{ active: popoverOpen, 'custom-active': modelValue.preset !== 'previous' }"
           :disabled="disabled || history.length < 2"
-          :title="
+          :data-tip="
             history.length < 2 ? '历史快照不足 2 次，暂无法对比' : '点击切换对比基准与时间范围'
           "
         >

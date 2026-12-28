@@ -62,7 +62,7 @@
       </template>
       <template #default="{ group }">
         <header class="group-head">
-          <h2 :title="group.groupName">{{ group.groupName }}</h2>
+          <h2 :data-tip="group.groupName">{{ group.groupName }}</h2>
           <div class="group-head-actions">
             <n-button
               size="tiny"
@@ -103,7 +103,8 @@
             size="tiny"
             secondary
             @click="adjustWidth(group.boardKey)"
-            title="拓宽图表以便水平滚动"
+            aria-label="拓宽图表以便水平滚动"
+            data-tip="拓宽图表以便水平滚动"
             >↔</n-button
           >
         </div>

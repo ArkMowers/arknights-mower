@@ -197,7 +197,7 @@ it.each(['main', 0])(
       expect(html.includes('从主表导入此设施')).toBe(subPlan !== 'main')
       if (subPlan !== 'main') {
         const button = html.match(
-          /<button\b[^>]*title="用主表此设施的配置覆盖当前副表的此设施"[^>]*>/
+          /<button\b[^>]*data-tip="用主表此设施的配置覆盖当前副表的此设施"[^>]*>/
         )[0]
         expect(/\bdisabled(?:[\s=>])/.test(button)).toBe(value)
       }

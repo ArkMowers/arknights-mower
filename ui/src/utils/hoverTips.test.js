@@ -46,12 +46,12 @@ describe('shortcut chips', () => {
 })
 
 // 只实现提示用到的少量 DOM 接口。
-function element({ title, text = '', attributes = {}, parent = null } = {}) {
+function element({ tip, title, text = '', attributes = {}, parent = null } = {}) {
   const attrs = new Map(Object.entries(attributes))
+  if (tip !== undefined) attrs.set('data-tip', tip)
   if (title !== undefined) attrs.set('title', title)
   const node = {
     parent,
-    dataset: {},
     isConnected: true,
     textContent: text,
     innerText: text,
@@ -59,9 +59,10 @@ function element({ title, text = '', attributes = {}, parent = null } = {}) {
     setAttribute: (name, value) => attrs.set(name, String(value)),
     removeAttribute: (name) => attrs.delete(name),
     hasAttribute: (name) => attrs.has(name),
-    closest() {
+    closest(selector) {
       for (let item = node; item; item = item.parent) {
-        if (item.hasAttribute('title') || item.dataset.mowerTitle !== undefined) return item
+        if (selector.includes('[title]') && item.hasAttribute('title')) return item
+        if (selector.includes('[data-tip]') && item.hasAttribute('data-tip')) return item
       }
       return null
     },
@@ -76,6 +77,20 @@ function element({ title, text = '', attributes = {}, parent = null } = {}) {
 }
 
 function setup() {
+  let notify
+  vi.stubGlobal(
+    'MutationObserver',
+    class {
+      constructor(callback) {
+        notify = callback
+      }
+      observe() {}
+      disconnect() {}
+      takeRecords() {
+        return []
+      }
+    }
+  )
   const listeners = {}
   const root = {
     addEventListener: (name, listener) => (listeners[name] = listener),
@@ -91,33 +106,41 @@ function setup() {
     clock += ms
     vi.advanceTimersByTime(ms)
   }
-  return { tips, show, hide, fire, advance, listeners }
+  function update(target, attributeName, value) {
+    if (value === null) target.removeAttribute(attributeName)
+    else target.setAttribute(attributeName, value)
+    notify([{ target, attributeName }])
+  }
+  return { tips, show, hide, fire, advance, update }
 }
 
-describe('hover tips for title attributes', () => {
+describe('shared hover tips', () => {
   beforeEach(() => vi.useFakeTimers())
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
 
-  it('replaces the native tip after a short wait and gives the title back on leave', () => {
+  it('shows the nearest hint after a short wait without creating a native title', () => {
     const { show, hide, fire, advance } = setup()
-    const button = element({ title: '收起侧边栏', attributes: { 'aria-label': '收起侧边栏' } })
-    fire('pointerover', { target: button })
-    // 原生提示立即失效，自己的提示稍后出现。
-    expect(button.hasAttribute('title')).toBe(false)
+    const group = element({ tip: '游戏日' })
+    const button = element({ parent: group, tip: '今日任务' })
+    const icon = element({ parent: button })
+    fire('pointerover', { target: icon })
     advance(SHOW_DELAY - 1)
     expect(show).not.toHaveBeenCalled()
     advance(1)
-    expect(show).toHaveBeenCalledWith(button, '收起侧边栏', [])
-    fire('pointerout', { target: button, relatedTarget: null })
+    expect(show).toHaveBeenCalledWith(button, '今日任务', [])
+    expect(icon.closest('[title]')).toBeNull()
+    fire('pointerout', { target: icon, relatedTarget: null })
     expect(hide).toHaveBeenCalledTimes(1)
-    expect(button.getAttribute('title')).toBe('收起侧边栏')
-    expect(button.dataset.mowerTitle).toBeUndefined()
+    expect(icon.closest('[title]')).toBeNull()
   })
 
   it('shows the next tip at once while moving across neighbouring controls', () => {
     const { show, fire, advance } = setup()
-    const first = element({ title: '刷新' })
-    const second = element({ title: '设置' })
+    const first = element({ tip: '刷新' })
+    const second = element({ tip: '设置' })
     fire('pointerover', { target: first })
     advance(SHOW_DELAY)
     fire('pointerout', { target: first, relatedTarget: second })
@@ -128,13 +151,13 @@ describe('hover tips for title attributes', () => {
 
   it('keeps names for icon buttons and skips titles that repeat visible text', () => {
     const { show, fire, advance } = setup()
-    const icon = element({ title: '删除' })
+    const icon = element({ tip: '删除' })
     fire('pointerover', { target: icon })
     expect(icon.getAttribute('aria-label')).toBe('删除')
     fire('pointerout', { target: icon, relatedTarget: null })
     expect(icon.hasAttribute('aria-label')).toBe(false)
 
-    const link = element({ title: '排班编辑', text: '排班编辑' })
+    const link = element({ tip: '排班编辑', text: '排班编辑' })
     fire('pointerover', { target: link })
     advance(SHOW_DELAY * 2)
     expect(show).not.toHaveBeenCalled()
@@ -143,7 +166,7 @@ describe('hover tips for title attributes', () => {
 
   it('hides on press without bringing the native tip back, and ignores touch', () => {
     const { show, hide, fire, advance } = setup()
-    const button = element({ title: '导出', attributes: { 'aria-keyshortcuts': 'Control+E' } })
+    const button = element({ tip: '导出', attributes: { 'aria-keyshortcuts': 'Control+E' } })
     fire('pointerover', { target: button })
     advance(SHOW_DELAY)
     expect(show).toHaveBeenCalledWith(button, '导出', ['Ctrl+E'])
@@ -154,5 +177,90 @@ describe('hover tips for title attributes', () => {
     const other = element({ title: '复制' })
     fire('pointerover', { target: other, pointerType: 'touch' })
     expect(other.hasAttribute('title')).toBe(true)
+  })
+
+  it('blocks inherited native titles even while keyboard focus moves elsewhere', () => {
+    const { show, fire, advance } = setup()
+    const parent = element({ title: '游戏日' })
+    const child = element({ parent, title: '今日任务' })
+    const input = element({ tip: '查找' })
+    fire('pointerover', { target: child })
+    advance(SHOW_DELAY)
+    expect(show).toHaveBeenCalledWith(child, '今日任务', [])
+    expect(child.closest('[title]')?.getAttribute('title')).toBe('')
+    fire('focusin', { target: input })
+    advance(SHOW_DELAY)
+    expect(show).toHaveBeenLastCalledWith(input, '查找', [])
+    fire('keydown', { key: 'Escape' })
+    expect(child.closest('[title]')?.getAttribute('title')).toBe('')
+    fire('pointerdown', { target: child })
+    fire('focusout', { target: input })
+    advance(SHOW_DELAY)
+    expect(show).toHaveBeenCalledTimes(2)
+    expect(child.getAttribute('title')).toBe('')
+    fire('pointerout', { target: child, relatedTarget: null })
+    expect(child.getAttribute('title')).toBe('今日任务')
+  })
+
+  it('honours an empty hint and blocks native ancestors under custom hints', () => {
+    const { show, tips, fire, advance } = setup()
+    const parent = element({ title: '列表' })
+    const item = element({ parent, tip: '记录' })
+    const portrait = element({ parent: item, tip: '' })
+    fire('pointerover', { target: portrait })
+    advance(SHOW_DELAY)
+    expect(show).not.toHaveBeenCalled()
+    expect(parent.getAttribute('title')).toBe('')
+    fire('pointerover', { target: item })
+    advance(SHOW_DELAY)
+    expect(show).toHaveBeenCalledWith(item, '记录', [])
+    tips.destroy()
+    expect(parent.getAttribute('title')).toBe('列表')
+  })
+
+  it('updates and clears a third-party title added under a stationary pointer', () => {
+    const { show, hide, fire, advance, update } = setup()
+    const select = element({ text: '选项' })
+    fire('pointerover', { target: select })
+    update(select, 'title', '当前选项')
+    expect(select.getAttribute('title')).toBe('')
+    advance(SHOW_DELAY)
+    expect(show).toHaveBeenCalledWith(select, '当前选项', [])
+    update(select, 'title', '已选择')
+    expect(select.getAttribute('title')).toBe('')
+    expect(show).toHaveBeenLastCalledWith(select, '已选择', [])
+    select.setAttribute('aria-description', '控件说明')
+    update(select, 'title', null)
+    expect(hide).toHaveBeenCalledOnce()
+    fire('pointerout', { target: select })
+    expect(select.hasAttribute('title')).toBe(false)
+    expect(select.getAttribute('aria-description')).toBe('控件说明')
+  })
+
+  it('shows newly available help without reopening a dismissed hint on refresh', () => {
+    const { show, hide, fire, advance, update } = setup()
+    const button = element({ tip: '' })
+    fire('pointerover', { target: button })
+    update(button, 'data-tip', '复制')
+    advance(SHOW_DELAY)
+    expect(show).toHaveBeenCalledWith(button, '复制', [])
+    update(button, 'data-tip', '已复制')
+    expect(show).toHaveBeenLastCalledWith(button, '已复制', [])
+    fire('keydown', { key: 'Escape' })
+    expect(hide).toHaveBeenCalledOnce()
+    update(button, 'data-tip', '复制')
+    advance(SHOW_DELAY)
+    expect(show).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a keyboard hint even when the pointer is already over the same visible text', () => {
+    const { show, fire, advance } = setup()
+    const button = element({ tip: '设置', text: '设置' })
+    fire('pointerover', { target: button })
+    advance(SHOW_DELAY)
+    expect(show).not.toHaveBeenCalled()
+    fire('focusin', { target: button })
+    advance(SHOW_DELAY)
+    expect(show).toHaveBeenCalledWith(button, '设置', [])
   })
 })

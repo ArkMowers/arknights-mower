@@ -221,7 +221,7 @@ function change(field, value) {
           <n-button
             v-if="['directory', 'file'].includes(field.kind)"
             :disabled="disabled || field.read_only || !enabled(field.key)"
-            :title="`选择${field.label}`"
+            :data-tip="`选择${field.label}`"
             :aria-label="`选择${field.label}`"
             @click="emit('browse', field.key)"
             ><template #icon

@@ -59,7 +59,7 @@ function check() {
       badge && `sidebar-brand-channel--${badge}`,
       !parts[0] && 'sidebar-brand-channel--plain'
     ]"
-    :title="hint"
+    :data-tip="hint"
     :aria-label="hint"
     :aria-busy="checking"
     :disabled="disabled || checking || readOnly"

@@ -199,7 +199,7 @@ onBeforeUnmount(cleanup)
           v-if="row.day === today && now !== null"
           class="long-task-week-now"
           :style="{ left: percent(now) }"
-          :title="`现在 ${clock(now)}`"
+          :data-tip="`现在 ${clock(now)}`"
         />
       </div>
     </div>

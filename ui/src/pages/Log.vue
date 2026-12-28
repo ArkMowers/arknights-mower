@@ -40,6 +40,7 @@ import {
   SCREENSHOT_MAX_HEIGHT,
   STACKED_SCREENSHOT_MAX_WIDTH
 } from '@/utils/logLayout'
+import { tipProps } from '@/utils/hoverTips'
 import { latestLogDate } from '@/utils/logSource'
 import { createScreenshotPreview } from '@/utils/screenshotPreview'
 import { windowMinimizedKey } from '@/window-shell/context.js'
@@ -1337,7 +1338,7 @@ const stop_options = computed(() => [
     label: stop_after_round.value ? '取消本轮结束后停止' : '本轮结束后停止',
     key: 'after_round',
     disabled: round_stop_busy.value || waiting.value,
-    props: { title: '完成本轮操作，在正常休息前停止；已在正常休息时直接停止。' }
+    props: tipProps('完成本轮操作，在正常休息前停止；已在正常休息时直接停止。')
   },
   {
     label: '停止MAA',
@@ -1347,13 +1348,13 @@ const stop_options = computed(() => [
     label: '应用排班',
     key: 'apply_schedule',
     disabled: !process_control.value?.canApplySchedule,
-    props: { title: '保存配置并停止当前任务，保留心情和位置，按当前排班重新生成任务。' }
+    props: tipProps('保存配置并停止当前任务，保留心情和位置，按当前排班重新生成任务。')
   },
   {
     label: '重启续接',
     key: 'restart_resume',
     disabled: !process_control.value?.canRunProcessAction,
-    props: { title: '保存配置并重启当前实例，保留原任务队列继续运行。' }
+    props: tipProps('保存配置并重启当前实例，保留原任务队列继续运行。')
   },
   ...(maintenance_pause.value
     ? []
@@ -1362,7 +1363,7 @@ const stop_options = computed(() => [
           label: '立即暂停',
           key: 'pause',
           disabled: pause_pending.value || waiting.value,
-          props: { title: `直接暂停 ${defaultPause.duration_minutes} 分钟，不提前跑单或换人。` }
+          props: tipProps(`直接暂停 ${defaultPause.duration_minutes} 分钟，不提前跑单或换人。`)
         }
       ])
 ])
@@ -1383,19 +1384,17 @@ const start_options = [
   {
     label: '载入心情任务',
     key: '0',
-    props: { title: '继续上次任务：保留心情、位置和原任务队列。' }
+    props: tipProps('继续上次任务：保留心情、位置和原任务队列。')
   },
   {
     label: '载入心情数据',
     key: '1',
-    props: {
-      title: '按当前排班重排：保留心情、位置，清空旧任务后重新生成任务。修改排班后使用。'
-    }
+    props: tipProps('按当前排班重排：保留心情、位置，清空旧任务后重新生成任务。修改排班后使用。')
   },
   {
     label: '缓存清零重启',
     key: '2',
-    props: { title: '重新读取现场：不使用旧运行缓存，重新读取心情和位置。' }
+    props: tipProps('重新读取现场：不使用旧运行缓存，重新读取心情和位置。')
   }
 ]
 
@@ -1717,7 +1716,7 @@ async function db_delete(keys) {
                         </template>
                         {{ day }} {{ clock }}
                       </n-popover>
-                      <time v-else :datetime="task.time" :title="day">{{ clock }}</time>
+                      <time v-else :datetime="task.time" :data-tip="day">{{ clock }}</time>
                       <template v-if="show_task_names && roomEntries.length">
                         <div v-if="task.emergency_recovery_release">自动救急</div>
                         <div v-else-if="task.emergency_staffing">自动救急换班</div>
@@ -1787,7 +1786,7 @@ async function db_delete(keys) {
                             class="task-operator-button"
                             :class="{ 'task-operator-button--named': token.showName }"
                             :aria-label="token.name"
-                            :title="token.name"
+                            :data-tip="token.name"
                             @click="show_operator_hint(token.name, $event)"
                             @focus="show_operator_hint(token.name, $event)"
                             @blur="operator_hint = null"
@@ -1812,7 +1811,7 @@ async function db_delete(keys) {
                       <div v-else-if="task.emergency_staffing" class="task-flag">自动救急换班</div>
                       <div v-else-if="task.emergency_dorm" class="task-flag">自动救急宿舍安排</div>
                       <div v-if="mastery" class="task-facilities">
-                        <div v-if="mastery.room" class="task-room-label" :title="mastery.room">
+                        <div v-if="mastery.room" class="task-room-label" :data-tip="mastery.room">
                           {{ mastery.label }}
                         </div>
                         <div
@@ -1825,7 +1824,7 @@ async function db_delete(keys) {
                               type="button"
                               class="task-operator-button"
                               :aria-label="token.name"
-                              :title="token.name"
+                              :data-tip="token.name"
                               @click="show_operator_hint(token.name, $event)"
                               @focus="show_operator_hint(token.name, $event)"
                               @blur="operator_hint = null"
@@ -1838,7 +1837,7 @@ async function db_delete(keys) {
                               class="task-mastery"
                               role="img"
                               :aria-label="token.text"
-                              :title="token.text"
+                              :data-tip="token.text"
                               ><template v-for="(level, position) in token.levels" :key="position"
                                 ><span v-if="position" aria-hidden="true"> → </span
                                 ><img
@@ -1854,7 +1853,7 @@ async function db_delete(keys) {
                       </div>
                       <div v-if="roomEntries.length" class="task-facilities">
                         <div v-for="[key, value] in roomEntries" :key="key" class="task-facility">
-                          <div class="task-room-label" :title="key">
+                          <div class="task-room-label" :data-tip="key">
                             {{ queueTaskRoom(task, key, plan) }}
                           </div>
                           <div class="task-operators">
@@ -1864,7 +1863,7 @@ async function db_delete(keys) {
                               type="button"
                               class="task-operator-button"
                               :aria-label="operator_hint_name(name)"
-                              :title="operator_hint_name(name)"
+                              :data-tip="operator_hint_name(name)"
                               @click="show_operator_hint(name, $event)"
                               @focus="show_operator_hint(name, $event)"
                               @blur="operator_hint = null"
@@ -1880,7 +1879,7 @@ async function db_delete(keys) {
                           v-for="(target, index) in refreshTargets"
                           :key="`${target.id}:${index}`"
                           class="task-room-label"
-                          :title="target.id"
+                          :data-tip="target.id"
                         >
                           {{ target.label }}
                         </div>
@@ -1924,7 +1923,7 @@ async function db_delete(keys) {
               <SessionLink
                 class="log-history-link"
                 :to="{ name: 'log_schedule', query: { at: String(at) } }"
-                title="在日志调度中查看"
+                data-tip="在日志调度中查看"
                 aria-label="在日志调度中查看这条记录"
               >
                 <HistoryIcon aria-hidden="true" />
@@ -2042,7 +2041,7 @@ async function db_delete(keys) {
               class="add-task-action"
               type="warning"
               aria-label="新增任务"
-              title="新增任务"
+              data-tip="新增任务"
               :loading="task_dialog_loading"
               @click="openTaskDialog"
             >
@@ -2058,7 +2057,7 @@ async function db_delete(keys) {
             class="database-action"
             type="info"
             aria-label="数据库管理"
-            title="数据库管理"
+            data-tip="数据库管理"
             @click="db_toggle_panel"
           >
             <template #icon>
@@ -2093,7 +2092,7 @@ async function db_delete(keys) {
                 ? `${toolbar_id}-queue`
                 : undefined
             "
-            :title="option.state.value ? option.disableTitle : option.enableTitle"
+            :data-tip="option.state.value ? option.disableTitle : option.enableTitle"
             @click="toggle_log_view(option)"
           >
             <template #icon>
@@ -2130,7 +2129,7 @@ async function db_delete(keys) {
                 text
                 class="view-options-trigger"
                 aria-label="日志显示选项"
-                title="日志显示选项"
+                data-tip="日志显示选项"
                 aria-haspopup="dialog"
                 :aria-expanded="show_view_controls"
                 :aria-controls="`${toolbar_id}-view-controls`"
@@ -2158,7 +2157,7 @@ async function db_delete(keys) {
                   ? `${toolbar_id}-queue`
                   : undefined
               "
-              :title="option.state.value ? option.disableTitle : option.enableTitle"
+              :data-tip="option.state.value ? option.disableTitle : option.enableTitle"
               @click="toggle_log_view(option)"
             >
               <template #icon>

@@ -49,7 +49,7 @@ function tileLabel(item, section) {
             v-for="item in group.items"
             :key="item.name"
             class="reward-cell"
-            :title="tileLabel(item, section)"
+            :data-tip="tileLabel(item, section)"
           >
             <SklandRewardArt
               class="reward-cell__art"

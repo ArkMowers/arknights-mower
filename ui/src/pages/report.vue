@@ -1007,7 +1007,7 @@ function cell(day, key) {
               size="small"
               name="report-mode"
               aria-label="基建报表显示模式"
-              title="标准：卡片布局；股票：行情终端布局"
+              data-tip="标准：卡片布局；股票：行情终端布局"
               :disabled="modeDisabled"
               @update:value="switchMode"
             >
@@ -1040,7 +1040,7 @@ function cell(day, key) {
               size="small"
               :loading="loading"
               aria-label="刷新基报数据"
-              title="刷新"
+              data-tip="刷新"
               @click="load"
             >
               <template #icon><n-icon :component="RefreshOutline" /></template>

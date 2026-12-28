@@ -15,6 +15,7 @@
       <span
         ref="trigger"
         class="help"
+        data-tip=""
         @pointerenter="showHelp"
         @pointerleave="hideHelp"
         @mouseenter="showHelp"

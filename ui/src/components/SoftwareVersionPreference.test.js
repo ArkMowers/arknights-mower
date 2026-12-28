@@ -134,7 +134,7 @@ function expectBuildDiagram(page, mode, language = 'en') {
   expect(badges.every((badge) => badge.props.disabled)).toBe(true)
   for (const [index, kind] of exampleKinds.entries()) {
     expect(badges[index].props['aria-pressed']).toBeUndefined()
-    expect(badges[index].props.title).not.toContain('点击检查')
+    expect(badges[index].props['data-tip']).not.toContain('点击检查')
     expect(badges[index].props.class).toContain(`sidebar-brand-channel--${kind}`)
   }
   const diagram = page.nodes().find((element) => element.props.class === 'version-build-workflow')
@@ -312,7 +312,7 @@ describe('software version preference with the build workflow preview', () => {
         .map((tab) => Boolean(tab.props.disabled))
     ).toEqual([false, false, false, false])
     expectBuildDiagram(page, 'channel')
-    expect(page.badges()[0].props.title).toContain('源码启动')
+    expect(page.badges()[0].props['data-tip']).toContain('源码启动')
     expect(axios.put).not.toHaveBeenCalled()
   })
 
@@ -430,7 +430,7 @@ describe('software version preference with the build workflow preview', () => {
     await flush()
     expectBuildDiagram(page, 'channel', 'zh')
     expect(page.languageSelector().props.value).toBe('zh')
-    expect(page.badges()[1].props.title).toContain('公测版')
+    expect(page.badges()[1].props['data-tip']).toContain('公测版')
     expect(axios.put).toHaveBeenLastCalledWith(
       expect.stringMatching(/\/gui\/appearance$/),
       { software_version_language: 'zh' },

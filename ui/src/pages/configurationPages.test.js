@@ -547,7 +547,7 @@ describe('task configuration page', () => {
     const toggle = pagePart(html, 'training').match(/<button[^>]*role="switch"[^>]*>/)?.[0]
     expect(toggle).toContain('aria-checked="false"')
     expect(toggle).toContain('disabled')
-    expect(toggle).toContain('title="需先在养成规划中开启自动合成"')
+    expect(toggle).toContain('data-tip="需先在养成规划中开启自动合成"')
   })
 
   // 首次加载长任务编辑器较慢，与下面读取长任务开关的测试一样放宽时间限制。
@@ -719,7 +719,7 @@ describe('settings page', () => {
     expect(device).toContain('settings-nav-description--issue')
     expect(device).toContain('未选择模拟器或设备')
     // 指针停在这一行上时显示问题的完整说明。
-    expect(device).toContain('title="连接与启动：未选择模拟器或设备，无法执行任务。"')
+    expect(device).toContain('data-tip="连接与启动：未选择模拟器或设备，无法执行任务。"')
     expect(settingsNavRow(html, 'intervals')).not.toContain('settings-nav-description--issue')
   })
 

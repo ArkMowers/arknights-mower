@@ -1533,7 +1533,7 @@ describe('log page', () => {
     const output = find((target) => target.props['data-log-content'])
     const roomLabel = (room) => {
       const cell = find(
-        (target) => target.props.class === 'task-room-label' && target.props.title === room
+        (target) => target.props.class === 'task-room-label' && target.props['data-tip'] === room
       )
       return all(cell)
         .filter((target) => target.tag !== '#comment')
@@ -2068,7 +2068,7 @@ describe('log page', () => {
       preview.props.onClick()
       await nextTick()
       expect(preview.props['aria-pressed']).toBe(false)
-      expect(preview.props.title).toBe('显示截图预览')
+      expect(preview.props['data-tip']).toBe('显示截图预览')
       expect(state.preview.stop).toHaveBeenCalledOnce()
       expect(localStorage.setItem).toHaveBeenLastCalledWith('sc_preview', 'false')
       expect(all().some((target) => target.props.class === 'log-screenshot')).toBe(false)
@@ -2147,7 +2147,7 @@ describe('log page', () => {
     const page = app._instance.setupState
     const database = find((target) => target.props.class === 'database-action')
     expect(database.props['aria-label']).toBe('数据库管理')
-    expect(database.props.title).toBe('数据库管理')
+    expect(database.props['data-tip']).toBe('数据库管理')
     expect(all(database).some((target) => target.text === '数据库管理')).toBe(false)
     expect(all().some((target) => target.props.label === '新增任务说明')).toBe(false)
     expect(all().some((target) => target.props.class === 'display-options-trigger')).toBe(false)
@@ -2200,6 +2200,8 @@ describe('log page', () => {
     state.mower.refs.running.value = true
     const page = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
     const option = () => page.stop_options.value.find((item) => item.label === '立即暂停')
+    const hint = '直接暂停 10 分钟，不提前跑单或换人。'
+    expect(option().props).toEqual({ 'data-tip': hint, 'aria-description': hint })
     const pending = Promise.withResolvers()
     state.client.post.mockReturnValueOnce(pending.promise)
     vi.setSystemTime(new Date('2026-10-26T09:30:00Z'))
@@ -2891,7 +2893,7 @@ describe('log page', () => {
       toggle.props.onClick()
       await nextTick()
       expect(toggle.props['aria-pressed']).toBe(false)
-      expect(toggle.props.title).toBe('显示任务列表')
+      expect(toggle.props['data-tip']).toBe('显示任务列表')
       expect(queue.style.display).toBe('none')
       expect(resizer.style.display).toBe('none')
       expect(classes(pane)).not.toContain('has-tasks')
@@ -3831,7 +3833,7 @@ describe('log page', () => {
         .all(strip())
         .filter((target) => target.tag === 'li')
         .map((target) => [
-          target.props.title.split('：')[0],
+          target.props['data-tip'].split('：')[0],
           target.props.class.split(' ')[1].replace('daily-status__item--', '')
         ])
     return { strip, items }
@@ -4322,6 +4324,8 @@ describe('log page', () => {
     expect(callsTo('/daily-status')).toHaveLength(1)
     expect(strip().parent.props['data-log-content']).toBe(true)
     expect(strip().props.class).toBe('daily-status')
+    expect(strip().props['data-tip']).toContain('游戏日 2026-11-01')
+    expect(workspace.all(strip()).some((target) => target.props.title)).toBe(false)
     expect(workspace.all(strip().parent).some((target) => target.tag === 'button')).toBe(false)
     state.mower.refs.log_lines.value = [
       {

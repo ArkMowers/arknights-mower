@@ -56,7 +56,7 @@ describe('session links', () => {
     const app = createSSRApp(SessionLink, {
       to: '/mowersettings?view=details#software-update',
       class: 'back-link',
-      title: 'Settings'
+      'data-tip': 'Settings'
     })
     app.use(state.router)
     const html = await renderToString(app)
@@ -64,7 +64,7 @@ describe('session links', () => {
       'href="/mowersettings?token=session-token&amp;window_shell=1&amp;view=details#software-update"'
     )
     expect(html).toContain('class="back-link"')
-    expect(html).toContain('title="Settings"')
+    expect(html).toContain('data-tip="Settings"')
   })
 
   it.each([

@@ -341,7 +341,7 @@ onBeforeUnmount(() => {
         :to="TASKS_PATH"
         class="configuration-jump"
         aria-label="任务配置"
-        title="任务配置"
+        data-tip="任务配置"
       >
         任务
       </SessionLink>
@@ -390,7 +390,7 @@ onBeforeUnmount(() => {
           type="button"
           class="configuration-order"
           aria-label="调整设置分类顺序"
-          title="调整设置分类顺序"
+          data-tip="调整设置分类顺序"
           @click="orderEditing = true"
         >
           <n-icon :component="SwapVerticalOutline" aria-hidden="true" />
@@ -399,7 +399,7 @@ onBeforeUnmount(() => {
           :to="TASKS_PATH"
           class="configuration-jump"
           aria-label="任务配置"
-          title="任务配置"
+          data-tip="任务配置"
         >
           任务
         </SessionLink>

@@ -209,7 +209,7 @@ const missingList = computed(() =>
               <span class="growth-materials__tile-name">{{ row.name }}</span>
               <span
                 class="growth-materials__tile-value gp-mono"
-                :title="
+                :data-tip="
                   row.name +
                   '：库存 ' +
                   ((row.display_owned ?? row.owned)?.toLocaleString('zh-CN') ?? '—') +
@@ -238,7 +238,7 @@ const missingList = computed(() =>
               <span class="growth-materials__missing-name">{{ row.name }}</span>
               <span
                 class="gp-mono growth-materials__missing-count"
-                :title="row.name + ' ×' + row.count.toLocaleString('zh-CN')"
+                :data-tip="row.name + ' ×' + row.count.toLocaleString('zh-CN')"
                 >×{{ formatAmount(row.count) }}</span
               >
             </div>
@@ -252,7 +252,7 @@ const missingList = computed(() =>
               v-for="resource in resourceMissing"
               :key="resource.id"
               class="gp-chip gp-chip--signal"
-              :title="
+              :data-tip="
                 resource.name +
                 (resource.owned === null ? ' —' : ' ×' + resource.count.toLocaleString('zh-CN'))
               "

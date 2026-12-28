@@ -230,7 +230,7 @@ function retry() {
                     class="sidebar-editor__remove"
                     :disabled="!initialized"
                     :aria-label="`移除${item.label}`"
-                    :title="`移除${item.label}`"
+                    :data-tip="`移除${item.label}`"
                     @click="preferences.removeEntry(item.id)"
                   >
                     <n-icon :component="CloseOutline" aria-hidden="true" />
@@ -300,7 +300,7 @@ function retry() {
                       class="sidebar-editor__remove"
                       :disabled="!initialized"
                       :aria-label="`移除${item.label}`"
-                      :title="`移除${item.label}`"
+                      :data-tip="`移除${item.label}`"
                       @click="preferences.removeEntry(item.id)"
                     >
                       <n-icon :component="CloseOutline" aria-hidden="true" />

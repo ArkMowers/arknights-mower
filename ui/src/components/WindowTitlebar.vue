@@ -40,7 +40,7 @@
       type="button"
       class="window-titlebar__control window-titlebar__sidebar-toggle"
       :aria-label="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
-      :title="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
+      :data-tip="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
       :aria-expanded="!sidebarCollapsed"
       aria-controls="sidebar-navigation"
       @mousedown.stop
@@ -79,7 +79,7 @@
       @mousedown.left="onDragStart"
       @dblclick.stop="onTitlebarDoubleClick"
     >
-      <span class="window-titlebar__identity" :title="title">
+      <span class="window-titlebar__identity" :data-tip="title">
         <span class="window-titlebar__instance"
           >{{ instanceName }}{{ mowerPort ? `@${mowerPort}` : '' }}</span
         >
@@ -99,7 +99,7 @@
         :class="{ 'window-titlebar__control--close': control.id === 'close' }"
         type="button"
         :aria-label="control.label"
-        :title="control.label"
+        :data-tip="control.label"
         :data-window-control="control.id"
         :disabled="busy[control.action || control.id] || control.disabled"
         @mousedown.stop

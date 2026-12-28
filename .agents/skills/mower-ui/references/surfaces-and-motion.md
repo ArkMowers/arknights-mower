@@ -20,7 +20,7 @@ Use shadows where layers overlap. Match the depth to the separation, from a drag
 
 ## Hints and overlays
 
-- Set `title` for plain text. [HoverTips](../../../../ui/src/components/HoverTips.vue) in `App.vue` handles [hover and keyboard hints](../../../../docs/subsystems/web-access.md#hover-tips). Use `data-tip-placement` for another side and `aria-keyshortcuts` for a shortcut. Reserve `n-tooltip` for formatted content such as links.
+- Use `data-tip` for [plain hints](../../../../docs/subsystems/web-access.md#hover-tips) and [`tipProps(text)`](../../../../ui/src/utils/hoverTips.js) for menu options. Give icon buttons an `aria-label`. Keep `title` props for visible headings. Use [HelpText](../../../../ui/src/components/HelpText.vue) or `n-tooltip` for formatted help and leave `data-tip` off that trigger.
 - Dark tips, hover cards, menus and chart hints need a lighter gray than the page and cards plus a thin light outline. Use the `--mower-tooltip`, `--mower-tooltip-text` and `--mower-tooltip-shadow` set for hints or the [log surface](../../../../ui/src/styles/logGlassSurface.css) for log overlays.
 - Keep dialog actions reachable at high zoom. Let the body scroll and check that the last dropdown opens fully. Preserve [native title-bar access](../../../../docs/subsystems/desktop-window.md#modal-window-access). The watermark stays inside `n-layout-content`, clear of navigation labels.
 
