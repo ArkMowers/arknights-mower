@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { computed, defineComponent, h, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useThemeVars } from 'naive-ui'
 import { routeLocationKey } from 'vue-router'
@@ -911,7 +912,7 @@ onMounted(() => {
         <PanelList v-else-if="visibleLogs.length" class="log-list">
           <article v-for="entry in visibleLogs" :key="entry.index" class="log-entry">
             <div class="log-meta">
-              <time :data-tip="entry.time">{{ entry.time.slice(11) }}</time>
+              <time v-bind="tipProps(entry.time)">{{ entry.time.slice(11) }}</time>
               <span class="level" :class="entry.level.toLowerCase()">{{ entry.level }}</span>
             </div>
             <div class="log-body">

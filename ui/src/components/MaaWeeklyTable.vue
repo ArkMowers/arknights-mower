@@ -208,7 +208,13 @@ async function applyStageOrder() {
               :class="{ 'today-header': isToday(weekday) }"
             >
               {{ weekday.slice(1) }}
-              <span v-if="isToday(weekday)" class="today-dot" data-tip="今天"></span>
+              <span
+                v-if="isToday(weekday)"
+                class="today-dot"
+                role="img"
+                aria-label="今天"
+                data-tip="今天"
+              ></span>
             </th>
           </tr>
         </thead>

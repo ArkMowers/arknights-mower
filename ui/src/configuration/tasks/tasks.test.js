@@ -222,6 +222,7 @@ describe('Skland sign-in editor', () => {
     const shownSelections = [...html.matchAll(/data-control="NCheckbox" data-checked="(\w+)"/g)]
     expect(shownSelections.map((match) => match[1])).toEqual(['false', 'false', 'false', 'false'])
     expect(html).toContain('data-tip="未选择区服，不会签到"')
+    expect(html).toContain('aria-description="未选择区服，不会签到"')
     expect(item.sign_in_official).toBe(true)
 
     bindings().setServer(item, arknights, 'sign_in_bilibili', true)

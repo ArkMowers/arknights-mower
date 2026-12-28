@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
 import SklandRewardArt from './SklandRewardArt.vue'
@@ -103,7 +104,7 @@ function itemKey(item) {
         <n-button v-if="!report" text @click="emit('retry')">重试</n-button>
       </div>
       <p v-if="coverage?.expectedPairDays || report?.signedDays" class="reward-report__summary">
-        <span v-if="coverage?.expectedPairDays" :data-tip="coverageTitle">
+        <span v-if="coverage?.expectedPairDays" v-bind="tipProps(coverageTitle)">
           本机签到记录率 <strong>{{ percent(coverage.coverage) }}</strong>
         </span>
         <span v-if="report?.signedDays">

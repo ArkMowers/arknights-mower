@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import DailyDoneIcon from '@vicons/ionicons5/es/CheckmarkCircle'
 import DailyAttemptedIcon from '@vicons/ionicons5/es/AlertCircleOutline'
 import DailyPendingIcon from '@vicons/ionicons5/es/EllipseOutline'
@@ -30,7 +31,9 @@ const dailyState = (state) =>
     :role="alternate || standalone ? 'region' : 'group'"
     :aria-label="alternate || standalone ? '今日任务' : '任务状态'"
     :tabindex="alternate ? 0 : undefined"
-    :data-tip="items.length ? `游戏日 ${gameDay}，北京时间每日凌晨 4 点开始新的游戏日` : undefined"
+    v-bind="
+      tipProps(items.length ? `游戏日 ${gameDay}，北京时间每日凌晨 4 点开始新的游戏日` : undefined)
+    "
   >
     <h2 v-if="standalone && !logDate" class="daily-status__heading">今日任务</h2>
     <p v-else-if="!alternate && logDate" class="daily-status__date">

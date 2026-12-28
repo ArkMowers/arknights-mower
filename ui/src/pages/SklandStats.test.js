@@ -810,6 +810,7 @@ describe('森空岛签到统计页面', () => {
     const summary = reportSummary(html)
     expect(summary).toMatch(/本机签到记录率 <strong[^>]*>66\.7%</)
     expect(summary).toContain('data-tip="本机有签到记录 2/3 天"')
+    expect(summary).toContain('aria-description="本机有签到记录 2/3 天"')
     expect(summary).toContain('失败 1')
     expect(summary).not.toContain('无记录')
     expect(slotCell(html, 1)).toContain('sign-slot__check')
@@ -1204,6 +1205,7 @@ describe('森空岛签到统计页面', () => {
     })
     const monthly = rewards.html.split('aria-label="月度奖励"')[1]
     expect(monthly).toMatch(/data-tip="龙门币 ×2,000，签到 2 次获得"/)
+    expect(monthly).toContain('aria-description="龙门币 ×2,000，签到 2 次获得"')
     expect(monthly).toMatch(/class="reward-art__count"[^>]*>2,000</)
     expect(rewards.dayDetail).toBeUndefined()
 

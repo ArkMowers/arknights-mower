@@ -40,6 +40,7 @@ const fitForecastRoomsDirective = {
 </script>
 
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import {
   computed,
   nextTick,
@@ -961,7 +962,7 @@ function lineClasses(row) {
               <span
                 v-if="block.parent.headingStamp"
                 class="log-stamp"
-                :data-tip="stampTitle(block.parent.headingStamp)"
+                v-bind="tipProps(stampTitle(block.parent.headingStamp))"
                 >{{ block.parent.headingStamp.time }}</span><span
                 class="log-rescue-summary log-lifecycle-text"
                 :class="{ 'log-lifecycle-active': block.parent.rescue.inProgress && running }"
@@ -1038,7 +1039,7 @@ function lineClasses(row) {
                     <span
                       v-if="item.headingStamp"
                       class="log-stamp"
-                      :data-tip="stampTitle(item.headingStamp)"
+                      v-bind="tipProps(stampTitle(item.headingStamp))"
                       ><span class="log-stamp__time">{{ item.headingStamp.time }}</span></span
                     >
                     <span
@@ -1202,7 +1203,7 @@ function lineClasses(row) {
                   <span
                     v-if="item.headingStamp"
                     class="log-stamp"
-                    :data-tip="stampTitle(item.headingStamp)"
+                    v-bind="tipProps(stampTitle(item.headingStamp))"
                     ><span class="log-stamp__time">{{ item.headingStamp.time }}</span></span
                   ><span
                     class="log-recruit-slot__lead log-lifecycle-text"
@@ -1264,7 +1265,7 @@ function lineClasses(row) {
                   <span
                     v-if="item.resetRows[0].row.stamp"
                     class="log-stamp"
-                    :data-tip="stampTitle(item.resetRows[0].row.stamp)"
+                    v-bind="tipProps(stampTitle(item.resetRows[0].row.stamp))"
                     >{{ item.resetRows[0].row.stamp.time }}</span
                   >
                   <span>重设 </span
@@ -1276,7 +1277,7 @@ function lineClasses(row) {
                       :data-log-anchor="record.key"
                       :data-log-source="record.row.text"
                       :data-log-level="record.row.level"
-                      :data-tip="record.row.stamp ? stampTitle(record.row.stamp) : undefined"
+                      v-bind="tipProps(record.row.stamp ? stampTitle(record.row.stamp) : undefined)"
                       ><log-operator
                         class="log-token log-token--operator"
                         :name="record.resetName"
@@ -1307,7 +1308,7 @@ function lineClasses(row) {
                   :data-log-copy-line="!item.mirror ? true : undefined"
                 >
                   <template v-if="item.parts">
-                    <span class="log-stamp" :data-tip="stampTitle(item.row.stamp)"
+                    <span class="log-stamp" v-bind="tipProps(stampTitle(item.row.stamp))"
                       ><span class="log-hidden">{{ item.parts.head }}</span
                       ><span class="log-stamp__time">{{ item.parts.time }}</span
                       ><span class="log-hidden">{{ item.parts.tail }}</span></span
@@ -1338,7 +1339,7 @@ function lineClasses(row) {
                   >
                     <span
                       class="log-forecast__header"
-                      :data-tip="forecastWaitTitle(item.row.forecast)"
+                      v-bind="tipProps(forecastWaitTitle(item.row.forecast))"
                     >
                       <template v-for="(token, index) in item.forecastTokens" :key="index">
                         <log-operator
@@ -1444,7 +1445,7 @@ function lineClasses(row) {
                             class="log-forecast__room-label"
                             :data-room-id="room.id"
                             :data-source-text="room.label"
-                            :data-tip="room.id"
+                            v-bind="tipProps(room.id)"
                             >{{ room.label }}</span
                           >
                           <span class="log-forecast__agents">
@@ -1475,7 +1476,7 @@ function lineClasses(row) {
                             class="log-forecast__room-label"
                             :data-room-id="room.id"
                             :data-source-text="room.label"
-                            :data-tip="room.id"
+                            v-bind="tipProps(room.id)"
                             >{{ room.label }}</span
                           ></template
                         >
@@ -1530,7 +1531,7 @@ function lineClasses(row) {
                           ><span
                             class="log-recruit-combinations__group"
                             :data-recruit-rarity="choice.rarity"
-                            :data-tip="`${choice.rarity}星标签组合`"
+                            v-bind="tipProps(`${choice.rarity}星标签组合`)"
                             >{{ choice.tags.join('＋') }}</span
                           ></template
                         ></span
@@ -1539,7 +1540,7 @@ function lineClasses(row) {
                         v-else-if="token.type === 'recruit-tags'"
                         class="log-token log-recruit-tags"
                         :data-recruit-rarity="token.rarity ?? undefined"
-                        :data-tip="token.rarity ? `${token.rarity}星标签组合` : undefined"
+                        v-bind="tipProps(token.rarity ? `${token.rarity}星标签组合` : undefined)"
                         ><template v-for="(tag, tagIndex) in token.tags" :key="tag"
                           ><template v-if="tagIndex">、</template
                           ><span class="log-recruit-tags__name">{{ tag }}</span></template
@@ -1559,7 +1560,9 @@ function lineClasses(row) {
                         "
                         :data-recruit-rarity="token.rarity ?? undefined"
                         :data-source-text="token.type === 'room' ? token.text : undefined"
-                        :data-tip="token.type === 'room' ? (token.roomId ?? token.text) : undefined"
+                        v-bind="
+                          tipProps(token.type === 'room' ? (token.roomId ?? token.text) : undefined)
+                        "
                         >{{
                           token.type === 'room'
                             ? (token.roomLabel ??
@@ -1576,7 +1579,7 @@ function lineClasses(row) {
                   <span
                     v-else-if="item.waitMs !== null"
                     class="log-wait-duration"
-                    data-tip="场景等待时长"
+                    v-bind="tipProps('场景等待时长')"
                     >等待 {{ formatWaitDuration(item.waitMs) }}</span
                   >
                   <slot
@@ -1608,7 +1611,7 @@ function lineClasses(row) {
                   <span
                     v-if="item.lifecycleDetail.parts"
                     class="log-stamp"
-                    :data-tip="stampTitle(item.lifecycleDetail.row.stamp)"
+                    v-bind="tipProps(stampTitle(item.lifecycleDetail.row.stamp))"
                     >{{ item.lifecycleDetail.parts.time }}</span
                   >
                   <template v-for="(token, index) in item.lifecycleDetail.tokens" :key="index">

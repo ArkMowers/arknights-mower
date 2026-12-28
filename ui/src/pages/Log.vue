@@ -1716,7 +1716,7 @@ async function db_delete(keys) {
                         </template>
                         {{ day }} {{ clock }}
                       </n-popover>
-                      <time v-else :datetime="task.time" :data-tip="day">{{ clock }}</time>
+                      <time v-else :datetime="task.time" v-bind="tipProps(day)">{{ clock }}</time>
                       <template v-if="show_task_names && roomEntries.length">
                         <div v-if="task.emergency_recovery_release">自动救急</div>
                         <div v-else-if="task.emergency_staffing">自动救急换班</div>
@@ -1811,7 +1811,11 @@ async function db_delete(keys) {
                       <div v-else-if="task.emergency_staffing" class="task-flag">自动救急换班</div>
                       <div v-else-if="task.emergency_dorm" class="task-flag">自动救急宿舍安排</div>
                       <div v-if="mastery" class="task-facilities">
-                        <div v-if="mastery.room" class="task-room-label" :data-tip="mastery.room">
+                        <div
+                          v-if="mastery.room"
+                          class="task-room-label"
+                          v-bind="tipProps(mastery.room)"
+                        >
                           {{ mastery.label }}
                         </div>
                         <div
@@ -1853,7 +1857,7 @@ async function db_delete(keys) {
                       </div>
                       <div v-if="roomEntries.length" class="task-facilities">
                         <div v-for="[key, value] in roomEntries" :key="key" class="task-facility">
-                          <div class="task-room-label" :data-tip="key">
+                          <div class="task-room-label" v-bind="tipProps(key)">
                             {{ queueTaskRoom(task, key, plan) }}
                           </div>
                           <div class="task-operators">
@@ -1879,7 +1883,7 @@ async function db_delete(keys) {
                           v-for="(target, index) in refreshTargets"
                           :key="`${target.id}:${index}`"
                           class="task-room-label"
-                          :data-tip="target.id"
+                          v-bind="tipProps(target.id)"
                         >
                           {{ target.label }}
                         </div>

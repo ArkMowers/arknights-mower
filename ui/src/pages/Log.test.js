@@ -4324,7 +4324,10 @@ describe('log page', () => {
     expect(callsTo('/daily-status')).toHaveLength(1)
     expect(strip().parent.props['data-log-content']).toBe(true)
     expect(strip().props.class).toBe('daily-status')
-    expect(strip().props['data-tip']).toContain('游戏日 2026-11-01')
+    const gameDay = '游戏日 2026-11-01，北京时间每日凌晨 4 点开始新的游戏日'
+    expect(strip().props.tabindex).toBeUndefined()
+    expect(strip().props['aria-description']).toBe(gameDay)
+    expect(strip().props['data-tip']).toBe(gameDay)
     expect(workspace.all(strip()).some((target) => target.props.title)).toBe(false)
     expect(workspace.all(strip().parent).some((target) => target.tag === 'button')).toBe(false)
     state.mower.refs.log_lines.value = [

@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { smoothScrollIntoView } from '@/utils/smoothScroll'
 import { configurationLocation } from '@/configuration/catalog'
 import { publicAsset } from '@/utils/publicAsset'
@@ -1007,7 +1008,7 @@ function cell(day, key) {
               size="small"
               name="report-mode"
               aria-label="基建报表显示模式"
-              data-tip="标准：卡片布局；股票：行情终端布局"
+              v-bind="tipProps('标准：卡片布局；股票：行情终端布局')"
               :disabled="modeDisabled"
               @update:value="switchMode"
             >

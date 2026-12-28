@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { configurationLocation } from '@/configuration/catalog'
 import { publicAsset } from '@/utils/publicAsset'
 import { computed, inject, onMounted, onUnmounted, reactive, ref } from 'vue'
@@ -595,10 +596,12 @@ onUnmounted(() => {
                 <div class="upload-state" aria-live="polite">
                   <span
                     :class="['upload-label', row.upload_status]"
-                    :data-tip="
-                      row.upload_status === 'submitted'
-                        ? '请求已提交，接口不提供入库确认'
-                        : undefined
+                    v-bind="
+                      tipProps(
+                        row.upload_status === 'submitted'
+                          ? '请求已提交，接口不提供入库确认'
+                          : undefined
+                      )
                     "
                     >{{ uploadLabels[row.upload_status] || '待上传' }}</span
                   >

@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { configurationLocation } from '@/configuration/catalog'
 import { instanceToken, relaySocketUrl } from '@/utils/instanceToken'
 import { computed, h, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -1430,7 +1431,9 @@ onBeforeUnmount(() => {
                 v-for="file in draftAttachments"
                 :key="file.id"
                 class="attachment-chip"
-                :data-tip="file.truncated ? `${file.name}：仅发送文字摘录，内容有省略` : file.name"
+                v-bind="
+                  tipProps(file.truncated ? `${file.name}：仅发送文字摘录，内容有省略` : file.name)
+                "
               >
                 <button
                   type="button"

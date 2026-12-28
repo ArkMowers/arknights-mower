@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { publicAsset } from '@/utils/publicAsset'
 import PlanFacilityLevels from './PlanFacilityLevels.vue'
 import { storeToRefs } from 'pinia'
@@ -576,7 +577,7 @@ function set_facility(e) {
           }"
           :draggable="!edit_locked"
           :aria-label="`${right_room_names[r]}，拖动交换设施位置`"
-          data-tip="拖动交换办公室、训练室与回收站位置；仅保存在本机，不随排班导出"
+          v-bind="tipProps('拖动交换办公室、训练室与回收站位置；仅保存在本机，不随排班导出')"
           @dragstart="drag_right_facility(r, $event)"
           @dragover.prevent="hover_facility(r, $event)"
           @dragenter.prevent="hover_facility(r, $event)"

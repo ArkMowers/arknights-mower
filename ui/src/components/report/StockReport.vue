@@ -2129,7 +2129,14 @@ const orderOption = computed(() => {
                         class="quote-table__badge quote-table__badge--muted"
                         >缺</span
                       >
-                      <span v-if="row.isBest" class="quote-table__star" data-tip="收益最高">★</span>
+                      <span
+                        v-if="row.isBest"
+                        class="quote-table__star"
+                        role="img"
+                        aria-label="收益最高"
+                        data-tip="收益最高"
+                        >★</span
+                      >
                       <span v-if="row.isLatest" class="quote-table__badge">最新</span>
                     </td>
                     <td class="num quote-table__close" :class="row.tone">{{ row.closeText }}</td>

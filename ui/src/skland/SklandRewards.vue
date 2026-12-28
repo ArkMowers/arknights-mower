@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { computed } from 'vue'
 import SklandRewardArt from './SklandRewardArt.vue'
 import { groupRewardTotals, number } from './statistics'
@@ -49,7 +50,7 @@ function tileLabel(item, section) {
             v-for="item in group.items"
             :key="item.name"
             class="reward-cell"
-            :data-tip="tileLabel(item, section)"
+            v-bind="tipProps(tileLabel(item, section))"
           >
             <SklandRewardArt
               class="reward-cell__art"

@@ -2925,6 +2925,7 @@ describe('running log output', () => {
     expect(groups).toHaveLength(1)
     expect(groups[0].props['data-recruit-rarity']).toBe(rarity)
     expect(groups[0].props['data-tip']).toBe(`${rarity}星标签组合`)
+    expect(groups[0].props['aria-description']).toBe(`${rarity}星标签组合`)
     expect(text(groups[0])).toBe('治疗、费用回复')
     expect(text(page.rows()[0])).toBe(source)
     expect(portraits(page.rows()[0])).toEqual([])
@@ -4195,6 +4196,7 @@ describe('running log output', () => {
       )
       expect(stamps.map(text)).toEqual(['03:04:05', '07:08:09'])
       expect(stamps[0].props['data-tip']).toBe('2026-11-05 03:04:05,120')
+      expect(stamps[0].props['aria-description']).toBe('2026-11-05 03:04:05,120')
       expect(page.rows().map((entry) => entry.props['data-log-source'])).toEqual(
         lines.map((line) => line.text)
       )
