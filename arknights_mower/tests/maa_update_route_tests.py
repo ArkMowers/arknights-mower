@@ -358,7 +358,7 @@ class TestMaaUpdateRoutes(unittest.TestCase):
                 '{"connection":[{"configName":"CompatMac"}]}'
             )
             response = self.client.get("/maa-conn-preset", headers=self.headers)
-            self.assertEqual(response.get_json(), ["CompatMac"])
+            self.assertEqual(response.get_json(), ["CompatMac", "MowerBridge"])
 
     def test_maa_check_returns_check_id_only_for_new_version(self):
         with (
@@ -800,6 +800,17 @@ class TestMaaUpdateRoutes(unittest.TestCase):
                     self.assertIn(str(config_path), response["message"])
                     self.assertNotIn("访问被拒绝", response["message"])
 
+    def test_selected_mumu_app_offers_only_the_bridge(self):
+        for index in (0, 2):
+            with (
+                self.subTest(index=index),
+                patch.object(server.config.conf.device, "mumu_app_index", index),
+                patch.object(server, "open", create=True) as read,
+            ):
+                response = self.client.get("/maa-conn-preset", headers=self.headers)
+                self.assertEqual(response.get_json(), ["MowerBridge"])
+                read.assert_not_called()
+
     def test_connection_config_presets_keep_successful_list_response(self):
         resource = Path(self.target) / "resource"
         resource.mkdir(parents=True)
@@ -810,7 +821,7 @@ class TestMaaUpdateRoutes(unittest.TestCase):
             response = self.client.get(
                 "/maa-conn-preset", headers=self.headers
             ).get_json()
-        self.assertEqual(response, ["General"])
+        self.assertEqual(response, ["General", "MowerBridge"])
 
     def test_resource_check_and_start_use_separate_check_result(self):
         current = {"version": "2026-09-03 01:00:00.000", "release_note": ""}

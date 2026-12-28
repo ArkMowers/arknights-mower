@@ -22,7 +22,7 @@ SPEC_DIR = Path(__file__).resolve().parent if "__file__" in globals() else Path.
 if str(SPEC_DIR) not in sys.path:
     sys.path.insert(0, str(SPEC_DIR))
 
-from build_assets import get_pyinstaller_common_datas, get_rapidocr_datas
+from build_assets import build_maa_bridge, get_pyinstaller_common_datas, get_rapidocr_datas
 from scripts.prepare_macos_adb import prepare_macos_adb
 
 adb_dir = prepare_macos_adb()
@@ -59,7 +59,7 @@ def existing_native_datas():
 mower_a = Analysis(
     ["webview_ui.py"],
     pathex=[],
-    binaries=[(str(adb_dir / "adb"), "platform-tools")],
+    binaries=[(build_maa_bridge(), "."), (str(adb_dir / "adb"), "platform-tools")],
     datas=get_pyinstaller_common_datas()
     + existing_native_datas()
     + get_rapidocr_datas()

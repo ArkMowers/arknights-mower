@@ -83,7 +83,7 @@ def _send(channel, message, timeout=None):
     channel.sendall(struct.pack("!I", len(payload)) + payload)
 
 
-def _reap(process, channel, lease=None):
+def _reap(process, channel, lease=None, bridge=None):
     try:
         if channel is not None:
             channel.close()
@@ -103,8 +103,12 @@ def _reap(process, channel, lease=None):
     finally:
         if process is not None and process.stderr is not None:
             process.stderr.close()
-        if lease is not None:
-            lease.close()
+        try:
+            if bridge is not None:
+                bridge.close()
+        finally:
+            if lease is not None:
+                lease.close()
 
 
 def installation_lease(target, *, exclusive=False):
@@ -336,7 +340,9 @@ def close_idle_maa_processes(target=None):
 class MaaProcess:
     _mower_process_isolated = True
 
-    def __init__(self, target, callback, *, timeout=COMMAND_TIMEOUT):
+    def __init__(
+        self, target, callback, *, timeout=COMMAND_TIMEOUT, bridge_device=None
+    ):
         self.target = Path(target).expanduser().absolute()
         self._callback = callback
         self._timeout = timeout
@@ -348,6 +354,7 @@ class MaaProcess:
         self._process = None
         self._channel = None
         self._lease = None
+        self._bridge = None
         self._stderr = deque(maxlen=20)
         deadline = time.monotonic() + timeout
         token = secrets.token_hex(32)
@@ -358,6 +365,13 @@ class MaaProcess:
                 listener.listen(4)
                 env = os.environ.copy()
                 env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+                if bridge_device is not None:
+                    from arknights_mower.utils.maa_bridge import MowerBridge
+
+                    self._bridge = MowerBridge(
+                        bridge_device.profile, device=bridge_device
+                    )
+                    env["MOWER_MAA_BRIDGE"] = self._bridge.endpoint
                 kwargs = {}
                 if os.name == "nt":
                     kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
@@ -388,6 +402,7 @@ class MaaProcess:
                 startup = {
                     "port": listener.getsockname()[1],
                     "token": token,
+                    "use_bridge": self._bridge is not None,
                     "target": str(self.target),
                     "load_options": {
                         key: str(value)
@@ -418,7 +433,7 @@ class MaaProcess:
                         channel.close()
                         raise
             self._finalize = weakref.finalize(
-                self, _reap, process, self._channel, self._lease
+                self, _reap, process, self._channel, self._lease, self._bridge
             )
             ready = self._call("initialize")
             self.instance_options = SimpleNamespace(**ready["options"])
@@ -427,7 +442,7 @@ class MaaProcess:
                 _processes.add(self)
         except BaseException:
             self._closed = True
-            _reap(self._process, self._channel, self._lease)
+            _reap(self._process, self._channel, self._lease, self._bridge)
             finalizer = getattr(self, "_finalize", None)
             if finalizer is not None:
                 finalizer.detach()
@@ -446,6 +461,17 @@ class MaaProcess:
                 deadline = time.monotonic() + timeout
                 _send(self._channel, {"method": method, "args": args}, timeout)
                 response = _receive(self._channel, deadline)
+                if (
+                    self._bridge is not None
+                    and method != "close"
+                    and response.get("ok")
+                ):
+                    if self._bridge.error:
+                        raise MaaProcessError(self._bridge.error)
+                    if method == "connect" and not self._bridge.has_frame:
+                        raise MaaProcessError(
+                            "MowerBridge 未获取设备画面，请检查截图设置。"
+                        )
                 events = response.get("events", [])
                 event_bytes = sum(len(detail.encode("utf-8")) for _, detail in events)
                 if (
@@ -565,6 +591,10 @@ def worker_main():
                         )
 
                         raise resource_load_error(target)
+                    if startup["use_bridge"]:
+                        from arknights_mower.utils.maa_bridge import load_preset
+
+                        load_preset(asst_type, load_paths)
                     from ctypes import CFUNCTYPE, c_char_p, c_int, c_void_p
 
                     callback = CFUNCTYPE(None, c_int, c_char_p, c_void_p)(event)

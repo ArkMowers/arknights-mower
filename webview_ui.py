@@ -18,6 +18,11 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--shared-ocr-service"]:
     shared_ocr_main()
     sys.exit()
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--maa-bridge"]:
+    from arknights_mower.utils.maa_bridge_client import main as maa_bridge_main
+
+    sys.exit(maa_bridge_main(sys.argv[2:]))
+
 if __name__ == "__main__" and sys.argv[1:2] == ["--maa-runtime-worker"]:
     from arknights_mower.utils.maa_process import worker_main
 

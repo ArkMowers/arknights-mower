@@ -952,6 +952,18 @@ class DeviceControl(Generic[D]):
     def serial(self) -> str:
         return self._device.device_id if self._device is not None else self._serial
 
+    def bound_transport(self, device: D) -> tuple[str, str]:
+        """Return the saved ADB selection that produced this verified device."""
+        with self.configuration_lock:
+            if (
+                self._device is not device
+                or self._session is None
+                or self._session.profile is None
+            ):
+                raise RuntimeError("设备会话已变化，请重新连接设备。")
+            profile = self._session.profile
+            return profile.adb_path, profile.last_serial
+
     @contextmanager
     def run(
         self,

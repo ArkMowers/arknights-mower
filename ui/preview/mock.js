@@ -1295,7 +1295,7 @@ export function createPreviewAdapter(data, requests = []) {
       '/report/restore-trading-history': () => '离线示例：分析已有订单记录完成',
       '/report/recycling_settings': () => clone(data.incomeSettings),
       // 离线示例仅提供默认预设，不读取 MAA 文件或建立连接。
-      '/maa-conn-preset': () => ['General'],
+      '/maa-conn-preset': () => ['General', 'MowerBridge'],
       '/maa-event-shop': () => ({
         shops: [],
         reruns: [

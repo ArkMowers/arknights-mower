@@ -86,7 +86,7 @@ def navigation_cache_path(target, *, android=False):
 
 
 @update_transaction
-def load_maa_with_navigation(target, callback, download):
+def load_maa_with_navigation(target, callback, download, *, bridge_device=None):
     """Restore the prior navigation if a downloaded overlay cannot load."""
     from arknights_mower.utils.maa_process import (
         close_idle_maa_processes,
@@ -127,7 +127,7 @@ def load_maa_with_navigation(target, callback, download):
 
             logger.info("MAA 活动导航本轮不刷新，继续使用现有资源")
             logger.debug("MAA 活动导航刷新条件不满足：%s", error)
-            return load_maa_process(target, callback)
+            return load_maa_process(target, callback, bridge_device=bridge_device)
         previous = written = None
         try:
             if path.is_file():
@@ -160,7 +160,7 @@ def load_maa_with_navigation(target, callback, download):
                 # Keep client exclusion during shared resource loading when available.
                 with suppress(MaaUpdateError):
                     admission.enter_context(maa_client_guard(target))
-            return load_maa_process(target, callback)
+            return load_maa_process(target, callback, bridge_device=bridge_device)
         except BaseException:
             try:
                 # Do not replace a cache file changed by an independent writer.
@@ -190,7 +190,7 @@ def load_maa_with_navigation(target, callback, download):
 
 
 @update_transaction
-def load_maa_process(target, callback):
+def load_maa_process(target, callback, *, bridge_device=None):
     """Verify a fresh worker before handing the device to desktop MAA."""
     from arknights_mower.utils.maa_process import MaaProcess, MaaProcessError
 
@@ -210,8 +210,9 @@ def load_maa_process(target, callback):
     installed = read_installed_version(target, fresh=True)
     if not installed:
         raise MaaUpdateError("无法读取磁盘 MAA 核心版本，请检查 MAA 安装")
+    options = {"bridge_device": bridge_device} if bridge_device is not None else {}
     instance = VerifiedAsst(
-        lambda callback: MaaProcess(target, callback), target, callback
+        lambda callback: MaaProcess(target, callback, **options), target, callback
     )
     try:
         if instance.get_version() != installed or generation != _core_generation(

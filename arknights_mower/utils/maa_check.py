@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import sys
+from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
 from arknights_mower.utils import config
@@ -15,7 +16,6 @@ MAA_CHECK_TIMEOUT = 30
 
 MAA_CHECK_SCRIPT = r"""
 import json
-import pathlib
 import sys
 
 params = json.loads(sys.argv[1])
@@ -29,29 +29,8 @@ try:
         version = get_version()
         print(json.dumps({"status": "success", "message": version.decode("utf-8") if version else ""}))
         raise SystemExit
-    maa_path = pathlib.Path(params["maa_path"])
-    sys.path.append(str(maa_path / "Python"))
-
-    from asst.asst import Asst
-
-    def callback(msg, details, arg):
-        pass
-
-    callback_func = Asst.CallBackType(callback)
-    from arknights_mower.utils.maa_storage import load_options
-    options = params.get("load_options") or load_options(maa_path)
-    if not Asst.load(**options):
-        raise RuntimeError(f"MAA 资源加载失败：{maa_path}，请检查资源文件读取权限及 Mower 数据目录/tmp/maa 下的日志")
-    asst = Asst(callback=callback_func)
-    version = asst.get_version()
-    asst.set_instance_option(2, params["maa_touch_option"])
-    if asst.connect(params["maa_adb_path"], params["adb"], params["maa_conn_preset"]):
-        result = {"status": "success", "message": f"MAA {version} 连接成功"}
-    else:
-        result = {
-            "status": "connection_failed",
-            "message": "连接失败，请检查MAA日志！",
-        }
+    from arknights_mower.utils.maa_check import run_maa_check
+    result = run_maa_check(params)
 except Exception as e:
     result = {"status": "error", "message": "MAA测试异常：" + str(e)}
 
@@ -61,10 +40,11 @@ print(json.dumps(result, ensure_ascii=True))
 
 def maa_check_params(adb: str | None = None, *, device: "Device | None" = None) -> dict:
     """Reuse the active session's transport when the caller supplies its device."""
+    from arknights_mower.utils.maa_bridge import CONNECTION, selected_profile
     from arknights_mower.utils.maa_storage import load_options
 
     target = resolve_config_path(str(config.conf.maa_path))
-    return {
+    params = {
         "maa_path": target,
         "load_options": {
             key: str(value) for key, value in load_options(target).items()
@@ -83,16 +63,61 @@ def maa_check_params(adb: str | None = None, *, device: "Device | None" = None) 
         "maa_conn_preset": str(config.conf.maa_conn_preset),
         "maa_touch_option": str(config.conf.maa_touch_option),
     }
+    if (profile := selected_profile(config.conf, device)) is not None:
+        params.update(
+            bridge_profile=profile.model_dump(mode="json"),
+            maa_adb_path=CONNECTION[0],
+            adb=CONNECTION[1],
+            maa_conn_preset=CONNECTION[2],
+            maa_touch_option="adb",
+        )
+        if profile.mumu_app_index is None:
+            serial = (
+                device.client.device_id
+                if device is not None
+                else adb or profile.last_serial
+            )
+            if not serial:
+                raise RuntimeError("请先在设备设置中测试并保存连接。")
+            params["bridge_serial"] = serial
+            params["bridge_adb"] = device.client.adb_bin if device is not None else ""
+            if profile.screenshot_backend == "droidcast":
+                params["bridge_rotate"] = config.conf.droidcast.rotate
+    return params
+
+
+def _check_bridge(params):
+    from types import SimpleNamespace
+
+    from arknights_mower.utils.config.device_profile import DeviceProfile
+    from arknights_mower.utils.maa_bridge import MowerBridge
+
+    profile = DeviceProfile.model_validate(params["bridge_profile"])
+    if profile.mumu_app_index is not None:
+        return MowerBridge(profile)
+
+    from arknights_mower.utils.device.preflight import PreflightService
+    from arknights_mower.utils.device.preflight_io import ProductionPreflightIO
+
+    settings = SimpleNamespace(
+        droidcast=SimpleNamespace(rotate=params.get("bridge_rotate", False)),
+        custom_screenshot=SimpleNamespace(
+            command=os.environ.pop("MOWER_MAA_PREVIEW_COMMAND", "")
+        ),
+    )
+    io = ProductionPreflightIO(lambda: settings)
+    adb = params["bridge_adb"] or PreflightService(io).resolve_adb(profile)
+    return MowerBridge(
+        profile, preview=lambda: io.capture_frame(adb, params["bridge_serial"], profile)
+    )
 
 
 def run_maa_check(params: dict) -> dict[str, str]:
     """Run the MAA connectivity check against ``params`` and return the result.
 
-    This mirrors ``MAA_CHECK_SCRIPT`` (the source-mode ``-c`` snippet) so the
-    frozen launcher's ``--maa-check-worker`` sub-command can reuse the same
-    logic through :func:`worker_main` instead of having to spawn a Python
-    interpreter that does not exist in a frozen build.
+    Both the source script and the frozen launcher call this in a disposable worker.
     """
+    resources = ExitStack()
     try:
         python_dir = None
         if params.get("version_only"):
@@ -119,17 +144,37 @@ def run_maa_check(params: dict) -> dict[str, str]:
             raise RuntimeError(
                 f"MAA 资源加载失败：{maa_path}，请检查资源文件读取权限及 Mower 数据目录/tmp/maa 下的日志"
             )
+        bridge = None
+        if "bridge_profile" in params:
+            from arknights_mower.utils.maa_bridge import load_preset
+
+            load_preset(Asst, options)
+            bridge = _check_bridge(params)
+            resources.callback(bridge.close)
+            os.environ["MOWER_MAA_BRIDGE"] = bridge.endpoint
+            resources.callback(os.environ.pop, "MOWER_MAA_BRIDGE", None)
         asst = Asst(callback=callback_func)
         version = asst.get_version()
-        asst.set_instance_option(2, params["maa_touch_option"])
-        if asst.connect(
+        touch_set = asst.set_instance_option(2, params["maa_touch_option"])
+        if bridge:
+            if not touch_set:
+                raise RuntimeError("MAA 无法使用 MowerBridge 触控模式。")
+            asst.set_instance_option(4, "0")  # Disable AdbLite for helper commands.
+            asst.set_instance_option(5, "0")  # Leave the shared ADB server running.
+        connected = asst.connect(
             params["maa_adb_path"], params["adb"], params["maa_conn_preset"]
-        ):
+        )
+        if bridge and (bridge.error or not bridge.has_frame):
+            raise RuntimeError(
+                bridge.error or "未获取设备画面，请检查 Mower 截图设置。"
+            )
+        if connected:
             return {"status": "success", "message": f"MAA {version} 连接成功"}
         return {"status": "connection_failed", "message": "连接失败，请检查MAA日志！"}
     except Exception as e:
         return {"status": "error", "message": "MAA测试异常：" + str(e)}
     finally:
+        resources.close()
         # Only needed while loading `asst`; drop it so a process that re-runs the
         # check (or the test runner) does not leak the MAA dir onto sys.path.
         # Guard against python_dir being unset (e.g. params["maa_path"] missing)

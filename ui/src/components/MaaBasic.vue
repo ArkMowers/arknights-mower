@@ -9,8 +9,10 @@ import SettingsRow from '@/configuration/kit/SettingsRow.vue'
 const store = useConfigStore()
 
 import { storeToRefs } from 'pinia'
+const selectedApp = computed(() => device_profile.value?.mumu_app_index != null)
 const managerOwned = computed(() => manager_owned_device.value === true)
 const {
+  device_profile,
   manager_owned_device,
   runtime_platform,
   maa_path,
@@ -73,10 +75,10 @@ async function test_maa() {
 const maa_conn_presets = ref([])
 
 async function get_maa_conn_presets() {
-  if (managerOwned.value || disposed) return
+  if (managerOwned.value || selectedApp.value || disposed) return
   try {
     const response = await axios.get(`${import.meta.env.VITE_HTTP_URL}/maa-conn-preset`)
-    if (managerOwned.value || disposed) return
+    if (managerOwned.value || selectedApp.value || disposed) return
     if (Array.isArray(response.data)) {
       maa_conn_presets.value = response.data.map((x) => ({ label: x, value: x }))
     } else {
@@ -84,6 +86,7 @@ async function get_maa_conn_presets() {
       maa_msg.value = response.data.message || '读取 MAA 连接配置失败'
     }
   } catch (error) {
+    if (managerOwned.value || selectedApp.value || disposed) return
     maa_msg.value = `读取连接配置失败：${error.message}`
   }
 }
@@ -101,6 +104,9 @@ watch(maa_path, (value, previous_value) => {
   maa_path_refresh_timer = window.setTimeout(get_maa_conn_presets, 400)
 })
 
+watch(selectedApp, (selected) => {
+  if (!selected) get_maa_conn_presets()
+})
 onMounted(get_maa_conn_presets)
 
 onUnmounted(() => {
@@ -136,25 +142,45 @@ onUnmounted(() => {
             <n-button @click="select_maa_dir">浏览</n-button>
           </n-input-group>
         </SettingsRow>
-        <SettingsRow label="连接配置" description="建议选择与模拟器同名的预设。">
-          <n-select
-            v-model:value="maa_conn_preset"
-            :options="maa_conn_presets"
-            :consistent-menu-width="false"
-            aria-label="连接配置"
-          />
-          <n-button aria-label="刷新连接配置" @click="get_maa_conn_presets">刷新</n-button>
+        <SettingsRow
+          v-if="selectedApp"
+          label="连接配置"
+          description="指定 MuMu 应用时锁定，截图和触控使用 MuMu IPC。测试前请先启动所选游戏。取消指定后恢复原设置。"
+        >
+          <n-input value="MowerBridge" aria-label="连接配置" disabled />
         </SettingsRow>
-        <SettingsRow label="触控模式" description="建议使用 maatouch。点击无响应时可切换模式。">
-          <n-select
-            v-model:value="maa_touch_option"
-            :options="maa_touch_options"
-            :consistent-menu-width="false"
-            aria-label="触控模式"
-            class="maa-touch"
-          />
-        </SettingsRow>
-        <SettingsRow label="检查连接" description="按当前设置启动 MAA，测试与模拟器的连接。">
+        <template v-else>
+          <SettingsRow
+            label="连接配置"
+            :description="
+              maa_conn_preset === 'MowerBridge'
+                ? '沿用设备的截图和触控方式。转发画面和操作会增加延迟。'
+                : '建议选择与模拟器同名的预设。'
+            "
+          >
+            <n-select
+              v-model:value="maa_conn_preset"
+              :options="maa_conn_presets"
+              :consistent-menu-width="false"
+              aria-label="连接配置"
+            />
+            <n-button aria-label="刷新连接配置" @click="get_maa_conn_presets">刷新</n-button>
+          </SettingsRow>
+          <SettingsRow
+            v-if="maa_conn_preset !== 'MowerBridge'"
+            label="触控模式"
+            description="建议使用 maatouch。点击无响应时可切换模式。"
+          >
+            <n-select
+              v-model:value="maa_touch_option"
+              :options="maa_touch_options"
+              :consistent-menu-width="false"
+              aria-label="触控模式"
+              class="maa-touch"
+            />
+          </SettingsRow>
+        </template>
+        <SettingsRow label="检查连接" description="按当前设置启动 MAA，测试与设备的连接。">
           <n-button :loading="maa_testing" :disabled="maa_testing" @click="test_maa">
             测试连接
           </n-button>
