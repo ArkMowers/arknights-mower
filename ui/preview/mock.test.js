@@ -76,7 +76,7 @@ describe('offline preview', () => {
     const { data: all } = await client.get(path)
     expect(all.total).toBe(4)
     expect(all.comparison.extra_rate).toBeCloseTo(0.05137464987935782, 10)
-    expect(all.comparison.per_material).toBeCloseTo(22.401288933610097, 10)
+    expect(all.comparison.per_material).toBeCloseTo(22.683501358461147, 10)
     expect(all.comparison.qualities.find((row) => row.rarity === 5).probability).toBeCloseTo(
       0.004925517947796719,
       10

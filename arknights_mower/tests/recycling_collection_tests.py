@@ -124,17 +124,16 @@ def test_probability_snapshot_reconciles_with_calculation_sheet():
     from arknights_mower.utils.recycling_valuation import default_valuation
 
     valuation = default_valuation()
-    valuation["prices"] = {
-        row["name"]: row["sanity"] for row in model["ordinary"] + model["extra"]
-    }
+    for row in model["ordinary"] + model["extra"]:
+        assert row["sanity"] == valuation["prices"][row["name"]]
     stats = recycling.recycling_expectation(
         [{"name": "装置", "count": 2}], valuation=valuation
     )
-    assert stats["ordinary_sanity"] == pytest.approx(19.60789962777894)
-    assert stats["extra_sanity"] == pytest.approx(76.77420071774533)
+    assert stats["ordinary_sanity"] == pytest.approx(19.822108878663865)
+    assert stats["extra_sanity"] == pytest.approx(78.38008491701859)
     assert stats["extra_rate"] == pytest.approx(0.05137464987935782)
-    assert stats["actual_sanity"] == pytest.approx(2 * 8.159184154709665)
-    expected = 22.401288933610097
+    assert stats["actual_sanity"] == pytest.approx(2 * 8.142283)
+    expected = 22.683501358461147
     assert {
         row["rarity"]: row["probability"] for row in stats["qualities"]
     } == pytest.approx(

@@ -1,317 +1,318 @@
 {
   "source": "回收站收益计算器",
-  "source_file": "回收站收益计算器（额外池和普通池各给1次材料ver).xlsx",
-  "sheet": "计算表",
+  "source_file": "回收站清空积分_mower默认旅骨效率计算器.xlsx",
+  "sha256": "779e85e8c056724f3324dd7f42e0adf92f4ea9fe9c72889f44ae4861048aa2a2",
+  "sheet": "计算表 (2)",
   "ranges": [
     "B3:F46",
-    "M3:O29"
+    "K3:M29"
   ],
   "point_threshold": 10000,
   "ordinary": [
     {
       "name": "装置",
-      "sanity": 8.159184154709665,
+      "sanity": 8.142283,
       "weight": 717,
       "points": 650,
       "rarity": 2
     },
     {
       "name": "酮凝集",
-      "sanity": 6.140930394698013,
+      "sanity": 6.142156,
       "weight": 717,
       "points": 650,
       "rarity": 2
     },
     {
       "name": "异铁",
-      "sanity": 6.144847690966082,
+      "sanity": 6.142156,
       "weight": 717,
       "points": 650,
       "rarity": 2
     },
     {
       "name": "聚酸酯",
-      "sanity": 4.950846424400593,
+      "sanity": 4.954034,
       "weight": 717,
       "points": 650,
       "rarity": 2
     },
     {
       "name": "糖",
-      "sanity": 4.951398375706085,
+      "sanity": 4.954034,
       "weight": 717,
       "points": 650,
       "rarity": 2
     },
     {
       "name": "固源岩",
-      "sanity": 3.4066809256601878,
+      "sanity": 3.35648,
       "weight": 717,
       "points": 650,
       "rarity": 2
     },
     {
       "name": "聚酸酯块",
-      "sanity": 61.014978491533064,
+      "sanity": 60.68984546327338,
       "weight": 4,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "糖聚块",
-      "sanity": 61.395063287049275,
+      "sanity": 61.04984546327338,
       "weight": 4,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "环烃聚质",
-      "sanity": 31.883777100242543,
+      "sanity": 31.876479670612458,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "类凝结核",
-      "sanity": 26.458476650560012,
+      "sanity": 26.457069628363946,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "液化高能气体",
-      "sanity": 38.44991021210956,
+      "sanity": 29.772151898734176,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "电极单元",
-      "sanity": 34.38501512093411,
+      "sanity": 26.544,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "全新装置",
-      "sanity": 31.951666960990583,
+      "sanity": 31.871012006861065,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "褐素纤维",
-      "sanity": 28.67704628081314,
+      "sanity": 28.67849976848279,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "转质盐组",
-      "sanity": 29.746993732037925,
+      "sanity": 29.74355690731551,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "化合切削液",
-      "sanity": 26.4647789584335,
+      "sanity": 26.453302961275625,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "凝胶",
-      "sanity": 3.24,
+      "sanity": 24.4570696283639,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "半自然溶剂",
-      "sanity": 26.492861215309468,
+      "sanity": 26.464606181455636,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "酮凝集组",
-      "sanity": 23.8786519209432,
+      "sanity": 23.8705035971223,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "异铁组",
-      "sanity": 23.894321106015475,
+      "sanity": 23.8705035971223,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "炽合金",
-      "sanity": 22.3065806243533,
+      "sanity": 22.30588235294118,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "聚酸酯组",
-      "sanity": 19.11831603975334,
+      "sanity": 19.118016256816546,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "糖组",
-      "sanity": 19.1205238449753,
+      "sanity": 19.118016256816546,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "晶体元件",
-      "sanity": 21.23737728571888,
+      "sanity": 23.666794038975926,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "固源岩组",
-      "sanity": 16.348335125407484,
+      "sanity": 16.0842778793419,
       "weight": 290,
       "points": 500,
       "rarity": 3
     },
     {
       "name": "提纯源岩",
-      "sanity": 62.49303437289135,
+      "sanity": 61.120420869885585,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "手性屈光体",
-      "sanity": 74.56247208686004,
+      "sanity": 74.23487490831094,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "液化醚吸聚体",
-      "sanity": 85.88672352632834,
+      "sanity": 66.22889883482078,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "聚能动力单元",
-      "sanity": 101.88630054596254,
+      "sanity": 84.97047325811323,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "异铁块",
-      "sanity": 95.95831970385728,
+      "sanity": 95.5133448104402,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "环烃预制体",
-      "sanity": 87.40751160417366,
+      "sanity": 87.08184569892875,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "酮阵列",
-      "sanity": 66.13752217794472,
+      "sanity": 65.80233280357913,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "改量装置",
-      "sanity": 64.26803139297681,
+      "sanity": 63.34287711806284,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "RMA70-24",
-      "sanity": 56.5550163529302,
+      "sanity": 55.70236870832409,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "五水研磨石",
-      "sanity": 55.465682558087934,
+      "sanity": 55.04482495650135,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "固化纤维板",
-      "sanity": 80.36170782185424,
+      "sanity": 79.78211951397577,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "晶体电路",
-      "sanity": 65.12102968687321,
+      "sanity": 76.00560763475653,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "炽合金块",
-      "sanity": 53.87794207642584,
+      "sanity": 53.480203712320225,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "精炼溶剂",
-      "sanity": 53.297334664823694,
+      "sanity": 74.15828812361315,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "切削原液",
-      "sanity": 47.68185073523287,
+      "sanity": 49.68340635276951,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "转质盐聚块",
-      "sanity": 72.46007328340453,
+      "sanity": 72.10948869810568,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "聚合凝胶",
-      "sanity": 46.54059622145151,
+      "sanity": 62.52535100527259,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "三水锰矿",
-      "sanity": 22.338010530836005,
+      "sanity": 22.021325609334536,
       "weight": 40,
       "points": 0,
       "rarity": 4
     },
     {
       "name": "白马醇",
-      "sanity": 20.90021833605797,
+      "sanity": 20.58132560933453,
       "weight": 40,
       "points": 0,
       "rarity": 4
@@ -320,163 +321,163 @@
   "extra": [
     {
       "name": "聚酸酯块",
-      "sanity": 61.014978491533064,
+      "sanity": 60.68984546327338,
       "weight": 40,
       "rarity": 4
     },
     {
       "name": "糖聚块",
-      "sanity": 61.395063287049275,
+      "sanity": 61.04984546327338,
       "weight": 40,
       "rarity": 4
     },
     {
       "name": "提纯源岩",
-      "sanity": 62.49303437289135,
+      "sanity": 61.120420869885585,
       "weight": 488,
       "rarity": 4
     },
     {
       "name": "手性屈光体",
-      "sanity": 74.56247208686004,
+      "sanity": 74.23487490831094,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "液化醚吸聚体",
-      "sanity": 85.88672352632834,
+      "sanity": 66.22889883482078,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "聚能动力单元",
-      "sanity": 101.88630054596254,
+      "sanity": 84.97047325811323,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "异铁块",
-      "sanity": 95.95831970385728,
+      "sanity": 95.5133448104402,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "环烃预制体",
-      "sanity": 87.40751160417366,
+      "sanity": 87.08184569892875,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "酮阵列",
-      "sanity": 66.13752217794472,
+      "sanity": 65.80233280357913,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "改量装置",
-      "sanity": 64.26803139297681,
+      "sanity": 63.34287711806284,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "RMA70-24",
-      "sanity": 56.5550163529302,
+      "sanity": 55.70236870832409,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "五水研磨石",
-      "sanity": 55.465682558087934,
+      "sanity": 55.04482495650135,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "固化纤维板",
-      "sanity": 80.36170782185424,
+      "sanity": 79.78211951397577,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "晶体电路",
-      "sanity": 65.12102968687321,
+      "sanity": 76.00560763475653,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "炽合金块",
-      "sanity": 53.87794207642584,
+      "sanity": 53.480203712320225,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "精炼溶剂",
-      "sanity": 53.297334664823694,
+      "sanity": 74.15828812361315,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "切削原液",
-      "sanity": 47.68185073523287,
+      "sanity": 49.68340635276951,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "转质盐聚块",
-      "sanity": 72.46007328340453,
+      "sanity": 72.10948869810568,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "聚合凝胶",
-      "sanity": 46.54059622145151,
+      "sanity": 62.52535100527259,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "三水锰矿",
-      "sanity": 22.338010530836005,
+      "sanity": 22.021325609334536,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "白马醇",
-      "sanity": 20.90021833605797,
+      "sanity": 20.58132560933453,
       "weight": 468,
       "rarity": 4
     },
     {
       "name": "晶体电子单元",
-      "sanity": 200.90586289591025,
+      "sanity": 243.31303122934833,
       "weight": 168,
       "rarity": 5
     },
     {
       "name": "烧结核凝晶",
-      "sanity": 215.56229203799293,
+      "sanity": 258.88598916982784,
       "weight": 168,
       "rarity": 5
     },
     {
       "name": "聚合剂",
-      "sanity": 213.4145749444015,
+      "sanity": 211.2126163556313,
       "weight": 168,
       "rarity": 5
     },
     {
       "name": "D32钢",
-      "sanity": 123.1844081315623,
+      "sanity": 121.54503714588637,
       "weight": 168,
       "rarity": 5
     },
     {
       "name": "双极纳米片",
-      "sanity": 94.89416675480092,
+      "sanity": 93.28204620845828,
       "weight": 168,
       "rarity": 5
     },
     {
       "name": "重相位对映体",
-      "sanity": 305.71986228945616,
+      "sanity": 304.11023290125274,
       "weight": 168,
       "rarity": 5
     }
