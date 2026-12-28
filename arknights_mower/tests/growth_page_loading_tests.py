@@ -1,6 +1,7 @@
 """Growth overview omits material graphs; selected details preserve full costs."""
 
 import json
+from collections import Counter
 
 import pytest
 
@@ -35,6 +36,70 @@ def roster(tmp_path, monkeypatch, income_db):
     return chars
 
 
+def _assert_complete_roster(operators):
+    characters = mr.get_skill_data()["growth"]["characters"]
+    expected = [
+        cid for cid, char in characters.items() if not char["integrated_strategy"]
+    ]
+    assert sorted(op["char_id"] for op in operators) == sorted(expected)
+
+
+def _assert_direct_costs(summary, costs, context):
+    expected = Counter()
+    for item in costs:
+        expected[item["id"]] += item["count"]
+    assert expected, context
+    # 汇总中的龙门币还包括加工站合成费。
+    if summary["crafting_gold"]:
+        expected["4001"] += summary["crafting_gold"]
+    required = [(row["id"], row["required"]) for row in summary["materials"]]
+    assert sorted(required) == sorted(expected.items()), context
+
+
+def _assert_operator_costs(op, skills, now):
+    cid = op["char_id"]
+    data = skills["growth"]
+    definition = data["characters"][cid]
+    phases = definition["phases"]
+    # 名册中所有干员都从未精英 1 级开始，每阶段只需升 max_level - 1 次。
+    experience = sum(
+        sum(data["experience"][index][: phase["max_level"] - 1])
+        for index, phase in enumerate(phases)
+    )
+    max_goal = "elite2_max" if len(phases) == 3 else "level_max"
+    goals = {goal["id"]: goal["summary"] for goal in op["level_goals"]}
+    for summary in (goals[max_goal], op["max_level_summary"]):
+        amounts = [
+            row["required"] for row in summary["materials"] if row["id"] == "growth_exp"
+        ]
+        assert amounts == [experience], cid
+
+    skills_by_index = skills["characters"].get(cid, {}).get("skills", [])
+    trainable = [i for i, skill in enumerate(skills_by_index) if skill["levels"]]
+    assert sorted(rec["skill_index"] for rec in op["recommendations"]) == trainable, cid
+    for rec in op["recommendations"]:
+        index = rec["skill_index"]
+        target = rec["targets"]["3"]
+        assert target["material_summary"]["materials"], (cid, index)
+        costs = (
+            item
+            for level in skills_by_index[index]["levels"][:3]
+            for item in level["materials"]
+        )
+        _assert_direct_costs(target["skill_material_summary"], costs, (cid, index))
+
+    released = {
+        module["id"]: module
+        for module in definition["modules"]
+        if module.get("release_at", 0) <= now
+    }
+    assert sorted(module["id"] for module in op["modules"]) == sorted(released), cid
+    for module in op["modules"]:
+        mid = module["id"]
+        opening = module["targets"]["1"]["opening_summary"]
+        _assert_direct_costs(opening, released[mid]["materials"], (cid, mid))
+
+
 def test_overview_has_all_operators_without_calculating_material_graphs(
     roster, monkeypatch
 ):
@@ -45,6 +110,7 @@ def test_overview_has_all_operators_without_calculating_material_graphs(
     result = mr.get_mastery_recommendations(include_materials=False)
     assert result["has_data"]
     assert len(result["operators"]) >= 400
+    _assert_complete_roster(result["operators"])
     assert len(json.dumps(result, ensure_ascii=False).encode()) < 1024 * 1024
     operator = next(op for op in result["operators"] if op["name"] == "能天使")
     assert [rec["skill_index"] for rec in operator["recommendations"]] == [0, 1, 2]
@@ -59,9 +125,18 @@ def test_overview_has_all_operators_without_calculating_material_graphs(
     assert result["personal_statistics"]
 
 
-def test_selected_details_match_legacy_full_response_and_preserve_manual_costs(roster):
+def test_selected_details_match_legacy_full_response_and_preserve_manual_costs(
+    roster, monkeypatch
+):
+    now = growth.time()
+    monkeypatch.setattr(growth, "time", lambda: now)
+    skills = mr.get_skill_data()
     legacy = mr.get_mastery_recommendations()
     assert {"goals", "statistics", "personal_statistics", "history"} <= legacy.keys()
+    _assert_complete_roster(legacy["operators"])
+    for op in legacy["operators"]:
+        _assert_operator_costs(op, skills, now)
+
     expected = next(op for op in legacy["operators"] if op["name"] == "能天使")
     detail = mr.get_mastery_recommendations(char_id=expected["char_id"])
     assert detail["operators"] == [expected]
