@@ -29,7 +29,12 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNTIME_SOURCES = ("arknights_mower", "server.py", "webview_ui.py", "manager.py")
 # Kept verbatim from the pinned GarrisonFarm fork; see its data README.
 VENDORED = "arknights_mower/data/garrisonfarm/"
-SUBPROCESS_WAITS = {"run", "call", "check_call", "check_output"}
+SUBPROCESS_WAITS = {
+    "subprocess.run",
+    "subprocess.call",
+    "subprocess.check_call",
+    "subprocess.check_output",
+}
 UNBOUNDED_CALLS = {"os.system", "os.popen"}
 INSTANCE_TIMEOUT_POSITIONS = {"wait": 0, "communicate": 1}
 EXEMPTION = re.compile(r"#\s*deadline-exempt:\s*\S")
@@ -84,6 +89,8 @@ def _is_popen(node, modules, functions):
 
 def _process_receivers(tree, modules, functions):
     """Collect local names and attributes assigned or annotated as Popen."""
+    if not modules["subprocess"] and "subprocess.Popen" not in functions.values():
+        return set()
     names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and _is_popen(node.value, modules, functions):
@@ -148,7 +155,7 @@ def unbounded_waits(source):
         name = _call_name(node, modules, functions, processes)
         if name in UNBOUNDED_CALLS:
             pass
-        elif name in {f"subprocess.{wait}" for wait in SUBPROCESS_WAITS}:
+        elif name in SUBPROCESS_WAITS:
             if _has_timeout(node):
                 continue
         elif name in INSTANCE_TIMEOUT_POSITIONS:
