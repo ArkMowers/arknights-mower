@@ -3493,8 +3493,9 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
             state["confirmed"] = True
             invalidate()
 
-        def read_roster(names, *, quick_check):
+        def read_roster(names, *, quick_check, interrupt_on_connecting):
             self.assertTrue(quick_check)
+            self.assertTrue(interrupt_on_connecting)
             self.assertEqual(names, ["但书"])
             Clock.current += timedelta(seconds=2)
             return names

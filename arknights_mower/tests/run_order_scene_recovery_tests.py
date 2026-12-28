@@ -112,7 +112,9 @@ def test_long_selection_wait_restores_changed_roster_without_delaying_confirm(
 
     solver._wait_for_run_order_selection(ROOM, 150)
 
-    solver.wait_for_arranged_agents.assert_called_with(["但书"], quick_check=True)
+    solver.wait_for_arranged_agents.assert_called_with(
+        ["但书"], quick_check=True, interrupt_on_connecting=True
+    )
     solver.choose_agent.assert_called_once_with(["但书"], ROOM, fast_mode=False)
     assert state.now == 150
 
@@ -165,8 +167,11 @@ def test_periodic_check_uses_slot_numbers_instead_of_card_order(
     target = ["但书", "龙舌兰", "深巡"]
     solver.task.plan[ROOM] = target
 
-    def read_roster(names, *, ordered, slot_numbers, quick_check):
+    def read_roster(
+        names, *, ordered, slot_numbers, quick_check, interrupt_on_connecting
+    ):
         assert names == target and not ordered and quick_check
+        assert interrupt_on_connecting
         slot_numbers.update(slots)
         return ["深巡", "龙舌兰", "但书"]
 
@@ -202,7 +207,10 @@ def test_unstable_periodic_read_keeps_original_page_rules(
     solver.task.plan[ROOM] = target
     deadlines = []
 
-    def read_roster(names, *, ordered, slot_numbers, quick_check):
+    def read_roster(
+        names, *, ordered, slot_numbers, quick_check, interrupt_on_connecting=False
+    ):
+        assert interrupt_on_connecting == (not deadlines or not interrupted)
         deadlines.append(solver._observation_deadline)
         if len(deadlines) <= failures:
             solver.sleep(0.25)
@@ -245,6 +253,53 @@ def test_periodic_read_exhausts_its_own_budget_without_moving_confirm(
 
     solver.wait_for_arranged_agents.assert_called_once()
     solver.choose_agent.assert_not_called()
+    assert state.now == 90
+
+
+@pytest.mark.parametrize(
+    "interrupted,complete,reselect",
+    [(False, False, False), (True, False, True), (True, True, False)],
+)
+def test_inner_network_frame_requires_fresh_slot_numbers(
+    trade, monkeypatch, interrupted, complete, reselect
+):
+    from arknights_mower.solvers import base_mixin
+
+    solver, state = trade
+    state.scene = Scene.INFRA_ARRANGE_ORDER
+    target = ["但书", "龙舌兰", "深巡"]
+    solver.task.plan[ROOM] = target
+    solver._selection_profile_snapshot.low_frame_rate = False
+    solver._selection_profile_snapshot.stable_page_matches = 1
+    cards = [
+        (name, ((400 + i * 100, 100), (490 + i * 100, 300)))
+        for i, name in enumerate(target)
+    ]
+    solver.agent_page_reader = Mock(return_value=lambda image: cards)
+    solver.choose_agent = Mock()
+    find = solver.find
+    deadlines = []
+
+    def observe(name, **kwargs):
+        if name == "connecting":
+            deadlines.append(solver._observation_deadline)
+            return interrupted and len(deadlines) == 1
+        return find(name, **kwargs)
+
+    solver.find = observe
+    monkeypatch.setattr(
+        base_mixin,
+        "selection_slot",
+        lambda image, scope: (scope[0][0] - 400) // 100 + 1 if complete else None,
+    )
+
+    solver._wait_for_run_order_selection(ROOM, 90)
+
+    assert deadlines == [67.5] * (2 if interrupted else 1)
+    if reselect:
+        solver.choose_agent.assert_called_once_with(target, ROOM, fast_mode=False)
+    else:
+        solver.choose_agent.assert_not_called()
     assert state.now == 90
 
 

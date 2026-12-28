@@ -18403,6 +18403,9 @@ class BaseSchedulerSolver(
         # 卡片显示顺序不代表进驻顺序。多人跑单按卡片上的岗位序号核对。
         slots = {}
         options = {"ordered": False, "slot_numbers": slots} if len(target) > 1 else {}
+        if periodic:
+            # 即使联网只出现在名单读取的某一帧，也要按中断恢复核对全部岗位。
+            options["interrupt_on_connecting"] = True
         actual = self.wait_for_arranged_agents(target, quick_check=True, **options)
         if actual is None:
             return False
