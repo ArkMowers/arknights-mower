@@ -3,7 +3,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from queue import Empty, Queue
 from threading import Barrier, Event, Thread
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from flask import Flask
 from flask_sock import Sock
@@ -81,20 +81,41 @@ class LogStreamTests(unittest.TestCase):
 
     def test_disconnected_client_does_not_stop_logs_for_other_clients(self):
         healthy = FakeSocket()
-        self.serve(healthy)
-        healthy.sent.get(timeout=2)
+        thread = self.serve(healthy)
+        self.assertTrue(healthy.sent.get(timeout=2)["snapshot"])
+        (subscription,) = self.stream._subscriptions
+        get = subscription.messages.get
+        idle = Event()
+
+        def short_poll(block=True, timeout=None):
+            if not block or timeout != 1:
+                return get(block, timeout)
+            try:
+                return get(timeout=0.05)
+            except Empty:
+                idle.set()
+                raise
+
+        self.enterContext(patch.object(subscription.messages, "get", short_poll))
         for error in (BrokenPipeError(), ConnectionResetError(), ConnectionClosed()):
             with self.subTest(error=type(error).__name__):
                 broken = Mock()
                 broken.send.side_effect = error
                 self.stream.serve(broken)
                 broken.close.assert_called_once()
-                self.stream.publish("after disconnect")
-                self.assertEqual(
-                    healthy.sent.get(timeout=2)["data"],
-                    "after disconnect",
-                )
-        self.assertEqual(len(self.stream._subscriptions), 1)
+                message = f"after {type(error).__name__}"
+                self.stream.publish(message)
+                self.assertEqual(healthy.sent.get(timeout=2)["data"], message)
+        self.assertEqual(self.stream._subscriptions, {subscription})
+
+        # Ignore any idle polls before the last message arrived.
+        idle.clear()
+        self.assertTrue(idle.wait(2))
+        healthy.close()
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(self.stream._subscriptions)
+        self.assertTrue(subscription.closed.is_set())
 
     def test_disconnect_during_live_send_cleans_up(self):
         ws = FakeSocket()
