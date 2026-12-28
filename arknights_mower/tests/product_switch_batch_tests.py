@@ -100,10 +100,81 @@ def observe(ui, waits):
 
 
 def track_manufacture_orders(ui, *orders):
+    from arknights_mower.utils.plan import Room
+
     data = object.__new__(ui.base.Operators)
     data.facility_states = {}
     data.run_order_rooms = {task.meta_data: {} for task in orders}
+    data.plan = {
+        room: [Room(name, "", ["但书"], "贸易站")]
+        for room, name in zip(data.run_order_rooms, ("鸿雪", "图耶"))
+    }
+    data.operators = {
+        slots[0].agent: SimpleNamespace(
+            name=slots[0].agent, current_room=room, current_index=0
+        )
+        for room, slots in data.plan.items()
+    }
     ui.solver.op_data = data
+
+
+@pytest.mark.parametrize("worker", ["鸿雪", "图耶"])
+def test_gold_change_only_refreshes_the_affected_roster_once(batch, worker):
+    ui = batch
+    solver = ui.solver
+    affected = order(ui, 3600)
+    other = order(ui, 3600)
+    other.meta_data = "room_2_1"
+    original_time = other.time
+    track_manufacture_orders(ui, affected, other)
+    data = solver.op_data
+    # 实际在岗优先。另一站的主班是图耶，当前由伺夜代班。
+    data.plan[affected.meta_data][0].agent = "能天使"
+    data.operators = {
+        worker: SimpleNamespace(
+            name=worker, current_room=affected.meta_data, current_index=0
+        ),
+        "伺夜": SimpleNamespace(
+            name="伺夜",
+            current_room=other.meta_data,
+            current_index=0,
+            refresh_order_room=[True, []],
+        ),
+    }
+    for room in ("room_3_1", "room_3_3"):
+        solver._cache_facility_state(room, "manufacture", "gold")
+        solver._cache_facility_state(room, "manufacture", "exp3")
+
+    assert len(solver.tasks) == 2
+    assert any(task is other for task in solver.tasks)
+    assert other.time == original_time
+    refresh = next(task for task in solver.tasks if task is not other)
+    assert refresh.type == ui.scheduling.TaskTypes.REFRESH_TIME
+    assert refresh.meta_data == affected.meta_data
+
+
+def test_gold_change_uses_only_unread_slots_for_planned_workers(batch):
+    ui = batch
+    solver = ui.solver
+    affected = order(ui, 1800)
+    other = order(ui, 2400)
+    other.meta_data = "room_2_1"
+    track_manufacture_orders(ui, affected, other)
+    data = solver.op_data
+    data.operators = {}
+    slot = data.plan[affected.meta_data][0]
+    slot.agent = "伺夜"
+    slot.replacement.append("图耶")
+    data.plan[other.meta_data][0].agent = "绮良"
+
+    solver._cache_facility_state("room_3_1", "manufacture", "exp3")
+    solver._cache_facility_state("room_3_1", "manufacture", "gold")
+
+    assert len(solver.tasks) == 2
+    assert any(task is other for task in solver.tasks)
+    refresh = next(task for task in solver.tasks if task is not other)
+    assert refresh.type == ui.scheduling.TaskTypes.REFRESH_TIME
+    assert refresh.meta_data == affected.meta_data
 
 
 def test_first_read_and_repeat_observation_keep_the_current_order(batch):

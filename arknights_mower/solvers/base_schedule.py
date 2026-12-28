@@ -435,6 +435,8 @@ def _merge_plan_overlay(plan: dict, overlay: dict, op_data: Operators) -> None:
                 target[index] = name
 
 
+# 绮良增加生产线数，按生产线数提升订单获取效率的是鸿雪和图耶。
+_GOLD_LINE_TRADERS = frozenset({"鸿雪", "图耶"})
 _PRODUCTION_ROOMS = frozenset(
     room for room in base_room_list if room.startswith("room_")
 )
@@ -15983,8 +15985,21 @@ class BaseSchedulerSolver(
             and product in MANUFACTURE_PRODUCTS
             and (previous["product"] == "gold") != (product == "gold")
         ):
-            for trade_room in op_data.run_order_rooms:
-                self.refresh_run_order_time(trade_room, reason="赤金生产线变化")
+            self._refresh_gold_line_orders()
+
+    def _refresh_gold_line_orders(self):
+        """只补读依赖赤金生产线的跑单站，不代替换班完成后的统一重读。"""
+        for room in self.op_data.run_order_rooms:
+            slots = self.op_data.plan.get(room)
+            if not slots:
+                continue
+            occupants = self.op_data.get_current_room(room, bypass=True)
+            for name, slot in zip(occupants, slots):
+                # 已知驻员优先。只有该岗位尚未读到人时，才检查主班与替班。
+                candidates = (name,) if name else (slot.agent, *slot.all_replacements)
+                if not _GOLD_LINE_TRADERS.isdisjoint(candidates):
+                    self.refresh_run_order_time(room, reason="赤金生产线变化")
+                    break
 
     def refresh_facility_state(
         self,
