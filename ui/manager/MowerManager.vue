@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import SearchIcon from '@vicons/ionicons5/es/SearchOutline'
 import MoreIcon from '@vicons/ionicons5/es/EllipsisHorizontal'
 import PlusIcon from '@vicons/ionicons5/es/Add'
@@ -1182,10 +1183,12 @@ function addInstance() {
                   v-if="deviceSettingsAvailable()"
                   size="small"
                   :disabled="unavailable || !instance.editable || !instance.path"
-                  :data-tip="
-                    instance.editable
-                      ? '配置设备连接与启动方式'
-                      : '请先停止此 Mower 实例，再修改连接配置'
+                  v-bind="
+                    tipProps(
+                      instance.editable
+                        ? '配置设备连接与启动方式'
+                        : '请先停止此 Mower 实例，再修改连接配置'
+                    )
                   "
                   @click="editDevice(idx)"
                   >连接与启动</n-button

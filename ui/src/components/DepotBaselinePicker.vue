@@ -17,8 +17,10 @@
           class="baseline-trigger-btn"
           :class="{ active: popoverOpen, 'custom-active': modelValue.preset !== 'previous' }"
           :disabled="disabled || history.length < 2"
-          :data-tip="
-            history.length < 2 ? '历史快照不足 2 次，暂无法对比' : '点击切换对比基准与时间范围'
+          v-bind="
+            tipProps(
+              history.length < 2 ? '历史快照不足 2 次，暂无法对比' : '点击切换对比基准与时间范围'
+            )
           "
         >
           <span class="trigger-icon">
@@ -192,6 +194,7 @@
 </template>
 
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import {
   alignSnapshotsToRange,

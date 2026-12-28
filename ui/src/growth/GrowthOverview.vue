@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { publicAsset } from '@/utils/publicAsset'
 import { computed } from 'vue'
 import { NButton, NIcon, NSelect } from 'naive-ui'
@@ -282,7 +283,7 @@ function formatCount(value) {
               v-for="material in missingItems"
               :key="material.id"
               class="gp-overview__missing-item"
-              :data-tip="material.name + ' 缺 ' + material.count"
+              v-bind="tipProps(material.name + ' 缺 ' + material.count)"
             >
               <img :src="materialIcon(material)" :alt="material.name" loading="lazy" />
               <span class="gp-mono">×{{ formatCount(material.count) }}</span>

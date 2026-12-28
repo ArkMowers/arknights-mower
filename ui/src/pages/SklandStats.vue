@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import InlineChoice from '@/components/InlineChoice.vue'
 import { settingsAnchorLocation } from '@/configuration/catalog'
 import { storeToRefs } from 'pinia'
@@ -1123,7 +1124,7 @@ onUnmounted(() => {
             <p v-if="sklandProgress || recordedDays != null" class="month-progress">
               <span
                 v-if="sklandProgress"
-                :data-tip="`森空岛记录截至 ${formatDateLong(sklandProgress.date)}`"
+                v-bind="tipProps(`森空岛记录截至 ${formatDateLong(sklandProgress.date)}`)"
               >
                 <template v-if="sklandProgress.hasDates">
                   森空岛已签到 <strong>{{ number(sklandProgress.claimed) }}</strong> 天

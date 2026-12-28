@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import {
   computed,
   nextTick,
@@ -531,7 +532,7 @@ onBeforeUnmount(() => {
                         : undefined
                     "
                     :disabled="page.state.disabled"
-                    :data-tip="page.state.blockedReason || undefined"
+                    v-bind="tipProps(page.state.blockedReason || undefined)"
                     @click="setTaskEnabled(config, page.task.id, !page.state.enabled)"
                   >
                     <span :id="`task-page-status-${page.task.id}`">{{ page.status.label }}</span>

@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import axios from 'axios'
 import { storeToRefs } from 'pinia'
 import { useMessage } from 'naive-ui'
@@ -698,8 +699,10 @@ watch(
             </label>
             <span
               class="rule-score"
-              :data-tip="
-                memberScore(member) === null ? '比例为 0 或没有物品时不参与' : '库存 ÷ 比例'
+              v-bind="
+                tipProps(
+                  memberScore(member) === null ? '比例为 0 或没有物品时不参与' : '库存 ÷ 比例'
+                )
               "
             >
               {{ memberScore(member) === null ? '不参与' : `÷ ${memberScore(member).toFixed(2)}` }}

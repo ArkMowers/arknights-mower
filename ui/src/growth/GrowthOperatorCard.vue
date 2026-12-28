@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { computed, ref, watch } from 'vue'
 import GrowthAvatar from './GrowthAvatar.vue'
 import GrowthGameIcon from './GrowthGameIcon.vue'
@@ -386,7 +387,7 @@ function stopKeydownPropagation(event) {
       <span
         v-else-if="activeRate !== null"
         class="growth-opcard__probe gp-mono"
-        :data-tip="activeRateTitle"
+        v-bind="tipProps(activeRateTitle)"
         >{{ activeRateLabel }} {{ formatRate(activeRate) }}</span
       >
       <span v-else class="growth-opcard__probe gp-mono">暂无样本</span>

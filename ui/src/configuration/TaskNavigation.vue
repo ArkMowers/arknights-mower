@@ -1,4 +1,5 @@
 <script setup>
+import { tipProps } from '@/utils/hoverTips'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import WarningOutline from '@vicons/ionicons5/es/WarningOutline'
@@ -144,7 +145,7 @@ onBeforeUnmount(() => observer?.disconnect())
               :value="item.state.enabled"
               :disabled="item.state.disabled"
               :aria-label="`启用${item.task.title}`"
-              :data-tip="item.state.blockedReason || undefined"
+              v-bind="tipProps(item.state.blockedReason || undefined)"
               @update:value="(value) => setTaskEnabled(config, item.task.id, value)"
             />
             <span v-else class="task-nav-fixed">{{ item.state.status }}</span>

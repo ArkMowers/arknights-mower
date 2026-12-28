@@ -730,7 +730,7 @@ function set_facility(e) {
               <n-button
                 ghost
                 :disabled="edit_locked"
-                data-tip="用主表此设施的配置覆盖当前副表的此设施"
+                v-bind="tipProps('用主表此设施的配置覆盖当前副表的此设施')"
                 @click="!edit_locked && plan_store.import_main_facility(facility)"
               >
                 从主表导入此设施

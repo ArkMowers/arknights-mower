@@ -548,6 +548,7 @@ describe('task configuration page', () => {
     expect(toggle).toContain('aria-checked="false"')
     expect(toggle).toContain('disabled')
     expect(toggle).toContain('data-tip="需先在养成规划中开启自动合成"')
+    expect(toggle).toContain('aria-description="需先在养成规划中开启自动合成"')
   })
 
   // 首次加载长任务编辑器较慢，与下面读取长任务开关的测试一样放宽时间限制。

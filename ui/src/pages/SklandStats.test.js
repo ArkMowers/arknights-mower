@@ -358,6 +358,7 @@ describe('森空岛签到统计页面', () => {
     })
     expect(html.match(/data-slot="/g)).toHaveLength(3)
     expect(html).toMatch(/森空岛已签到 <strong[^>]*>2<\/strong> 天/)
+    expect(html).toContain('aria-description="森空岛记录截至 ')
   })
 
   it('翻月时即使本机没有渠道，等待森空岛奖励期间也显示日历占位', async () => {
