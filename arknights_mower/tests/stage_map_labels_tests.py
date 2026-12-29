@@ -147,3 +147,87 @@ def test_ocr_cannot_overrule_a_conflicting_code_on_the_same_plate():
     solver.tap = MagicMock()
     assert not solver.find_target_stage_after_entry("0S-7", max_swipes=0)
     solver.tap.assert_not_called()
+
+
+def activity_map_solver(monkeypatch, frames):
+    solver = object.__new__(navigation.NavigationSolver)
+    solver.stageType = "ACTIVITY"
+    solver.recog = SimpleNamespace(img=None)
+    solver._suppress_nav_recording = True
+    solver.wait_for_scene_stable = MagicMock()
+    solver.collect_terminal_ocr_candidates = MagicMock(return_value=[])
+    solver.swipe_noinertia = MagicMock()
+    solver.tap = MagicMock()
+    monkeypatch.setattr(
+        navigation, "read_map_stage_labels", MagicMock(side_effect=frames)
+    )
+    return solver
+
+
+def distances(solver):
+    return [call.args[1][0] for call in solver.swipe_noinertia.call_args_list]
+
+
+def test_activity_short_corrections_then_scan_from_edge(monkeypatch):
+    frames = [
+        [(f"OS-{n}", (x, 400))]
+        for n, x in [
+            (6, 800),
+            (8, 900),
+            (6, 800),
+            (2, 900),
+            (2, 905),
+            (2, 901),
+            (4, 600),
+            (7, 400),
+        ]
+    ]
+    solver = activity_map_solver(monkeypatch, frames)
+    assert solver.find_target_stage_after_entry("OS-7")
+    assert distances(solver) == [-320, 320, 800, 800, 800, -800, -800]
+    solver.tap.assert_called_once_with((400, 400), interval=0.2)
+
+
+def test_activity_ocr_edge_requires_stationary_codes_and_positions(monkeypatch):
+    solver = activity_map_solver(monkeypatch, [[]] * 8)
+    solver.collect_terminal_ocr_candidates.side_effect = [
+        [{"text": f"OS-{n}", "center": (x, 500)}]
+        for n, x in [
+            (1, 930),
+            (1, 600),
+            (2, 600),
+            (2, 603),
+            (2, 598),
+            (1, 500),
+            (1, 500),
+            (1, 500),
+        ]
+    ]
+    assert not solver.find_target_stage_after_entry("OS-8")
+    assert distances(solver) == [-800] * 4 + [800] * 3
+    solver.tap.assert_not_called()
+
+
+def test_activity_scan_ignores_misleading_numbers_after_directional_limit(monkeypatch):
+    frames = [[(f"OS-{n}", (500, 400))] for n in [1, 2, 3, 4, 5, 6, 6, 6, 5, 9]]
+    solver = activity_map_solver(monkeypatch, frames)
+    assert solver.find_target_stage_after_entry("OS-9")
+    assert distances(solver) == [-800] * 7 + [800] * 2
+
+
+def test_activity_stops_when_chapter_is_lost(monkeypatch):
+    solver = activity_map_solver(
+        monkeypatch, [[("OS-4", (500, 400))], [("OS-EX-7", (500, 400))]]
+    )
+    assert not solver.find_target_stage_after_entry("OS-7")
+    assert distances(solver) == [-800]
+    solver.tap.assert_not_called()
+
+
+@pytest.mark.parametrize("limit", [0, 1, 3, 18])
+def test_activity_swipe_limit_checks_last_frame_without_extra_drag(monkeypatch, limit):
+    frames = [[("OS-1", (500 + 30 * i, 400))] for i in range(limit + 1)]
+    solver = activity_map_solver(monkeypatch, frames)
+    assert not solver.find_target_stage_after_entry("OS-7", max_swipes=limit)
+    assert len(distances(solver)) == limit
+    assert solver.wait_for_scene_stable.call_count == limit + 1

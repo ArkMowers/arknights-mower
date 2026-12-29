@@ -9,6 +9,7 @@ import numpy as np
 from arknights_mower import __rootdir__
 from arknights_mower.data import stage_data_full
 from arknights_mower.solvers.activity_navigation import (
+    ActivityMapSearch,
     ActivityNavigation,
     ActivityStageUnavailable,
     resolve_activity_stage,
@@ -189,7 +190,7 @@ class NavigationSolver(SceneGraphSolver, BaseMixin):
                         self.is_stage_code(self.name)
                         and not self._activity_stage_opened
                     ):
-                        self.find_target_stage_after_entry(self.name, max_swipes=6)
+                        self.find_target_stage_after_entry(self.name)
                     return
             if self._activity_entry_failed:
                 logger.info("活动入口构建失败，终止本次导航，避免终端主界面循环")
@@ -214,7 +215,7 @@ class NavigationSolver(SceneGraphSolver, BaseMixin):
                 self.sleep()
                 return
             if self.is_stage_code(self.name) and self.find_target_stage_after_entry(
-                self.name, max_swipes=6
+                self.name
             ):
                 self.success = True
                 return True
@@ -982,13 +983,23 @@ class NavigationSolver(SceneGraphSolver, BaseMixin):
         return ranked[:top_k]
 
     def find_target_stage_after_entry(
-        self, target_stage: str, max_swipes: int = 6, pattern_only: bool = False
+        self,
+        target_stage: str,
+        max_swipes: int | None = None,
+        pattern_only: bool = False,
     ) -> bool:
         """Find the full stage code on the map, swiping within its chapter as needed."""
         target_norm = self.normalize_stage_text(target_stage)
         pattern_stem = self.stage_pattern_stem(target_norm)
         target_tail_match = re.search(r"-(\d+)$", target_norm)
         target_tail_num = int(target_tail_match.group(1)) if target_tail_match else None
+        search = (
+            ActivityMapSearch()
+            if getattr(self, "stageType", None) == "ACTIVITY" and not pattern_only
+            else None
+        )
+        if max_swipes is None:
+            max_swipes = search.max_swipes if search else 6
         for swipe_idx in range(max_swipes + 1):
             self.wait_for_scene_stable(timeout_seconds=3, interval_seconds=0.2)
             labels = read_map_stage_labels(self.recog.img)
@@ -1029,10 +1040,14 @@ class NavigationSolver(SceneGraphSolver, BaseMixin):
                     and self.stage_pattern_stem(text) == pattern_stem
                 )
 
-            chapter_codes = [code for code, _ in labels if in_chapter(code)]
-            if not chapter_codes:
-                chapter_codes = [text for text in texts if in_chapter(text)]
-            if not chapter_codes:
+            chapter = [(code, point) for code, point in labels if in_chapter(code)]
+            if not chapter:
+                chapter = [
+                    (self.normalize_stage_text(c["text"]), c["center"])
+                    for c in candidates
+                    if in_chapter(c["text"])
+                ]
+            if not chapter:
                 logger.debug("当前页面未识别到同 pattern 关卡，停止继续滑动")
                 return False
 
@@ -1048,31 +1063,31 @@ class NavigationSolver(SceneGraphSolver, BaseMixin):
                 )
                 return True
 
-            same_pattern_nums = []
-            for code in chapter_codes:
-                m = re.search(r"-(\d+)$", self.normalize_stage_text(code))
-                if m:
-                    same_pattern_nums.append(int(m.group(1)))
+            if swipe_idx == max_swipes:
+                break
+            numbers = [
+                int(tail)
+                for code, _ in chapter
+                if (tail := code.rsplit("-", 1)[1]).isdigit()
+            ]
+            direction = -1
+            near_target = False
+            if target_tail_num is not None and numbers:
+                low, high = min(numbers), max(numbers)
+                if target_tail_num <= (low + high) / 2:
+                    direction = 1
+                near_target = low - 1 <= target_tail_num <= high + 1
 
-            # Default swipe direction is rightward (toward larger stage numbers).
-            swipe_start = (1400, 540)
-            swipe_vector = (-800, 0)
-            if target_tail_num is not None and same_pattern_nums:
-                cur_min = min(same_pattern_nums)
-                cur_max = max(same_pattern_nums)
-                if target_tail_num < cur_min:
-                    # Target is smaller than current visible range -> move left.
-                    swipe_start = (500, 540)
-                    swipe_vector = (800, 0)
-                elif cur_min <= target_tail_num <= cur_max:
-                    # Target should be in-view range; OCR may miss it. Move toward nearer side.
-                    if (target_tail_num - cur_min) <= (cur_max - target_tail_num):
-                        swipe_start = (500, 540)
-                        swipe_vector = (800, 0)
-                logger.debug(
-                    f"同pattern尾号范围=[{cur_min},{cur_max}] target={target_tail_num} "
-                    f"swipe={swipe_vector}"
-                )
+            dx = (
+                search.next_swipe(chapter, direction, near_target)
+                if search
+                else direction * 800
+            )
+            if dx is None:
+                logger.debug("已扫至活动地图另一端，未找到 %s", target_norm)
+                break
+            swipe_start = (500 if dx > 0 else 1400, 540)
+            swipe_vector = (dx, 0)
             self.swipe_noinertia(swipe_start, swipe_vector)
             self.record_nav_step("swipe", start=swipe_start, vector=swipe_vector)
         logger.debug(
