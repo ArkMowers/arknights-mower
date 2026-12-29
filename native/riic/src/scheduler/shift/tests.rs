@@ -359,6 +359,7 @@ fn conflict(switch: bool) -> (Data, Task, Task) {
     d.shifts.insert(d.group(n("芬")), false);
     d.shifts.insert(d.group(n("芙蓉")), true);
     d.commit(&Transitions::new());
+    assert_eq!(d.group(n("调香师")), d.group(n("芙蓉")));
     let mut failed = Task::new(T::Reorder, -HOUR);
     failed.failure = Some(Arc::new(task::Failure::default()));
     failed.plan.insert(OUTPUT, [n("香草")]);
@@ -603,6 +604,7 @@ fn a_successor_waiting_for_a_different_bed_cannot_block_a_proven_return() {
     d.shifts.insert(d.group(n("芬")), false);
     d.shifts.insert(d.group(n("芙蓉")), true);
     d.commit(&Transitions::new());
+    assert_eq!(d.group(n("调香师")), d.group(n("芙蓉")));
 
     let mut failed = Task::new(T::Off, -HOUR);
     failed.failure = Some(Arc::new(task::Failure::default()));

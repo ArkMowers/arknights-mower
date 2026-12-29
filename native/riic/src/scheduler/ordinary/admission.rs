@@ -15,12 +15,7 @@ struct TrialGroups<'a> {
 
 impl<'a> TrialGroups<'a> {
     fn new(d: &'a mut Data, changes: &Transitions) -> Self {
-        let touches_binding = d.rules.followers.iter().any(|&id| {
-            d.spec(id)
-                .bindings
-                .iter()
-                .any(|b| changes.contains_key(&b.group))
-        });
+        let touches_binding = shared::binding_slots(d, changes) != 0;
         let undo = touches_binding.then(|| (d.shifts.clone(), d.groups.clone()));
         let trial = Self { d, undo };
         if touches_binding {
@@ -109,14 +104,10 @@ pub(super) fn attempt(
             .map(|(id, n)| (id, smallvec![n]))
             .collect();
     let mut superseded = OpSet::default();
-    for &id in &view.rules.followers {
+    for id in shared::followers(view, shared::binding_slots(view, &changes)) {
         let owner = view.spec(id);
         let previous = plan.get(owner.home);
         if previous < CURRENT
-            && owner
-                .bindings
-                .iter()
-                .any(|b| changes.contains_key(&b.group))
             && !{
                 let active: SmallVec<[Group; 4]> =
                     shared::active_bindings(view, id, &changes).collect();

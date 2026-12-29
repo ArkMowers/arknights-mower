@@ -87,6 +87,8 @@ impl Simulation {
                 .run_rooms
                 .clone_from(&self.data.rules.run_rooms);
             self.physical.register(&self.data, old.registered);
+            // Even an unchanged worker may have a different shift threshold.
+            self.invalidate_energy_targets();
             self.physical.revision += 1;
         }
         self.sync_clock();

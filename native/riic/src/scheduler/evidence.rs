@@ -116,6 +116,9 @@ impl Data {
                 bed.name = id;
                 bed.time = None;
             }
+            if self.pending.is_empty() && self.at(s) == id {
+                self.beds.confirm(i);
+            }
             if self.beds[i].time.is_none() {
                 return read;
             }
@@ -123,9 +126,9 @@ impl Data {
         read && id == self.plan.fia && self.obs(id).stamp.is_none_or(|t| t < now)
     }
     pub fn invalidate_dorm(&mut self, r: Room) {
-        for bed in &mut self.beds {
-            if room(bed.position) == r {
-                bed.time = None
+        for i in 0..self.beds.len() {
+            if room(self.beds[i].position) == r && self.beds[i].time.is_some() {
+                self.beds[i].time = None
             }
         }
         let occupants: smallvec::SmallVec<[_; WIDTH]> = self.occupants(r).collect();
@@ -159,7 +162,10 @@ impl Data {
             };
             let bed = &mut self.beds[i];
             bed.name = id;
-            bed.time = Some(time)
+            bed.time = Some(time);
+            if self.pending.is_empty() && self.at(s) == id {
+                self.beds.confirm(i);
+            }
         }
         if central {
             let lower = self.spec(id).lower;

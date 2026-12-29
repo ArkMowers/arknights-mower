@@ -98,21 +98,34 @@ impl Physical {
                 }
             }
         }
-        let explicit: OpSet = names.iter().copied().collect();
-        for (s, id) in self.board.slots.iter_mut().enumerate() {
-            if *id == NONE || room(s) != r && !explicit.contains(*id) {
+        // Clear the destination row and the old slots of incoming workers.
+        // A worker staying in the same slot keeps the current work session.
+        let start = slot(r, 0);
+        self.bed_mask &= !(((1u128 << WIDTH) - 1) << start);
+        for (i, cell) in self.board.slots[start..start + WIDTH]
+            .iter_mut()
+            .enumerate()
+        {
+            let id = std::mem::replace(cell, NONE);
+            if id == NONE {
                 continue;
             }
-            if !dorm(room(s)) && (room(s) != r || names.get(s % WIDTH) != Some(id)) {
-                self.changed.insert(*id);
+            if !dorm(r) && names.get(i) != Some(&id) {
+                self.changed.insert(id);
             }
-            self.positions[*id] = NONE;
-            *id = NONE;
-            self.bed_mask &= !(1u128 << s);
+            self.positions[id] = NONE;
         }
         for (i, &id) in names.iter().enumerate() {
             if id >= CURRENT {
                 continue;
+            }
+            let old = self.positions[id];
+            if old != NONE {
+                if !dorm(room(old)) {
+                    self.changed.insert(id);
+                }
+                self.board.slots[old] = NONE;
+                self.bed_mask &= !(1u128 << old);
             }
             let s = slot(r, i);
             self.board.slots[s] = id;
@@ -161,6 +174,8 @@ pub struct Window {
     pub next_planning: Option<i64>,
     pub next_fia: Option<i64>,
     pub returns: Vec<(Slot, i64)>,
+    return_tasks: Vec<clock::ReturnTask>,
+    binding_revision: u64,
     pub condition: Option<i64>,
 }
 struct EnergyStep {

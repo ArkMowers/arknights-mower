@@ -11,6 +11,23 @@ fn all_positions_roundtrip_through_the_preview_column() {
 }
 
 #[test]
+fn bed_marks_cover_the_entire_mask_and_only_the_mutated_prefix() {
+    let d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    let mut beds = Beds::from(vec![d.beds[0]; u64::BITS as usize]);
+    assert_eq!(beds.dirty(), u64::MAX);
+    beds.settled();
+    beds[..0].fill(d.beds[0]);
+    assert_eq!(beds.dirty(), 0);
+    beds[..3].fill(d.beds[0]);
+    assert_eq!(beds.dirty(), 0b111);
+    beds[..64].fill(d.beds[0]);
+    assert_eq!(beds.dirty(), u64::MAX);
+    beds.settled();
+    beds.iter_mut().for_each(Bed::reset);
+    assert_eq!(beds.dirty(), u64::MAX);
+}
+
+#[test]
 fn bed_index_keeps_the_first_eligible_binding_in_dorm_order() {
     for name in ["21trade-3proviso", "342-smoke-aroma"] {
         let mut d = Data::new(Arc::new(fixture(name).unwrap()));
@@ -174,13 +191,17 @@ fn shift_lookup_preserves_order_and_distinguishes_inactive_and_unknown_groups() 
         }
     }
     let snapshot = shifts.clone();
+    assert_eq!(shifts.take_changed(), u128::MAX);
     shifts.insert(2, false);
+    assert_eq!(shifts.take_changed(), 0);
     assert!(snapshot.shares_order(&shifts));
     shifts.insert(2, true);
+    assert_eq!(shifts.take_changed(), 1 << 2);
     assert!(snapshot.shares_order(&shifts));
     assert_eq!(snapshot.get(&2), Some(&false));
     assert_eq!(shifts.get(&2), Some(&true));
     shifts.insert(128, true);
+    assert_eq!(shifts.take_changed(), u128::MAX);
     assert_eq!(snapshot.get(&128), Some(&false));
     assert_eq!(
         shifts.transitions().into_iter().collect::<Vec<_>>(),
@@ -313,6 +334,42 @@ fn only_the_observed_card_consumes_its_idle_peer_evidence() {
     assert!(d.card_peers.contains_key(&card));
     d.refresh_idle(true, None);
     assert!(d.card_peers.is_empty());
+}
+
+#[test]
+fn owner_masks_follow_moves_backup_homes_and_isolated_previews() {
+    fn check(d: &Data) {
+        let mut working = 0;
+        let mut idle = 0;
+        for &id in &d.rules.owners {
+            let bit = 1 << d.spec(id).home;
+            if d.pos(id) == NONE {
+                idle |= bit;
+            } else if d.working(id) {
+                working |= bit;
+            }
+        }
+        assert_eq!((d.working_owners, d.idle_owners), (working, idle));
+    }
+    let mut d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    check(&d);
+    for &id in &d.rules.clone().owners {
+        d.set_position(id, d.spec(id).home);
+    }
+    for plans in [0, 33, 0] {
+        d.change_rules(Selection {
+            plans,
+            ..Default::default()
+        })
+        .unwrap();
+        check(&d);
+        let mut edit = Arrangement::default();
+        edit.insert(CENTRAL, [CURRENT, FREE]);
+        edit.insert(DORM, [d.at(0)]);
+        let trial = d.project(&[&edit], &Transitions::new());
+        check(&trial);
+        check(&d);
+    }
 }
 
 #[test]

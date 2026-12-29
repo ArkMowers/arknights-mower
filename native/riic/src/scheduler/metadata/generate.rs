@@ -76,8 +76,9 @@ pub(super) fn generate(
     let mut projection: Option<Data> = None;
     // Fixed, disjoint bindings cannot change another return. Only a closing
     // automatic bed can make a later batch read an earlier bed edit.
-    let migrate = d.rules.auto_free != 0;
-    let linked = migrate || !d.rules.followers.is_empty() || !d.rules.primary_covers.is_empty();
+    let linked = d.rules.auto_free != 0
+        || !d.rules.followers.is_empty()
+        || !d.rules.primary_covers.is_empty();
     // Only the guarded group loses its lead. Put it after ordinary
     // returns with the same timer so it cannot delay those returns.
     batches.sort_by_key(|b| {
@@ -105,11 +106,12 @@ pub(super) fn generate(
     result.reserve_exact(capacity);
     let mut planned = SmallVec::<[Op; 24]>::new();
     let mut selected = OpSet::default();
-    let mut released = 0u128;
+    // Only a closing bed needs to materialize earlier releases for migration.
+    // Keep consumed bed indices separate from the physical fallback.
+    let mut released = 0u64;
     for (index, batch) in batches.into_iter().enumerate() {
         let mut plan = Arrangement::default();
         let release = batch.kind == Kind::Release;
-        let trailing = last_return.is_none_or(|last| index > last);
         for &id in &batch.names {
             let shadow = projection.as_ref().unwrap_or(d);
             if !shadow.has(id) || !release && selected.contains(id) {
@@ -127,20 +129,20 @@ pub(super) fn generate(
                 let s = if let Some(i) = shadow
                     .beds
                     .iter()
-                    .position(|b| !b.group && b.name == id && released & (1 << b.position) == 0)
+                    .enumerate()
+                    .position(|(i, b)| !b.group && b.name == id && released & (1 << i) == 0)
                 {
-                    let s = shadow.beds[i].position;
-                    if !migrate || trailing {
-                        // No later migration can inspect the bed column. Mark
-                        // just the consumed slots and keep the original fallback.
-                        released |= 1 << s;
-                    } else {
-                        projection
-                            .get_or_insert_with(|| d.project(&[], &Transitions::new()))
-                            .beds[i]
-                            .reset();
+                    let position = shadow.beds[i].position;
+                    released |= 1 << i;
+                    // A release before a possible migration also ends the
+                    // in-flight binding overlay for subsequent returns.
+                    if !d.pending.is_empty()
+                        && d.rules.auto_free != 0
+                        && last_return.is_some_and(|last| index <= last)
+                    {
+                        projection.get_or_insert_with(|| d.project(&[], &Transitions::new()));
                     }
-                    s
+                    position
                 } else if release
                     && let Some(b) = d.beds.iter().rev().find(|b| !b.group && b.name == id)
                 {
@@ -156,11 +158,7 @@ pub(super) fn generate(
                             .due
                             .max(d.now - SECOND)
                             .max(after_pending(&edit, pending));
-                        result.push(
-                            Task::new(T::Release, due)
-                                .with_plan(edit)
-                                .meta(d.game().id(id)),
-                        );
+                        result.push(Task::release(d.game(), id, due, edit));
                         if !high && selected.insert(id) {
                             planned.push(id);
                         }
@@ -175,6 +173,24 @@ pub(super) fn generate(
                 } else {
                     &shadow.rules.members[group][..]
                 };
+                // A previous backup can redirect a member, and a tied batch
+                // can already occupy its home. Only then resolve cells anew.
+                if group != 0
+                    && plan.is_empty()
+                    && members.iter().all(|&n| {
+                        existing
+                            .get(n)
+                            .is_none_or(|s| s.slot() == NONE || s.slot() == shadow.spec(n).home)
+                    })
+                {
+                    plan = shadow.rules.group_returns[group].clone();
+                    for &n in members {
+                        if !shadow.spec(n).independent() && selected.insert(n) {
+                            planned.push(n);
+                        }
+                    }
+                    continue;
+                }
                 for &n in members {
                     if shadow.spec(n).independent()
                         && (n != id || shared::has_resting_binding(shadow, n, &Transitions::new()))
@@ -215,6 +231,10 @@ pub(super) fn generate(
             }
             shadow.commit(&changes);
             if closing {
+                while released != 0 {
+                    shadow.beds[released.trailing_zeros() as usize].reset();
+                    released &= released - 1;
+                }
                 for id in beds::rebalance_closing(shadow, &mut plan, &planned, false) {
                     if selected.insert(id) {
                         planned.push(id);

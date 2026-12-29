@@ -26,17 +26,9 @@ pub(super) fn ordinary_reservations<'a>(
         if t.kind == T::Release
             && t.time > d.now
             && !t.retains()
-            && !t.strict
-            && !t.locked
-            && t.plan.len() == 1
+            && task::ordinary_release(t, d.game()).is_some()
         {
-            let targets = t.targets(d.game()).len();
-            if targets > 0
-                && t.plan.cells().all(|(_, id)| matches!(id, CURRENT | FREE))
-                && t.plan.cells().filter(|&(_, id)| id == FREE).count() == targets
-            {
-                continue;
-            }
+            continue;
         }
         for (s, id) in t.plan.cells() {
             if dorm(room(s)) && id != CURRENT {
