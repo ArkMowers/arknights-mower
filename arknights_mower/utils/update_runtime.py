@@ -8,6 +8,7 @@ import atexit
 import errno
 import hashlib
 import json
+import mmap
 import ntpath
 import os
 import struct
@@ -658,6 +659,30 @@ def _scan_failure_message(first, failure_count=1):
     return f"{message}；{SCAN_FAILURE_HINT}"
 
 
+_HEARTBEAT = struct.Struct("<dd")
+
+
+def _heartbeat_mapping(record, *, access):
+    # Include the saved time and all status fields. An older registration must
+    # never borrow the heartbeat of a replacement or a newly busy instance.
+    snapshot = json.dumps(record, sort_keys=True).encode("ascii")
+    name = "Local\\mower-heartbeat-" + hashlib.sha256(snapshot).hexdigest()
+    return mmap.mmap(-1, _HEARTBEAT.size, tagname=name, access=access)
+
+
+def _read_heartbeat(record):
+    if os.name != "nt" or "heartbeat" not in record:
+        return
+    try:
+        with _heartbeat_mapping(record, access=mmap.ACCESS_READ) as shared:
+            first, second = _HEARTBEAT.unpack(shared[:])
+    except OSError:
+        return
+    # A missing mapping reads as zeros. A concurrent write can split the pair.
+    if first == second and first > 0:
+        record["heartbeat"] = first
+
+
 def instances(directory=None, *, timeout=5, strict=True):
     """Read registrations without treating an unreadable file as a dead process.
 
@@ -692,6 +717,7 @@ def instances(directory=None, *, timeout=5, strict=True):
                             missing_ok=True
                         )
                 elif not _registration_pid_reused(record):
+                    _read_heartbeat(record)
                     result.append(record)
                 # A replacement can publish to the same launch ID. Exclude the
                 # stale snapshot without removing its file or shutdown request.
@@ -795,6 +821,8 @@ class RuntimeRegistration:
         self.relay_status = None
         self.closed = threading.Event()
         self._publication_lock = threading.Lock()
+        self._heartbeat_view = None
+        self._published = None
         self.record = {
             "id": self.id,
             "pid": os.getpid(),
@@ -849,7 +877,13 @@ class RuntimeRegistration:
 
             logger.warning("历史更新备份暂无法清理")
 
-    def publish(self):
+    def _close_heartbeat(self):
+        if self._heartbeat_view is not None:
+            self._heartbeat_view.close()
+            self._heartbeat_view = None
+            self._published = None
+
+    def publish(self, *, heartbeat=False):
         with self._publication_lock:
             if self.closed.is_set():
                 return
@@ -870,12 +904,34 @@ class RuntimeRegistration:
                     if relay["state"] == "connected"
                     else "",
                 )
-            write_json(self.path, self.record.copy(), sync=True)
+            snapshot = self.record.copy()
+            if heartbeat and self._heartbeat_view is not None:
+                previous = self._published
+                if (
+                    snapshot == {**previous, "heartbeat": snapshot["heartbeat"]}
+                    and read_json(self.path) == previous
+                ):
+                    stamp = snapshot["heartbeat"]
+                    self._heartbeat_view[:] = _HEARTBEAT.pack(stamp, stamp)
+                    return
+            self._close_heartbeat()
+            write_json(self.path, snapshot, sync=True)
+            if os.name == "nt" and (
+                snapshot["kind"] != "instance" or snapshot["ready"]
+            ):
+                try:
+                    self._heartbeat_view = _heartbeat_mapping(
+                        snapshot, access=mmap.ACCESS_WRITE
+                    )
+                    self._published = snapshot
+                except OSError:
+                    # The file remains authoritative when shared memory is unavailable.
+                    pass
 
     def _heartbeat(self):
         while not self.closed.wait(1):
             try:
-                self.publish()
+                self.publish(heartbeat=True)
             except Exception:
                 if __package__:
                     from arknights_mower.utils.log import logger
@@ -960,6 +1016,7 @@ class RuntimeRegistration:
         if not self._publication_lock.acquire(timeout=6):
             raise TimeoutError("实例登记仍在发布，保留登记文件，请稍后重试关闭")
         try:
+            self._close_heartbeat()
             self.path.unlink(missing_ok=True)
             self.request.unlink(missing_ok=True)
             rmtree(self.directory / "commands" / self.id, ignore_errors=True)
