@@ -4,6 +4,8 @@ from arknights_mower.utils.log import logger
 
 _UI_TIMEOUT = 2.0
 _DRAG_DISTANCE = 4
+# WindowTitlebar.vue centers the Mower mark in a 24 pt box with a 6 pt top margin.
+_BRAND_CENTER_FROM_TOP = 6 + 24 / 2
 
 
 def _load_cocoa():
@@ -176,7 +178,11 @@ class CocoaWindow:
             )
         _, left, top, _ = self._titlebar_origin
         restore_y = height - frame.size.height - top
-        container.setFrameOrigin_((left + 4, restore_y - 6))
+        # AppKit can change the button inset independently of the titlebar height.
+        rect = button.convertRect_toView_(button.bounds(), None)
+        center_y = rect.origin.y + rect.size.height / 2
+        offset = height - _BRAND_CENTER_FROM_TOP - center_y
+        container.setFrameOrigin_((left + 4, frame.origin.y + offset))
         self._titlebar_origin = container, left, top, restore_y
 
     def _get_state_on_ui(self):
