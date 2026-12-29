@@ -14,6 +14,7 @@ export function runScheduleSimulationBridge(
   const cleanWorkspace: RosterWorkspace = JSON.parse(JSON.stringify(workspace))
   const cleanOptions: ScheduleSimulationOptions = { schedulingModel: 'mower-alpha', ...JSON.parse(JSON.stringify(options)) }
   cleanOptions.observeInterval = options.observeInterval
+  cleanOptions.recordSegment = options.recordSegment
   const cleanAssumptions: Partial<SimulationAssumptions> = JSON.parse(JSON.stringify(assumptions))
 
   const validation = validateRosterWorkspace(cleanWorkspace)

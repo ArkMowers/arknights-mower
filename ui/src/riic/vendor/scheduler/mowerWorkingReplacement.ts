@@ -1,5 +1,6 @@
 // Ordinary cover checks follow Mower ae9fc3223 replacement_check.py (MIT).
 import {isTradeRunOrderOperator} from '../domain/shiftRunPolicy'
+import type {MowerWakeWindow} from './mowerPlanningWake'
 import type {MowerSchedulingData} from './mowerSchedulingData'
 import type {MowerOperatorState} from './mowerOperatorState'
 import type {RuntimeState} from './rosterRuntime'
@@ -10,6 +11,8 @@ import {mowerRestingBindingGroups,mowerSharedReplacements,mowerSameGroupPrimaryR
 import {mowerRecoveryMoodComplete} from './mowerGroupRecovery'
 import {mowerDormCandidateMood} from './mowerSchedulingMood'
 import {retainMowerFailedTask} from './mowerTaskFailure'
+import {projectMowerArrangements} from './mowerObservations'
+import {mowerBackupRetainsCover} from './mowerOrdinaryPlanning'
 
 type Target=NonNullable<MowerTask['workingReplacementCheck']>
 function candidates(data:MowerSchedulingData,owner:MowerOperatorState):string[]{
@@ -18,9 +21,20 @@ function candidates(data:MowerSchedulingData,owner:MowerOperatorState):string[]{
 }
 export function mowerWorkingReplacementApplies(data:MowerSchedulingData,target:Target):boolean{
  const {room,index,owner,cover}=target,primary=data.operators[owner],worker=data.operators[cover]
- return !room.startsWith('dorm')&&room!=='train'&&data.plan[room]?.[index]===owner&&!!primary?.isHigh()
-  &&!!worker&&!worker.isHigh()&&!worker.workaholic&&worker.currentRoom===room&&worker.currentIndex===index
-  &&candidates(data,primary).includes(cover)&&candidates(data,primary).length>1
+ if(room.startsWith('dorm')||room==='train'||data.plan[room]?.[index]!==owner||!primary?.isHigh()
+  ||!worker||worker.isHigh()||worker.workaholic||worker.currentRoom!==room||worker.currentIndex!==index)return false
+ const alternatives=candidates(data,primary)
+ return alternatives.length>1&&alternatives.includes(cover)
+}
+function replacementPlan(data:MowerSchedulingData,target:Target,name:string){
+ const row=Array(data.plan[target.room]!.length).fill('Current');row[target.index]=name
+ return {[target.room]:row}
+}
+function vetoed(state:RuntimeState,data:MowerSchedulingData,target:Target,name:string):boolean{
+ const model=state.mowerShiftModel
+ if(!model?.explicitTasks?.some((plan,i)=>!data.planConditions[i]&&plan[target.room]?.[target.index]===target.cover))return false
+ const projected=projectMowerArrangements(data,[replacementPlan(data,target,name)])
+ return mowerBackupRetainsCover(data,projected,model,[target])
 }
 function reservations(data:MowerSchedulingData,queue:MowerTaskQueue,task:MowerTask){
  const pending=queue.tasks.filter(other=>other!==task),ordinary=mowerDormTaskReservations(data,pending),retained=mowerReplacementReservations(data,pending)
@@ -48,15 +62,38 @@ export function mowerWorkingReplacementSnapshot(data:MowerSchedulingData,queue:M
   operators:relevant.map(name=>{const op=data.operators[name];return [name,op?.currentRoom,op?.currentIndex,measured(op,data)?[op.mood,op.depletionRate]:previousSamples.get(name)??null,op?.lowerLimit,op?.upperLimit,op?.restInFull,op?.workaholic,data.excludedCandidates.has(name),reserved.names.has(name),card(name)]}),
   slots:[...reserved.slots].filter(slot=>slot===target.room+'\0'+target.index||relevant.some(name=>{const op=data.operators[name];return slot===op?.currentRoom+'\0'+op?.currentIndex})).sort()})
 }
-export function syncMowerWorkingReplacementChecks(state:RuntimeState,data:MowerSchedulingData,queue:MowerTaskQueue):void{
+export function syncMowerWorkingReplacementChecks(state:RuntimeState,data:MowerSchedulingData,queue:MowerTaskQueue,window?:MowerWakeWindow):void{
  if(!data.alpha)return
+ if(window?.noWorkingCovers===data&&!queue.tasks.some(t=>t.workingReplacementCheck))return
  const targets=new Map<string,Target>(),concrete=new Set<string>()
+ // Current-operator lookup uses the first observation of a slot. Positions
+ // cannot change before the pending and primary scans finish.
+ const slots=new Map<string,MowerOperatorState[]>()
+ for(const op of Object.values(data.operators)){
+  if(!op.currentRoom||op.currentIndex<0)continue
+  let occupants=slots.get(op.currentRoom)
+  if(!occupants){occupants=[];slots.set(op.currentRoom,occupants)}
+  occupants[op.currentIndex]??=op
+ }
+ for(const [room,row] of Object.entries(data.plan)){
+  if(room.startsWith('dorm')||room==='train')continue
+  row.forEach((owner,index)=>{
+   const primary=data.operators[owner]
+   // A working replacement check requires at least two ordinary candidates.
+   // Shared primaries derive the list from the current binding instead.
+   if(!primary?.isHigh()||!primary.multiGroup&&primary.replacement.length<2)return
+   const cover=slots.get(room)?.[index]?.name,target={room,index,owner,cover:cover??''}
+   if(cover&&mowerWorkingReplacementApplies(data,target))targets.set(JSON.stringify(target),target)
+  })
+ }
+ // A roster with no eligible covers cannot gain one from a production tick.
+ // Pending checks and changes in their evidence still use the full path.
+ if(!targets.size){
+  if(window)window.noWorkingCovers=data
+  if(!queue.tasks.some(t=>t.workingReplacementCheck))return
+ }
  for(const pending of queue.tasks)if(!pending.workingReplacementCheck&&pending.timeMicros<=data.nowMicros)
-  for(const [room,row] of Object.entries(pending.plan))row.forEach((name,index)=>{if(name!=='Current'&&data.currentOperator(room,index)?.name!==name)concrete.add(room+'\0'+index)})
- for(const [room,row] of Object.entries(data.plan))row.forEach((owner,index)=>{
-  const cover=data.currentOperator(room,index)?.name,target={room,index,owner,cover:cover??''}
-  if(cover&&mowerWorkingReplacementApplies(data,target))targets.set(JSON.stringify(target),target)
- })
+  for(const [room,row] of Object.entries(pending.plan))row.forEach((name,index)=>{if(name!=='Current'&&slots.get(room)?.[index]?.name!==name)concrete.add(room+'\0'+index)})
  const existing=new Set<string>();let wake=false
  for(const task of [...queue.tasks]){
   if(!task.workingReplacementCheck)continue
@@ -65,7 +102,7 @@ export function syncMowerWorkingReplacementChecks(state:RuntimeState,data:MowerS
   existing.add(key)
   const snapshot=mowerWorkingReplacementSnapshot(data,queue,task,state)
   if(task.executionFailure){
-   if(snapshot===task.workingReplacementSource)continue
+   if(snapshot===task.workingReplacementSource&&!task.executionFailure.vetoedCovers?.some(name=>!vetoed(state,data,task.workingReplacementCheck!,name)))continue
    delete task.executionFailure;task.executionRetained=true;task.coordinationDependencyWait=false
    wake=task.timeMicros<=data.nowMicros||wake
   }
@@ -112,15 +149,22 @@ export function runMowerWorkingReplacementCheck(state:RuntimeState,data:MowerSch
  const reserved=reservations(data,queue,task)
  if(reserved.names.has(target.cover)||reserved.slots.has(target.room+'\0'+target.index)){retain('替班岗位仍由其他任务预约');return}
  const owner=data.operators[target.owner]!
+ const vetoedCovers:string[]=[]
  const replacement=candidates(data,owner).find(name=>{
   const candidate=data.operators[name]
-  return name!==target.cover&&measured(candidate,data)&&!reserved.names.has(name)&&!data.excludedCandidates.has(name)
+  const eligible=name!==target.cover&&measured(candidate,data)&&!reserved.names.has(name)&&!data.excludedCandidates.has(name)
    &&(!candidate.isHigh()||mowerSameGroupPrimaryReplacement(data,owner,name))&&(!candidate.currentRoom||candidate.isResting())
    &&!(candidate.isResting()&&data.dormReplacementForSlot(name,candidate.currentRoom,candidate.currentIndex))
    &&(!candidate.restInFull||!candidate.isResting()||mowerRecoveryMoodComplete(data,candidate))
    &&(candidate.workaholic||(mowerDormCandidateMood(data,name)??-1)>candidate.lowerLimit)
+  if(!eligible)return false
+  if(!vetoed(state,data,target,name))return true
+  vetoedCovers.push(name);return false
  })
- if(!replacement){retain('替班达到个人心情下限，尚无可用候补');return}
- const row=Array(data.plan[target.room]!.length).fill('Current');row[target.index]=replacement
- queue.tasks.push(new MowerTask({time:state.time,type:T.SELF_CORRECTION,plan:{[target.room]:row}}));queue.consume(task)
+ if(!replacement){
+  retain(vetoedCovers.length?'副表要求当前替班留岗，等待可执行的换人安排':'替班达到个人心情下限，尚无可用候补')
+  if(vetoedCovers.length)task.executionFailure!.vetoedCovers=vetoedCovers
+  return
+ }
+ queue.tasks.push(new MowerTask({time:state.time,type:T.SELF_CORRECTION,plan:replacementPlan(data,target,replacement)}));queue.consume(task)
 }

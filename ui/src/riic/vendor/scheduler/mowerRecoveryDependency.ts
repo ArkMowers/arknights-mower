@@ -2,7 +2,7 @@ import type {MowerSchedulingData} from './mowerSchedulingData'
 import {MOWER_TASK_TYPES as T,MowerTaskQueue,type MowerTask} from './mowerTaskQueue'
 import {mowerArrangementGroupTransitions,normalizeMowerSharedArrangement,commitMowerGroupShifts,mowerRestingBindingGroups,mowerSharedReplacements} from './mowerSharedGroups'
 import {projectMowerArrangements} from './mowerObservations'
-import {cloneMowerShiftTask,prepareMowerShiftCycle,mergeMowerShiftTransition,type MowerShiftModel} from './mowerShiftCycle'
+import {swapProjectedMowerRules,cloneMowerShiftTask,prepareMowerShiftCycle,mergeMowerShiftTransition,type MowerShiftModel} from './mowerShiftCycle'
 import {alphaPosition} from './mowerAlphaDorm'
 import {MowerShiftPreviewError} from './mowerNativeErrors'
 import {MowerBackupRetentionBlocked} from './mowerBackupRetention'
@@ -35,7 +35,7 @@ export function mowerVerifiedRecoveryDependencyReturn(data:MowerSchedulingData,r
   next.groupShiftTransitions=mowerArrangementGroupTransitions(original,next.plan)
   prepareMowerShiftCycle(original,next,queue,model)
   const conditions=next.backupShiftConditions??original.planConditions
-  let projected=model.swap(projectMowerArrangements(original,[]),conditions,next.backupGroup)
+  let projected=swapProjectedMowerRules(model,original,conditions,next.backupGroup)
   projected=projectMowerArrangements(projected,[next.plan]);commitMowerGroupShifts(projected,next.groupShiftTransitions)
   failed.groupShiftTransitions=mowerArrangementGroupTransitions(projected,failed.plan)
   const changedOwners=JSON.stringify(conditions)!==JSON.stringify(original.planConditions)&&blockedSlots.length>0&&blockedSlots.every(([room,index])=>projected.plan[room]?.[index]!==data.plan[room]?.[index])
@@ -68,7 +68,7 @@ export function mowerVerifiedRecoveryDependencyReturn(data:MowerSchedulingData,r
    const explicitSlots=new Set([...failed.backupExplicitSlots,...model.explicitSlots?.(projected.planConditions,conditions)??[]])
    return normalizeMowerSharedArrangement(rules,intent,transitions,explicitSlots)
   }
-  const finalRules=model.swap(projectMowerArrangements(projected,[]),failed.backupShiftConditions??projected.planConditions,failed.backupGroup)
+  const finalRules=swapProjectedMowerRules(model,projected,failed.backupShiftConditions??projected.planConditions,failed.backupGroup)
   return normalizeMowerSharedArrangement(finalRules,failed.plan,failed.groupShiftTransitions,failed.backupExplicitSlots)
  }catch(error){if(error instanceof MowerShiftPreviewError)return false;throw error}
 }

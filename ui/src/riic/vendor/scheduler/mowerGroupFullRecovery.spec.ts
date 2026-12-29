@@ -344,3 +344,60 @@ describe('recovery partition dependencies',()=>{
   expect(task.plan).toEqual(before);expect(task.time).toBe(0);expect(pending).toEqual([])
  })
 })
+
+describe('ordinary group timing with a completed bed',()=>{
+ it('keeps the next usable timer when the only priority bed is already full on admission',()=>{
+  const data=fixture([{name:'A',hours:0,options:{mood:24}},{name:'B',hours:2,options:{restingPriority:'low'}},{name:'C',hours:1,options:{restingPriority:'low'}}])
+  expect(returnTask(data)).toMatchObject({timeMicros:toMowerMicros(1-8/60),plan:{room_1_1:['A','B','C']}})
+ })
+ it('releases a completed backup bed once vacating it no longer forces the guarded group back to work',()=>{
+  const data=fixture([{name:'A',hours:0,options:{mood:24}},{name:'B',hours:2,options:{restingPriority:'low'}}])
+  data.freeRoom=true;data.planConditions=[true,false]
+  data.backupExplicitTasks=[{dormitory_1:['A','Current']},{room_1_1:['A','B']}]
+  data.evaluateBackup=d=>[d.operators.A!.isResting(),!d.operators.A!.currentRoom&&d.operators.B!.mood<13]
+  const queue=new MowerTaskQueue()
+  planMowerAlphaMetadata(data,queue,[])
+  expect(queue.tasks.find(t=>t.type===T.SHIFT_ON)?.timeMicros).toBe(toMowerMicros(2-8/60))
+  expect(queue.tasks.some(t=>t.type===T.RELEASE_DORM&&t.releaseDormTargets().A)).toBe(false)
+  expect(data.operators.A!.currentRoom).toBe('dormitory_1')
+  data.operators.B!.mood=13
+  planMowerAlphaMetadata(data,queue,[])
+  expect(queue.tasks.find(t=>t.type===T.RELEASE_DORM&&t.releaseDormTargets().A)?.timeMicros).toBe(data.nowMicros)
+ })
+ it('uses the priority deadline without lead only after a repeated return',()=>{
+  const data=fixture([{name:'A',hours:7/60,options:{mood:23.6}},{name:'B',hours:2,options:{restingPriority:'low',mood:18.8}},{name:'C',hours:.5,options:{restingPriority:'low',mood:22}}])
+  data.policy.groupRestingThresholds={G:.8}
+  expect(returnTask(data)!.timeMicros).toBeLessThanOrEqual(data.nowMicros)
+  data.recentShiftOnByRestUnit.set('group:G',-toMowerMicros(1/60)-1)
+  expect(returnTask(data)!.timeMicros).toBeLessThanOrEqual(data.nowMicros)
+  data.recentShiftOnByRestUnit.set('group:G',-toMowerMicros(1/60))
+  expect(returnTask(data)!.timeMicros).toBe(toMowerMicros(7/60))
+ })
+ it('keeps the remaining high-priority timer ahead of a sooner low-priority timer',()=>{
+  const data=fixture([{name:'A',hours:0,options:{mood:24}},{name:'B',hours:2},{name:'C',hours:1,options:{restingPriority:'low'}}])
+  expect(returnTask(data)?.timeMicros).toEqual(toMowerMicros(2-8/60))
+ })
+ it('keeps an immediate ordinary return if everyone has recovered enough to work',()=>{
+  const data=fixture([{name:'A',hours:0,options:{mood:24}},{name:'B',hours:1,options:{restingPriority:'low',mood:22}}])
+  expect(returnTask(data)!.timeMicros).toBeLessThanOrEqual(data.nowMicros)
+ })
+ it('does not invent a wait if there is no usable deadline',()=>{
+  const data=fixture([{name:'A',hours:0,options:{mood:24}},{name:'B',options:{restingPriority:'low'}}])
+  expect(returnTask(data)!.timeMicros).toBeLessThanOrEqual(data.nowMicros)
+ })
+ it('does not switch timers for a real priority recovery that is now due',()=>{
+  const data=fixture([{name:'A',hours:1,options:{mood:21}},{name:'B',hours:2,options:{restingPriority:'low'}}])
+  data.nowMicros=toMowerMicros(1)
+  expect(returnTask(data)!.timeMicros).toBeLessThanOrEqual(data.nowMicros)
+ })
+ it('keeps a valid ordinary return despite an old low reading',()=>{
+  const data=fixture([{name:'A',hours:0,options:{mood:24}},{name:'B',hours:2,options:{restingPriority:'low',mood:12}}])
+  data.nowMicros=toMowerMicros(1)
+  data.recentShiftOnByRestUnit.set('group:G',data.nowMicros)
+  expect(returnTask(data)!.timeMicros).toBeLessThanOrEqual(data.nowMicros)
+ })
+ it('keeps full-rest rules before the ordinary fallback',()=>{
+  const data=fixture([{name:'A',hours:0,options:{mood:24}},{name:'B',hours:2,options:{restingPriority:'low',restInFull:true}},{name:'C',hours:1,options:{restingPriority:'low'}}])
+  expect(returnTask(data)?.timeMicros).toEqual(toMowerMicros(2))
+ })
+})

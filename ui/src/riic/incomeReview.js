@@ -1,3 +1,6 @@
+import { toRaw } from 'vue'
+import { incomeSegments } from './incomeSegments'
+
 const FILE_LIMIT = 6000
 const BODY_LIMIT = 4600
 
@@ -107,7 +110,7 @@ export function createIncomeReview(record) {
     )
     if (related.length > 24) related.pop()
   }
-  const segments = report?.segments ?? []
+  const segments = incomeSegments(toRaw(report))
   const firstByOperator = new Map()
   let zeroMoraleSegments = 0
   for (const segment of segments) {

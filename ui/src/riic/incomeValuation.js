@@ -1,3 +1,5 @@
+import { toRaw } from 'vue'
+import { withIncomeSummary } from './incomeTransfer'
 import { incomeWeights } from './income'
 import { calculateIncomeSanity } from './incomeSanity'
 import { scoreProduction } from './vendor/domain/productionScore'
@@ -40,5 +42,5 @@ export function revalueIncome(result, settings) {
       sanityValuation: settings.sanityValuation
     })
   )
-  return { result: { ...result, summary }, valuation }
+  return { result: withIncomeSummary(toRaw(result), summary), valuation }
 }

@@ -1,0 +1,237 @@
+use super::*;
+use crate::plan::tests::fixture;
+
+#[test]
+fn all_positions_roundtrip_through_the_preview_column() {
+    assert_eq!(std::mem::size_of::<Position>(), 1);
+    assert_eq!(Position::default().slot(), NONE);
+    for slot in (0..SLOTS).chain([NONE]) {
+        assert_eq!(Position::new(slot).slot(), slot);
+    }
+}
+
+#[test]
+fn nested_previews_share_unmodified_columns_and_fork_only_the_changed_page() {
+    let mut d = Data::new(Arc::new(fixture("342-smoke-aroma").unwrap()));
+    let id = d.order[0];
+    d.commit(&Transitions::new());
+    let group = d.rules.groups[0];
+    d.full_members.insert(group, vec![id]);
+    d.return_times.insert(group, HOUR);
+    d.estimates.insert(id, (9., 0));
+    let empty = Arrangement::default();
+    let trial = d.project(&[&empty], &Transitions::new());
+    assert!(std::ptr::eq(&*d.positions, &*trial.positions));
+    assert!(std::ptr::eq(&*d.versions, &*trial.versions));
+    assert!(std::ptr::eq(&*d.beds, &*trial.beds));
+    assert!(std::ptr::eq(&*d.observations, &*trial.observations));
+    assert!(std::ptr::eq(&*d.shifts, &*trial.shifts));
+    assert!(std::ptr::eq(&*d.full_members, &*trial.full_members));
+    assert!(std::ptr::eq(&*d.return_times, &*trial.return_times));
+    assert!(std::ptr::eq(&*d.estimates, &*trial.estimates));
+
+    let mut nested = trial.project(&[], &Transitions::new());
+    nested.obs_mut(id).mood = 1.;
+    for (i, (old, new)) in trial
+        .observations
+        .iter()
+        .zip(&nested.observations)
+        .enumerate()
+    {
+        assert_eq!(Arc::ptr_eq(old, new), i != id / PAGE);
+    }
+    assert_ne!(trial.obs(id).mood, nested.obs(id).mood);
+    nested.positions[id] = Position::new(slot(DORM, 0));
+    nested.versions[id] += 1;
+    nested.beds[0].time = Some(HOUR);
+    nested.commit(&Transitions::from([(group, !trial.group_resting(group))]));
+    nested.estimates.shift_remove(&id);
+    assert!(nested.full_members.is_empty());
+    assert!(nested.return_times.is_empty());
+    assert!(nested.estimates.is_empty());
+    assert_eq!(trial.full_members[&group], vec![id]);
+    assert_eq!(trial.return_times[&group], HOUR);
+    assert_eq!(trial.estimates[&id], (9., 0));
+    assert_eq!(trial.pos(id), NONE);
+    assert_eq!(trial.versions[id], 1);
+    assert_eq!(trial.beds[0].time, None);
+}
+
+#[test]
+fn nested_previews_detach_reservations_together_before_the_first_edit() {
+    let mut physical = Data::new(Arc::new(fixture("342-smoke-aroma").unwrap()));
+    let [a, b, c] = [physical.order[0], physical.order[1], physical.order[2]];
+    let slot = physical.beds[0].position;
+    physical.claims_mut().busy.insert(a);
+    physical.claims_mut().supporters.insert(a, vec![b]);
+    let mut trial = physical.project(&[], &Transitions::new());
+    assert!(Arc::ptr_eq(&trial.claims, &physical.claims));
+    trial.claims_mut().reserved_beds.insert(slot, b);
+    assert!(!Arc::ptr_eq(&trial.claims, &physical.claims));
+    assert!(physical.claims.reserved_beds.is_empty());
+    let mut inner = trial.project(&[], &Transitions::new());
+    assert!(Arc::ptr_eq(&inner.claims, &trial.claims));
+    let claims = inner.claims_mut();
+    claims.busy.remove(a);
+    claims.supporters.get_mut(&a).unwrap().push(c);
+    claims.reserved_beds.shift_remove(&slot);
+    claims.waiting.insert(c);
+    claims.reserved.insert(b);
+    claims.extra_blacklist.insert(c);
+    assert!(trial.claims.busy.contains(a));
+    assert_eq!(trial.claims.supporters[&a], [b]);
+    assert_eq!(trial.claims.reserved_beds[&slot], b);
+    assert!(!trial.claims.waiting.contains(c));
+    assert!(!trial.claims.reserved.contains(b));
+    assert!(!trial.claims.extra_blacklist.contains(c));
+    assert_eq!(inner.claims.supporters[&a], [b, c]);
+    drop(inner);
+    drop(trial);
+    assert!(Arc::get_mut(&mut physical.claims).is_some());
+    assert_eq!(physical.claims.supporters[&a], [b]);
+}
+
+#[test]
+fn changes_preserve_map_order_on_overwrites_removal_and_nested_merges() {
+    let mut changes = Transitions::new();
+    let mut expected = IndexMap::new();
+    for i in 0..320 {
+        let group = (i * 17) % 35;
+        let off = i % 4 < 2;
+        match i % 6 {
+            0 => assert_eq!(changes.shift_remove(&group), expected.shift_remove(&group)),
+            1 => {
+                changes.insert_if_absent(group, off);
+                expected.entry(group).or_insert(off);
+            }
+            2 => {
+                let next = [(group, !off), (group + 128, off), (group, off)];
+                changes.extend(Transitions::from(next));
+                expected.extend(next);
+            }
+            _ => assert_eq!(changes.insert(group, off), expected.insert(group, off)),
+        }
+        assert!(changes.iter().eq(expected.iter()));
+        assert_eq!(changes.get(&group), expected.get(&group));
+        assert_eq!(changes, changes.clone().into_iter().rev().collect());
+    }
+    changes.clear();
+    assert!(changes.is_empty());
+}
+
+#[test]
+fn shift_lookup_preserves_order_and_distinguishes_inactive_and_unknown_groups() {
+    let mut shifts = ShiftState::default();
+    let mut ordered = IndexMap::new();
+    for (g, off) in [
+        (128, true),
+        (2, false),
+        (127, true),
+        (0, true),
+        (127, false),
+        (128, false),
+    ] {
+        assert_eq!(shifts.insert(g, off), ordered.insert(g, off));
+        assert!(shifts.iter().eq(ordered.iter()));
+        for index in [0, 1, 2, 127, 128, 129] {
+            assert_eq!(shifts.get(&index), ordered.get(&index));
+        }
+    }
+    let snapshot = shifts.clone();
+    shifts.insert(2, false);
+    assert!(std::ptr::eq(&*snapshot, &*shifts));
+    shifts.insert(2, true);
+    assert_eq!(snapshot.get(&2), Some(&false));
+    assert_eq!(shifts.get(&2), Some(&true));
+}
+
+#[test]
+fn registered_order_selects_the_first_single_occupant_and_last_row_occupant() {
+    let mut d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    let (a, b, s) = (d.order[0], d.order[1], slot(CENTRAL, 0));
+    d.set_position(b, s);
+    d.set_position(a, s);
+    assert_eq!(d.at(s), a);
+    assert_eq!(d.row(CENTRAL)[0], b);
+    let mut trial = d.project(&[], &Transitions::new());
+    trial.positions[a] = Position::default();
+    assert_eq!(trial.at(s), b);
+    assert_eq!(d.at(s), a);
+    assert_eq!(trial.at(NONE), NONE);
+}
+
+#[test]
+fn only_the_observed_card_consumes_its_idle_peer_evidence() {
+    let mut d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    let (card, peer, changed) = (d.order[0], d.order[1], d.order[2]);
+    let bed = slot(DORM, 1);
+    d.obs_mut(card).fallback = DORM;
+    d.card_peers
+        .insert(card, vec![(peer, None), (changed, None)]);
+    d.obs_mut(changed).stamp = Some(0);
+    let mut trial = d.project(&[], &Transitions::new());
+    assert!(std::ptr::eq(&*d.card_peers, &*trial.card_peers));
+    trial.set_position(card, slot(CENTRAL, 0));
+    assert!(trial.card_peers.is_empty());
+    assert!(d.card_peers.contains_key(&card));
+    d.update_detail(card, 24., bed, true, false, false);
+    assert!(d.card_peers.is_empty());
+    assert!(d.idle_checked(peer));
+    assert!(!d.idle_checked(changed));
+    assert!(!trial.idle_checked(peer));
+
+    d.card_peers.insert(card, vec![(peer, None)]);
+    d.refresh_idle(true, Some([peer].into_iter().collect()));
+    assert!(d.card_peers.contains_key(&card));
+    d.refresh_idle(true, None);
+    assert!(d.card_peers.is_empty());
+}
+
+#[test]
+fn active_members_match_registration_order_after_each_binding_change() {
+    let mut d = Data::new(Arc::new(fixture("342-smoke-aroma").unwrap()));
+    let groups = d.rules.groups.clone();
+    for &g in &groups {
+        for value in [true, false] {
+            d.commit(&Transitions::from([(g, value)]));
+            for group in std::iter::once(0).chain(groups.iter().copied()) {
+                let ordered = d.order.iter().copied().filter(|&id| d.group(id) == group);
+                assert!(d.members(group).into_iter().eq(ordered));
+            }
+        }
+    }
+}
+
+#[test]
+fn mood_preserves_invalid_snapshot_training_and_original_resting_state() {
+    let mut d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    let id = d.game().lookup("令").unwrap();
+    let home = d.spec(id).home;
+    d.update_detail(id, 10., home, true, true, false);
+    d.now = HOUR;
+    d.obs_mut(id).depletion = 11.;
+    assert!(d.has_mood(id));
+    assert_eq!(d.mood(id), 10.);
+    d.obs_mut(id).depletion = 1.;
+    assert_eq!(d.actual_mood(id), Some((9., 0)));
+    let mut trial = d.project(&[], &Transitions::new());
+    trial.set_position(id, slot(DORM, 0));
+    assert_eq!(trial.actual_mood(id), Some((9., 0)));
+    d.set_position(id, slot(DORM, 0));
+    assert_eq!(d.actual_mood(id), Some((10., 0)));
+    let mut nested = d
+        .project(&[], &Transitions::new())
+        .project(&[], &Transitions::new());
+    nested.set_position(id, home);
+    assert_eq!(nested.actual_mood(id), Some((10., 0)));
+    d.snapshot = Some((d.now, Arc::new(vec![-1.; d.game().len()])));
+    assert!(!d.has_mood(id));
+    assert_eq!(d.mood(id), -1.);
+    assert_eq!(d.actual_mood(id), None);
+    d.set_position(id, slot(TRAIN, 0));
+    assert_eq!(d.actual_mood(id), Some((9., 0)));
+    d.estimates.insert(id, (11., MINUTE));
+    assert_eq!(d.actual_mood(id), Some((11., MINUTE)));
+    d.estimates.insert(id, (12., 0));
+    assert_eq!(d.actual_mood(id), Some((9., 0)));
+}

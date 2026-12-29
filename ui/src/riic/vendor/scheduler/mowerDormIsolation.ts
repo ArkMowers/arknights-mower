@@ -1,7 +1,7 @@
 // Mower alpha 3de2b2ac6f1aeff6513b63faaeea4b2369cf8856 dorm isolation (MIT).
 import {alphaPosition, alphaRestingTier} from './mowerAlphaDorm'
 import {orderMowerAlphaDormIndices} from './mowerDormOrder'
-import {projectMowerArrangements} from './mowerObservations'
+import {projectMowerDormPlanning} from './mowerObservations'
 import {hasRestingMood, restingMood} from './mowerOperatorState'
 import type {MowerSchedulingData} from './mowerSchedulingData'
 import type {MowerTaskPlan} from './mowerTaskQueue'
@@ -28,7 +28,7 @@ export function mowerDormRoommates(data: MowerSchedulingData, room: string, inde
 
 /** Bed availability and takeover tier precede isolation; recovery deficit breaks remaining ties. */
 export function mowerDormIsolationCost(data: MowerSchedulingData, name: string, room: string, index?: number, plan: MowerTaskPlan = {}): number {
-  if (!data.dormIsolation.length) return 0
+  if (!data.dormIsolation.some(group => group.includes(name))) return 0
   const roommates = new Set(mowerDormRoommates(data, room, index, plan))
   roommates.delete(name)
   return data.dormIsolation.reduce((cost, group) => cost + (group.includes(name) ? new Set(group.filter(member => roommates.has(member))).size : 0), 0)
@@ -41,7 +41,7 @@ export function planMowerDormIsolation(data: MowerSchedulingData, plan: MowerTas
   // 生效床序改变时，原住客也参与本批分配，可让出已有单回位置。
   for (const name of reallocatingNames) newcomers.add(name)
   if (!newcomers.size) return plan
-  const projected = projectMowerArrangements(data, [plan])
+  const projected = projectMowerDormPlanning(data, [plan])
   const beds = orderMowerAlphaDormIndices(projected).map(index => projected.dorms[index]!).filter(bed => projected.effectiveFreeSlot(bed))
   const first = new Map<string, number>()
   for (const bed of beds) first.set(bed.position[0], Math.min(first.get(bed.position[0]) ?? Infinity, bed.position[1]))

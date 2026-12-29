@@ -1,7 +1,7 @@
 import {mowerDormCandidateMood} from './mowerSchedulingMood'
 import {mowerCoveredRecoveryPending} from './mowerBackupDepartureRecovery'
 import {mowerAssignDormGroup} from './mowerDormAssignment'
-import {projectMowerArrangements} from './mowerObservations'
+import {projectMowerDormPlanning} from './mowerObservations'
 import {mowerGroupRecoveryWorkers,mowerRecoveryMoodComplete} from './mowerGroupRecovery'
 import {mowerOffDutyFullRecoveryMembers,mowerPendingReturnAllowsRecovery} from './mowerRetainedRecovery'
 export {mowerOffDutyFullRecoveryMembers} from './mowerRetainedRecovery'
@@ -20,7 +20,8 @@ const placeholders=new Set(['','Current','Free'])
 const requested=(plan:MowerTaskPlan,room:string,index:number)=>plan[room]?.[index]??'Current'
 /** Complete departed recovery in an isolated projection; never commit a partial bed assignment. */
 function completeMowerDepartedRecovery(data:MowerSchedulingData,plan:MowerTaskPlan,names:ReadonlySet<string>,pending:readonly MowerTask[],reservedSlots:ReadonlySet<string>=new Set()):boolean {
- const projected=projectMowerArrangements(data,[plan])
+ if(!names.size)return true
+ const projected=projectMowerDormPlanning(data,[plan])
  const missing=[...names].filter(name=>{
   const op=projected.operators[name]!
   if(op.workaholic||op.room.startsWith('dorm')||op.currentRoom)return false
@@ -54,7 +55,7 @@ export function planMowerReturnRecovery(data:MowerSchedulingData,queue:MowerTask
  const task=new MowerTask({type:T.SELF_CORRECTION,plan,time:fromMowerMicros(data.nowMicros)})
  task.derivedCorrection=true;task.returnRecoveryNames=[...names]
  if(!admitMowerDerivedTasks(data,pending,[task]).includes(task))return undefined
- const projected=projectMowerArrangements(data,[task.plan])
+ const projected=projectMowerDormPlanning(data,[task.plan])
  if([...names].some(name=>!projected.operators[name]!.isResting()))return undefined
  queue.tasks.push(task)
  return task
@@ -249,7 +250,7 @@ export function refreshMowerDerivedCorrection(data:MowerSchedulingData,task:Mowe
   const plan:MowerTaskPlan={}
   if(names.size&&completeMowerDepartedRecovery(data,plan,names,owners)){
    task.plan=plan
-   const admitted=admitMowerDerivedTasks(data,owners,[task]),projected=projectMowerArrangements(data,[task.plan])
+   const admitted=admitMowerDerivedTasks(data,owners,[task]),projected=projectMowerDormPlanning(data,[task.plan])
    if(!admitted.includes(task)||[...names].some(name=>!projected.operators[name]!.isResting()))task.plan={}
   }else task.plan={}
  }else task.plan=mowerCorrectionPlan(data,task.correctionSkipDorm,new Set(),pending,task)

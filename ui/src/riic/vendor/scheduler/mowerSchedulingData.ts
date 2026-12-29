@@ -18,6 +18,7 @@ export interface MowerSchedulingDataOptions {
  calculatedMoodObservations?:Readonly<Record<string,number>>
  backupGroupTasks?:readonly (readonly MowerBackupGroupTask[])[]
  backupExplicitTasks?:readonly MowerTaskPlan[]
+ evaluateBackup?:(data:MowerSchedulingData)=>boolean[]
  useDormFillers?:boolean
  adjustForRunOrders?:boolean
  dormIsolation?:string[][]
@@ -36,11 +37,32 @@ export interface MowerSchedulingDataOptions {
  unregisteredIdleNames?:string[];dormMoodEstimates?:Map<string,[number,number]>;idleDormSearchExhausted?:boolean;idleDormSearchStoppedAtMicros?:number
  reservedProductReplacements?:Set<string>;reservedProductBeds?:Map<string,string>;emergencyDormAgents?:Set<string>
 }
+// A binding is a replacement duty when another primary in its group
+// lists this operator. Invert those lists once per preview, in plan order.
+function replacementDuties(data:MowerSchedulingData,operators:MowerOperatorState[]){
+ const covered=new Map<string,Set<string>>()
+ for(const owner of operators){
+  if(!owner.isHigh()||owner.room.startsWith('dorm'))continue
+  const register=(group:string,names:string[])=>{
+   for(const name of names){
+    if(!group||!mowerSameGroupPrimaryReplacement(data,owner,name,group))continue
+    let bindings=covered.get(name)
+    if(!bindings)covered.set(name,bindings=new Set())
+    bindings.add(group)
+   }
+  }
+  if(owner.multiGroup)for(const binding of owner.groupBindings)register(binding.group,binding.replacement)
+  else register(owner.group,owner.replacement)
+ }
+ return covered
+}
 export class MowerSchedulingData {
  calculatedMoodSnapshot:MowerCalculatedMoodSnapshot|undefined
+ calculatedMoodRevision:number|undefined
  calculatedMoodObservations:Record<string,number>
  backupGroupTasks:readonly (readonly MowerBackupGroupTask[])[]
  backupExplicitTasks:readonly MowerTaskPlan[]
+ evaluateBackup?:(data:MowerSchedulingData)=>boolean[]
  useDormFillers:boolean
  adjustForRunOrders:boolean|undefined
  /** Runtime uses October 3 alpha; frozen September fixtures retain their source contract. */
@@ -61,33 +83,42 @@ export class MowerSchedulingData {
  recentShiftOnByRestUnit:Map<string,number>
  unregisteredIdleNames:string[];dormMoodEstimates:Map<string,[number,number]>;idleDormSearchExhausted:boolean;idleDormSearchStoppedAtMicros:number|undefined
  reservedProductReplacements:Set<string>;reservedProductBeds:Map<string,string>;emergencyDormAgents:Set<string>
- constructor(o:MowerSchedulingDataOptions){
+ constructor(o:MowerSchedulingDataOptions,shared?:MowerSchedulingData){
   this.calculatedMoodObservations={...o.calculatedMoodObservations}
-  this.calculatedMoodSnapshot=o.calculatedMoodSnapshot?Object.freeze({timeMicros:o.calculatedMoodSnapshot.timeMicros,values:Object.freeze({...o.calculatedMoodSnapshot.values})}):undefined
+  const snapshot=o.calculatedMoodSnapshot
+  this.calculatedMoodSnapshot=snapshot&&Object.isFrozen(snapshot)&&Object.isFrozen(snapshot.values)?snapshot:
+   snapshot?Object.freeze({timeMicros:snapshot.timeMicros,values:Object.freeze({...snapshot.values})}):undefined
   this.backupExplicitTasks=o.backupExplicitTasks??[]
+  this.evaluateBackup=o.evaluateBackup
   this.backupGroupTasks=o.backupGroupTasks??[]
   this.dormIsolation=(o.dormIsolation??[]).map(group=>[...group])
   this.useDormFillers=o.useDormFillers??false
   this.adjustForRunOrders=o.adjustForRunOrders
   this.alpha=o.alpha??false;this.priorityReplacement=o.priorityReplacement??[];this.freeRoomExclusions=o.freeRoomExclusions??[];this.dormOrder=o.dormOrder??[]
-  this.standbyNames=o.standbyNames??[];this.lowPriorityNames=[...(o.lowPriorityNames??[])];Object.values(o.operators).forEach(op=>{op.alpha=this.alpha})
+  const operators=Object.values(o.operators)
+  this.standbyNames=o.standbyNames??[];this.lowPriorityNames=[...(o.lowPriorityNames??[])]
   this.plan=o.plan;this.operators=o.operators;this.dorms=o.dorms;this.nowMicros=o.nowMicros;this.partyTime=o.partyTime;this.runOrderRooms=o.runOrderRooms??{}
-  if(this.alpha)for(const op of Object.values(this.operators)){
+  let duties:ReturnType<typeof replacementDuties>|undefined
+  for(const op of operators){
+   if(shared?.operators[op.name]===op)continue
+   op.alpha=this.alpha
+   if(!this.alpha)continue
    op.shiftGroup=undefined
    if(!op.multiGroup||op.room.startsWith('dorm'))continue
    if(op.independentRest){op.group='';op.replacement=[...op.replacementsForGroup('')]}
-   const resting=op.groupBindings.filter(binding=>!binding.group||!Object.values(this.operators).some(owner=>owner.isHigh()&&!owner.room.startsWith('dorm')&&(owner.multiGroup?owner.groupBindings.some(item=>item.group===binding.group):owner.group===binding.group)&&mowerSameGroupPrimaryReplacement(this,owner,op.name,binding.group)))
+   const covered=(duties??=replacementDuties(this,operators)).get(op.name)
+   const resting=op.groupBindings.filter(binding=>!covered?.has(binding.group))
    if(!resting.length&&!op.workaholic)throw new Error(op.name+'的多绑组至少需要一个正常下班组（可使用空绑组）')
    if(resting.length===1){op.shiftGroup=resting[0]!.group;if(op.shiftGroup){op.group=op.shiftGroup;op.replacement=[...op.replacementsForGroup(op.group)]}}
   }
   this.policy={restingThreshold:.65,rescueThreshold:.75,experimentalDormLogic:false,...o.policy,alpha:this.alpha,groupRestingThresholds:{...o.policy?.groupRestingThresholds}}
   if(!this.policy.predictiveMoodControl)this.calculatedMoodSnapshot=undefined
-  for(const op of Object.values(this.operators))op.calculatedMoodSnapshot=this.calculatedMoodSnapshot
+  for(const op of operators)if(shared?.operators[op.name]!==op)op.calculatedMoodSnapshot=this.calculatedMoodSnapshot
   this.freeRoom=o.freeRoom??false;this.powerPlantCount=o.powerPlantCount??2;this.planConditions=o.planConditions??[];this.backupGroup=o.backupGroup??'default'
   this.urgentRecoverySupporters=Object.fromEntries(Object.entries(o.urgentRecoverySupporters??{}).map(([name,supporters])=>[name,[...supporters]]))
   this.groupRecoveryReturnMicros={...o.groupRecoveryReturnMicros}
   this.groupRecoveryFullMembers=Object.fromEntries(Object.entries(o.groupRecoveryFullMembers??{}).map(([group,names])=>[group,[...names]]))
-  this.groupDorms=o.groupDorms??Object.values(this.operators).filter(op=>op.room.startsWith('dorm')&&op.group&&(op.multiGroup?op.groupBindings:[{group:op.group,replacement:op.replacement}]).some(binding=>!binding.replacement.includes('Free')&&binding.replacement.some(name=>mowerSameGroupPrimaryReplacement(this,op,name,binding.group)&&!this.operators[name]!.room.startsWith('dorm')))).map(op=>new MowerDormState([op.room,op.index]))
+  this.groupDorms=o.groupDorms??operators.filter(op=>op.room.startsWith('dorm')&&op.group&&(op.multiGroup?op.groupBindings:[{group:op.group,replacement:op.replacement}]).some(binding=>!binding.replacement.includes('Free')&&binding.replacement.some(name=>mowerSameGroupPrimaryReplacement(this,op,name,binding.group)&&!this.operators[name]!.room.startsWith('dorm')))).map(op=>new MowerDormState([op.room,op.index]))
   this.pendingGroupTransitions={...o.pendingGroupTransitions};this.groupShiftState={...o.groupShiftState};this.groupMoodGapThresholdMinutes=o.groupMoodGapThresholdMinutes??(this.powerPlantCount===2?90:60)
   this.groupRestInFullOnMoodGap=o.groupRestInFullOnMoodGap??true
   this.groupMoodGapExclusions=[...(o.groupMoodGapExclusions??[])]
@@ -116,12 +147,19 @@ export class MowerSchedulingData {
   const owner=this.operators[this.plan[room]?.[index]??'']
   return room.startsWith('dorm')&&!!owner?.group&&owner.nativeName!=='菲亚梅塔'&&!(this.alpha&&this.autoFreeDormSlot(room,index))&&(owner.replacement.includes(name)||this.alpha&&owner.groupBindings.some(binding=>binding.replacement.includes(name)))
  }
- group(name:string):string[]{return Object.values(this.operators).filter(op=>op.group===name).map(op=>op.name)}
- currentOperator(room:string,index:number):MowerOperatorState|undefined{return Object.values(this.operators).find(op=>op.currentRoom===room&&op.currentIndex===index)}
+ group(name:string):string[]{
+  const members:string[]=[]
+  for(const op of Object.values(this.operators))if(op.group===name)members.push(op.name)
+  return members
+ }
+ currentOperator(room:string,index:number):MowerOperatorState|undefined{
+  for(const op of Object.values(this.operators))if(op.currentRoom===room&&op.currentIndex===index)return op
+  return undefined
+ }
  /** Native get_current_room uses a last-write map; get_current_operator remains first-match. */
  currentRoom(room:string,bypass=false,indexes?:number[]):string[]|undefined {
-  const coordinates=new Map(Object.values(this.operators).filter(op=>op.currentRoom===room).map(op=>[op.currentIndex,op.name]))
-  const names=Array.from({length:room==='train'?2:this.plan[room]!.length},(_,index)=>coordinates.get(index)??'')
+  const names:string[]=Array(room==='train'?2:this.plan[room]!.length).fill('')
+  for(const op of Object.values(this.operators))if(op.currentRoom===room&&op.currentIndex>=0&&op.currentIndex<names.length)names[op.currentIndex]=op.name
   return !bypass&&names.some((name,index)=>!name&&(indexes===undefined||indexes.includes(index)))?undefined:names
  }
  canStandby(op:MowerOperatorState):boolean{return op.isHigh()&&!!(this.alpha||op.group||this.policy.experimentalDormLogic)&&op.restingPriority==='standby'&&!op.room.startsWith('dorm')&&!op.workaholic&&!op.exhaustRequire&&!op.restInFull&&!!(this.alpha||this.policy.experimentalDormLogic||!op.workshop)}
@@ -145,9 +183,20 @@ export class MowerSchedulingData {
  shiftRequestGroups(names:readonly string[]):string[]{
   return [...new Set(names.map(name=>this.operators[name]).filter((op):op is MowerOperatorState=>!!op&&!!op.group&&this.isGroupShiftAnchor(op)).map(op=>op.group))]
  }
- shiftGroupMembers(group:string):string[]{return Object.values(this.operators).filter(op=>op.multiGroup?op.groupBindings.some(binding=>binding.group===group):op.group===group).map(op=>op.name)}
- groupIsResting(group:string):boolean{return this.groupShiftState[group]??this.group(group).some(name=>{const op=this.operators[name]!;return this.isGroupShiftAnchor(op)&&op.isResting()})}
- effectiveFreeSlot(bed:MowerDormState,inactiveGroups=new Set<string>(),activeGroups=new Set<string>()):boolean {
+ shiftGroupMembers(group:string):string[]{
+  const members:string[]=[]
+  for(const op of Object.values(this.operators)){
+   if(op.multiGroup?op.groupBindings.some(binding=>binding.group===group):op.group===group)members.push(op.name)
+  }
+  return members
+ }
+ groupIsResting(group:string):boolean{
+  const active=this.groupShiftState[group]
+  if(active!==undefined)return active
+  for(const op of Object.values(this.operators))if(op.group===group&&this.isGroupShiftAnchor(op)&&op.isResting())return true
+  return false
+ }
+ effectiveFreeSlot(bed:MowerDormState,inactiveGroups:ReadonlySet<string>=new Set(),activeGroups:ReadonlySet<string>=new Set()):boolean {
   const [room,index]=bed.position,slots=this.plan[room];if(!slots||index<0||index>=slots.length)return false
   const name=slots[index];if(name==='Free')return true;if(!bed.autoFree)return false
   const resident=name?this.operators[name]:undefined;if(!resident)return false

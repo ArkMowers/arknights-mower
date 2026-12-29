@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { createIncomeSession } from './incomeSession'
+import { createIncomeWorker } from './incomeWorkerFactory'
 function setup() {
   const workers = [],
     state = {},
@@ -114,4 +115,91 @@ it('omits retired training state from new worker and completed-result snapshots'
   workers[0].onmessage({ data: { type: 'complete', result: { success: true } } })
   expect(state.input.settings).toEqual({ sampleDays: 28 })
   expect(settings.masteryPlanPresent).toBe(true)
+})
+
+it('retries initialization once with the same random draw and ignores the abandoned worker', () => {
+  const fast = { postMessage: vi.fn(), terminate: vi.fn() }
+  const legacy = { postMessage: vi.fn(), terminate: vi.fn() }
+  const state = {}
+  const session = createIncomeSession({
+    createFastWorker: () => fast,
+    createWorker: () => legacy,
+    update: (patch) => Object.assign(state, patch)
+  })
+  session.start({ plan1: {} }, { expectationMode: false, fixedSeed: 0 })
+  fast.onerror({ message: 'module unavailable' })
+  expect(fast.terminate).toHaveBeenCalledOnce()
+  expect(legacy.postMessage).toHaveBeenCalledWith(fast.postMessage.mock.calls[0][0])
+  expect(state.input.settings.seed).toBe(0)
+  fast.onmessage({ data: { type: 'error', error: 'late' } })
+  expect(state.running).toBe(true)
+  legacy.onmessage({ data: { type: 'complete', result: { success: true } } })
+  expect(state.result.success).toBe(true)
+  expect(legacy.terminate).toHaveBeenCalledOnce()
+})
+
+it('does not retry cancellation or calculation errors and respects explicit legacy selection', () => {
+  const workers = []
+  const createWorker = vi.fn(() => ({ postMessage: vi.fn(), terminate: vi.fn() }))
+  const session = createIncomeSession({
+    createWorker,
+    createFastWorker: () => {
+      const worker = { postMessage: vi.fn(), terminate: vi.fn() }
+      workers.push(worker)
+      return worker
+    },
+    update() {}
+  })
+  session.start({}, {})
+  session.cancel()
+  workers[0].onerror({})
+  session.start({}, {})
+  workers[1].onmessage({ data: { type: 'progress', progress: { label: '演算中' } } })
+  workers[1].onmessage({ data: { type: 'error', error: '多裁缝' } })
+  expect(createWorker).not.toHaveBeenCalled()
+  session.start({}, {}, false)
+  expect(createWorker).toHaveBeenCalledOnce()
+  expect(workers).toHaveLength(2)
+  session.dispose()
+})
+
+it('starts relay workers from a local module and releases each entry even on early cancellation', async () => {
+  const page = new URL('https://instance.example/')
+  const remote = 'https://assets.example/income.js'
+  const entries = []
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const create = vi.spyOn(URL, 'createObjectURL')
+  vi.stubGlobal('location', page)
+  vi.stubGlobal(
+    'Worker',
+    class {
+      constructor(url, options) {
+        entries.push({ url, options })
+      }
+      postMessage() {}
+      terminate() {}
+    }
+  )
+  try {
+    const session = createIncomeSession({
+      createWorker: () => createIncomeWorker(remote),
+      createFastWorker: () => createIncomeWorker(page.href + 'income.js'),
+      update() {}
+    })
+    session.start({}, {})
+    expect(entries[0].url.href).toBe(page.href + 'income.js')
+    expect(create).not.toHaveBeenCalled()
+    entries.length = 0
+    session.cancel()
+    session.start({}, {}, false)
+    session.cancel()
+    expect(entries[0].options.type).toBe('module')
+    expect(entries[0].url).toBe(create.mock.results[0].value)
+    expect(await create.mock.calls[0][0].text()).toBe(`import "${remote}"`)
+    expect(revoke).toHaveBeenCalledWith(entries[0].url)
+  } finally {
+    vi.unstubAllGlobals()
+    revoke.mockRestore()
+    create.mockRestore()
+  }
 })

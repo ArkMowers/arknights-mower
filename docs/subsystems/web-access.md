@@ -201,7 +201,7 @@ Where the amount of content varies, the page follows the layout it showed after 
 
 GET and HEAD requests for bundled frontend files remain public without a Web UI token. These files contain the distributed application and public assets; API requests retain their existing credential checks.
 
-Successful and not-modified static responses under `/assets/` use `public, max-age=31536000, immutable` when a script, stylesheet, image or font filename ends with the build's eight-character content hash. HTML, filenames without that suffix, resource-package overlays and error responses retain their existing cache policies. A new build changes asset URLs when their content changes, while the HTML entry continues to revalidate.
+Successful and not-modified static responses under `/assets/` use `public, max-age=31536000, immutable` when a script, WebAssembly module, stylesheet, image or font filename ends with the build's eight-character content hash. HTML, filenames without that suffix, resource-package overlays and error responses retain their existing cache policies. A new build changes asset URLs when their content changes, while the HTML entry continues to revalidate.
 
 Precompressed assets declare `Vary: Accept-Encoding` for both identity and gzip responses, including 304 responses. An identity ETag does not validate gzip bytes; gzip responses retain date-based validation without reusing that ETag. Focused offline checks exercise the Flask request paths in [`web_routing_tests.py`](../../arknights_mower/tests/web_routing_tests.py).
 

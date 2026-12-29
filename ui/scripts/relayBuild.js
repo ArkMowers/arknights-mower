@@ -18,7 +18,7 @@ export function relayBuildId(root) {
     }
     if (/\.test\.[cm]?[jt]s$/.test(relative)) return
     let bytes = fs.readFileSync(filename)
-    if (/\.(js|mjs|jsx|ts|tsx|vue|css|html|json|md|svg|txt)$/.test(relative)) {
+    if (/\.(js|mjs|jsx|ts|tsx|vue|css|html|json|md|svg|txt|rs|toml|lock)$/.test(relative)) {
       bytes = Buffer.from(bytes.toString('utf8').replaceAll('\r\n', '\n'))
     }
     digest.update(relative + '\0').update(createHash('sha256').update(bytes).digest())
@@ -33,6 +33,10 @@ export function relayBuildId(root) {
     'ui/package-lock.json',
     'ui/vite.config.js',
     'ui/Mower入门指北.html',
+    'native/riic/rust-toolchain.toml',
+    'native/riic/Cargo.toml',
+    'native/riic/Cargo.lock',
+    'native/riic/src',
     'arknights_mower/data/riic',
     'arknights_mower/data/building_skill.json',
     'arknights_mower/data/recycling_model.json',

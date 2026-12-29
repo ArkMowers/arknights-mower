@@ -1,0 +1,772 @@
+//! Scheduling evidence. Physical occupants and energy live in the integrator.
+//! A speculative arrangement shares immutable rules and unmodified observation
+//! pages. Dropping it discards its bed reservations and position changes.
+use super::shared;
+use crate::{
+    arrangement::{Arrangement, OpSet},
+    catalog::GameData,
+    conditions::Selection,
+    model::*,
+    plan::{Plan, Rules, Spec},
+};
+use indexmap::IndexMap;
+use std::sync::Arc;
+mod storage;
+#[cfg(test)]
+mod tests;
+pub use storage::{Column, EvidenceMap, ShiftState, Transitions};
+
+pub type Manager = (Op, Slot, u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bed {
+    pub position: Slot,
+    pub name: Op,
+    pub time: Option<i64>,
+    pub auto_free: bool,
+    pub group: bool,
+}
+impl Bed {
+    pub fn reset(&mut self) {
+        self.name = NONE;
+        self.time = None
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Observation {
+    pub mood: f64,
+    pub stamp: Option<i64>,
+    pub depletion: f64,
+    pub exhaust: Option<i64>,
+    pub prediction: bool,
+    pub temporary: bool,
+    pub fallback: Room,
+    pub release_limit: Option<f64>,
+    pub work_sample: bool,
+    pub from_train: bool,
+    pub idle_check: Option<(f64, f64, Option<i64>)>,
+    pub recovery_slot: Slot,
+    pub manager: Option<Manager>,
+    pub recovery: Option<(Slot, i64, i64)>,
+    pub baseline: Option<i64>,
+}
+impl Default for Observation {
+    fn default() -> Self {
+        Self {
+            mood: 24.,
+            stamp: None,
+            depletion: 0.,
+            exhaust: None,
+            prediction: false,
+            temporary: false,
+            fallback: NONE,
+            release_limit: None,
+            work_sample: true,
+            from_train: false,
+            idle_check: None,
+            recovery_slot: NONE,
+            manager: None,
+            recovery: None,
+            baseline: None,
+        }
+    }
+}
+impl Observation {
+    pub fn clear_recovery(&mut self) {
+        self.recovery_slot = NONE;
+        self.manager = None;
+        self.recovery = None;
+    }
+    pub fn known(&self) -> bool {
+        self.stamp.is_some() && (0.0..=24.).contains(&self.mood)
+    }
+    #[inline]
+    fn extrapolate(&self, now: i64) -> f64 {
+        let mood = self
+            .stamp
+            .map_or(self.mood, |t| self.mood - self.depletion * hours(now - t));
+        if (0.0..=24.).contains(&mood) {
+            mood
+        } else {
+            self.mood
+        }
+    }
+}
+
+const PAGE: usize = 8;
+type Page = [Observation; PAGE];
+
+/// A projected board generally inherits task claims unchanged.
+#[derive(Clone, Default)]
+pub struct Claims {
+    pub supporters: IndexMap<Op, Vec<Op>>,
+    pub waiting: OpSet,
+    pub busy: OpSet,
+    pub excluded: OpSet,
+    /// Prevent same-preview readmission after a backup dorm exclusion ends.
+    pub extra_blacklist: OpSet,
+    pub reserved: OpSet,
+    pub reserved_beds: IndexMap<Slot, Op>,
+}
+#[derive(Clone)]
+pub struct Data {
+    pub plan: Arc<Plan>,
+    pub rules: Arc<Rules>,
+    pub selection: Selection,
+    pub order: Arc<[Op]>,
+    pub registered: OpSet,
+    pub now: i64,
+    pub beds: Column<Bed>,
+    pub positions: Column<Position>,
+    pub versions: Column<u32>,
+    pub(super) groups: Arc<Vec<Group>>,
+    observations: Column<Arc<Page>>,
+    // Only a card search records its idle peers. Keep this sparse evidence
+    // separate so detaching an observation page copies fixed-size records.
+    pub(crate) card_peers: EvidenceMap<Vec<(Op, Option<i64>)>>,
+    pub snapshot: Option<(i64, Arc<Vec<f64>>)>,
+    pub(crate) baseline_version: u32,
+    pub forecast_moods: Option<Arc<Vec<f64>>>,
+    pub products: [Product; ROOMS],
+    pub inventory: Option<[f64; 6]>,
+    // Extrapolation follows the last observed roster throughout a chain
+    // of speculative arrangements, including moves in nested previews.
+    observed_resting: OpSet,
+    projected: bool,
+    pub changed: OpSet,
+    pub pending: Transitions,
+    pub shifts: ShiftState,
+    pub full_members: EvidenceMap<Vec<Op>>,
+    pub return_times: EvidenceMap<i64>,
+    /// Last confirmed dorm-to-home shift per group. Previews only read it.
+    pub last_return: EvidenceMap<i64>,
+    pub claims: Arc<Claims>,
+    pub estimates: EvidenceMap<(f64, i64)>,
+    pub idle: Option<i64>,
+    pub party: Option<i64>,
+    pub recovery_version: u32,
+}
+impl Data {
+    pub fn claims_mut(&mut self) -> &mut Claims {
+        Arc::make_mut(&mut self.claims)
+    }
+
+    pub fn new(plan: Arc<Plan>) -> Self {
+        let rules = plan.initial.clone();
+        let n = plan.game.len();
+        // Empty observation pages are identical and detach on the first write.
+        let empty = Arc::new(std::array::from_fn(|_| Observation::default()));
+        let mut data = Self {
+            selection: Selection::default(),
+            now: 0,
+            order: rules.order.clone().into(),
+            registered: rules.order.iter().copied().collect(),
+            beds: Self::build_beds(&rules, &[]).into(),
+            positions: vec![Position::default(); n].into(),
+            versions: vec![1; n].into(),
+            groups: rules.initial_groups.clone(),
+            observations: vec![empty; n.div_ceil(PAGE)].into(),
+            card_peers: EvidenceMap::default(),
+            snapshot: None,
+            baseline_version: 0,
+            forecast_moods: None,
+            products: rules.products,
+            inventory: None,
+            observed_resting: OpSet::default(),
+            projected: false,
+            changed: OpSet::default(),
+            pending: Transitions::new(),
+            shifts: ShiftState::default(),
+            full_members: EvidenceMap::default(),
+            return_times: EvidenceMap::default(),
+            last_return: EvidenceMap::default(),
+            claims: Arc::new(Claims {
+                excluded: rules.excluded,
+                ..Default::default()
+            }),
+            estimates: EvidenceMap::default(),
+            idle: None,
+            party: None,
+            recovery_version: 0,
+            plan,
+            rules,
+        };
+        data.initialize(OpSet::default());
+        data
+    }
+    fn initialize(&mut self, previous: OpSet) {
+        for &op in self.order.clone().iter() {
+            let filler = self.game().is_filler(op);
+            if filler && self.obs(op).stamp.is_none() {
+                self.obs_mut(op).stamp = Some(self.now)
+            }
+            if !previous.contains(op) && op != self.plan.fia {
+                let upper = self.spec(op).upper;
+                if upper != 24. {
+                    self.obs_mut(op).mood = upper;
+                }
+            }
+        }
+    }
+    fn build_beds(rules: &Rules, old: &[Bed]) -> Vec<Bed> {
+        rules
+            .beds
+            .iter()
+            .map(|&s| (s, false))
+            .chain(rules.group_beds.iter().map(|&s| (s, true)))
+            .map(|(s, group)| {
+                let prior = old.iter().find(|b| b.group == group && b.position == s);
+                Bed {
+                    position: s,
+                    group,
+                    auto_free: !group && rules.auto_free & (1 << s) != 0,
+                    time: prior.and_then(|b| b.time),
+                    name: prior.map_or(NONE, |b| b.name),
+                }
+            })
+            .collect()
+    }
+    pub fn change_rules(&mut self, selection: Selection) -> Result<(), String> {
+        self.selection = selection;
+        let rules = self.plan.rules(selection.plans)?;
+        let old = std::mem::replace(&mut self.rules, rules);
+        let previous = self.registered;
+        let mut present = OpSet::default();
+        self.order = self
+            .rules
+            .order
+            .iter()
+            .copied()
+            .filter(|&id| !self.game().is_filler(id))
+            .chain(self.order.iter().copied())
+            .chain(self.rules.order.iter().copied())
+            .filter(|&id| present.insert(id))
+            .collect();
+        self.registered = present;
+        self.beds = Self::build_beds(&self.rules, &self.beds).into();
+        self.groups = self.rules.initial_groups.clone();
+        if !self.claims.busy.is_empty()
+            || self.claims.excluded != self.rules.excluded
+            || !self.claims.extra_blacklist.is_empty()
+        {
+            let excluded = self.rules.excluded;
+            let claims = self.claims_mut();
+            claims.busy = OpSet::default();
+            claims.excluded = excluded;
+            claims.extra_blacklist = OpSet::default();
+        }
+        self.pending.clear();
+        self.recovery_version = 0;
+        self.initialize(previous);
+        for i in 0..self.rules.beds.len() {
+            let bed = self.beds[i];
+            let Some(due) = bed.time else { continue };
+            let op = bed.name;
+            if !self.has(op) {
+                continue;
+            }
+            let (before, upper) = (old.workers[op].upper, self.spec(op).upper);
+            if before == upper {
+                continue;
+            }
+            let obs = self.obs(op);
+            self.beds[i].time = if self.has_mood(op) && obs.mood >= upper {
+                Some(self.now)
+            } else if self.has_mood(op)
+                && before > obs.mood
+                && let Some(t) = obs.stamp
+            {
+                Some(
+                    t + ((due - t) as f64 * (upper - obs.mood) / (before - obs.mood))
+                        .round_ties_even() as i64,
+                )
+            } else {
+                self.obs_mut(op).stamp = None;
+                None
+            };
+        }
+        self.commit(&Transitions::new());
+        Ok(())
+    }
+    #[inline]
+    pub fn game(&self) -> &GameData {
+        &self.plan.game
+    }
+    #[inline]
+    pub fn has(&self, op: Op) -> bool {
+        self.registered.contains(op)
+    }
+    #[inline]
+    pub fn spec(&self, op: Op) -> &Spec {
+        &self.rules.workers[op]
+    }
+    #[inline]
+    pub fn obs(&self, op: Op) -> &Observation {
+        &self.observations[op / PAGE][op % PAGE]
+    }
+    #[inline]
+    pub fn obs_mut(&mut self, op: Op) -> &mut Observation {
+        &mut Arc::make_mut(&mut self.observations[op / PAGE])[op % PAGE]
+    }
+    #[inline]
+    pub fn pos(&self, op: Op) -> Slot {
+        self.positions.get(op).copied().map_or(NONE, Position::slot)
+    }
+    #[inline]
+    pub fn resting(&self, op: Op) -> bool {
+        dorm(room(self.pos(op)))
+    }
+    #[inline]
+    pub fn working(&self, op: Op) -> bool {
+        let s = self.pos(op);
+        s != NONE && !dorm(room(s))
+    }
+    #[inline]
+    pub fn group(&self, op: Op) -> Group {
+        self.groups.get(op).copied().unwrap_or_default()
+    }
+    pub fn members(&self, g: Group) -> Vec<Op> {
+        // Rules list each binding in registration order. A follower may
+        // currently belong to another group, and group zero includes fillers.
+        let source: &[Op] = if g == 0 {
+            &self.order
+        } else {
+            self.rules.members.get(g).map_or(&[], Vec::as_slice)
+        };
+        source
+            .iter()
+            .copied()
+            .filter(|&op| self.group(op) == g)
+            .collect()
+    }
+    pub fn request_groups(&self, names: &[Op]) -> smallvec::SmallVec<[Group; 4]> {
+        let mut groups = smallvec::SmallVec::new();
+        for &id in names {
+            let g = self.group(id);
+            if g != 0 && self.spec(id).anchor() && !groups.contains(&g) {
+                groups.push(g)
+            }
+        }
+        groups
+    }
+    pub fn group_resting(&self, g: Group) -> bool {
+        self.shifts
+            .get(&g)
+            .copied()
+            .unwrap_or_else(|| self.infer_resting(g))
+    }
+    fn infer_resting(&self, g: Group) -> bool {
+        self.rules.members[g]
+            .iter()
+            .any(|&id| self.group(id) == g && self.spec(id).anchor() && self.resting(id))
+    }
+    pub fn commit(&mut self, transitions: &Transitions) {
+        if !self.shifts.covers(self.rules.group_mask) {
+            for &g in &self.rules.groups {
+                if self.shifts.get(&g).is_none() {
+                    let off = self.infer_resting(g);
+                    self.shifts.insert(g, off);
+                }
+            }
+        }
+        for (&g, &off) in transitions {
+            if self.shifts.insert(g, off) != Some(off) {
+                self.full_members.shift_remove(&g);
+                self.return_times.shift_remove(&g);
+            }
+        }
+        for &op in &self.rules.followers {
+            let s = self.spec(op);
+            let g = if s.independent() {
+                0
+            } else if s.shift_group != 0 {
+                s.shift_group
+            } else {
+                let mut active = s
+                    .bindings
+                    .iter()
+                    .map(|b| b.group)
+                    .filter(|&g| g != 0 && self.group_resting(g));
+                let Some(first) = active.next() else { continue };
+                if active.any(|g| g == self.group(op)) {
+                    continue;
+                }
+                first
+            };
+            if self.group(op) != g {
+                Arc::make_mut(&mut self.groups)[op] = g
+            }
+        }
+    }
+    pub fn at(&self, s: Slot) -> Op {
+        if s == NONE {
+            return NONE;
+        }
+        self.order
+            .iter()
+            .copied()
+            .find(|&op| self.positions[op].slot() == s)
+            .unwrap_or(NONE)
+    }
+    pub fn row(&self, r: Room) -> crate::arrangement::Row {
+        let mut row = crate::arrangement::Row::new();
+        row.resize(if r == TRAIN { 2 } else { self.rules.sizes[r] }, NONE);
+        for &op in self.order.iter() {
+            let s = self.positions[op].slot();
+            if room(s) == r && s % WIDTH < row.len() {
+                row[s % WIDTH] = op
+            }
+        }
+        row
+    }
+    pub fn set_position(&mut self, id: Op, s: Slot) {
+        let old = self.pos(id);
+        if old == s {
+            return;
+        }
+        let diff_room = room(old) != room(s);
+        if !self.projected && diff_room {
+            if dorm(room(s)) {
+                self.observed_resting.insert(id);
+            } else {
+                self.observed_resting.remove(id);
+            }
+        }
+        self.positions[id] = Position::new(s);
+        self.versions[id] += u32::from(diff_room) + u32::from(index_changed(old, s));
+        let obs = self.obs_mut(id);
+        obs.clear_recovery();
+        if diff_room {
+            obs.idle_check = None;
+            if !dorm(room(s)) {
+                obs.temporary = false
+            }
+            if s != NONE {
+                obs.release_limit = None
+            }
+            if room(s) != obs.fallback {
+                obs.fallback = NONE;
+                self.card_peers.shift_remove(&id);
+            }
+        }
+    }
+    pub fn clear_recovery(&mut self, id: Op) {
+        self.obs_mut(id).clear_recovery()
+    }
+    pub(crate) fn forecast_into(&self, moods: &mut [f64], rates: &mut crate::skills::Rates) {
+        let mut board = Board {
+            products: self.products,
+            ..Board::default()
+        };
+        for &id in self.order.iter() {
+            let s = self.pos(id);
+            if s != NONE {
+                board.slots[s] = id
+            }
+            moods[id] = self.obs(id).mood;
+        }
+        self.game()
+            .book()
+            .forecast_into(self.game(), &self.plan.layout, &board, moods, rates)
+    }
+    pub fn predictive(&self) -> bool {
+        self.plan.advanced.test_mood_calculation
+    }
+    pub fn update_snapshot(&mut self, morale: &[f64]) {
+        if !self.predictive() {
+            return;
+        }
+        let values = self
+            .snapshot
+            .get_or_insert_with(|| (self.now, Arc::new(vec![-1.; morale.len()])));
+        values.0 = self.now;
+        let moods = Arc::make_mut(&mut values.1);
+        for &id in self.order.iter() {
+            let obs = &self.observations[id / PAGE][id % PAGE];
+            moods[id] = if obs.baseline.is_some_and(|t| t <= self.now)
+                && (0.0..=24.).contains(&morale[id])
+            {
+                morale[id]
+            } else {
+                -1.
+            };
+        }
+    }
+    #[inline]
+    fn calculated(&self, id: Op) -> Option<f64> {
+        let (time, values) = self.snapshot.as_ref()?;
+        (*time == self.now && room(self.pos(id)) != TRAIN).then(|| values[id])
+    }
+    #[inline]
+    pub fn current_mood(&self, id: Op) -> f64 {
+        self.calculated(id)
+            .unwrap_or_else(|| self.obs(id).extrapolate(self.now))
+    }
+    #[inline]
+    pub fn has_mood(&self, id: Op) -> bool {
+        // Extrapolation falls back to the observed mood whenever it would
+        // leave [0, 24]. A current snapshot takes priority even when invalid.
+        self.has(id)
+            && self
+                .calculated(id)
+                .map_or_else(|| self.obs(id).known(), |v| (0.0..=24.).contains(&v))
+    }
+    pub fn observed_full(&self, id: Op) -> bool {
+        self.has(id) && self.obs(id).known() && self.obs(id).mood >= self.spec(id).upper
+    }
+    #[inline]
+    pub fn mood(&self, id: Op) -> f64 {
+        if let Some(v) = self.calculated(id) {
+            v
+        } else if self.has(id) && self.obs(id).known() {
+            self.obs(id).extrapolate(self.now)
+        } else {
+            24.
+        }
+    }
+    pub fn actual_mood(&self, id: Op) -> Option<(f64, i64)> {
+        let measured = if self.has(id) {
+            let obs = self.obs(id);
+            let value = self.calculated(id);
+            obs.stamp
+                .filter(|&t| {
+                    !obs.prediction
+                        && t <= self.now
+                        && (0.0..=24.).contains(&value.unwrap_or(obs.mood))
+                })
+                .map(|t| (t, obs, value))
+        } else {
+            None
+        };
+        if !self.estimates.is_empty()
+            && let Some(&(m, t)) = self.estimates.get(&id)
+            && (0.0..=24.).contains(&m)
+            && (0..HOUR).contains(&(self.now - t))
+            && measured.is_none_or(|(stamp, _, _)| t > stamp)
+        {
+            return Some((m, t));
+        }
+        let (t, obs, value) = measured?;
+        let resting = self.observed_resting.contains(id);
+        Some((
+            if resting {
+                obs.mood
+            } else {
+                value.unwrap_or_else(|| obs.extrapolate(self.now))
+            },
+            t,
+        ))
+    }
+    #[inline]
+    pub fn scheduled_mood(&self, id: Op) -> Option<(f64, i64)> {
+        if self.predictive()
+            && let Some((t, m)) = &self.snapshot
+        {
+            let value = *m.get(id)?;
+            return (*t == self.now && (0.0..=24.).contains(&value)).then_some((value, *t));
+        }
+        self.actual_mood(id)
+    }
+    #[inline]
+    pub fn candidate_mood(&self, id: Op) -> Option<f64> {
+        self.scheduled_mood(id).map(|(m, _)| m)
+    }
+    pub fn predict_exhaust(&self, id: Op) -> i64 {
+        let spec = self.spec(id);
+        let op = self.obs(id);
+        let fallback = self.now + 24 * HOUR;
+        if spec.workaholic || spec.exhaust || matches!(room(spec.home), FACTORY | TRAIN) {
+            return fallback;
+        }
+        let remaining = op.mood - spec.lower;
+        if let Some(t) = op.stamp
+            && op.depletion > 0.
+        {
+            let predicted = t + us(remaining / op.depletion - 0.5);
+            return op.exhaust.map_or(predicted, |x| x.min(predicted));
+        }
+        if remaining <= 0. { self.now } else { fallback }
+    }
+    pub fn needs_refresh(&self, id: Op, after: f64, r: Room) -> bool {
+        let age = self.game().read_age(id, after);
+        self.obs(id).stamp.is_none_or(|t| t + us(age) < self.now)
+            || dorm(r) && !self.spec(id).dorm()
+    }
+    pub fn threshold(&self, id: Op) -> f64 {
+        self.spec(id).threshold(&self.plan, self.group(id))
+    }
+    pub fn rescue(&self, id: Op) -> f64 {
+        let s = self.spec(id);
+        s.lower + (s.upper - s.lower) * self.threshold(id) * self.plan.advanced.rescue_threshold
+    }
+    pub fn replacements(&self, id: Op) -> &[Op] {
+        self.spec(id).candidates(self.group(id))
+    }
+    pub fn candidates(&self, id: Op) -> Vec<Op> {
+        self.candidate_list(id).into_vec()
+    }
+    pub fn candidate_list(&self, id: Op) -> smallvec::SmallVec<[Op; 8]> {
+        self.rank_candidates(id, self.replacements(id))
+    }
+    pub fn rank_candidates(&self, id: Op, raw: &[Op]) -> smallvec::SmallVec<[Op; 8]> {
+        let s = self.spec(id);
+        let mut out: smallvec::SmallVec<[Op; 8]> = raw
+            .iter()
+            .copied()
+            .filter(|&n| {
+                n != FREE
+                    && !(s.dorm()
+                        && self.has_mood(n)
+                        && self.spec(n).limit
+                        && self.mood(n) >= self.spec(n).upper)
+            })
+            .collect();
+        if id != self.plan.fia {
+            if !s.dorm() {
+                out.sort_by_key(|&n| self.has_mood(n) && self.current_mood(n) <= self.spec(n).lower)
+            } else if self.group(id) != 0 {
+                let rank = |n| {
+                    if self.has(n) && self.obs(n).known() {
+                        self.current_mood(n)
+                    } else {
+                        25.
+                    }
+                };
+                out.sort_by(|&a, &b| rank(a).total_cmp(&rank(b)))
+            }
+        }
+        out
+    }
+    pub fn complete(&self, id: Op) -> bool {
+        self.has(id)
+            && self.spec(id).limit
+            && self.candidate_mood(id).is_some_and(|m| {
+                m >= self.spec(id).upper
+                    || self.pos(id) == NONE
+                        && self.obs(id).release_limit == Some(self.spec(id).upper)
+            })
+    }
+    pub fn blacklisted(&self, id: Op) -> bool {
+        self.spec(id).blacklisted || self.claims.extra_blacklist.contains(id)
+    }
+    pub fn free_excluded(&self, id: Op) -> bool {
+        self.has(id)
+            && self.spec(id).excluded_free
+            && !self.spec(id).workaholic
+            && !self.blacklisted(id)
+    }
+    pub fn idle_checked(&self, id: Op) -> bool {
+        self.has(id)
+            && self.pos(id) == NONE
+            && self.obs(id).idle_check.is_some_and(|(upper, m, t)| {
+                upper >= self.spec(id).upper && m == self.obs(id).mood && t == self.obs(id).stamp
+            })
+    }
+    pub fn refresh_idle(&mut self, force: bool, names: Option<OpSet>) -> bool {
+        if !force && self.idle.is_none_or(|t| self.now - t < HOUR) {
+            return false;
+        }
+        self.idle = None;
+        if !self.estimates.is_empty() {
+            self.estimates
+                .retain(|id, _| names.is_some_and(|s| !s.contains(*id)));
+        }
+        for &id in self.order.clone().iter() {
+            if names.is_some_and(|s| !s.contains(id)) {
+                continue;
+            }
+            let obs = self.obs(id);
+            if obs.fallback != NONE || obs.idle_check.is_some() {
+                let obs = self.obs_mut(id);
+                obs.fallback = NONE;
+                obs.idle_check = None
+            }
+            self.card_peers.shift_remove(&id);
+        }
+        true
+    }
+    pub fn skip_release(&self, id: Op) -> bool {
+        self.game().is_filler(id)
+            || self.free_excluded(id)
+            || (self.rules.free_room
+                && self.resting(id)
+                && self.obs(id).fallback == room(self.pos(id))
+                && !self.blacklisted(id)
+                && !self.spec(id).workaholic
+                && self.has_mood(id)
+                && self.mood(id) >= self.spec(id).upper
+                && !self.spec(id).limit)
+    }
+    pub fn project(&self, plans: &[&Arrangement], extra: &Transitions) -> Self {
+        let mut trial = self.clone();
+        trial.pending.clear();
+        trial.projected = true;
+        for plan in plans {
+            trial.apply_projection(plan, extra)
+        }
+        trial
+    }
+    fn move_projected(&mut self, id: Op, s: Slot) {
+        let old = self.pos(id);
+        if old != s {
+            self.changed.insert(id);
+            self.positions[id] = Position::new(s);
+            if index_changed(old, s) {
+                self.versions[id] += 1;
+                let obs = self.obs(id);
+                if obs.recovery_slot != NONE || obs.recovery.is_some() || obs.manager.is_some() {
+                    self.clear_recovery(id);
+                }
+            }
+        }
+        if s != NONE && self.obs(id).release_limit.is_some() {
+            self.obs_mut(id).release_limit = None;
+        }
+    }
+    fn apply_projection(&mut self, plan: &Arrangement, extra: &Transitions) {
+        let mut shifts = shared::transitions(self, plan);
+        shifts.extend(extra.iter().map(|(&k, &v)| (k, v)));
+        let addressed = plan.addressed();
+        for &id in self.order.clone().iter() {
+            let s = self.pos(id);
+            if s != NONE && addressed & (1 << s) != 0 && plan.get(s) != id {
+                self.move_projected(id, NONE)
+            }
+        }
+        for (s, id) in plan.cells() {
+            if self.has(id) {
+                self.move_projected(id, s)
+            }
+        }
+        self.commit(&shifts);
+        let mut resting = [NONE; 4 * WIDTH];
+        for &id in self.order.clone().iter() {
+            if self.resting(id) {
+                let cell = &mut resting[self.pos(id) - slot(DORM, 0)];
+                if *cell == NONE {
+                    *cell = id
+                }
+            } else if self.obs(id).temporary {
+                self.obs_mut(id).temporary = false
+            }
+        }
+        for i in 0..self.beds.len() {
+            let b = self.beds[i];
+            let id = resting[b.position - slot(DORM, 0)];
+            let name = if id != NONE && self.recovery_bed(&b, id) {
+                id
+            } else {
+                NONE
+            };
+            if name != b.name || (name == NONE && b.time.is_some()) {
+                let bed = &mut self.beds[i];
+                bed.time = None;
+                bed.name = name;
+            }
+        }
+    }
+}
+fn index_changed(a: Slot, b: Slot) -> bool {
+    a == NONE || b == NONE || a % WIDTH != b % WIDTH
+}

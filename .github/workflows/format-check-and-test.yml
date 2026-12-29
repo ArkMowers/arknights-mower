@@ -83,6 +83,7 @@ jobs:
             frontend:
               # Shared components and build inputs can affect update/drop flows.
               - 'ui/**'
+              - 'native/riic/**'
               - 'scripts/build_mood_runtime.mjs'
               - 'arknights_mower/data/mood/**'
               - 'arknights_mower/data/riic/operators.json'
@@ -133,7 +134,7 @@ jobs:
     # Manual runs and unavailable scope still run this check.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.frontend != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: ui
@@ -148,10 +149,20 @@ jobs:
         run: npm ci
       - name: Verify shared mood calculation bundle
         run: node ../scripts/build_mood_runtime.mjs --check
+      - name: Check the income engine
+        working-directory: native/riic
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo fmt --check
+          cargo test --locked --lib
       - name: Run frontend regressions
         run: npm test
       - name: Build production frontend
-        run: npm run build
+        env:
+          MOWER_RIIC_ENGINE: wasm
+        run: |
+          npm run build
+          node scripts/checkIncomeWasm.mjs
 
   actionlint:
     needs: changes

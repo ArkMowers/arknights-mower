@@ -1,3 +1,4 @@
+import type {MowerWakeWindow} from './mowerPlanningWake'
 import {mowerInitialMorale} from './mowerInitialMorale'
 import type {MowerReloadRequest,MowerReloadObservation} from './mowerReload'
 import type {MowerClueRequest,MowerClueObservation} from './mowerClueLifecycle'
@@ -69,6 +70,17 @@ export interface RuntimeEvent {
   backupIndex?: number; backupName?: string; active?: boolean; timing?: BackupTiming
   beds?: string[]; moraleBefore?: number[]; moraleAfter?: number[]; reason?: 'position-correction'
 }
+// Writes always use the tracked view. A sweep can enumerate its plain source
+// without allocating a property descriptor for every slot or operator.
+const rosterMaps=new WeakMap<object,object>()
+export function trackRosterMap<T extends object>(map:T,handler:ProxyHandler<T>):T{
+ const view=new Proxy(map,handler)
+ rosterMaps.set(view,map)
+ return view
+}
+export function readRosterMap<T extends object>(view:T):Readonly<T>{
+ return (rosterMaps.get(view)??view) as T
+}
 export interface RuntimeState {
   /** Current simulation inventory, keyed by the six native Chinese item names. */
   mowerInventoryCounts?: Readonly<Record<string, number>>
@@ -81,6 +93,8 @@ export interface RuntimeState {
   mowerSource?:MowerSourceRuntime; mowerBackupContext?:MowerBackupContext; mowerBackupGenerated?:MowerTask[]
   mowerShiftModel?:MowerShiftModel
   config: RuntimeConfig; time: number; occupants: Record<string, string>; morale: Record<string, number>
+  /** Present only while the simulator tracks every write to this morale map. */
+  readonly moraleRevision?:number
   /** First physical mood, including operators first introduced by a later backup. */
   initialMorale?: Record<string, number>
   workPositionChanges?: Record<string, number>
@@ -670,13 +684,13 @@ function moraleRateSnapshot(s:RuntimeState,rates:RuntimeRates):{derivatives:Reco
  for(const bed of s.config.beds){const id=s.bedOccupants[bed.id];if(id&&!beds.has(id))beds.set(id,bed)}
  const rateSnapshot=rates.snapshotRates?.()
  const derivatives:Record<string,number>={}
- for(const id of Object.keys(s.morale))derivatives[id]=placedMoraleDerivative(s,id,rates,occupied.get(id),beds.get(id),rateSnapshot)
+ for(const id of Object.keys(readRosterMap(s.morale)))derivatives[id]=placedMoraleDerivative(s,id,rates,occupied.get(id),beds.get(id),rateSnapshot)
  return {derivatives,primary}
 }
 export function currentMoraleDerivatives(s:RuntimeState,rates:RuntimeRates):Record<string,number>{return moraleRateSnapshot(s,rates).derivatives}
 /** Planning events only. Skill boundaries and a substitute reaching 24 do not run Mower's planner. */
-export function nextRosterActionHours(s: RuntimeState, rates: RuntimeRates): number {
-  if(s.config.mowerSourcePlan)return nextMowerSourceActionHours(s,rates)
+export function nextRosterActionHours(s: RuntimeState, rates: RuntimeRates, window?:MowerWakeWindow): number {
+  if(s.config.mowerSourcePlan)return nextMowerSourceActionHours(s,rates,window)
   if (!s.config.mowerPolicy) return nextRosterEventHours(s,rates)
   updateMowerReturnDeadlines(s,rates)
   const deadlines=[s.nextPlanningTime ?? Infinity,s.nextFiammettaCheckTime ?? Infinity,...Object.values(s.returnDeadlines ?? {})]
@@ -707,21 +721,33 @@ export function nextRosterActionHours(s: RuntimeState, rates: RuntimeRates): num
   if (fia) { const rate=moraleDerivative(s,fia,rates);const t=(24-(s.morale[fia] ?? 24))/rate;if (rate>0 && t>MORALE_EPSILON) next=Math.min(next,t) }
   return next
 }
-export function nextRosterEventHours(s: RuntimeState, rates: RuntimeRates, includePlanning = true, preparedDerivatives?:Readonly<Record<string,number>>): number {
+export function nextRosterEventHours(s: RuntimeState, rates: RuntimeRates, includePlanning = true, preparedDerivatives?:Readonly<Record<string,number>>, preparedAction?:number): number {
   if (includePlanning && s.config.mowerPolicy&&!s.config.mowerSourcePlan) updateMowerReturnDeadlines(s,rates)
-  let next = includePlanning ? Math.min(s.config.mowerPolicy ? nextRosterActionHours(s,rates) : Infinity,...[s.nextPlanningTime ?? Infinity,s.nextFiammettaCheckTime ?? Infinity,...Object.values(s.returnDeadlines ?? {})].map(t => t-s.time).filter(t => t > MORALE_EPSILON)) : Infinity
+  let next = includePlanning ? Math.min(s.config.mowerPolicy ? preparedAction??nextRosterActionHours(s,rates) : Infinity,...[s.nextPlanningTime ?? Infinity,s.nextFiammettaCheckTime ?? Infinity,...Object.values(s.returnDeadlines ?? {})].map(t => t-s.time).filter(t => t > MORALE_EPSILON)) : Infinity
   const primary=new Map<string,RuntimePosition>()
   if(preparedDerivatives)for(const p of s.config.positions)if(!primary.has(p.primary))primary.set(p.primary,p)
   const snapshot=preparedDerivatives?{derivatives:preparedDerivatives,primary}:moraleRateSnapshot(s,rates)
-  for (const [id, m] of Object.entries(s.morale)) {
+  const morale=readRosterMap(s.morale)
+  for (const id of Object.keys(morale)) {
     const rate = snapshot.derivatives[id]!
     if (!rate) continue
-    const p = snapshot.primary.get(id)
-    const thresholds = [0, 24, ...(p ? [shiftThreshold(p,s,rates), upper(p)] : []), ...(rates.thresholds?.(id, s) ?? [])]
-    if (s.config.fiammetta?.orderedTargets.includes(id)) thresholds.push(s.config.fiammetta.threshold ?? 21.6)
+    const m=morale[id]!,p = snapshot.primary.get(id)
+    const empty=-m/rate,full=(24-m)/rate
+    if(empty>MORALE_EPSILON&&empty<next)next=empty
+    if(full>MORALE_EPSILON&&full<next)next=full
+    if(p){
+      const shift=(shiftThreshold(p,s,rates)-m)/rate,top=(upper(p)-m)/rate
+      if(shift>MORALE_EPSILON&&shift<next)next=shift
+      if(top>MORALE_EPSILON&&top<next)next=top
+    }
+    const thresholds=rates.thresholds?.(id,s)??[]
+    if(s.config.fiammetta?.orderedTargets.includes(id)){
+      const target=((s.config.fiammetta.threshold??21.6)-m)/rate
+      if(target>MORALE_EPSILON&&target<next)next=target
+    }
     for (const threshold of thresholds) {
-      const t = (threshold - m) / rate
-      if (t > MORALE_EPSILON && t < next) next = t
+      const change = (threshold - m) / rate
+      if (change > MORALE_EPSILON && change < next) next = change
     }
   }
   return next
@@ -737,11 +763,13 @@ export function advanceRoster(s: RuntimeState, hours: number, rates: RuntimeRate
     if (before >= target-MORALE_EPSILON) (s.recoveryCompletedAt ??= {})[id] ??= s.time
     else if (rate > 0 && before+rate*hours >= target-MORALE_EPSILON) (s.recoveryCompletedAt ??= {})[id] = s.time+Math.max(0,(target-before)/rate)
   }
-  for (const id of Object.keys(s.morale)) {
-    const value = Math.max(0, Math.min(24, s.morale[id]! + derivatives[id]! * hours))
+  const morale=readRosterMap(s.morale)
+  for (const id of Object.keys(morale)) {
+    const before=morale[id]!,value = before + derivatives[id]! * hours
     // Canonical physical endpoints prevent roundoff from changing full-rest pools
     // and same-time return ordering. Do not snap internal skill thresholds.
-    s.morale[id] = value <= MORALE_EPSILON ? 0 : value >= 24 - MORALE_EPSILON ? 24 : value
+    const after = value <= MORALE_EPSILON ? 0 : value >= 24 - MORALE_EPSILON ? 24 : value
+    if(!Object.is(before,after))s.morale[id]=after
   }
   s.time += hours
 }

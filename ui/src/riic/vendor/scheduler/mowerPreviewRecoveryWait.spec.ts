@@ -17,9 +17,9 @@ import {mowerCorrectionPlan} from './mowerCorrection'
 import {retainMowerFailedTask} from './mowerTaskFailure'
 const fang='char_123_fang',vanilla='char_240_wyvern',melantha='char_208_melan',nightingale='char_179_cgbird'
 const rates={workRate:()=>1,recoveryRate:()=>4}
-function fixture(explicitReturn=false,trigger?:string,precedingReturn=false){
+function fixture(explicitReturn=false,trigger?:string,precedingReturn=false,single=false){
  const workspace=createDefaultWorkspace(),slot=(id:string,groupId:string|null=null,replacements:string[]=[])=>({occupant:{kind:'operator' as const,operatorId:id},groupId,replacements})
- workspace.mainPlan.facilities.room_1_1.slots=[slot(fang,'a',[vanilla])]
+ workspace.mainPlan.facilities.room_1_1.slots=[slot(fang,single?null:'a',[vanilla])]
  workspace.mainPlan.facilities.recycle.level=1
  workspace.mainPlan.facilities.recycle.slots=[slot(melantha,'a',['char_122_beagle'])]
  workspace.mainPlan.facilities.dormitory_1.slots=Array.from({length:5},()=>({occupant:{kind:'free' as const},groupId:null,replacements:[]}))
@@ -141,6 +141,49 @@ describe('observed recovery behind an empty return preview',()=>{
   expect(source.queue.tasks.some(task=>task.type===T.SHIFT_ON&&task.timeMicros>data.nowMicros)).toBe(true)
   expect(source.queue.tasks.some(task=>task.executionFailure)).toBe(false)
  })
+
+ it('waits on the explicit owner of an ungrouped return veto and resumes the same shift',()=>{
+  const {state,data,task,source,bed}=fixture(false,"op_data.operators['芬'].is_working() and op_data.operators['夜莺'].current_mood() < 10",false,true)
+  data.operators[fang]!.mood=24;state.morale[fang]=24;bed.timeMicros=0
+  data.operators[nightingale]!.mood=5;state.morale[nightingale]=5
+  bed.reset();data.operators[fang]!.setProjectedPosition('',-1);delete state.bedOccupants.dormitory_1_0
+  task.type=T.SHIFT_ON
+  const original=cloneMowerShiftTask(task)
+  prepareMowerShiftCycle(data,task,source.queue,state.mowerShiftModel!)
+  expect(task.plan).toEqual({})
+  expect(parkMowerPreviewRecovery(source,task,original,[task])).toBe(true)
+  expect(source.waitingRecovery?.[0]?.reason).toBe('backup-veto')
+  expect(source.queue.tasks).not.toContain(task)
+  data.nowMicros+=10
+  expect(resumeMowerPreviewRecovery(source)).toBe(false)
+  data.operators[nightingale]!.mood=24;state.morale[nightingale]=24
+  data.operators[nightingale]!.timeStampMicros=data.nowMicros
+  expect(resumeMowerPreviewRecovery(source)).toBe(true)
+  expect(source.queue.tasks).toContain(task)
+  expect(task.timeMicros).toBe(original.timeMicros)
+  expect(task.plan).toEqual(original.plan)
+  prepareMowerShiftCycle(data,task,source.queue,state.mowerShiftModel!)
+  expect(task.plan.room_1_1?.[0]).toBe(fang)
+ })
+
+ it('drains an observed cover check before asking for the next action',()=>{
+  const {state,data,task,source,bed,controller}=fixture(false,"op_data.operators['香草'].is_working() == False",false,true)
+  data.operators[fang]!.replacement.push(id('翎羽'))
+  data.operators[fang]!.mood=24;state.morale[fang]=24;bed.reset()
+  data.operators[fang]!.setProjectedPosition('',-1);delete state.bedOccupants.dormitory_1_0
+  data.operators[vanilla]!.depletionRate=1
+  task.type=T.SHIFT_ON
+  state.time=0.01
+  settleRoster(state,rates,0,controller.evaluate)
+  expect(data.operators[vanilla]!.timeStampMicros).toBe(toMowerMicros(state.time))
+  expect(source.waitingRecovery?.some(wait=>wait.task===task)).toBe(true)
+  const next=nextRosterActionHours(state,rates)
+  expect(next).toBeGreaterThan(0)
+  expect(nextRosterActionHours(state,rates)).toBe(next)
+  expect(source.queue.tasks).not.toContain(task)
+  expect(source.waitingRecovery?.filter(wait=>wait.task===task)).toHaveLength(1)
+ })
+
  it('retains a full-mood return vetoed by a specific explicit backup while independent work continues',()=>{
   const {state,source,data,task,controller,bed}=fixture(false,"op_data.operators['芬'].is_working() and op_data.operators['夜莺'].current_mood() < 10")
   data.operators[fang]!.mood=24;state.morale[fang]=24;bed.timeMicros=0

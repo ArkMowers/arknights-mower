@@ -56,6 +56,7 @@ permissions:
   contents: read
 
 env:
+  MOWER_RIIC_ENGINE: wasm
   PYINSTALLER_VERSION: "6.22.2"
   UPX_VERSION: "5.2.0"
   UPX_WINDOWS_SHA256: "b471ebf1b7f20f4a89150264ed9a008a2a5bfd247f3c6d1184a75bb59ca08f5d"
@@ -257,12 +258,14 @@ jobs:
           python -m ruff format --check .
       - name: Check GitHub Actions workflows
         uses: rhysd/actionlint@v1.7.12
+      - name: Enable the WebAssembly target for income simulation
+        run: rustup target add wasm32-unknown-unknown
       - name: Install frontend dependencies
         working-directory: ui
         run: npm ci
       - name: Run frontend regressions and build
         working-directory: ui
-        run: npm test && npm run build
+        run: npm test && npm run build && node scripts/checkIncomeWasm.mjs
 
   validate-release:
     name: Test release commit
@@ -355,6 +358,8 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
 
+      - name: Enable the WebAssembly target for income simulation
+        run: rustup target add wasm32-unknown-unknown
       - name: Build frontend
         working-directory: ui
         run: npm ci
@@ -569,6 +574,8 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
 
+      - name: Enable the WebAssembly target for income simulation
+        run: rustup target add wasm32-unknown-unknown
       - name: Build frontend
         working-directory: ui
         run: npm ci
@@ -741,6 +748,8 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
 
+      - name: Enable the WebAssembly target for income simulation
+        run: rustup target add wasm32-unknown-unknown
       - name: Build frontend
         working-directory: ui
         run: npm ci
@@ -870,6 +879,8 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - name: Inject version from tag
         run: python scripts/inject_version.py "${{ needs.prepare.outputs.version }}"
+      - name: Enable the WebAssembly target for income simulation
+        run: rustup target add wasm32-unknown-unknown
       - name: Build shared WebUI
         working-directory: ui
         run: npm ci && npm run build

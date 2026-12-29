@@ -50,11 +50,17 @@ export function mowerSameGroupPrimaryReplacement(data:MowerSchedulingData,op:Mow
  return !!group&&op.name!==name&&op.isHigh()&&!!cover?.isHigh()&&(cover.multiGroup?cover.groupBindings.some(binding=>binding.group===group):cover.group===group)&&op.replacementsForGroup(group).includes(name)
 }
 export function commitMowerGroupShifts(data:MowerSchedulingData,transitions:MowerGroupTransitions):void {
- const groups=new Set(Object.values(data.operators).flatMap(op=>op.multiGroup?op.groupBindings.map(binding=>binding.group):[op.group]).filter(Boolean))
+ const operators=Object.values(data.operators),groups=new Set<string>(),followers:MowerOperatorState[]=[]
+ for(const op of operators){
+  if(op.multiGroup){
+   followers.push(op)
+   for(const binding of op.groupBindings)if(binding.group)groups.add(binding.group)
+  }else if(op.group)groups.add(op.group)
+ }
  for(const group of groups)data.groupShiftState[group]??=data.groupIsResting(group)
  for(const [group,resting] of Object.entries(transitions))if(data.groupShiftState[group]!==resting){delete data.groupRecoveryFullMembers[group];delete data.groupRecoveryReturnMicros[group]}
  Object.assign(data.groupShiftState,transitions)
- for(const op of Object.values(data.operators))if(op.multiGroup){
+ for(const op of followers){
   if(op.independentRest){op.group='';op.replacement=[...op.replacementsForGroup('')];continue}
   if(op.shiftGroup){op.group=op.shiftGroup;op.replacement=[...op.replacementsForGroup(op.group)];continue}
   const resting=mowerRestingBindingGroups(data,op)

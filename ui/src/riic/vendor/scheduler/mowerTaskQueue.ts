@@ -33,7 +33,7 @@ export class MowerTask {
  timeMicros:number;type:MowerTaskType;plan:MowerTaskPlan;metadata:string;adjusted:boolean;strictMoodLimit:boolean;moodLimit:number|undefined
  observedOrderDueMicros?:number;wakeOnlyCompletion=false
  runOrderCollectOnly=false
- executionFailure?:{kind?:'resource-wait';reason:string;rooms:string[];observationNames?:string[];snapshot:MowerTaskFailureSnapshot}
+ executionFailure?:{kind?:'resource-wait';reason:string;rooms:string[];observationNames?:string[];vetoedCovers?:string[];snapshot:MowerTaskFailureSnapshot}
  executionRetained=false
  fiaReturnTarget?:string;fiaReturnMicros?:number;fiaChargeConfirmed=false;fiaReturnQueued=false
  /** Finish the temporary charging arrangement before newly released roster work. */
@@ -64,6 +64,9 @@ export class MowerTask {
  coordinationRequestNames:string[]=[]
  coordinationCompletedRequestNames:string[]=[]
  coordinationAdmissionPlan?:MowerTaskPlan
+ exhaustDormProposal?:{plan:string;origins:string[];members:string[];sleepers:string[]}
+ /** A sibling departure finished these cover moves across a room return. */
+ completedCoverMoves?:MowerTaskPlan
  urgentRecoveryRequestNames:string[]=[]
  urgentRecoverySupportNames:string[]=[]
  urgentRecoveryReservedNames:string[]=[]
@@ -105,6 +108,7 @@ export function isMowerRunOrderTask(task:MowerTask):boolean {return task.type===
 export interface MowerTaskQuery {time?:number;type?:MowerTaskType;comparison?:'<'|'='|'>';metadata?:string;ignoreRunOrders?:boolean}
 export class MowerTaskQueue {
  tasks:MowerTask[]=[]
+ unmovedReleases?:{name:string;room:string;index:number;actual:string;slot:number;recovered:number}[]
  /** The no-run-order default scheduling path uses stable time sorting, not type priority. */
  sort():void {this.tasks.sort((a,b)=>Number(!!a.executionFailure)-Number(!!b.executionFailure)||a.timeMicros-b.timeMicros)}
  find(query:MowerTaskQuery={}):MowerTask|undefined {

@@ -471,6 +471,31 @@ describe('integrated Mower source scheduler',()=>{
  })
 
 
+it.each([0,12])('schedules the exhaust advance relative to the observed personal floor of %i',lower=>{
+ const config=fixture()
+ config.mowerAlpha=true;config.mowerSourceRules!.exhaustRequire=['A']
+ config.mowerMoodLimits={operators:{A:{lower,upper:24}}};config.initialMorale.A=lower+1.5
+ const state=createRosterRuntime(config),source=getMowerSourceRuntime(state)
+ settleRoster(state,rates)
+ source.queue.tasks=[new MowerTask()]
+ settleRoster(state,rates)
+ expect(source.queue.tasks.find(task=>task.type===T.EXHAUST_OFF)?.timeMicros).toBe(toMowerMicros(1))
+})
+
+it.each([['A','','',10],['B','G','G',10],['B','','A',30]] as const)('applies full recovery for %s with groups %s and %s when scheduling exhaustion',(full,group,peerGroup,minutes)=>{
+ const config=fixture();config.mowerAlpha=true
+ config.mowerSourceRules!.exhaustRequire=['A'];config.mowerSourceRules!.restInFull=[full]
+ config.mowerSourcePlan!.room_1_1![0]!.group=group;config.positions[0]!.group=group
+ config.mowerSourcePlan!.room_1_2=[{agent:'B',group:peerGroup,replacement:['S']}]
+ config.positions.push({id:'room_1_2_0',roomId:'room_1_2',primary:'B',group:peerGroup,candidates:['S']})
+ config.initialMorale={A:1.5,B:24,R:24,S:24}
+ const state=createRosterRuntime(config),source=getMowerSourceRuntime(state)
+ settleRoster(state,rates)
+ source.queue.tasks=[new MowerTask()]
+ settleRoster(state,rates)
+ expect(source.queue.tasks.find(task=>task.type===T.EXHAUST_OFF)?.timeMicros).toBe(toMowerMicros(1.5-minutes/60))
+})
+
 it('starts an exhausted shift before observed morale reaches zero',()=>{
  const config=fixture();config.mowerAlpha=true;config.initialMorale.A=.18;config.mowerSourceRules!.exhaustRequire=['A']
  const state=createRosterRuntime(config),source=getMowerSourceRuntime(state)

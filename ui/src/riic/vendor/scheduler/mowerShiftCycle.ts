@@ -37,9 +37,18 @@ export interface MowerShiftModel {
  nextIdleConditionWakeMicros?(data:MowerSchedulingData):number|undefined
  select?(data:MowerSchedulingData):BackupSelection
  evaluate(data:MowerSchedulingData):boolean[]
- swap(data:MowerSchedulingData,conditions:boolean[],groupId?:BackupGroupState):MowerSchedulingData
+ // Tie the fast projection to the exact swap implementation. A custom swap
+ // may change eligibility or mutate its input and always gets an isolated copy.
+ swap:{
+  (data:MowerSchedulingData,conditions:boolean[],groupId?:BackupGroupState):MowerSchedulingData
+  projected?(data:MowerSchedulingData,conditions:boolean[],groupId?:BackupGroupState):MowerSchedulingData
+ }
  transition(previous:MowerSchedulingData,next:MowerSchedulingData,original:boolean[],conditions:boolean[],previousRecovery?:MowerSchedulingData,pendingTasks?:MowerTask[],intent?:MowerTaskPlan):MowerTaskPlan
  activate(conditions:boolean[],task?:MowerTask):void
+}
+export function swapProjectedMowerRules(model:MowerShiftModel,data:MowerSchedulingData,conditions:boolean[],groupId?:BackupGroupState):MowerSchedulingData{
+ if(model.swap.projected)return model.swap.projected(data,conditions,groupId)
+ return model.swap(projectMowerArrangements(data,[]),conditions,groupId)
 }
 const selectionFor=(model:MowerShiftModel,data:MowerSchedulingData):BackupSelection=>model.select?.(data)??{groupId:data.backupGroup,conditions:model.evaluate(data)}
 const same=(a:boolean[],b:boolean[])=>a.length===b.length&&a.every((v,i)=>v===b[i])
@@ -131,7 +140,7 @@ export function prepareMowerShiftBackup(data:MowerSchedulingData,task:MowerTask,
  delete task.previewReturnVeto
  data.backupExplicitTasks=model.explicitTasks??data.backupExplicitTasks
  if(!model.count||task.backupShiftActive||task.arrangementStarted||![T.SHIFT_ON,T.SHIFT_OFF,T.EXHAUST_OFF,T.SELF_CORRECTION,T.RE_ORDER].includes(task.type))return
- const selected=selectionFor(model,data),effectiveRules=model.swap(projectMowerArrangements(data,[]),selected.conditions,selected.groupId)
+ const selected=selectionFor(model,data),effectiveRules=swapProjectedMowerRules(model,data,selected.conditions,selected.groupId)
  const cleaned=mowerBackupRetentionTaskPlan(effectiveRules,task,task.backupShiftIntent??task.plan,true)
  const intent=cleaned,original=[...data.planConditions],entrySlots=new Set(task.backupExplicitSlots)
  if(!task.arrangementStarted&&Object.entries(mowerArrangementGroupTransitions(data,intent)).some(([group,resting])=>resting&&mowerForcedWorkGroups(data).has(group)))throw new MowerShiftPreviewError('副表要求整组强制上班，等待副表退出')
@@ -142,7 +151,7 @@ export function prepareMowerShiftBackup(data:MowerSchedulingData,task:MowerTask,
  let selection=selectionFor(model,seed),conditions=selection.conditions;const seen=new Set<string>()
  for(let pass=0;pass<64;pass++){
   const key=JSON.stringify([selection.groupId,conditions,intent]);if(seen.has(key))throw new MowerShiftPreviewError('上下班副表推演出现循环，保留原任务，暂不执行换人');seen.add(key)
-  const simulation=model.swap(projectMowerArrangements(seed,[]),conditions,selection.groupId)
+  const simulation=swapProjectedMowerRules(model,seed,conditions,selection.groupId)
   if(filterExhaustedOrdinaryIntent(data,simulation,task,intent,transitions,entrySlots)){seed=projectMowerArrangements(data,[intent]);commitMowerGroupShifts(seed,transitions);selection=selectionFor(model,seed);conditions=selection.conditions;continue}
   const finalPending=mowerBackupRetentionPending(simulation,pendingTasks??[])
   const transition=model.transition(data,simulation,original,conditions,seed,finalPending,intent),entry:MowerTaskPlan={}
@@ -155,7 +164,14 @@ export function prepareMowerShiftBackup(data:MowerSchedulingData,task:MowerTask,
    for(const [condition,active] of conditions.entries())if(active&&!original[condition]&&model.conditionObservationNames?.[condition]?.length){
     const specified=model.explicitTasks?.[condition]??{}
     const explicit=Object.fromEntries(Object.entries(specified).map(([room,row])=>[room,row.map((name,index)=>entry[room]?.[index]===name?name:'Current')]))
-    if(Object.entries(mowerArrangementGroupTransitions(simulation,explicit)).some(([group,resting])=>resting&&returning.has(group))){
+    // A standalone primary has no group transition. A newly selected,
+    // observable backup may nevertheless keep its physical substitute in place.
+    const retainedCover=task.type===T.SHIFT_ON&&Object.entries(explicit).some(([room,row])=>!room.startsWith('dorm')&&row.some((name,index)=>{
+     const primary=data.operators[intent[room]?.[index]??'']
+     return !!primary&&!primary.group&&primary.room===room&&primary.index===index&&primary.isHigh()&&
+      primary.replacement.includes(name)&&data.currentOperator(room,index)?.name===name
+    }))
+    if(retainedCover||Object.entries(mowerArrangementGroupTransitions(simulation,explicit)).some(([group,resting])=>resting&&returning.has(group))){
      const proof=task.previewReturnVeto??={conditions:[],names:[]}
      proof.conditions=[...new Set([...proof.conditions,condition])];proof.names=[...new Set([...proof.names,...model.conditionObservationNames[condition]!])]
     }
@@ -167,7 +183,11 @@ export function prepareMowerShiftBackup(data:MowerSchedulingData,task:MowerTask,
   }
   const merged=structuredClone(intent)
   mergeMowerShiftTransition(merged,transition,simulation)
-  const effective=model.swap(projectMowerArrangements(data,[]),conditions,selection.groupId),reserved=mowerDormTaskReservations(effective,finalPending)
+  // Retention only read the initial snapshot. The first matching closure
+  // can consume it once, before departure planning mutates the copy.
+  const effective=pass===0&&model.swap.projected&&same(conditions,selected.conditions)&&sameBackupGroups(selection.groupId,selected.groupId)
+   ?effectiveRules:swapProjectedMowerRules(model,data,conditions,selection.groupId)
+  const reserved=mowerDormTaskReservations(effective,finalPending)
   const completed=completeMowerBackupDepartureRecovery(effective,merged,entrySlots,reserved.slots,finalPending,false,true)
   if(!completed)throw new MowerResourceWaitError('副表下班干员尚无可用恢复床位，保留原任务')
   for(const [room,row] of Object.entries(completed))if(room.startsWith('dorm'))row.forEach((name,index)=>{
@@ -237,7 +257,7 @@ export function prepareMowerShiftCycle(data:MowerSchedulingData,task:MowerTask,q
   const reserved=mowerDormTaskReservations(data,queue.tasks.filter(t=>t!==task&&t.type!==T.SHIFT_ON))
   task.plan=planMowerDormIsolation(data,task.plan,new Set([...reserved.slots,...task.backupExplicitSlots]),reserved.names);return
  }
- const selection=selectionFor(model,data),retentionRules=model.swap(projectMowerArrangements(data,[]),selection.conditions,selection.groupId)
+ const selection=selectionFor(model,data),retentionRules=swapProjectedMowerRules(model,data,selection.conditions,selection.groupId)
  const ordinary=[T.SHIFT_ON,T.SHIFT_OFF,T.EXHAUST_OFF,T.SELF_CORRECTION,T.RE_ORDER,T.FILL_DORM]
  const currentRequired=requiredDepartureNames(data,task)
  const candidates=task.returnRecoveryNames?.length?[]:queue.tasks.filter(t=>t!==task&&!t.retainsExecution&&!t.arrangementStarted&&!t.exhaustSupport&&!t.returnRecoveryNames?.length&&!t.urgentRecoveryRequestNames.length&&ordinary.includes(t.type)&&Object.keys(t.plan).length&&t.timeMicros<=data.nowMicros&&!t.strictMoodLimit&&!t.dormRecoveryRestore.length),coalesced:MowerTask[]=[]
@@ -255,6 +275,7 @@ export function prepareMowerShiftCycle(data:MowerSchedulingData,task:MowerTask,q
   }
   coalesced.push(queued)
  }
+ const requestedIntent=intent
  const pending=queue.tasks.filter(t=>t!==task&&!coalesced.includes(t)),returning=new Set<string>(),unresolved=new Set<string>(),ordinaryUnknown=new Set<string>(),cleared=new Set<string>(),seen=new Set<string>()
  const pendingExhaust=mowerExhaustTaskSignatures(data,pending,model.exhaustRoomContext?.(data))
  let simulation=projectMowerArrangements(data,[]),step=new MowerTask({type:task.type,plan:intent})
@@ -345,11 +366,13 @@ export function prepareMowerShiftCycle(data:MowerSchedulingData,task:MowerTask,q
   if(cancelledShiftLeavesOnlyDormFill(data,simulation,task,intent,conditions,coalesced,final))throw new MowerShiftPreviewError('原下班意图被完全取消，仅剩普通填床换位，保留原任务，暂不执行换人')
   // Incidental backup tasks do not turn the originating ordinary return into an explicit override.
   if(task.type===T.SHIFT_ON&&!task.initialStaffing&&!task.retainsExecution&&!task.arrangementStarted&&!task.backupShiftActive&&!task.productShiftLocked&&!task.backupExplicitSlots.size&&!task.exhaustSupport&&!task.dormRecoveryRestore.length){
-   const effective=model.swap(projectMowerArrangements(data,[]),conditions,simulation.backupGroup)
+   const effective=model.swap.projected&&same(conditions,selection.conditions)&&sameBackupGroups(simulation.backupGroup,selection.groupId)
+    ?retentionRules:swapProjectedMowerRules(model,data,conditions,simulation.backupGroup)
    const delayedGroups=new Set<string>(),deadline=mowerRestoredGroupRecoveryDeadline(data,effective,returningGroups,delayedGroups)
    if(deadline!==undefined){
-    // Rebuild each independent ordinary return before incidental dorm migrations couple its rooms.
-    const split=new MowerTask({time:task.time,type:task.type,plan:Object.fromEntries(Object.entries(intent).filter(([room])=>!room.startsWith('dorm')).map(([room,row])=>[room,[...row]]))}),independent:MowerTask[]=[]
+    // Split only requested returns. A position added by the backup preview
+    // depends on that transition and must be re-evaluated with its parent.
+    const split=new MowerTask({time:task.time,type:task.type,plan:Object.fromEntries(Object.entries(requestedIntent).filter(([room])=>!room.startsWith('dorm')).map(([room,row])=>[room,[...row]]))}),independent:MowerTask[]=[]
     splitMowerRecoveryTask(data,split,independent,[...delayedGroups].flatMap(group=>effective.shiftGroupMembers(group)),true)
     if(independent.length){
      for(const sibling of independent){const times=sources.filter(source=>Object.entries(sibling.plan).some(([room,row])=>row.some((name,index)=>name!=='Current'&&(source.backupShiftIntent??source.plan)[room]?.[index]===name))).map(source=>source.timeMicros);sibling.timeMicros=times.length?Math.min(...times):task.timeMicros}

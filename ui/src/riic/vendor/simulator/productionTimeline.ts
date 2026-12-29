@@ -5,6 +5,7 @@ import { MOWER_INVENTORY_ITEMS, MOWER_RAW_MATERIALS, normalizeDailyExternalResou
 import { parseProduct, serializeProduct } from '../domain/mowerProducts'
 import type {AppConfig} from '../domain/types'
 import {OPERATOR_MAP} from '../domain/operators'
+import type {RiicGlobalContext} from '../engine/globalContext'
 import {evaluateManufacturingCapacity,type OperatorEfficiencyResult} from '../engine/operatorRules'
 import {qualitySkillWarmupHours,temporalTradeQuality,type TimeContext} from '../engine/timeDependentSkills'
 import {evaluateTradeOrderCapacity} from '../engine/orderCapacity'
@@ -12,7 +13,7 @@ import {tradeRunOrderSlots} from '../scheduler/compileRosterSchedule'
 import type {CompiledSchedule} from '../scheduler/types'
 import type {RuntimeState} from '../scheduler/rosterRuntime'
 import {getOrderDistribution,selectBaseOrder,expectedBaseOrder,captureOrder,type SpecialCapture,type OrderMode} from '../rules/orderRules'
-import {startOrder,advanceOrder,finishOrder,type ActiveOrder} from './orderTimeline'
+import {startOrder,advanceTimelineOrder as advanceOrder,finishOrder,type ActiveOrder} from './orderTimeline'
 import {createLedger,type ResourceAmounts,type ResourceKind} from './resourceLedger'
 import {createDroneState,generateDrones,spendDrones} from './droneTimeline'
 import {startManufacturing,authorizeManufacturingBatch,advanceManufacturing,collectManufacturing,nextManufacturingEvent,updateManufacturingCapacity,type ManufacturingFormulaId,type ManufacturingState} from './manufacturingTimeline'
@@ -41,7 +42,7 @@ export interface ProductionOptions {
  droneTarget?:'gold'|'exp'|'none'|'trading';droneTradingRoomId?:string;droneRoomId?:string;droneReserve?:number
  fragmentFormulaByRoom?:Record<string,'fragment-orirock'|'fragment-device'>
 }
-export interface ProductionFrame {skillTime?:TimeContext;desiredProducts?:Record<string,string>;time:number;config:AppConfig;active:Set<string>;morale:Map<string,number>;evaluations:Record<string,OperatorEfficiencyResult>}
+export interface ProductionFrame {context?:RiicGlobalContext;skillTime?:TimeContext;desiredProducts?:Record<string,string>;time:number;config:AppConfig;active:Set<string>;morale:Map<string,number>;evaluations:Record<string,OperatorEfficiencyResult>}
 export interface ProductionEvent {time:number;type:string;roomId?:string;orderId?:string;amount?:number;operatorIds?:string[];delta?:ResourceAmounts;order?:CompletedOrder;fromProduct?:string;toProduct?:string}
 type CompletedOrder=ReturnType<typeof finishOrder>
 interface ManufactureRoom {completedByProduct:Record<string,number>;pendingSwitch?:{target:string;accelerated:boolean;readyAt?:number};roomId:string;state:ManufacturingState;blockedHours:number;blockedMaterialHours:number;collectedItems:number}
@@ -110,7 +111,10 @@ export function createProductionTimeline(schedule:CompiledSchedule,state:Runtime
  }))
  Object.defineProperties(state,{
   mowerInventoryCounts:{configurable:true,enumerable:true,get:()=>Object.fromEntries(MOWER_INVENTORY_ITEMS.map(item=>[item.name,ledger.balances[item.resource]??0]))},
-  mowerFacilityProducts:{configurable:true,enumerable:true,get:()=>({...baseProducts,...actualProducts()})},
+  mowerFacilityProducts:{configurable:true,enumerable:true,get:()=>{
+   indexedProducts()
+   return {...facilityProducts}
+  }},
  })
  let recycle: ReturnType<typeof createRecycleTimeline> | undefined
  const capacityByEvaluation=new WeakMap<ProductionFrame['evaluations'],Map<string,{moodBand:string;bonus:number}>>()
@@ -187,7 +191,7 @@ export function createProductionTimeline(schedule:CompiledSchedule,state:Runtime
     if(!capacities){capacities=new Map();capacityByEvaluation.set(frame.evaluations,capacities)}
     const moodBand=room.operatorIds.map(id=>Number((frame.morale.get(id)??24)<12)).join('')
     let cached=capacities.get(room.id)
-    if(!cached||cached.moodBand!==moodBand){cached={moodBand,bonus:evaluateManufacturingCapacity(room,frame.config,frame.active,frame.morale)};capacities.set(room.id,cached)}
+    if(!cached||cached.moodBand!==moodBand){cached={moodBand,bonus:evaluateManufacturingCapacity(room,frame.config,frame.active,frame.morale,frame.context)};capacities.set(room.id,cached)}
     const bonus=cached.bonus
     const capacity=[24,36,54][room.level-1]!+bonus
     m.state=updateManufacturingCapacity(m.state,Math.max(0,capacity))
@@ -252,7 +256,19 @@ export function createProductionTimeline(schedule:CompiledSchedule,state:Runtime
   }
  }
  let productVersion=0
- const actualProducts=()=>Object.fromEntries([...manufactures.values()].map(m=>[m.roomId,manufacturingProductId(m.state.formula.id)]).concat([...trades.values()].map(t=>[t.roomId,t.product])))
+ let snapshotVersion=-1,products:Record<string,string>
+ let facilityProducts:Record<string,string|null>
+ const indexedProducts=()=>{
+  if(snapshotVersion!==productVersion){
+   products={}
+   for(const m of manufactures.values())products[m.roomId]=manufacturingProductId(m.state.formula.id)
+   for(const t of trades.values())products[t.roomId]=t.product
+   facilityProducts={...baseProducts,...products}
+   snapshotVersion=productVersion
+  }
+  return products
+ }
+ const actualProducts=()=>({...indexedProducts()})
  const orderCapture=(t:TradeRoom,frame:ProductionFrame,recordRunners=false):SpecialCapture=>{
   const a=t.active!,c=capture(frame,t.roomId)
    if(a.base.mode==='gold'){
@@ -525,7 +541,7 @@ export function createProductionTimeline(schedule:CompiledSchedule,state:Runtime
    }
    return wait>EPS?wait:Infinity
   }
-  const nextStep=(maximum:number,getFrame:(offset:number)=>ProductionFrame)=>{
+  const nextStep=(maximum:number,getFrame:(offset:number)=>ProductionFrame,constantRates=false)=>{
    let dt=Math.min(maximum,nativeScheduler?Infinity:nextCollection-state.time)
    for(const m of manufactures.values())if(m.pendingSwitch){
     if(m.pendingSwitch.readyAt!==undefined)dt=Math.min(dt,Math.max(0,m.pendingSwitch.readyAt-state.time))
@@ -548,16 +564,43 @@ export function createProductionTimeline(schedule:CompiledSchedule,state:Runtime
     if(canSpend&&rate>0&&drones.stock<drones.capacity-EPS)dt=Math.min(dt,(drones.capacity-drones.stock)/rate/60)
     if(nextDailyClear>state.time+EPS)dt=Math.min(dt,nextDailyClear-state.time)
    }
-   const crosses=(h:number)=>{const f=getFrame(h/2)
-    if(theoretical&&switchWork.length&&h*60*chargeRate(f)>=switchWork[0]!.remaining)return true
-    for(const m of manufactures.values()){const n=nextManufacturingEvent(m.state);if(n!==null&&h*60*workRate(f,m.roomId,f.evaluations[m.roomId]!.efficiencyPercent/100)>=n)return true}
-    for(const t of trades.values())if(t.active){const factor=t.active.base.efficiencyAffected?f.evaluations[t.roomId]!.efficiencyPercent/100:1
-     let distance=t.active.remainingBaseMinutes
-     if(h*60*workRate(f,t.roomId,factor)>=Math.max(0,distance))return true
+   const boundaries=(f:ProductionFrame)=>{
+    const limits:{rate:number;remaining:number}[]=[]
+    if(theoretical&&switchWork.length)limits.push({rate:chargeRate(f),remaining:switchWork[0]!.remaining})
+    for(const m of manufactures.values()){
+     const remaining=nextManufacturingEvent(m.state)
+     if(remaining!==null)limits.push({rate:workRate(f,m.roomId,f.evaluations[m.roomId]!.efficiencyPercent/100),remaining})
     }
-    return false
+    for(const t of trades.values())if(t.active){
+     const factor=t.active.base.efficiencyAffected?f.evaluations[t.roomId]!.efficiencyPercent/100:1
+     limits.push({rate:workRate(f,t.roomId,factor),remaining:Math.max(0,t.active.remainingBaseMinutes)})
+    }
+    return limits
    }
-   if(crosses(dt)){let lo=0,hi=dt;for(let n=0;n<48;n++){const mid=(lo+hi)/2;if(crosses(mid))hi=mid;else lo=mid}dt=hi}
+   const bisect=(reaches:(hours:number)=>boolean)=>{
+    let lo=0,hi=dt
+    for(let n=0;n<48;n++){
+     const mid=(lo+hi)/2
+     if(reaches(mid))hi=mid
+     else lo=mid
+    }
+    return {lo,hi}
+   }
+   const fixed=constantRates?boundaries(zero):undefined
+   const crosses=(h:number)=>(fixed??boundaries(getFrame(h/2))).some(b=>h*60*b.rate>=b.remaining)
+   if(fixed){
+    // With constant rates only the earliest completion can end this interval.
+    // Use the same 48 bisection steps as the time-varying clock, including ties.
+    let first:(typeof fixed)[number]|undefined
+    for(const b of fixed)if(dt*60*b.rate>=b.remaining&&(!first||b.remaining/b.rate<first.remaining/first.rate))first=b
+    if(!first)return dt
+    const {rate,remaining}=first
+    const {lo,hi}=bisect(h=>h*60*rate>=remaining)
+    // Verify the lower endpoint against every room in case division rounded
+    // two deadlines into the opposite order. The upper already crosses.
+    if(!lo||!crosses(lo))return hi
+   }
+   if(crosses(dt))dt=bisect(crosses).hi
    return dt
   }
   const advance=(hours:number,frame:ProductionFrame)=>{

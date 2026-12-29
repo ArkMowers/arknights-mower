@@ -83,6 +83,10 @@ it.each([undefined, 'custom-dist'])(
       '../arknights_mower/data/riic/example.json',
       '../arknights_mower/data/building_skill.json',
       '../arknights_mower/data/recycling_model.json',
+      '../native/riic/rust-toolchain.toml',
+      '../native/riic/Cargo.toml',
+      '../native/riic/Cargo.lock',
+      '../native/riic/src/lib.rs',
       '../arknights_mower/data/skill_data.json',
       '../CHANGELOG.md'
     ])
@@ -97,9 +101,14 @@ it.each([undefined, 'custom-dist'])(
     }
     await runBuild(root, options)
     const original = publishedId()
+    write('../native/riic/src/lib.rs', 'fn run() {}\r\n')
+    const wasmSource = relayBuildId(project)
+    expect(wasmSource).not.toBe(original)
+    write('../native/riic/src/lib.rs', 'fn run() {}\n')
+    expect(relayBuildId(project)).toBe(wasmSource)
     write('../arknights_mower/data/skill_data.json', '{"items":{}}')
     const before = relayBuildId(project)
-    expect(before).not.toBe(original)
+    expect(before).not.toBe(wasmSource)
     const source = path.join(root, 'public/settings.json')
     const { atime, mtime } = fs.statSync(source)
     write('public/settings.json', '{"state":2}')

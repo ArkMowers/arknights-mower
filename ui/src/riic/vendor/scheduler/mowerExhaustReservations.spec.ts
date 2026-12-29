@@ -100,3 +100,31 @@ it('retains the live queue and observations when the filtered preview fails',()=
  expect(queue.tasks).toEqual([task,old]);expect(structuredClone(old)).toEqual(original)
  expect(data.planConditions).toEqual([true]);expect(data.operators.A!.isResting()).toBe(true)
 })
+
+describe('ordinary admission after a return frees an exhausted worker’s cover',()=>{
+ function waiting(){
+  const {data,task,queue}=fixture(true)
+  const returned=projectMowerArrangements(data,[task.plan])
+  returned.operators.C!.replacement=['Y']
+  const due=new MowerTask({type:T.EXHAUST_OFF,metadata:'B',time:0})
+  due.coordinationDependencyWait=true
+  queue.tasks=[due]
+  return {returned,queue,due}
+ }
+ it('keeps the only usable cover for the due request and releases it when an alternative becomes available',()=>{
+  const {returned,queue,due}=waiting()
+  for(let i=0;i<2;i++)expect(planning.mowerResting(returned,queue)).toEqual({})
+  expect(queue.tasks).toContain(due)
+  expect(due.timeMicros).toBe(0)
+  expect(returned.dorms.every(b=>!b.name)).toBe(true)
+  expect(planning.planMowerOrdinarySupportAdmission(returned,['B'])?.central).toEqual(['Y'])
+  returned.operators.B!.replacement.push('Z')
+  expect(planning.mowerResting(returned,queue).meeting).toEqual(['Y'])
+  expect(queue.tasks).toContain(due)
+ })
+ it('does not reserve a cover before the request is due',()=>{
+  const {returned,queue,due}=waiting()
+  due.timeMicros=1
+  expect(planning.mowerResting(returned,queue).meeting).toEqual(['Y'])
+ })
+})

@@ -39,14 +39,15 @@ import {OPERATOR_MAP} from '../domain/operators'
 import {isTradeRunOrderOperator} from '../domain/shiftRunPolicy'
 import type {BackupTiming} from './backupPlans'
 import type {RuntimeState,RuntimeRates,RuntimeConfig} from './rosterRuntime'
-import {nextRosterEventHours} from './rosterRuntime'
+import {readRosterMap,nextRosterEventHours} from './rosterRuntime'
 import {hasObservedFullMood,MowerOperatorState,type MowerGroupBinding} from './mowerOperatorState'
 import {MowerSchedulingData,MowerDormState} from './mowerSchedulingData'
 import {MowerTask,MowerTaskQueue,MOWER_TASK_TYPES as T,toMowerMicros,fromMowerMicros,isMowerRunOrderTask,type MowerTaskPlan} from './mowerTaskQueue'
 import {executeMowerTaskArrangementSteps,type MowerRoomReturn,type MowerBackupResult} from './mowerTaskExecutor'
 import {projectMowerArrangements,invalidateMowerDormTime,mowerUpdateDetail,mowerRefreshDormTime,mowerCorrectDorm,mowerRoomReadIndexes,shouldMowerReadMood,mowerHasMeasuredDormDeparture} from './mowerObservations'
 import {mowerIsDormReplacement,mowerNotValid,planMowerCorrection,prepareMowerCorrectionRecovery,planMowerReturnRecovery,refreshMowerDerivedCorrection} from './mowerCorrection'
-import {planMowerOrdinary,planMowerOrdinarySupportAdmission,mowerGetRestingPlan,mowerTryReorder,mowerPlanningHasNearTask} from './mowerOrdinaryPlanning'
+import {rememberExhaustDorm,refreshExhaustDorm} from './mowerExhaustDorm'
+import {mowerCoverMovesCompleted,planMowerConditionalDeparture,planMowerOrdinary,planMowerOrdinarySupportAdmission,mowerGetRestingPlan,mowerTryReorder,mowerPlanningHasNearTask} from './mowerOrdinaryPlanning'
 import {planMowerMetadata,mowerRestUnitKey} from './mowerMetadata'
 import {mowerReplacementDependencyNames,mowerReplacementReservations,planMowerPreferredReplacementRestore,mowerCoordinationRequestFulfilled} from './mowerReplacementCoordination'
 import {reconcileMowerUrgentRecovery,mowerSupportRequestMatches,mowerUrgentPendingSupporters,recordMowerUrgentSupport,recordMowerUrgentRecovery,inheritMowerUrgentRecovery} from './mowerUrgentRecovery'
@@ -54,13 +55,13 @@ import {validateMowerCoordinationSupport} from './mowerAlphaExhaustSupport'
 import {planMowerExhaustSupport} from './mowerExhaustPlanning'
 import {selectMowerFiaTarget,mowerFiaReadyMicros,mowerFiaTargetsFull,queueMowerFiaReturn,prepareMowerFiaReturn} from './mowerFiammetta'
 import {prepareMowerDormSelection,mowerArrangementReadIndexes} from './mowerSelection'
-import {cloneMowerShiftTask,prepareMowerShiftCycle,recordMowerDormAdmissions,type MowerShiftModel} from './mowerShiftCycle'
+import {swapProjectedMowerRules,cloneMowerShiftTask,prepareMowerShiftCycle,recordMowerDormAdmissions,type MowerShiftModel} from './mowerShiftCycle'
 import {prepareMowerRunEntry,nextMowerRunRecoveryMicros} from './mowerRunLifecycle'
 import {ensureMowerDormRecovery} from './mowerDormRecovery'
 import {normalizeMowerRecoveryBeds} from './mowerRecoveryBeds'
 import {mowerMoodLimitGroupReturn,mowerGroupRecoveryDeadline,mowerGroupRecoveryWorkers,mowerRecoveryMoodComplete,mowerObservedRecoveryDeadline,mowerRecoveryReady,mowerUnfinishedReturnMembers,splitMowerRecoveryTask} from './mowerGroupRecovery'
 import {mowerMandatoryReleaseNames,prepareMowerRelease} from './mowerRelease'
-import {nextMowerMoodPlanningWake,type MowerPlanningWake} from './mowerPlanningWake'
+import {nextMowerMoodPlanningWake,type MowerPlanningWake,type MowerWakeWindow} from './mowerPlanningWake'
 import {mowerProtectedShift,prepareMowerShiftBeds} from './mowerShiftProtection'
 export interface MowerBackupContext {appendEmptyTask:boolean;restoreOnDeactivate:boolean;customTimeMicros?:number}
 export interface MowerSourceRuntime {
@@ -84,39 +85,87 @@ function configuredRunOrderRoom(config:RuntimeConfig,room:string):boolean{
 }
 function syncMowerOrderCollectionRoom(s:RuntimeState,source:MowerSourceRuntime):void{
  const jaye=source.data.operators.char_272_strong,room=jaye?.currentRoom
- const next=s.config.mowerRunOrderEnabled!==false&&s.config.mowerJayeElite0&&room?.startsWith('room')&&s.mowerFacilityProducts?.[room]==='orundum'?room:undefined
+ let products:RuntimeState['mowerFacilityProducts']
+ const orundum=(id:string)=>(products??=s.mowerFacilityProducts)?.[id]==='orundum'
+ const next=s.config.mowerRunOrderEnabled!==false&&s.config.mowerJayeElite0&&room?.startsWith('room')&&orundum(room)?room:undefined
  if(source.orderCollectionRoom!==next)for(const task of [...source.queue.tasks])if(task.type===T.RUN_ORDER&&task!==source.activeTask&&task!==source.execution?.task&&!task.retainsExecution&&(task.runOrderCollectOnly&&task.metadata!==next||!task.runOrderCollectOnly&&task.metadata===next))source.queue.consume(task)
  if(source.orderCollectionRoom&&source.orderCollectionRoom!==next&&!configuredRunOrderRoom(s.config,source.orderCollectionRoom))delete source.data.runOrderRooms[source.orderCollectionRoom]
- for(const candidate of Object.keys(source.data.runOrderRooms))if(candidate!==next&&s.mowerFacilityProducts?.[candidate]==='orundum')delete source.data.runOrderRooms[candidate]
+ for(const candidate of Object.keys(source.data.runOrderRooms))if(candidate!==next&&orundum(candidate))delete source.data.runOrderRooms[candidate]
  if(next)source.data.runOrderRooms[next]??={}
  source.orderCollectionRoom=next
 }
-export function makeMowerSchedulingData(s:RuntimeState,previous?:{data:MowerSchedulingData}):MowerSchedulingData {
- const config=s.config,source=Object.fromEntries(mowerPlanEntries(config.mowerSourcePlan!)),rules=config.mowerSourceRules!,operators:Record<string,MowerOperatorState>={}
- const primary=new Set(Object.values(source).flatMap(slots=>slots.map(p=>p.agent)).filter(n=>!['Free','Current',''].includes(n)))
- const create=(name:string,room='',index=-1,group='',replacement:string[]=[],groupBindings:MowerGroupBinding[]=[])=>{
-  if(['Free','Current',''].includes(name)||operators[name])return
-  s.morale[name]??=mowerInitialMorale(name,config.initialMorale?.[name]??24)
-  ;(s.initialMorale??={})[name]??=s.morale[name]
-  const old=previous?.data.operators[name],position=config.positions.find(p=>p.primary===name)
+// A preview has no physical mood ledger. It inherits observations from the
+// supplied roster, and never initializes the live state of a newly seen operator.
+type MowerRosterInput=Pick<RuntimeState,'config'|'time'|'mowerShiftModel'>&Partial<Pick<RuntimeState,'morale'|'initialMorale'>>
+// Conditions select a compiled configuration. Only observations, positions and
+// timers vary across the many previews of the same configuration in one run.
+export function compileMowerRoster(config:RuntimeConfig){
+ const source=Object.fromEntries(mowerPlanEntries(config.mowerSourcePlan!)),rules=config.mowerSourceRules!
+ const positions=new Map<string,typeof config.positions[number]>()
+ for(const p of config.positions)if(!positions.has(p.primary))positions.set(p.primary,p)
+ const refreshTrading=(rules.refreshTrading??[]).map(entry=>OPERATOR_MAP.get(entry)?.name??entry)
+ const singles=config.mowerSingleRecoverySkillNames===undefined?undefined:new Set(config.mowerSingleRecoverySkillNames)
+ const definition=(name:string,room='',index=-1,group='',replacement:string[]=[],groupBindings:MowerGroupBinding[]=[])=>{
+  const record=OPERATOR_MAP.get(name),position=positions.get(name),filler=isMowerDormFiller(name)
+  const nativeName=filler?MOWER_DORM_FILLER_NAME:record?.name??name
+  return {name,nativeName,room,index,group,replacement,groupBindings,filler,
+   lowPriority:!room||rules.lowPriority.includes(name),standby:rules.standby?.includes(name),
+   workaholic:rules.workaholic.includes(name),exhaustRequire:rules.exhaustRequire.includes(name),restInFull:rules.restInFull.includes(name),
+   lowerLimit:position?.lowerLimit??0,upperLimit:position?.upperLimit??config.mowerPolicy?.restMoodLimits?.[name]??24,
+   restMoodLimit:!!config.mowerPolicy?.restMoodLimits?.[name],workshop:['年','司霆惊蛰','九色鹿'].includes(nativeName),
+   refresh:mowerRefreshTradingSpec(nativeName,refreshTrading),single:singles?.has(name)??hasSingleRecoverySkill(record)}
+ }
+ const owners=new Map<string,ReturnType<typeof definition>>()
+ function register(name:string,room?:string,index?:number,group?:string,replacement?:string[],groupBindings?:MowerGroupBinding[]){
+  if(!['Free','Current',''].includes(name)&&!owners.has(name))owners.set(name,definition(name,room,index,group,replacement,groupBindings))
+ }
+ for(const [room,slots] of Object.entries(source))slots.forEach((p,index)=>register(p.agent,room,index,p.group,p.replacement,p.groupBindings))
+ for(const slots of Object.values(source))for(const p of slots)if(OPERATOR_MAP.get(p.agent)?.name!=='菲亚梅塔'){
+  for(const name of p.replacement)register(name)
+  for(const binding of p.groupBindings??[])for(const name of binding.replacement)register(name)
+ }
+ for(const name of config.idleOperators??[])register(name)
+ for(const name of rules.freeRoomExclusions??[]){if(!OPERATOR_MAP.has(name))throw new Error('未知宿舍保留干员：'+name);register(name)}
+ const extras=new Map<string,ReturnType<typeof definition>>()
+ function idle(name:string){
+  let entry=extras.get(name)
+  if(!entry){entry=definition(name);extras.set(name,entry)}
+  return entry
+ }
+ return {source,owners,idle}
+}
+
+export function makeMowerSchedulingData(s:MowerRosterInput,previous?:{data:MowerSchedulingData;project?:boolean},rosterRules=compileMowerRoster(s.config)):MowerSchedulingData {
+ const config=s.config,rules=config.mowerSourceRules!,operators:Record<string,MowerOperatorState>={}
+ const {source,owners,idle}=rosterRules
+ const create=(spec:ReturnType<typeof idle>)=>{
+  const {name,room,index,group,groupBindings}=spec
+  if(s.morale){
+   s.morale[name]??=mowerInitialMorale(name,config.initialMorale?.[name]??24)
+   ;(s.initialMorale??={})[name]??=s.morale[name]
+  }
+  const old=previous?.data.operators[name],project=previous?.project?old:undefined
   const op=new MowerOperatorState({
+   alpha:project?.alpha,temporaryDormFill:old?.temporaryDormFill,dormMoodFallback:old?.dormMoodFallback,
+   dormMoodPeers:old?.dormMoodPeers,restMoodReleaseLimit:old?.restMoodReleaseLimit,moodIsPrediction:old?.moodIsPrediction,
    workRateSampleEligible:old?.workRateSampleEligible,
-   projectedMoodResting:old?.projectedMoodResting,projectedWorkPositionChanged:old?.projectedWorkPositionChanged,name,nativeName:isMowerDormFiller(name)?MOWER_DORM_FILLER_NAME:OPERATOR_MAP.get(name)?.name??name,room,index,group,replacement,groupBindings,operatorType:primary.has(name)&&!!room?'high':'low',restingPriority:rules.lowPriority.includes(name)||!room?'low':'high',workaholic:rules.workaholic.includes(name),exhaustRequire:rules.exhaustRequire.includes(name),restInFull:rules.restInFull.includes(name),lowerLimit:position?.lowerLimit??0,upperLimit:position?.upperLimit??config.mowerPolicy?.restMoodLimits?.[name]??24,restMoodLimit:!!config.mowerPolicy?.restMoodLimits?.[name],mood:old?.mood??24,timeStampMicros:old?.timeStampMicros??(isMowerDormFiller(name)?toMowerMicros(s.time):undefined),depletionRate:old?.depletionRate,currentRoom:old?.currentRoom??'',currentIndex:old?.currentIndex??-1,dormPositionVersion:old?.dormPositionVersion,dormRecoveryRoom:old?.dormRecoveryRoom,dormRecoveryIndex:old?.dormRecoveryIndex,dormRecoveryFixed:old?.dormRecoveryFixed,dormRecoveryObservation:old?.dormRecoveryObservation,restingFromTrain:old?.restingFromTrain,idleRestCheck:old?.idleRestCheck})
-  op.refreshOrderRooms=mowerRefreshTradingSpec(op.nativeName,(rules.refreshTrading??[]).map(entry=>OPERATOR_MAP.get(entry)?.name??entry))
+   projectedMoodResting:old?.projectedMoodResting??project?.isResting(),projectedWorkPositionChanged:old?.projectedWorkPositionChanged,
+   name,nativeName:spec.nativeName,room,index,group,replacement:[...spec.replacement],groupBindings,operatorType:room?'high':'low',
+   restingPriority:spec.lowPriority?'low':'high',workaholic:spec.workaholic,exhaustRequire:spec.exhaustRequire,restInFull:spec.restInFull,
+   lowerLimit:spec.lowerLimit,upperLimit:spec.upperLimit,restMoodLimit:spec.restMoodLimit,workshop:spec.workshop,singleRecoveryManager:spec.single,
+   mood:old?.mood??24,timeStampMicros:old?.timeStampMicros??(spec.filler?toMowerMicros(s.time):undefined),depletionRate:old?.depletionRate,
+   currentRoom:old?.currentRoom??'',currentIndex:old?.currentIndex??-1,dormPositionVersion:old?.dormPositionVersion,dormRecoveryRoom:old?.dormRecoveryRoom,
+   dormRecoveryIndex:old?.dormRecoveryIndex,dormRecoveryFixed:old?.dormRecoveryFixed,dormRecoveryObservation:old?.dormRecoveryObservation,
+   restingFromTrain:old?.restingFromTrain,idleRestCheck:old?.idleRestCheck})
+  op.refreshOrderRooms=[spec.refresh[0],[...spec.refresh[1]]]
   op.calculatedMoodSnapshot=old?.calculatedMoodSnapshot
-  op.workshop=['年','司霆惊蛰','九色鹿'].includes(op.nativeName)
-  if(old){op.temporaryDormFill=old.temporaryDormFill;op.dormMoodFallback=old.dormMoodFallback;op.dormMoodPeers={...old.dormMoodPeers};op.restMoodReleaseLimit=old.restMoodReleaseLimit;op.moodIsPrediction=old.moodIsPrediction}
   // operators.py:add applies standby only after group and mandatory-rest flags.
-  if(rules.standby?.includes(name)&&op.isHigh()&&(config.mowerAlpha||op.group)&&!op.room.startsWith('dorm')&&!op.workaholic&&!op.exhaustRequire&&!op.restInFull&&(config.mowerAlpha||!op.workshop))op.restingPriority='standby'
+  if(spec.standby&&op.isHigh()&&(config.mowerAlpha||op.group)&&!op.room.startsWith('dorm')&&!op.workaholic&&!op.exhaustRequire&&!op.restInFull&&(config.mowerAlpha||!op.workshop))op.restingPriority='standby'
   operators[name]=op
  }
- for(const [room,slots] of Object.entries(source))slots.forEach((p,index)=>create(p.agent,room,index,p.group,[...p.replacement],p.groupBindings))
- for(const slots of Object.values(source))for(const p of slots)if(OPERATOR_MAP.get(p.agent)?.name!=='菲亚梅塔')[...p.replacement,...(p.groupBindings??[]).flatMap(binding=>binding.replacement)].forEach(name=>create(name))
- config.idleOperators?.forEach(name=>create(name))
- for(const name of rules.freeRoomExclusions??[]){if(!OPERATOR_MAP.has(name))throw new Error('未知宿舍保留干员：'+name);create(name)}
- if(previous)Object.keys(previous.data.operators).forEach(name=>create(name))
- const singleRecoveryNames=config.mowerSingleRecoverySkillNames===undefined?undefined:new Set(config.mowerSingleRecoverySkillNames)
- for(const op of Object.values(operators))op.singleRecoveryManager=singleRecoveryNames?.has(op.name)??hasSingleRecoverySkill(OPERATOR_MAP.get(op.name))
+ for(const spec of owners.values())create(spec)
+ const append=(name:string)=>{if(!operators[name]&&!['Free','Current',''].includes(name))create(idle(name))}
+ if(previous)Object.keys(previous.data.operators).forEach(append)
  const runOrderRooms:Record<string,Record<string,never>>={}
  for(const room of Object.keys(source))if(configuredRunOrderRoom(config,room))runOrderRooms[room]={}
  const oldBeds=new Map(previous?.data.dorms.map(b=>[b.position[0]+'_'+b.position[1],b]))
@@ -125,15 +174,19 @@ export function makeMowerSchedulingData(s:RuntimeState,previous?:{data:MowerSche
  const roomOrder=(config.mowerDormOrder??['dormitory_1','dormitory_2','dormitory_3','dormitory_4']).filter(option=>!option.endsWith('_low'))
  const dorms=config.mowerAlpha?configuredBeds.filter(b=>b.managedRecovery!==false).sort((a,b)=>roomOrder.indexOf(a.roomId)-roomOrder.indexOf(b.roomId)||slotIndex(a.id)-slotIndex(b.id)).map(b=>{const old=oldBeds.get(b.id);return new MowerDormState([b.roomId,slotIndex(b.id)],old?.name??'',old?.timeMicros,[source[b.roomId]?.[slotIndex(b.id)]?.replacement??[],...(source[b.roomId]?.[slotIndex(b.id)]?.groupBindings??[]).map(binding=>binding.replacement)].some(replacements=>replacements.includes('Free')))}):previous?.data.dorms??config.beds.filter(b=>b.managedRecovery!==false).sort((a,b)=>Number(b.vip)-Number(a.vip)).map(b=>new MowerDormState([b.roomId,slotIndex(b.id)]))
  // The physical room picker can pad all five places even for a partial saved dorm row.
- if(config.mowerDormFillers)for(const room of Object.keys(source).filter(room=>room.startsWith('dorm')))for(let index=0;index<5;index++)create(mowerDormFillerId(room,index))
- const data=new MowerSchedulingData({useDormFillers:config.mowerDormFillers,calculatedMoodObservations:previous?.data.calculatedMoodObservations,calculatedMoodSnapshot:previous?.data.calculatedMoodSnapshot,backupGroupTasks:s.mowerShiftModel?.groupTasks??previous?.data.backupGroupTasks,backupExplicitTasks:s.mowerShiftModel?.explicitTasks??previous?.data.backupExplicitTasks,dormIsolation:config.mowerDormIsolation,alpha:config.mowerAlpha,priorityReplacement:rules.priorityReplacement,lowPriorityNames:rules.lowPriority,freeRoomExclusions:rules.freeRoomExclusions,standbyNames:rules.standby,dormOrder:config.mowerDormOrder,plan:Object.fromEntries(Object.entries(source).map(([room,slots])=>[room,slots.map(p=>p.agent)])),operators,dorms,runOrderRooms,nowMicros:toMowerMicros(s.time),policy:{predictiveMoodControl:config.mowerPolicy?.predictiveMoodControl,restingThreshold:config.mowerPolicy!.restingThreshold,groupRestingThresholds:{...config.mowerPolicy?.groupRestingThresholds},rescueThreshold:config.mowerPolicy?.rescueThreshold??.75},freeRoom:config.mowerPolicy?.freeRoom,groupRestInFullOnMoodGap:config.mowerPolicy?.groupRestInFullOnMoodGap,groupMoodGapMaxExtraWaitHours:config.mowerPolicy?.groupMoodGapMaxExtraWaitHours,groupMoodGapExclusions:config.mowerPolicy?.groupMoodGapExclusions,groupMoodGapThresholdMinutes:config.mowerPolicy?.groupMoodGapThresholdMinutes,groupShiftState:previous?.data.groupShiftState,groupRecoveryFullMembers:previous?.data.groupRecoveryFullMembers,urgentRecoverySupporters:previous?.data.urgentRecoverySupporters,groupRecoveryReturnMicros:previous?.data.groupRecoveryReturnMicros,mergeIntervalMinutes:config.mowerPolicy?.mergeIntervalMinutes,powerPlantCount:config.mowerPolicy?.powerPlantCount,planConditions:previous?.data.planConditions,backupGroup:previous?.data.backupGroup,partyTime:config.mowerServices?.enableParty===false?undefined:previous?.data.partyTime,restingPriorityNames:config.mowerPolicy?.opeRestingPriority,freeBlacklist:config.freeBlacklist,excludedCandidates:new Set(config.excludedCandidates),recentShiftOnByRestUnit:previous?.data.recentShiftOnByRestUnit})
+ if(config.mowerDormFillers)for(const room of Object.keys(source).filter(room=>room.startsWith('dorm')))for(let index=0;index<5;index++)append(mowerDormFillerId(room,index))
+ // Finish the roster before the many sequential scans in planning and previews.
+ const roster=Object.fromEntries(Object.entries(operators))
+ const data=new MowerSchedulingData({useDormFillers:config.mowerDormFillers,calculatedMoodObservations:previous?.data.calculatedMoodObservations,calculatedMoodSnapshot:previous?.data.calculatedMoodSnapshot,backupGroupTasks:s.mowerShiftModel?.groupTasks??previous?.data.backupGroupTasks,backupExplicitTasks:s.mowerShiftModel?.explicitTasks??previous?.data.backupExplicitTasks,evaluateBackup:s.mowerShiftModel?.evaluate??previous?.data.evaluateBackup,dormIsolation:config.mowerDormIsolation,alpha:config.mowerAlpha,priorityReplacement:rules.priorityReplacement,lowPriorityNames:rules.lowPriority,freeRoomExclusions:rules.freeRoomExclusions,standbyNames:rules.standby,dormOrder:config.mowerDormOrder,plan:Object.fromEntries(Object.entries(source).map(([room,slots])=>[room,slots.map(p=>p.agent)])),operators:roster,dorms,runOrderRooms,nowMicros:toMowerMicros(s.time),policy:{predictiveMoodControl:config.mowerPolicy?.predictiveMoodControl,restingThreshold:config.mowerPolicy!.restingThreshold,groupRestingThresholds:{...config.mowerPolicy?.groupRestingThresholds},rescueThreshold:config.mowerPolicy?.rescueThreshold??.75},freeRoom:config.mowerPolicy?.freeRoom,groupRestInFullOnMoodGap:config.mowerPolicy?.groupRestInFullOnMoodGap,groupMoodGapMaxExtraWaitHours:config.mowerPolicy?.groupMoodGapMaxExtraWaitHours,groupMoodGapExclusions:config.mowerPolicy?.groupMoodGapExclusions,groupMoodGapThresholdMinutes:config.mowerPolicy?.groupMoodGapThresholdMinutes,groupShiftState:previous?.data.groupShiftState,groupRecoveryFullMembers:previous?.data.groupRecoveryFullMembers,urgentRecoverySupporters:previous?.data.urgentRecoverySupporters,groupRecoveryReturnMicros:previous?.data.groupRecoveryReturnMicros,mergeIntervalMinutes:config.mowerPolicy?.mergeIntervalMinutes,powerPlantCount:config.mowerPolicy?.powerPlantCount,planConditions:previous?.data.planConditions,backupGroup:previous?.data.backupGroup,partyTime:config.mowerServices?.enableParty===false?undefined:previous?.data.partyTime,restingPriorityNames:config.mowerPolicy?.opeRestingPriority,freeBlacklist:config.freeBlacklist,excludedCandidates:new Set(config.excludedCandidates),recentShiftOnByRestUnit:previous?.data.recentShiftOnByRestUnit})
  if(data.alpha)initializeMowerAlphaMoodLimits(data,rules.lingMode,config.mowerMoodLimits,Object.fromEntries(Object.values(previous?.data.operators??{}).map(o=>[o.name,o.upperLimit])))
  if(data.alpha&&config.mowerInitialMorale?.fromUpperLimit){
   const explicit=new Set(config.mowerInitialMorale.explicitOperators)
   for(const op of Object.values(operators))if(!previous?.data.operators[op.name]&&!explicit.has(op.name)&&!isMowerFiammetta(op.name)){
-   s.morale[op.name]=op.upperLimit
+   if(s.morale){
+    s.morale[op.name]=op.upperLimit
+    ;(s.initialMorale??={})[op.name]=op.upperLimit
+   }
    op.mood=op.upperLimit
-   ;(s.initialMorale??={})[op.name]=op.upperLimit
   }
  }
  for(const bed of data.groupDorms){const old=previous?.data.groupDorms.find(previous=>previous.position[0]===bed.position[0]&&previous.position[1]===bed.position[1]);if(old){bed.name=old.name;bed.timeMicros=old.timeMicros}}
@@ -155,21 +208,32 @@ export function getMowerSourceRuntime(s:RuntimeState):MowerSourceRuntime {
    source.queue.tasks=source.queue.tasks.filter(task=>![T.CLUE,T.CLUE_PARTY].includes(task.type))
   }
  }
- const data=source.data,now=data.nowMicros=toMowerMicros(s.time)
- if(data.alpha&&data.policy.predictiveMoodControl){
+ const data=source.data
+ data.nowMicros=toMowerMicros(s.time)
+ syncCalculatedMood(s,data)
+ syncMowerOrderCollectionRoom(s,source)
+ return source
+}
+function syncCalculatedMood(s:RuntimeState,data:MowerSchedulingData):void {
+ const revision=s.moraleRevision,now=data.nowMicros,predictive=data.alpha&&data.policy.predictiveMoodControl
+ if(revision!==undefined){
+  if(!predictive&&!data.calculatedMoodSnapshot)return
+  if(predictive&&data.calculatedMoodRevision===revision&&data.calculatedMoodSnapshot?.timeMicros===now)return
+ }
+ const operators=Object.values(data.operators)
+ if(predictive){
   // Reuse the simulator's mood model without rewriting room observations or inventing baselines.
-  const values:Record<string,number>={}
-  for(const op of Object.values(data.operators)){
+  const values:Record<string,number>={},morale=readRosterMap(s.morale)
+  for(const op of operators){
    const observed=data.calculatedMoodObservations[op.name]
    const baseline=observed!==undefined&&Number.isFinite(observed)&&observed<=now
-   const mood=s.morale[op.name]
+   const mood=morale[op.name]
    if(baseline&&mood!==undefined&&Number.isFinite(mood)&&mood>=0&&mood<=24)values[op.name]=mood
   }
   data.calculatedMoodSnapshot=Object.freeze({timeMicros:now,values:Object.freeze(values)})
  }else data.calculatedMoodSnapshot=undefined
- for(const op of Object.values(data.operators))op.calculatedMoodSnapshot=data.calculatedMoodSnapshot
- syncMowerOrderCollectionRoom(s,source)
- return source
+ for(const op of operators)op.calculatedMoodSnapshot=data.calculatedMoodSnapshot
+ data.calculatedMoodRevision=revision
 }
 /** Numerical event wake for a run whose preview cannot commit a physical move.
  * Retain task identities/deadlines, and stop at morale boundaries as well as the
@@ -182,8 +246,11 @@ function nextMowerDecisionMicros(s:RuntimeState,rates:RuntimeRates):number {
  return Math.min(queued,conditionWake,Number.isFinite(moraleHours)?data.nowMicros+Math.max(1,toMowerMicros(moraleHours)):Infinity)
 }
 function physicalRoom(s:RuntimeState,room:string,length:number):string[] {
- const names=Array(length).fill('')
- for(const [slot,name] of Object.entries({...s.occupants,...s.bedOccupants}))if(slot.startsWith(room+'_')){const index=slotIndex(slot);if(index<length)names[index]=name}
+ const names:string[]=Array(length)
+ for(let i=0;i<length;i++){
+  const slot=room+'_'+i
+  names[i]=s.bedOccupants[slot]??s.occupants[slot]??''
+ }
  return names
 }
 function physicalRate(s:RuntimeState,rates:RuntimeRates,name:string,room:string):number {
@@ -231,6 +298,7 @@ function observeRoom(s:RuntimeState,rates:RuntimeRates,room:string,task?:MowerTa
    op.refreshOrderRooms=mowerRefreshTradingSpec(op.nativeName,(rules.refreshTrading??[]).map(entry=>OPERATOR_MAP.get(entry)?.name??entry))
    op.workshop=['年','司霆惊蛰','九色鹿'].includes(op.nativeName)
    data.operators[name]=op
+   data.calculatedMoodRevision=undefined
    op.alpha=data.alpha
   }
   if(!op)continue
@@ -347,10 +415,15 @@ function readAgentMood(s:RuntimeState,rates:RuntimeRates):void {
 }
 function projectPublicState(s:RuntimeState):void {
  const {data,queue}=getMowerSourceRuntime(s)
- const resting=new Set(Object.values(s.bedOccupants)),present=new Set(Object.values(s.occupants))
- s.completedRest=Object.values(data.operators).filter(o=>o.isHigh()&&!o.currentRoom&&!o.workaholic&&o.timeStampMicros!==undefined&&o.mood>=o.upperLimit).map(o=>o.name)
- s.standbyWorkaholics=Object.values(data.operators).filter(o=>o.isHigh()&&o.workaholic&&!o.currentRoom).map(o=>o.name)
- s.pendingRest=Object.values(data.operators).filter(o=>o.isHigh()&&!o.room.startsWith('dorm')&&!o.workaholic&&!present.has(o.name)&&!resting.has(o.name)&&!s.completedRest!.includes(o.name)&&!data.isStandby(o.name)).map(o=>o.name)
+ const resting=new Set(Object.values(readRosterMap(s.bedOccupants))),present=new Set(Object.values(readRosterMap(s.occupants)))
+ s.completedRest=[];s.standbyWorkaholics=[];s.pendingRest=[]
+ for(const op of Object.values(data.operators)){
+  if(!op.isHigh())continue
+  if(op.workaholic){
+   if(!op.currentRoom)s.standbyWorkaholics.push(op.name)
+  }else if(!op.currentRoom&&op.timeStampMicros!==undefined&&op.mood>=op.upperLimit)s.completedRest.push(op.name)
+  else if(!op.room.startsWith('dorm')&&!present.has(op.name)&&!resting.has(op.name)&&!data.isStandby(op.name))s.pendingRest.push(op.name)
+ }
  s.returnDeadlines={}
  for(const task of queue.tasks)if(task.type===T.SHIFT_ON)for(const name of Object.values(task.plan).flat()){
   const op=data.operators[name];if(op&&op.room&&!op.room.startsWith('dorm'))s.returnDeadlines[op.group?'group:'+op.group:'slot:'+op.room+'_'+op.index]=task.time
@@ -361,12 +434,14 @@ function projectPublicState(s:RuntimeState):void {
 /** Concrete game confirmation seam: a partial list leaves trailing slots empty. */
 function confirmPhysicalRoom(s:RuntimeState,room:string,names:string[]):void {
  if(s.config.mowerDormFillers&&room.startsWith('dorm'))names.forEach((name,index)=>{if(isMowerDormFiller(name))names[index]=mowerDormFillerId(room,index)})
- const previousPositions=new Map(Object.entries(s.occupants).filter(([slot])=>s.config.positions.some(p=>p.id===slot&&!p.dormitory)).map(([slot,name])=>[name,slot]))
+ const jobs=new Set(s.config.positions.filter(p=>!p.dormitory).map(p=>p.id))
+ const previousPositions=new Map<string,string>()
  const explicit=new Set(names.filter(n=>!['Free','Current',''].includes(n)))
- for(const [slot,name] of Object.entries(s.occupants))if(explicit.has(name))delete s.occupants[slot]
- for(const [slot,name] of Object.entries(s.bedOccupants))if(explicit.has(name))delete s.bedOccupants[slot]
- for(const slot of Object.keys(s.occupants))if(slot.startsWith(room+'_'))delete s.occupants[slot]
- for(const slot of Object.keys(s.bedOccupants))if(slot.startsWith(room+'_'))delete s.bedOccupants[slot]
+ for(const [slot,name] of Object.entries(readRosterMap(s.occupants))){
+  if(jobs.has(slot))previousPositions.set(name,slot)
+  if(explicit.has(name)||slot.startsWith(room+'_'))delete s.occupants[slot]
+ }
+ for(const [slot,name] of Object.entries(readRosterMap(s.bedOccupants)))if(explicit.has(name)||slot.startsWith(room+'_'))delete s.bedOccupants[slot]
  for(const [index,name] of names.entries()){
   const slot=room+'_'+index;delete s.occupants[slot];delete s.bedOccupants[slot]
   if(!['Free','Current',''].includes(name)){
@@ -374,7 +449,8 @@ function confirmPhysicalRoom(s:RuntimeState,room:string,names:string[]):void {
    else s.occupants[slot]=name
   }
  }
- const currentPositions=new Map(Object.entries(s.occupants).filter(([slot])=>s.config.positions.some(p=>p.id===slot&&!p.dormitory)).map(([slot,name])=>[name,slot]))
+ const currentPositions=new Map<string,string>()
+ for(const [slot,name] of Object.entries(readRosterMap(s.occupants)))if(jobs.has(slot))currentPositions.set(name,slot)
  for(const [name,slot] of previousPositions)if(currentPositions.get(name)!==slot){
   s.workPositionChanges??={}
   s.workPositionChanges[name]=(s.workPositionChanges[name]??0)+1
@@ -382,13 +458,13 @@ function confirmPhysicalRoom(s:RuntimeState,room:string,names:string[]):void {
 }
 /** Native get_free_list includes both registered idle operators and unregistered catalog cards. */
 function freeCandidateNames(s:RuntimeState,data:MowerSchedulingData,forbidden:Set<string>,room:string):string[]{
- let known=Object.values(data.operators).filter(op=>!forbidden.has(op.name)&&!op.workaholic&&!data.freeBlacklist.includes(op.name)&&(!op.isHigh()||data.isStandby(op.name))&&!op.currentRoom&&!data.restMoodComplete(op.name))
+ let known=Object.values(data.operators).filter(op=>!op.currentRoom&&!op.workaholic&&!forbidden.has(op.name)&&!data.freeBlacklist.includes(op.name)&&(!op.isHigh()||data.isStandby(op.name))&&!data.restMoodComplete(op.name))
  if(data.useDormFillers)known=known.filter(op=>isMowerDormFiller(op.name)?room.startsWith('dorm'):data.freeRoomExcluded(op.name)||!data.excludedCandidates.has(op.name)&&(mowerDormCandidateMood(data,op.name)??op.mood)<op.upperLimit)
  if(known.some(op=>!op.workshop&&op.currentMood(data.nowMicros)<=22))known=known.filter(op=>!op.workshop)
  const unseen=(data.useDormFillers?[]:s.config.availableIdleOperators??[]).filter(name=>OPERATOR_MAP.has(name)&&!data.operators[name]&&!forbidden.has(name))
- const candidates=[...known.map(op=>op.name),...unseen]
+ const candidates=[...known.map(op=>op.name),...unseen],morale=readRosterMap(s.morale)
  const admitted=data.alpha&&room.startsWith('dorm')?candidates.filter(name=>!alphaTradeDormEntryBlocked(data,name,mowerDormCandidateMood(data,name)??s.morale[name]??24)):candidates
- return admitted.sort((a,b)=>(s.morale[a]??24)-(s.morale[b]??24))
+ return admitted.sort((a,b)=>(morale[a]??24)-(morale[b]??24))
 }
 /** Neutral padding belongs to the destination place, even when every filler is already resident. */
 function takeMowerFreeCandidate(data:MowerSchedulingData,free:string[],room:string,index:number):string|undefined {
@@ -591,10 +667,13 @@ function scheduleFiaAndExhaust(s:RuntimeState,rates:RuntimeRates):void {
   if(mowerForcedWorkGroups(data).has(op.group)||!op.exhaustRequire||op.isResting()||!op.isHigh()||!data.plan[op.currentRoom]||op.currentMood(data.nowMicros)>op.lowerLimit+2||mowerPendingExhaust(pending,op.name)||mowerPendingExhaustDeparture(data,pending,members,[op.name]))continue
   observeRoom(s,rates,op.currentRoom,undefined,[op.currentIndex])
   const rate=-physicalRate(s,rates,op.name,op.currentRoom),mood=s.morale[op.name]!,group=op.group?data.group(op.group).map(n=>data.operators[n]!):[]
-  const fullGroups=new Set(Object.values(data.operators).filter(p=>p.restInFull&&p.group&&!p.room.startsWith('dorm')).map(p=>p.group))
-  const margin=fullGroups.has(op.name)?10:30
+  const full=op.restInFull||!!op.group&&members.some(name=>{
+   const member=data.operators[name]!
+   return member.restInFull&&(member.multiGroup?member.shiftGroup===op.group:!member.room.startsWith('dorm'))
+  })
+  const margin=full?10:30
   let due=data.nowMicros
-  if(rate>0&&mood>0)due=data.nowMicros+toMowerMicros(mood/rate-margin/60)
+  if(rate>0&&mood>0)due=data.nowMicros+toMowerMicros(Math.max(0,mood-op.lowerLimit)/rate-margin/60)
   else if(op.currentMood(data.nowMicros)>op.lowerLimit+.25&&op.depletionRate!==0)due=data.nowMicros+toMowerMicros((op.currentMood(data.nowMicros)-op.lowerLimit-.25)/op.depletionRate-margin/60)
   const exhaustedTime=due<data.nowMicros
   due=Math.max(data.nowMicros,due)
@@ -763,7 +842,16 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
   const fiaRestore=theoretical?queue.tasks.find(t=>t.fiaRestoration&&!t.executionFailure&&t.timeMicros<=getMowerSourceRuntime(s).data.nowMicros):undefined
   const selected=runningPhase?undefined:running?.task??fiaRestore??queue.find()
   let task=selected&&(running||selected.timeMicros<=getMowerSourceRuntime(s).data.nowMicros)?selected:undefined
-  if(!task&&!runningPhase)break
+  if(!task&&!runningPhase){
+   // A queue-only operation (for example, reading a working cover) can
+   // change an observation after parking a return without running the
+   // planning phase below. Drain that release before claiming quiescence.
+   if(source.waitingRecovery?.length&&resumeMowerPreviewRecovery(source)){
+    queue.sort()
+    continue
+   }
+   break
+  }
   if(!running&&!runningPhase){mowerCorrectDorm(getMowerSourceRuntime(s).data);backup('BEGINNING',task)}
   let data=getMowerSourceRuntime(s).data
   if(task&&!running&&!runningPhase)task=mowerMoodLimitGroupReturn(data,task,queue.tasks,s.config.mowerTaskScheduling)??task
@@ -798,13 +886,32 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
       retainMowerFailedTask(s,data,task,'等待原下班请求的替班交接',[...new Set([...Object.keys(task.plan),...Object.keys(supportTask.plan)])]);task.coordinationDependencyWait=true;delete source.activeTask;continue
      }
     }
+    if(!running&&data.alpha&&task.exhaustDormProposal)refreshExhaustDorm(data,task,options)
+    let originalSupport:{task:MowerTask;keys:Set<string>}|undefined
     if(!running&&data.alpha&&task.exhaustSupport&&!task.arrangementStarted&&!task.backupShiftActive&&!task.productShiftLocked){
      // Requests name their triggers; handoffs cover every current group member.
      const names=[...new Set((requestNames(task)??[]).flatMap(name=>{const op=data.operators[name];return !op?[]:op.group?data.shiftGroupMembers(op.group):[name]}))]
      const support=names.length?planMowerExhaustSupport(data,names,options()):{}
      // A failed replan cannot complete the existing handoff. Its saved plan
      // still passes full backup preparation and admission below before execution.
-     if(support!==undefined)task.plan=support
+     const completed=task.completedCoverMoves
+     if(support!==undefined){
+      // A trial recall can include another group's rooms. A rejected preview
+      // must keep only the original handoff and its reservations.
+      originalSupport={task:cloneMowerShiftTask(task),keys:new Set(Object.keys(task))};task.plan=support
+     }else if(completed&&mowerCoverMovesCompleted(data,task,completed)){
+      // Only retire the spent cover move. The group is still eligible for
+      // ordinary planning and has not been granted a departure or a bed.
+      queue.consume(task);delete source.activeTask;continue
+     }
+     delete task.completedCoverMoves
+     if(support&&s.mowerShiftModel){
+      const departure=planMowerConditionalDeparture(data,task,s.mowerShiftModel,names,options())
+      if(departure){
+       task.type=T.SHIFT_OFF;task.plan=departure;task.exhaustSupport=false
+       delete task.coordinationAdmissionPlan
+      }
+     }
      if(task.backupShiftIntent)task.backupShiftIntent=structuredClone(task.plan)
      task.groupShiftTransitions=mowerArrangementGroupTransitions(data,task.plan)
     }
@@ -832,7 +939,7 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
       prepareMowerCorrectionRecovery(data,task,mowerPendingRecoveryTasks(source))
       splitMowerRecoveryTask(data,task,independentTasks,mowerUnfinishedReturnMembers(data,task,s.config.mowerTaskScheduling))
      }
-     const originalKeys=new Set(Object.keys(task)),original=cloneMowerShiftTask(task),pending=[...queue.tasks],fallbacks=new Map(Object.values(data.operators).map(op=>[op.name,op.dormMoodFallback]))
+     const originalKeys=originalSupport?.keys??new Set(Object.keys(task)),original=cloneMowerShiftTask(task),pending=[...queue.tasks],fallbacks=new Map(Object.values(data.operators).map(op=>[op.name,op.dormMoodFallback]))
      try {
      commitMowerGroupShifts(data,{})
      const transitions=mowerArrangementGroupTransitions(data,task.plan)
@@ -840,7 +947,7 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
      if((task.arrangementStarted||task.backupShiftActive||task.productShiftLocked)&&!normalizeMowerSharedArrangement(data,task.plan,task.groupShiftTransitions,task.backupExplicitSlots))throw new MowerResourceWaitError('绑组共享替班冲突，保留原任务并等待岗位释放')
      prepareMowerShiftCycle(data,task,queue,model,{...options(),priorityScheduling:s.config.mowerTaskScheduling})
      if(task.timeMicros>data.nowMicros){queue.sort();delete source.activeTask;continue}
-     const previewRules=task.backupShiftConditions?model.swap(projectMowerArrangements(data,[]),task.backupShiftConditions,task.backupGroup):data
+     const previewRules=task.backupShiftConditions?swapProjectedMowerRules(model,data,task.backupShiftConditions,task.backupGroup):data
      if(!task.arrangementStarted&&Object.entries({...mowerArrangementGroupTransitions(previewRules,task.plan),...task.groupShiftTransitions}).some(([group,resting])=>resting&&mowerForcedWorkGroups(previewRules).has(group)))throw new MowerShiftPreviewError('副表要求整组强制上班，等待副表退出')
      if(!normalizeMowerSharedArrangement(previewRules,task.plan,task.groupShiftTransitions,task.backupExplicitSlots))throw new MowerResourceWaitError('绑组共享替班冲突，保留原任务并等待岗位释放')
      previewNoop=!Object.keys(task.plan).length
@@ -852,19 +959,19 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
       if(readyAt!==undefined){task.timeMicros=readyAt;queue.sort();delete source.activeTask;continue}
      }
      if(task.exhaustSupport&&task.coordinationRequestNames.length){
-      const effective=task.backupShiftConditions?model.swap(projectMowerArrangements(data,[]),task.backupShiftConditions,task.backupGroup):data
+      const effective=task.backupShiftConditions?swapProjectedMowerRules(model,data,task.backupShiftConditions,task.backupGroup):data
       const members=[...new Set((requestNames(task)??[]).flatMap(name=>{const op=effective.operators[name];return op?.group?effective.shiftGroupMembers(op.group):op?[name]:[]}))]
       if(!validateMowerCoordinationSupport(effective,task.plan,members,options()))throw new MowerResourceWaitError('替班交接条件已变化，保留原任务等待依赖释放',members)
       if(task.ordinaryCoordination)task.coordinationAdmissionPlan=planMowerOrdinarySupportAdmission(projectMowerArrangements(effective,[task.plan]),requestNames(task)??[],options())
      }
      if(task.preferredReplacementRestore&&task.backupShiftConditions){
-      const effective=model.swap(projectMowerArrangements(data,[]),task.backupShiftConditions,task.backupGroup),reserved=mowerReplacementReservations(effective,queue.tasks.filter(other=>other!==task)),current=planMowerPreferredReplacementRestore(effective,reserved.reservedNames,reserved.reservedSlots)
+      const effective=swapProjectedMowerRules(model,data,task.backupShiftConditions,task.backupGroup),reserved=mowerReplacementReservations(effective,queue.tasks.filter(other=>other!==task)),current=planMowerPreferredReplacementRestore(effective,reserved.reservedNames,reserved.reservedSlots)
       if(Object.entries(task.plan).some(([room,row])=>row.some((name,index)=>name!=='Current'&&!task.backupExplicitSlots.has(room+'\0'+index)&&current[room]?.[index]!==name)))throw new MowerShiftPreviewError('副表改变首选替班，等待实际配置后重新协调')
      }
      }catch(error){
       if(!original.arrangementStarted&&!original.backupShiftActive&&!original.productShiftLocked){
        for(const key of Object.keys(task))if(!originalKeys.has(key))Reflect.deleteProperty(task,key)
-       Object.assign(task,Object.fromEntries(Object.entries(original).filter(([key])=>originalKeys.has(key))))
+       Object.assign(task,Object.fromEntries(Object.entries(originalSupport?.task??original).filter(([key])=>originalKeys.has(key))))
        queue.tasks=pending
        for(const [name,fallback] of fallbacks)if(data.operators[name])data.operators[name]!.dormMoodFallback=fallback
       }
@@ -943,7 +1050,9 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
     mowerGetRestingPlan(data,[...members],[],plan,options())
     if(Object.keys(plan).length){
      const reorder=mowerTryReorder(data,plan,options());if(reorder)Object.assign(plan,reorder)
-     const departure=new MowerTask({time:s.time,type:T.SHIFT_OFF,plan});inheritMowerUrgentRecovery(departure,task);departure.backupGroupRequest=task.backupGroupRequest;departure.ordinaryCoordination=task.ordinaryCoordination;departure.coordinationRequestNames=[...origins];queue.tasks.push(departure)
+     const departure=new MowerTask({time:s.time,type:T.SHIFT_OFF,plan});inheritMowerUrgentRecovery(departure,task);departure.backupGroupRequest=task.backupGroupRequest;departure.ordinaryCoordination=task.ordinaryCoordination;departure.coordinationRequestNames=[...origins]
+     if(data.alpha)rememberExhaustDorm(data,departure,members)
+     queue.tasks.push(departure)
     }else{
      const support=planMowerExhaustSupport(data,members,options())
      if(support&&Object.keys(support).length){
@@ -1035,7 +1144,15 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
      for(const op of Object.values(actual.operators))if(op.isHigh()&&!op.room.startsWith('dorm')){
       const old=positions[op.name];if(!old)continue
       if(old[0]&&!old[0].startsWith('dorm')&&op.isResting())off.push(op.name)
-      if((old[0]!==op.room||old[1]!==op.index)&&op.currentRoom===op.room&&op.currentIndex===op.index)on.push(op.name)
+      if((old[0]!==op.room||old[1]!==op.index)&&op.currentRoom===op.room&&op.currentIndex===op.index){
+       on.push(op.name)
+       if(task.type===T.SHIFT_ON&&op.group&&old[0].startsWith('dorm')&&actual.isGroupShiftAnchor(op))actual.recentShiftOnByRestUnit.set(mowerRestUnitKey(op),actual.nowMicros)
+      }
+     }
+     if(running&&task.type===T.SHIFT_OFF&&task.ordinaryCoordination){
+      for(const pending of queue.tasks)if(pending!==task&&mowerCoverMovesCompleted(actual,pending,intent,positions)){
+       pending.completedCoverMoves=structuredClone(pending.plan)
+      }
      }
      recordMowerUrgentSupport(actual,task,queue.tasks,positions)
      recordMowerUrgentRecovery(actual,task,queue.tasks)
@@ -1243,10 +1360,10 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
  if(pass===256)throw new Error('Mower source task chain did not converge '+JSON.stringify({queue:queue.tasks.slice(0,4).map(t=>({type:t.type.key,plan:t.plan,time:t.time})),trace:source.trace.slice(-5)}))
  queue.sort();projectPublicState(s);source.lastWakeMicros=toMowerMicros(s.time)
 }
-export function nextMowerSourceActionHours(s:RuntimeState,rates?:RuntimeRates):number {
+export function nextMowerSourceActionHours(s:RuntimeState,rates?:RuntimeRates,window?:MowerWakeWindow):number {
  const source=getMowerSourceRuntime(s)
  discardLegacyPredictiveTasks(s,source)
- if(!source.initial&&!source.execution&&!source.phaseExecution)syncMowerWorkingReplacementChecks(s,source.data,source.queue)
+ if(!source.initial&&!source.execution&&!source.phaseExecution)syncMowerWorkingReplacementChecks(s,source.data,source.queue,window)
  if(!source.execution&&!source.phaseExecution&&resumeMowerPreviewRecovery(source))delete source.runReturn
  if(resumeMowerFailedTasks(s,source.data,source.queue)&&!source.execution&&!source.phaseExecution)delete source.runReturn
  source.queue.sort()
@@ -1254,7 +1371,7 @@ export function nextMowerSourceActionHours(s:RuntimeState,rates?:RuntimeRates):n
  if(running===undefined&&rates&&s.config.mowerTaskScheduling?.adjustForRunOrders===false){
   // Physical integration can reach the threshold before its ceil deadline,
   // while the rounded scheduler clock is still one microsecond behind.
-  if(!source.planningWake||source.planningWake.timeMicros>source.data.nowMicros+1)source.planningWake=nextMowerMoodPlanningWake(s,source.data,rates)
+  if(!source.planningWake||source.planningWake.timeMicros>source.data.nowMicros+1)source.planningWake=nextMowerMoodPlanningWake(s,source.data,rates,window)
  }
  if(running===undefined)source.conditionWakeMicros??=s.mowerShiftModel?.nextIdleConditionWakeMicros?.(source.data)
  // New ledger or product observations may wake an idle/sleeping outer run, never an in-flight room operation.

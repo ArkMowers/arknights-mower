@@ -1,5 +1,5 @@
 import {isTradeRunOrderOperator} from '../domain/shiftRunPolicy'
-import {mowerDormCapacityAllows} from './mowerDormCapacity'
+import {mowerDormCapacityTest} from './mowerDormCapacity'
 import {mowerDormCandidateMood} from './mowerSchedulingMood'
 import {MowerShiftPreviewError} from './mowerNativeErrors'
 import {mowerDormIsolationCost} from './mowerDormIsolation'
@@ -9,7 +9,7 @@ import {mowerRestingBindingGroups,mowerSharedReplacements,mowerSameGroupPrimaryR
 // Shared identity, takeover and displacement rules; actual room I/O stays in the adapter.
 import {mowerReplacementCandidates,restingMood,hasRestingMood} from './mowerOperatorState'
 import type {MowerSchedulingData,MowerDormState} from './mowerSchedulingData'
-import {projectMowerArrangements} from './mowerObservations'
+import {projectMowerArrangements,projectMowerDormPlanning} from './mowerObservations'
 import {MOWER_TASK_TYPES as T,type MowerTask,type MowerTaskPlan} from './mowerTaskQueue'
 
 export const alphaPosition=(room:string,index:number)=>room+'\0'+index
@@ -116,17 +116,28 @@ function alphaSlotEffective(data:MowerSchedulingData,bed:MowerDormState,activeGr
  const owner=data.operators[data.plan[bed.position[0]]?.[bed.position[1]]??''],groups=owner?.multiGroup?mowerRestingBindingGroups(data,owner,Object.fromEntries([...(activeGroups??[])].map(group=>[group,true]))):[]
  return data.effectiveFreeSlot(bed)||!!(bed.autoFree&&(owner?.multiGroup?groups.length>0&&mowerSharedReplacements(owner,groups).includes('Free'):activeGroups?.has(owner?.group??'')))
 }
-export function alphaSlotTakable(data:MowerSchedulingData,bed:MowerDormState,requester?:string,activeGroups?:Set<string>,plan:MowerTaskPlan={}):boolean{
+// Build the transitions and capacity graph once per request. A later reservation
+// or arrangement always starts a fresh search.
+function slotTest(data:MowerSchedulingData,requester:string|undefined,activeGroups:Set<string>|undefined,plan:MowerTaskPlan){
  const transitions={...data.pendingGroupTransitions,...mowerArrangementGroupTransitions(data,plan),...Object.fromEntries([...(activeGroups??[])].map(group=>[group,true]))}
  const active=new Set(Object.keys(transitions).filter(group=>transitions[group])),inactive=new Set(Object.keys(transitions).filter(group=>!transitions[group]))
- if(!data.effectiveFreeSlot(bed,inactive,active))return false
- if(requester&&!mowerDormCapacityAllows(data,requester,bed.position,plan,active))return false
- const reserved=data.reservedProductBeds.get(alphaPosition(...bed.position));if(reserved&&requester!==reserved&&(!requester||![3,5,6].includes(alphaRestingTier(data,requester))))return false
- const actual=data.currentOperator(...bed.position),name=bed.name||(actual&&data.recoveryDorm(bed,actual.name)?actual.name:'')
- if(!name)return true
- const op=data.operators[name]
- if(!op||data.freeRoomExcluded(name)||op.currentRoom!==bed.position[0]||op.currentIndex!==bed.position[1]||!requester)return false
- return alphaBedTakeoverAllowed(data,requester,name)
+ let capacity:ReturnType<typeof mowerDormCapacityTest>|undefined
+ return (bed:MowerDormState)=>{
+  if(!data.effectiveFreeSlot(bed,inactive,active))return false
+  if(requester){
+   capacity??=mowerDormCapacityTest(data,requester,plan,active,inactive)
+   if(!capacity(bed.position))return false
+  }
+  const reserved=data.reservedProductBeds.get(alphaPosition(...bed.position));if(reserved&&requester!==reserved&&(!requester||![3,5,6].includes(alphaRestingTier(data,requester))))return false
+  const actual=bed.name?undefined:data.currentOperator(...bed.position),name=bed.name||(actual&&data.recoveryDorm(bed,actual.name)?actual.name:'')
+  if(!name)return true
+  const op=data.operators[name]
+  if(!op||data.freeRoomExcluded(name)||op.currentRoom!==bed.position[0]||op.currentIndex!==bed.position[1]||!requester)return false
+  return alphaBedTakeoverAllowed(data,requester,name)
+ }
+}
+export function alphaSlotTakable(data:MowerSchedulingData,bed:MowerDormState,requester?:string,activeGroups?:Set<string>,plan:MowerTaskPlan={}):boolean{
+ return slotTest(data,requester,activeGroups,plan)(bed)
 }
 /** Ordinary beds and sole-Free rooms follow the configured order; multi-Free first beds are a fallback. */
 function singleRecoveryBedCost(bed:MowerDormState,beds:readonly MowerDormState[]):number{
@@ -137,16 +148,23 @@ export function alphaFindDormSlot(data:MowerSchedulingData,name:string,used:Set<
  if(data.restMoodComplete(name)&&!data.freeRoomExcluded(name)||alphaRestingTier(data,name)===7)return undefined
  const vip=Object.keys(data.plan).filter(room=>room.startsWith('dorm')).length,indices=orderMowerAlphaDormIndices(data,activeGroups)
  const order=alphaRestingTier(data,name)<=1||data.dormOrder.some(value=>value.endsWith('_low'))?indices:[...indices.slice(vip),...indices.slice(0,vip)]
- const candidates=order.filter(i=>!used.has(i)&&!reservedSlots.has(alphaPosition(...data.dorms[i]!.position))&&alphaSlotTakable(data,data.dorms[i]!,name,activeGroups,plan))
+ const takable=slotTest(data,name,activeGroups,plan)
+ const candidates=order.filter(i=>!used.has(i)&&!reservedSlots.has(alphaPosition(...data.dorms[i]!.position))&&takable(data.dorms[i]!))
+ if(candidates.length<2)return candidates[0]
  const compatibleBeds=indices.map(i=>data.dorms[i]!).filter(b=>alphaSlotEffective(data,b,activeGroups))
  const cost=(i:number)=>{const bed=data.dorms[i]!,isolation=mowerDormIsolationCost(data,name,...bed.position,plan),single=data.operators[name]?.singleRecoveryManager?singleRecoveryBedCost(bed,compatibleBeds):0;if(!bed.name)return [0,0,single,0,isolation];const [tier,,mood]=alphaRestingKey(data,bed.name);return [alphaFullDormFiller(data,bed.name)?1:2,-tier,single,isolation,-mood]}
- candidates.sort((a,b)=>{const x=cost(a),y=cost(b);return x[0]!-y[0]!||x[1]!-y[1]!||x[2]!-y[2]!||x[3]!-y[3]!||x[4]!-y[4]!})
- return candidates[0]
+ let best=candidates[0]!,y=cost(best)
+ for(let i=1;i<candidates.length;i++){
+  const index=candidates[i]!,x=cost(index)
+  const order=x[0]!-y[0]!||x[1]!-y[1]!||x[2]!-y[2]!||x[3]!-y[3]!||x[4]!-y[4]!
+  if(order<0){best=index;y=x}
+ }
+ return best
 }
 /** Allocate recovery tiers in configured bed order; equal tiers retain actual beds. */
 export function alphaPrioritizeRecovery(data:MowerSchedulingData,plan:MowerTaskPlan,preceding:MowerTaskPlan={},reservedSlots:ReadonlySet<string>=new Set(),reservedNames:ReadonlySet<string>=new Set()):MowerTaskPlan{
  if(!Object.keys(plan).length&&!Object.keys(preceding).length)return plan
- const projected=projectMowerArrangements(data,[preceding,plan])
+ const projected=projectMowerDormPlanning(data,[preceding,plan])
  const explicit=new Set([...Object.values(preceding).flat(),...Object.values(plan).flat()]),lockedRooms=new Set<string>()
  for(const slot of [...reservedSlots,...data.reservedProductBeds.keys()])lockedRooms.add(slot.split('\0')[0]!)
  for(const bed of data.dorms){const op=data.operators[bed.name];if(op&&!explicit.has(op.name)&&(op.currentRoom!==bed.position[0]||op.currentIndex!==bed.position[1]))lockedRooms.add(bed.position[0])}
@@ -166,14 +184,20 @@ export function alphaPrioritizeRecovery(data:MowerSchedulingData,plan:MowerTaskP
  }
  // Each saved high-priority rank gets its own quota; other tiers retain residents.
  const priorityCount=projected.restingPriorityNames.length,fillerTier=priorityCount+8
+ const ranks=new Map<string,ReturnType<typeof alphaRestingKey>>()
+ const rank=(name:string)=>{
+  let key=ranks.get(name)
+  if(!key){key=alphaRestingKey(projected,name);ranks.set(name,key)}
+  return key
+ }
  const tier=(name:string)=>{
   if(!name)return fillerTier
   const op=projected.operators[name]!
   if(!projected.freeRoomExcluded(name)&&hasRestingMood(op,projected.nowMicros)&&restingMood(op,projected.nowMicros)>=op.upperLimit)return fillerTier
-  const [level,order]=alphaRestingKey(projected,name)
+  const [level,order]=rank(name)
   return level===0?order:priorityCount+level
  }
- const names=beds.map(b=>b.name).filter(Boolean).sort((a,b)=>compareAlphaKeys(alphaRestingKey(projected,a),alphaRestingKey(projected,b)))
+ const names=beds.map(b=>b.name).filter(Boolean).sort((a,b)=>compareAlphaKeys(rank(a),rank(b)))
  const desired=beds.map(b=>tier(b.name)).sort((a,b)=>a-b),allocations=new Map<string,string>()
  let offset=0
  const quotas=groups.map(group=>{
@@ -215,7 +239,7 @@ export function alphaPrioritizeRecovery(data:MowerSchedulingData,plan:MowerTaskP
   for(const group of groups){
    const slots=group.filter(b=>!allocations.has(alphaPosition(...b.position)))
    const residents=new Set(slots.map(b=>actual.get(alphaPosition(...b.position))))
-   remaining.sort((a,b)=>compareAlphaKeys(alphaRestingKey(projected,a),alphaRestingKey(projected,b))||Number(residents.has(b))-Number(residents.has(a)))
+   remaining.sort((a,b)=>compareAlphaKeys(rank(a),rank(b))||Number(residents.has(b))-Number(residents.has(a)))
    const selected=remaining.splice(0,slots.length)
    for(const bed of slots){
     const position=alphaPosition(...bed.position),name=actual.get(position)??'',index=selected.indexOf(name)
@@ -227,7 +251,7 @@ export function alphaPrioritizeRecovery(data:MowerSchedulingData,plan:MowerTaskP
  // Preserve protected rooms and occupied-bed tiers while keeping skill-bearing workers off multi-Free first beds.
  const allBeds=projected.dorms.filter(b=>projected.effectiveFreeSlot(b)),placed=new Set<string>()
  const providers=[...allocations.values()].filter(name=>name&&projected.operators[name]?.singleRecoveryManager&&tier(name)!==fillerTier)
- providers.sort((a,b)=>compareAlphaKeys(alphaRestingKey(projected,a),alphaRestingKey(projected,b)))
+ providers.sort((a,b)=>compareAlphaKeys(rank(a),rank(b)))
  for(const name of providers){
   const source=beds.find(b=>allocations.get(alphaPosition(...b.position))===name)!
   const destination=beds.find(b=>{
@@ -313,10 +337,11 @@ export function alphaRebalanceDorms(data:MowerSchedulingData,previous:MowerDormS
  return Object.fromEntries(Object.entries(plan).filter(([,names])=>names.some(n=>n!=='Current')))
 }
 /** Closing a temporary group bed recalls every member of a displaced main group. */
-export function alphaRebalanceClosingDorms(data:MowerSchedulingData,plan:MowerTaskPlan,initial:Iterable<string>):Set<string> {
+export function alphaRebalanceClosingDorms(data:MowerSchedulingData,plan:MowerTaskPlan,initial:Iterable<string>,preview=false):Set<string> {
  const closing=new Set(Object.entries(plan).flatMap(([room,row])=>row.flatMap((name,index)=>!['Current','Free',''].includes(name)&&data.dorms.some(b=>b.position[0]===room&&b.position[1]===index&&b.autoFree)&&data.plan[room]?.[index]===name?[alphaPosition(room,index)]:[])))
  const recalled=new Set(initial)
  if(!closing.size)return recalled
+ if(preview)data=projectMowerArrangements(data,[])
  const original=data.dorms.flatMap((bed,order)=>bed.name&&data.operators[bed.name]?[{name:bed.name,order,time:bed.timeMicros,position:bed.position}]:[])
  const inactive=new Set([...recalled].map(name=>data.operators[name]?.group??'').filter(Boolean))
  let beds:MowerDormState[]=[],candidates:MigrationCandidate[]=[]

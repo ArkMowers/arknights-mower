@@ -12,6 +12,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # 构建 webui
+FROM rust:1-bookworm AS income-builder
+WORKDIR /app
+RUN rustup target add wasm32-unknown-unknown
+COPY native/riic/Cargo.* native/riic/
+COPY native/riic/src/ native/riic/src/
+COPY arknights_mower/data/riic/operators.json arknights_mower/data/riic/
+COPY ui/src/riic/vendor/source.json ui/src/riic/vendor/
+COPY ui/src/riic/vendor/data/riic-term-evidence.json ui/src/riic/vendor/data/
+RUN cargo build --manifest-path native/riic/Cargo.toml --locked --release --lib --target wasm32-unknown-unknown
+
 FROM node:24-bookworm-slim AS ui-builder
 WORKDIR /app/ui
 COPY ui/package.json ui/package-lock.json ./
@@ -21,7 +31,10 @@ COPY CHANGELOG.md /app/
 COPY scripts/build_mood_runtime.mjs /app/scripts/
 COPY arknights_mower/data/ /app/arknights_mower/data/
 COPY arknights_mower/resources/room/ /app/arknights_mower/resources/room/
-RUN npm run build
+COPY native/riic/Cargo.* native/riic/rust-toolchain.toml /app/native/riic/
+COPY native/riic/src/ /app/native/riic/src/
+COPY --from=income-builder /app/native/riic/target/wasm32-unknown-unknown/release/mower_riic.wasm /app/native/riic/target/wasm32-unknown-unknown/release/
+RUN MOWER_RIIC_ENGINE=prebuilt npm run build && node scripts/checkIncomeWasm.mjs
 
 # 构建 Python 虚拟环境
 FROM base AS python-deps

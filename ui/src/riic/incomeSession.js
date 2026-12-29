@@ -1,8 +1,14 @@
 import { createCalculationBottleneckTracker } from './vendor/workbench/calculationBottlenecks'
+import { restoreIncomeResult } from './incomeTransfer'
 import { incomeSeed } from './income'
 
 // A run owns its worker and observations; completed results keep their input snapshot.
-export function createIncomeSession({ createWorker, update, now = () => performance.now() }) {
+export function createIncomeSession({
+  createWorker,
+  createFastWorker,
+  update,
+  now = () => performance.now()
+}) {
   let worker = null
   let tracker
   let started = 0
@@ -25,8 +31,53 @@ export function createIncomeSession({ createWorker, update, now = () => performa
       })
     })
   }
+  function progress(value) {
+    tracker.observe(value, elapsed())
+    update({ progress: value })
+  }
+  function launch(fast) {
+    let initializing = !!fast
+    function fail(message) {
+      if (!initializing) return finish('failed', null, message)
+      // Only initialization may switch engines. Preserve the validated input
+      // and the random seed, and ignore late events from the first Worker.
+      const previous = worker
+      worker = null
+      previous?.terminate()
+      progress({ label: '加速模块加载失败，已切换至旧版模拟', fraction: 0 })
+      launch(null)
+    }
+    try {
+      const current = (fast || createWorker)()
+      worker = current
+      current.onmessage = ({ data }) => {
+        if (worker !== current) return
+        if (data.type === 'progress') {
+          initializing = false
+          progress(data.progress)
+        } else if (data.type === 'complete') {
+          try {
+            restoreIncomeResult(data.result)
+          } catch (error) {
+            finish('failed', null, error.message)
+            return
+          }
+          finish(data.result.success ? 'completed' : 'failed', data.result, data.result.error)
+        } else if (data.type === 'error') fail(data.error)
+      }
+      current.onerror = (e) => {
+        if (worker === current) fail(e.message || '后台演算失败')
+      }
+      current.onmessageerror = () => {
+        if (worker === current) fail('演算结果传输失败')
+      }
+      current.postMessage(input)
+    } catch (error) {
+      fail(error.message || String(error))
+    }
+  }
   return {
-    start(plan, settings) {
+    start(plan, settings, fast = true) {
       if (worker) return false
       input = JSON.parse(JSON.stringify({ plan, settings }))
       delete input.settings.masteryPlanPresent
@@ -35,28 +86,7 @@ export function createIncomeSession({ createWorker, update, now = () => performa
       tracker = createCalculationBottleneckTracker()
       started = now()
       update({ running: true, result: null, error: null, bottleneck: null, progress: null, input })
-      try {
-        const current = createWorker()
-        worker = current
-        current.onmessage = ({ data }) => {
-          if (worker !== current) return
-          if (data.type === 'progress') {
-            tracker.observe(data.progress, elapsed())
-            update({ progress: data.progress })
-          } else if (data.type === 'complete')
-            finish(data.result.success ? 'completed' : 'failed', data.result, data.result.error)
-          else if (data.type === 'error') finish('failed', null, data.error)
-        }
-        current.onerror = (e) => {
-          if (worker === current) finish('failed', null, e.message || '后台演算失败')
-        }
-        current.onmessageerror = () => {
-          if (worker === current) finish('failed', null, '演算结果传输失败')
-        }
-        current.postMessage(input)
-      } catch (error) {
-        finish('failed', null, error.message || String(error))
-      }
+      launch(fast ? createFastWorker : null)
       return true
     },
     cancel() {

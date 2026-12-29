@@ -143,7 +143,7 @@ export function mowerUnfinishedReturnMembers(data:MowerSchedulingData,task:Mower
 }
 
 /** Project recovery only for the return threshold, without confirming full recovery. */
-function returningMood(data:MowerSchedulingData,op:MowerOperatorState):number|undefined {
+export function mowerReturningMood(data:MowerSchedulingData,op:MowerOperatorState):number|undefined {
  const observation=mowerSchedulingMoodObservation(data,op.name)
  if(!observation)return
  const [mood,observedAt]=observation
@@ -173,7 +173,7 @@ export function mowerMoodLimitGroupReturn(data:MowerSchedulingData,release:Mower
   const returning=Object.entries(task.plan).flatMap(([room,row])=>room.startsWith('dorm')?[]:row.flatMap((name,index)=>{const member=data.operators[name];return member&&member.room===room&&member.index===index?[member]:[]}))
   const groups=new Set(returning.map(member=>member.group).filter(Boolean))
   if([...groups].some(group=>{const recovery=mowerGroupRecoveryDeadline(data,group);return recovery.requiredNames.length||recovery.timeMicros!==undefined}))continue
-  if(returning.some(member=>{const mood=returningMood(data,member);const line=member.lowerLimit+(member.upperLimit-member.lowerLimit)*restingThresholdFor(member,data.policy);return member.restInFull||!member.workaholic&&!data.canStandby(member)&&(mood===undefined||mood<=(member.customMoodLimit?line:Math.floor(line)))}))continue
+  if(returning.some(member=>{const mood=mowerReturningMood(data,member);const line=member.lowerLimit+(member.upperLimit-member.lowerLimit)*restingThresholdFor(member,data.policy);return member.restInFull||!member.workaholic&&!data.canStandby(member)&&(mood===undefined||mood<=(member.customMoodLimit?line:Math.floor(line)))}))continue
   release.moodLimitReturnAttempted=true
   tasks.push(task)
   return task
