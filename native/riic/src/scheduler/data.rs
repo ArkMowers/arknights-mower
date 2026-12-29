@@ -405,7 +405,6 @@ impl Data {
                 if self.shifts.get(&g).is_none() {
                     let off = self.infer_resting(g);
                     self.shifts.insert(g, off);
-                    affected |= self.rules.group_followers[g];
                 }
             }
         }
@@ -413,6 +412,15 @@ impl Data {
             if self.shifts.insert(g, off) != Some(off) {
                 self.full_members.shift_remove(&g);
                 self.return_times.shift_remove(&g);
+            }
+        }
+        let mut changed = self.shifts.take_changed();
+        if changed == u128::MAX {
+            affected |= self.rules.follower_slots;
+        } else {
+            while changed != 0 {
+                let g = changed.trailing_zeros() as usize;
+                changed &= changed - 1;
                 affected |= self
                     .rules
                     .group_followers

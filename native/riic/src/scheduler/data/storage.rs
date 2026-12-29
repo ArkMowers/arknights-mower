@@ -171,13 +171,16 @@ impl<const N: usize> From<[(Group, bool); N]> for Transitions {
 }
 
 /// Previews change the state of existing groups far more often than they
-/// introduce a new group. Share the registration order, but keep the two
+/// introduce a new group. Share the registration order, but keep the
 /// masks in the preview itself. Large group IDs use the ordered value.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ShiftState {
     ordered: Arc<Transitions>,
     known: u128,
     resting: u128,
+    // Callers can stage shifts before Data::commit. Remember those writes
+    // until the bindings in this particular preview have caught up.
+    changed: u128,
 }
 
 impl ShiftState {
@@ -210,6 +213,7 @@ impl ShiftState {
         }
         if g < u128::BITS as usize {
             let bit = 1 << g;
+            self.changed |= bit;
             if old.is_none() {
                 Arc::make_mut(&mut self.ordered).0.push((g, false));
             }
@@ -221,8 +225,14 @@ impl ShiftState {
             }
         } else {
             Arc::make_mut(&mut self.ordered).insert(g, off);
+            // A group outside the mask requires checking every follower.
+            self.changed = u128::MAX;
         }
         old
+    }
+
+    pub(super) fn take_changed(&mut self) -> u128 {
+        std::mem::take(&mut self.changed)
     }
 
     pub fn is_empty(&self) -> bool {

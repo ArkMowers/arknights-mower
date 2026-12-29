@@ -191,13 +191,17 @@ fn shift_lookup_preserves_order_and_distinguishes_inactive_and_unknown_groups() 
         }
     }
     let snapshot = shifts.clone();
+    assert_eq!(shifts.take_changed(), u128::MAX);
     shifts.insert(2, false);
+    assert_eq!(shifts.take_changed(), 0);
     assert!(snapshot.shares_order(&shifts));
     shifts.insert(2, true);
+    assert_eq!(shifts.take_changed(), 1 << 2);
     assert!(snapshot.shares_order(&shifts));
     assert_eq!(snapshot.get(&2), Some(&false));
     assert_eq!(shifts.get(&2), Some(&true));
     shifts.insert(128, true);
+    assert_eq!(shifts.take_changed(), u128::MAX);
     assert_eq!(snapshot.get(&128), Some(&false));
     assert_eq!(
         shifts.transitions().into_iter().collect::<Vec<_>>(),
