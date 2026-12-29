@@ -17,7 +17,20 @@ from arknights_mower.tests import device_settings_route_tests as settings_routes
 SERVER_ZONE = pytz.timezone("Asia/Dubai")
 GAME_DAY = date(2026, 11, 1)
 DAILY = ("skland", "mail", "event_sign_in", "report", "visit_friend")
-MAA = ("credit_fight", "recruit", "orundum", "mining", "specialaccess", "signinevent")
+MAA = (
+    "credit_fight",
+    "recruit",
+    "orundum",
+    "mining",
+    "specialaccess",
+    "signinevent",
+    "green_ticket_floor1",
+    "green_ticket_floor2_headhunting_permit",
+    "green_ticket_floor2_recruitment_permit",
+    "yellow_ticket_headhunting_permit",
+    "yellow_ticket_module_data_block",
+    "red_ticket_module_data_block",
+)
 RECORDS = {*DAILY, *(f"maa_{key}" for key in MAA)}
 NO_RECORDS = {
     "game_day": "2026-11-01",
@@ -162,6 +175,9 @@ class DailyStatusTests(unittest.TestCase):
                     "recruit": GAME_DAY - timedelta(days=1),
                     "orundum": GAME_DAY + timedelta(days=1),
                     "specialaccess": GAME_DAY,
+                    "green_ticket_floor1": date(2026, 11, 1),
+                    "yellow_ticket_module_data_block": date(2025, 11, 1),
+                    "red_ticket_module_data_block": date(2026, 10, 31),
                 }
             )
         )
@@ -178,6 +194,12 @@ class DailyStatusTests(unittest.TestCase):
                 "maa_mining": "pending",
                 "maa_specialaccess": "done",
                 "maa_signinevent": "pending",
+                "maa_green_ticket_floor1": "done",
+                "maa_green_ticket_floor2_headhunting_permit": "pending",
+                "maa_green_ticket_floor2_recruitment_permit": "pending",
+                "maa_yellow_ticket_headhunting_permit": "pending",
+                "maa_yellow_ticket_module_data_block": "pending",
+                "maa_red_ticket_module_data_block": "pending",
             },
         )
 

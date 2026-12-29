@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, ref } from 'vue'
 import { createPinia } from 'pinia'
 import axios from 'axios'
+import { ticketFields } from '@/configuration/maaRewards'
 import { useConfigStore } from './config'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
@@ -28,6 +29,35 @@ describe('MAA reward and long task config', () => {
     store.maa_event_shop.blacklist = []
     expect(store.maa_event_shop.blacklist).toEqual([])
   })
+  it('patches only the chosen ticket items and resets missing fields on profile changes', async () => {
+    const loaded = setup()
+    for (const key of ['reload_room', 'maa_mall_buy', 'maa_mall_blacklist']) store[key] = []
+    expect(ticketFields.every((key) => store[key] === false)).toBe(true)
+    axios.patch.mockResolvedValue({ data: {} })
+    loaded.value = true
+    await nextTick()
+    await store.flush_config_saves()
+    store.maa_green_ticket_floor2_recruitment_permit = true
+    store.maa_red_ticket_module_data_block = true
+    await nextTick()
+    await store.flush_config_saves()
+    const saved = axios.patch.mock.lastCall[1]
+    expect(saved).toEqual({
+      maa_green_ticket_floor2_recruitment_permit: true,
+      maa_red_ticket_module_data_block: true
+    })
+    loaded.value = false
+    const data = { ...store.build_config(), ...saved, maa_weekly_plan_active: '默认' }
+    delete data.maa_red_ticket_module_data_block
+    store.maa_green_ticket_floor2_recruitment_permit = false
+    axios.get.mockImplementation(async (url) => ({
+      data: url.endsWith('/conf') ? data : { plans: ['默认'] }
+    }))
+    await store.load_config()
+    expect(store.maa_green_ticket_floor2_recruitment_permit).toBe(true)
+    expect(store.maa_red_ticket_module_data_block).toBe(false)
+  })
+
   it('saves signin, ordered recruits, BlackFlow preparation and reclamation options', async () => {
     const loaded = setup()
     for (const key of ['reload_room', 'maa_mall_buy', 'maa_mall_blacklist']) store[key] = []

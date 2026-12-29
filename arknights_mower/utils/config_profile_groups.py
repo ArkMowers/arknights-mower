@@ -8,7 +8,7 @@ CONF_GROUPS = {
         "close_simulator_when_idle exit_game_when_idle low_frame_rate_mode performance_mode return_home_when_idle screenshot_interval selection_poll_interval selection_transition_timeout start_automatically waiting_scene waiting_scene_network_adaptive".split()
     ),
     "daily": set(
-        "check_mail_enable event_sign_in_enable mail_skip_clear_read maa_depot_enable maa_enable maa_event_shop maa_gap maa_mail maa_mining maa_orundum maa_recruit maa_signinevent maa_specialaccess report_enable sign_in skland_enable".split()
+        "check_mail_enable event_sign_in_enable mail_skip_clear_read maa_depot_enable maa_enable maa_event_shop maa_gap maa_mail maa_mining maa_orundum maa_recruit maa_signinevent maa_specialaccess maa_green_ticket_floor1 maa_green_ticket_floor2_headhunting_permit maa_green_ticket_floor2_recruitment_permit maa_yellow_ticket_headhunting_permit maa_yellow_ticket_module_data_block maa_red_ticket_module_data_block report_enable sign_in skland_enable".split()
     ),
     "trust": set(
         "trust_rotation_enable trust_rotation_interval trust_rotation_prefer_low trust_rotation_threshold".split()

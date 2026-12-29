@@ -9,6 +9,15 @@ from arknights_mower import __main__ as mower
 from arknights_mower.solvers import base_schedule, record
 from arknights_mower.utils.config.conf import Conf
 
+TICKETS = {
+    "green_ticket_floor1": "MonthlyGreenTicketCompleted",
+    "green_ticket_floor2_headhunting_permit": "MonthlyGreenTicketCompleted",
+    "green_ticket_floor2_recruitment_permit": "MonthlyGreenTicketCompleted",
+    "yellow_ticket_headhunting_permit": "MonthlyYellowTicketCompleted",
+    "yellow_ticket_module_data_block": "MonthlyYellowTicketCompleted",
+    "red_ticket_module_data_block": "MonthlyRedTicketCompleted",
+}
+
 
 @pytest.fixture
 def scheduler(monkeypatch, tmp_path):
@@ -78,6 +87,7 @@ def test_daily_activity_rewards_skip_completed_options_and_keep_new_rewards(sche
         "mining": False,
         "specialaccess": False,
         "signinevent": False,
+        **dict.fromkeys(TICKETS, False),
     }
 
 
@@ -251,3 +261,121 @@ def test_previous_week_record_does_not_suppress_today(scheduler):
         "credit_fight": base_schedule.get_server_time().date() - timedelta(days=7)
     }
     assert append(scheduler, "Mall")["credit_fight"] is True
+
+
+@pytest.mark.parametrize("key, milestone", TICKETS.items())
+def test_exchange_alone_submits_only_selected_item_and_waits_for_store(
+    scheduler, key, milestone, monkeypatch
+):
+    settings = dict(
+        stage_plan_enable=False,
+        maa_credit_fight=False,
+        maa_mall_enable=False,
+        visit_friend_enable=False,
+    )
+    conf = Conf(**settings)
+    assert not conf.has_maa_daily_tasks
+    setattr(conf, f"maa_{key}", True)
+    base_schedule.config.conf = conf
+    assert conf.has_maa_daily_tasks and scheduler.has_maa_daily_tasks()
+    assert {k for k, enabled in append(scheduler, "Award").items() if enabled} == {
+        "award",
+        key,
+    }
+    callback(scheduler, 10002, taskchain="Award", taskid=1)
+    assert append(scheduler, "Award")[key]
+    callback(
+        scheduler,
+        20002,
+        taskchain="Award",
+        taskid=2,
+        subtask="ProcessTask",
+        details={"task": milestone},
+    )
+    assert set(scheduler.maa_daily_completed) == {key}
+    day = scheduler.maa_daily_completed[key]
+    monkeypatch.setattr(
+        base_schedule, "get_server_time", lambda: datetime(day.year, day.month, 1)
+    )
+    assert not append(scheduler, "Award")[key]
+    monkeypatch.setattr(
+        base_schedule,
+        "get_server_time",
+        lambda: datetime(day.year, day.month, 1) + timedelta(days=32),
+    )
+    assert append(scheduler, "Award")[key]
+    base_schedule.config.conf = SimpleNamespace(**settings, **{f"maa_{key}": True})
+    assert scheduler.has_maa_daily_tasks()
+
+
+def test_monthly_completion_requires_matching_store_and_submitted_item(scheduler):
+    conf = base_schedule.config.conf
+    conf.maa_green_ticket_floor1 = conf.maa_yellow_ticket_module_data_block = True
+    append(scheduler, "Award")
+    conf.maa_green_ticket_floor2_recruitment_permit = True
+    for task_id, node in [
+        (99, "MonthlyYellowTicketCompleted"),
+        (1, "MonthlyYellowTicketUnderfunded"),
+        (1, "MonthlyGreenTicketCompleted"),
+    ]:
+        callback(
+            scheduler,
+            20002,
+            taskchain="Award",
+            taskid=task_id,
+            subtask="ProcessTask",
+            details={"task": node},
+        )
+    callback(scheduler, 10002, taskchain="Award", taskid=1)
+    params = append(scheduler, "Award")
+    assert not params["green_ticket_floor1"]
+    assert params["green_ticket_floor2_recruitment_permit"]
+    assert params["yellow_ticket_module_data_block"]
+    assert not params["signinevent"]
+
+
+def test_rejected_ticket_options_preserve_queued_fight_and_daily_award(
+    scheduler, tmp_path
+):
+    from arknights_mower.utils.maa_backup import VerifiedAsst
+
+    core = MagicMock()
+    core.append_task.side_effect = [1, 0, 2]
+    core.start.return_value = True
+    scheduler.MAA = VerifiedAsst(MagicMock(return_value=core), tmp_path, None)
+    base_schedule.config.conf.maa_green_ticket_floor1 = True
+    assert scheduler.MAA.append_task("Fight", {"stage": "1-7"}) == 1
+    scheduler.append_maa_task("Award")
+    assert scheduler.MAA.start()
+    fight, rejected, accepted = core.append_task.call_args_list
+    assert fight.args[0] == "Fight"
+    assert rejected.args[1]["green_ticket_floor1"]
+    assert accepted.args[1] == {
+        k: v for k, v in rejected.args[1].items() if k not in TICKETS
+    }
+    assert accepted.args[1]["recruit"]
+    callback(
+        scheduler,
+        20002,
+        taskchain="Award",
+        taskid=2,
+        subtask="ProcessTask",
+        details={"task": "MonthlyGreenTicketCompleted"},
+    )
+    callback(scheduler, 10002, taskchain="Award", taskid=2)
+    assert "recruit" in scheduler.maa_daily_completed
+    assert "green_ticket_floor1" not in scheduler.maa_daily_completed
+    scheduler.MAA.stop()
+
+
+@pytest.mark.parametrize("tickets", [False, True])
+def test_rejected_regular_award_still_fails(scheduler, tickets):
+    from arknights_mower.utils.maa_backup import MaaCallError
+
+    base_schedule.config.conf.maa_green_ticket_floor1 = tickets
+    scheduler.MAA.append_task.side_effect = MaaCallError(
+        "append_task", task_type="Award"
+    )
+    with pytest.raises(MaaCallError):
+        scheduler.append_maa_task("Award")
+    assert scheduler.MAA.append_task.call_count == (2 if tickets else 1)

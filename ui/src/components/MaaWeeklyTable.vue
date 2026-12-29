@@ -158,11 +158,15 @@ function toggleStageForAllDays(stage) {
   }
 }
 
+function createTableStage(label) {
+  return createStageOption(label, store.stage_plan_runner)
+}
+
 function addStageRow(value) {
   if (typeof value !== 'string') {
     return
   }
-  const option = createStageOption(value)
+  const option = createTableStage(value)
   if (!availableStageOptions.value.some((item) => item.value === option.value)) {
     const currentOptions = [...sortableStageOptions.value]
     currentOptions.splice(1, 0, option)
@@ -189,7 +193,7 @@ async function applyStageOrder() {
         clearable
         placeholder="输入关卡并回车，添加表格行"
         :options="sortableStageOptions"
-        :on-create="createStageOption"
+        :on-create="createTableStage"
         @update:value="addStageRow"
       />
       <span class="table-editor-hint">可拖动把手调整关卡顺序</span>

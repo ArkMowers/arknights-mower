@@ -12,6 +12,8 @@ from itertools import groupby
 from operator import itemgetter
 from pathlib import Path
 
+from packaging.version import InvalidVersion, Version
+
 from arknights_mower.data import key_mapping, stage_data_full
 from arknights_mower.utils.weekly_stage import (
     iter_activity_material_stages,
@@ -19,6 +21,17 @@ from arknights_mower.utils.weekly_stage import (
 )
 
 UNBOUND_STAGE_IDS = frozenset({"", "Annihilation"})
+
+# 方案和库存规则沿用具体关卡代号，只有新版 MAA 的 Fight 接收资源关前缀。
+SUPPLY_PRESETS = {"CE-6", "LS-6", "CA-5", "AP-5", "SK-5"}
+
+
+def supports_auto_supply(version: str) -> bool:
+    try:
+        return isinstance(version, str) and Version(version) >= Version("6.24.0-beta.1")
+    except InvalidVersion:
+        return False
+
 
 # 常驻关的常规掉落来自 PRTS「关卡一览 / 资源收集」及其关卡详情页。
 # stage_data_full 的 MAIN / DAILY 基线没有 drop，因此在这里保留稳定映射；活动关仍从

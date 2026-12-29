@@ -608,7 +608,7 @@ With the switch off, each address displays its own page. [Layout preferences](#c
 A navigation row shows the task icon, name, one-line summary and a switch when available. A disabled task has a muted name. An enabled task missing a prerequisite shows the first problem in the warning color. The title names the group and rhythm. Its status tag shows 未启用, 已启用 or 需要处理. Activating the tag at any width changes the same setting as the navigation switch.
 
 - 跑单 shows 随排班 and 加工站合成 shows the number of enabled workshop entries. Both have descriptive tags without switches.
-- MAA 领取奖励 is on if any reward is selected. Turning it on selects all six rewards including 限时签到活动奖励. Turning it off clears all six. Mower mail and other MAA tasks remain independent. There is no saved aggregate flag or global 全选 or 清空 action.
+- MAA 领取奖励 is on if any reward or exchange item is selected. Turning it on selects the six rewards including 限时签到活动奖励. Each [monthly exchange](maa-integration.md#monthly-ticket-exchange) spends in-game certificates and requires an individual selection. Turning the task off clears all twelve choices. Mower mail and other MAA tasks remain independent. There is no saved aggregate flag or global 全选 or 清空 action.
 - Enabling 技能专精 requires automatic crafting in 养成规划. The switch beside the link in 养成规划 uses the same state and prerequisites.
 - 空闲长任务 retains numeric `0` and `1` in `maa_rg_enable`. 活动商店兑换 writes `maa_event_shop.enable` in place.
 

@@ -166,7 +166,9 @@ const medicineDateHelp = computed(
     }限制，仍受关卡库存上限和任务时间限制；游戏日结束后自动清空。`
 )
 
-const stageOptions = computed(() => buildStageOptions(latestActivityOptions.value))
+const stageOptions = computed(() =>
+  buildStageOptions(latestActivityOptions.value, stage_plan_runner.value)
+)
 
 // 根据开关过滤关卡选项
 function filteredStageOptions(weekday) {
@@ -177,7 +179,7 @@ function filteredStageOptions(weekday) {
 }
 
 function createTag(label) {
-  return createStageOption(label)
+  return createStageOption(label, stage_plan_runner.value)
 }
 
 // 关卡的主要掉落：活动关来自资源包，其余关卡来自库存选关读到的关卡数据，当期剿灭是合成玉。

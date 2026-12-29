@@ -61,6 +61,7 @@ beforeEach(() => {
   state.resource = reactive({ info: { current_version: 'old' } })
   state.config = {
     maa_weekly_plan: ref([{ weekday: '周一', stage: ['1-7'] }]),
+    stage_plan_runner: ref('maa'),
     filterStageByAvailability: ref(true)
   }
 })

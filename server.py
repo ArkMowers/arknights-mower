@@ -54,6 +54,7 @@ from arknights_mower.utils.diagnostics import (
 from arknights_mower.utils.lifecycle import shutdown
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.log_stream import LogStream
+from arknights_mower.utils.maa_award import AWARD_CHECKS, maa_check_done
 from arknights_mower.utils.maa_check import (
     MAA_CHECK_TIMEOUT,
     maa_check_command,
@@ -2472,14 +2473,7 @@ _DAILY_STATUS_RECORDS = (
     ("report", "daily_report", None),
     ("visit_friend", "daily_visit_friend", "daily_visit_friend_attempt"),
 )
-_MAA_DAILY_STATUS_KEYS = (
-    "credit_fight",
-    "recruit",
-    "orundum",
-    "mining",
-    "specialaccess",
-    "signinevent",
-)
+_MAA_DAILY_STATUS_KEYS = ("credit_fight", *AWARD_CHECKS)
 daily_status_lock = RLock()
 daily_status_cache = {"snapshot": None, "values": None}
 
@@ -2520,8 +2514,9 @@ def _daily_status_records(values, game_day):
             records[name] = "pending"
     completed = values["maa_daily_completed"]
     for key in _MAA_DAILY_STATUS_KEYS:
-        # MAA 记录只在等于当天游戏日时跳过。
-        records[f"maa_{key}"] = "done" if completed.get(key) == game_day else "pending"
+        records[f"maa_{key}"] = (
+            "done" if maa_check_done(key, completed.get(key), game_day) else "pending"
+        )
     return records
 
 

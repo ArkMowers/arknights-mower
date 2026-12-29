@@ -1184,6 +1184,22 @@ class MaaRewardPart(ConfModel):
     "领取限时签到活动奖励（常见横向版型）"
     maa_specialaccess: bool = False
     "领取赠送月卡奖励"
+    maa_green_ticket_floor1: StrictBool = False
+    "绿票兑换第一层全部商品"
+    maa_green_ticket_floor2_headhunting_permit: StrictBool = False
+    "绿票兑换第二层寻访凭证"
+    maa_green_ticket_floor2_recruitment_permit: StrictBool = False
+    "绿票兑换第二层招聘许可"
+    maa_yellow_ticket_headhunting_permit: StrictBool = False
+    "黄票兑换寻访凭证"
+    maa_yellow_ticket_module_data_block: StrictBool = False
+    "黄票兑换模组数据块"
+    maa_red_ticket_module_data_block: StrictBool = False
+    "红票兑换模组数据块"
+
+
+def has_maa_award_tasks(conf) -> bool:
+    return any(getattr(conf, key, False) for key in MaaRewardPart.model_fields)
 
 
 # 旧配置文件及旧前端提交的字段在校验层统一迁移；新旧并存时以新键为准。
@@ -1554,16 +1570,7 @@ class Conf(
             self.maa_event_shop.enable
             or self.should_run_maa_stage_plan
             or self.should_run_maa_mall_task
-            or any(
-                [
-                    self.maa_mail,
-                    self.maa_recruit,
-                    self.maa_orundum,
-                    self.maa_mining,
-                    self.maa_specialaccess,
-                    self.maa_signinevent,
-                ]
-            )
+            or has_maa_award_tasks(self)
         )
 
     @property

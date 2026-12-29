@@ -3,15 +3,9 @@
 import { findTask, settingsAnchorLocation } from './catalog'
 import { matchCreditShopPreset } from './creditShop'
 import { formatStageLabel, getGameWeekdayIndex } from '@/utils/maa_weekly_plan'
+import { awardFields, maaRewards } from './maaRewards'
 
-export const maaRewardFields = [
-  'maa_mail',
-  'maa_recruit',
-  'maa_orundum',
-  'maa_mining',
-  'maa_specialaccess',
-  'maa_signinevent'
-]
+export const maaRewardFields = maaRewards.map(({ key }) => key)
 
 export const longTaskTypes = [
   { label: '集成战略 (MAA)', value: 'rogue', maa: true },
@@ -65,11 +59,11 @@ const DAY = 1440
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6]
 
 export function getMaaRewardSelection(config) {
-  const count = maaRewardFields.filter((key) => Boolean(config[key])).length
+  const count = awardFields.filter((key) => Boolean(config[key])).length
   return {
     count,
-    checked: count === maaRewardFields.length,
-    indeterminate: count > 0 && count < maaRewardFields.length
+    checked: count === awardFields.length,
+    indeterminate: count > 0 && count < awardFields.length
   }
 }
 
@@ -209,7 +203,8 @@ export function setTaskEnabled(config, id, value) {
     return true
   }
   if (task.enable === 'rewards') {
-    for (const key of maaRewardFields) config[key] = Boolean(value)
+    // 兑换会消耗凭证，只有逐项勾选才能开启。
+    for (const key of value ? maaRewardFields : awardFields) config[key] = Boolean(value)
     return true
   }
   config[task.enable] = task.enable === 'maa_rg_enable' ? (value ? 1 : 0) : Boolean(value)
@@ -376,7 +371,7 @@ export function taskSummary(config, id, now = new Date()) {
       return '收取好友基建信用'
     case 'rewards': {
       const { count } = getMaaRewardSelection(config)
-      return `已选 ${count}/${maaRewardFields.length} 项`
+      return `已选 ${count}/${awardFields.length} 项`
     }
     case 'report':
       return '用于基建报表与收益统计'
