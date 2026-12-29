@@ -868,8 +868,12 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
       retainMowerFailedTask(s,data,task,'等待原下班请求的替班交接',[...new Set([...Object.keys(task.plan),...Object.keys(supportTask.plan)])]);task.coordinationDependencyWait=true;delete source.activeTask;continue
      }
     }
-    if(!running&&data.alpha&&task.exhaustDormProposal)refreshExhaustDorm(data,task,options)
-    let originalSupport:{task:MowerTask;keys:Set<string>}|undefined
+    let originalProposal:{task:MowerTask;keys:Set<string>}|undefined
+    if(!running&&data.alpha&&task.exhaustDormProposal){
+     // A rejected bed projection still owns its original plan and sleeper observations.
+     const fresh=refreshExhaustDorm(data,task,options)
+     if(fresh){originalProposal={task:cloneMowerShiftTask(task),keys:new Set(Object.keys(task))};task.plan=fresh}
+    }
     if(!running&&data.alpha&&task.exhaustSupport&&!task.arrangementStarted&&!task.backupShiftActive&&!task.productShiftLocked){
      // Requests name their triggers; handoffs cover every current group member.
      const names=[...new Set((requestNames(task)??[]).flatMap(name=>{const op=data.operators[name];return !op?[]:op.group?data.shiftGroupMembers(op.group):[name]}))]
@@ -880,7 +884,7 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
      if(support!==undefined){
       // A trial recall can include another group's rooms. A rejected preview
       // must keep only the original handoff and its reservations.
-      originalSupport={task:cloneMowerShiftTask(task),keys:new Set(Object.keys(task))};task.plan=support
+      originalProposal={task:cloneMowerShiftTask(task),keys:new Set(Object.keys(task))};task.plan=support
      }else if(completed&&mowerCoverMovesCompleted(data,task,completed)){
       // Only retire the spent cover move. The group is still eligible for
       // ordinary planning and has not been granted a departure or a bed.
@@ -921,7 +925,7 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
       prepareMowerCorrectionRecovery(data,task,mowerPendingRecoveryTasks(source))
       splitMowerRecoveryTask(data,task,independentTasks,mowerUnfinishedReturnMembers(data,task,s.config.mowerTaskScheduling))
      }
-     const originalKeys=originalSupport?.keys??new Set(Object.keys(task)),original=cloneMowerShiftTask(task),pending=[...queue.tasks],fallbacks=new Map(Object.values(data.operators).map(op=>[op.name,op.dormMoodFallback]))
+     const originalKeys=originalProposal?.keys??new Set(Object.keys(task)),original=cloneMowerShiftTask(task),pending=[...queue.tasks],fallbacks=new Map(Object.values(data.operators).map(op=>[op.name,op.dormMoodFallback]))
      try {
      commitMowerGroupShifts(data,{})
      const transitions=mowerArrangementGroupTransitions(data,task.plan)
@@ -953,7 +957,7 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
      }catch(error){
       if(!original.arrangementStarted&&!original.backupShiftActive&&!original.productShiftLocked){
        for(const key of Object.keys(task))if(!originalKeys.has(key))Reflect.deleteProperty(task,key)
-       Object.assign(task,Object.fromEntries(Object.entries(originalSupport?.task??original).filter(([key])=>originalKeys.has(key))))
+       Object.assign(task,Object.fromEntries(Object.entries(originalProposal?.task??original).filter(([key])=>originalKeys.has(key))))
        queue.tasks=pending
        for(const [name,fallback] of fallbacks)if(data.operators[name])data.operators[name]!.dormMoodFallback=fallback
       }

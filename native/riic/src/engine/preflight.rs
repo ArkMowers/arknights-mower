@@ -416,8 +416,7 @@ impl Simulation {
                 return Ok(None);
             }
         }
-        self.refresh_exhaust_dorm(t);
-        let mut original_support = None;
+        let mut original_proposal = self.refresh_exhaust_dorm(t);
         if t.exhaust_support && mutable(t) {
             let names = members(&self.data, &triggers(&self.data, t).unwrap_or_default());
             let support = if names.is_empty() {
@@ -436,7 +435,7 @@ impl Simulation {
             if let Some((edit, departure)) = support {
                 // A retry may propose recalling a different group. That
                 // proposal must not reserve its rooms if the preview fails.
-                original_support = Some(t.clone());
+                original_proposal = Some(t.clone());
                 t.plan = edit;
                 if departure {
                     t.kind = T::Off;
@@ -515,7 +514,7 @@ impl Simulation {
         {
             let result = self.shift_preview(t);
             if result.is_err()
-                && let Some(original) = original_support
+                && let Some(original) = original_proposal
             {
                 *t = original;
                 self.update_task(t);

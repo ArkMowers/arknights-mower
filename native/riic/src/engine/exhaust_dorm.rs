@@ -1,6 +1,6 @@
-//! A higher priority return can run after an exhaust admission was planned
-//! but before its first room is entered. Its optional bed moves then describe
-//! the previous sleepers. Rebuild only that generated proposal on a projection.
+//! A return can run before an exhaust admission starts, even while the
+//! admission awaits evidence. Its optional bed moves then describe previous
+//! sleepers. Only the generated proposal can be rebuilt on a projection.
 use super::{Simulation, T, Task, preflight::members};
 use crate::{
     arrangement::Arrangement,
@@ -10,9 +10,13 @@ use crate::{
 
 use crate::scheduler::task::DormProposal;
 
-// Do not compete with committed operations or a second owner. Ordinary
-// future returns remain subject to the existing priority and bed checks.
-fn owns_arrangement(t: &Task) -> bool {
+// A retry can share a preview with other unstarted ordinary departures.
+// Their proposed beds are not committed. The full preview still checks
+// the pending tasks and any active reservations before moving anyone.
+fn owns_arrangement(t: &Task, retry: bool) -> bool {
+    if retry && t.retains() && t.coordination && generated(t) {
+        return false;
+    }
     t.retains()
         || t.started
         || t.backup_active
@@ -24,12 +28,10 @@ fn owns_arrangement(t: &Task) -> bool {
         || t.kind == T::Off && !t.plan.is_empty()
 }
 
-fn eligible(t: &Task) -> bool {
+fn generated(t: &Task) -> bool {
     t.kind == T::Off
         && !t.requests.is_empty()
-        && !t.coordination
         && !t.exhaust_support
-        && !t.retains()
         && !t.started
         && !t.backup_active
         && !t.locked
@@ -39,6 +41,8 @@ fn eligible(t: &Task) -> bool {
         && t.conditions.is_none()
         && t.recovery_restore.is_empty()
         && t.urgent_requests.is_empty()
+        && t.urgent_names.is_empty()
+        && t.urgent_slots == 0
         && t.retry_room.is_none()
         && t.retry_due.is_none()
         && !t.strict
@@ -46,7 +50,7 @@ fn eligible(t: &Task) -> bool {
 
 impl DormProposal {
     pub(super) fn capture(d: &Data, t: &Task, group: &[Op]) -> Option<Box<Self>> {
-        if !eligible(t) {
+        if !generated(t) || t.coordination || t.retains() {
             return None;
         }
         let sleepers: Vec<_> = t
@@ -67,7 +71,9 @@ impl DormProposal {
     }
 
     fn stale(&self, d: &Data, t: &Task) -> bool {
-        eligible(t)
+        generated(t)
+            && !t.coordination
+            && t.failure.is_none()
             && t.plan == self.plan
             && t.requests == self.origins
             && self.sleepers.iter().any(|&n| d.has(n) && d.working(n))
@@ -93,14 +99,14 @@ impl DormProposal {
 }
 
 impl Simulation {
-    pub(super) fn refresh_exhaust_dorm(&mut self, t: &mut Task) {
-        if t.dorm_proposal.is_none() {
-            return;
-        }
-        let saved = t.dorm_proposal.take().unwrap();
-        if !saved.stale(&self.data, t) || self.owners().any(|q| q.id != t.id && owns_arrangement(q))
+    pub(super) fn refresh_exhaust_dorm(&mut self, t: &mut Task) -> Option<Task> {
+        let saved = t.dorm_proposal.as_ref()?;
+        if !saved.stale(&self.data, t)
+            || self
+                .owners()
+                .any(|q| q.id != t.id && owns_arrangement(q, t.retained))
         {
-            return;
+            return None;
         }
         let result = self.with_options(Some(t), |d, _, o| {
             ordinary::support_admission(
@@ -121,12 +127,11 @@ impl Simulation {
                 })
             })
         });
-        if let Some(plan) = result
-            && saved.compatible(&self.data, &plan)
-        {
-            t.plan = plan;
-            self.update_task(t);
-        }
+        let plan = result.filter(|p| saved.compatible(&self.data, p))?;
+        let original = t.clone();
+        t.plan = plan;
+        self.update_task(t);
+        Some(original)
     }
 }
 
@@ -176,7 +181,7 @@ mod tests {
             match change {
                 0 => w.started = true,
                 1 => w.locked = true,
-                2 => w.retained = true,
+                2 => w.failure = Some(Default::default()),
                 3 => w.backup_active = true,
                 4 => w.explicit = 1,
                 5 => w.recovery_restore.push(a),
@@ -190,11 +195,29 @@ mod tests {
         competitor.explicit = 1 << slot(DORM, 0);
         t.dorm_proposal = Some(saved.clone());
         sim.queue.extend([t.clone(), competitor]);
-        sim.refresh_exhaust_dorm(&mut t);
+        assert!(sim.refresh_exhaust_dorm(&mut t).is_none());
         assert_eq!(t.plan, saved.plan);
-        assert!(t.dorm_proposal.is_none());
-        sim.refresh_exhaust_dorm(&mut t);
+        assert!(t.dorm_proposal.is_some());
+        t.retained = true;
+        assert!(sim.refresh_exhaust_dorm(&mut t).is_none());
         assert_eq!(t.plan, saved.plan);
+        sim.queue.pop();
+
+        let mut pending = Task::new(T::Off, 1);
+        pending.requests.push(b);
+        pending.coordination = true;
+        pending.retained = true;
+        pending.plan.set(slot(DORM, 0), b, 2);
+        assert!(owns_arrangement(&pending, false));
+        assert!(!owns_arrangement(&pending, true));
+        sim.queue.push(pending);
+        let original = sim.refresh_exhaust_dorm(&mut t).unwrap();
+        assert_eq!(original.plan, saved.plan);
+        assert_eq!(original.id, t.id);
+        assert_eq!(original.time, t.time);
+        assert!(t.retained && saved.compatible(&sim.data, &t.plan));
+        assert!(!t.plan.contains(b));
+        assert_eq!(sim.data.pos(b), other);
     }
 
     #[test]
