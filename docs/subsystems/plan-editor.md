@@ -23,7 +23,7 @@ The backup condition dialog places group and type controls above the backup's ow
 
 ## 3. Subsystem Invariants
 
-- <a id="operator-replacement-coverage"></a>**Operator Replacement Coverage**: One-click replacement candidates and existing-target warnings include primary operators and replacements from every main and backup plan binding, without duplicate names or mutations during collection.
+- <a id="operator-replacement-coverage"></a>**Operator Replacement Coverage**: One-click replacement covers primary operators and replacements in every main and backup plan binding, operator lists and mood limits, backup tasks, and operator references in backup and backup group conditions. The normal editor also updates 替换组心情监视 and each 宿舍隔离 group. Each of these lists keeps the first occurrence of a name after replacement. Rescue edits leave the normal plan’s advanced settings unchanged. The source list and existing-target warning use the same references without duplicate names or mutations during collection.
 
 - <a id="backup-operator-list-removal"></a>**Backup Operator List Removal**: Active backups apply operator additions followed by per-field removals in backup order; deactivation rebuilds effective lists from the main Scheduling Plan and remaining active backups without mutating source lists, and legacy backups retain additive behavior.
 
