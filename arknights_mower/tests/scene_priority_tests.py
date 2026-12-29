@@ -1,5 +1,6 @@
 """场景重叠时保留首个匹配，并区分明确的未知场景和未命中。"""
 
+from pathlib import Path
 from unittest.mock import Mock
 
 import cv2
@@ -11,6 +12,66 @@ from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.image import loadres
 from arknights_mower.utils.recognize import Recognizer
 from arknights_mower.utils.scene import Scene
+
+SELECTION = Path(__file__).parent / "fixtures" / "selection"
+
+
+@pytest.mark.parametrize("method", ["get_scene", "get_train_scene"])
+def test_room_detail_close_button_needs_no_feature_search(method):
+    frame = (SELECTION / "training_trainee_transition_20261123.jpg").read_bytes()
+    recog = Recognizer(None, frame)
+    assert getattr(recog, method)() == Scene.INFRA_DETAILS
+    assert recog._matcher is None
+
+
+@pytest.mark.parametrize(
+    "frame",
+    ["trade_restore_original_20261029.jpg", "dorm4_sidebar_open_20261123.jpg"],
+)
+def test_stationary_selection_needs_no_feature_search(frame):
+    recog = Recognizer(None, (SELECTION / frame).read_bytes())
+    assert recog.get_scene() == Scene.INFRA_ARRANGE_ORDER
+    assert recog._matcher is None
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected"),
+    [
+        ("connecting", Scene.CONNECTING),
+        ("nav_bar", Scene.NAVIGATION_BAR),
+        ("arrange_check_in_on", Scene.INFRA_DETAILS),
+        ("arrange_confirm", Scene.INFRA_ARRANGE_CONFIRM),
+        ("arrange_order_options", Scene.RIIC_OPERATOR_SELECT),
+    ],
+)
+def test_stationary_selection_preserves_overlapping_markers(marker, expected):
+    recog = observation(marker)
+    recog.start((SELECTION / "trade_restore_original_20261029.jpg").read_bytes())
+    assert recog.get_scene() == expected
+
+
+@pytest.mark.parametrize("change", ["title", "button", "both_buttons", "dialog"])
+def test_ambiguous_selection_still_consults_normal_scene_rules(change):
+    recog = observation("arrange_order_options_scene")
+    recog.start((SELECTION / "trade_restore_original_20261029.jpg").read_bytes())
+    if change == "title":
+        recog.img[:220, 207:405] = 0
+    elif change == "button":
+        recog.img[990:, 1724:] = 0
+    elif change == "both_buttons":
+        button = loadres("confirm_blue")
+        h, w = button.shape[:2]
+        recog.img[990 : 990 + h, 1609 : 1609 + w] = button
+    else:
+        recog.find.side_effect = lambda name, **_: (
+            name
+            in (
+                "double_confirm/main",
+                "arrange_order_options_scene",
+            )
+        )
+    assert recog.get_scene() == Scene.INFRA_ARRANGE_ORDER
+    recog.find.assert_any_call("arrange_order_options_scene", threshold=0.90)
 
 
 def observation(*visible):

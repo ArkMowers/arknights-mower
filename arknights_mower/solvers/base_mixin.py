@@ -43,7 +43,10 @@ from arknights_mower.utils.selection_branch import (
     branch_filter_state,
     set_branch_menu_open,
 )
-from arknights_mower.utils.selection_order import selection_slot
+from arknights_mower.utils.selection_order import (
+    selection_slot,
+    stationary_selection_buttons,
+)
 from arknights_mower.utils.station_filter import read_station_filter
 from arknights_mower.utils.swipe import NOINERTIA_OFFSET
 
@@ -1841,26 +1844,9 @@ class BaseMixin:
 
     def _profession_filter_buttons(self, *, stationary_only=False):
         img = getattr(getattr(self, "recog", None), "_img", None)
-        if isinstance(img, np.ndarray) and img.shape == (1080, 1920, 3):
-            buttons = []
-            # 核对静止按钮的底色和文字，保留同时命中两端的过渡帧。
-            for resource, y, positions in (
-                ("confirm_blue", 990, (1609, 1724)),
-                ("confirm_train", 997, (1554, 1669)),
-            ):
-                template = loadres(resource)
-                h, w = template.shape[:2]
-                for x in positions:
-                    region = img[y : y + h, x : x + w]
-                    if cv2.norm(region, template, cv2.NORM_L1) > 12 * template.size:
-                        continue
-                    score = cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED)
-                    if score.item() >= 0.95:
-                        buttons.append((resource, x, y))
-            if buttons:
-                return tuple(buttons)
-        if stationary_only:
-            return ()
+        buttons = stationary_selection_buttons(img)
+        if buttons or stationary_only:
+            return buttons
         # 遮挡、移动中的按钮和非标准画面继续按原模板定位。
         return tuple(
             (resource, button[0][0], button[0][1])

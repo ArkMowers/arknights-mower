@@ -25,12 +25,57 @@ from arknights_mower.utils.matcher import Matcher, resource_template_features
 from arknights_mower.utils.operation_timing import timed_step
 from arknights_mower.utils.scene import Scene, SceneComment
 from arknights_mower.utils.scene_recovery import claim_scene_restart
+from arknights_mower.utils.selection_order import stationary_selection_confirm
 from arknights_mower.utils.staffing_overview import overview_tab
 from arknights_mower.utils.vector import va
 
 
 class RecognizeError(Exception):
     pass
+
+
+@lru_cache(maxsize=1)
+def _terminal_half_template(shape, pixels):
+    """取所有像素对齐方式共有的完整 2×2 块，检查缩图能否排除原图匹配。"""
+    height, width = shape
+    rows, cols = (height - 1) // 2, (width - 1) // 2
+    template = np.frombuffer(pixels, dtype=np.uint8).reshape(shape)
+    centered = template - template.mean()
+    length = np.linalg.norm(centered)
+    if not rows or not cols or not length:
+        return None
+
+    # 每块的单位向量有四个 1/2，投影系数为块均值的两倍。页签起点横纵各有两种奇偶性。
+    blocks = []
+    for y in (0, 1):
+        for x in (0, 1):
+            part = centered[y : y + 2 * rows, x : x + 2 * cols]
+            blocks.append(part.reshape(rows, 2, cols, 2).mean(axis=(1, 3)) * 2)
+    proxy = np.mean(blocks, axis=0)
+    proxy -= proxy.mean()
+    norm = np.linalg.norm(proxy)
+    if not norm:
+        return None
+    proxy /= norm
+    if any(np.sum(block * proxy) < 0.9 * length for block in blocks):
+        return None
+    return proxy.astype(np.float32)
+
+
+def _terminal_tab_possible(gray, template):
+    if gray.shape != (1080, 1920):
+        return True
+    proxy = _terminal_half_template(template.shape, template.tobytes())
+    if proxy is None:
+        return True
+    # 原图匹配与缩图模板在原图上的展开都与原模板相关至少 0.9，二者相关
+    # 至少 cos(2 * acos(0.9)) = 0.62。块平均并去均值只会缩短图块向量。
+    # 用浮点保留块均值，另留 0.02 余量。缩图只排除，不给出坐标或确认命中。
+    reduced = cv2.resize(
+        gray.astype(np.float32), (960, 540), interpolation=cv2.INTER_AREA
+    )
+    scores = cv2.matchTemplate(reduced, proxy, cv2.TM_CCOEFF_NORMED)
+    return cv2.minMaxLoc(scores)[1] >= 0.60
 
 
 @lru_cache(maxsize=1)
@@ -203,7 +248,9 @@ class Recognizer:
             score = cv2.matchTemplate(tab, template, cv2.TM_CCOEFF_NORMED)[0, 0]
             if score >= 0.98:
                 return True
-        return bool(self.find("terminal_main"))
+        return _terminal_tab_possible(self.gray, template) and bool(
+            self.find("terminal_main")
+        )
 
     def check_current_focus(self) -> bool:
         if self.device.check_current_focus():
@@ -543,7 +590,7 @@ class Recognizer:
         # 连接中，优先级最高
         if self.find("connecting"):
             self.scene = Scene.CONNECTING
-        elif self.find("room_detail") or self.find("arrange_check_in_on"):
+        elif self.find("arrange_check_in_on") or self.find("room_detail"):
             # 进驻详情浮窗（浮窗头 room_detail 或浮窗上的关闭按钮 arrange_check_in_on）：
             # 浮窗开着时优先识别为详情浮层，须在 train_main/training_support 之前（否则
             # 浮窗被误标 217/219）；不能用 arrange_check_in（裸主页面也有，加了会恒 205）。
@@ -1136,6 +1183,26 @@ def _match_elimination_agency(recog: Recognizer) -> int | None:
     return None
 
 
+def _match_stationary_selection(recog: Recognizer) -> int | None:
+    img = getattr(recog, "_img", None)
+    if stationary_selection_confirm(img) is None:
+        return None
+    # 标题和按钮可能在切页时残留。遮罩、房间页签和另一种选人布局交给原规则判定。
+    if overview_tab(img) or any(
+        recog.find(marker)
+        for marker in (
+            "loading",
+            "double_confirm/main",
+            "arrange_confirm",
+            "arrange_check_in_on",
+            "recycle/dashboard",
+            "arrange_order_options",
+        )
+    ):
+        return None
+    return Scene.INFRA_ARRANGE_ORDER
+
+
 def _match_infra_view(recog: Recognizer) -> int | None:
     scene = _first_scene(recog, _INFRA_VIEW_RULES)
     # 加载标志可能误中进驻、房间详情或基建全局特征。仅在命中基建视角时核对固定位置的标志，避免误按返回。
@@ -1239,9 +1306,9 @@ def _match_login_captcha(recog: Recognizer) -> int | None:
 
 
 _INFRA_VIEW_RULES: tuple[_SceneRule, ...] = (
-    # 房间页仍会命中 infra_overview，先认进驻按钮。
-    ("arrange_check_in", Scene.INFRA_DETAILS),
+    # 房间页也会命中 infra_overview。先看固定范围内的关闭按钮，未命中再提取特征。
     ("arrange_check_in_on", Scene.INFRA_DETAILS),
+    ("arrange_check_in", Scene.INFRA_DETAILS),
     ("room_detail", Scene.INFRA_DETAILS),
     ("arrange_check_in_small", Scene.INFRA_DETAILS),
     ("recycle/dashboard", Scene.INFRA_DETAILS),
@@ -1290,6 +1357,7 @@ _SCENE_RULES: tuple[_SceneRule, ...] = (
     _match_elimination_agency,
     ("riic/report_title", Scene.RIIC_REPORT),
     ("control_central_assistants", Scene.CTRLCENTER_ASSISTANT),
+    _match_stationary_selection,
     _match_infra_view,
     _match_infra_todo,
     ("clue/message_board_page", Scene.CLUE_MESSAGE_BOARD),
