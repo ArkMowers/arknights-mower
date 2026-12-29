@@ -44,6 +44,20 @@ describe('周计划表格开放日显示', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  it('活动关在同一行独立显示库存和搓玉效率', async () => {
+    const option = {
+      value: 'UR-5',
+      label: 'UR-5:固源岩(库存:28)',
+      efficiencyHint: '搓玉 0.7 玉/理智'
+    }
+    const html = await renderToString(
+      createSSRApp(MaaWeeklyTable, { latestActivityOptions: [option] })
+    )
+    expect(html).toContain('>UR-5:固源岩</span>')
+    expect(html).toContain('>(库存:28)</span>')
+    expect(html).toContain('>搓玉 0.7 玉/理智</span>')
+  })
+
   it.each([true, false])('过滤为 %s 时占位、样式和编辑状态一致', async (enabled) => {
     const planBefore = JSON.stringify(state.config.maa_weekly_plan.value)
     const html = await renderToString(

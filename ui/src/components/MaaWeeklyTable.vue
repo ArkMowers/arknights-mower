@@ -73,7 +73,8 @@ const availableStageOptions = computed(() =>
     manuallyAddedOptions.value
   ).map((option) => ({
     ...option,
-    ...splitStageInventoryLabel(option.label)
+    ...splitStageInventoryLabel(option.label),
+    label: option.efficiencyHint ? `${option.label} · ${option.efficiencyHint}` : option.label
   }))
 )
 
@@ -282,6 +283,9 @@ async function applyStageOrder() {
                     <span v-if="option.inventoryLabel" class="stage-inventory">
                       {{ option.inventoryLabel }}
                     </span>
+                    <span v-if="option.efficiencyHint" class="stage-efficiency">
+                      {{ option.efficiencyHint }}
+                    </span>
                   </span>
                 </div>
               </td>
@@ -453,6 +457,7 @@ th.stage-column {
 }
 
 .stage-name-main,
+.stage-efficiency,
 .stage-inventory {
   display: block;
 }

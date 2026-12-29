@@ -342,6 +342,54 @@ describe('周计划芯片按钮排序联动', () => {
     ])
   })
 
+  it('搓玉提示只标注开放且效率为正的活动关，保留库存和计划', async () => {
+    const selected = JSON.stringify(state.config.maa_weekly_plan.value)
+    const options = [
+      { value: 'UR-5', label: 'UR-5:固源岩(库存:12)', materials: [{ id: '30012' }] },
+      { value: 'UR-6', label: 'UR-6' },
+      { value: 'XS-5', label: 'XS-5（预载）', preloaded: true }
+    ]
+    axios.get.mockResolvedValueOnce({ data: options }).mockResolvedValueOnce({
+      data: { 'UR-5': 0.7, 'UR-6': -1, 'XS-5': 1 }
+    })
+    const app = mountEditor()
+    const editor = state.editor.setupState
+    await vi.waitFor(() =>
+      expect(editor.latestActivityOptions[0]?.efficiencyHint).toBe('搓玉 0.7 玉/理智')
+    )
+    expect(axios.get.mock.calls[1][0]).toMatch(/\/stage\/orundum-efficiency$/)
+    const [stage, ...rest] = editor.latestActivityOptions
+    expect(rest).toEqual(options.slice(1))
+    const label = editor.renderStageOption(stage).children
+    expect(label).toContain(options[0].label)
+    expect(label.at(-1).children).toBe(stage.efficiencyHint)
+    expect(JSON.stringify(state.config.maa_weekly_plan.value)).toBe(selected)
+    app.unmount()
+  })
+
+  it('效率请求不阻塞活动关，失败或过期时保留最新选项', async () => {
+    let finish
+    const options = [{ value: 'UR-5', materials: [{ id: '30012' }] }]
+    axios.get.mockResolvedValueOnce({ data: options }).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    const app = mountEditor()
+    const editor = state.editor.setupState
+    await vi.waitFor(() => expect(editor.activityLoading).toBe(false))
+    expect(editor.latestActivityOptions).toEqual(options)
+    const fresh = [{ ...options[0], label: 'UR-5:固源岩(库存:2)' }]
+    axios.get.mockResolvedValueOnce({ data: fresh }).mockRejectedValueOnce(new Error('offline'))
+    await editor.loadLatestActivityStages()
+    finish({ data: { 'UR-5': 0.9 } })
+    await nextTick()
+    expect(editor.latestActivityOptions).toEqual(fresh)
+    expect(editor.activityError).toBe('')
+    app.unmount()
+  })
+
   it('资源变更后重读活动并保留周计划选择', async () => {
     const selected = JSON.stringify(state.config.maa_weekly_plan.value)
     const app = mountEditor()
