@@ -138,6 +138,41 @@ it('retries initialization once with the same random draw and ignores the abando
   expect(legacy.terminate).toHaveBeenCalledOnce()
 })
 
+it('shares compiled code across dialogs and keeps it out of saved and fallback inputs', () => {
+  const fast = []
+  const legacy = { postMessage: vi.fn(), terminate: vi.fn() }
+  const state = {}
+  const options = {
+    createFastWorker() {
+      const worker = { postMessage: vi.fn(), terminate: vi.fn() }
+      fast.push(worker)
+      return worker
+    },
+    createWorker: () => legacy,
+    update: (patch) => Object.assign(state, patch)
+  }
+  const first = createIncomeSession(options)
+  first.start({}, { sampleDays: 14 })
+  const wasmModule = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))
+  fast[0].onmessage({ data: { type: 'progress', progress: { label: '演算中' }, wasmModule } })
+  fast[0].onmessage({ data: { type: 'complete', result: { success: true } } })
+  expect(fast[0].terminate).toHaveBeenCalledOnce()
+  expect(state.input).not.toHaveProperty('wasmModule')
+  first.dispose()
+
+  const next = createIncomeSession(options)
+  next.start({}, { expectationMode: false, fixedSeed: 0 })
+  expect(fast[1].postMessage.mock.calls[0][0].wasmModule).toBe(wasmModule)
+  expect(state.input).not.toHaveProperty('wasmModule')
+  fast[1].onerror({ message: 'initialization failed' })
+  expect(legacy.postMessage).toHaveBeenCalledWith(state.input)
+  expect(state.input.settings.seed).toBe(0)
+  next.cancel()
+  next.start({}, {})
+  expect(fast[2].postMessage.mock.calls[0][0]).not.toHaveProperty('wasmModule')
+  next.dispose()
+})
+
 it('does not retry cancellation or calculation errors and respects explicit legacy selection', () => {
   const workers = []
   const createWorker = vi.fn(() => ({ postMessage: vi.fn(), terminate: vi.fn() }))

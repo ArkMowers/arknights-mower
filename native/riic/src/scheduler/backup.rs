@@ -626,10 +626,10 @@ pub fn admission(d: &mut Data, task: &Task, id: Op, old: Slot) {
             || task.simple_fill
         {
             if old != s && !dorm(room(old)) && !d.spec(id).high() && d.dynamic_dorm(s, NONE) {
-                d.obs_mut(id).temporary = true
+                d.temporary.insert(id);
             }
         } else if matches!(task.kind, T::Off | T::Exhaust) {
-            d.obs_mut(id).temporary = false
+            d.temporary.remove(id);
         }
     }
 }

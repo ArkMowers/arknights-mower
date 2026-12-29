@@ -78,13 +78,61 @@ fn materialize(original: &Data, shadow: &mut Data) -> bool {
     true
 }
 
+// The forecast only needs the destination of each requested worker until
+// a return is due. Preserve the last explicit placement and any untouched
+// home slot, including a Current cell in an edited room.
+fn returns_home(d: &Data, edit: &Arrangement, id: Op) -> bool {
+    if !d.has(id) {
+        return false;
+    }
+    let home = d.spec(id).home;
+    if let Some(s) = edit
+        .rows()
+        .rev()
+        .find_map(|(r, row)| row.iter().rposition(|&n| n == id).map(|i| slot(r, i)))
+    {
+        return s == home;
+    }
+    d.pos(id) == home
+        && edit
+            .row(room(home))
+            .get(home % WIDTH)
+            .is_none_or(|&n| n == CURRENT)
+}
+
 fn complete_return(
     shadow: &mut Data,
     units: &[Vec<Op>],
     rates: &Rates,
     o: &Options,
 ) -> Option<(Task, Vec<usize>)> {
-    let mut trial = shadow.project(&[], &Transitions::new());
+    // The forecast owns its observation pages. Only the temporary bed
+    // readings expire at this boundary. Group wait caps must carry forward.
+    let beds = shadow.beds.clone();
+    let mut readings = SmallVec::<[_; 16]>::new();
+    for bed in beds.iter() {
+        let id = bed.name;
+        if shadow.has(id) && shadow.resting(id) {
+            let obs = shadow.obs(id);
+            readings.push((id, obs.stamp, obs.recovery));
+        }
+    }
+    let result = timed_return(shadow, units, rates, o);
+    shadow.beds = beds;
+    for (id, stamp, recovery) in readings {
+        let obs = shadow.obs_mut(id);
+        obs.stamp = stamp;
+        obs.recovery = recovery;
+    }
+    result
+}
+
+fn timed_return(
+    trial: &mut Data,
+    units: &[Vec<Op>],
+    rates: &Rates,
+    o: &Options,
+) -> Option<(Task, Vec<usize>)> {
     let now = trial.now;
     for i in 0..trial.beds.len() {
         let id = trial.beds[i].name;
@@ -126,21 +174,18 @@ fn complete_return(
         .fold(o.slots, |m, &s| m | (1 << s));
     let tasks = o.tasks.or(o.retained).unwrap_or_default();
     let filtered;
-    let pending = if tasks.iter().any(|t| retained::completed(&trial, t)) {
+    let pending = if tasks.iter().any(|t| retained::completed(trial, t)) {
         filtered = tasks
             .iter()
-            .filter(|t| !retained::completed(&trial, t))
+            .filter(|t| !retained::completed(trial, t))
             .cloned()
             .collect::<Vec<_>>();
         filtered.as_slice()
     } else {
         tasks
     };
-    let mut tasks = metadata::returns(&mut trial, pending, names, slots);
-    // Carry the existing absolute wait cap across every rate change.
-    shadow.full_members.clone_from(&trial.full_members);
-    shadow.return_times.clone_from(&trial.return_times);
-    let (forced, forced_slots) = forced_covers(&trial);
+    let mut tasks = metadata::returns(trial, pending, names, slots);
+    let (forced, forced_slots) = forced_covers(trial);
     tasks.retain(|t| t.kind == T::On);
     tasks.sort_by_key(|t| t.time);
     for t in tasks {
@@ -152,19 +197,15 @@ fn complete_return(
         }) {
             continue;
         }
-        let next = trial.project(&[&t.plan], &Transitions::new());
         let completed: Vec<_> = units
             .iter()
             .enumerate()
             .filter_map(|(i, unit)| {
-                (!unit.is_empty()
-                    && unit
-                        .iter()
-                        .all(|&id| next.has(id) && next.pos(id) == next.spec(id).home))
-                .then_some(i)
+                (!unit.is_empty() && unit.iter().all(|&id| returns_home(trial, &t.plan, id)))
+                    .then_some(i)
             })
             .collect();
-        if completed.is_empty() || t.time <= now && !recovery::unfinished(&trial, &t).is_empty() {
+        if completed.is_empty() || t.time <= now && !recovery::unfinished(trial, &t).is_empty() {
             continue;
         }
         return Some((t, completed));
@@ -299,7 +340,7 @@ pub fn can_sustain(
         let mut duration = f64::INFINITY;
         if let Some((t, completed)) = complete_return(&mut shadow, &units, &rates, o) {
             if t.time <= shadow.now {
-                shadow = shadow.project(&[&t.plan], &Transitions::new());
+                shadow.project_in_place(&[&t.plan], &Transitions::new());
                 if unsafe_work(&shadow) {
                     return false;
                 }
@@ -339,6 +380,63 @@ pub fn can_sustain(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan::tests::fixture;
+    use std::sync::Arc;
+
+    #[test]
+    fn return_destination_agrees_with_the_full_projection() {
+        let mut d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+        let id = d.game().lookup("令").unwrap();
+        let home = d.spec(id).home;
+        let bed = d.beds[0].position;
+        for start in [home, bed, NONE] {
+            d.set_position(id, start);
+            for target in [CURRENT, FREE, NONE, id] {
+                let mut edit = Arrangement::default();
+                let check = |edit: &Arrangement| {
+                    let trial = d.project(&[edit], &Transitions::new());
+                    assert_eq!(returns_home(&d, edit, id), trial.pos(id) == home);
+                };
+                check(&edit);
+                edit.set(home, target, WIDTH);
+                check(&edit);
+                edit.set(bed, id, WIDTH);
+                check(&edit);
+                let row = edit.remove(room(home)).unwrap();
+                edit.insert(room(home), row);
+                check(&edit);
+            }
+        }
+    }
+
+    #[test]
+    fn temporary_return_timers_are_restored_even_on_an_invalid_rate() {
+        let mut d = Data::new(Arc::new(fixture("342-smoke-aroma").unwrap()));
+        let mut rates = Rates::new(d.game());
+        for i in 0..2 {
+            let id = d.order[i];
+            let s = d.beds[i].position;
+            d.set_position(id, s);
+            d.beds[i].name = id;
+            d.beds[i].time = Some(HOUR);
+            let obs = d.obs_mut(id);
+            obs.mood = 5.;
+            obs.stamp = Some(0);
+            obs.recovery = Some((s, 0, HOUR));
+            rates.recovery[id] = 1.;
+        }
+        let mut shadow = d.project(&[], &Transitions::new());
+        shadow.now = MINUTE;
+        for rate in [f64::NAN, 2.] {
+            rates.recovery[d.order[1]] = rate;
+            complete_return(&mut shadow, &[], &rates, &Options::default());
+            assert_eq!(shadow.beds, d.beds);
+            for &id in &d.order[..2] {
+                assert_eq!(shadow.obs(id).stamp, d.obs(id).stamp);
+                assert_eq!(shadow.obs(id).recovery, d.obs(id).recovery);
+            }
+        }
+    }
 
     #[test]
     fn nearest_mood_limit_preserves_the_forecast_microsecond() {

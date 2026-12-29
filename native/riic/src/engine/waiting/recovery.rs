@@ -35,7 +35,7 @@ fn available(d: &Data, names: &[Op], groups: &[Group], mask: u128) -> bool {
 fn release(trial: &mut Data, index: usize, n: Op) {
     trial.beds[index].reset();
     // This is a hypothetical departure. Do not write a new room observation.
-    trial.positions[n] = Position::default();
+    trial.assign_position(n, NONE);
     trial.versions[n] += 1;
     trial.clear_recovery(n);
 }

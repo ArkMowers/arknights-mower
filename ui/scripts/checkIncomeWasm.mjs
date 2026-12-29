@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 import { fileURLToPath, URL } from 'node:url'
 import console from 'node:console'
-const { Response, structuredClone } = globalThis
+const { Response, structuredClone, WebAssembly } = globalThis
 
 const assets = new URL('../dist/assets/', import.meta.url)
 const names = await readdir(assets)
@@ -20,7 +20,9 @@ async function worker(name) {
   // A relay starts the Worker from a local Blob. The Wasm asset must still
   // resolve relative to the imported Worker module.
   globalThis.location = new URL('blob:https://instance.example/worker')
+  let downloads = 0
   globalThis.fetch = async (asset) => {
+    downloads++
     const wasm = new URL(asset, url)
     assert.equal(new URL('.', wasm).href, assets.href)
     assert.match(wasm.pathname, /mower_riic-[^/]+\.wasm$/)
@@ -29,15 +31,25 @@ async function worker(name) {
   await import(url.href)
   const run = globalThis.onmessage
   assert.equal(typeof run, 'function')
+  let wasmModule
   return async (settings) => {
     let result
     globalThis.postMessage = (message, transfer) => {
-      if (message.type === 'progress') return
+      if (message.type === 'progress') {
+        if (message.wasmModule) wasmModule = structuredClone(message.wasmModule)
+        return
+      }
       assert.equal(message.type, 'complete', message.error)
       assert.ok(message.result.success, message.result.error)
       result = structuredClone(message.result, { transfer })
     }
-    await run({ data: { plan: structuredClone(plan), settings } })
+    const input = { plan, settings }
+    if (wasmModule) input.wasmModule = wasmModule
+    await run({ data: structuredClone(input) })
+    if (name === 'incomeWasmWorker') {
+      assert.ok(wasmModule instanceof WebAssembly.Module)
+      assert.equal(downloads, 1)
+    }
     assert.ok(result.simulationReport.segments.blocks[0].values.length)
     assert.ok(result.timelineData)
     assert.ok(Math.abs(result.observedHours - 24) < 1e-6)

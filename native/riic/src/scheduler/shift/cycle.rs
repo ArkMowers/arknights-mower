@@ -8,7 +8,8 @@ struct State {
     conditions: u128,
     explicit: u128,
     unresolved: u128,
-    positions: Vec<(Op, Slot)>,
+    order: std::sync::Arc<[Op]>,
+    positions: crate::scheduler::data::Positions,
 }
 
 #[derive(Default)]
@@ -176,13 +177,14 @@ impl<'a> Cycle<'a> {
         self.remember_groups(sim, &shared::transitions(sim, returning));
         self.initial = false;
 
-        let mut projected = sim.project(&[&step.plan], &step.shifts);
+        let before = sim.positions.clone();
+        sim.project_in_place(&[&step.plan], &step.shifts);
         for (s, n) in step.plan.cells() {
             if n == CURRENT {
                 continue;
             }
             if dorm(room(s)) && sim.has(n) {
-                rules::admission(&mut projected, step, n, sim.pos(n));
+                rules::admission(sim, step, n, before[n].slot());
             }
             let bit = 1u128 << s;
             self.cleared &= !bit;
@@ -198,12 +200,12 @@ impl<'a> Cycle<'a> {
                 }
             }
         }
-        *sim = projected;
         let key = State {
             conditions: sim.selection.plans,
             explicit: self.explicit,
             unresolved: self.unresolved,
-            positions: sim.order.iter().map(|&id| (id, sim.pos(id))).collect(),
+            order: sim.order.clone(),
+            positions: sim.positions.clone(),
         };
         if self.seen.contains(&key) {
             return Err(Preview::Blocked(
@@ -294,18 +296,8 @@ impl<'a> Cycle<'a> {
         intent: &Arrangement,
     ) -> Result<Arrangement, Preview> {
         let mut plan = Arrangement::default();
-        let positions = |data: &Data| {
-            let mut ids = [NONE; SLOTS];
-            for &id in data.order.iter().rev() {
-                let s = data.pos(id);
-                if s != NONE {
-                    ids[s] = id;
-                }
-            }
-            ids
-        };
-        let old = positions(d);
-        let new = positions(sim);
+        let old = d.positions.first();
+        let new = sim.positions.first();
         for (r, &size) in sim.rules.sizes.iter().enumerate() {
             for i in 0..size {
                 let s = slot(r, i);
@@ -377,7 +369,7 @@ impl<'a> Cycle<'a> {
                     if d.has(n) && sim.has(n) && d.obs(n).fallback != sim.obs(n).fallback {
                         d.obs_mut(n).fallback = sim.obs(n).fallback;
                     }
-                    if sim.has(n) && sim.obs(n).temporary
+                    if sim.has(n) && sim.temporary.contains(n)
                         || self.ordinary_unknown & (1 << slot(r, i)) != 0
                     {
                         n

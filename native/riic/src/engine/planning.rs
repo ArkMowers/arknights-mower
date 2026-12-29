@@ -111,10 +111,9 @@ impl Simulation {
         }
         for r in rooms {
             let d = &self.data;
-            let current = || d.order.iter().copied().filter(|&n| room(d.pos(n)) == r);
             if r == TRAIN && self.runtime.last_train.is_some_and(|t| d.now - t < us(2.5)) {
                 let mut indexes = 0;
-                for n in current() {
+                for n in d.occupants(r) {
                     if d.pos(n) == d.spec(n).home
                         && !d.claims.busy.contains(n)
                         && !d.claims.waiting.contains(n)
@@ -128,13 +127,15 @@ impl Simulation {
                 }
                 continue;
             }
-            let mut occupants = current().peekable();
-            if occupants.peek().is_some()
-                && occupants.all(|n| {
-                    let age = d.game().read_age(n, 2.5);
-                    d.obs(n).stamp.is_some_and(|t| t > d.now - us(age))
-                })
-            {
+            let fresh = {
+                let mut occupants = d.occupants(r).peekable();
+                occupants.peek().is_some()
+                    && occupants.all(|n| {
+                        let age = d.game().read_age(n, 2.5);
+                        d.obs(n).stamp.is_some_and(|t| t > d.now - us(age))
+                    })
+            };
+            if fresh {
                 continue;
             }
             if r == TRAIN {

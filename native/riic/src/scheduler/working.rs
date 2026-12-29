@@ -178,13 +178,7 @@ pub fn sync(d: &Data, q: &mut Vec<Task>, products: &[Product; ROOMS]) -> bool {
         q.retain(|t| t.working_check.is_none());
         return false;
     }
-    let mut occupants = [NONE; SLOTS];
-    for &id in d.order.iter() {
-        let pos = d.pos(id);
-        if pos != NONE && occupants[pos] == NONE {
-            occupants[pos] = id;
-        }
-    }
+    let occupants = d.positions.first();
     let mut targets = SmallVec::<[Target; 4]>::new();
     for &owner in &d.rules.ranked_owners {
         let spec = d.spec(owner);
