@@ -25,14 +25,11 @@ impl Data {
         if read || changed {
             self.estimates.shift_remove(&id);
         }
-        let mut keep = None;
-        if resting
+        if changed
+            && resting
             && let Some(i) = self.bed_index(id)
             && self.beds[i].name == id
         {
-            if !changed {
-                keep = self.beds[i].time
-            }
             self.beds[i].reset()
         }
         let upper = self.spec(id).upper;
@@ -42,6 +39,9 @@ impl Data {
         if read && predictive && (0.0..=24.).contains(&mood) && self.obs(id).baseline.is_none() {
             self.baseline_version += 1;
         }
+        // Position changes clear the old recovery lock and idle checks.
+        // The work sample below still refers to the previous assignment.
+        self.set_position(id, s);
         let obs = self.obs_mut(id);
         if read {
             if predictive && (0.0..=24.).contains(&mood) && obs.baseline.is_none_or(|t| now >= t) {
@@ -74,7 +74,14 @@ impl Data {
             obs.exhaust = None
         }
         obs.mood = mood;
-        self.set_position(id, s);
+        if s == slot(TRAIN, 0) {
+            obs.from_train = true
+        } else if !dorm(r) || mood >= 24. {
+            obs.from_train = false
+        }
+        if mood >= 24. {
+            obs.clear_recovery()
+        }
         if changed && s == self.spec(id).home && !dorm(r) && !self.full_members.is_empty() {
             for names in self.full_members.values_mut() {
                 names.retain(|&n| n != id)
@@ -100,22 +107,16 @@ impl Data {
                 self.obs_mut(id).fallback = NONE
             }
         }
-        let obs = self.obs_mut(id);
-        if s == slot(TRAIN, 0) {
-            obs.from_train = true
-        } else if !dorm(r) || mood >= 24. {
-            obs.from_train = false
-        }
-        if mood >= 24. {
-            obs.clear_recovery()
-        }
         if dorm(r)
             && let Some(i) = self.bed_index(id)
         {
-            let bed = &mut self.beds[i];
-            bed.name = id;
-            bed.time = keep;
-            if keep.is_none() {
+            // An unchanged occupant keeps the exact observed deadline.
+            if changed || self.beds[i].name != id {
+                let bed = &mut self.beds[i];
+                bed.name = id;
+                bed.time = None;
+            }
+            if self.beds[i].time.is_none() {
                 return read;
             }
         }
@@ -144,11 +145,7 @@ impl Data {
         if dorm(room(s)) && self.pos(id) == s && obs.known() && !obs.prediction {
             self.obs_mut(id).recovery = stamp.map(|t| (s, t, due));
         }
-        if let Some(i) = self
-            .beds
-            .iter()
-            .position(|b| b.position == s && self.recovery_bed(b, id))
-        {
+        if let Some(i) = self.recovery_index(s, id) {
             if self.beds[i].name == id && self.beds[i].time.is_some() {
                 return;
             }
@@ -160,8 +157,9 @@ impl Data {
             } else {
                 due
             };
-            self.beds[i].name = id;
-            self.beds[i].time = Some(time)
+            let bed = &mut self.beds[i];
+            bed.name = id;
+            bed.time = Some(time)
         }
         if central {
             let lower = self.spec(id).lower;

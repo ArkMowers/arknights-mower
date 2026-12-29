@@ -223,10 +223,9 @@ impl<'a> Cycle<'a> {
         pending: &[Task],
         o: &Options,
     ) -> Result<Option<Task>, Preview> {
-        let mut local = pending.to_vec();
-        let mut next = ordinary::resting(
+        let (mut next, local) = ordinary::preview_rest(
             sim,
-            &mut local,
+            pending,
             &Options {
                 returning: self.returning,
                 returning_groups: &self.groups,
@@ -317,7 +316,8 @@ impl<'a> Cycle<'a> {
                 plan.cells()
                     .filter_map(|(s, n)| (self.explicit & (1 << s) != 0).then_some(n)),
             );
-            plan = retention::reconcile(d, sim, plan, pending, explicit, &sim.shifts)?;
+            plan =
+                retention::reconcile(d, sim, plan, pending, explicit, &sim.shifts.transitions())?;
         }
         Ok(plan)
     }

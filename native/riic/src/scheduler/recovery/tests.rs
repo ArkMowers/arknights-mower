@@ -158,7 +158,13 @@ fn group_gap_is_strict_and_metadata_preserves_the_physical_state() {
         let original = d.beds.clone();
         let mut q = vec![];
         for _ in 0..2 {
+            let mut trial = d.clone();
+            metadata::preview_evidence(&mut trial);
             metadata::plan(&mut d, &mut q).unwrap();
+            assert_eq!(*trial.full_members, *d.full_members);
+            assert_eq!(*trial.return_times, *d.return_times);
+            assert_eq!(trial.idle, d.idle);
+            assert_eq!(trial.beds, original);
             let plans = q.iter().filter(|t| t.kind == T::On).collect::<Vec<_>>();
             assert_eq!(plans.len(), 1);
             assert_eq!(plans[0].time, expected);

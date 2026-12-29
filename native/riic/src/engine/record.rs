@@ -18,6 +18,33 @@ struct OperatorStats {
     idle: f64,
     permanent: f64,
 }
+
+#[derive(Clone, Copy)]
+enum Duty {
+    Idle,
+    Rest,
+    Work { main: bool, permanent: bool },
+}
+
+impl Duty {
+    fn at(d: &Data, p: &Physical, id: Op) -> Self {
+        let s = p.positions[id];
+        if s == NONE {
+            return Self::Idle;
+        }
+        let primary = d.rules.primary[s];
+        if p.bed_mask & (1 << s) != 0 || dorm(room(s)) && primary < CURRENT {
+            Self::Rest
+        } else if primary >= CURRENT {
+            Self::Idle
+        } else {
+            Self::Work {
+                main: primary == id,
+                permanent: primary == id && d.spec(id).permanent,
+            }
+        }
+    }
+}
 #[derive(Default)]
 struct RoomStats {
     efficiency: f64,
@@ -88,6 +115,7 @@ pub struct Record {
     pub(super) blocked: IndexMap<DeferralKey, Vec<usize>>,
     pending: IndexMap<DeferralKey, usize>,
     operators: Vec<OperatorStats>,
+    duties: Vec<Duty>,
     rooms: [RoomStats; ROOMS],
     outputs: Vec<Room>,
     efficiency_ids: Vec<Room>,
@@ -180,6 +208,11 @@ impl Record {
         if self.revision != Some(p.revision) {
             self.revision = Some(p.revision);
             self.placement = self.placements.insert_full(Placement::capture(p)).0 as u32;
+            // Both confirmation and plan activation advance the revision.
+            // A new plan can change a duty without moving anyone.
+            self.duties.clear();
+            self.duties
+                .extend(p.tracked.iter().map(|&id| Duty::at(d, p, id)));
             for &r in &self.outputs {
                 let mut ids: SmallVec<[Op; 3]> = p.board.occupants(r).collect();
                 ids.sort_by_key(|&n| d.game().id(n));
@@ -207,30 +240,27 @@ impl Record {
         }
         columns.widths.push(p.tracked.len() as u32);
         let moods = columns.moods.last_mut().unwrap();
-        for &id in &p.tracked {
+        debug_assert_eq!(p.tracked.len(), self.duties.len());
+        for (&id, &duty) in p.tracked.iter().zip(&self.duties) {
             let m = p.mood[id];
             moods.push(m);
-            let s = p.positions[id];
             let stat = &mut self.operators[id];
-            if s == NONE {
-                stat.idle += dt
-            } else if p.bed_mask & (1 << s) != 0 || dorm(room(s)) && d.rules.primary[s] < CURRENT {
-                stat.rest += dt
-            } else if d.rules.primary[s] >= CURRENT {
-                stat.idle += dt
-            } else {
-                let main = d.rules.primary[s] == id;
-                if main && d.spec(id).permanent {
-                    stat.permanent += dt
-                }
-                if m <= 0. && derivative[id] <= 0. {
-                    stat.exhausted += dt
-                } else {
-                    stat.work += dt;
-                    if main {
-                        stat.main += dt
+            match duty {
+                Duty::Idle => stat.idle += dt,
+                Duty::Rest => stat.rest += dt,
+                Duty::Work { main, permanent } => {
+                    if permanent {
+                        stat.permanent += dt;
+                    }
+                    if m <= 0. && derivative[id] <= 0. {
+                        stat.exhausted += dt
                     } else {
-                        stat.sub += dt
+                        stat.work += dt;
+                        if main {
+                            stat.main += dt
+                        } else {
+                            stat.sub += dt
+                        }
                     }
                 }
             }
@@ -357,4 +387,27 @@ impl Record {
         };
         legend
     }
+}
+
+#[test]
+fn intervals_keep_exhaustion_live_and_change_duty_on_confirmation() {
+    let plan = std::sync::Arc::new(crate::plan::tests::fixture("21trade-3proviso").unwrap());
+    let d = Data::new(plan.clone());
+    let mut p = Physical::new(&plan);
+    let mut record = Record::new(&plan, Detail::Full);
+    let id = d.game().lookup("令").unwrap();
+    let derivative = vec![0.; plan.game.len()];
+    let eval = [RoomEval::default(); ROOMS];
+    record.interval(&d, &p, &derivative, &eval, 1.);
+    p.mood[id] = 0.;
+    record.interval(&d, &p, &derivative, &eval, 2.);
+    let bed = d.beds[0].position;
+    let r = room(bed);
+    let mut row = p.occupants(r, d.rules.sizes[r]).to_vec();
+    row[bed % WIDTH] = id;
+    p.confirm(&d, r, &mut row);
+    record.interval(&d, &p, &derivative, &eval, 3.);
+    let stat = &record.operators[id];
+    assert_eq!((stat.main, stat.exhausted, stat.rest), (1., 2., 3.));
+    assert_eq!(record.columns.indexes, [0, 0, 1]);
 }

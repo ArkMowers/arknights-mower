@@ -53,6 +53,9 @@ impl<'a> Search<'a> {
     }
 
     fn depend(&mut self, d: &Data, id: Op, g: Group) {
+        if !self.options.urgent {
+            return;
+        }
         if g != 0 {
             if self.changes.contains(&g) || !d.group_resting(g) {
                 return;
@@ -90,6 +93,9 @@ impl<'a> Search<'a> {
     }
 
     fn cover_dependencies(&mut self, d: &Data, id: Op) {
+        if !self.options.urgent {
+            return;
+        }
         let spec = d.spec(id);
         let mut raw = IndexSet::new();
         if spec.multi() {
@@ -372,7 +378,9 @@ impl<'a> Search<'a> {
             }
             return None;
         }
-        if validate(original, &plan, self.members, &self.options) {
+        // Each successful move already projects the complete plan from
+        // original. Validate that exact board before trying another recall.
+        if outcome(original, &plan, self.members, &self.options, Some(&d)) == Some(true) {
             return Some(plan);
         }
         let mut beds: Vec<_> = d.beds.iter().copied().filter(|b| !b.group).collect();
@@ -401,7 +409,7 @@ impl<'a> Search<'a> {
             }
             plan = next;
             d = after;
-            if validate(original, &plan, self.members, &self.options) {
+            if outcome(original, &plan, self.members, &self.options, Some(&d)) == Some(true) {
                 return Some(plan);
             }
         }

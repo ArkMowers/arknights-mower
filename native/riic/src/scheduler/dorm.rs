@@ -24,6 +24,7 @@ mod tests;
 pub use assignment::{
     active_high, assign_group, available_free, average_mood, find_slot, standby_candidates,
 };
+pub(crate) use candidates::card_peers;
 pub use candidates::{Candidates, candidates};
 pub use capacity::{capacity_allows, slot_takable};
 pub use fill::{fill_plan, plan_fill, prepare_fill, protect_dispatch, waiting_reservations};
@@ -216,10 +217,19 @@ impl Data {
         if !self.has(id) {
             return None;
         }
-        let s = self.pos(id);
-        self.beds
-            .iter()
-            .position(|b| b.position == s && self.recovery_bed(b, id))
+        self.recovery_index(self.pos(id), id)
+    }
+
+    pub(super) fn recovery_index(&self, s: Slot, id: Op) -> Option<usize> {
+        let mut indexes = *self.rules.bed_indexes.get(s)?;
+        while indexes != 0 {
+            let i = indexes.trailing_zeros() as usize;
+            if self.recovery_bed(&self.beds[i], id) {
+                return Some(i);
+            }
+            indexes &= indexes - 1;
+        }
+        None
     }
 
     /// replacementExhausted. A single ordinary cover keeps its exemption.

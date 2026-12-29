@@ -178,12 +178,7 @@ impl Simulation {
             return;
         }
         let d = &mut self.data;
-        let others = dorm::candidates(d, OpSet::default(), OpSet::default()).filling;
-        let peers: Vec<_> = others
-            .into_iter()
-            .filter(|&n| n != id && d.has(n))
-            .map(|n| (n, d.obs(n).stamp))
-            .collect();
+        let peers = dorm::card_peers(d, id);
         d.obs_mut(id).fallback = r;
         if peers.is_empty() {
             d.card_peers.shift_remove(&id);
@@ -288,10 +283,15 @@ impl Simulation {
             })
     }
     fn prefer_workshop(&self, r: Room, row: &mut [Op], t: &Task) {
-        if !dorm(r) || !row.contains(&FREE) {
+        let d = &self.data;
+        if !dorm(r)
+            || !row.iter().enumerate().any(|(i, &target)| {
+                let id = d.at(slot(r, i));
+                target == FREE && d.has(id) && d.spec(id).workshop
+            })
+        {
             return;
         }
-        let d = &self.data;
         let mut ordinary: Vec<_> = self
             .free_candidates(r, row, t)
             .into_iter()

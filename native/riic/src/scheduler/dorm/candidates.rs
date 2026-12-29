@@ -19,24 +19,43 @@ pub fn candidates(d: &Data, excluded: OpSet, current: OpSet) -> Candidates {
     select(d, excluded, current, true)
 }
 
-// Without vacancies alphaFill can only replace an occupant with a registered
-// recovery candidate. The public list, including idle peers, is always complete.
-fn select(d: &Data, excluded: OpSet, current: OpSet, filling: bool) -> Candidates {
-    let mut out = Candidates::default();
-    if filling {
-        // The catalog contains one filler for each physical bed.
-        out.full.reserve(4 * super::WIDTH);
-    }
+enum Pool {
+    Recovering,
+    Full,
+    Unknown,
+}
+
+// A card reading only uses the set of eligible peers and their timestamps.
+// Each peer's evidence is independent of the order used for bed selection.
+pub(crate) fn card_peers(d: &Data, selected: Op) -> Vec<(Op, Option<i64>)> {
+    let mut peers = Vec::with_capacity(d.order.len());
+    visit(
+        d,
+        OpSet::default(),
+        OpSet::default(),
+        true,
+        |id, _, _, _, _| {
+            if id != selected && d.has(id) {
+                peers.push((id, d.obs(id).stamp));
+            }
+        },
+    );
+    peers
+}
+
+fn visit(
+    d: &Data,
+    excluded: OpSet,
+    current: OpSet,
+    filling: bool,
+    mut emit: impl FnMut(Op, Pool, u8, Option<f64>, bool),
+) {
     let mut referenced = d.rules.fixed_replacements;
     for &op in &d.rules.followers {
         if op != d.plan.fia {
             referenced.extend(d.replacements(op).iter().copied());
         }
     }
-    let mut levels = [6u8; OpSet::LIMIT];
-    let mut moods = [0.; OpSet::LIMIT];
-    let mut missing = OpSet::default();
-    let mut full = OpSet::default();
     let support = d.at(slot(TRAIN, 0));
     for &id in d.order.iter() {
         if excluded.contains(id) || d.claims.busy.contains(id) || id == support {
@@ -65,32 +84,63 @@ fn select(d: &Data, excluded: OpSet, current: OpSet, filling: bool) -> Candidate
             continue;
         }
         let dynamic = full_at(d, id, mood);
-        levels[id] = tier_with(d, id, Some(&referenced), dynamic);
-        if levels[id] == 7 {
-            continue;
-        }
-        moods[id] = mood.unwrap_or(24.);
-        if dynamic {
-            full.insert(id);
-        }
-        if mood.is_none() {
-            missing.insert(id);
-        }
-        if filler {
-            out.full.push(id);
+        let level = tier_with(d, id, Some(&referenced), dynamic);
+        if level == 7 {
             continue;
         }
         let low = mood.is_some_and(|m| m < s.upper);
-        if !d.has_mood(id) {
-            if low || filling && !s.high() && !s.limit {
-                out.unknown.push(id);
+        let accepts_full = filling && !s.high() && !s.limit;
+        let pool = if filler {
+            Pool::Full
+        } else if !d.has_mood(id) {
+            if !low && !accepts_full {
+                continue;
             }
+            Pool::Unknown
         } else if !d.idle_checked(id) && low {
-            out.recovering.push(id);
-        } else if filling && !s.high() && !s.limit {
-            out.full.push(id);
-        }
+            Pool::Recovering
+        } else if accepts_full {
+            Pool::Full
+        } else {
+            continue;
+        };
+        emit(id, pool, level, mood, dynamic);
     }
+}
+
+// Without vacancies alphaFill can only replace an occupant with a registered
+// recovery candidate. The public list, including idle peers, is always complete.
+fn select(d: &Data, excluded: OpSet, current: OpSet, filling: bool) -> Candidates {
+    let mut out = Candidates::default();
+    if filling {
+        // The catalog contains one filler for each physical bed.
+        out.full.reserve(4 * super::WIDTH);
+    }
+    let mut levels = [6u8; OpSet::LIMIT];
+    let mut moods = [0.; OpSet::LIMIT];
+    let mut missing = OpSet::default();
+    let mut full = OpSet::default();
+    visit(
+        d,
+        excluded,
+        current,
+        filling,
+        |id, pool, level, mood, dynamic| {
+            levels[id] = level;
+            moods[id] = mood.unwrap_or(24.);
+            if dynamic {
+                full.insert(id);
+            }
+            if mood.is_none() {
+                missing.insert(id);
+            }
+            match pool {
+                Pool::Recovering => out.recovering.push(id),
+                Pool::Full => out.full.push(id),
+                Pool::Unknown => out.unknown.push(id),
+            }
+        },
+    );
     // The income simulator always enables mowerDormFillers. The global
     // idle-card search is separate from this list of registered candidates.
     let estimate = |id: Op| (full.contains(id), moods[id], levels[id]);
@@ -285,6 +335,18 @@ fn occupied_beds_use_the_same_recovery_order_as_the_full_list() {
         }
     }
     let all = candidates(&d, OpSet::default(), OpSet::default());
+    let chosen = all.filling[0];
+    let mut peers = card_peers(&d, chosen);
+    let mut expected: Vec<_> = all
+        .filling
+        .iter()
+        .copied()
+        .filter(|&id| id != chosen && d.has(id))
+        .map(|id| (id, d.obs(id).stamp))
+        .collect();
+    peers.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(peers, expected);
     let occupied = select(&d, OpSet::default(), OpSet::default(), false);
     assert!(!all.recovering.is_empty() && !all.estimated_recovering.is_empty());
     assert_eq!(occupied.recovering, all.recovering);

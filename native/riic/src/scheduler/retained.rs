@@ -218,8 +218,12 @@ pub fn off_duty_full(d: &Data) -> OpSet {
             required.extend(recovery::forecast(d, g).required);
         }
     }
-    d.rules
-        .owners
+    let owners = if required.is_empty() {
+        &d.rules.full_rest_owners
+    } else {
+        &d.rules.owners
+    };
+    owners
         .iter()
         .copied()
         .filter(|&id| {

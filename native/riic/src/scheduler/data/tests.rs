@@ -11,6 +11,42 @@ fn all_positions_roundtrip_through_the_preview_column() {
 }
 
 #[test]
+fn bed_index_keeps_the_first_eligible_binding_in_dorm_order() {
+    for name in ["21trade-3proviso", "342-smoke-aroma"] {
+        let mut d = Data::new(Arc::new(fixture(name).unwrap()));
+        let order = d.order.clone();
+        for &id in order.iter() {
+            for s in (slot(DORM, 0)..slot(OUTPUT, 0)).chain([0, NONE]) {
+                d.set_position(id, s);
+                assert_eq!(
+                    d.bed_index(id),
+                    d.beds
+                        .iter()
+                        .position(|bed| bed.position == s && d.recovery_bed(bed, id))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rereading_a_resident_keeps_the_shared_bed_and_its_timer_until_a_move() {
+    let mut d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    let id = d.game().lookup("令").unwrap();
+    let bed = d.beds[0].position;
+    assert!(d.update_detail(id, 12., bed, true, false, false));
+    d.refresh_timer(id, bed, 4 * HOUR, false);
+    let original = d.beds.clone();
+    assert!(original[0].time.is_some());
+    assert!(!d.update_detail(id, 13., bed, true, false, false));
+    assert!(std::ptr::eq(&*d.beds, &*original));
+    d.update_detail(id, 13., d.spec(id).home, true, true, false);
+    assert_eq!(d.beds[0].name, NONE);
+    assert_eq!(d.beds[0].time, None);
+    assert_eq!(original[0].name, id);
+}
+
+#[test]
 fn nested_previews_share_unmodified_columns_and_fork_only_the_changed_page() {
     let mut d = Data::new(Arc::new(fixture("342-smoke-aroma").unwrap()));
     let id = d.order[0];
@@ -25,7 +61,7 @@ fn nested_previews_share_unmodified_columns_and_fork_only_the_changed_page() {
     assert!(std::ptr::eq(&*d.versions, &*trial.versions));
     assert!(std::ptr::eq(&*d.beds, &*trial.beds));
     assert!(std::ptr::eq(&*d.observations, &*trial.observations));
-    assert!(std::ptr::eq(&*d.shifts, &*trial.shifts));
+    assert!(d.shifts.shares_order(&trial.shifts));
     assert!(std::ptr::eq(&*d.full_members, &*trial.full_members));
     assert!(std::ptr::eq(&*d.return_times, &*trial.return_times));
     assert!(std::ptr::eq(&*d.estimates, &*trial.estimates));
@@ -139,10 +175,17 @@ fn shift_lookup_preserves_order_and_distinguishes_inactive_and_unknown_groups() 
     }
     let snapshot = shifts.clone();
     shifts.insert(2, false);
-    assert!(std::ptr::eq(&*snapshot, &*shifts));
+    assert!(snapshot.shares_order(&shifts));
     shifts.insert(2, true);
+    assert!(snapshot.shares_order(&shifts));
     assert_eq!(snapshot.get(&2), Some(&false));
     assert_eq!(shifts.get(&2), Some(&true));
+    shifts.insert(128, true);
+    assert_eq!(snapshot.get(&128), Some(&false));
+    assert_eq!(
+        shifts.transitions().into_iter().collect::<Vec<_>>(),
+        [(128, true), (2, true), (127, false), (0, true)]
+    );
 }
 
 #[test]

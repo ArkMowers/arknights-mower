@@ -127,6 +127,31 @@ fn compiled_departures_match_active_rosters_through_group_and_plan_changes() {
 }
 
 #[test]
+fn shift_preview_keeps_dependencies_and_discards_only_disposable_returns() {
+    let mut d = basic();
+    let n = d.rules.primary[0];
+    let cover = d.replacements(n)[0];
+    let bed = d.beds[0].position;
+    d.set_position(n, bed);
+    d.set_position(cover, 0);
+    d.obs_mut(n).mood = 12.;
+    d.beds[0].name = n;
+    d.beds[0].time = Some(4 * HOUR);
+    let mut pending = vec![Task::new(T::Fia, HOUR)];
+    let mut full = pending.clone();
+    let expected = resting(&mut d.clone(), &mut full, &Options::default()).unwrap();
+    assert!(full.iter().any(|t| t.kind == T::On));
+    let (plan, local) = preview_rest(&mut d.clone(), &pending, &Options::default()).unwrap();
+    assert_eq!(plan, expected);
+    assert!(!local.iter().any(|t| t.kind == T::On));
+
+    pending[0].retained = true;
+    let (_, local) = preview_rest(&mut d, &pending, &Options::default()).unwrap();
+    assert!(local.iter().any(|t| t.id == pending[0].id));
+    assert!(local.iter().any(|t| t.kind == T::On));
+}
+
+#[test]
 fn ordinary_metadata_reaches_the_same_home_return_after_one_pass() {
     let mut d = basic();
     let n = d.rules.primary[0];

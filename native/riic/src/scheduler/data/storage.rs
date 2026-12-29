@@ -170,8 +170,9 @@ impl<const N: usize> From<[(Group, bool); N]> for Transitions {
     }
 }
 
-/// Iteration follows the original insertion order. Two masks distinguish
-/// unknown, active and resting groups on the frequent single-group reads.
+/// Previews change the state of existing groups far more often than they
+/// introduce a new group. Share the registration order, but keep the two
+/// masks in the preview itself. Large group IDs use the ordered value.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ShiftState {
     ordered: Arc<Transitions>,
@@ -180,6 +181,10 @@ pub struct ShiftState {
 }
 
 impl ShiftState {
+    #[cfg(test)]
+    pub(super) fn shares_order(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.ordered, &other.ordered)
+    }
     pub(super) fn covers(&self, groups: Option<u128>) -> bool {
         groups.is_some_and(|mask| self.known & mask == mask)
     }
@@ -205,31 +210,38 @@ impl ShiftState {
         }
         if g < u128::BITS as usize {
             let bit = 1 << g;
+            if old.is_none() {
+                Arc::make_mut(&mut self.ordered).0.push((g, false));
+            }
             self.known |= bit;
             if off {
                 self.resting |= bit;
             } else {
                 self.resting &= !bit;
             }
+        } else {
+            Arc::make_mut(&mut self.ordered).insert(g, off);
         }
-        Arc::make_mut(&mut self.ordered).insert(g, off);
         old
     }
-}
 
-impl Deref for ShiftState {
-    type Target = Transitions;
-
-    fn deref(&self) -> &Transitions {
-        &self.ordered
+    pub fn is_empty(&self) -> bool {
+        self.ordered.is_empty()
     }
-}
 
-impl<'a> IntoIterator for &'a ShiftState {
-    type Item = (&'a Group, &'a bool);
-    type IntoIter = TransitionIter<'a>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
+    pub fn iter(&self) -> impl Iterator<Item = (&Group, &bool)> {
+        self.ordered.iter().map(|(g, large)| {
+            let off = if *g >= u128::BITS as usize {
+                large
+            } else if self.resting & (1 << g) != 0 {
+                &true
+            } else {
+                &false
+            };
+            (g, off)
+        })
+    }
+    pub fn transitions(&self) -> Transitions {
+        self.iter().map(|(&g, &off)| (g, off)).collect()
     }
 }

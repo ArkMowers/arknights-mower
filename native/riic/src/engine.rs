@@ -174,6 +174,7 @@ struct Integrator {
     session_revision: Option<u64>,
     applied: Option<crate::conditions::Selection>,
     evaluated: Option<(u64, u32, [Product; ROOMS])>,
+    band_changed: bool,
     saved: Option<EnergyStep>,
     endpoint: Vec<f64>,
     confirmed: Vec<Op>,
@@ -244,6 +245,7 @@ impl Simulation {
                 session_revision: None,
                 applied: None,
                 evaluated: None,
+                band_changed: false,
                 saved: None,
                 endpoint: vec![0.; n],
                 confirmed: vec![NONE; n],
@@ -348,16 +350,19 @@ impl Simulation {
             self.data.recovery_version,
             self.physical.board.products,
         );
-        if self.integrator.evaluated == Some(key) {
+        let changed = self.integrator.evaluated != Some(key);
+        if !changed && !self.integrator.band_changed {
             return;
         }
+        self.integrator.band_changed = false;
         self.integrator.evaluated = Some(key);
-        self.integrator.derivatives_current = false;
-        self.skills.invalidate_rates();
+        if changed {
+            self.skills.invalidate_rates();
+        }
         let game = &self.plan.game;
         let p = &self.physical;
         self.data.confirmed_targets(&mut self.integrator.confirmed);
-        self.skills.rates(
+        if self.skills.refresh_rates(
             game.book(),
             game,
             &self.plan.layout,
@@ -367,7 +372,9 @@ impl Simulation {
             &self.data.positions,
             &self.data.versions,
             &mut self.diagnostics,
-        );
+        ) {
+            self.integrator.derivatives_current = false;
+        }
     }
     pub fn rate(&mut self, id: Op, r: Room) -> f64 {
         if dorm(r) {

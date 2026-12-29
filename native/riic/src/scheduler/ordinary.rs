@@ -154,7 +154,16 @@ pub fn plan_with(d: &mut Data, q: &mut Vec<Task>, o: &Options) -> Result<(), Str
     let ordinary = metadata::ordinary_fixed_point(d, q);
     metadata::plan(d, q)?;
     let stable = ordinary && metadata::ordinary_fixed_point(d, q);
-    let plan = plan_rest(d, q, o, stable)?;
+    let plan = plan_rest(
+        d,
+        q,
+        o,
+        if stable {
+            Returns::Current
+        } else {
+            Returns::Schedule
+        },
+    )?;
     let moves = reorder(
         d,
         &plan,
@@ -177,7 +186,45 @@ pub fn plan_with(d: &mut Data, q: &mut Vec<Task>, o: &Options) -> Result<(), Str
 }
 
 pub fn resting(d: &mut Data, q: &mut Vec<Task>, o: &Options) -> Result<Arrangement, String> {
-    plan_rest(d, q, o, false)
+    plan_rest(d, q, o, Returns::Schedule)
+}
+
+enum Returns {
+    Current,
+    Schedule,
+    Evidence,
+}
+
+pub(super) fn preview_rest(
+    d: &mut Data,
+    pending: &[Task],
+    o: &Options,
+) -> Result<(Arrangement, Vec<Task>), String> {
+    // A retained task may inspect the full queue during validation. An
+    // outstanding departure or coordination task can reserve a cover.
+    let simple = pending.iter().all(|t| {
+        matches!(
+            t.kind,
+            T::On | T::Release | T::Fia | T::RunOrder | T::Refresh | T::Empty
+        ) && !t.retains()
+            && !t.locked
+            && !t.backup_active
+            && !t.exhaust_support
+            && t.request.is_none()
+            && !t.coordination
+    });
+    let mut local = if simple { Vec::new() } else { pending.to_vec() };
+    let plan = plan_rest(
+        d,
+        &mut local,
+        o,
+        if simple {
+            Returns::Evidence
+        } else {
+            Returns::Schedule
+        },
+    )?;
+    Ok((plan, local))
 }
 
 /// A pending exhaust may become feasible in the return preview. Do not
@@ -261,7 +308,7 @@ fn plan_rest(
     d: &mut Data,
     q: &mut Vec<Task>,
     o: &Options,
-    metadata_current: bool,
+    returns: Returns,
 ) -> Result<Arrangement, String> {
     // Capture the measured moods before the metadata pass. Reservation
     // eligibility is pure. Filtering before the stable sort keeps ties in
@@ -273,8 +320,10 @@ fn plan_rest(
         .copied()
         .filter_map(|id| Some((id, d.candidate_mood(id)?)))
         .collect();
-    if !metadata_current {
-        metadata::plan(d, q)?;
+    match returns {
+        Returns::Current => {}
+        Returns::Schedule => metadata::plan(d, q)?,
+        Returns::Evidence => metadata::preview_evidence(d),
     }
     let mut options = *o;
     protect_due_exhaust(d, q, &mut options);
@@ -424,13 +473,16 @@ pub fn reorder(d: &mut Data, plan: &Arrangement, o: &Options) -> Arrangement {
     let (names, slots) = o.protected(d);
     let protected = |s: Slot, id: Op| names.contains(id) || slots & (1 << s) != 0;
     let assigned: OpSet = plan.names().collect();
-    for b in &mut d.beds {
-        if !b.group && assigned.contains(b.name) && !protected(b.position, b.name) {
-            b.reset();
+    if !assigned.is_empty() {
+        for i in 0..d.beds.len() {
+            let b = d.beds[i];
+            if !b.group && assigned.contains(b.name) && !protected(b.position, b.name) {
+                d.beds[i].reset();
+            }
         }
     }
-    let mut active = Vec::new();
-    let mut inactive = Vec::new();
+    let mut active = smallvec::SmallVec::<[Group; 8]>::new();
+    let mut inactive = smallvec::SmallVec::<[Group; 8]>::new();
     for (g, v) in shared::transitions(d, plan) {
         if v { active.push(g) } else { inactive.push(g) }
     }

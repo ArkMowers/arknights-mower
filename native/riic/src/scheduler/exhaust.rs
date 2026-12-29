@@ -70,6 +70,9 @@ pub fn support(d: &Data, members: &[Op], o: &Options) -> Option<Arrangement> {
         return None;
     }
     let mut search = search::Search::new(d, members, o);
+    if !o.urgent {
+        return search.attempt(&[]);
+    }
     let mut pending = IndexSet::new();
     pending.insert(Vec::new());
     let mut cursor = 0;
@@ -78,7 +81,7 @@ pub fn support(d: &Data, members: &[Op], o: &Options) -> Option<Arrangement> {
         if let Some(plan) = search.attempt(&seeds) {
             return Some(plan);
         }
-        if !o.urgent || coord::urgent_blocked(d, members, o.pending_supporters) {
+        if coord::urgent_blocked(d, members, o.pending_supporters) {
             return None;
         }
         if cursor == 0 && !search.dependencies.is_empty() && !possible(d, members, o) {

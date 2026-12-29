@@ -190,54 +190,65 @@ struct Bands {
     exhausted: u128,
     full_hunters: u32,
     control_boundary: u16,
-    full: u128,
-    tired: u128,
-    fatigue: u128,
-    threshold: u128,
-    below: u128,
+    full: u32,
+    tired: u32,
+    fatigue: u32,
     beds: [Bed; BEDS],
 }
 impl Bands {
     fn capture(v: View, confirmed: &[Op], positions: &[Position], versions: &[u32]) -> Self {
         let mut bands = Self::default();
         for (s, op) in v.board.occupied() {
-            let bit = 1u128 << s;
             let m = v.mood[op];
-            if !dorm(room(s)) && m <= 0. {
-                bands.exhausted |= bit;
+            if !dorm(room(s)) {
+                if m <= 0. {
+                    bands.exhausted |= 1 << s;
+                }
+                if room(s) == CENTRAL && matches!(v.provider(op), Provider::Ling | Provider::Dusk) {
+                    let side = u16::from(m > 12.) + 2 * u16::from((m - 12.).abs() < EPS);
+                    bands.control_boundary |= side << (2 * s);
+                }
+                continue;
             }
+            if v.game.is_filler(op) {
+                continue;
+            }
+            let i = s - slot(DORM, 0);
+            let bit = 1 << i;
             if m >= 24. - EPS {
                 bands.full |= bit;
-                if dorm(room(s)) && v.tag(op, Abyssal) {
-                    bands.full_hunters |= 1 << (s - slot(DORM, 0));
+                if v.tag(op, Abyssal) {
+                    bands.full_hunters |= bit;
                 }
             }
-            if room(s) == CENTRAL && matches!(v.provider(op), Provider::Ling | Provider::Dusk) {
-                let side = u16::from(m > 12.) + 2 * u16::from((m - 12.).abs() < EPS);
-                bands.control_boundary |= side << (2 * s);
-            }
-            if m <= 12. {
-                bands.below |= bit;
-            }
-            if m <= 18. {
+            // Recovery moves upwards. Match the directional adjustment in
+            // morale::physical even for values just below the threshold.
+            if m <= 18. && (m - 18.).abs() >= EPS {
                 bands.tired |= bit;
             }
-            if m <= 20. {
+            if m <= 20. && (m - 20.).abs() >= EPS {
                 bands.fatigue |= bit;
             }
-            if THRESHOLDS.iter().any(|t| (m - t).abs() < EPS) {
-                bands.threshold |= bit;
-            }
-            if dorm(room(s)) && !v.game.is_filler(op) {
-                bands.beds[s - slot(DORM, 0)] = Bed {
-                    slot: positions[op].slot(),
-                    version: versions[op],
-                    confirmed: confirmed.get(op).copied().unwrap_or(NONE),
-                };
-            }
+            bands.beds[i] = Bed {
+                slot: positions[op].slot(),
+                version: versions[op],
+                confirmed: confirmed.get(op).copied().unwrap_or(NONE),
+            };
         }
         bands
     }
+}
+
+// Only a real rate change needs a directionally adjusted mood column.
+// The clock still visits every threshold, including production-only ones.
+fn threshold_slots(v: View) -> u128 {
+    v.board.occupied().fold(0, |mask, (s, op)| {
+        if THRESHOLDS.iter().any(|t| (v.mood[op] - t).abs() < EPS) {
+            mask | (1 << s)
+        } else {
+            mask
+        }
+    })
 }
 #[derive(Clone, Debug)]
 pub(super) struct RateCache {
@@ -280,7 +291,7 @@ impl RateCache {
             if !work {
                 return Update::Refresh {
                     work: false,
-                    thresholds: bands.threshold,
+                    thresholds: threshold_slots(v),
                     auxiliary,
                 };
             }
@@ -301,7 +312,7 @@ impl RateCache {
         }
         Update::Refresh {
             work: true,
-            thresholds: bands.threshold,
+            thresholds: threshold_slots(v),
             auxiliary,
         }
     }
