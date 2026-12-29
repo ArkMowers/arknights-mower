@@ -188,9 +188,11 @@ from arknights_mower.utils.long_task_windows import (
 from arknights_mower.utils.maa_award import (
     AWARD_CHECKS,
     DAILY_REWARDS,
+    MONTHLY_EXCHANGES,
     TICKET_MILESTONES,
     maa_check_done,
 )
+from arknights_mower.utils.maa_backup import MaaCallError
 from arknights_mower.utils.maa_callback import (
     REPORT_REQUEST,
     MaaCallbackLog,
@@ -27114,9 +27116,9 @@ class BaseSchedulerSolver(
 
         inventory, _ = load_inventory_snapshot()
         for task_id, entry in list(tasks.items()):
-            params, rules, plan_stage = entry
+            params, rules = entry
             targets = maa_fight_drop_targets(
-                plan_stage,
+                params["stage"],
                 rules,
                 inventory,
                 self.maa_drop_inventory.accumulated(task_id),
@@ -27127,7 +27129,7 @@ class BaseSchedulerSolver(
             if updated == params:
                 continue
             if self.MAA.set_task_params(task_id, updated):
-                tasks[task_id] = (updated, rules, plan_stage)
+                tasks[task_id] = (updated, rules)
                 if targets["reached"] and params["times"]:
                     logger.info(
                         "%s 库存已达上限，结束该关并继续后续任务",
@@ -27372,9 +27374,10 @@ class BaseSchedulerSolver(
                 targets = maa_fight_drop_targets(stage, rules, inventory)
                 if targets["reached"]:
                     continue
+                # 低级关可能不掉落库存目标材料。绑定上限时保留原关号。
                 fight_stage = (
                     stage.split("-")[0]
-                    if auto_supply and stage in SUPPLY_PRESETS
+                    if auto_supply and stage in SUPPLY_PRESETS and not targets["bound"]
                     else stage
                 )
                 logger.info(
@@ -27404,7 +27407,7 @@ class BaseSchedulerSolver(
                     self, task_id, "Fight", "stage-plan", stage=fight_stage
                 )
                 if targets["bound"] and task_id:
-                    self.maa_inventory_tasks[task_id] = (params, rules, stage)
+                    self.maa_inventory_tasks[task_id] = (params, rules)
                 self.stages.append(fight_stage)
                 logger.info(
                     "MAA 已接受关卡:%s | task_id=%s",
@@ -27463,13 +27466,27 @@ class BaseSchedulerSolver(
                     for key in AWARD_CHECKS
                 },
             }
-            task_id = self.MAA.append_task("Award", params)
+            try:
+                task_id = self.MAA.append_task("Award", params)
+            except MaaCallError as error:
+                if (
+                    error.operation != "append_task"
+                    or error.task_type != "Award"
+                    or not any(params[key] for key in MONTHLY_EXCHANGES)
+                ):
+                    raise
+                logger.warning(
+                    "MAA 拒绝带凭证兑换的领取奖励任务，本次仅领取常规奖励，请更新 MAA 核心和资源",
+                    extra={"log_group": "maa-integration"},
+                )
+                params = {k: v for k, v in params.items() if k not in MONTHLY_EXCHANGES}
+                task_id = self.MAA.append_task("Award", params)
             if params["award"]:
                 remember_maa_activity(self, task_id, "Award", "mission")
             self._remember_maa_daily_task(
                 task_id,
                 "Award",
-                [key for key in AWARD_CHECKS if params[key]],
+                [key for key in AWARD_CHECKS if params.get(key)],
             )
 
     def maybe_switch_expired_activity_plan(self) -> _WeeklyPlanSettings | None:

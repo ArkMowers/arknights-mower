@@ -301,6 +301,34 @@ class MaaMallDiscountCreditTests(unittest.TestCase):
 
 
 class MaaStageInventorySchedulerTests(unittest.TestCase):
+    def test_supply_limits_preserve_numbered_stages_even_when_stock_is_unknown(self):
+        solver = object.__new__(BaseSchedulerSolver)
+        solver.MAA = MagicMock()
+        solver.MAA.get_version.return_value = "v6.24.0-beta.1"
+        solver.MAA.append_task.side_effect = [1, 2]
+        solver.stages = []
+        conf = _conf()
+        conf.maa_weekly_plan[0].stage = ["LS-6", "CA-5"]
+        conf.maa_stage_limit_rules = [
+            {"stage": "LS-6", "items": [{"item_id": "2004", "limit": 10}]},
+            {"stage": "CA-5", "items": [{"item_id": "3303", "limit": 10}]},
+        ]
+        with (
+            patch.object(solver, "maybe_switch_expired_activity_plan"),
+            patch.object(base_schedule.config, "conf", conf),
+            patch.object(base_schedule, "get_server_weekday", return_value=0),
+            patch(
+                "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
+                return_value=({"2004": 0}, None),
+            ),
+        ):
+            solver.append_maa_task("Fight")
+        sent = [call.args[1] for call in solver.MAA.append_task.call_args_list]
+        self.assertEqual([params["stage"] for params in sent], ["LS-6", "CA-5"])
+        self.assertEqual(sent[0]["drops"], {"2004": 10})
+        self.assertEqual(sent[1]["drops"], {})
+        self.assertEqual(set(solver.maa_inventory_tasks), {1, 2})
+
     def test_resource_presets_use_prefixes_only_on_supported_cores(self):
         stages = [
             "CE-6",

@@ -332,3 +332,50 @@ def test_monthly_completion_requires_matching_store_and_submitted_item(scheduler
     assert params["green_ticket_floor2_recruitment_permit"]
     assert params["yellow_ticket_module_data_block"]
     assert not params["signinevent"]
+
+
+def test_rejected_ticket_options_preserve_queued_fight_and_daily_award(
+    scheduler, tmp_path
+):
+    from arknights_mower.utils.maa_backup import VerifiedAsst
+
+    core = MagicMock()
+    core.append_task.side_effect = [1, 0, 2]
+    core.start.return_value = True
+    scheduler.MAA = VerifiedAsst(MagicMock(return_value=core), tmp_path, None)
+    base_schedule.config.conf.maa_green_ticket_floor1 = True
+    assert scheduler.MAA.append_task("Fight", {"stage": "1-7"}) == 1
+    scheduler.append_maa_task("Award")
+    assert scheduler.MAA.start()
+    fight, rejected, accepted = core.append_task.call_args_list
+    assert fight.args[0] == "Fight"
+    assert rejected.args[1]["green_ticket_floor1"]
+    assert accepted.args[1] == {
+        k: v for k, v in rejected.args[1].items() if k not in TICKETS
+    }
+    assert accepted.args[1]["recruit"]
+    callback(
+        scheduler,
+        20002,
+        taskchain="Award",
+        taskid=2,
+        subtask="ProcessTask",
+        details={"task": "MonthlyGreenTicketCompleted"},
+    )
+    callback(scheduler, 10002, taskchain="Award", taskid=2)
+    assert "recruit" in scheduler.maa_daily_completed
+    assert "green_ticket_floor1" not in scheduler.maa_daily_completed
+    scheduler.MAA.stop()
+
+
+@pytest.mark.parametrize("tickets", [False, True])
+def test_rejected_regular_award_still_fails(scheduler, tickets):
+    from arknights_mower.utils.maa_backup import MaaCallError
+
+    base_schedule.config.conf.maa_green_ticket_floor1 = tickets
+    scheduler.MAA.append_task.side_effect = MaaCallError(
+        "append_task", task_type="Award"
+    )
+    with pytest.raises(MaaCallError):
+        scheduler.append_maa_task("Award")
+    assert scheduler.MAA.append_task.call_count == (2 if tickets else 1)
