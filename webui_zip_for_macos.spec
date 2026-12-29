@@ -23,6 +23,7 @@ if str(SPEC_DIR) not in sys.path:
     sys.path.insert(0, str(SPEC_DIR))
 
 from build_assets import build_maa_bridge, get_pyinstaller_common_datas, get_rapidocr_datas
+from scripts.build_macos_manager import build_manager_launcher
 from scripts.prepare_macos_adb import prepare_macos_adb
 
 adb_dir = prepare_macos_adb()
@@ -203,7 +204,11 @@ app = BUNDLE(
     icon="logo.icns",
     bundle_identifier="com.arkmowers.arknights-mower",
     info_plist={
+        # PyInstaller 默认取排序后的首个可执行文件，manager 排在 mower 前面。
+        "CFBundleExecutable": "mower",
         "NSHighResolutionCapable": True,
         "CFBundleDisplayName": "arknights-mower",
     },
 )
+
+build_manager_launcher(DISTPATH)

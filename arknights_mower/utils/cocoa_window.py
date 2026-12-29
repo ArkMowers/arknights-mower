@@ -4,6 +4,8 @@ from arknights_mower.utils.log import logger
 
 _UI_TIMEOUT = 2.0
 _DRAG_DISTANCE = 4
+# WindowTitlebar.vue centers the mark's 14 pt circle in the 36 pt titlebar.
+_BRAND_CENTER_FROM_TOP = 6 + 24 / 2
 
 
 def _load_cocoa():
@@ -140,13 +142,27 @@ class CocoaWindow:
                 )
                 self._observers.append(observer)
                 self._state = self._get_state_on_ui()
-                self._layout_native_controls()
                 for button in (
                     appkit.NSWindowCloseButton,
                     appkit.NSWindowMiniaturizeButton,
                     appkit.NSWindowZoomButton,
                 ):
                     self._native.standardWindowButton_(button).setHidden_(False)
+                self._layout_native_controls()
+                # AppKit can reset the titlebar after showing the window without
+                # resizing the window itself.
+                container = (
+                    self._native.standardWindowButton_(appkit.NSWindowCloseButton)
+                    .superview()
+                    .superview()
+                )
+                observer = center.addObserverForName_object_queue_usingBlock_(
+                    appkit.NSViewFrameDidChangeNotification,
+                    container,
+                    None,
+                    self._schedule_controls_layout,
+                )
+                self._observers.append(observer)
             except Exception:
                 self._cleanup_on_ui()
                 raise
@@ -176,7 +192,12 @@ class CocoaWindow:
             )
         _, left, top, _ = self._titlebar_origin
         restore_y = height - frame.size.height - top
-        container.setFrameOrigin_((left + 4, restore_y - 6))
+        # AppKit can change the button inset independently of the titlebar height.
+        rect = button.convertRect_toView_(button.bounds(), None)
+        center_y = rect.origin.y + rect.size.height / 2
+        offset = height - _BRAND_CENTER_FROM_TOP - center_y
+        if frame.origin.x != left + 4 or offset:
+            container.setFrameOrigin_((left + 4, frame.origin.y + offset))
         self._titlebar_origin = container, left, top, restore_y
 
     def _get_state_on_ui(self):
@@ -208,22 +229,29 @@ class CocoaWindow:
 
         return self._on_ui(sample_on_ui)
 
+    def _schedule_controls_layout(self, _notification=None):
+        if self._disposed or self._controls_layout_pending:
+            return
+
+        def after_layout():
+            try:
+                self._layout_native_controls()
+            except Exception:
+                logger.exception("Unable to position Cocoa window controls")
+                self._recover_native_decorations()
+            finally:
+                self._controls_layout_pending = False
+
+        self._controls_layout_pending = True
+        self._dependencies[2].callAfter(after_layout)
+
     def _native_state_changed(self, _notification=None):
         if self._disposed:
             return
         try:
-            if not self._controls_layout_pending:
-                self._controls_layout_pending = True
-
-                def after_layout():
-                    self._controls_layout_pending = False
-                    try:
-                        self._layout_native_controls()
-                    except Exception:
-                        logger.exception("Unable to position Cocoa window controls")
-                        self._recover_native_decorations()
-
-                self._dependencies[2].callAfter(after_layout)
+            # AppKit has reset the titlebar by didResize. Reposition it before
+            # this frame is displayed, even while the run loop tracks a drag.
+            self._layout_native_controls()
             state = self._get_state_on_ui()
             if state == "normal" and not self._changing_frame:
                 self._normal_frame = _rectangle(self._native.frame())

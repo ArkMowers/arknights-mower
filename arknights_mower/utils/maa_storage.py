@@ -39,7 +39,8 @@ def load_options(target):
     root = storage_root(target)
     cache = prepare_cache(target)
     user = root / "user"
-    cache.mkdir(parents=True, exist_ok=True)
+    # MaaCore checks this directory even before the first incremental download.
+    (cache / "resource").mkdir(parents=True, exist_ok=True)
     from arknights_mower.utils import config
 
     if getattr(config.conf, "maa_growth_enabled", False):

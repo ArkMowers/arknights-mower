@@ -1,12 +1,14 @@
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import Future
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from arknights_mower.utils.maa_check import (
     MAA_CHECK_SCRIPT,
@@ -178,7 +180,10 @@ class TestMaaCheck(unittest.TestCase):
             (
                 False,
                 None,
-                {"status": "connection_failed", "message": "连接失败，请检查MAA日志！"},
+                {
+                    "status": "connection_failed",
+                    "message": "MAA 连接失败，请检查设备连接和 MAA 连接配置。",
+                },
             ),
             (
                 None,
@@ -195,12 +200,17 @@ class TestMaaCheck(unittest.TestCase):
                     instance.get_version.return_value = "v6.test"
                     instance.connect.return_value = connected
                     instance.connect.side_effect = error
-                    with patch.dict(
-                        sys.modules,
-                        {
-                            "asst": SimpleNamespace(),
-                            "asst.asst": SimpleNamespace(Asst=asst),
-                        },
+                    with (
+                        patch(
+                            "arknights_mower.utils.device.adb_client.server.guard_adb"
+                        ) as guard,
+                        patch.dict(
+                            sys.modules,
+                            {
+                                "asst": SimpleNamespace(),
+                                "asst.asst": SimpleNamespace(Asst=asst),
+                            },
+                        ),
                     ):
                         self.assertEqual(run_worker(mode, params), expected)
                     asst.load.assert_called_once_with(
@@ -208,10 +218,147 @@ class TestMaaCheck(unittest.TestCase):
                         incremental_path=storage_root("/MAA") / "cache",
                         user_dir=storage_root("/MAA") / "user",
                     )
-                    instance.set_instance_option.assert_called_once_with(2, "maatouch")
+                    guard.assert_called_once_with("sdk-adb", timeout=10)
+                    self.assertEqual(
+                        instance.set_instance_option.call_args_list,
+                        [call(2, "maatouch"), call(4, "0"), call(5, "0")],
+                    )
                     instance.connect.assert_called_once_with(
                         "sdk-adb", "bound-device", "General"
                     )
+
+    def test_idle_mumu_pro_check_follows_only_the_bound_vm_and_current_adb(self):
+        from arknights_mower.utils.config.conf import Conf
+        from arknights_mower.utils.device.mumu_pro import MuMuProController
+        from arknights_mower.utils.device.preflight_io import ProductionPreflightIO
+        from arknights_mower.utils.device.session import InstanceObservation
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            app = root / "MuMuPlayer.app"
+            adb = app / "Contents/MacOS/MuMuEmulator.app/Contents/MacOS/tools/adb"
+            conf = Conf(
+                maa_conn_preset="CompatMac",
+                device={
+                    "preset_id": "macos.mumu_pro",
+                    "installation_path": str(app),
+                    "instance_id": "2",
+                    "topology_fingerprint": "bound-vm",
+                    "last_serial": "127.0.0.1:1111",
+                    "adb_path": str(root / "old/adb"),
+                },
+            )
+            sdk = MagicMock()
+            sdk.return_value.get_version.return_value = "v6.test"
+            with (
+                patch("arknights_mower.utils.path._data_dir", root),
+                patch("arknights_mower.utils.maa_check.config.conf", conf),
+                patch.dict(sys.modules, {"asst.asst": SimpleNamespace(Asst=sdk)}),
+                patch.object(MuMuProController, "inspect", autospec=True) as inspect,
+                patch.object(
+                    ProductionPreflightIO,
+                    "validate_adb",
+                    side_effect=lambda path: path == str(adb),
+                ),
+                patch(
+                    "arknights_mower.utils.device.adb_client.server.guard_adb"
+                ) as guard,
+            ):
+                params = json.loads(maa_check_command(maa_check_params())[-1])
+                inspect.return_value = InstanceObservation("running", "127.0.0.1:2222")
+                self.assertEqual(run_maa_check(params)["status"], "success")
+                self.assertEqual(inspect.call_args.args[1].instance_id, "2")
+                self.assertEqual(
+                    inspect.call_args.args[1].topology_fingerprint, "bound-vm"
+                )
+                guard.assert_called_once_with(str(adb), timeout=10)
+                sdk.return_value.connect.assert_called_once_with(
+                    str(adb), "127.0.0.1:2222", "CompatMac"
+                )
+                inspect.return_value = InstanceObservation("stopped")
+                self.assertEqual(run_maa_check(params)["status"], "error")
+                inspect.side_effect = ValueError("实例文件已变化")
+                self.assertIn("实例文件已变化", run_maa_check(params)["message"])
+                self.assertEqual(sdk.return_value.connect.call_count, 1)
+                self.assertEqual(conf.adb, "127.0.0.1:1111")
+                conf.device.topology_fingerprint = ""
+                manual = maa_check_params()
+                self.assertEqual(run_maa_check(manual)["status"], "success")
+                sdk.return_value.connect.assert_called_with(
+                    str(adb), "127.0.0.1:1111", "CompatMac"
+                )
+                device = SimpleNamespace(
+                    client=SimpleNamespace(device_id="active", adb_bin="active-adb")
+                )
+                self.assertNotIn("mumu_pro", maa_check_params(device=device))
+
+    def test_failed_check_reports_core_reason_and_existing_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "Application Support"
+            log = root / "user/debug/asst.log"
+            log.parent.mkdir(parents=True)
+            log.touch()
+            params = {
+                "maa_path": str(root / "MAA"),
+                "load_options": {"user_dir": str(root / "user")},
+                "maa_adb_path": "sdk-adb",
+                "adb": "bound-device",
+                "maa_conn_preset": "CompatMac",
+                "maa_touch_option": "maatouch",
+            }
+            sdk = MagicMock()
+            sdk.CallBackType.side_effect = lambda callback: callback
+
+            def reject(*args):
+                send = sdk.call_args.kwargs["callback"]
+                send(2, b'{"what":"ConnectFailed","why":"device not found"}', None)
+                return False
+
+            sdk.return_value.connect.side_effect = reject
+            with (
+                patch.dict(sys.modules, {"asst.asst": SimpleNamespace(Asst=sdk)}),
+                patch(
+                    "arknights_mower.utils.device.adb_client.server.guard_adb"
+                ) as guard,
+            ):
+                result = run_maa_check(params)
+                self.assertEqual(result["status"], "connection_failed")
+                self.assertIn("device not found", result["message"])
+                self.assertIn(str(log), result["message"])
+                guard.side_effect = RuntimeError("ADB 版本不一致")
+                self.assertIn("ADB 版本不一致", run_maa_check(params)["message"])
+                sdk.return_value.connect.assert_called_once()
+
+    def test_check_logs_outcome_once_in_parent(self):
+        import server
+
+        for status in ("success", "connection_failed", "timeout"):
+            result = Future()
+            output = json.dumps({"status": status, "message": "MAA 测试结果"})
+            with (
+                self.subTest(status=status),
+                patch.object(server, "run_command") as run,
+                self.assertLogs(server.logger, level="INFO") as logs,
+            ):
+                if status == "timeout":
+                    run.side_effect = subprocess.TimeoutExpired("mower", 30)
+                else:
+                    run.return_value = subprocess.CompletedProcess([], 0, output, "")
+                server._run_maa_connectivity_check(["mower"], result)
+            self.assertEqual(result.result()["status"], status)
+            self.assertEqual(len(logs.records), 1)
+            self.assertEqual(logs.records[0].log_group, "maa-runtime")
+            self.assertIn(result.result()["message"], logs.output[0])
+
+    def test_manager_uses_sibling_mower_for_frozen_version_check(self):
+        with (
+            patch("arknights_mower.utils.maa_check.frozen", return_value=True),
+            patch.object(sys, "executable", str(Path("Contents/MacOS/manager"))),
+        ):
+            command = maa_check_command({"version_only": True})
+        self.assertEqual(
+            command[:2], [str(Path("Contents/MacOS/mower")), "--maa-check-worker"]
+        )
 
     def test_abnormal_process_exit_is_not_reported_as_connection_failure(self):
         result = parse_maa_check_output("", "  <no Python frame>\n", 1)
@@ -296,6 +443,8 @@ class TestMaaCheck(unittest.TestCase):
             }
         )
         self.assertEqual(result["status"], "error")
+        self.assertIn("Python", result["message"])
+        self.assertIn("安装", result["message"])
         # The MAA dir is only needed to load `asst`; it must not leak onto the
         # shared sys.path of a process that keeps running (e.g. the test runner).
         self.assertEqual(sys.path, before)

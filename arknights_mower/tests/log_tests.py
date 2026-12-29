@@ -67,6 +67,16 @@ class LogFileHandlerTest(MultiProcessLogTestBase):
         self.assertEqual(log.fhlr.backupCount, RUNTIME_LOG_RETENTION_HOURS)
         self.assertEqual(log.fhlr.interval, 3600)
 
+    def test_manager_uses_separate_rotating_log(self):
+        log.init_file_logging(manager=True)
+        log.logger.info("设备连接测试通过")
+        directory = Path(self._tmp) / "log"
+        self.assertIn(
+            "设备连接测试通过", (directory / "manager.log").read_text(encoding="utf-8")
+        )
+        self.assertFalse((directory / "runtime.log").exists())
+        self.assertIsNone(log.get_screenshot_store())
+
     def test_existing_error_archives_start_hourly_cleanup(self):
         errors = path.get_path("@app/screenshot") / "errors"
         errors.mkdir(parents=True)

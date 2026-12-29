@@ -764,13 +764,18 @@ jobs:
           mkdir -p "${MOWER_DATA_DIR}"
           python - <<'PYEOF'
           import os
+          import plistlib
           import signal
           import subprocess
           import time
           from pathlib import Path
 
           def smoke(executable, seconds, require_ready=False):
-              binary = f"./mower.app/Contents/MacOS/{executable}"
+              bundle = Path("dist") / f"{executable}.app"
+              with (bundle / "Contents/Info.plist").open("rb") as stream:
+                  if plistlib.load(stream).get("CFBundleExecutable") != executable:
+                      raise SystemExit(f"::error::{bundle} 默认入口必须是 {executable}")
+              binary = f"./{executable}.app/Contents/MacOS/{executable}"
               env = os.environ.copy()
               ready_file = Path(env["MOWER_DATA_DIR"]) / f"{executable}.ready"
               ready_file.unlink(missing_ok=True)
@@ -808,10 +813,9 @@ jobs:
                           pass
                       process.wait(timeout=10)
 
-          # manager 是 Info.plist 中双击 .app 时真正执行的入口；mower 是其拉起的
-          # 主程序。两者都要冒烟，避免只测内部二进制却漏掉默认入口。
-          smoke("manager", 30, require_ready=True)
+          # 双击 .app 应直接进入单实例，多开管理器仍可单独启动。
           smoke("mower", 20)
+          smoke("manager", 30, require_ready=True)
           PYEOF
 
       - name: Verify app bundle after smoke launch
@@ -826,6 +830,7 @@ jobs:
           done
 
           python scripts/check_macos_app.py dist/mower.app --arch ${{ matrix.macho }}
+          python scripts/check_macos_app.py dist/manager.app --arch ${{ matrix.macho }}
           dist/mower.app/Contents/Frameworks/platform-tools/adb version
 
       - name: Package into DMG
@@ -834,16 +839,26 @@ jobs:
 
           version="${{ needs.prepare.outputs.version }}"
           dmg_path="dist/arknights-mower_${version}_macos_${{ matrix.arch }}.dmg"
-          dmg_root="$(mktemp -d "${RUNNER_TEMP}/mower-dmg.XXXXXX")"
+          work="$(mktemp -d "${RUNNER_TEMP}/mower-dmg.XXXXXX")"
+          dmg_root="${work}/root"
+          apps="${dmg_root}/arknights_mower"
+          mkdir -p "${apps}" "${work}/mount"
 
-          ditto dist/mower.app "${dmg_root}/mower.app"
+          ditto dist/mower.app "${apps}/mower.app"
+          ditto dist/manager.app "${apps}/manager.app"
           ln -s /Applications "${dmg_root}/Applications"
+          # 已发布的更新器从镜像根目录读取 mower.app。-srcfolder 不保留链接的隐藏标记。
+          ln -s arknights_mower/mower.app "${dmg_root}/mower.app"
           hdiutil create \
             -volname "arknights-mower ${version}" \
             -srcfolder "${dmg_root}" \
-            -ov \
-            -format UDZO \
-            "${dmg_path}"
+            -format UDRW "${work}/staging.dmg"
+          hdiutil attach -nobrowse -mountpoint "${work}/mount" "${work}/staging.dmg"
+          trap 'hdiutil detach "${work}/mount"' EXIT
+          chflags -h hidden "${work}/mount/mower.app"
+          hdiutil detach "${work}/mount"
+          trap - EXIT
+          hdiutil convert "${work}/staging.dmg" -ov -format UDZO -o "${dmg_path}"
           hdiutil verify "${dmg_path}"
 
       - name: Upload artifact

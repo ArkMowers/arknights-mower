@@ -567,6 +567,9 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
         )
         smoke_run = smoke_step["run"]
         self.assertIn('cwd="dist"', smoke_run)
+        self.assertIn('f"./{executable}.app/Contents/MacOS/{executable}"', smoke_run)
+        self.assertIn("Contents/Info.plist", smoke_run)
+        self.assertIn('get("CFBundleExecutable") != executable', smoke_run)
         self.assertIn('smoke("manager", 30, require_ready=True)', smoke_run)
         self.assertIn('env["MOWER_SMOKE_READY_FILE"]', smoke_run)
         self.assertIn("not ready_file.is_file()", smoke_run)
@@ -576,13 +579,21 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("check_macos_app.py", verify_run)
         self.assertIn("${{ matrix.macho }}", verify_run)
         self.assertIn("dist/mower.app", verify_run)
+        self.assertIn("dist/manager.app", verify_run)
         self.assertNotIn("dist/mower/mower.app", verify_run)
         self.assertIn("config log screenshot tmp instances.json", verify_run)
 
         package_run = job["steps"][package]["run"]
-        self.assertIn('ditto dist/mower.app "${dmg_root}/mower.app"', package_run)
+        self.assertIn('apps="${dmg_root}/arknights_mower"', package_run)
+        self.assertIn('ditto dist/manager.app "${apps}/manager.app"', package_run)
+        self.assertIn('ditto dist/mower.app "${apps}/mower.app"', package_run)
         self.assertIn('ln -s /Applications "${dmg_root}/Applications"', package_run)
-        self.assertIn("hdiutil create", package_run)
+        self.assertIn(
+            'ln -s arknights_mower/mower.app "${dmg_root}/mower.app"', package_run
+        )
+        hide = package_run.index('chflags -h hidden "${work}/mount/mower.app"')
+        self.assertLess(package_run.index("hdiutil attach"), hide)
+        self.assertLess(hide, package_run.index("hdiutil convert"))
         self.assertIn("hdiutil verify", package_run)
 
         upload_path = job["steps"][upload]["with"]["path"]

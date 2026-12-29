@@ -104,7 +104,7 @@ Linux 独立包仍依赖宿主提供兼容的 glibc、二维码识别及 GTK/Web
 
    spec 调用 `prepare_macos_adb` 准备经过摘要校验的 Platform Tools；首次构建需要可以下载对应资源。
 
-3. 检查 `dist/mower.app`，并验证主程序与多开管理器可以打开。
+3. 双击 `dist/mower.app`，确认打开单实例窗口。双击同目录的 `dist/manager.app`，确认多开管理器显示实例列表。
 
 本地 `.app` 使用 PyInstaller ad-hoc 签名，不包含 Developer ID 签名或 Apple 公证；系统信任和宿主依赖见 [签名与系统依赖](../../doc/release-platforms.md#签名与系统依赖)。这里的命令生成本地应用，Release 的 DMG、归档和校验清单由发布流水线处理。
 

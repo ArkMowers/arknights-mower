@@ -143,7 +143,61 @@ def _show_windows_folder(owner, directory, title):
         return ctypes.wstring_at(name)
 
 
-def choose_directory(window, directory="", title="选择文件夹"):
+def choose_macos_directory(directory, title, *, simulator=False):
+    # Both desktop callers dispatch from worker threads to the Cocoa main thread.
+    from concurrent.futures import Future
+
+    from AppKit import NSModalResponseOK, NSOpenPanel
+    from Foundation import NSURL, NSThread
+    from PyObjCTools import AppHelper
+
+    result = Future()
+
+    def show():
+        try:
+            panel = NSOpenPanel.openPanel()
+            panel.setTitle_(title)
+            panel.setCanChooseFiles_(simulator)
+            panel.setCanChooseDirectories_(True)
+            panel.setAllowsMultipleSelection_(False)
+            panel.setCanCreateDirectories_(not simulator)
+            initial = directory
+            if simulator:
+                # Cocoa treats application bundles as files in the open panel.
+                panel.setTreatsFilePackagesAsDirectories_(False)
+                try:
+                    from UniformTypeIdentifiers import UTTypeApplicationBundle
+
+                    set_types = panel.setAllowedContentTypes_
+                except (ImportError, AttributeError):
+                    panel.setAllowedFileTypes_(["app"])
+                else:
+                    set_types([UTTypeApplicationBundle])
+                if directory and Path(directory).suffix.lower() == ".app":
+                    initial = str(Path(directory).parent)
+                if not initial or not Path(initial).is_dir():
+                    initial = "/Applications"
+            if initial and Path(initial).is_dir():
+                panel.setDirectoryURL_(NSURL.fileURLWithPath_(initial))
+            folder = (
+                str(panel.URL().path())
+                if panel.runModal() == NSModalResponseOK
+                else None
+            )
+            result.set_result(folder)
+        except Exception as error:
+            result.set_exception(error)
+
+    if NSThread.isMainThread():
+        show()
+    else:
+        AppHelper.callAfter(show)
+    return result.result()
+
+
+def choose_directory(window, directory="", title="选择文件夹", *, simulator=False):
+    if sys.platform == "darwin" and simulator:
+        return choose_macos_directory(directory, title, simulator=True)
     if sys.platform != "win32":
         import webview
 

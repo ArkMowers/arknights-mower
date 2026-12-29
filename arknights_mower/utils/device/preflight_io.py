@@ -159,7 +159,10 @@ class ProductionPreflightIO:
             "windows.nox": ("nox_adb.exe", "bin/nox_adb.exe", "adb.exe"),
             "windows.bluestacks5": ("HD-Adb.exe",),
             "macos.bluestacks_air": ("Contents/MacOS/hd-adb",),
-            "macos.mumu_pro": ("Contents/MacOS/adb",),
+            "macos.mumu_pro": (
+                "Contents/MacOS/adb",
+                "Contents/MacOS/MuMuEmulator.app/Contents/MacOS/tools/adb",
+            ),
             "macos.avd": ("platform-tools/adb",),
             "linux.avd": ("platform-tools/adb",),
             "linux.genymotion": ("tools/adb",),

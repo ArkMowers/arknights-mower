@@ -597,11 +597,16 @@ def webview_window(
                 result = window.create_file_dialog(
                     dialog_type=webview.FileDialog.OPEN,
                 )
-            elif msg == "folder":
+            elif msg in ("folder", "simulator_folder"):
                 from arknights_mower.utils.folder_dialog import choose_directory
 
                 try:
-                    result = choose_directory(window)
+                    if msg == "simulator_folder":
+                        result = choose_directory(
+                            window, title="选择模拟器安装目录", simulator=True
+                        )
+                    else:
+                        result = choose_directory(window)
                 except Exception:
                     from arknights_mower.utils.log import logger
 

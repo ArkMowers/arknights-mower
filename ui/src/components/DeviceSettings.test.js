@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, reactive } from 'vue'
 import { createDeviceConnectionNavigation } from '@/composables/deviceConnectionNavigation'
 import DeviceSettings from './DeviceSettings.vue'
+import axios from 'axios'
 
 const state = vi.hoisted(() => ({
   mounted: [],
@@ -54,6 +55,29 @@ beforeEach(() => {
   scope.run(() => {
     component = DeviceSettings.setup({}, { expose: () => {} })
   })
+})
+
+it('selects the simulator bundle as a draft and preserves it on cancellation', async () => {
+  const get = vi
+    .spyOn(axios, 'get')
+    .mockResolvedValueOnce({ data: '/Applications/MuMuPlayer.app' })
+    .mockResolvedValueOnce({ data: '' })
+  try {
+    component.draft.value = {
+      ...state.config.device_profile,
+      preset_id: 'macos.mumu_pro',
+      last_serial: 'old'
+    }
+    await component.browsePath('installation_path')
+    expect(get).toHaveBeenCalledWith(expect.stringContaining('/dialog/folder?purpose=simulator'))
+    expect(component.draft.value.installation_path).toBe('/Applications/MuMuPlayer.app')
+    expect(component.draft.value.last_serial).toBe('')
+    await component.browsePath('installation_path')
+    expect(component.draft.value.installation_path).toBe('/Applications/MuMuPlayer.app')
+    expect(state.config.save_config).not.toHaveBeenCalled()
+  } finally {
+    get.mockRestore()
+  }
 })
 
 it('confirms the risks before keeping MuMu control with a manual address', () => {

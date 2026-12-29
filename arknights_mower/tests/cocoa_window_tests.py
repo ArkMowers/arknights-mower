@@ -29,6 +29,7 @@ class NativeWindow:
         for name in (0, 1, 2):
             button = Mock()
             button.superview.return_value = parent
+            button.convertRect_toView_.return_value = rectangle(9, 579, 14, 14)
             self.buttons[name] = button
         self.setTitlebarAppearsTransparent_ = Mock()
         self.setTitleVisibility_ = Mock()
@@ -116,6 +117,7 @@ class CocoaWindowTests(unittest.TestCase):
             NSLeftMouseDragged=11,
             NSLeftMouseUp=12,
             NSWindowDidResizeNotification="resize",
+            NSViewFrameDidChangeNotification="titlebar_frame",
             NSWindowDidMoveNotification="move",
             NSWindowDidMiniaturizeNotification="minimize",
             NSWindowDidDeminiaturizeNotification="restore",
@@ -196,7 +198,7 @@ class CocoaWindowTests(unittest.TestCase):
     def test_install_keeps_the_system_traffic_lights_and_their_native_actions(self):
         self.adapter.install()
         self.assertEqual(self.adapter.capabilities["controls"], "native")
-        self.native.titlebar_container.setFrameOrigin_.assert_called_with((4, 566))
+        self.native.titlebar_container.setFrameOrigin_.assert_called_with((4, 568))
         for button in self.native.buttons.values():
             button.setFrameOrigin_.assert_not_called()
             button.setFrameSize_.assert_not_called()
@@ -204,20 +206,46 @@ class CocoaWindowTests(unittest.TestCase):
             button.setAction_.assert_not_called()
             button.setTarget_.assert_not_called()
 
-    def test_resize_places_controls_after_appkit_layout_and_coalesces_notifications(
-        self,
-    ):
+    def test_native_controls_stay_centered_on_the_mower_mark_after_relayout(self):
+        container = self.native.titlebar_container
+        button = self.native.buttons[0]
+        container.frame.return_value = rectangle(0, 568, 900, 32)
+        button.convertRect_toView_.return_value = rectangle(9, 577, 14, 14)
+        self.adapter.install()
+        container.setFrameOrigin_.assert_called_once_with((4, 566))
+        container.frame.return_value = rectangle(4, 566, 900, 32)
+        button.convertRect_toView_.return_value = rectangle(13, 575, 14, 14)
+        self.emit("resize")
+        self.drain()
+        container.setFrameOrigin_.assert_called_once_with((4, 566))
+
+    def test_appkit_can_reset_the_titlebar_without_a_window_resize(self):
         self.adapter.install()
         container = self.native.titlebar_container
         container.setFrameOrigin_.reset_mock()
-        self.emit("resize")
-        self.emit("move")
-        container.setFrameOrigin_.assert_not_called()
+        _, observed, _, notify = next(
+            item for item in self.observers if item[0] == "titlebar_frame"
+        )
+        self.assertIs(observed, container)
+        container.setFrameOrigin_.side_effect = lambda point: notify(None)
+        notify(None)
+        notify(None)
         self.assertEqual(len(self.pending), 1)
-        # AppKit can change the titlebar container during its layout pass.
-        container.frame.return_value = rectangle(0, 570, 900, 30)
         self.drain()
-        container.setFrameOrigin_.assert_called_once_with((4, 564))
+        container.setFrameOrigin_.assert_called_once_with((4, 568))
+
+    def test_resize_aligns_buttons_before_the_next_run_loop_turn(self):
+        self.adapter.install()
+        container = self.native.titlebar_container
+        for height in (601, 612, 640, 629, 600):
+            self.native.geometry = rectangle(0, 0, 900, height)
+            container.frame.return_value = rectangle(0, height - 32, 900, 32)
+            self.native.buttons[0].convertRect_toView_.return_value = rectangle(
+                9, height - 23, 14, 14
+            )
+            container.setFrameOrigin_.reset_mock()
+            self.emit("resize")
+            container.setFrameOrigin_.assert_called_once_with((4, height - 34))
 
     def test_native_zoom_is_maximized_and_restore_uses_the_system_zoom_action(self):
         self.adapter.install()
@@ -444,7 +472,7 @@ class CocoaWindowTests(unittest.TestCase):
         self.assertEqual(self.removed_monitors, [])
         self.drain()
         self.assertEqual(self.removed_monitors, self.monitors)
-        self.assertEqual(len(self.removed_observers), 7)
+        self.assertEqual(len(self.removed_observers), 8)
 
     def test_fallback_restores_native_buttons_and_only_disables_this_adapter(self):
         self.adapter.install()

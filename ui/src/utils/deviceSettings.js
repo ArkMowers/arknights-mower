@@ -464,7 +464,7 @@ const presetPlaceholders = {
   'macos.mumu_pro': {
     installation_path: '例如：/Applications/MuMuPlayer.app',
     manager_path: '例如：/Applications/MuMuPlayer.app/Contents/MacOS/mumutool',
-    adb_path: '例如：/Applications/MuMuPlayer.app/Contents/MacOS/adb',
+    adb_path: '例如：@internal/platform-tools/adb',
     instance_id: '0',
     instance_name: '选填',
     last_serial: '例如：127.0.0.1:16384'

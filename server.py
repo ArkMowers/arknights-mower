@@ -618,8 +618,12 @@ def _run_maa_connectivity_check(command, result, preview_command=None):
     except subprocess.TimeoutExpired:
         verdict = maa_check_timeout_result(MAA_CHECK_TIMEOUT)
     except Exception as exc:
-        logger.exception("MAA 连通性测试失败")
+        logger.debug("MAA 连通性测试进程异常", exc_info=True)
         verdict = {"status": "error", "message": f"MAA 连通性测试失败：{exc}"}
+    report = logger.info if verdict["status"] == "success" else logger.error
+    report(
+        "MAA 连接测试结果：%s", verdict["message"], extra={"log_group": "maa-runtime"}
+    )
     result.set_result(verdict)
 
 
@@ -1614,9 +1618,11 @@ def device_preflight(provider=None):
                     confirmed_instance=payload["confirmed_instance"],
                     confirmed_package=confirmed,
                 ).to_dict()
-            return device_control.preflight(
+            result = device_control.preflight(
                 configuration, confirmed_package=confirmed
-            ).to_dict()
+            )
+            managed_device.log_connection_test(result)
+            return result.to_dict()
     except mumu_windows.ElevationError as exc:
         return {"message": str(exc)}, 409
     except MowerExit:
@@ -3467,6 +3473,8 @@ def open_file_dialog():
 @app.route("/dialog/folder")
 @require_token
 def open_folder_dialog():
+    if sys.platform == "darwin" and request.args.get("purpose") == "simulator":
+        return conn_send("simulator_folder")
     return conn_send("folder")
 
 

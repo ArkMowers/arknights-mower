@@ -287,6 +287,42 @@ class ManagerFolderDialogTests(unittest.TestCase):
             dialog_type=FileDialog.FOLDER, directory="/data"
         )
 
+    def test_macos_simulator_picker_accepts_app_in_both_manager_editors(self):
+        panel = mock.Mock()
+        panel.runModal.side_effect = [1, 0]
+        bundle = "/Applications/MuMuPlayer.app"
+        app_type = object()
+        panel.URL.return_value.path.return_value = bundle
+        modules = {
+            "UniformTypeIdentifiers": SimpleNamespace(UTTypeApplicationBundle=app_type),
+            "AppKit": SimpleNamespace(
+                NSModalResponseOK=1,
+                NSOpenPanel=SimpleNamespace(openPanel=lambda: panel),
+            ),
+            "Foundation": SimpleNamespace(
+                NSThread=SimpleNamespace(isMainThread=lambda: True), NSURL=mock.Mock()
+            ),
+            "PyObjCTools": SimpleNamespace(AppHelper=mock.Mock()),
+        }
+        with (
+            tempfile.TemporaryDirectory() as root,
+            mock.patch("manager.sys.platform", "darwin"),
+            mock.patch.dict("sys.modules", modules),
+        ):
+            api = Api(Path(root) / "instances.json", window=mock.Mock())
+            key = "device.installation_path"
+            self.assertEqual(api.select_device_path(key), bundle)
+            panel.setCanChooseFiles_.assert_called_once_with(True)
+            panel.setCanChooseDirectories_.assert_called_once_with(True)
+            panel.setTreatsFilePackagesAsDirectories_.assert_called_once_with(False)
+            panel.setAllowedContentTypes_.assert_called_once_with([app_type])
+            panel.setAllowedFileTypes_.assert_not_called()
+            panel.setAllowsMultipleSelection_.assert_called_once_with(False)
+            del panel.setAllowedContentTypes_
+            self.assertIsNone(api.select_common_path(key, bundle))
+            panel.setAllowedFileTypes_.assert_called_once_with(["app"])
+            self.assertFalse(api._common_path.exists())
+
     def test_macos_allows_creating_folders_on_main_thread_and_handles_cancel(self):
         panel = mock.Mock()
         panel.runModal.side_effect = [1, 0]
@@ -318,6 +354,8 @@ class ManagerFolderDialogTests(unittest.TestCase):
             panel.setCanChooseFiles_.assert_called_once_with(False)
             panel.setCanChooseDirectories_.assert_called_once_with(True)
             panel.setAllowsMultipleSelection_.assert_called_once_with(False)
+            panel.setAllowedContentTypes_.assert_not_called()
+            panel.setAllowedFileTypes_.assert_not_called()
             panel.setDirectoryURL_.assert_called_once()
             self.assertIsNone(choose_instance_directory(mock.Mock()))
 
