@@ -33,8 +33,10 @@ from arknights_mower.utils.maa_resource_update import (
 )
 from arknights_mower.utils.maa_update import (
     HTTPRangeReader,
+    MaaUpdateError,
     ReleaseAsset,
     download_asset,
+    extract_python_folder,
 )
 from arknights_mower.utils.software_update_worker import Worker
 from arknights_mower.views.network import network_bp
@@ -998,6 +1000,109 @@ class GithubTokenTests(ProxySettingsBase):
             response.close()
         self.assertEqual(seen[0].headers["Authorization"], "Bearer github_pat_test")
         self.assertNotIn("Authorization", seen[1].headers)
+
+    def test_maa_python_zip_uses_signed_get_ranges_with_token(self):
+        self.token_settings()
+        url = "https://github.com/owner/repo/releases/download/v1/win-arm64.zip"
+        cdn = "https://objects.githubusercontent.com/asset?signature=fixture"
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("Python/asst/__init__.py", "VALUE = 1")
+            archive.writestr("resource/large.dat", bytes(1024 * 1024))
+        payload = data.getvalue()
+        seen = []
+
+        def send(request, **kwargs):
+            seen.append(request)
+            response = requests.Response()
+            response.request = request
+            response.url = request.url
+            response.raw = io.BytesIO()
+            if request.url == url:
+                response.status_code = 302
+                response.headers["Location"] = cdn
+            elif request.method == "HEAD":
+                response.status_code = 401
+            else:
+                self.assertEqual(request.url, cdn)
+                self.assertTrue(kwargs["stream"])
+                start, end = map(
+                    int, request.headers["Range"].removeprefix("bytes=").split("-")
+                )
+                body = payload[start : end + 1]
+                response.status_code = 206
+                response.headers["Content-Range"] = (
+                    f"bytes {start}-{end}/{len(payload)}"
+                )
+                response.headers["Content-Length"] = str(len(body))
+                response.raw = io.BytesIO(body)
+            return response
+
+        with requests.Session() as client:
+            client.trust_env = False
+            with patch.object(client.get_adapter(url), "send", side_effect=send):
+                downloaded = extract_python_folder(
+                    ReleaseAsset("win-arm64.zip", url, len(payload)),
+                    self.folder,
+                    client,
+                )
+        self.assertEqual(seen[0].headers["Authorization"], "Bearer github_pat_test")
+        self.assertEqual(seen[0].headers["Range"], "bytes=0-0")
+        for request in seen[1:]:
+            self.assertEqual(request.url, cdn)
+            self.assertEqual(request.method, "GET")
+            self.assertNotIn("Authorization", request.headers)
+        self.assertLess(downloaded, len(payload))
+        self.assertEqual(
+            (self.folder / "Python/asst/__init__.py").read_bytes(), b"VALUE = 1"
+        )
+        self.assertFalse((self.folder / "resource").exists())
+
+    def test_maa_zip_rejects_bad_probes_without_reading_body_or_echoing_url(self):
+        self.token_settings()
+        for status, content_range in (
+            (200, ""),
+            (206, "bytes 0-1/123"),
+            (206, "bytes 0-0/*"),
+            (206, "bytes 0-0/0"),
+            (401, ""),
+        ):
+            with self.subTest(status=status, content_range=content_range):
+                response = requests.Response()
+                response.url = (
+                    "https://objects.githubusercontent.com/asset?signature=fixture"
+                )
+                response.status_code = status
+                response.headers["Content-Range"] = content_range
+                response.raw = Mock()
+                client = Mock()
+                client.get.return_value = response
+                with self.assertRaises(MaaUpdateError) as caught:
+                    HTTPRangeReader("https://github.com/owner/repo/file.zip", client)
+                self.assertNotIn("signature", str(caught.exception))
+                if status == 401:
+                    self.assertIn("401", str(caught.exception))
+                response.raw.read.assert_not_called()
+                response.raw.stream.assert_not_called()
+                response.raw.close.assert_called_once()
+
+    def test_maa_zip_rejects_changed_total_before_reading_range(self):
+        self.token_settings()
+        url = "https://github.com/owner/repo/releases/download/v1/win-arm64.zip"
+        probe, block = requests.Response(), requests.Response()
+        for response in (probe, block):
+            response.url = url
+            response.status_code = 206
+            response.raw = Mock()
+        probe.headers["Content-Range"] = "bytes 0-0/10"
+        block.headers["Content-Range"] = "bytes 0-9/11"
+        client = Mock()
+        client.get.side_effect = [probe, block]
+        with HTTPRangeReader(url, client) as reader:
+            with self.assertRaisesRegex(MaaUpdateError, "大小"):
+                reader.read(1)
+        block.raw.stream.assert_not_called()
+        block.raw.close.assert_called_once()
 
     def test_setting_compatibility_clear_and_private_storage(self):
         self.token_settings()
