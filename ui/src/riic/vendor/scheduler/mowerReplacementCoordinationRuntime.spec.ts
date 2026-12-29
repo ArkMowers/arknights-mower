@@ -6,6 +6,7 @@ import {MowerOperatorState} from './mowerOperatorState'
 import {mowerUrgentRecallBlocked} from './mowerUrgentRecovery'
 import {MowerTask,MOWER_TASK_TYPES as T,toMowerMicros} from './mowerTaskQueue'
 import {nextMowerMoodPlanningWake} from './mowerPlanningWake'
+import {mowerResting} from './mowerOrdinaryPlanning'
 import {planMowerAlphaMetadata} from './mowerAlphaMetadata'
 
 function sameGroupRecallFixture(sameGroup=true,ordinary=false){
@@ -68,6 +69,60 @@ function dispatchUntil(state:RuntimeState,done:()=>boolean,maxSteps=50,activeRat
 }
 
 describe('replacement coordination through source runtime',()=>{
+ it.each(['partial','different','dorm','retained','backup','urgent','empty','unconfirmed'])('preserves a %s support plan when admission is still blocked',kind=>{
+  const {state,source}=fixture([],'chain')
+  source.data.operators.B!.exhaustRequire=false;state.config.mowerSourceRules!.exhaustRequire=[]
+  const task=new MowerTask({type:T.SELF_CORRECTION,plan:{room_1_1:['X']}})
+  task.exhaustSupport=task.ordinaryCoordination=true;task.coordinationRequestNames=['B']
+  if(kind==='partial')task.plan.room_1_3=['Z']
+  if(kind==='different')task.plan={room_1_3:['Z']}
+  if(kind==='dorm')task.plan.dormitory_1=['Current','Current','A']
+  if(kind==='retained')task.executionRetained=true
+  if(kind==='backup')task.backupExplicitSlots.add('room_1_1\u00000')
+  if(kind==='urgent')task.urgentRecoveryRequestNames=['B']
+  if(kind==='empty')task.plan.room_1_1=['Current']
+  if(kind!=='unconfirmed')task.completedCoverMoves=structuredClone(task.plan)
+  source.queue.tasks[0]=task
+  settleMowerSource(state,rates)
+  expect(source.queue.tasks.includes(task)).toBe(true)
+  expect(task.executionFailure).toBeDefined()
+  expect(state.occupants).toMatchObject({room_1_1_0:'X',room_1_2_0:'B'})
+  expect(state.bedOccupants.dormitory_1_2).toBe('A')
+ })
+ it.each([false,true])('checks whether a resumed departure actually moved the pending cover: %s',moved=>{
+  const {state,source}=fixture([])
+  source.data.operators.B!.exhaustRequire=false;state.config.mowerSourceRules!.exhaustRequire=[]
+  const pending=new MowerTask({type:T.SELF_CORRECTION,plan:{room_1_1:['X']}})
+  pending.exhaustSupport=pending.ordinaryCoordination=true;pending.coordinationRequestNames=['B']
+  source.queue.tasks[0]=pending
+  const departure=new MowerTask({type:T.SHIFT_OFF,plan:{room_1_1:['X']}})
+  departure.ordinaryCoordination=true;departure.coordinationRequestNames=['A']
+  const positions:Record<string,[string,number]>={X:moved?['',-1]:['room_1_1',0]}
+  // Resume at the room-return boundary. The fixture already reflects the
+  // physical result, so only the pre-arrangement positions differ here.
+  source.execution={task:departure,steps:(function*(){return true})(),wakeMicros:0,intent:departure.plan,data:source.data,positions}
+  settleMowerSource(state,rates)
+  expect(source.runReturn?.wakeMicros).toBeGreaterThan(0)
+  advanceRoster(state,nextRosterActionHours(state,rates),rates)
+  settleMowerSource(state,rates)
+  expect(source.queue.tasks.includes(pending)).toBe(!moved)
+  expect(state.occupants).toMatchObject({room_1_1_0:'X',room_1_2_0:'B'})
+  expect(state.bedOccupants.dormitory_1_2).toBe('A')
+ })
+ it('retires a sibling’s already applied cover edit after a failed replan without granting the requester a bed',()=>{
+  const {state,source}=fixture([])
+  source.data.operators.B!.exhaustRequire=false;state.config.mowerSourceRules!.exhaustRequire=[]
+  const stale=new MowerTask({type:T.SELF_CORRECTION,plan:{room_1_1:['X']}})
+  stale.exhaustSupport=stale.ordinaryCoordination=true;stale.coordinationRequestNames=['B']
+  stale.completedCoverMoves=structuredClone(stale.plan)
+  source.queue.tasks[0]=stale
+  settleMowerSource(state,rates)
+  expect(stale.executionFailure).toBeUndefined()
+  expect(source.queue.tasks.includes(stale)).toBe(false)
+  expect(state.occupants).toMatchObject({room_1_1_0:'X',room_1_2_0:'B'})
+  expect(state.bedOccupants.dormitory_1_2).toBe('A')
+  expect(nextRosterActionHours(state,rates)).toBeGreaterThan(0)
+ })
  it.each([false,true].flatMap(restInFull=>[2.05,4.99,5,5.01,12].map(mood=>({restInFull,mood}))))('restores preferred covers at the rescue line unless full recovery is required: $mood, full=$restInFull',({mood,restInFull})=>{
   const {state,source}=fixture(['Y']),data=source.data
   const target=restInFull?12:5
@@ -149,8 +204,8 @@ describe('replacement coordination through source runtime',()=>{
   expect(source.data.operators.K!.timeStampMicros).toBeUndefined()
   if(known)dispatchUntil(state,()=>state.occupants.room_1_1_0==='A'&&state.occupants.room_1_2_0==='X'&&Object.values(state.bedOccupants).includes('B'),50,activeRates)
  })
- it('rechecks a safe recall after a projected backup makes its work endurance insufficient',()=>{
-  const {state,source}=fixture([])
+ it.each([false,true])('preserves the original handoff if a backup makes a recall unsafe, alternate exhausted=%s',alternate=>{
+  const {state,source}=fixture(alternate?['Y']:[])
   state.config.mowerSourceRules!.restInFull=['B'];source.data.operators.A!.restInFull=false
   state.morale.A=20;Object.assign(source.data.operators.A!,{mood:20,depletionRate:1})
   source.data.getDormByName('A')![1].timeMicros=toMowerMicros(4)
@@ -160,6 +215,11 @@ describe('replacement coordination through source runtime',()=>{
   settleMowerSource(state,changingRates)
   const support=source.queue.tasks.find(task=>task.exhaustSupport)!
   expect(support).toBeDefined()
+  const original=structuredClone(support.plan),time=support.timeMicros
+  if(alternate){
+   expect(original.room_1_1).toEqual(['Y'])
+   source.data.operators.Y!.mood=0;state.morale.Y=0
+  }
   const activations:boolean[][]=[]
   source.data.planConditions=[false]
   state.mowerShiftModel={count:1,evaluate:data=>[data.operators.A!.currentRoom==='room_1_1'],swap:(data,conditions)=>{data.planConditions=[...conditions];return data},transition:()=>({}),activate:conditions=>{activations.push([...conditions])}}
@@ -168,9 +228,22 @@ describe('replacement coordination through source runtime',()=>{
    if(!support.executionFailure)advanceRoster(state,Math.max(nextRosterActionHours(state,changingRates),1/3_600_000_000),changingRates)
   }
   expect(support.executionFailure).toBeDefined()
+  expect(support.timeMicros).toBe(time)
+  expect(support.plan).toEqual(original)
   expect(state.occupants.room_1_1_0).toBe('X')
   expect(Object.values(state.bedOccupants)).toContain('A')
   expect(activations).toEqual([])
+ })
+ it('offers a contested handoff to just one waiting group in each planning pass',()=>{
+  const {source}=fixture(['Y'],'working'),{data,queue}=source
+  data.operators.B!.exhaustRequire=false
+  Object.assign(data.operators.C!,{replacement:['X'],mood:1})
+  queue.tasks=[]
+  mowerResting(data,queue)
+  const supports=queue.tasks.filter(task=>task.exhaustSupport)
+  expect(supports).toHaveLength(1)
+  expect(supports[0]!.coordinationRequestNames).toEqual(['B'])
+  expect(supports[0]!.plan).toEqual({room_1_1:['Y']})
  })
  it('coordinates an ordinary blocked rest without requiring the use-up flag',()=>{
   const {state,source}=fixture()
@@ -363,5 +436,38 @@ describe('resumed supported departures keep their original recovery ownership',(
   dispatchUntil(state,()=>state.occupants.room_1_1_0==='X'&&state.occupants.room_1_2_0==='D'&&state.occupants.room_1_3_0==='C'&&Object.values(state.bedOccupants).includes('A')&&Object.values(state.bedOccupants).includes('B'))
   expect(task.timeMicros).toBe(0)
   expect(source.data.urgentRecoverySupporters.A).toContain('C')
+ })
+})
+
+describe('ordinary replacement subject to a conditional assignment',()=>{
+ function blocked(always=false){
+  const {state,source}=fixture()
+  state.config.mowerSourceRules!.exhaustRequire=[]
+  source.data.operators.B!.exhaustRequire=false
+  source.queue.tasks=[new MowerTask({type:T.NOT_SPECIFIC})]
+  source.data.planConditions=[false]
+  const explicit={room_1_1:['X']}
+  state.mowerShiftModel={
+   count:1,explicitTasks:[explicit],conditionObservationNames:[['X','Y']],
+   evaluate:d=>[d.operators.Y!.currentRoom==='room_1_1'&&(always||!d.operators.X!.currentRoom)],
+   swap:(d,c)=>{d.planConditions=[...c];return d},
+   transition:(_a,_b,old,next)=>!old[0]&&next[0]?structuredClone(explicit):{},
+   explicitSlots:(old,next)=>new Set(!old[0]&&next[0]?['room_1_1\0'+'0']:[]),
+   activate:()=>{}
+  }
+  return {state,source}
+ }
+ it('validates the destination of an occupied cover in the same preview as its release',()=>{
+  const {state,source}=blocked()
+  dispatchUntil(state,()=>state.occupants.room_1_1_0==='Y'&&state.occupants.room_1_2_0==='X'&&Object.values(state.bedOccupants).includes('B'))
+  expect(Object.values(state.bedOccupants)).toContain('A')
+  expect(source.trace.some(t=>t.type==='SHIFT_OFF'&&t.plan.room_1_1?.[0]==='Y'&&t.plan.room_1_2?.[0]==='X')).toBe(true)
+ })
+ it('honors a veto that remains active with a destination',()=>{
+  const {state,source}=blocked(true)
+  for(let n=0;n<10;n++)settleRoster(state,rates)
+  expect(state.occupants.room_1_1_0).toBe('X')
+  expect(state.occupants.room_1_2_0).toBe('B')
+  expect(source.trace.filter(t=>t.type==='SHIFT_OFF')).toHaveLength(0)
  })
 })

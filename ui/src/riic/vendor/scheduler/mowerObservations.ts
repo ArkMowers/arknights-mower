@@ -32,7 +32,10 @@ export function mowerUpdateDetail(data:MowerSchedulingData,name:string,mood:numb
  const returned=data.alpha&&(op.currentRoom!==op.room||op.currentIndex!==op.index)&&room===op.room&&index===op.index
  const working=!!op.currentRoom&&!op.isResting()
  if(updateTime){
-  if(data.alpha&&data.policy.predictiveMoodControl&&Number.isFinite(data.nowMicros)&&Number.isFinite(mood)&&mood>=0&&mood<=24&&data.nowMicros>=(data.calculatedMoodObservations[name]??-Infinity))data.calculatedMoodObservations[name]=data.nowMicros
+  if(data.alpha&&data.policy.predictiveMoodControl&&Number.isFinite(data.nowMicros)&&Number.isFinite(mood)&&mood>=0&&mood<=24&&data.nowMicros>=(data.calculatedMoodObservations[name]??-Infinity)){
+   data.calculatedMoodObservations[name]=data.nowMicros
+   data.calculatedMoodRevision=undefined
+  }
   // Integration round-off below the simulator morale tolerance is not an observed decline.
   const validWorkSample = !data.alpha || (
    working && !positionChanged && op.workRateSampleEligible && !op.moodIsPrediction && mood > 0 && op.mood < 24
@@ -94,13 +97,53 @@ export function mowerCorrectDorm(data:MowerSchedulingData):void {
   else if(bed.timeMicros!==undefined&&bed.timeMicros<data.nowMicros){if(data.alpha&&op.timeStampMicros!==undefined&&op.mood>=op.upperLimit){op.depletionRate=0;continue}op.mood=op.upperLimit;op.timeStampMicros=bed.timeMicros;op.depletionRate=0;if(data.alpha)op.moodIsPrediction=true}
  }
 }
+function projectRoster(data:MowerSchedulingData,operators:Record<string,MowerOperatorState>,shared?:MowerSchedulingData):MowerSchedulingData{
+ return new MowerSchedulingData({...data,pendingGroupTransitions:{},
+  groupDorms:data.groupDorms.map(b=>new MowerDormState([...b.position],b.name,b.timeMicros)),operators,
+  dorms:data.dorms.map(b=>new MowerDormState([...b.position],b.name,b.timeMicros,b.autoFree))},shared)
+}
+
+/** Local planning only. Copy residents, recovery evidence, mutable bindings
+ * and both sides of every proposed move. Unaffected workers are read-only.
+ * A projection exposed to a callback or stored in an error needs a full copy. */
+export function projectMowerDormPlanning(data:MowerSchedulingData,plans:MowerTaskPlan[]=[],groupTransitions:Record<string,boolean>={}):MowerSchedulingData{
+ const moves=plans.length?new Set<string>():undefined
+ if(moves)for(const plan of plans)for(const names of Object.values(plan))for(const name of names)moves.add(name)
+ const operators={...data.operators}
+ for(const key of Object.keys(operators)){
+  const op=operators[key]!
+  const recovery=op.isResting()||op.dormRecoveryRoom||op.dormRecoveryObservation||op.dormRecoveryFixed.length
+  const mutableBinding=op.multiGroup||op.shiftGroup!==undefined
+  const differentSnapshot=op.alpha!==data.alpha||op.calculatedMoodSnapshot!==data.calculatedMoodSnapshot
+  let moving=moves?.has(key)
+  if(moves&&!moving){
+   for(const plan of plans){
+    const row=plan[op.currentRoom]
+    if(row&&Object.hasOwn(row,op.currentIndex)){moving=true;break}
+   }
+  }
+  if(moving||key!==op.name||recovery||mutableBinding||differentSnapshot||op.temporaryDormFill||op.dormMoodFallback||op.restMoodReleaseLimit!==undefined){
+   operators[key]=op.copyForProjection()
+  }
+ }
+ return applyPlacements(data,projectRoster(data,operators,data),plans,groupTransitions)
+}
+
 export function projectMowerArrangements(data:MowerSchedulingData,plans:MowerTaskPlan[],groupTransitions:Record<string,boolean>={}):MowerSchedulingData {
- const projected=new MowerSchedulingData({...data,pendingGroupTransitions:{},groupDorms:data.groupDorms.map(b=>new MowerDormState([...b.position],b.name,b.timeMicros)),operators:Object.fromEntries(Object.entries(data.operators).map(([n,o])=>[n,o.copyForProjection()])),dorms:data.dorms.map(b=>new MowerDormState([...b.position],b.name,b.timeMicros,b.autoFree))})
+ const operators={...data.operators}
+ for(const name of Object.keys(operators))operators[name]=operators[name]!.copyForProjection()
+ return applyPlacements(data,projectRoster(data,operators),plans,groupTransitions)
+}
+
+function applyPlacements(data:MowerSchedulingData,projected:MowerSchedulingData,plans:MowerTaskPlan[],groupTransitions:Record<string,boolean>){
+ if(!plans.length)return projected
+ const members=Object.values(projected.operators)
  for(const plan of plans){
   const transitions={...mowerArrangementGroupTransitions(projected,plan),...groupTransitions}
-  const changed=new Set(Object.entries(plan).flatMap(([room,names])=>names.flatMap((name,index)=>name!=='Current'?[room+'\0'+index]:[])))
   const timers=new Map(projected.allDorms().filter(b=>b.name).map(b=>[b.name,{position:b.position,time:b.timeMicros}]))
-  for(const op of Object.values(projected.operators))if(changed.has(op.currentRoom+'\0'+op.currentIndex)){
+  for(const op of members){
+   const row=plan[op.currentRoom]
+   if(!row||!Object.hasOwn(row,op.currentIndex)||row[op.currentIndex]==='Current')continue
    if(data.alpha){
     if(plan[op.currentRoom]?.[op.currentIndex]===op.name)continue
     op.projectedWorkPositionChanged=true
@@ -112,9 +155,16 @@ export function projectMowerArrangements(data:MowerSchedulingData,plans:MowerTas
    op.setProjectedPosition(room,index);op.restMoodReleaseLimit=undefined
   }else{op.currentRoom=room;op.currentIndex=index}}}
   if(data.alpha)commitMowerGroupShifts(projected,transitions)
-  if(data.alpha)for(const op of Object.values(projected.operators))if(!op.isResting())op.temporaryDormFill=false
+  // Preserve first-match semantics even for partially confirmed positions.
+  const resting=new Map<string,typeof members[number]>()
+  for(const member of members){
+   if(!member.isResting()){if(data.alpha&&member.temporaryDormFill)member.temporaryDormFill=false;continue}
+   const key=member.currentRoom+'_'+member.currentIndex
+   if(!resting.has(key))resting.set(key,member)
+  }
   for(const bed of projected.allDorms()){
-   const op=projected.currentOperator(...bed.position)
+   const [room,index]=bed.position
+   const op=room.startsWith('dorm')?resting.get(room+'_'+index):members.find(member=>member.currentRoom===room&&member.currentIndex===index)
    if(op&&projected.recoveryDorm(bed,op.name)){bed.name=op.name;const timer=timers.get(op.name);bed.timeMicros=!data.alpha||timer?.position[0]===bed.position[0]&&timer.position[1]===bed.position[1]?timer?.time:undefined}else bed.reset()
   }
  }

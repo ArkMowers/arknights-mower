@@ -87,6 +87,19 @@ describe('native priority replacement bed takeover', () => {
     expect(new Set(projected.dorms.map(bed => bed.name))).toEqual(new Set(['R', 'S']))
     expect(data.dorms.map(bed => bed.name)).toEqual(['S', '行铃'])
   })
+  it('protects an explicit backup resident from ordinary filling only while it occupies the assigned bed', () => {
+    const data = takeoverData()
+    data.standbyNames = []; data.operators.S!.operatorType = 'low'; data.operators.S!.mood = 12
+    data.operators.owner!.replacement.push('S'); data.priorityReplacement.push('S')
+    data.lowPriorityNames = ['R']
+    data.planConditions = [true]; data.backupExplicitTasks = [{ dormitory_1: ['S'] }]
+    expect(planMowerAlphaDormFill(data, new MowerTaskQueue(), true)).toBeUndefined()
+    expect(mowerAlphaFillPlan(data, [])).toEqual({})
+    data.backupExplicitTasks = [{ dormitory_1: ['owner'] }]
+    expect(planMowerAlphaDormFill(data, new MowerTaskQueue(), true)?.plan.dormitory_1).toEqual(['R'])
+    data.backupExplicitTasks = [{ dormitory_1: ['S'] }]; data.planConditions = [false]
+    expect(mowerAlphaFillPlan(data, []).dormitory_1).toEqual(['R'])
+  })
   it('lets an explicitly low-priority replacement take a priority replacement bed', () => {
     const data = takeoverData()
     data.standbyNames = []; data.operators.S!.operatorType = 'low'; data.operators.S!.mood = 12

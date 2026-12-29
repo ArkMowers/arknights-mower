@@ -5,7 +5,14 @@ export function startOrder(input: { id: string; startedAt: number; base: BaseOrd
   if (!input.id || !Number.isFinite(input.startedAt) || input.startedAt < 0) throw new Error('Invalid order start')
   return { ...structuredClone(input), remainingBaseMinutes: input.base.baseMinutes }
 }
-export function advanceOrder(order: ActiveOrder, input: { elapsedMinutes: number; efficiency: number; droneBaseMinutes?: number }) {
+type OrderProgress = { elapsedMinutes: number; efficiency: number; droneBaseMinutes?: number }
+export function advanceOrder(order: ActiveOrder, input: OrderProgress) {
+  const result = advanceTimelineOrder(order, input)
+  result.order = structuredClone(result.order)
+  return result
+}
+/** The timeline owns its order. Its acquisition distribution is read-only until completion. */
+export function advanceTimelineOrder(order: ActiveOrder, input: OrderProgress) {
   const { elapsedMinutes, efficiency } = input
   const drone = input.droneBaseMinutes ?? 0
   if (![elapsedMinutes, efficiency, drone].every(Number.isFinite) || elapsedMinutes < 0 || efficiency < 0 || drone < 0) throw new Error('Invalid order progress')
@@ -14,7 +21,7 @@ export function advanceOrder(order: ActiveOrder, input: { elapsedMinutes: number
   const natural = elapsedMinutes * effectiveEfficiency
   const remainingAfterNatural = Math.max(0, order.remainingBaseMinutes - natural)
   const usedDrone = Math.min(remainingAfterNatural, drone)
-  const next = { ...structuredClone(order), remainingBaseMinutes: remainingAfterNatural - usedDrone }
+  const next = { ...order, remainingBaseMinutes: remainingAfterNatural - usedDrone }
   const unusedNaturalWork = Math.max(0, natural - order.remainingBaseMinutes)
   return {
     order: next,

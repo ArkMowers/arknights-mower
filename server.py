@@ -94,6 +94,7 @@ from arknights_mower.views.ui_state import ui_state_bp
 mimetypes.add_type("text/html", ".html")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("image/webp", ".webp")
 
 app = Flask(__name__, static_folder="ui/dist", static_url_path="")
@@ -1316,7 +1317,7 @@ def cache_hashed_static(response):
         and response.mimetype != "text/html"
         and re.fullmatch(
             r"/assets/[^/]+-[A-Za-z0-9_-]{8}\."
-            r"(?:js|css|svg|webp|png|jpe?g|gif|avif|ico|woff2?|ttf|otf)",
+            r"(?:js|css|wasm|svg|webp|png|jpe?g|gif|avif|ico|woff2?|ttf|otf)",
             request.path,
         )
     ):
@@ -1328,13 +1329,13 @@ def cache_hashed_static(response):
 
 @app.after_request
 def gzip_static(response):
-    # ui/dist 里的文本类静态资源由 Flask 静态路由直接服务，
+    # ui/dist 里的静态资源由 Flask 静态路由直接服务，
     # 通过 after_request 统一对支持 gzip 的客户端返回预压缩 .gz 文件。
     path = request.path.lstrip("/")
     # 根入口 / 对应 index.html，同样预压缩
     if not path:
         path = "index.html"
-    if not path.endswith((".js", ".css", ".html", ".json", ".svg", ".map")):
+    if not path.endswith((".js", ".css", ".html", ".json", ".svg", ".map", ".wasm")):
         return response
     static_path = safe_join(app.static_folder, path)
     if (

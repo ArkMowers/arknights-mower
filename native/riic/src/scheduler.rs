@@ -1,0 +1,25 @@
+//! Scheduler state, separate from the physical production and mood integrators.
+pub mod backup;
+pub mod coordination;
+pub mod correction;
+pub mod data;
+pub mod dependency;
+pub mod derivation;
+pub mod dorm;
+pub mod evidence;
+pub mod exhaust;
+pub mod metadata;
+pub mod ordinary;
+pub mod preview;
+pub mod protection;
+pub mod recovery;
+pub mod requests;
+pub mod retained;
+pub mod retention;
+pub mod shared;
+pub mod shift;
+#[path = "scheduler/working/snapshot.rs"]
+pub mod snapshot;
+pub mod task;
+pub mod urgent;
+pub mod working;

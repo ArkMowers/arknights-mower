@@ -6,7 +6,7 @@ import {mowerGroupRecoveryDeadline,mowerRecoveryMoodComplete} from './mowerGroup
 import {admitMowerDerivedTasks,type MowerDependencyReturnAdmission} from './mowerTaskDerivation'
 // Mower b2d9ac8 scheduler_task.plan_metadata; recovery gap updated to ab0a4e5 (MIT, Copyright 2021 Nano).
 import {hasObservedFullMood,hasRestingMood} from './mowerOperatorState'
-import {projectMowerArrangements} from './mowerObservations'
+import {projectMowerArrangements,projectMowerDormPlanning} from './mowerObservations'
 import {alphaPosition,alphaRebalanceClosingDorms} from './mowerAlphaDorm'
 import {generateMowerDormTasks,mergeMowerAlphaReleases,mowerArrangementResources,mowerAfterPendingArrangements,type MowerDormBatch,type MowerReturnTargets} from './mowerDormTasks'
 import {MowerTask,MOWER_TASK_TYPES as T,type MowerTaskQueue,type MowerTaskPlan} from './mowerTaskQueue'
@@ -21,9 +21,10 @@ export function planMowerAlphaMetadata(actual:MowerSchedulingData,queue:MowerTas
  queue.removeDerived(true)
  const reserved=new Set(queue.tasks.filter(t=>t.type!==T.FILL_DORM).flatMap(t=>[...mowerArrangementResources(t.plan).slots].filter(s=>s.startsWith('dorm'))))
  const vacancies=new Set(actual.dorms.filter(b=>!b.name&&!reserved.has(alphaPosition(...b.position))&&actual.effectiveFreeSlot(b)&&!actual.currentOperator(...b.position)).map(b=>alphaPosition(...b.position)))
- queue.tasks=queue.tasks.filter(t=>{if(t.type!==T.FILL_DORM||t.productShiftLocked||t.dormRecoveryRestore.length)return true;const resources=mowerArrangementResources(t.dormFillPlan&&Object.keys(t.dormFillPlan).length?t.dormFillPlan:t.plan);return resources.slots.size>0&&[...resources.slots].every(s=>vacancies.has(s))})
+ queue.tasks=queue.tasks.filter(t=>{if(t.type!==T.FILL_DORM||t.productShiftLocked||t.dormRecoveryRestore.length||t.retainsExecution)return true;const resources=mowerArrangementResources(t.dormFillPlan&&Object.keys(t.dormFillPlan).length?t.dormFillPlan:t.plan);return resources.slots.size>0&&[...resources.slots].every(s=>vacancies.has(s))})
  const pending=queue.tasks.filter(t=>[T.SELF_CORRECTION,T.RE_ORDER].includes(t.type)&&!t.executionFailure&&!t.productShiftLocked&&Object.keys(t.plan).length).sort((a,b)=>a.timeMicros-b.timeMicros)
- const data=projectMowerArrangements(actual,pending.map(t=>t.plan)),now=data.nowMicros
+ const project=dependencyReturn&&queue.tasks.some(t=>t.retainsExecution)?projectMowerArrangements:projectMowerDormPlanning
+ const data=project(actual,pending.map(t=>t.plan)),now=data.nowMicros
 
  const waitingForActualGroup=(name:string)=>{const op=actual.operators[name];return !!op?.independentRest&&mowerRestingBindingGroups(actual,op).length>0}
  const {batches,free}=mowerAlphaRecoveryBatches(actual,data,{names,groups,slots})
@@ -47,7 +48,7 @@ export function planMowerAlphaMetadata(actual:MowerSchedulingData,queue:MowerTas
   for(const name of members){const member=data.operators[name]!;if(member.room&&data.plan[member.room]){const row=plan[member.room]??=Array(data.plan[member.room]!.length).fill('Current');if(['Current',name].includes(row[member.index]!))row[member.index]=name}}
   if(!normalizeMowerSharedArrangement(data,plan))continue
   const participants=members.filter(name=>Object.values(plan).some(row=>row.includes(name)))
-  const recalled=alphaRebalanceClosingDorms(projectMowerArrangements(data,[]),plan,participants),resources=mowerArrangementResources(plan)
+  const recalled=alphaRebalanceClosingDorms(data,plan,participants,true),resources=mowerArrangementResources(plan)
   if([...recalled].some(n=>names.has(n)||data.busyRestingNames.has(n))||[...resources.slots].some(s=>slots.has(s)))continue
   const task=new MowerTask({type:T.SHIFT_ON,plan});task.timeMicros=Math.max(recovery?.timeMicros??now,mowerAfterPendingArrangements(plan,pending));queue.tasks.push(...admitMowerDerivedTasks(actual,queue.tasks,[task],dependencyReturn));[...participants,...recalled].forEach(n=>returning.add(n))
  }

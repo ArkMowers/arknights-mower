@@ -41,7 +41,7 @@ function precompress(dir) {
       totalAfter += r.after
       continue
     }
-    if (!/\.(js|css|html|json|svg|map)$/.test(name)) continue
+    if (!/\.(js|css|html|json|svg|map|wasm)$/.test(name)) continue
     const gz = full + '.gz'
     if (fs.existsSync(gz)) continue
     const before = fs.statSync(full).size

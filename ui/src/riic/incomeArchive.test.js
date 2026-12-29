@@ -163,3 +163,83 @@ it('leaves unknown material costs absent when an old result has no production re
   await saveIncomeArchive(data)
   expect((await loadIncomeArchive()).result.summary).toEqual(data.result.summary)
 })
+
+it('archives binary samples without expanding the session and restores the same editable rows', async () => {
+  const { createIncomeSegmentRecorder, restoreIncomeSegments, pendingIncomePacket } =
+    await import('./incomeSegments')
+  const data = record()
+  const recorder = createIncomeSegmentRecorder()
+  const segment = {
+    start: 24,
+    end: 24 + 1e-7,
+    occupants: { room_1_1_1: 'A' },
+    bedOccupants: {},
+    morale: { A: -0 },
+    efficiencyPercent: { room_1_1: 100.005 }
+  }
+  recorder.record(segment)
+  data.result.simulationReport = { segments: recorder.finish() }
+  restoreIncomeSegments(data.result)
+  const saving = saveIncomeArchive(reactive(data))
+  expect(pendingIncomePacket(data.result.simulationReport, 'segments')).toBeTruthy()
+  data.result.simulationReport.segments[0].morale.A = 99
+  await saving
+  expect(stored.result.simulationReport.segments.blocks[0].values).toBeInstanceOf(Blob)
+  const loaded = await loadIncomeArchive()
+  expect(pendingIncomePacket(loaded.result.simulationReport, 'segments')).toBeTruthy()
+  await saveIncomeArchive(loaded)
+  expect((await loadIncomeArchive()).result.simulationReport.segments).toStrictEqual([segment])
+  stored.result.simulationReport.segments.blocks[0].values = new Blob([new Uint8Array(3)])
+  await expect(loadIncomeArchive()).rejects.toThrow('分段')
+})
+
+it('keeps the chart and ledger compact through revaluation and archive restore', async () => {
+  const { packIncomeResult, pendingIncomePacket, restoreIncomeResult, withIncomeSummary } =
+    await import('./incomeTransfer')
+  const { createIncomeSegmentRecorder } = await import('./incomeSegments')
+  const data = record()
+  const events = Array.from({ length: 512 }, (_, time) => ({
+    time,
+    type: 'manufacture-collected',
+    delta: { gold: time + 1 }
+  }))
+  const entries = events.map(({ type, delta }, i) => ({
+    reason: i + 1 + ':' + type,
+    delta: { ...delta }
+  }))
+  const ledger = { entries, appliedReasons: entries.map((e) => e.reason) }
+  const intervals = Array.from({ length: 2048 }, (_, start) => ({
+    start,
+    end: start + 1,
+    status: start % 2 ? 'resting' : 'working',
+    endMorale: start % 2 ? undefined : 0
+  }))
+  const timeline = { facilityTracks: [], operatorTracks: [{ intervals }] }
+  const source = {
+    success: true,
+    timelineData: timeline,
+    simulationReport: {
+      segments: createIncomeSegmentRecorder().finish(),
+      production: { events, ledger }
+    }
+  }
+  const transfer = packIncomeResult(source)
+  expect(transfer).toHaveLength(2)
+  data.result = structuredClone(source, { transfer })
+  restoreIncomeResult(data.result)
+  data.result = withIncomeSummary(data.result, {
+    lmdConsumed: 0,
+    orirockConsumed: 0,
+    deviceConsumed: 0
+  })
+  await saveIncomeArchive(reactive(data))
+  const { result } = await loadIncomeArchive()
+  const production = result.simulationReport.production
+  expect(pendingIncomePacket(result, 'timelineData')).toBeTruthy()
+  expect(pendingIncomePacket(production, 'events')).toBeTruthy()
+  expect(result.timelineData).toStrictEqual(timeline)
+  expect(production.ledger).toStrictEqual(ledger)
+  expect(production.events).toStrictEqual(events)
+  production.events[0].delta.gold = 9
+  expect(production.ledger.entries[0].delta.gold).toBe(1)
+})

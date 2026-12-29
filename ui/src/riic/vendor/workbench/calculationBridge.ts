@@ -38,11 +38,7 @@ export interface CalculationBridgeResult {
   error?: string
 }
 
-export function simulationReportToCalculationReport(
-  workspace: RosterWorkspace,
-  simReport: ScheduleSimulationReport,
-  baseConfig: AppConfig = createDefaultConfig(),
-): CalculationReport {
+function simulationTotals(simReport:ScheduleSimulationReport) {
   const days = simReport.observedHours > 0 ? simReport.observedHours / 24 : 1
   const output = simulationOutputAmounts(simReport)
   const potential = simReport.production?.assumptions.outputMode === 'potential'
@@ -71,12 +67,6 @@ export function simulationReportToCalculationReport(
   const orundum = (output.orundum ?? 0) / days
   const drones = (expected?.droneGenerated ?? inflows?.drone ?? 0) / days
 
-  const compiledConfig = compileMainPlanToAppConfig(workspace.mainPlan, workspace, baseConfig)
-  compiledConfig.productionWeights = normalizeProductionWeights(simReport.inputs.options.productionWeights)
-  if(simReport.inputs.options.operatorInventory)compiledConfig.operatorRecords=inventoryOperatorRecords(compileOperatorInventory(simReport.inputs.options.operatorInventory))
-  if(simReport.inputs.options.jayeElite0 || baseConfig.jayeElite0)compiledConfig.jayeElite0=true
-  const legacyReport = calculate(compiledConfig)
-
   const summary: SummaryOutput = {
     exp,
     goldCount,
@@ -95,6 +85,21 @@ export function simulationReportToCalculationReport(
     totalEquivalentLmd,
   }
 
+  return {summary, drones}
+}
+
+export function simulationReportToCalculationReport(
+  workspace: RosterWorkspace,
+  simReport: ScheduleSimulationReport,
+  baseConfig: AppConfig = createDefaultConfig(),
+): CalculationReport {
+  const {summary,drones}=simulationTotals(simReport)
+  const compiledConfig = compileMainPlanToAppConfig(workspace.mainPlan, workspace, baseConfig)
+  compiledConfig.productionWeights = normalizeProductionWeights(simReport.inputs.options.productionWeights)
+  if(simReport.inputs.options.operatorInventory)compiledConfig.operatorRecords=inventoryOperatorRecords(compileOperatorInventory(simReport.inputs.options.operatorInventory))
+  if(simReport.inputs.options.jayeElite0 || baseConfig.jayeElite0)compiledConfig.jayeElite0=true
+  const legacyReport = calculate(compiledConfig)
+
   return {
     ...legacyReport,
     summary,
@@ -103,15 +108,29 @@ export function simulationReportToCalculationReport(
   }
 }
 
+type SummaryResult = Omit<CalculationBridgeResult,'report'> & { report: Pick<CalculationReport,'summary'> | null }
+
 /**
  * Pure calculation bridge helper:
  * Supports 'legacy' (default) and 'simulation' engines.
  */
 export function runCalculationBridge(
   workspace: RosterWorkspace,
+  optionsOrBaseConfig: CalculationBridgeOptions,
+  onProgress: ((progress: ScheduleSimulationProgress) => void) | undefined,
+  output: 'summary',
+): SummaryResult
+export function runCalculationBridge(
+  workspace: RosterWorkspace,
   optionsOrBaseConfig?: CalculationBridgeOptions | AppConfig,
   onProgress?: (progress: ScheduleSimulationProgress) => void,
-): CalculationBridgeResult {
+): CalculationBridgeResult
+export function runCalculationBridge(
+  workspace: RosterWorkspace,
+  optionsOrBaseConfig?: CalculationBridgeOptions | AppConfig,
+  onProgress?: (progress: ScheduleSimulationProgress) => void,
+  output?: 'summary',
+): SummaryResult {
   const options: CalculationBridgeOptions = (optionsOrBaseConfig && 'schemaVersion' in optionsOrBaseConfig)
     ? { baseConfig: optionsOrBaseConfig, engine: 'legacy' }
     : (optionsOrBaseConfig ?? {})
@@ -157,7 +176,9 @@ export function runCalculationBridge(
     )
 
     if (simBridge.report?.success && simBridge.report.production?.success) {
-      const report = simulationReportToCalculationReport(
+      // The income Worker consumes the dynamic totals and the full simulation.
+      // It never displays the secondary static-plan forecast.
+      const report = output==='summary' ? { summary: simulationTotals(simBridge.report).summary } : simulationReportToCalculationReport(
         cleanWorkspace,
         simBridge.report,
         options.baseConfig ?? createDefaultConfig(),

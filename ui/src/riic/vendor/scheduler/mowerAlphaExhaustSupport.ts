@@ -10,6 +10,34 @@ import {alphaRebalanceClosingDorms,mowerMatchReplacements} from './mowerAlphaDor
 import type {MowerTaskPlan} from './mowerTaskQueue'
 import {mowerArrangementGroupTransitions,mowerRestingBindingGroups,mowerSharedReplacements,normalizeMowerSharedArrangement,mowerSameGroupPrimaryReplacement} from './mowerSharedGroups'
 
+/** A successful attempt has a complete matching in freeMatching(false).
+ * Keep an optimistic graph of fixed work slots only. Recall may release
+ * occupied candidates, but cannot move time forward or create extra covers.
+ * Shared bindings and dorms may change their required slots, so omit them. */
+function recallCanCoverFixedSlots(data:MowerSchedulingData,candidates:string[],options:MowerRestingOptions):boolean {
+ const choices:Record<string,string[]>=Object.create(null)
+ for(const name of candidates){
+  const owner=data.operators[name]
+  if(!owner||owner.multiGroup||owner.room.startsWith('dorm'))continue
+  const possible=owner.replacement.filter(cover=>{
+   if(cover==='Free'||data.busyRestingNames.has(cover)||data.reservedProductReplacements.has(cover)||options.reservedNames?.has(cover))return false
+   const op=data.operators[cover]
+   if(!op||op.calculatedMoodSnapshot!==data.calculatedMoodSnapshot)return true
+   // available() admits idle, resting, target-slot or own-slot workers.
+   // Only training changes the mood source at the same clock. Keep that
+   // edge whenever either the current or a possible final slot is training.
+   if(op.calculatedMoodSnapshot?.timeMicros===data.nowMicros&&(
+     !data.policy.predictiveMoodControl||op.currentRoom==='train'||op.room==='train'||owner.room==='train'
+   ))return true
+   // Preserve single ordinary replacement and workaholic exemptions.
+   return !data.replacementExhausted(cover,owner)
+  })
+  if(!possible.length)return false
+  choices[name]=possible
+ }
+ return mowerMatchReplacements(choices)!==undefined
+}
+
 /** Search only dependencies encountered by failed admission, with fewest returned units first. */
 export function planMowerAlphaExhaustSupport(original:MowerSchedulingData,candidates:string[],options:MowerRestingOptions={}):MowerTaskPlan|undefined {
  if(original.shiftRequestGroups(options.requestNames??candidates).some(group=>mowerForcedWorkGroups(original).has(group)))return
@@ -19,6 +47,7 @@ export function planMowerAlphaExhaustSupport(original:MowerSchedulingData,candid
   const plan=planMowerAlphaExhaustAttempt(original,candidates,options,seeds,name=>dependencies.add(name))
   if(plan)return plan
   if(!options.urgentExhaust||mowerUrgentRecallBlocked(original,candidates,options.urgentRecoveryPendingSupporters))return
+  if(cursor===0&&dependencies.size&&!recallCanCoverFixedSlots(original,candidates,options))return
   for(const name of dependencies){
    if(seeds.includes(name))continue
    const next=[...seeds,name].sort(),key=JSON.stringify(next)
@@ -93,14 +122,13 @@ function planMowerAlphaExhaustAttempt(original:MowerSchedulingData,candidates:st
    return required.has(n)&&!followingRequest||protectedNames.has(n)||options.reservedSlots?.has(worker.room+'\0'+worker.index)||options.isMasteryBusy?.(n)||protectedRest(state,n)
   }
   if([...returning].some(blocked))return
-  const shadow=projectMowerArrangements(state,[])
-  alphaRebalanceClosingDorms(shadow,trial,returning)
+  alphaRebalanceClosingDorms(state,trial,returning,true)
   if(!normalizeMowerSharedArrangement(state,trial)){sharedDependencies(state,trial);return}
   const recalled=actualReturns()
   if([...recalled].some(blocked)||!options.urgentExhaust&&!mowerRecallMoodAdmissible(original,recalled,candidates,options.requestNames))return
   const projected=projectMowerArrangements(original,[trial])
   if(Object.values(state.operators).some(worker=>worker.isHigh()&&worker.isResting()&&!projected.operators[worker.name]!.currentRoom&&!recalled.has(worker.name)))return
-  if(!options.urgentExhaust&&mowerCoordinationSupportOutcome(original,trial,candidates,options)===false)return
+  if(!options.urgentExhaust&&mowerCoordinationSupportOutcome(original,trial,candidates,options,projected)===false)return
   return [trial,projected]
  }
  if(seeds.length){const seeded=recall(data,plan,seeds);if(!seeded)return;[plan,data]=seeded}
@@ -136,10 +164,10 @@ export function validateMowerCoordinationSupport(original:MowerSchedulingData,pl
  return mowerCoordinationSupportOutcome(original,plan,candidates,options)===true
 }
 /** Incomplete admission may still need another recall; completed unsafe admission must try another candidate. */
-function mowerCoordinationSupportOutcome(original:MowerSchedulingData,plan:MowerTaskPlan,candidates:readonly string[],options:MowerRestingOptions):boolean|undefined {
+function mowerCoordinationSupportOutcome(original:MowerSchedulingData,plan:MowerTaskPlan,candidates:readonly string[],options:MowerRestingOptions,prepared?:MowerSchedulingData):boolean|undefined {
  const forced=mowerForcedGroupCoverReservations(original)
  for(const [room,row] of Object.entries(plan))if(row.some((name,index)=>name!=='Current'&&(forced.slots.has(room+'\0'+index)||forced.names.has(name))&&original.currentOperator(room,index)?.name!==name))return false
- const state=projectMowerArrangements(original,[plan]),trial=projectMowerArrangements(state,[]),result:MowerTaskPlan={}
+ const state=prepared??projectMowerArrangements(original,[plan]),trial=projectMowerArrangements(state,[]),result:MowerTaskPlan={}
  if(candidates.some(name=>!state.operators[name]))return false
  mowerGetRestingPlan(trial,[...candidates],[],result,{...options,onBlocked:undefined,isDormReplacement:name=>{
   const before=original.operators[name],after=trial.operators[name]

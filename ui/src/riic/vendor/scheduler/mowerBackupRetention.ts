@@ -2,7 +2,7 @@ import {alphaFullDormFiller,alphaPosition} from './mowerAlphaDorm'
 import {mowerDormTaskReservations} from './mowerAlphaCandidates'
 import {mowerAssignDormGroup} from './mowerDormAssignment'
 import {MowerResourceWaitError} from './mowerNativeErrors'
-import {projectMowerArrangements} from './mowerObservations'
+import {projectMowerDormPlanning} from './mowerObservations'
 import type {MowerSchedulingData} from './mowerSchedulingData'
 import {MowerTask,MOWER_TASK_TYPES as T,type MowerTaskPlan} from './mowerTaskQueue'
 
@@ -64,11 +64,14 @@ export function recordMowerBackupRetention(previous:MowerSchedulingData,next:Mow
 
 /** Reconcile final retention policy in a copy, preserving unfinished recovery and named arrangements. */
 export function reconcileMowerBackupRetention(previous:MowerSchedulingData,next:MowerSchedulingData,plan:MowerTaskPlan,pending:readonly MowerTask[]=[],explicitNames:ReadonlySet<string>=new Set(),groupTransitions:Record<string,boolean>={}):MowerTaskPlan {
- const result=structuredClone(plan),projected=projectMowerArrangements(next,[result],groupTransitions)
+ const result=structuredClone(plan)
+ const leaving=mowerBackupRetentionReleasedNames(previous,next,explicitNames)
+ if(!leaving.length&&!next.freeRoomExclusions.length)return result
+ const projected=projectMowerDormPlanning(next,[result],groupTransitions)
  const reserved=mowerDormTaskReservations(projected,mowerBackupRetentionPending(next,pending).filter(task=>task.type!==T.SHIFT_ON||task.retainsExecution||task.backupShiftActive||task.productShiftLocked||task.dormRecoveryRestore.length))
  const rooms=[...new Set(projected.dorms.map(bed=>bed.position[0]))]
  const fail=(names:string[]):never=>{throw new MowerBackupRetentionBlocked(names,rooms)}
- for(const name of mowerBackupRetentionReleasedNames(previous,next,explicitNames)){
+ for(const name of leaving){
   const op=projected.operators[name]
   if(!op||!op.isResting())continue
   const bed=projected.dorms.find(bed=>bed.position[0]===op.currentRoom&&bed.position[1]===op.currentIndex&&projected.effectiveFreeSlot(bed))
@@ -77,7 +80,8 @@ export function reconcileMowerBackupRetention(previous:MowerSchedulingData,next:
   if(reserved.names.has(name)||reserved.slots.has(position)||projected.reservedProductBeds.has(position))fail([name])
   ;(result[op.currentRoom]??=Array(projected.plan[op.currentRoom]!.length).fill('Current'))[op.currentIndex]=''
  }
- const released=projectMowerArrangements(next,[result],groupTransitions)
+ if(!next.freeRoomExclusions.length)return result
+ const released=projectMowerDormPlanning(next,[result],groupTransitions)
  const required=next.freeRoomExclusions.filter(name=>{
   const op=released.operators[name]
   return next.freeRoomExcluded(name)&&!!op&&!op.room&&!op.currentRoom&&!explicitNames.has(name)
@@ -91,7 +95,7 @@ export function reconcileMowerBackupRetention(previous:MowerSchedulingData,next:
  }
  for(const [room,row] of Object.entries(plan))if(room.startsWith('dorm'))row.forEach((name,index)=>{if(name!=='Current'&&name!=='Free')locked.add(alphaPosition(room,index))})
  const admissions=mowerAssignDormGroup(released,required,undefined,undefined,{},locked)
- if(!admissions||admissions.length!==required.length)fail(required)
+ if(!admissions||admissions.length!==required.length)throw new MowerBackupRetentionBlocked(required,rooms)
  for(const bed of admissions){const [room,index]=bed.position;(result[room]??=Array(released.plan[room]!.length).fill('Current'))[index]=bed.name}
  return result
 }

@@ -6,13 +6,13 @@ import {MowerTask,MOWER_TASK_TYPES as T} from './mowerTaskQueue'
 import {syncMowerWorkingReplacementChecks,runMowerWorkingReplacementCheck} from './mowerWorkingReplacement'
 
 const rates={workRate:()=>1,recoveryRate:()=>1}
-function fixture(mood=0){
+function fixture(mood=0,candidates=['R','S']){
  const s=createRosterRuntime({mowerAlpha:true,mowerRunOrderEnabled:false,mowerTaskScheduling:{adjustForRunOrders:false},
   mowerPolicy:{restingThreshold:.65,powerPlantCount:2,opeRestingPriority:[]},
-  positions:[{id:'room_1_1_0',roomId:'room_1_1',primary:'A',candidates:['R','S'],lowerLimit:0,upperLimit:24,shiftOffThreshold:15},
+  positions:[{id:'room_1_1_0',roomId:'room_1_1',primary:'A',candidates,lowerLimit:0,upperLimit:24,shiftOffThreshold:15},
    ...['K1','K2','K3','K4'].map((primary,index)=>({id:'dormitory_1_'+index,roomId:'dormitory_1',primary,candidates:[],permanent:true,dormitory:true}))],
   beds:[{id:'dormitory_1_4',roomId:'dormitory_1',vip:true}],initialMorale:{A:1,R:mood,S:24},idleOperators:[],
-  mowerSourcePlan:{room_1_1:[{agent:'A',group:'',replacement:['R','S']}],dormitory_1:[...['K1','K2','K3','K4'].map(agent=>({agent,group:'',replacement:[]})),{agent:'Free',group:'',replacement:[]}]},
+  mowerSourcePlan:{room_1_1:[{agent:'A',group:'',replacement:candidates}],dormitory_1:[...['K1','K2','K3','K4'].map(agent=>({agent,group:'',replacement:[]})),{agent:'Free',group:'',replacement:[]}]},
   mowerSourceRules:{workaholic:[],exhaustRequire:[],restInFull:['A'],lowPriority:[],refreshDrained:[],lingMode:0}})
  s.occupants.room_1_1_0='R';s.bedOccupants.dormitory_1_4='A'
  const source=getMowerSourceRuntime(s);source.initial=false;source.firstInit=false
@@ -52,6 +52,33 @@ describe('working ordinary replacement checks',()=>{
   const {s}=fixture();settleRoster(s,rates)
   expect(s.occupants.room_1_1_0).toBe('S')
   expect(s.bedOccupants.dormitory_1_4).toBe('A')
+ })
+ it.each([false,true])('checks a backup veto before issuing a correction with another candidate available=%s',alternate=>{
+  const {s,source}=fixture(0,alternate?['R','S','T']:['R','S'])
+  const {data,queue}=source
+  queue.tasks=[];data.planConditions=[false]
+  s.mowerShiftModel={
+   count:1,explicitTasks:[{room_1_1:['R']}],
+   evaluate:d=>[d.operators.S!.currentRoom==='room_1_1'&&!d.operators.R!.currentRoom&&d.operators.K1!.currentRoom==='dormitory_1'],
+   swap:d=>d,transition:()=>({}),activate:()=>{}
+  }
+  syncMowerWorkingReplacementChecks(s,data,queue)
+  const task=queue.tasks[0]!,time=task.timeMicros
+  runMowerWorkingReplacementCheck(s,data,queue,task,()=>{})
+  expect(data.operators.R!.currentRoom).toBe('room_1_1')
+  if(!alternate){
+   const failure=task.executionFailure
+   expect(failure?.vetoedCovers).toEqual(['S'])
+   s.time=1;data.nowMicros=3_600_000_000
+   syncMowerWorkingReplacementChecks(s,data,queue)
+   expect(queue.tasks).toEqual([task]);expect(task.executionFailure).toBe(failure)
+   data.operators.K1!.setProjectedPosition('',-1)
+   syncMowerWorkingReplacementChecks(s,data,queue)
+   expect(task.executionFailure).toBeUndefined();expect(task.timeMicros).toBe(time)
+   runMowerWorkingReplacementCheck(s,data,queue,task,()=>{})
+  }
+  expect(queue.tasks).toHaveLength(1)
+  expect(queue.tasks[0]!.plan).toEqual({room_1_1:[alternate?'T':'S']})
  })
  it('keeps the current cover until its personal floor and wakes at that observed-rate deadline',()=>{
   const {s}=fixture(1);settleRoster(s,rates)

@@ -29,7 +29,7 @@ import type { CompiledSchedule } from './types'
 import type { RuntimeState } from './rosterRuntime'
 import {validateMowerGroupTasks,readMowerBackupGroupTasks,type MowerBackupGroupTask} from './mowerBackupGroupTasks'
 import { compileBackupExpression } from './backupExpression'
-import {getMowerSourceRuntime,makeMowerSchedulingData} from './mowerSourceRuntime'
+import {getMowerSourceRuntime,makeMowerSchedulingData,compileMowerRoster} from './mowerSourceRuntime'
 import {projectMowerArrangements} from './mowerObservations'
 import type {MowerSchedulingData} from './mowerSchedulingData'
 import {MOWER_TASK_TYPES as T,toMowerMicros} from './mowerTaskQueue'
@@ -230,6 +230,18 @@ export function createBackupPlanController(base: CompiledSchedule, state: Runtim
     for(const bed of config.beds)bed.managedRecovery=true
     const snapshot={compiled,config};alphaConfigs.set(key,snapshot);return snapshot
   }
+  const previewRosters=new WeakMap<RuntimeState['config'],ReturnType<typeof compileMowerRoster>>()
+  const swapRules=(data:MowerSchedulingData,conditions:boolean[],groupId=data.backupGroup,project=false)=>{
+    const {config}=alphaConfiguration(conditions,groupId)
+    let roster=previewRosters.get(config)
+    if(!roster){roster=compileMowerRoster(config);previewRosters.set(config,roster)}
+    const next=makeMowerSchedulingData({time:data.nowMicros/3_600_000_000,config,mowerShiftModel:state.mowerShiftModel},{data,project},roster)
+    next.planConditions=[...conditions]
+    next.backupGroup=groupId
+    validateMowerGroupTasks(next)
+    return next
+  }
+  const sameNames=(a:string[],b:string[])=>a.length===b.length&&a.every((v,i)=>v===b[i])
   const alphaModel:MowerShiftModel={
     count:plans.length,
     groupTasks:plans.map(plan=>plan.groupTasks),
@@ -244,7 +256,9 @@ export function createBackupPlanController(base: CompiledSchedule, state: Runtim
     nextIdleConditionWakeMicros:data=>[...plans,...groups].some(plan=>plan.usesMajorMaintenance)&&base.assumptions.majorMaintenanceStartHours!==undefined&&data.nowMicros<=base.assumptions.majorMaintenanceStartHours*3_600_000_000?data.nowMicros+1_000_000:undefined,
     select(data){return selectionFor({...state,time:data.nowMicros/3_600_000_000,mowerSource:{...getMowerSourceRuntime(state),data}},data.backupGroup,data.planConditions)},
     evaluate(data){return alphaModel.select!(data).conditions},
-    swap(data,conditions,groupId){const {config}=alphaConfiguration(conditions,groupId??data.backupGroup);const next=makeMowerSchedulingData({...state,time:data.nowMicros/3_600_000_000,config,morale:{...state.morale},initialMorale:{...state.initialMorale}},{data});next.planConditions=[...conditions];next.backupGroup=groupId??data.backupGroup;validateMowerGroupTasks(next);return next},
+    swap:Object.assign(swapRules,{
+      projected:(data:MowerSchedulingData,conditions:boolean[],groupId?:BackupGroupState)=>swapRules(data,conditions,groupId,true)
+    }),
     transition(previous,next,original,conditions,recovery=previous,pendingTasks,intent={}){
       const transition:Record<string,string[]>={},entry:Record<string,string[]>={},groupPositions=new Set<string>(),replacementPositions:[string,number][]=[],restored=new Set<string>(),joiningResting=new Set<string>()
       const protectedTraining=new Set([...previous.busyRestingNames,...next.busyRestingNames])
@@ -252,7 +266,11 @@ export function createBackupPlanController(base: CompiledSchedule, state: Runtim
       for(const [room,names] of Object.entries(next.plan))names.forEach((name,index)=>{
         if(room.startsWith('dorm')&&name==='Free')return
         const oldName=previous.plan[room]?.[index],old=previous.operators[oldName??''],op=next.operators[name]
-        if(oldName===name&&old?.group===op?.group&&JSON.stringify(old?.replacement??[])===JSON.stringify(op?.replacement??[])&&JSON.stringify(old?.groupBindings??[])===JSON.stringify(op?.groupBindings??[])&&!(restored.has(alphaPosition(room,index))&&op&&(!op.currentRoom||op.isResting())))return
+        if(oldName===name&&old?.group===op?.group&&sameNames(old?.replacement??[],op?.replacement??[])&&
+           (old?.groupBindings.length??0)===(op?.groupBindings.length??0)&&(old?.groupBindings??[]).every((binding,j)=>{
+             const next=op!.groupBindings[j]!
+             return binding.group===next.group&&sameNames(binding.replacement,next.replacement)
+           })&&!(restored.has(alphaPosition(room,index))&&op&&(!op.currentRoom||op.isResting())))return
         if(op&&mowerPrimaryJoinsRestingGroup(previous,next,op,protectedTraining)){replacementPositions.push([room,index]);joiningResting.add(name);return}
         const previousOwner=previous.operators[name]
         const previousFacility=previousOwner&&base.sourceWorkspace.mainPlan.facilities[previousOwner.room as MowerRoomId]
@@ -315,7 +333,12 @@ export function createBackupPlanController(base: CompiledSchedule, state: Runtim
       captureMowerBackupRefreshRules(task,previous,getMowerSourceRuntime(state).data,oldDrained,state.config.mowerSourceRules?.refreshDrained??[])
     },
   }
-  if(state.config.mowerAlpha){state.mowerShiftModel=alphaModel;getMowerSourceRuntime(state).data.planConditions=[...active];getMowerSourceRuntime(state).data.backupExplicitTasks=alphaModel.explicitTasks??[];getMowerSourceRuntime(state).data.backupGroupTasks=alphaModel.groupTasks??[]}
+  if(state.config.mowerAlpha){
+    state.mowerShiftModel=alphaModel
+    const {data}=getMowerSourceRuntime(state)
+    data.planConditions=[...active];data.backupExplicitTasks=alphaModel.explicitTasks??[];data.backupGroupTasks=alphaModel.groupTasks??[]
+    data.evaluateBackup=alphaModel.evaluate
+  }
   function evaluateAlpha(timing:BackupTiming):boolean{
     const source=getMowerSourceRuntime(state),queue=source.queue,data=source.data
     if(queue.tasks.some(t=>!t.executionFailure&&(t.backupShiftActive||t.type===T.FIAMMETTA&&t.timeMicros<=data.nowMicros))||source.activeTask?.type===T.FIAMMETTA)return false

@@ -1,0 +1,35 @@
+[package]
+name = "mower-riic"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+trace = []
+
+[[bin]]
+name = "riic-run"
+path = "src/main.rs"
+
+[dependencies]
+indexmap = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+smallvec = { version = "1", features = ["serde"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.bench]
+debug = 1
+
+[profile.validation]
+inherits = "release"
+opt-level = 2
+codegen-units = 16
+incremental = true
+lto = false

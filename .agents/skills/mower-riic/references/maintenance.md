@@ -6,7 +6,7 @@
 - 缓存：`server.py` 的 `/riic/income-cache` 只读共享森空岛快照，`utils/building_skills.py` 筛选练度与库存字段。算法复用 `/report/recycling_settings`，演算前重新读取；切换共享算法只修改对应系数，保留其他共享估值。
 - 自动校验：`server.py` 的 `/validate-plan` 接收同一次演算的排班和练度模式，使用隔离配置检查主副表组合；失败、校验未完成或请求异常均不创建 Worker。全员满练与手动练度跳过森空岛名单检查，缓存模式只检查本地数据。
 - 输入与参数：`ui/src/riic/income.js`；默认预热 3 天、统计 28 天。
-- 演算：`ui/src/riic/incomeWorker.js`；生命周期：`incomeSession.js`；上次结果存储：`incomeArchive.js`；图片：`incomeImage.js`；甘特图主题适配：`ui/src/components/IncomeTimeline.vue`；图表使用固定源码中的 `components/workbench/ScheduleTimelineGantt.vue`，时间轴使用 `workbench/timeline/`。
+- 演算由 `ui/src/riic/incomeSession.js` 管理。加速路径用 `incomeWasmWorker.js` 调用 `native/riic/`，旧版走 `incomeWorker.js`。改动调度或生产规则后按[构建说明](../../../../ui/README.md#构建收益演算模块)对照两个 Worker。上次结果存储：`incomeArchive.js`；图片：`incomeImage.js`；甘特图主题适配：`ui/src/components/IncomeTimeline.vue`；图表使用固定源码中的 `components/workbench/ScheduleTimelineGantt.vue`，时间轴使用 `workbench/timeline/`。
 - 固定源码：`ui/src/riic/vendor/`，`source.json` 记录来源提交、Mower 参考版本和逐文件 SHA-256。保留目录内已有许可证；来源记录不授予其他许可证。
 - AI 检查材料：`ui/src/riic/incomeReview.js` 从同一成功记录提取原表、参数、工休、零心情驻岗、延期和有限事件；`PlanIncomeDialog.vue` 提供分析按钮，现有聊天附件流程暂存材料。行为边界由[AI 助手子系统说明](../../../../docs/subsystems/ai-assistant.md#income-review-draft)规定。
 - 当前教程：`arknights_mower/agent/tools/riic_tutorial.py` 为 `mower_tutorial` 读取自带 HTML 的固定排班章节；知识文件只保留导读，不复制教程正文。

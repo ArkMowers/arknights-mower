@@ -17,6 +17,8 @@ import {
   clearIncomePreferences
 } from '@/riic/incomePreferences'
 import { incomeAlgorithms, incomeAlgorithmLabel, incomeSettingsUrl } from '@/utils/incomeSettings'
+import { createFastWorker } from 'virtual:mower-income'
+import { createLegacyWorker } from '@/riic/incomeWorkerFactory'
 import { createIncomeSession } from '@/riic/incomeSession'
 import { revalueIncome } from '@/riic/incomeValuation'
 import { loadIncomeArchive, saveIncomeArchive } from '@/riic/incomeArchive'
@@ -187,6 +189,7 @@ const imageName = computed(
 const seconds = ref(0)
 const activeTab = ref('settings')
 const progressLog = ref([])
+const useLegacy = ref(false)
 const logPage = ref(1)
 const logSearch = ref('')
 const filteredEvents = computed(() =>
@@ -231,6 +234,7 @@ function resetSettings() {
       cachedRecruitment: settings.cachedRecruitment,
       sanityValuation: settings.sanityValuation
     }
+    useLegacy.value = false
     Object.assign(settings, defaultIncomeSettings(), current)
     cachedInventoryOverrides = {}
     cachedInventoryValues = current.cachedInventory ? { ...current.cachedInventory } : null
@@ -275,8 +279,8 @@ const timer = setInterval(() => {
   if (state.running) seconds.value = Math.floor((performance.now() - started) / 1000)
 }, 1000)
 const session = createIncomeSession({
-  createWorker: () =>
-    new Worker(new URL('../riic/incomeWorker.js', import.meta.url), { type: 'module' }),
+  createFastWorker,
+  createWorker: createLegacyWorker,
   update(patch) {
     const displayed = { ...patch }
     if (lastCompleted && !patch.result?.success) {
@@ -421,7 +425,7 @@ async function start() {
       throw new Error('配置档案已切换，请重新打开演算窗口')
     runSnapshot = captured
     runConfigGeneration = generation ?? null
-    session.start(runSnapshot.plan, runSettings)
+    session.start(runSnapshot.plan, runSettings, !useLegacy.value)
   } catch (error) {
     if (alive) {
       state.error = error.message
@@ -584,7 +588,12 @@ onBeforeUnmount(() => {
     </p>
     <template v-if="snapshot || state.result?.success">
       <div v-if="state.running" class="notice" role="status" aria-live="polite">
-        <n-progress type="line" :percentage="Math.floor((state.progress?.fraction ?? 0) * 100)" />
+        <n-progress
+          v-if="state.progress?.fraction != null"
+          type="line"
+          :percentage="Math.floor(state.progress.fraction * 100)"
+        />
+        <n-spin v-else size="small" />
         <p>{{ state.progress?.label || '正在准备演算' }} · 已用 {{ seconds }} 秒</p>
         <n-alert v-if="silent || state.progress?.activity?.status === 'slow'" type="warning">{{
           state.progress?.activity?.status === 'slow'
@@ -1437,25 +1446,33 @@ onBeforeUnmount(() => {
           @click="exportImage"
           >{{ exported ? '再次导出收益图' : '导出收益图' }}</n-button
         >
-        <n-button
-          type="primary"
-          :disabled="
-            archiveLoading ||
-            !snapshot ||
-            preparing ||
-            state.running ||
-            exporting ||
-            submitting ||
-            weightsBusy ||
-            valuesBusy ||
-            cacheLoading
-          "
-          :loading="submitting"
-          @click="start"
-          >{{
-            validating ? '正在校验排班' : state.result?.success ? '重新演算' : '开始演算'
-          }}</n-button
-        >
+        <n-space :wrap="false" align="center">
+          <n-checkbox
+            v-if="createFastWorker && snapshot"
+            v-model:checked="useLegacy"
+            :disabled="state.running || submitting || validating"
+            >使用旧版模拟</n-checkbox
+          >
+          <n-button
+            type="primary"
+            :disabled="
+              archiveLoading ||
+              !snapshot ||
+              preparing ||
+              state.running ||
+              exporting ||
+              submitting ||
+              weightsBusy ||
+              valuesBusy ||
+              cacheLoading
+            "
+            :loading="submitting"
+            @click="start"
+            >{{
+              validating ? '正在校验排班' : state.result?.success ? '重新演算' : '开始演算'
+            }}</n-button
+          >
+        </n-space>
       </n-space></template
     >
   </n-modal>

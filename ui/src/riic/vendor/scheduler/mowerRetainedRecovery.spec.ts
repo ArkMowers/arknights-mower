@@ -27,6 +27,33 @@ function fixture(kind:'standby'|'primary'|'exhausted'='standby'){
 }
 const returned=(tasks:MowerTask[])=>tasks.find(t=>t.type===T.SHIFT_ON&&t.plan.room_1_2?.includes('B'))
 describe('failed incidental dorm moves release normal recovered-group returns',()=>{
+ it('admits the complete natural return required by a waiting handoff while protecting conflicting assignments',()=>{
+  const {state,data,queue}=fixture('primary')
+  const handoff=new MowerTask({type:T.SELF_CORRECTION,time:-1,plan:{room_1_2:['B','S']}})
+  handoff.exhaustSupport=handoff.ordinaryCoordination=true
+  handoff.coordinationRequestNames=['A']
+  queue.tasks=[handoff]
+  retainMowerFailedTask(state,data,handoff,'waiting for group b to release its covers',['room_1_2'],'resource-wait')
+  const normal=(row=['B','S'])=>new MowerTask({type:T.SHIFT_ON,plan:{room_1_2:row}})
+  const before=structuredClone(handoff.plan),failure=handoff.executionFailure
+  expect(admitMowerDerivedTasks(data,[handoff],[normal(['B','Current'])])).toEqual([])
+  expect(admitMowerDerivedTasks(data,[handoff],[normal(['B','Z'])])).toEqual([])
+  handoff.backupExplicitSlots.add('room_1_2\0'+1)
+  expect(admitMowerDerivedTasks(data,[handoff],[normal()])).toEqual([])
+  handoff.backupExplicitSlots.clear()
+  planMowerMetadata(data,queue)
+  expect(returned(queue.tasks)?.plan.room_1_2).toEqual(['B','S'])
+  expect(resumeMowerFailedTasks(state,data,queue)).toBe(false)
+  expect(handoff.executionFailure).toBe(failure)
+  expect(handoff.plan).toEqual(before)
+  expect(handoff.timeMicros).toBe(toMowerMicros(-1))
+  mowerUpdateDetail(data,'B',24,'room_1_2',0,true)
+  mowerUpdateDetail(data,'S',24,'room_1_2',1,true)
+  expect(resumeMowerFailedTasks(state,data,queue)).toBe(true)
+  expect(handoff.executionFailure).toBeUndefined()
+  expect(handoff.coordinationRequestNames).toEqual(['A'])
+  expect(queue.tasks).toContain(handoff)
+ })
  it.each(['primary','exhausted'] as const)('does not replay an incidental bed move after a %s worker returns',kind=>{
   const {state,data,queue,task}=fixture(kind),time=task.timeMicros
   task.backupShiftIntent=structuredClone(task.plan)

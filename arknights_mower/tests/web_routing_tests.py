@@ -49,6 +49,7 @@ class WebRoutingTests(unittest.TestCase):
         for path, body in (
             ("/assets/main-Ab1_cd-2.js", b"console.log('mower');"),
             ("/assets/incomeWorker-BNIl5NnI.js", b"postMessage('mower');"),
+            ("/assets/mower_riic-Ab1_cd-2.wasm", b"\x00asm\x01\x00\x00\x00"),
             ("/assets/main-DJbKay_B.css", b"body { color: red; }"),
             ("/assets/logo-Ef5_gh-6.svg", b"<svg></svg>"),
             ("/assets/contact-Du2PVZeF.png", b"image fixture"),
@@ -77,10 +78,16 @@ class WebRoutingTests(unittest.TestCase):
                         )
 
     def test_hashed_asset_gzip_and_identity_keep_separate_representations(self):
-        path = "/assets/main-Ab1_cd-2.js"
-        body = b"console.log('mower');"
+        for path, body in (
+            ("/assets/main-Ab1_cd-2.js", b"console.log('mower');"),
+            ("/assets/mower_riic-Ab1_cd-2.wasm", b"\x00asm\x01\x00\x00\x00"),
+        ):
+            with self.subTest(path=path):
+                self.check_gzip_and_identity(path, body)
+
+    def check_gzip_and_identity(self, path, body):
         source = self.static_file(path, body)
-        source.with_suffix(".js.gz").write_bytes(gzip.compress(body))
+        source.with_name(source.name + ".gz").write_bytes(gzip.compress(body))
         for encoding in ("identity", "gzip", "gzip;q=0"):
             for method in ("get", "head"):
                 with (
@@ -90,6 +97,8 @@ class WebRoutingTests(unittest.TestCase):
                     ) as response,
                 ):
                     self.assertEqual(response.status_code, 200)
+                    if path.endswith(".wasm"):
+                        self.assertEqual(response.mimetype, "application/wasm")
                     self.assertEqual(response.cache_control.max_age, 31536000)
                     self.assertTrue(response.cache_control.immutable)
                     self.assertIn("Accept-Encoding", response.vary)

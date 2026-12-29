@@ -13,8 +13,9 @@ import {MowerTask,type MowerTaskPlan} from './mowerTaskQueue'
 
 export interface MowerCoordinationRates {work:Readonly<Record<string,number>>;recovery:Readonly<Record<string,number>>}
 function replacements(data:MowerSchedulingData,op:MowerOperatorState,required:ReadonlySet<string>=new Set(),requestNames:readonly string[]=[...required]):string[]{
+ if(!op.multiGroup)return op.replacement
  const transitions=Object.fromEntries(data.shiftRequestGroups(requestNames).map(group=>[group,true]))
- return op.multiGroup?mowerSharedReplacements(op,mowerRestingBindingGroups(data,op,transitions)):op.replacement
+ return mowerSharedReplacements(op,mowerRestingBindingGroups(data,op,transitions))
 }
 /** Keep the native same-group primary exception; unrelated primaries remain unavailable. */
 export function mowerCoordinationPrimaryReplacement(data:MowerSchedulingData,owner:MowerOperatorState,name:string,required:ReadonlySet<string>,requestNames:readonly string[]=[...required]):boolean {
@@ -102,17 +103,73 @@ export function planMowerPreferredReplacementRestore(data:MowerSchedulingData,pr
  }
  return plan
 }
+// A failed exhaustion request only needs set membership. Remember the last
+// ordered group and cover lists by value, including the effective covers
+// of a follower when its active resting groups change.
+type DependencyRow={name:string;group:string;bindings?:string[];replacement:string[]}
+function dependencyCovers(data:MowerSchedulingData,op:MowerOperatorState){
+ return op.multiGroup?replacements(data,op):op.replacement
+}
+const savedDependencies=new WeakMap<MowerTask,{metadata:string;rows:DependencyRow[];names:Set<string>}>()
+function sameCoverage(data:MowerSchedulingData,operators:readonly MowerOperatorState[],rows:DependencyRow[]):boolean{
+ if(rows.length!==operators.length)return false
+ for(let i=0;i<operators.length;i++){
+  const op=operators[i]!,row=rows[i]!
+  if(op.name!==row.name||op.group!==row.group||op.multiGroup!==!!row.bindings)return false
+  if(row.bindings&&(row.bindings.length!==op.groupBindings.length||row.bindings.some((g,j)=>g!==op.groupBindings[j]!.group)))return false
+  const names=dependencyCovers(data,op)
+  if(names.length!==row.replacement.length)return false
+  for(let j=0;j<names.length;j++)if(names[j]!==row.replacement[j])return false
+ }
+ return true
+}
+export function addMowerExhaustDependencies(data:MowerSchedulingData,operators:readonly MowerOperatorState[],task:MowerTask,target:Set<string>):void{
+ let saved=savedDependencies.get(task)
+ if(!saved||saved.metadata!==task.metadata||!sameCoverage(data,operators,saved.rows)){
+  const names=mowerReplacementDependencyNames(data,task.metadata.split(','))
+  const rows=operators.map(op=>({
+   name:op.name,group:op.group,bindings:op.multiGroup?op.groupBindings.map(b=>b.group):undefined,
+   replacement:[...dependencyCovers(data,op)],
+  }))
+  saved={metadata:task.metadata,rows,names}
+  savedDependencies.set(task,saved)
+ }
+ for(const name of saved.names)target.add(name)
+}
+
 /** A cover/bed conflict connects all group peers and all owners sharing any candidate. */
 export function mowerReplacementDependencyNames(data:MowerSchedulingData,seeds:Iterable<string>):Set<string>{
- const names=new Set(seeds);let changed=true
- while(changed){
-  changed=false
-  const add=(name:string)=>{if(name&&!names.has(name)){names.add(name);changed=true}}
-  for(const op of Object.values(data.operators)){
-   const covers=replacements(data,op),peers=op.group?data.shiftGroupMembers(op.group):[]
-   if(names.has(op.name)||covers.some(name=>names.has(name))||peers.some(name=>names.has(name))){add(op.name);covers.filter(name=>name!=='Free').forEach(add);peers.forEach(add)}
-  }
+ const names=new Set(seeds)
+ if(!names.size)return names
+ // Fill the group lists in roster order, then expand each row at most once.
+ // A follower can belong to multiple groups but has one active owner group.
+ const groups=new Map<string,string[]>()
+ const members=(group:string)=>{
+  let peers=groups.get(group)
+  if(!peers)groups.set(group,peers=[])
+  return peers
  }
+ const rows=Object.values(data.operators).map(op=>{
+  const peers=members(op.group)
+  if(op.multiGroup){
+   for(const group of new Set(op.groupBindings.map(b=>b.group)))if(group)members(group).push(op.name)
+   return {name:op.name,covers:replacements(data,op),peers,expanded:false}
+  }
+  if(op.group)peers.push(op.name)
+  return {name:op.name,covers:op.replacement,peers,expanded:false}
+ })
+ let size:number
+ do{
+  size=names.size
+  for(const row of rows){
+   if(row.expanded)continue
+   if(!names.has(row.name)&&!row.covers.some(name=>names.has(name))&&!row.peers.some(name=>names.has(name)))continue
+   row.expanded=true
+   if(row.name)names.add(row.name)
+   for(const name of row.covers)if(name&&name!=='Free')names.add(name)
+   for(const name of row.peers)if(name)names.add(name)
+  }
+ }while(names.size>size)
  return names
 }
 function recallMood(data:MowerSchedulingData,op:MowerOperatorState):number|undefined {
@@ -236,10 +293,18 @@ export function mowerReplacementReservations(data:MowerSchedulingData,tasks:read
 export function mowerCoordinationRecoveryMembers(data:MowerSchedulingData,names:readonly string[],ordinary=false):MowerOperatorState[] {
  const groups=new Set(data.shiftRequestGroups(names))
  const requested=ordinary?[...new Set([...groups].flatMap(group=>data.shiftGroupMembers(group)).concat([...names]))]:[...new Set(names.flatMap(name=>{const op=data.operators[name];return op?.group?groups.has(op.group)?data.shiftGroupMembers(op.group):[]:op?[name]:[]}))]
- return requested.map(name=>data.operators[name]).filter((op):op is MowerOperatorState=>!!op&&op.isHigh()&&!op.room.startsWith('dorm')&&!op.workaholic&&(!ordinary||!data.canStandby(op)||names.includes(op.name))&&(!op.multiGroup||op.independentRest&&(!ordinary||names.includes(op.name))||!!op.shiftGroup&&groups.has(op.shiftGroup)))
+ return requested.map(name=>data.operators[name]).filter((op):op is MowerOperatorState=>{
+  if(!op)return false
+  // A backup can demote a requested primary while another shift admits them.
+  if(!op.isHigh())return ordinary&&names.includes(op.name)
+  return !op.room.startsWith('dorm')&&!op.workaholic&&(!ordinary||!data.canStandby(op)||names.includes(op.name))&&(!op.multiGroup||op.independentRest&&(!ordinary||names.includes(op.name))||!!op.shiftGroup&&groups.has(op.shiftGroup))
+ })
 }
 /** Another committed shift can satisfy a retained request before its own task resumes. */
 export function mowerCoordinationRequestFulfilled(data:MowerSchedulingData,names:readonly string[],ordinary=false):boolean {
  const anchors=mowerCoordinationRecoveryMembers(data,names,ordinary)
- return anchors.length>0&&anchors.every(op=>op.isResting()||!ordinary&&data.isStandby(op.name)||!op.currentRoom&&(!ordinary||!op.moodIsPrediction)&&hasObservedFullMood(op))
+ return anchors.length>0&&anchors.every(op=>{
+  if(!op.isHigh())return op.isResting()&&data.currentOperator(op.currentRoom,op.currentIndex)===op
+  return op.isResting()||!ordinary&&data.isStandby(op.name)||!op.currentRoom&&(!ordinary||!op.moodIsPrediction)&&hasObservedFullMood(op)
+ })
 }

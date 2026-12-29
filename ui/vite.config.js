@@ -11,6 +11,7 @@ import vueJsx from '@vitejs/plugin-vue-jsx'
 import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { NaiveUiResolver } from 'unplugin-vue-components/resolvers'
+import { incomeEntry } from './scripts/incomeEntry.js'
 import { relayBuildMetadata } from './scripts/relayBuild.js'
 import { incrementalPublicAssets } from './scripts/publicAssets.js'
 import { mockPreview } from './preview/vite-plugin.js'
@@ -39,9 +40,11 @@ function mowerChangelog() {
   }
 }
 
-// https://vitejs.dev/config/
-export default defineConfig(({ command, mode }) => ({
+const root = fileURLToPath(new URL('..', import.meta.url))
+const mowerConfig = ({ command, mode }, income) => ({
   base: command === 'build' && mode === 'production' ? './' : '/',
+  // Relay Workers may start in a Blob. Resolve Wasm against the imported module URL.
+  worker: { format: 'es' },
   define:
     mode === 'mock-preview'
       ? { 'import.meta.env.VITE_HTTP_URL': JSON.stringify('http://mower-preview.invalid') }
@@ -55,9 +58,7 @@ export default defineConfig(({ command, mode }) => ({
     bootScreen(fileURLToPath(new URL('./src/boot/boot-screen.html', import.meta.url))),
     incrementalPublicAssets(),
     mowerChangelog(),
-    mode === 'production'
-      ? relayBuildMetadata(fileURLToPath(new URL('..', import.meta.url)))
-      : null,
+    mode === 'production' ? relayBuildMetadata(root, income.engine) : null,
     mode === 'mock-preview' ? mockPreview() : null,
     Inspect(),
     vue(),
@@ -81,6 +82,10 @@ export default defineConfig(({ command, mode }) => ({
   ],
   resolve: {
     alias: [
+      {
+        find: 'virtual:mower-income',
+        replacement: income.entry
+      },
       { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
       // vuedraggable 4.1.0 的默认入口是 UMD；使用随包发布的 ESM 源码，减少兼容代码。
       // 升级该依赖时需重新核对源码入口及两处排序组件的拖动行为。
@@ -102,4 +107,6 @@ export default defineConfig(({ command, mode }) => ({
             }
     }
   }
-}))
+})
+
+export default defineConfig((env) => mowerConfig(env, incomeEntry(root, env.command, env.mode)))

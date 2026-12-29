@@ -13,6 +13,7 @@ import {MowerShiftPreviewError} from './mowerNativeErrors'
 import {projectMowerArrangements} from './mowerObservations'
 import {prepareMowerShiftCycle,type MowerShiftModel} from './mowerShiftCycle'
 import {MowerTask,MowerTaskQueue,MOWER_TASK_TYPES as T} from './mowerTaskQueue'
+import {rememberExhaustDorm,refreshExhaustDorm} from './mowerExhaustDorm'
 
 function fixture(reenter=false){
  const make=(name:string,room:string,index:number,group='',replacement:string[]=[])=>new MowerOperatorState({name,room,index,group,replacement,currentRoom:room,currentIndex:index,mood:24,timeStampMicros:0,operatorType:room?'high':'low'})
@@ -99,4 +100,56 @@ it('retains the live queue and observations when the filtered preview fails',()=
  expect(()=>prepareMowerShiftCycle(data,task,queue,model)).toThrow('stop preview')
  expect(queue.tasks).toEqual([task,old]);expect(structuredClone(old)).toEqual(original)
  expect(data.planConditions).toEqual([true]);expect(data.operators.A!.isResting()).toBe(true)
+})
+
+describe('ordinary admission after a return frees an exhausted worker’s cover',()=>{
+ it('rechecks only stale sleeper moves after a failed departure resumes alongside a retained ordinary request',()=>{
+  const {data,task}=fixture()
+  const departure=new MowerTask({type:T.SHIFT_OFF,time:-1,plan:{central:['Y'],dormitory_1:['Current','B','A','Current','Current']}})
+  departure.coordinationRequestNames=['B']
+  rememberExhaustDorm(data,departure,['B'])
+  const saved=departure.exhaustDormProposal,before=structuredClone(departure.plan)
+  expect(refreshExhaustDorm(data,departure,()=>({}))).toBeUndefined()
+  expect(departure.exhaustDormProposal).toBe(saved)
+  const returned=projectMowerArrangements(data,[task.plan])
+  const other=new MowerTask({type:T.SHIFT_OFF,plan:{meeting:['Z']}})
+  other.coordinationRequestNames=['C'];other.ordinaryCoordination=other.executionRetained=true
+  const options=()=>({tasks:[other]})
+  expect(refreshExhaustDorm(returned,departure,options)).toBeUndefined()
+  departure.executionRetained=true
+  const fresh=refreshExhaustDorm(returned,departure,options)
+  expect(fresh?.central).toEqual(['Y'])
+  expect(fresh?.dormitory_1).toContain('B')
+  expect(fresh?.dormitory_1).not.toContain('A')
+  expect(departure.plan).toEqual(before)
+  expect(departure.time).toBe(-1)
+  expect(refreshExhaustDorm(returned,departure,()=>({...options(),reservedNames:new Set(['Y'])}))).toBeUndefined()
+  other.arrangementStarted=true
+  expect(refreshExhaustDorm(returned,departure,options)).toBeUndefined()
+ })
+ function waiting(){
+  const {data,task,queue}=fixture(true)
+  const returned=projectMowerArrangements(data,[task.plan])
+  returned.operators.C!.replacement=['Y']
+  const due=new MowerTask({type:T.EXHAUST_OFF,metadata:'B',time:0})
+  due.coordinationDependencyWait=true
+  queue.tasks=[due]
+  return {returned,queue,due}
+ }
+ it('keeps the only usable cover for the due request and releases it when an alternative becomes available',()=>{
+  const {returned,queue,due}=waiting()
+  for(let i=0;i<2;i++)expect(planning.mowerResting(returned,queue)).toEqual({})
+  expect(queue.tasks).toContain(due)
+  expect(due.timeMicros).toBe(0)
+  expect(returned.dorms.every(b=>!b.name)).toBe(true)
+  expect(planning.planMowerOrdinarySupportAdmission(returned,['B'])?.central).toEqual(['Y'])
+  returned.operators.B!.replacement.push('Z')
+  expect(planning.mowerResting(returned,queue).meeting).toEqual(['Y'])
+  expect(queue.tasks).toContain(due)
+ })
+ it('does not reserve a cover before the request is due',()=>{
+  const {returned,queue,due}=waiting()
+  due.timeMicros=1
+  expect(planning.mowerResting(returned,queue).meeting).toEqual(['Y'])
+ })
 })

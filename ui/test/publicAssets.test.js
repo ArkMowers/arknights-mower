@@ -2,12 +2,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import console from 'node:console'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { afterEach, expect, it, vi } from 'vitest'
 import { build, createLogger } from 'vite'
 import { incrementalPublicAssets, preparePublicOutput } from '../scripts/publicAssets.js'
+import { incomeEntry } from '../scripts/incomeEntry.js'
 import { relayBuildId, relayBuildMetadata } from '../scripts/relayBuild.js'
 
 const copyScript = fileURLToPath(new URL('../copy.js', import.meta.url))
@@ -83,23 +85,37 @@ it.each([undefined, 'custom-dist'])(
       '../arknights_mower/data/riic/example.json',
       '../arknights_mower/data/building_skill.json',
       '../arknights_mower/data/recycling_model.json',
+      '../native/riic/rust-toolchain.toml',
+      '../native/riic/Cargo.toml',
+      '../native/riic/Cargo.lock',
+      '../native/riic/src/lib.rs',
       '../arknights_mower/data/skill_data.json',
       '../CHANGELOG.md'
     ])
       write(file, 'fixture')
     const output = path.join(root, outDir ?? 'dist')
     const options = { build: outDir ? { outDir } : {}, plugins: [relayBuildMetadata(project)] }
-    function publishedId() {
+    function publishedId(engine) {
       const { build } = JSON.parse(text(output, 'relay-ui.json'))
       expect(text(output, 'index.html')).toContain(`name="mower-relay-build" content="${build}"`)
-      expect(build).toBe(relayBuildId(project))
+      expect(build).toBe(relayBuildId(project, engine))
       return build
     }
     await runBuild(root, options)
     const original = publishedId()
+    const accelerated = incomeEntry(project, 'build', 'production', 'prebuilt')
+    const legacy = incomeEntry(project, 'build', 'production', 'ts')
+    expect(relayBuildId(project, accelerated.engine)).toBe(original)
+    const legacyId = relayBuildId(project, legacy.engine)
+    expect(legacyId).not.toBe(original)
+    write('../native/riic/src/lib.rs', 'fn run() {}\r\n')
+    const wasmSource = relayBuildId(project)
+    expect(wasmSource).not.toBe(original)
+    write('../native/riic/src/lib.rs', 'fn run() {}\n')
+    expect(relayBuildId(project)).toBe(wasmSource)
     write('../arknights_mower/data/skill_data.json', '{"items":{}}')
     const before = relayBuildId(project)
-    expect(before).not.toBe(original)
+    expect(before).not.toBe(wasmSource)
     const source = path.join(root, 'public/settings.json')
     const { atime, mtime } = fs.statSync(source)
     write('public/settings.json', '{"state":2}')
@@ -150,8 +166,9 @@ it.each([undefined, 'custom-dist'])(
     expect(scripts).toContain('worker-version-a')
     expect(scripts).not.toContain('version-b')
     expect(text(output, 'settings.json')).toBe('{"state":2}')
-    await runBuild(root, options)
-    expect(publishedId()).not.toBe(compiledId)
+    expect(relayBuildId(project)).not.toBe(compiledId)
+    await runBuild(root, { ...options, plugins: [relayBuildMetadata(project, legacy.engine)] })
+    expect(publishedId(legacy.engine)).not.toBe(compiledId)
   }
 )
 
@@ -335,3 +352,21 @@ it.each([false, true])(
     expectGzip(outDir, 'pages/basement_skill/buffer.json', '{"buffer":1}')
   }
 )
+
+it('only allows a local automatic fallback when the Rust build is unavailable', () => {
+  const { root } = fixture()
+  // There is no native project in this fixture. The missing cwd prevents
+  // spawn from running Cargo even on a machine with Rust installed.
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    vi.stubEnv('GITHUB_ACTIONS', 'false')
+    expect(incomeEntry(root, 'build', 'production', 'auto')).toEqual(
+      incomeEntry(root, 'build', 'production', 'ts')
+    )
+    vi.stubEnv('GITHUB_ACTIONS', 'true')
+    expect(() => incomeEntry(root, 'build', 'production', 'auto')).toThrow()
+  } finally {
+    vi.unstubAllEnvs()
+    warning.mockRestore()
+  }
+})

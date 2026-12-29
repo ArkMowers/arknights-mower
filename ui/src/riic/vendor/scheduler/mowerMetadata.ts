@@ -50,7 +50,7 @@ export function planMowerMetadata(data:MowerSchedulingData,queue:MowerTaskQueue,
   for(const name of Object.keys(task.releaseDormTargets()))if(data.freeRoomExcluded(name))task.removeReleaseDormOperator(name)
   if(!Object.keys(task.plan).length)queue.consume(task)
  }
- if(queue.tasks.some(task=>task.backupShiftActive))return
+ if(queue.tasks.some(task=>task.backupShiftActive&&!task.executionFailure))return
  if(data.alpha){planMowerAlphaMetadata(data,queue,planMowerMoodLimitReleases(data,queue.tasks),dependencyReturn);return}
  if(data.policy.experimentalDormLogic)throw new Error('Experimental product locks and dorm projection require their source port')
  const existingTargets:MowerReturnTargets={}
