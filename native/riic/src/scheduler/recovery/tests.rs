@@ -246,6 +246,40 @@ fn a_failed_departure_preserves_the_individual_return_and_another_owners_claim()
 }
 
 #[test]
+fn a_failed_handoff_allows_only_the_matching_complete_group_return() {
+    let mut d = data("G", "", 0.);
+    let a = rest(&mut d, 0, HOUR);
+    let b = rest(&mut d, 1, HOUR);
+    let requester = d.rules.primary[slot(CONTACT, 0)];
+    let mut held = Task::new(T::Correction, -HOUR);
+    held.failure = Some(Arc::new(Failure {
+        resource: true,
+        ..Default::default()
+    }));
+    held.exhaust_support = true;
+    held.coordination = true;
+    held.requests.push(requester);
+    held.plan.insert(CENTRAL, [a, b]);
+    let mut returning = Task::new(T::On, HOUR);
+    returning.plan.insert(CENTRAL, [a, b]);
+    let admits = |held: &Task, next: &Task| {
+        let allowed = derivation::admit(&d, std::slice::from_ref(held), vec![next.clone()], true);
+        allowed.len() == 1 && allowed[0].plan == next.plan
+    };
+    assert!(admits(&held, &returning));
+    assert_eq!(held.time, -HOUR);
+    assert!(held.failure.is_some());
+    let mut partial = returning.clone();
+    partial.plan.set(1, CURRENT, 2);
+    assert!(!admits(&held, &partial));
+    let mut conflict = held.clone();
+    conflict.plan.set(1, d.replacements(b)[0], 2);
+    assert!(!admits(&conflict, &returning));
+    held.started = true;
+    assert!(!admits(&held, &returning));
+}
+
+#[test]
 fn splitting_an_unfinished_group_keeps_its_slots_and_time_together() {
     let mut d = data("G", "芬", 0.);
     let a = rest(&mut d, 0, HOUR);

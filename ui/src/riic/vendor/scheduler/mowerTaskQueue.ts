@@ -33,7 +33,7 @@ export class MowerTask {
  timeMicros:number;type:MowerTaskType;plan:MowerTaskPlan;metadata:string;adjusted:boolean;strictMoodLimit:boolean;moodLimit:number|undefined
  observedOrderDueMicros?:number;wakeOnlyCompletion=false
  runOrderCollectOnly=false
- executionFailure?:{kind?:'resource-wait';reason:string;rooms:string[];observationNames?:string[];vetoedCovers?:string[];snapshot:MowerTaskFailureSnapshot}
+ executionFailure?:{kind?:'resource-wait';reason:string;rooms:string[];observationNames?:string[];vetoedCovers?:string[];freeSelection?:{room:string;plan:string;metadata:string};snapshot:MowerTaskFailureSnapshot}
  executionRetained=false
  fiaReturnTarget?:string;fiaReturnMicros?:number;fiaChargeConfirmed=false;fiaReturnQueued=false
  /** Finish the temporary charging arrangement before newly released roster work. */
@@ -104,6 +104,11 @@ export class MowerTask {
  equals(other:MowerTask):boolean {const keys=Object.keys(this.plan);return this.type===other.type&&Math.abs(this.timeMicros-other.timeMicros)<1_500_000&&keys.length===Object.keys(other.plan).length&&keys.every(k=>other.plan[k]?.length===this.plan[k]!.length&&this.plan[k]!.every((name,i)=>other.plan[k]![i]===name))}
 }
 /** Order countdown refreshes share the same ideal scheduling boundary as orders. */
+export function isMowerOrdinaryHandoff(task:MowerTask):boolean {
+ return task.type===MOWER_TASK_TYPES.SELF_CORRECTION&&task.ordinaryCoordination&&task.exhaustSupport&&task.coordinationRequestNames.length===1&&
+  !task.arrangementStarted&&!task.backupShiftActive&&!task.productShiftLocked&&!task.backupExplicitSlots.size&&
+  !task.backupShiftIntent&&!task.backupGroupRequest&&!task.coordinationAdmissionPlan&&!task.dormRecoveryRestore.length&&!task.urgentRecoveryRequestNames.length
+}
 export function isMowerRunOrderTask(task:MowerTask):boolean {return task.type===MOWER_TASK_TYPES.RUN_ORDER||task.type===MOWER_TASK_TYPES.REFRESH_TIME}
 export interface MowerTaskQuery {time?:number;type?:MowerTaskType;comparison?:'<'|'='|'>';metadata?:string;ignoreRunOrders?:boolean}
 export class MowerTaskQueue {

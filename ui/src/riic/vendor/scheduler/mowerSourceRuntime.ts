@@ -29,12 +29,10 @@ import {mowerPlanEntries} from './mowerPlanOrder'
 import {initializeMowerAlphaMoodLimits} from './mowerMoodLimits'
 import {scheduleMowerTasks,protectMowerSupportSwaps} from './mowerTaskScheduling'
 import {deferMowerAlphaDorm} from './mowerAlphaTaskProtection'
-import {alphaTradeDormEntryBlocked} from './mowerAlphaDorm'
 import {mowerAlphaDormCandidates,planMowerAlphaDormFill} from './mowerAlphaCandidates'
 import {fillMowerAlphaEmptyDorms,mowerWaitingDormReservations,prepareMowerAlphaDormFill,protectMowerAlphaDormFillDispatch} from './mowerAlphaDormPlanning'
-import {deferMowerArrangementRetry} from './mowerArrangementRetry'
+import {mowerFreeCandidateNames,MowerFreeSelectionError} from './mowerArrangementRetry'
 import {mowerRefreshTradingSpec,refreshMowerRunOrderTime} from './mowerRunOrderRefresh'
-import {MowerArrangementError} from './mowerArrangementError'
 import {OPERATOR_MAP} from '../domain/operators'
 import {isTradeRunOrderOperator} from '../domain/shiftRunPolicy'
 import type {BackupTiming} from './backupPlans'
@@ -456,16 +454,6 @@ function confirmPhysicalRoom(s:RuntimeState,room:string,names:string[]):void {
   s.workPositionChanges[name]=(s.workPositionChanges[name]??0)+1
  }
 }
-/** Native get_free_list includes both registered idle operators and unregistered catalog cards. */
-function freeCandidateNames(s:RuntimeState,data:MowerSchedulingData,forbidden:Set<string>,room:string):string[]{
- let known=Object.values(data.operators).filter(op=>!op.currentRoom&&!op.workaholic&&!forbidden.has(op.name)&&!data.freeBlacklist.includes(op.name)&&(!op.isHigh()||data.isStandby(op.name))&&!data.restMoodComplete(op.name))
- if(data.useDormFillers)known=known.filter(op=>isMowerDormFiller(op.name)?room.startsWith('dorm'):data.freeRoomExcluded(op.name)||!data.excludedCandidates.has(op.name)&&(mowerDormCandidateMood(data,op.name)??op.mood)<op.upperLimit)
- if(known.some(op=>!op.workshop&&op.currentMood(data.nowMicros)<=22))known=known.filter(op=>!op.workshop)
- const unseen=(data.useDormFillers?[]:s.config.availableIdleOperators??[]).filter(name=>OPERATOR_MAP.has(name)&&!data.operators[name]&&!forbidden.has(name))
- const candidates=[...known.map(op=>op.name),...unseen],morale=readRosterMap(s.morale)
- const admitted=data.alpha&&room.startsWith('dorm')?candidates.filter(name=>!alphaTradeDormEntryBlocked(data,name,mowerDormCandidateMood(data,name)??s.morale[name]??24)):candidates
- return admitted.sort((a,b)=>(morale[a]??24)-(morale[b]??24))
-}
 /** Neutral padding belongs to the destination place, even when every filler is already resident. */
 function takeMowerFreeCandidate(data:MowerSchedulingData,free:string[],room:string,index:number):string|undefined {
  const name=data.useDormFillers&&room.startsWith('dorm')?(free.find(name=>!isMowerDormFiller(name))??mowerDormFillerId(room,index)):free[0]
@@ -483,11 +471,9 @@ function recordMowerAlphaDormCard(s:RuntimeState,data:MowerSchedulingData,task:M
 function selectConcreteNames(s:RuntimeState,room:string,names:string[],task:MowerTask,preserve=false):string[] {
  const {data}=getMowerSourceRuntime(s),selected=[...names]
  prepareMowerDormSelection(data,selected,room,preserve,false,task)
- const forbidden=new Set([...task.backupRetentionReleasedNames,...selected,...Object.values(task.plan).flat(),...(s.config.freeBlacklist??[])])
- const trainee=data.currentOperator('train',0)?.name;if(trainee)forbidden.add(trainee)
- const free=freeCandidateNames(s,data,forbidden,room)
+ const free=mowerFreeCandidateNames(s,data,room,task,selected)
  for(const [index,name] of selected.entries())if(name==='Free'){
-  const card=takeMowerFreeCandidate(data,free,room,index);if(!card)throw new MowerArrangementError('Mower Free selection needs an owned idle operator: '+room+'_'+index)
+  const card=takeMowerFreeCandidate(data,free,room,index);if(!card)throw new MowerFreeSelectionError(room,index)
   selected[index]=card
  }
  if(data.useDormFillers&&room.startsWith('dorm'))selected.forEach((name,index)=>{if(isMowerDormFiller(name))selected[index]=mowerDormFillerId(room,index)})
@@ -563,24 +549,20 @@ function* arrangeRoom(s:RuntimeState,rates:RuntimeRates,room:string,names:string
  let readTimes=recoveryOrdered?data.plan[room]!.flatMap((name,index)=>name==='Free'?[index]:[]):mowerArrangementReadIndexes(data,room,resolved,getTime,task)
  // Default get_free_list; the UI chooses eligible idle cards in ascending physical mood.
  // Account-specific tie order is the provided roster registration order.
- const forbidden=new Set([...task.backupRetentionReleasedNames,...resolved,...Object.values(task.plan).flat(),...(s.config.freeBlacklist??[])])
- const trainee=data.currentOperator('train',0)?.name;if(trainee)forbidden.add(trainee)
- let free=freeCandidateNames(s,data,forbidden,room)
  if(room.startsWith('dorm')){
+  const free=mowerFreeCandidateNames(s,data,room,task,resolved)
   const ordinary=free.map(name=>data.operators[name]).filter((op):op is MowerOperatorState=>!!op&&!op.workshop&&op.currentMood(data.nowMicros)<=22).sort((a,b)=>a.currentMood(data.nowMicros)-b.currentMood(data.nowMicros))
   for(const [index,name] of resolved.entries())if(name==='Free'){
    const current=data.currentOperator(room,index)
    if(current?.workshop&&!task.backupRetentionReleasedNames.includes(current.name)&&current.currentMood(data.nowMicros)<current.upperLimit&&!resolved.includes(current.name)){
-    const next=ordinary.shift()??current;resolved[index]=next.name;free=free.filter(name=>name!==next.name)
+    const next=ordinary.shift()??current;resolved[index]=next.name
    }
   }
  }
  // choose_agent mutates the list shared with task.plan after no-op detection.
  if(!chargeIntent)prepareMowerDormSelection(data,resolved,room,recoveryOrdered,false,task)
  names.splice(0,names.length,...resolved)
- const refreshedForbidden=new Set([...task.backupRetentionReleasedNames,...resolved,...Object.values(task.plan).flat(),...(s.config.freeBlacklist??[])])
- if(trainee)refreshedForbidden.add(trainee)
- free=freeCandidateNames(s,data,refreshedForbidden,room)
+ const free=mowerFreeCandidateNames(s,data,room,task,resolved)
  for(const [index,name] of resolved.entries())if(name==='Free'){
   const card=takeMowerFreeCandidate(data,free,room,index)
   if(!card){
@@ -589,7 +571,7 @@ function* arrangeRoom(s:RuntimeState,rates:RuntimeRates,room:string,names:string
    if(!room.startsWith('dorm'))for(const i of requested){
     if(!current[i]&&names[i]==='Free')names[i]='Current'
    }
-   throw new MowerArrangementError('Mower Free selection needs an owned idle operator: '+room+'_'+index)
+   throw new MowerFreeSelectionError(room,index)
   }
   recordMowerAlphaDormCard(s,data,task,room,card)
   resolved[index]=card
@@ -1176,8 +1158,15 @@ export function settleMowerSource(s:RuntimeState,rates:RuntimeRates,onPhase?:(ph
     s.diagnostics.push({code:'mower-task-exception',message:error instanceof Error?error.message:String(error)})
     delete source.execution
     if(data.alpha&&error instanceof MowerRoomArrangementDeferred){
-     deferMowerArrangementRetry(task,queue,error.room,data.nowMicros);skip();skipPlanning=true
+     task.arrangementRetryCount=(task.arrangementRetryRoom===error.room?task.arrangementRetryCount??0:0)+1
+     task.arrangementRetryDueMicros??=task.timeMicros;task.arrangementRetryRoom=error.room
+     data.pendingGroupTransitions={}
+     const free=error.cause instanceof MowerFreeSelectionError
+     const rooms=[...new Set([...Object.keys(task.plan),error.room])]
+     retainMowerFailedTask(s,data,task,error.message,rooms,free?'resource-wait':undefined)
+     if(free)task.executionFailure!.freeSelection={room:error.room,plan:JSON.stringify(task.plan),metadata:task.metadata}
      if(s.mowerUI){s.mowerUI.scene='INFRA_MAIN';s.mowerUI.lastRoom=''}
+     source.error=false;delete source.activeTask;continue
     }else{
     source.error=true;skip();skipPlanning=true
     if(error instanceof MowerShiftPreviewError){

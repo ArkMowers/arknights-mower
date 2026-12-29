@@ -243,16 +243,8 @@ impl Simulation {
                                     && n.time <= self.data.now + MINUTE
                             });
                         if retained && (attempt >= 3 || urgent) {
-                            let reason = error.message();
-                            self.messages.add("mower-task-exception", reason.clone());
-                            match error {
-                                super::arrange::RoomError::EmptyFreePool(_) => {
-                                    self.free_card_search(t, r)
-                                }
-                                super::arrange::RoomError::Confirmation(_) => {
-                                    self.retain_arrangement(t, r, &reason)
-                                }
-                            }
+                            self.messages.add("mower-task-exception", error.message());
+                            self.retain_arrangement(t, r, &error);
                             self.runtime.flags.skip();
                             self.runtime.detail_room = None;
                             return Ok(false);
@@ -334,25 +326,6 @@ impl Simulation {
         Ok(true)
     }
 
-    /// Simulated card-search clock from vendor/scheduler/mowerArrangementRetry.ts.
-    /// Only the fixed calculator's unnamed non-dorm Free search uses these
-    /// slots. Keep the logical deadline, ownership and every unfilled room.
-    /// Named mismatches and failed previews always use evidence retention.
-    fn free_card_search(&mut self, t: &mut Task, r: Room) {
-        debug_assert!(!dorm(r) && t.plan.row(r).iter().any(|&id| matches!(id, FREE | CURRENT)));
-        let original = t.time;
-        t.retry_due.get_or_insert(original);
-        t.retry_count = if t.retry_room == Some(r) {
-            t.retry_count + 1
-        } else {
-            1
-        };
-        t.retry_room = Some(r);
-        t.time = self.data.now + (t.retry_count.min(5) as i64) * MINUTE;
-        self.update_task(t);
-        task::sort(&mut self.queue);
-    }
-
     /// Returns whether the planner should skip the rest of this pass.
     pub(super) fn execute(&mut self, t: &mut Task) -> Result<bool, String> {
         let intent = t.plan.clone();
@@ -394,7 +367,11 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{engine::Detail, plan::tests::fixture};
+    use crate::{
+        Engine,
+        engine::{Detail, arrange::RoomError},
+        plan::tests::fixture,
+    };
     use std::sync::Arc;
 
     #[test]
@@ -407,17 +384,35 @@ mod tests {
             sim.physical
                 .confirm(&sim.data, CENTRAL, &mut occupants[..4]);
             sim.observe(CENTRAL, None, Default::default());
-            let mut task = Task::new(T::On, 0);
+            let mut task = Task::new(T::On, -HOUR);
             task.plan.set(s, intent, WIDTH);
             task.released = sim.data.order.to_vec();
             let mut restoration = Arrangement::default();
-            assert!(
-                matches!(sim.arrange_room(CENTRAL, &mut task, false, 0, &mut restoration),
-                Err(crate::engine::arrange::RoomError::EmptyFreePool(missing)) if missing == s)
-            );
+            let err = sim
+                .arrange_room(CENTRAL, &mut task, false, 0, &mut restoration)
+                .unwrap_err();
+            assert!(matches!(err, RoomError::EmptyFreePool(missing) if missing == s));
             assert_eq!(task.plan.get(s), intent);
+            task.started = true;
+            task.backup_active = true;
+            let other = Task::new(T::Fia, 0);
+            sim.queue = vec![task.clone(), other.clone()];
+            sim.retain_arrangement(&mut task, CENTRAL, &err);
+            for _ in 0..3 {
+                sim.data.now += HOUR;
+                sim.physical.time = hours(sim.data.now);
+                sim.observe(CENTRAL, None, Default::default());
+                assert!(!sim.resume_failures());
+                assert_eq!(task::find(&sim.queue, |_| true).unwrap().id, other.id);
+                assert_eq!(sim.queue[0].retry_due, Some(-HOUR));
+                assert_eq!(sim.queue[0].time, -HOUR);
+                assert_eq!(sim.queue[0].retry_count, 1);
+            }
+            sim.physical.confirm(&sim.data, CENTRAL, &mut occupants);
+            sim.observe(CENTRAL, None, Default::default());
+            assert_eq!(sim.resume_failures(), intent == CURRENT);
             if intent == CURRENT {
-                sim.physical.confirm(&sim.data, CENTRAL, &mut occupants);
+                let mut task = sim.queue[0].clone();
                 let revision = sim.physical.revision;
                 assert!(
                     sim.arrange_room(CENTRAL, &mut task, false, 1, &mut restoration)
@@ -430,24 +425,30 @@ mod tests {
     }
 
     #[test]
-    fn free_card_search_keeps_its_logical_due_time_and_releases_other_work() {
-        let plan = Arc::new(fixture("drone-feedback").unwrap());
+    fn a_working_room_move_can_wait_for_an_idle_card_without_blocking_returns() {
+        // Moving 芬 leaves an unnamed position. Ordinary replacements
+        // become eligible only after the independent roster has rotated.
+        let plan = Engine::load_game_data(&[]).unwrap().compile(
+            json!({"plan1":{
+                "room_3_3":{"name":"发电站","plans":[]},
+                "central":{"plans":[{"agent":"芬","replacement":["香草"]},{"agent":"克洛丝","replacement":["米格鲁"]}]},
+                "meeting":{"plans":[{"agent":"夜刀","replacement":["翎羽"]}]},
+                "dormitory_1":{"plans":[{"agent":"Free"},{"agent":"Free"},{"agent":"Free"}]}
+            }, "backup_plans":[{"name":"换位","trigger":"op_data.operators['芬'].is_working()","task":{"central":["Current","芬"]}}]}),
+            json!({"operatorMode":"maximum","warmupDays":0,"sampleDays":1,
+                "expectationMode":true,"weightMode":"custom","inventorySource":"manual"})
+        ).unwrap();
         let mut sim = Simulation::new(plan, Detail::Score).unwrap();
-        let mut t = Task::new(T::On, -HOUR);
-        t.plan.set(slot(CENTRAL, 4), FREE, WIDTH);
-        t.started = true;
-        t.backup_active = true;
-        let other = Task::new(T::Fia, 0);
-        sim.queue = vec![t.clone(), other.clone()];
-        sim.data.now = SECOND;
-        for pass in 1..=6 {
-            sim.free_card_search(&mut t, CENTRAL);
-            assert_eq!(t.retry_due, Some(-HOUR));
-            assert_eq!(t.plan.get(slot(CENTRAL, 4)), FREE);
-            assert!(t.started && t.backup_active && t.failure.is_none());
-            assert_eq!(task::find(&sim.queue, |_| true).unwrap().id, other.id);
-            assert_eq!(t.time, sim.data.now + pass.min(5) * MINUTE);
-            sim.data.now = t.time;
-        }
+        sim.run().unwrap();
+        let result = sim.recorded().unwrap().metadata;
+        assert!(
+            result["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["message"].as_str().unwrap().contains("Free selection"))
+        );
+        assert!(sim.queue.iter().all(|t| t.retry_room.is_none()));
+        assert_eq!(result["shifts"], 11);
     }
 }

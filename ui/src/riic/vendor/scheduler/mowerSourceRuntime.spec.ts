@@ -10,13 +10,52 @@ import {planMowerAlphaDormFill} from './mowerAlphaCandidates'
 import {planMowerCorrection,mowerOffDutyFullRecoveryMembers,mowerCorrectionPlan} from './mowerCorrection'
 import {MowerTask,MowerTaskQueue,MOWER_TASK_TYPES as T,toMowerMicros} from './mowerTaskQueue'
 import {evaluateBackupExpression} from './backupPlans'
-import {retainMowerFailedTask} from './mowerTaskFailure'
+import {retainMowerFailedTask,resumeMowerFailedTasks} from './mowerTaskFailure'
 const rates={workRate:()=>1,recoveryRate:()=>4}
 function fixture():RuntimeConfig {
  const keepers=['K1','K2','K3','K4']
  return {positions:[{id:'room_1_1_0',roomId:'room_1_1',primary:'A',candidates:['R'],lowerLimit:0,upperLimit:24,shiftOffThreshold:15},...keepers.map((name,i)=>({id:'dormitory_1_'+i,roomId:'dormitory_1',primary:name,candidates:[],permanent:true,dormitory:true}))],beds:[{id:'dormitory_1_4',roomId:'dormitory_1',vip:true}],initialMorale:{A:16,R:24},idleOperators:[],mowerPolicy:{restingThreshold:.65,powerPlantCount:2,opeRestingPriority:[]},mowerSourcePlan:{room_1_1:[{agent:'A',group:'',replacement:['R']}],dormitory_1:[...keepers.map(name=>({agent:name,group:'',replacement:[]})),{agent:'Free',group:'',replacement:[]}]},mowerSourceRules:{workaholic:[],exhaustRequire:[],restInFull:[],lowPriority:[],refreshDrained:[],lingMode:0}}
 }
 describe('integrated Mower source scheduler',()=>{
+ it('retains an exhausted idle selection without polling or blocking independent work',()=>{
+  const config=fixture();config.mowerAlpha=true;config.mowerRunOrderEnabled=false
+  config.mowerSourcePlan!.room_1_1!.push({agent:'B',group:'',replacement:[]})
+  config.positions.push({id:'room_1_1_1',roomId:'room_1_1',primary:'B',candidates:[]})
+  config.initialMorale={A:24,B:24,R:24};config.freeBlacklist=['R']
+  const state=createRosterRuntime(config),source=getMowerSourceRuntime(state),{data,queue}=source
+  source.initial=false;source.firstInit=false
+  for(const [slot,name] of Object.entries(state.occupants)){
+   const offset=slot.lastIndexOf('_')
+   mowerUpdateDetail(data,name,24,slot.slice(0,offset),Number(slot.slice(offset+1)),true)
+  }
+  const task=new MowerTask({time:-1,type:T.NOT_SPECIFIC,plan:{room_1_1:['Current','A']}})
+  task.backupShiftActive=true
+  const other=new MowerTask({time:1})
+  queue.tasks=[task,other]
+  settleRoster(state,rates)
+  const failure=task.executionFailure
+  expect(failure?.kind).toBe('resource-wait')
+  expect(task.plan).toEqual({room_1_1:['Free','A']})
+  expect(task.backupShiftActive).toBe(true)
+  expect(queue.find()).toBe(other)
+  for(const time of [1/60,5/60,.5]){
+   state.time=time;data.nowMicros=toMowerMicros(time)
+   data.operators.A!.timeStampMicros=data.nowMicros
+   expect(resumeMowerFailedTasks(state,data,queue)).toBe(false)
+   expect(task.executionFailure).toBe(failure)
+   expect(task.timeMicros).toBe(toMowerMicros(-1))
+  }
+  state.config.freeBlacklist=[];data.freeBlacklist=[]
+  expect(resumeMowerFailedTasks(state,data,queue)).toBe(true)
+  queue.sort();expect(queue.find()).toBe(task)
+  expect(task.timeMicros).toBe(toMowerMicros(-1))
+  settleRoster(state,rates)
+  expect(queue.tasks).not.toContain(task)
+  expect(task.plan).toEqual({})
+  expect(task.arrangementRetryRoom).toBeUndefined()
+  // The normal correction restored the two primaries after the requested move.
+  expect(state.workPositionChanges?.R).toBeGreaterThan(0)
+ })
  it('retains source mood context when effective rules rebuild a position projection',()=>{
   const state=createRosterRuntime({...fixture(),mowerAlpha:true}),source=getMowerSourceRuntime(state)
   source.data.nowMicros=3_600_000_000

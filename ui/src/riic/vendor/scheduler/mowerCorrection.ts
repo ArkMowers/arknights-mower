@@ -215,7 +215,7 @@ export function mowerCorrectionPlan(data:MowerSchedulingData,skipDorm=false,expl
  return admitted()
 }
 export function planMowerCorrection(data:MowerSchedulingData,queue:MowerTaskQueue,force=false,currentTask?:MowerTask,skipDorm=false,onSkip?:()=>void,options:MowerTaskSchedulingOptions={},extraPending:readonly MowerTask[]=[]):MowerTask|undefined {
- if(queue.tasks.some(task=>task.backupShiftActive))return undefined
+ if(queue.tasks.some(task=>task.backupShiftActive&&!task.executionFailure))return undefined
  const plan=mowerCorrectionPlan(data,skipDorm,new Set(),[...new Set([...queue.tasks,...extraPending])],currentTask);if(!Object.keys(plan).length)return undefined
  const next=queue.find({ignoreRunOrders:(options.adjustForRunOrders??data.adjustForRunOrders)===false}),off=queue.find({type:T.SHIFT_OFF})
  if(!force&&next&&Object.keys(plan).length*toMowerMicros(45/3600)>next.timeMicros-data.nowMicros||off&&!(force&&off===currentTask)){onSkip?.();return undefined}

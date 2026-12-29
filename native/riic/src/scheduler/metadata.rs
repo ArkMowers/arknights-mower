@@ -134,7 +134,7 @@ fn prune_queue(d: &Data, q: &mut Vec<Task>) {
         })
         .fold(0u128, |s, b| s | (1 << b.position));
     q.retain(|t| {
-        if t.kind != T::Fill || t.locked || !t.recovery_restore.is_empty() {
+        if t.kind != T::Fill || t.retains() || t.locked || !t.recovery_restore.is_empty() {
             return true;
         }
         let slots = if t.fill_plan.is_empty() {
@@ -345,7 +345,7 @@ pub fn plan(actual: &mut Data, q: &mut Vec<Task>) -> Result<(), String> {
         }
         !t.plan.is_empty()
     });
-    if q.iter().any(|t| t.backup_active) {
+    if q.iter().any(|t| t.backup_active && t.failure.is_none()) {
         return Ok(());
     }
     let limited = limited(actual, q);

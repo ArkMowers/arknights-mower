@@ -1,12 +1,11 @@
 //! Ordinary replacement moves are proposals until the room is confirmed.
 use super::*;
 
-fn standalone(t: &Task) -> bool {
+pub(crate) fn ordinary_handoff(t: &Task) -> bool {
     t.kind == T::Correction
         && t.coordination
         && t.exhaust_support
         && t.requests.len() == 1
-        && !t.retains()
         && !t.started
         && !t.backup_active
         && !t.locked
@@ -16,6 +15,10 @@ fn standalone(t: &Task) -> bool {
         && t.admission_plan.is_none()
         && t.recovery_restore.is_empty()
         && t.urgent_requests.is_empty()
+}
+
+fn standalone(t: &Task) -> bool {
+    !t.retains() && ordinary_handoff(t)
 }
 
 /// A backup can put an idle cover back before it reaches its destination.

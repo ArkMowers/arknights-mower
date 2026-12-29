@@ -121,7 +121,11 @@ fn failed_room_yields_dispatch_and_resumes_only_after_a_relevant_read() {
     let (mut blocked, central, cover) = returning(CENTRAL);
     let (other, meeting, _) = returning(MEETING);
     sim.queue.extend([blocked.clone(), other.clone()]);
-    sim.retain_arrangement(&mut blocked, CENTRAL, "room confirmation incomplete");
+    sim.retain_arrangement(
+        &mut blocked,
+        CENTRAL,
+        &crate::engine::arrange::RoomError::Confirmation("room confirmation incomplete".into()),
+    );
 
     for _ in 0..3 {
         assert!(!sim.resume_failures());

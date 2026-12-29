@@ -18,7 +18,7 @@ import {planMowerMetadata} from './mowerMetadata'
 import {mowerArrangementResources} from './mowerDormTasks'
 import {mowerDormCandidateMood,mowerDormTaskReservations} from './mowerAlphaCandidates'
 import {alphaPosition,alphaRestingTier,alphaSlotTakable,mowerMatchReplacements,alphaPrioritizeRecovery} from './mowerAlphaDorm'
-import {MowerTask,MOWER_TASK_TYPES as T,type MowerTaskPlan,type MowerTaskQueue,fromMowerMicros,toMowerMicros} from './mowerTaskQueue'
+import {MowerTask,MOWER_TASK_TYPES as T,type MowerTaskPlan,type MowerTaskQueue,fromMowerMicros,toMowerMicros,isMowerOrdinaryHandoff} from './mowerTaskQueue'
 export interface MowerRestingOptions {
  /** Execution queue owners; parked recovery intents retain identity without reservations. */
  retainedTasks?:readonly MowerTask[]
@@ -253,9 +253,7 @@ function resting(data:MowerSchedulingData,queue:MowerTaskQueue,options:MowerRest
  return plan
 }
 function standaloneHandoff(task:MowerTask):boolean {
- return task.type===T.SELF_CORRECTION&&task.ordinaryCoordination&&task.exhaustSupport&&task.coordinationRequestNames.length===1&&
-  !task.retainsExecution&&!task.arrangementStarted&&!task.backupShiftActive&&!task.productShiftLocked&&!task.backupExplicitSlots.size&&
-  !task.backupShiftIntent&&!task.backupGroupRequest&&!task.coordinationAdmissionPlan&&!task.dormRecoveryRestore.length&&!task.urgentRecoveryRequestNames.length
+ return !task.retainsExecution&&isMowerOrdinaryHandoff(task)
 }
 
 // A cover can be claimed by several ordinary requests in one planning pass.

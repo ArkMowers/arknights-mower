@@ -1,3 +1,4 @@
+import {mowerFreeSelectionReady} from './mowerArrangementRetry'
 import {mowerPendingRecoveryTasks} from './mowerPreviewRecoveryWait'
 import {prepareMowerCorrectionRecovery,refreshMowerDerivedCorrection} from './mowerCorrection'
 import {mowerCompletedOrdinaryRestRequest,reconcileMowerRetainedRecovery} from './mowerRetainedRecovery'
@@ -109,6 +110,11 @@ export function resumeMowerFailedTasks(state:RuntimeState,data:MowerSchedulingDa
   if(!failure)continue
   if(mowerCompletedOrdinaryRestRequest(data,task)){queue.consume(task);changed=true;continue}
   if(task.workingReplacementCheck)continue
+  if(failure.freeSelection){
+   if(!mowerFreeSelectionReady(state,data,task))continue
+   delete task.executionFailure;task.coordinationDependencyWait=false;task.executionRetained=true;changed=true
+   continue
+  }
   if((failure.reason.startsWith('组员尚未确认回满心情')||failure.reason.startsWith('需要回满的主班心情尚未满足要求'))&&prepareMowerCorrectionRecovery(data,task,mowerPendingRecoveryTasks({queue,waitingRecovery:state.mowerSource?.waitingRecovery}))){
    delete task.executionFailure;task.coordinationDependencyWait=false;task.executionRetained=false;changed=true
    continue

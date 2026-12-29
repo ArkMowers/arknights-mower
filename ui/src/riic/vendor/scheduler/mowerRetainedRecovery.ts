@@ -3,7 +3,7 @@ import {mowerDormCandidateMood} from './mowerSchedulingMood'
 import {mowerGroupRecoveryDeadline,mowerGroupRecoveryWorkers} from './mowerGroupRecovery'
 import {mowerForcedWorkGroups} from './mowerBackupGroupTasks'
 import type {MowerSchedulingData} from './mowerSchedulingData'
-import {MOWER_TASK_TYPES as T,type MowerTask,type MowerTaskPlan} from './mowerTaskQueue'
+import {MOWER_TASK_TYPES as T,type MowerTask,type MowerTaskPlan,isMowerOrdinaryHandoff} from './mowerTaskQueue'
 import {alphaPosition} from './mowerAlphaDorm'
 import {mowerCoordinationRecoveryMembers,mowerCoordinationRequestFulfilled} from './mowerReplacementCoordination'
 
@@ -34,14 +34,29 @@ export function mowerCompletedOrdinaryRestRequest(data:MowerSchedulingData,task:
  return required.length>0&&required.every(op=>op.isResting()&&data.currentOperator(op.currentRoom,op.currentIndex)===op)
 }
 
+/** A waiting handoff can depend on another group's ordinary return to the same primary posts. */
+function sharedPrimaryReturn(data:MowerSchedulingData,task:MowerTask,group:string,members:Set<string>,candidate?:MowerTask):boolean {
+ if(candidate?.type!==T.SHIFT_ON||candidate.backupExplicitSlots.size||candidate.backupGroupRequest)return false
+ if(!isMowerOrdinaryHandoff(task)||task.executionFailure?.kind!=='resource-wait'||task.strictMoodLimit||task.preferredReplacementRestore)return false
+ if(task.urgentRecoveryReservedNames.length||task.urgentRecoveryReservedSlots.length)return false
+ if(members.has(task.coordinationRequestNames[0]!)||!data.groupIsResting(group))return false
+ for(const name of members){
+  const op=data.operators[name]!
+  if(data.isGroupShiftAnchor(op)&&(task.plan[op.room]?.[op.index]!==name||candidate.plan[op.room]?.[op.index]!==name))return false
+ }
+ return true
+}
+
 /** A failed preview's incidental bed moves do not own another group's completed recovery. */
-export function mowerRetainedRecoveryMayReturn(data:MowerSchedulingData,task:MowerTask,group:string):boolean {
+export function mowerRetainedRecoveryMayReturn(data:MowerSchedulingData,task:MowerTask,group:string,candidate?:MowerTask):boolean {
  if(!unstartedFailed(task))return false
  const intent=task.backupShiftIntent??task.plan,members=new Set(data.shiftGroupMembers(group))
+ const shared=sharedPrimaryReturn(data,task,group,members,candidate)
  for(const [room,row] of Object.entries(intent))for(const [index,name] of row.entries()){
   if(['Current',''].includes(name))continue
   const op=data.operators[name],owner=data.operators[data.plan[room]?.[index]??'']
   const explicit=task.backupExplicitSlots.has(alphaPosition(room,index))
+  if(shared&&op&&op===owner&&op.room===room&&op.index===index&&members.has(name)&&candidate?.plan[room]?.[index]===name)continue
   // Actual primary shifts and explicitly requested backup positions remain owned.
   if(owner&&members.has(owner.name)&&(!room.startsWith('dorm')||owner.room===room&&owner.index===index))return false
   if(op&&members.has(op.name)&&(!room.startsWith('dorm')||explicit))return false

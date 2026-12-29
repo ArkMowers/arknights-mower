@@ -577,7 +577,13 @@ impl Simulation {
             };
             prepared = None;
             if action <= 0. {
+                let before = self.data.now;
                 self.settle()?;
+                // Room I/O can advance the clock and release a previously
+                // blocked task whose original deadline is already due.
+                if self.data.now > before {
+                    continue;
+                }
                 let deadline = self.next_action()?;
                 action = self.action_hours(deadline);
                 if action <= 0. {

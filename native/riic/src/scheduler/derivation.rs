@@ -109,9 +109,9 @@ impl<'a> Claim<'a> {
         {
             return false;
         }
-        !returning
-            .iter()
-            .any(|&g| d.rules.members[g].contains(&actor) && retained::may_return(d, self.task, g))
+        !returning.iter().any(|&g| {
+            d.rules.members[g].contains(&actor) && retained::may_return(d, self.task, g, Some(t))
+        })
     }
 }
 

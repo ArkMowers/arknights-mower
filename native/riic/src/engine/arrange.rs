@@ -15,8 +15,7 @@ use crate::{
 };
 use serde_json::json;
 
-/// A vacant Free slot has no named confirmation target. The fixed income
-/// model accounts for this card search separately from a failed observation.
+/// An empty card pool waits for availability, not a confirmation reading.
 pub(super) enum RoomError {
     EmptyFreePool(Slot),
     Confirmation(String),
@@ -100,6 +99,24 @@ fn normalize_fillers(d: &Data, r: Room, names: &mut [Op]) {
     }
 }
 impl Simulation {
+    /// Only vacant Current positions survive resolution. A newly arrived
+    /// occupant can now satisfy one, otherwise the remaining row needs
+    /// enough eligible idle cards for the entire selection.
+    pub(super) fn free_selection_ready(&self, task: &Task, r: Room) -> bool {
+        let row = task.plan.row(r);
+        let mut needed = 0;
+        for (index, &name) in row.iter().enumerate() {
+            if name == CURRENT {
+                let occupant = self.data.at(slot(r, index));
+                if occupant != NONE && !row.contains(&occupant) {
+                    continue;
+                }
+            }
+            needed += usize::from(matches!(name, CURRENT | FREE));
+        }
+        needed == 0 || self.free_candidates(r, row, task).len() >= needed
+    }
+
     fn free_candidates(&self, r: Room, selected: &[Op], task: &Task) -> Vec<Op> {
         let d = &self.data;
         let mut forbidden: OpSet = task

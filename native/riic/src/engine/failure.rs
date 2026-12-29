@@ -1,6 +1,6 @@
 //! Evidence for retrying a retained task. An elapsed interval or a projected
 //! mood is never a fresh room observation.
-use super::Simulation;
+use super::{Simulation, arrange::RoomError};
 use crate::{
     arrangement::{Arrangement, OpSet},
     model::*,
@@ -395,7 +395,12 @@ impl Simulation {
         }
     }
 
-    pub fn retain_arrangement(&mut self, t: &mut Task, failed_room: Room, reason: &str) {
+    pub(super) fn retain_arrangement(
+        &mut self,
+        t: &mut Task,
+        failed_room: Room,
+        error: &RoomError,
+    ) {
         t.retry_count = if t.retry_room == Some(failed_room) {
             t.retry_count + 1
         } else {
@@ -408,7 +413,13 @@ impl Simulation {
         if !rooms.contains(&failed_room) {
             rooms.push(failed_room)
         }
-        self.retain(t, reason, rooms, vec![], false);
+        self.retain(
+            t,
+            &error.message(),
+            rooms,
+            vec![],
+            matches!(error, RoomError::EmptyFreePool(_)),
+        );
     }
 
     pub fn resume_failures(&mut self) -> bool {
@@ -458,11 +469,21 @@ impl Simulation {
         let f = t.failure.as_ref().unwrap();
         let saved = f.snapshot.as_ref().unwrap();
         if t.plan == saved.plan && t.metadata == saved.metadata {
-            match (&t.retention_wait, &saved.retention, &saved.evidence) {
-                (Some(ns), Some(prior), _) if self.retention_evidence(t, ns) == **prior => {
+            match (
+                t.retry_room,
+                &t.retention_wait,
+                &saved.retention,
+                &saved.evidence,
+            ) {
+                (Some(room), _, _, _) if f.resource => {
+                    if !self.free_selection_ready(t, room) {
+                        return false;
+                    }
+                }
+                (_, Some(ns), Some(prior), _) if self.retention_evidence(t, ns) == **prior => {
                     return false;
                 }
-                (None, None, Some(e)) if e.matches(self, t, &f.rooms, &f.names) => {
+                (_, None, None, Some(e)) if e.matches(self, t, &f.rooms, &f.names) => {
                     // A prediction replaces the old measurement without reopening dispatch.
                     // The next actual reading must still be visible, even at the old time.
                     if e.occupants

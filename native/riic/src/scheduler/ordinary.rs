@@ -19,7 +19,9 @@ mod policy;
 #[cfg(test)]
 mod tests;
 pub use admission::get_resting_plan;
-pub(crate) use handoff::{conditional_departure, confirm_cover_moves, cover_moves_complete};
+pub(crate) use handoff::{
+    conditional_departure, confirm_cover_moves, cover_moves_complete, ordinary_handoff,
+};
 pub(crate) use policy::rest_due;
 pub use policy::{coordination_needed, exhaust_groups, pending_departure};
 

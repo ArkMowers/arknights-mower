@@ -3,7 +3,7 @@
 use super::{
     coordination,
     data::Data,
-    recovery, requests,
+    ordinary, recovery, requests,
     task::{T, Task},
 };
 use crate::{
@@ -82,17 +82,54 @@ pub fn completed(d: &Data, t: &Task) -> bool {
             .all(|&n| d.resting(n) && d.at(d.pos(n)) == n)
 }
 
-pub fn may_return(d: &Data, t: &Task, g: Group) -> bool {
+/// An ordinary handoff can require another resting group to reclaim its
+/// own slots. Its failed preview must not block that exact group return.
+/// Keep the original request, deadline and all other reservations.
+fn matches_return(d: &Data, t: &Task, g: Group, next: &Task) -> bool {
+    if next.kind != T::On
+        || next.request.is_some()
+        || next.explicit != 0
+        || !ordinary::ordinary_handoff(t)
+        || !t.failure.as_ref().is_some_and(|f| f.resource)
+        || t.strict
+        || t.preferred_restore
+        || !t.urgent_names.is_empty()
+        || t.urgent_slots != 0
+        || !d.group_resting(g)
+    {
+        return false;
+    }
+    let members = &d.rules.members[g];
+    !members.contains(&t.requests[0])
+        && members
+            .iter()
+            .copied()
+            .filter(|&id| d.spec(id).anchor())
+            .all(|id| {
+                let home = d.spec(id).home;
+                t.plan.get(home) == id && next.plan.get(home) == id
+            })
+}
+
+pub fn may_return(d: &Data, t: &Task, g: Group, candidate: Option<&Task>) -> bool {
     if !unstarted(t) {
         return false;
     }
     let members = &d.rules.members[g];
+    let handoff = candidate.filter(|next| matches_return(d, t, g, next));
     for (s, n) in t.intent.as_ref().unwrap_or(&t.plan).cells() {
         if matches!(n, CURRENT | NONE) {
             continue;
         }
         let owner = d.rules.primary[s];
         let explicit = t.explicit & (1 << s) != 0;
+        if handoff.is_some_and(|next| next.plan.get(s) == n)
+            && owner == n
+            && members.contains(&n)
+            && d.spec(n).home == s
+        {
+            continue;
+        }
         if members.contains(&owner) && (!dorm(room(s)) || d.spec(owner).home == s)
             || members.contains(&n) && (!dorm(room(s)) || explicit)
             || explicit && members.contains(&d.at(s))
@@ -138,7 +175,7 @@ pub fn reconcile(d: &Data, t: &mut Task, previous_resting: OpSet) {
     let mut names = OpSet::default();
     for n in previous_resting.ids() {
         let g = d.group(n);
-        if g == 0 || !d.spec(n).anchor() || !returned(n) || !may_return(d, t, g) {
+        if g == 0 || !d.spec(n).anchor() || !returned(n) || !may_return(d, t, g, None) {
             continue;
         }
         let members = &d.rules.members[g];

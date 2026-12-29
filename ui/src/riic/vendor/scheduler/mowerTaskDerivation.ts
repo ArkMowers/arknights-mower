@@ -77,7 +77,7 @@ export function admitMowerDerivedTasks(data:MowerSchedulingData,pending:readonly
      if(room.startsWith('dorm')&&actor===name&&mowerPendingReturnAllowsRecovery(data,retained,name,recovering)){const own=mowerPendingReturnRecoverySlots(data,retained,name,recovering).has(slot),bed=data.allDorms().find(bed=>alphaPosition(...bed.position)===slot);if((!slots.has(slot)||own)&&(!current||!names.has(current)||own)&&bed&&alphaSlotTakable(data,bed,name,new Set([data.operators[name]!.group]),task.plan))return false}
      const returning=actor&&data.operators[actor]
      if(task.type===T.SHIFT_ON&&returning&&name===actor&&room===returning.room&&index===returning.index&&mowerRetainedBedAllowsReturn(data,retained,actor))return false
-     return !(actor!==undefined&&memberGroups.get(actor)?.some(group=>mowerRetainedRecoveryMayReturn(data,retained,group)))
+     return !(actor!==undefined&&memberGroups.get(actor)?.some(group=>mowerRetainedRecoveryMayReturn(data,retained,group,task)))
     })
     if(conflict){row[index]='Current';if(actor)removed.add(actor);for(const group of memberGroups.get(actor??'')??[])blockedGroups.add(group)}
    })

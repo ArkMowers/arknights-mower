@@ -372,7 +372,7 @@ pub fn schedule(
     skip_dorm: bool,
     extra: &[Task],
 ) -> (Option<usize>, bool) {
-    if q.iter().any(|t| t.backup_active) {
+    if q.iter().any(|t| t.backup_active && t.failure.is_none()) {
         return (None, false);
     }
     let edit = plan(d, skip_dorm, 0, &pending(q, extra, current), None);

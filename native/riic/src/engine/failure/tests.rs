@@ -57,7 +57,11 @@ fn arrangement_keeps_remaining_work_and_allows_unrelated_dispatch() {
     t.started = true;
     t.locked = true;
     t.lock_names.insert(cover);
-    sim.retain_arrangement(&mut t, CENTRAL, "room confirmation incomplete");
+    sim.retain_arrangement(
+        &mut t,
+        CENTRAL,
+        &RoomError::Confirmation("room confirmation incomplete".into()),
+    );
     task::schedule(&sim.data, &mut sim.queue);
     assert_eq!(task::find(&sim.queue, |_| true).unwrap().id, independent.id);
     task::consume(&mut sim.queue, independent.id);
