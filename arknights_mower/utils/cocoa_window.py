@@ -249,7 +249,9 @@ class CocoaWindow:
         if self._disposed:
             return
         try:
-            self._schedule_controls_layout()
+            # AppKit has reset the titlebar by didResize. Reposition it before
+            # this frame is displayed, even while the run loop tracks a drag.
+            self._layout_native_controls()
             state = self._get_state_on_ui()
             if state == "normal" and not self._changing_frame:
                 self._normal_frame = _rectangle(self._native.frame())

@@ -234,23 +234,18 @@ class CocoaWindowTests(unittest.TestCase):
         self.drain()
         container.setFrameOrigin_.assert_called_once_with((4, 568))
 
-    def test_resize_places_controls_after_appkit_layout_and_coalesces_notifications(
-        self,
-    ):
+    def test_resize_aligns_buttons_before_the_next_run_loop_turn(self):
         self.adapter.install()
         container = self.native.titlebar_container
-        container.setFrameOrigin_.reset_mock()
-        self.emit("resize")
-        self.emit("move")
-        container.setFrameOrigin_.assert_not_called()
-        self.assertEqual(len(self.pending), 1)
-        # AppKit can change the titlebar container during its layout pass.
-        container.frame.return_value = rectangle(0, 570, 900, 30)
-        self.native.buttons[0].convertRect_toView_.return_value = rectangle(
-            9, 578, 14, 14
-        )
-        self.drain()
-        container.setFrameOrigin_.assert_called_once_with((4, 567))
+        for height in (601, 612, 640, 629, 600):
+            self.native.geometry = rectangle(0, 0, 900, height)
+            container.frame.return_value = rectangle(0, height - 32, 900, 32)
+            self.native.buttons[0].convertRect_toView_.return_value = rectangle(
+                9, height - 23, 14, 14
+            )
+            container.setFrameOrigin_.reset_mock()
+            self.emit("resize")
+            container.setFrameOrigin_.assert_called_once_with((4, height - 34))
 
     def test_native_zoom_is_maximized_and_restore_uses_the_system_zoom_action(self):
         self.adapter.install()
