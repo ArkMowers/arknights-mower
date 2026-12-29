@@ -25,29 +25,19 @@ pub use recover::{prepare, refresh, return_recovery};
 
 /// One correction reads an immutable board. Data::at selects the first
 /// occupant, but Data::row lets later observations replace earlier ones.
-struct Scan {
-    first: [Op; SLOTS],
-    last: [Op; SLOTS],
+struct Scan<'a> {
+    first: &'a [Op; SLOTS],
+    last: &'a [Op; SLOTS],
     covered: OpSet,
     required: OpSet,
 }
-impl Scan {
-    fn new(d: &Data) -> Self {
-        let mut first = [NONE; SLOTS];
-        let mut last = [NONE; SLOTS];
-        for &op in d.order.iter() {
-            let s = d.pos(op);
-            if s != NONE {
-                if first[s] == NONE {
-                    first[s] = op;
-                }
-                last[s] = op;
-            }
-        }
+impl<'a> Scan<'a> {
+    fn new(d: &'a Data) -> Self {
+        let first = d.positions.first();
         Self {
             first,
-            last,
-            covered: departure::coverage(d, &first),
+            last: d.positions.last(),
+            covered: departure::coverage(d, first),
             required: retained::off_duty_full(d),
         }
     }

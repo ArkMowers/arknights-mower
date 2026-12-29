@@ -165,7 +165,7 @@ pub(super) fn cancelled(
             || sim.spec(n).high()
             || !d.resting(n)
             || !sim.resting(n)
-            || !sim.obs(n).temporary
+            || !sim.temporary.contains(n)
         {
             return false;
         }

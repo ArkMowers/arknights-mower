@@ -140,10 +140,7 @@ impl Simulation {
                 self.data.refresh_timer(id, s, due, r == CENTRAL);
             }
         }
-        for &id in self.data.order.clone().iter() {
-            if room(self.data.pos(id)) != r || recognized.contains(id) {
-                continue;
-            }
+        for id in self.data.departures(r, &recognized) {
             let obs = self.data.obs(id);
             let strict = task
                 .as_ref()

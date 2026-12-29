@@ -2,6 +2,10 @@ import { createCalculationBottleneckTracker } from './vendor/workbench/calculati
 import { restoreIncomeResult } from './incomeTransfer'
 import { incomeSeed } from './income'
 
+// A worker factory identifies one bundled engine. Share its compiled code
+// across dialogs without retaining any Worker, memory, plan or random seed.
+const compiledEngines = new WeakMap()
+
 // A run owns its worker and observations; completed results keep their input snapshot.
 export function createIncomeSession({
   createWorker,
@@ -39,6 +43,7 @@ export function createIncomeSession({
     let initializing = !!fast
     function fail(message) {
       if (!initializing) return finish('failed', null, message)
+      compiledEngines.delete(fast)
       // Only initialization may switch engines. Preserve the validated input
       // and the random seed, and ignore late events from the first Worker.
       const previous = worker
@@ -53,6 +58,7 @@ export function createIncomeSession({
       current.onmessage = ({ data }) => {
         if (worker !== current) return
         if (data.type === 'progress') {
+          if (initializing && data.wasmModule) compiledEngines.set(fast, data.wasmModule)
           initializing = false
           progress(data.progress)
         } else if (data.type === 'complete') {
@@ -71,7 +77,8 @@ export function createIncomeSession({
       current.onmessageerror = () => {
         if (worker === current) fail('演算结果传输失败')
       }
-      current.postMessage(input)
+      const wasmModule = fast && compiledEngines.get(fast)
+      current.postMessage(wasmModule ? { ...input, wasmModule } : input)
     } catch (error) {
       fail(error.message || String(error))
     }

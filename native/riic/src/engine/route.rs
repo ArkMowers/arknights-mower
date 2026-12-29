@@ -174,13 +174,6 @@ fn handoffs(
         }
     }
     let d = &sim.data;
-    let mut occupants = [NONE; SLOTS];
-    for &id in d.order.iter() {
-        let s = d.pos(id);
-        if s != NONE {
-            occupants[s] = if occupants[s] == NONE { id } else { CURRENT }
-        }
-    }
     let mut departing: SmallVec<[(Room, SmallVec<[Op; WIDTH]>); 4]> = SmallVec::new();
     'outer: for &r in ordered {
         if !routable(r) {
@@ -188,12 +181,13 @@ fn handoffs(
         }
         let mut workers = SmallVec::new();
         for i in 0..WIDTH {
-            let id = occupants[slot(r, i)];
+            let s = slot(r, i);
+            let id = d.at(s);
             let target = a.row(r).get(i).copied();
             if id == NONE && target.is_none() {
                 continue;
             }
-            if id >= CURRENT {
+            if id >= CURRENT || id != d.positions.last()[s] {
                 continue 'outer;
             }
             if target == Some(CURRENT) {

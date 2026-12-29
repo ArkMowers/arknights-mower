@@ -41,7 +41,7 @@ fn nested_previews_share_unmodified_columns_and_fork_only_the_changed_page() {
         assert_eq!(Arc::ptr_eq(old, new), i != id / PAGE);
     }
     assert_ne!(trial.obs(id).mood, nested.obs(id).mood);
-    nested.positions[id] = Position::new(slot(DORM, 0));
+    nested.assign_position(id, slot(DORM, 0));
     nested.versions[id] += 1;
     nested.beds[0].time = Some(HOUR);
     nested.commit(&Transitions::from([(group, !trial.group_resting(group))]));
@@ -154,10 +154,95 @@ fn registered_order_selects_the_first_single_occupant_and_last_row_occupant() {
     assert_eq!(d.at(s), a);
     assert_eq!(d.row(CENTRAL)[0], b);
     let mut trial = d.project(&[], &Transitions::new());
-    trial.positions[a] = Position::default();
+    trial.assign_position(a, NONE);
     assert_eq!(trial.at(s), b);
     assert_eq!(d.at(s), a);
     assert_eq!(trial.at(NONE), NONE);
+}
+
+#[test]
+fn overlapping_room_reads_follow_registration_across_backup_switches() {
+    let mut d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    let (a, b, c) = (d.order[0], d.order[1], d.order[2]);
+    let s = slot(CENTRAL, 0);
+    for id in [c, a, b] {
+        d.set_position(id, s);
+    }
+    let mut recognized = OpSet::default();
+    recognized.insert(b);
+    assert_eq!(&d.departures(CENTRAL, &recognized)[..], &[a, c]);
+    let active = Selection {
+        plans: 33,
+        ..Default::default()
+    };
+    for selection in [active, Selection::default()] {
+        d.change_rules(selection).unwrap();
+        let expected: Vec<_> = d
+            .order
+            .iter()
+            .copied()
+            .filter(|&id| d.pos(id) == s)
+            .collect();
+        assert_eq!(d.at(s), expected[0]);
+        assert_eq!(d.row(CENTRAL)[0], expected[2]);
+        assert!(d.occupants(CENTRAL).eq(expected));
+    }
+    let mut edit = Arrangement::default();
+    edit.insert(CENTRAL, [b]);
+    let trial = d.project(&[&edit], &Transitions::new());
+    assert_eq!([trial.pos(a), trial.pos(b), trial.pos(c)], [NONE, s, NONE]);
+    assert_eq!(trial.at(s), b);
+    assert_eq!(trial.row(CENTRAL)[0], b);
+    assert!(trial.departures(CENTRAL, &recognized).is_empty());
+    assert_eq!(d.occupants(CENTRAL).count(), 3);
+}
+
+#[test]
+fn replay_swaps_beds_before_releasing_a_temporary_resident() {
+    let mut d = Data::new(Arc::new(fixture("342-smoke-aroma").unwrap()));
+    let (a, b) = (d.order[0], d.order[1]);
+    let (left, right) = (slot(DORM, 0), slot(DORM, 1));
+    d.set_position(a, left);
+    d.set_position(b, right);
+    d.temporary.insert(a);
+    let mut edit = Arrangement::default();
+    edit.insert(DORM, [b, a]);
+    let mut trial = d.project(&[&edit], &Transitions::new());
+    assert_eq!([trial.at(left), trial.at(right)], [b, a]);
+    assert_eq!(trial.versions[a], d.versions[a] + 2);
+    assert!(trial.temporary.contains(a));
+    edit.insert(DORM, [CURRENT, FREE]);
+    trial.project_in_place(&[&edit], &Transitions::new());
+    assert_eq!([trial.at(left), trial.at(right)], [b, NONE]);
+    assert!(!trial.temporary.contains(a));
+    assert_eq!([d.at(left), d.at(right)], [a, b]);
+    assert!(d.temporary.contains(a));
+}
+
+#[test]
+fn repeated_selection_preserves_beds_but_resets_live_claims() {
+    let mut d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    let selection = Selection {
+        plans: 33,
+        ..Default::default()
+    };
+    d.change_rules(selection).unwrap();
+    let id = d.order[0];
+    d.beds[0].name = id;
+    d.beds[0].time = Some(HOUR);
+    d.claims_mut().busy.insert(id);
+    d.claims_mut().extra_blacklist.insert(id);
+    d.pending.insert(d.rules.groups[0], true);
+    d.recovery_version = 3;
+    let mut preview = d.clone();
+    preview.change_rules(selection).unwrap();
+    assert!(std::ptr::eq(&*preview.beds, &*d.beds));
+    assert_eq!(preview.beds[0].time, Some(HOUR));
+    assert!(preview.pending.is_empty());
+    assert!(preview.claims.busy.is_empty());
+    assert!(preview.claims.extra_blacklist.is_empty());
+    assert_eq!(preview.recovery_version, 0);
+    assert!(d.claims.busy.contains(id));
 }
 
 #[test]

@@ -127,8 +127,9 @@ impl Data {
                 bed.time = None
             }
         }
-        for &id in self.order.clone().iter() {
-            if room(self.pos(id)) == r && self.obs(id).recovery.is_some() {
+        let occupants: smallvec::SmallVec<[_; WIDTH]> = self.occupants(r).collect();
+        for id in occupants {
+            if self.obs(id).recovery.is_some() {
                 self.obs_mut(id).recovery = None
             }
         }

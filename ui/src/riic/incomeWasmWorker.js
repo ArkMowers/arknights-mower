@@ -15,8 +15,8 @@ function encode(data) {
 }
 
 export async function loadIncomeEngine(wasm) {
-  const { instance } = await WebAssembly.instantiate(wasm)
-  const lib = instance.exports
+  const loaded = await WebAssembly.instantiate(wasm)
+  const lib = (loaded.instance ?? loaded).exports
   if (lib.riic_abi_version() !== 2) throw new Error('收益演算模块版本不兼容')
   const session = lib.riic_new()
   if (!session) throw new Error('无法创建演算会话')
@@ -58,13 +58,26 @@ async function download() {
   }
 }
 
+function started(wasmModule) {
+  const message = { type: 'progress', progress: { label: '正在演算排班和生产' } }
+  try {
+    self.postMessage({ ...message, wasmModule })
+  } catch (error) {
+    // Some WebViews allow local Wasm execution but cannot clone a module.
+    if (error.name !== 'DataCloneError') throw error
+    self.postMessage(message)
+  }
+}
+
 // One Worker owns one run. Terminating it releases the instance and can
 // interrupt a synchronous Wasm call without waiting for another message.
 self.onmessage = async ({ data }) => {
   try {
-    const simulate = await loadIncomeEngine(await download())
-    self.postMessage({ type: 'progress', progress: { label: '正在演算排班和生产' } })
-    const result = simulate(data)
+    const { wasmModule, ...input } = data
+    const compiled = wasmModule ?? (await WebAssembly.compile(await download()))
+    const simulate = await loadIncomeEngine(compiled)
+    started(wasmModule ? undefined : compiled)
+    const result = simulate(input)
     self.postMessage({ type: 'progress', progress: { label: '正在整理收益报告' } })
     self.postMessage({ type: 'complete', result }, packIncomeResult(result))
   } catch (error) {

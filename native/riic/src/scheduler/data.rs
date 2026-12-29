@@ -11,9 +11,11 @@ use crate::{
 };
 use indexmap::IndexMap;
 use std::sync::Arc;
+mod positions;
 mod storage;
 #[cfg(test)]
 mod tests;
+pub use positions::Positions;
 pub use storage::{Column, EvidenceMap, ShiftState, Transitions};
 
 pub type Manager = (Op, Slot, u32);
@@ -40,7 +42,6 @@ pub struct Observation {
     pub depletion: f64,
     pub exhaust: Option<i64>,
     pub prediction: bool,
-    pub temporary: bool,
     pub fallback: Room,
     pub release_limit: Option<f64>,
     pub work_sample: bool,
@@ -59,7 +60,6 @@ impl Default for Observation {
             depletion: 0.,
             exhaust: None,
             prediction: false,
-            temporary: false,
             fallback: NONE,
             release_limit: None,
             work_sample: true,
@@ -118,7 +118,7 @@ pub struct Data {
     pub registered: OpSet,
     pub now: i64,
     pub beds: Column<Bed>,
-    pub positions: Column<Position>,
+    pub positions: Positions,
     pub versions: Column<u32>,
     pub(super) groups: Arc<Vec<Group>>,
     observations: Column<Arc<Page>>,
@@ -133,6 +133,7 @@ pub struct Data {
     // Extrapolation follows the last observed roster throughout a chain
     // of speculative arrangements, including moves in nested previews.
     observed_resting: OpSet,
+    pub(super) temporary: OpSet,
     projected: bool,
     pub changed: OpSet,
     pub pending: Transitions,
@@ -163,7 +164,7 @@ impl Data {
             order: rules.order.clone().into(),
             registered: rules.order.iter().copied().collect(),
             beds: Self::build_beds(&rules, &[]).into(),
-            positions: vec![Position::default(); n].into(),
+            positions: Positions::new(n),
             versions: vec![1; n].into(),
             groups: rules.initial_groups.clone(),
             observations: vec![empty; n.div_ceil(PAGE)].into(),
@@ -174,6 +175,7 @@ impl Data {
             products: rules.products,
             inventory: None,
             observed_resting: OpSet::default(),
+            temporary: OpSet::default(),
             projected: false,
             changed: OpSet::default(),
             pending: Transitions::new(),
@@ -232,19 +234,31 @@ impl Data {
         let rules = self.plan.rules(selection.plans)?;
         let old = std::mem::replace(&mut self.rules, rules);
         let previous = self.registered;
-        let mut present = OpSet::default();
-        self.order = self
-            .rules
-            .order
-            .iter()
-            .copied()
-            .filter(|&id| !self.game().is_filler(id))
-            .chain(self.order.iter().copied())
-            .chain(self.rules.order.iter().copied())
-            .filter(|&id| present.insert(id))
-            .collect();
-        self.registered = present;
-        self.beds = Self::build_beds(&self.rules, &self.beds).into();
+        // A preview can select the same compiled rules several times. Its
+        // registration order already starts with these primaries and covers,
+        // and the bed definitions still match. Reset live bindings and claims
+        // even then. The initial and backup rules can share a selection mask.
+        let changed = !Arc::ptr_eq(&old, &self.rules);
+        if changed {
+            let mut present = OpSet::default();
+            let mut order = Vec::with_capacity(self.order.len().max(self.rules.order.len()));
+            order.extend(
+                self.rules
+                    .order
+                    .iter()
+                    .copied()
+                    .filter(|&id| !self.game().is_filler(id))
+                    .chain(self.order.iter().copied())
+                    .chain(self.rules.order.iter().copied())
+                    .filter(|&id| present.insert(id)),
+            );
+            if order.as_slice() != self.order.as_ref() {
+                self.positions.reorder(&order);
+                self.order = order.into();
+            }
+            self.registered = present;
+            self.beds = Self::build_beds(&self.rules, &self.beds).into();
+        }
         self.groups = self.rules.initial_groups.clone();
         if !self.claims.busy.is_empty()
             || self.claims.excluded != self.rules.excluded
@@ -259,6 +273,13 @@ impl Data {
         self.pending.clear();
         self.recovery_version = 0;
         self.initialize(previous);
+        if changed {
+            self.retime_beds(&old);
+        }
+        self.commit(&Transitions::new());
+        Ok(())
+    }
+    fn retime_beds(&mut self, old: &Rules) {
         for i in 0..self.rules.beds.len() {
             let bed = self.beds[i];
             let Some(due) = bed.time else { continue };
@@ -286,8 +307,6 @@ impl Data {
                 None
             };
         }
-        self.commit(&Transitions::new());
-        Ok(())
     }
     #[inline]
     pub fn game(&self) -> &GameData {
@@ -399,26 +418,47 @@ impl Data {
             }
         }
     }
+    #[inline]
     pub fn at(&self, s: Slot) -> Op {
-        if s == NONE {
-            return NONE;
+        self.positions.first().get(s).copied().unwrap_or(NONE)
+    }
+    pub fn row(&self, r: Room) -> crate::arrangement::Row {
+        let len = if r == TRAIN { 2 } else { self.rules.sizes[r] };
+        let start = slot(r, 0);
+        crate::arrangement::Row::from_slice(&self.positions.last()[start..start + len])
+    }
+    /// A read can still see workers beyond the new room size after a rule
+    /// change. Only overlapping observations need the full registry.
+    pub(crate) fn occupants(&self, r: Room) -> impl Iterator<Item = Op> + '_ {
+        let slots = slot(r, 0)..slot(r, WIDTH);
+        let first = &self.positions.first()[slots.clone()];
+        let overlap = first != &self.positions.last()[slots];
+        let ids = if overlap { &self.order[..] } else { first };
+        ids.iter()
+            .copied()
+            .filter(move |&n| n != NONE && (!overlap || room(self.pos(n)) == r))
+    }
+    pub(crate) fn departures(
+        &self,
+        r: Room,
+        recognized: &OpSet,
+    ) -> smallvec::SmallVec<[Op; WIDTH]> {
+        let mut missing = self.occupants(r).filter(|&n| !recognized.contains(n));
+        let Some(id) = missing.next() else {
+            return smallvec::SmallVec::new();
+        };
+        if missing.next().is_none() {
+            return smallvec::smallvec![id];
         }
+        // Multiple departures can affect the queue in registration order.
         self.order
             .iter()
             .copied()
-            .find(|&op| self.positions[op].slot() == s)
-            .unwrap_or(NONE)
+            .filter(|&n| room(self.pos(n)) == r && !recognized.contains(n))
+            .collect()
     }
-    pub fn row(&self, r: Room) -> crate::arrangement::Row {
-        let mut row = crate::arrangement::Row::new();
-        row.resize(if r == TRAIN { 2 } else { self.rules.sizes[r] }, NONE);
-        for &op in self.order.iter() {
-            let s = self.positions[op].slot();
-            if room(s) == r && s % WIDTH < row.len() {
-                row[s % WIDTH] = op
-            }
-        }
-        row
+    pub(crate) fn assign_position(&mut self, id: Op, s: Slot) {
+        self.positions.assign(id, s, &self.order, self.has(id))
     }
     pub fn set_position(&mut self, id: Op, s: Slot) {
         let old = self.pos(id);
@@ -433,15 +473,15 @@ impl Data {
                 self.observed_resting.remove(id);
             }
         }
-        self.positions[id] = Position::new(s);
+        self.assign_position(id, s);
         self.versions[id] += u32::from(diff_room) + u32::from(index_changed(old, s));
+        if diff_room && !dorm(room(s)) {
+            self.temporary.remove(id);
+        }
         let obs = self.obs_mut(id);
         obs.clear_recovery();
         if diff_room {
             obs.idle_check = None;
-            if !dorm(room(s)) {
-                obs.temporary = false
-            }
             if s != NONE {
                 obs.release_limit = None
             }
@@ -455,15 +495,11 @@ impl Data {
         self.obs_mut(id).clear_recovery()
     }
     pub(crate) fn forecast_into(&self, moods: &mut [f64], rates: &mut crate::skills::Rates) {
-        let mut board = Board {
+        let board = Board {
             products: self.products,
-            ..Board::default()
+            slots: *self.positions.last(),
         };
         for &id in self.order.iter() {
-            let s = self.pos(id);
-            if s != NONE {
-                board.slots[s] = id
-            }
             moods[id] = self.obs(id).mood;
         }
         self.game()
@@ -700,18 +736,23 @@ impl Data {
     }
     pub fn project(&self, plans: &[&Arrangement], extra: &Transitions) -> Self {
         let mut trial = self.clone();
-        trial.pending.clear();
-        trial.projected = true;
-        for plan in plans {
-            trial.apply_projection(plan, extra)
-        }
+        trial.project_in_place(plans, extra);
         trial
+    }
+    /// A replay that owns its preview can advance it without forking the
+    /// observation pages, bed timers and group bindings at each step.
+    pub(super) fn project_in_place(&mut self, plans: &[&Arrangement], extra: &Transitions) {
+        self.pending.clear();
+        self.projected = true;
+        for plan in plans {
+            self.apply_projection(plan, extra)
+        }
     }
     fn move_projected(&mut self, id: Op, s: Slot) {
         let old = self.pos(id);
         if old != s {
             self.changed.insert(id);
-            self.positions[id] = Position::new(s);
+            self.assign_position(id, s);
             if index_changed(old, s) {
                 self.versions[id] += 1;
                 let obs = self.obs(id);
@@ -727,11 +768,21 @@ impl Data {
     fn apply_projection(&mut self, plan: &Arrangement, extra: &Transitions) {
         let mut shifts = shared::transitions(self, plan);
         shifts.extend(extra.iter().map(|(&k, &v)| (k, v)));
-        let addressed = plan.addressed();
-        for &id in self.order.clone().iter() {
-            let s = self.pos(id);
-            if s != NONE && addressed & (1 << s) != 0 && plan.get(s) != id {
-                self.move_projected(id, NONE)
+        // Clear all displaced occupants before any arrival. Moving between
+        // two addressed slots must still advance both observation versions.
+        for (s, target) in plan.cells() {
+            if target == CURRENT {
+                continue;
+            }
+            let first = self.at(s);
+            if first != self.positions.last()[s] {
+                for &id in self.order.clone().iter() {
+                    if self.pos(id) == s && id != target {
+                        self.move_projected(id, NONE);
+                    }
+                }
+            } else if first != NONE && first != target {
+                self.move_projected(first, NONE);
             }
         }
         for (s, id) in plan.cells() {
@@ -740,20 +791,14 @@ impl Data {
             }
         }
         self.commit(&shifts);
-        let mut resting = [NONE; 4 * WIDTH];
-        for &id in self.order.clone().iter() {
-            if self.resting(id) {
-                let cell = &mut resting[self.pos(id) - slot(DORM, 0)];
-                if *cell == NONE {
-                    *cell = id
-                }
-            } else if self.obs(id).temporary {
-                self.obs_mut(id).temporary = false
+        for id in self.temporary.ids() {
+            if !self.resting(id) {
+                self.temporary.remove(id);
             }
         }
         for i in 0..self.beds.len() {
             let b = self.beds[i];
-            let id = resting[b.position - slot(DORM, 0)];
+            let id = self.at(b.position);
             let name = if id != NONE && self.recovery_bed(&b, id) {
                 id
             } else {
