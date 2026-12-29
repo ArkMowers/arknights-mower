@@ -58,7 +58,7 @@ const mowerConfig = ({ command, mode }, income) => ({
     bootScreen(fileURLToPath(new URL('./src/boot/boot-screen.html', import.meta.url))),
     incrementalPublicAssets(),
     mowerChangelog(),
-    mode === 'production' ? relayBuildMetadata(root) : null,
+    mode === 'production' ? relayBuildMetadata(root, income.engine) : null,
     mode === 'mock-preview' ? mockPreview() : null,
     Inspect(),
     vue(),
@@ -84,7 +84,7 @@ const mowerConfig = ({ command, mode }, income) => ({
     alias: [
       {
         find: 'virtual:mower-income',
-        replacement: income
+        replacement: income.entry
       },
       { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
       // vuedraggable 4.1.0 的默认入口是 UMD；使用随包发布的 ESM 源码，减少兼容代码。

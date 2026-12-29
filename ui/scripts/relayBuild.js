@@ -5,8 +5,10 @@ import path from 'node:path'
 
 // Hash the source inputs across Windows and POSIX checkouts. Packaged instances
 // read this identifier even when their installation has no Git metadata.
-export function relayBuildId(root) {
-  const digest = createHash('sha256')
+// The publisher calls this with only the source tree before compiling Wasm.
+// Local builds pass the selected engine, including an automatic fallback.
+export function relayBuildId(root, engine = 'wasm') {
+  const digest = createHash('sha256').update('income-engine\0' + engine + '\0')
   function add(relative, entry) {
     const filename = path.join(root, relative)
     const type = entry && !entry.isSymbolicLink() ? entry : fs.statSync(filename)
@@ -47,13 +49,13 @@ export function relayBuildId(root) {
   return digest.digest('hex')
 }
 
-export function relayBuildMetadata(root) {
+export function relayBuildMetadata(root, engine) {
   let build
   return {
     name: 'mower-relay-build',
     apply: 'build',
     buildStart() {
-      build = relayBuildId(root)
+      build = relayBuildId(root, engine)
       this.emitFile({ type: 'asset', fileName: 'relay-ui.json', source: JSON.stringify({ build }) })
     },
     transformIndexHtml() {

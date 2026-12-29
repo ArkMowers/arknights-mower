@@ -33,7 +33,7 @@ Mower 的 Vue 3 前端运行在桌面 WebView 和浏览器中。可以先[用示
 
 ### 构建收益演算模块
 
-正式发布和 Docker 镜像随 WebUI 提供收益演算加速模块。源码构建可用 rustup 安装稳定版 Rust，[工具链配置](../native/riic/rust-toolchain.toml)会为演算模块准备 `wasm32-unknown-unknown` 目标。在 `ui/` 运行 `npm run build` 时，Vite 使用 [Cargo 锁文件](../native/riic/Cargo.lock)编译模块。开发服务器默认使用旧版模拟。设置环境变量 `MOWER_RIIC_ENGINE=wasm` 可在开发或构建时强制编译，编译失败会中止。未设置时，构建遇到编译失败会提示并保留旧版模拟。显式设置 `MOWER_RIIC_ENGINE=ts` 可跳过编译。
+正式发布和 Docker 镜像随 WebUI 提供收益演算加速模块。源码构建可用 rustup 安装稳定版 Rust，[工具链配置](../native/riic/rust-toolchain.toml)会为演算模块准备 `wasm32-unknown-unknown` 目标。在 `ui/` 运行 `npm run build` 时，Vite 使用 [Cargo 锁文件](../native/riic/Cargo.lock)编译模块。开发服务器默认使用旧版模拟。设置环境变量 `MOWER_RIIC_ENGINE=wasm` 可在开发或构建时强制编译，编译失败会中止。未设置时，本地构建遇到编译失败会提示并保留旧版模拟。GitHub Actions 的生产构建默认要求编译成功，供中转发布流程预先计算加速版的构建标识。旧版构建有独立标识。显式设置 `MOWER_RIIC_ENGINE=ts` 可跳过编译。
 
 从仓库根目录运行 `cargo test --locked --lib --manifest-path native/riic/Cargo.toml` 检查调度和生产。完成带加速模块的生产构建后，从 `ui/` 运行 `node scripts/checkIncomeWasm.mjs`，用同一份完整排班对照两个 Worker 的理论收益和固定种子抽单。演算和回退规则见[排班编辑器说明](../docs/subsystems/plan-editor.md#income-export)。
 

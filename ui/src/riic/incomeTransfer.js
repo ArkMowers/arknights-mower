@@ -311,7 +311,8 @@ function restoreTransactions(production) {
 
 export function packIncomeResult(result) {
   if (!result?.success) return []
-  const transfers = result.simulationReport.segments.blocks.map((block) => block.values.buffer)
+  const blocks = result.simulationReport?.segments?.blocks
+  const transfers = Array.isArray(blocks) ? blocks.map((block) => block.values.buffer) : []
   const timeline = result.timelineData && packTimelineRows(result.timelineData)
   if (timeline) {
     result.timelineData = timeline

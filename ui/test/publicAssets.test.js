@@ -2,12 +2,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import console from 'node:console'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { afterEach, expect, it, vi } from 'vitest'
 import { build, createLogger } from 'vite'
 import { incrementalPublicAssets, preparePublicOutput } from '../scripts/publicAssets.js'
+import { incomeEntry } from '../scripts/incomeEntry.js'
 import { relayBuildId, relayBuildMetadata } from '../scripts/relayBuild.js'
 
 const copyScript = fileURLToPath(new URL('../copy.js', import.meta.url))
@@ -101,6 +103,13 @@ it.each([undefined, 'custom-dist'])(
     }
     await runBuild(root, options)
     const original = publishedId()
+    const accelerated = incomeEntry(project, 'build', 'production', 'prebuilt')
+    const legacy = incomeEntry(project, 'build', 'production', 'ts')
+    expect(relayBuildId(project, accelerated.engine)).toBe(original)
+    const legacyId = relayBuildId(project, legacy.engine)
+    expect(legacyId).not.toBe(original)
+    await runBuild(root, { ...options, plugins: [relayBuildMetadata(project, legacy.engine)] })
+    expect(JSON.parse(text(output, 'relay-ui.json')).build).toBe(legacyId)
     write('../native/riic/src/lib.rs', 'fn run() {}\r\n')
     const wasmSource = relayBuildId(project)
     expect(wasmSource).not.toBe(original)
@@ -344,3 +353,21 @@ it.each([false, true])(
     expectGzip(outDir, 'pages/basement_skill/buffer.json', '{"buffer":1}')
   }
 )
+
+it('only allows a local automatic fallback when the Rust build is unavailable', () => {
+  const { root } = fixture()
+  // There is no native project in this fixture. The missing cwd prevents
+  // spawn from running Cargo even on a machine with Rust installed.
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    vi.stubEnv('GITHUB_ACTIONS', 'false')
+    expect(incomeEntry(root, 'build', 'production', 'auto')).toEqual(
+      incomeEntry(root, 'build', 'production', 'ts')
+    )
+    vi.stubEnv('GITHUB_ACTIONS', 'true')
+    expect(() => incomeEntry(root, 'build', 'production', 'auto')).toThrow()
+  } finally {
+    vi.unstubAllEnvs()
+    warning.mockRestore()
+  }
+})

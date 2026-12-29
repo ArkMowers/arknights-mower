@@ -46,13 +46,23 @@ export async function loadIncomeEngine(wasm) {
   return (input) => execute(encode(input), 3)
 }
 
+async function download() {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 30000)
+  try {
+    const response = await fetch(wasmUrl, { signal: controller.signal })
+    if (!response.ok) throw new Error('无法加载演算模块')
+    return await response.arrayBuffer()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 // One Worker owns one run. Terminating it releases the instance and can
 // interrupt a synchronous Wasm call without waiting for another message.
 self.onmessage = async ({ data }) => {
   try {
-    const response = await fetch(wasmUrl, { signal: AbortSignal.timeout(30000) })
-    if (!response.ok) throw new Error('无法加载演算模块')
-    const simulate = await loadIncomeEngine(await response.arrayBuffer())
+    const simulate = await loadIncomeEngine(await download())
     self.postMessage({ type: 'progress', progress: { label: '正在演算排班和生产' } })
     const result = simulate(data)
     self.postMessage({ type: 'progress', progress: { label: '正在整理收益报告' } })
