@@ -182,6 +182,11 @@ fn initial(d: &Data, scan: &Scan) -> Arrangement {
     };
     let mut absent = SmallVec::<[Op; 8]>::new();
     'group: for &g in groups {
+        let anchors = d.rules.group_anchors[g];
+        let on_duty = anchors & d.working_owners;
+        if on_duty == 0 || on_duty == anchors {
+            continue;
+        }
         absent.clear();
         let mut working = false;
         for &n in &d.rules.members[g] {

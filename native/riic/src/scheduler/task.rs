@@ -133,6 +133,9 @@ pub struct Task {
     // A single unmerged release also remembers its original deadline.
     // It does not need the allocation for the rest of the continuation.
     pub release_start: Option<i64>,
+    // The slot may be retargeted during dispatch. Only the single resident
+    // is stable, and a merged release always uses its explicit target map.
+    release_owner: Option<std::num::NonZeroU16>,
     pub release_targets: Option<Arc<ReleaseTargets>>,
     extra: Option<Arc<Details>>,
 }
@@ -234,6 +237,7 @@ impl Task {
             started: false,
             locked: false,
             release_start: None,
+            release_owner: None,
             release_targets: None,
             extra: None,
         }
@@ -245,6 +249,20 @@ impl Task {
     pub fn meta(mut self, text: impl Into<String>) -> Self {
         self.metadata = text.into();
         self
+    }
+    pub(super) fn release(game: &GameData, owner: Op, due: i64, edit: Arrangement) -> Self {
+        const { assert!(OpSet::LIMIT <= u16::MAX as usize) }
+        let mut task = Self::new(T::Release, due)
+            .with_plan(edit)
+            .meta(game.id(owner));
+        task.release_owner = std::num::NonZeroU16::new((owner + 1) as u16);
+        task
+    }
+    fn resident(&self, game: &GameData) -> Option<Op> {
+        self.release_owner
+            .map(|n| usize::from(n.get()) - 1)
+            .filter(|&id| game.id(id) == self.metadata)
+            .or_else(|| game.resolve(&self.metadata))
     }
     pub fn is_plain(&self) -> bool {
         self.extra.is_none() && self.release_start.is_none() && self.release_targets.is_none()
@@ -273,7 +291,7 @@ impl Task {
                     .filter_map(|(s, id)| (id == FREE).then_some(s));
                 if let Some(s) = free.next()
                     && free.next().is_none()
-                    && let Some(id) = game.resolve(&self.metadata)
+                    && let Some(id) = self.resident(game)
                 {
                     targets.0.push((id, s));
                 }
@@ -504,17 +522,31 @@ fn flush(rooms: &mut [Task], latest: i64) {
     }
 }
 
-fn ordinary_release(t: &Task, game: &GameData) -> Option<ReleaseTargets> {
+pub(super) fn ordinary_release(t: &Task, game: &GameData) -> Option<ReleaseTargets> {
     if t.kind != T::Release || t.strict || t.locked || t.plan.len() != 1 {
         return None;
     }
+    let (r, row) = &t.plan.0[0];
     let mut vacancies = 0;
-    for &id in &t.plan.0[0].1 {
+    let mut vacant = NONE;
+    for (i, &id) in row.iter().enumerate() {
         match id {
-            FREE => vacancies += 1,
+            FREE => {
+                vacancies += 1;
+                vacant = slot(*r, i);
+            }
             CURRENT => {}
             _ => return None,
         }
+    }
+    if t.release_targets.is_none() {
+        if vacancies != 1 {
+            return None;
+        }
+        return Some(ReleaseTargets(smallvec::smallvec![(
+            t.resident(game)?,
+            vacant
+        )]));
     }
     let targets = t.targets(game);
     (vacancies > 0 && targets.len() == vacancies).then_some(targets)

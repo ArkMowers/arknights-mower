@@ -307,6 +307,46 @@ fn retained_rate_check_creates_a_successor_and_tracks_environment() {
 }
 
 #[test]
+fn a_binding_change_moves_recovery_between_two_records_of_the_same_bed() {
+    let d = data(
+        json!({"agent":"芬","group":"a","replacement":["香草"]}),
+        json!({"agent":"克洛丝","group":"b","replacement":["米格鲁"]}),
+        json!([{"agent":"翎羽","group":"a","replacement":["芬"],
+            "group_bindings":[{"group":"b","replacement":["Free"]}]},{"agent":"Free"}]),
+    );
+    let [a, b] = [d.rules.primary[0], d.rules.primary[1]];
+    let [ga, gb] = [d.group(a), d.group(b)];
+    let s = slot(DORM, 0);
+    let owner = d.at(s);
+    let mut edit = Arrangement::default();
+    edit.insert(DORM, [a, b]);
+    let mut trial = d.project(&[&edit], &Transitions::from([(ga, true)]));
+    let bound = trial.bed_index(a).unwrap();
+    let other = trial.bed_index(b).unwrap();
+    assert!(trial.beds[bound].group);
+    trial.beds[bound].time = Some(HOUR);
+    trial.beds[other].time = Some(2 * HOUR);
+    let same = trial.project(&[&Arrangement::default()], &Transitions::new());
+    let switched = same.project(
+        &[&Arrangement::default()],
+        &Transitions::from([(ga, false), (gb, true)]),
+    );
+    let free = switched.bed_index(a).unwrap();
+    assert_ne!(bound, free);
+    assert!(!switched.beds[free].group);
+    assert_eq!(switched.at(s), a);
+    assert_eq!(switched.group(owner), gb);
+    assert_eq!(switched.beds[free].name, a);
+    assert_eq!(switched.beds[free].time, None);
+    assert_eq!(switched.beds[bound].name, NONE);
+    assert_eq!(switched.beds[bound].time, None);
+    assert_eq!(switched.beds[other].time, Some(2 * HOUR));
+    assert_eq!(same.group(owner), ga);
+    assert_eq!(same.beds[bound].time, Some(HOUR));
+    assert_eq!(d.at(s), owner);
+}
+
+#[test]
 fn failed_binding_restores_membership_and_drops_obsolete_recovery() {
     let mut d = data(
         json!({"agent":"芬","group":"a","replacement":["香草"]}),

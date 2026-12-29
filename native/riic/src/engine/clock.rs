@@ -3,10 +3,21 @@
 //! observation cannot interrupt this interval.
 use super::{Detail, EnergyStep, Simulation, Wake};
 use crate::{
+    arrangement::Arrangement,
     model::*,
     scheduler::task::T,
     skills::{Rates, THRESHOLDS},
 };
+use smallvec::SmallVec;
+
+/// Only return arrangements and their active bindings determine which
+/// operators share a deadline. A retimed task keeps its dependencies.
+#[derive(Default)]
+pub(super) struct ReturnTask {
+    plan: Arrangement,
+    keys: SmallVec<[usize; 4]>,
+    time: i64,
+}
 
 fn endpoint(mood: f64, rate: f64, dt: f64) -> f64 {
     let value = mood + rate * dt;
@@ -29,6 +40,7 @@ fn boundary(h: f64, best: &mut f64) {
 pub(super) struct Lane {
     id: Op,
     rate: f64,
+    work: f64,
     target: f64,
     band_min: f64,
     band_max: f64,
@@ -39,6 +51,7 @@ impl Lane {
         Self {
             id,
             rate,
+            work: f64::NAN,
             target: mood,
             band_min: mood,
             band_max: mood,
@@ -79,6 +92,7 @@ impl Lane {
         fia: Option<f64>,
     ) -> f64 {
         self.bound_band(mood);
+        self.work = work;
         let rate = self.rate;
         let mut next = f64::INFINITY;
         self.target = f64::INFINITY.copysign(rate);
@@ -135,6 +149,12 @@ fn changed_band(before: f64, after: f64) -> bool {
 }
 
 impl Simulation {
+    pub(super) fn invalidate_energy_targets(&mut self) {
+        self.integrator.derivative.fill(0.);
+        self.integrator.lanes.clear();
+        self.integrator.derivatives_current = false;
+    }
+
     /// Room reads invalidate this list, but deadlines during an in-flight
     /// operation use only the task queue. The planning pass is its sole reader.
     fn planning_candidates(&mut self) {
@@ -181,36 +201,63 @@ impl Simulation {
         }
     }
     pub fn refresh_window(&mut self) {
-        self.window.candidates_ready = false;
+        let window = &mut self.window;
+        window.candidates_ready = false;
         let d = &self.data;
-        self.window.next_planning = None;
-        self.window.next_fia = None;
-        self.window.returns.clear();
+        window.next_planning = None;
+        window.next_fia = None;
+        let rebound = d.binding_revision != window.binding_revision;
+        window.binding_revision = d.binding_revision;
+        let mut changed = false;
+        let mut index = 0;
         for t in &self.queue {
             match t.kind {
                 T::Empty if t.plan.is_empty() => {
-                    self.window.next_planning =
-                        Some(t.time.min(self.window.next_planning.unwrap_or(i64::MAX)))
+                    window.next_planning =
+                        Some(t.time.min(window.next_planning.unwrap_or(i64::MAX)))
                 }
-                T::Fia => {
-                    self.window.next_fia =
-                        Some(t.time.min(self.window.next_fia.unwrap_or(i64::MAX)))
-                }
+                T::Fia => window.next_fia = Some(t.time.min(window.next_fia.unwrap_or(i64::MAX))),
                 T::On => {
-                    for id in t.plan.names() {
-                        if !d.has(id) || !d.spec(id).high() || d.spec(id).dorm() {
-                            continue;
-                        }
-                        let g = d.group(id);
-                        let key = if g == 0 { d.spec(id).home } else { SLOTS + g };
-                        if let Some(p) = self.window.returns.iter_mut().find(|(k, _)| *k == key) {
-                            p.1 = t.time
-                        } else {
-                            self.window.returns.push((key, t.time))
-                        }
+                    if index == window.return_tasks.len() {
+                        window.return_tasks.push(ReturnTask::default());
                     }
+                    let entry = &mut window.return_tasks[index];
+                    index += 1;
+                    if rebound || entry.plan != t.plan {
+                        entry.plan.clone_from(&t.plan);
+                        entry.keys.clear();
+                        for id in t.plan.names() {
+                            if !d.has(id) || !d.spec(id).high() || d.spec(id).dorm() {
+                                continue;
+                            }
+                            let g = d.group(id);
+                            let key = if g == 0 { d.spec(id).home } else { SLOTS + g };
+                            if !entry.keys.contains(&key) {
+                                entry.keys.push(key);
+                            }
+                        }
+                        changed = true;
+                    }
+                    changed |= entry.time != t.time;
+                    entry.time = t.time;
                 }
                 _ => (),
+            }
+        }
+        if !changed && window.return_tasks.len() == index {
+            return;
+        }
+        window.return_tasks.truncate(index);
+        // A later task overrides the same group's earlier deadline. Removing
+        // it must uncover the previous task, even at an unchanged clock.
+        window.returns.clear();
+        for task in &window.return_tasks {
+            for &key in &task.keys {
+                if let Some(p) = window.returns.iter_mut().find(|(k, _)| *k == key) {
+                    p.1 = task.time;
+                } else {
+                    window.returns.push((key, task.time));
+                }
             }
         }
     }
@@ -281,8 +328,12 @@ impl Simulation {
         let lanes = &mut self.integrator.lanes;
         if !self.integrator.derivatives_current {
             let derivatives = &mut self.integrator.derivative;
-            derivatives.fill(0.);
-            lanes.clear();
+            // An assignment or a new recovery recipient can change a few
+            // slopes without changing anyone else's next mood threshold.
+            for lane in lanes.iter() {
+                derivatives[lane.id] = 0.;
+            }
+            let mut count = 0;
             for (s, id) in p.board.occupied() {
                 let is_bed = p.bed_mask & (1 << s) != 0;
                 if (is_bed && rules.bed_mask & (1 << s) != 0)
@@ -291,8 +342,17 @@ impl Simulation {
                     derivatives[id] =
                         derivative(rates, id, s, rules.fia_active && self.plan.fia == id);
                 }
-                lanes.push(Lane::new(id, derivatives[id], p.mood[id]));
+                let rate = derivatives[id];
+                if let Some(lane) = lanes.get_mut(count) {
+                    if lane.id != id || lane.rate != rate || lane.work != rates.work[id] {
+                        *lane = Lane::new(id, rate, p.mood[id]);
+                    }
+                } else {
+                    lanes.push(Lane::new(id, rate, p.mood[id]));
+                }
+                count += 1;
             }
+            lanes.truncate(count);
             self.integrator.derivatives_current = true;
         }
         for lane in lanes {
@@ -563,6 +623,35 @@ mod tests {
                 assert_eq!(sim.next_skill().to_bits(), expected.to_bits());
             }
         }
+    }
+
+    #[test]
+    fn return_deadlines_follow_retiming_removal_and_edits_at_the_same_clock() {
+        use crate::scheduler::task::Task;
+        let plan = std::sync::Arc::new(fixture("21trade-3proviso").unwrap());
+        let mut sim = Simulation::new(plan, Detail::Score).unwrap();
+        let [a, b] = [sim.data.rules.primary[0], sim.data.rules.primary[1]];
+        let [ka, kb] = [SLOTS + sim.data.group(a), SLOTS + sim.data.group(b)];
+        assert_ne!(ka, kb);
+        let mut first = Task::new(T::On, HOUR);
+        first.plan.insert(CENTRAL, [a, CURRENT]);
+        let mut second = Task::new(T::On, 2 * HOUR);
+        second.plan.insert(CENTRAL, [a, b]);
+        sim.queue = vec![first, second];
+        sim.refresh_window();
+        assert_eq!(sim.window.returns, [(ka, 2 * HOUR), (kb, 2 * HOUR)]);
+        sim.queue[0].time = MINUTE;
+        sim.queue[1].plan.set(0, CURRENT, WIDTH);
+        sim.refresh_window();
+        assert_eq!(sim.window.returns, [(ka, MINUTE), (kb, 2 * HOUR)]);
+        sim.queue[1].plan.set(0, a, WIDTH);
+        sim.refresh_window();
+        sim.queue.pop();
+        sim.refresh_window();
+        assert_eq!(sim.window.returns, [(ka, MINUTE)]);
+        sim.queue.clear();
+        sim.refresh_window();
+        assert!(sim.window.returns.is_empty());
     }
 
     #[test]

@@ -516,6 +516,7 @@ impl Simulation {
             }
             self.physical.mood[target] = 24.;
             self.physical.mood[fia] = old;
+            self.invalidate_energy_targets();
             self.physical.changed.insert(target);
             self.record.event(
                 &self.physical,

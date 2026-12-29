@@ -11,10 +11,12 @@ use crate::{
 };
 use indexmap::IndexMap;
 use std::sync::Arc;
+mod beds;
 mod positions;
 mod storage;
 #[cfg(test)]
 mod tests;
+pub use beds::Beds;
 pub use positions::Positions;
 pub use storage::{Column, EvidenceMap, ShiftState, Transitions};
 
@@ -117,10 +119,14 @@ pub struct Data {
     pub order: Arc<[Op]>,
     pub registered: OpSet,
     pub now: i64,
-    pub beds: Column<Bed>,
+    pub beds: Beds,
     pub positions: Positions,
+    // Both masks use the primary's home slot, not the current workplace.
+    pub(super) idle_owners: u128,
+    pub(super) working_owners: u128,
     pub versions: Column<u32>,
     pub(super) groups: Arc<Vec<Group>>,
+    pub(crate) binding_revision: u64,
     observations: Column<Arc<Page>>,
     // Only a card search records its idle peers. Keep this sparse evidence
     // separate so detaching an observation page copies fixed-size records.
@@ -165,8 +171,11 @@ impl Data {
             registered: rules.order.iter().copied().collect(),
             beds: Self::build_beds(&rules, &[]).into(),
             positions: Positions::new(n),
+            idle_owners: rules.owner_slots,
+            working_owners: 0,
             versions: vec![1; n].into(),
             groups: rules.initial_groups.clone(),
+            binding_revision: 0,
             observations: vec![empty; n.div_ceil(PAGE)].into(),
             card_peers: EvidenceMap::default(),
             snapshot: None,
@@ -195,6 +204,7 @@ impl Data {
             rules,
         };
         data.initialize(OpSet::default());
+        data.beds.settled();
         data
     }
     fn initialize(&mut self, previous: OpSet) {
@@ -257,9 +267,15 @@ impl Data {
                 self.order = order.into();
             }
             self.registered = present;
+            self.idle_owners = 0;
+            self.working_owners = 0;
+            for &id in &self.rules.clone().owners {
+                self.track_owner(id, self.pos(id));
+            }
             self.beds = Self::build_beds(&self.rules, &self.beds).into();
         }
         self.groups = self.rules.initial_groups.clone();
+        self.binding_revision += 1;
         if !self.claims.busy.is_empty()
             || self.claims.excluded != self.rules.excluded
             || !self.claims.extra_blacklist.is_empty()
@@ -276,7 +292,7 @@ impl Data {
         if changed {
             self.retime_beds(&old);
         }
-        self.commit(&Transitions::new());
+        self.commit_bindings(&Transitions::new(), self.rules.follower_slots);
         Ok(())
     }
     fn retime_beds(&mut self, old: &Rules) {
@@ -381,11 +397,15 @@ impl Data {
             .any(|&id| self.group(id) == g && self.spec(id).anchor() && self.resting(id))
     }
     pub fn commit(&mut self, transitions: &Transitions) {
+        self.commit_bindings(transitions, 0);
+    }
+    fn commit_bindings(&mut self, transitions: &Transitions, mut affected: u128) {
         if !self.shifts.covers(self.rules.group_mask) {
             for &g in &self.rules.groups {
                 if self.shifts.get(&g).is_none() {
                     let off = self.infer_resting(g);
                     self.shifts.insert(g, off);
+                    affected |= self.rules.group_followers[g];
                 }
             }
         }
@@ -393,28 +413,37 @@ impl Data {
             if self.shifts.insert(g, off) != Some(off) {
                 self.full_members.shift_remove(&g);
                 self.return_times.shift_remove(&g);
+                affected |= self
+                    .rules
+                    .group_followers
+                    .get(g)
+                    .copied()
+                    .unwrap_or_default();
             }
         }
-        for &op in &self.rules.followers {
+        while affected != 0 {
+            let home = affected.trailing_zeros() as usize;
+            affected &= affected - 1;
+            self.beds.invalidate(self.rules.bed_indexes[home]);
+            let op = self.rules.primary[home];
             let s = self.spec(op);
-            let g = if s.independent() {
-                0
-            } else if s.shift_group != 0 {
-                s.shift_group
-            } else {
-                let mut active = s
-                    .bindings
-                    .iter()
-                    .map(|b| b.group)
-                    .filter(|&g| g != 0 && self.group_resting(g));
-                let Some(first) = active.next() else { continue };
-                if active.any(|g| g == self.group(op)) {
-                    continue;
-                }
-                first
-            };
-            if self.group(op) != g {
-                Arc::make_mut(&mut self.groups)[op] = g
+            // Independent and single-shift followers keep the binding compiled
+            // by init_bindings. A shared follower keeps any still-active group.
+            if s.independent() || s.shift_group != 0 {
+                continue;
+            }
+            let current = self.group(op);
+            if current != 0 && self.group_resting(current) {
+                continue;
+            }
+            if let Some(next) = s
+                .bindings
+                .iter()
+                .map(|b| b.group)
+                .find(|&g| g != 0 && self.group_resting(g))
+            {
+                Arc::make_mut(&mut self.groups)[op] = next;
+                self.binding_revision += 1;
             }
         }
     }
@@ -457,7 +486,29 @@ impl Data {
             .filter(|&n| room(self.pos(n)) == r && !recognized.contains(n))
             .collect()
     }
+    fn track_owner(&mut self, id: Op, s: Slot) {
+        let home = self.spec(id).home;
+        if home == NONE {
+            return;
+        }
+        let bit = 1 << home;
+        self.idle_owners &= !bit;
+        self.working_owners &= !bit;
+        if s == NONE {
+            self.idle_owners |= bit;
+        } else if !dorm(room(s)) {
+            self.working_owners |= bit;
+        }
+    }
     pub(crate) fn assign_position(&mut self, id: Op, s: Slot) {
+        self.track_owner(id, s);
+        let old = self.pos(id);
+        if old != NONE {
+            self.beds.invalidate(self.rules.bed_indexes[old]);
+        }
+        if s != NONE {
+            self.beds.invalidate(self.rules.bed_indexes[s]);
+        }
         self.positions.assign(id, s, &self.order, self.has(id))
     }
     pub fn set_position(&mut self, id: Op, s: Slot) {
@@ -796,7 +847,10 @@ impl Data {
                 self.temporary.remove(id);
             }
         }
-        for i in 0..self.beds.len() {
+        let mut dirty = self.beds.dirty();
+        while dirty != 0 {
+            let i = dirty.trailing_zeros() as usize;
+            dirty &= dirty - 1;
             let b = self.beds[i];
             let id = self.at(b.position);
             let name = if id != NONE && self.recovery_bed(&b, id) {
@@ -810,6 +864,7 @@ impl Data {
                 bed.name = name;
             }
         }
+        self.beds.settled();
     }
 }
 fn index_changed(a: Slot, b: Slot) -> bool {

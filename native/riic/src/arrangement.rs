@@ -45,6 +45,11 @@ impl std::ops::DerefMut for Rows {
 
 impl PartialEq for Rows {
     fn eq(&self, other: &Self) -> bool {
+        if let (Self::Many(left), Self::Many(right)) = (self, other)
+            && Arc::ptr_eq(left, right)
+        {
+            return true;
+        }
         **self == **other
     }
 }

@@ -5,10 +5,28 @@ use super::data::{Data, Transitions};
 use crate::{
     arrangement::{Arrangement, OpSet},
     matching::ordered_match,
-    model::{CURRENT, FREE, Group, NONE, Op, Slot, dorm, room},
+    model::{CURRENT, FREE, Group, NONE, Op, Slot, WIDTH, dorm, room, slot},
 };
 use indexmap::{IndexMap, IndexSet};
 use smallvec::{SmallVec, smallvec};
+
+pub(super) fn binding_slots(d: &Data, changes: &Transitions) -> u128 {
+    changes.iter().fold(0, |mask, (&g, _)| {
+        mask | d.rules.group_followers.get(g).copied().unwrap_or_default()
+    })
+}
+
+/// Registration follows the home slots, including when two groups change at once.
+pub(super) fn followers(d: &Data, mut slots: u128) -> impl Iterator<Item = Op> + '_ {
+    std::iter::from_fn(move || {
+        if slots == 0 {
+            return None;
+        }
+        let s = slots.trailing_zeros() as usize;
+        slots &= slots - 1;
+        Some(d.rules.primary[s])
+    })
+}
 
 /// mowerArrangementGroupTransitions
 pub fn transitions(d: &Data, plan: &Arrangement) -> Transitions {
@@ -266,24 +284,29 @@ pub fn normalize(d: &Data, plan: &mut Arrangement, changes: &Transitions, explic
             return false;
         }
     }
-    let followers: SmallVec<[Op; 8]> = d
-        .rules
-        .followers
-        .iter()
-        .copied()
-        .filter(|&id| {
-            let spec = d.spec(id);
-            explicit & (1 << spec.home) == 0
-                && (plan.get(spec.home) != NONE
-                    || spec.bindings.iter().any(|b| changes.contains_key(&b.group)))
-        })
-        .collect();
-    if followers.is_empty() {
+    if d.rules.follower_slots == 0 {
         return true;
     }
-    let managed = followers
-        .iter()
-        .fold(0u128, |m, &op| m | (1 << d.spec(op).home));
+    // Current is a managed cell too. Missing cells and explicit overrides are not.
+    let mut managed = binding_slots(d, changes) & !explicit;
+    let unbound = d.rules.follower_slots & !(managed | explicit);
+    if unbound != 0 {
+        for (r, row) in plan.rows() {
+            let start = slot(r, 0);
+            let mut homes = unbound & (((1u128 << row.len().min(WIDTH)) - 1) << start);
+            while homes != 0 {
+                let s = homes.trailing_zeros() as usize;
+                if row[s - start] != NONE {
+                    managed |= 1 << s;
+                }
+                homes &= homes - 1;
+            }
+        }
+    }
+    if managed == 0 {
+        return true;
+    }
+    let followers: SmallVec<[Op; 8]> = followers(d, managed).collect();
     let mut reserved = d.claims.reserved;
     for (s, id) in plan.cells() {
         if managed & (1 << s) == 0 {

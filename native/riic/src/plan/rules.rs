@@ -1,5 +1,5 @@
 use super::{Binding, Limits, Plan, Policy, Seat, drone_room};
-use crate::arrangement::OpSet;
+use crate::arrangement::{Arrangement, OpSet};
 use crate::model::{
     CURRENT, DORM, FACTORY, FREE, Group, Kind, NONE, OUTPUT, Op, Product, ROOM_IDS, ROOMS, Room,
     SLOTS, Slot, TRAIN, WIDTH, dorm, room, slot,
@@ -128,6 +128,12 @@ pub struct Rules {
     pub order: Vec<Op>,
     pub owners: Vec<Op>,
     pub followers: Vec<Op>,
+    // Homes are unique and ordered by room, even for group IDs above 127.
+    pub(crate) follower_slots: u128,
+    pub(crate) group_followers: Vec<u128>,
+    pub(crate) group_returns: Vec<Arrangement>,
+    pub(crate) group_anchors: Vec<u128>,
+    pub(crate) owner_slots: u128,
     /// Names referenced by an ordinary, single-column owner. Multi-column
     /// owners contribute only their currently active replacement list.
     pub fixed_replacements: OpSet,
@@ -175,6 +181,11 @@ impl Default for Rules {
             order: vec![],
             owners: vec![],
             followers: vec![],
+            follower_slots: 0,
+            group_followers: vec![],
+            group_returns: vec![],
+            group_anchors: vec![],
+            owner_slots: 0,
             fixed_replacements: OpSet::default(),
             variable_replacements: OpSet::default(),
             primary_covers: OpSet::default(),
@@ -330,6 +341,7 @@ impl Rules {
             dorm_order: policy.dorm_order.clone().unwrap_or_default(),
             free_exclusions: policy.lists[4].clone(),
             members: vec![vec![]; p.group_names.len()],
+            group_followers: vec![0; p.group_names.len()],
             ..Self::default()
         };
         if result.drone_room != NONE
@@ -367,8 +379,13 @@ impl Rules {
                     home[id] = s;
                     result.order.push(id);
                     result.owners.push(id);
+                    result.owner_slots |= 1 << s;
                     if seat.bindings.len() > 1 {
-                        result.followers.push(id)
+                        result.followers.push(id);
+                        result.follower_slots |= 1 << s;
+                        for binding in seat.bindings.iter() {
+                            result.group_followers[binding.group] |= 1 << s;
+                        }
                     }
                     for binding in seat.bindings.iter() {
                         let g = binding.group;
@@ -450,6 +467,7 @@ impl Rules {
             .beds
             .sort_by_key(|&s| (result.dorm_rank[room(s)][0], s % WIDTH));
         result.init_bindings(p)?;
+        result.index_returns();
         // A dorm slot can have an ordinary bed and a group bed.
         const { assert!(2 * (OUTPUT - DORM) * WIDTH <= u64::BITS as usize) }
         for (index, &s) in result.beds.iter().chain(&result.group_beds).enumerate() {
@@ -468,6 +486,25 @@ impl Rules {
         result.validate(p)?;
         result.index_replacements(p);
         Ok(result)
+    }
+
+    fn index_returns(&mut self) {
+        self.group_returns
+            .resize_with(self.members.len(), Arrangement::default);
+        self.group_anchors.resize(self.members.len(), 0);
+        for &g in &self.groups {
+            for &id in &self.members[g] {
+                let spec = &self.workers[id];
+                // An independent follower always returns on its own timer.
+                // Shared covers are resolved against the live board later.
+                if !spec.independent() {
+                    self.group_returns[g].set(spec.home, id, self.sizes[room(spec.home)]);
+                }
+                if spec.anchor() && !spec.multi() {
+                    self.group_anchors[g] |= 1 << spec.home;
+                }
+            }
+        }
     }
 
     fn index_replacements(&mut self, plan: &Plan) {

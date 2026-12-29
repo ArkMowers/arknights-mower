@@ -3,9 +3,24 @@ use super::*;
 static GAME: LazyLock<GameData> = LazyLock::new(|| GameData::bundled().unwrap());
 
 fn release(time: i64, room: Room, index: usize, op: Op) -> Task {
-    let mut t = Task::new(T::Release, time).meta(GAME.id(op));
-    t.plan.set(slot(room, index), FREE, WIDTH);
-    t
+    let mut plan = Arrangement::default();
+    plan.set(slot(room, index), FREE, WIDTH);
+    Task::release(&GAME, op, time, plan)
+}
+
+#[test]
+fn a_single_release_follows_the_current_slot_and_resident() {
+    let mut t = release(HOUR, DORM, 1, 0);
+    t.plan.set(slot(DORM, 1), CURRENT, WIDTH);
+    assert!(ordinary_release(&t, &GAME).is_none());
+    t.plan.set(slot(DORM, 2), FREE, WIDTH);
+    assert_eq!(t.targets(&GAME).get(&0), Some(&slot(DORM, 2)));
+    t.metadata = GAME.id(1).to_owned();
+    let targets = ordinary_release(&t, &GAME).unwrap();
+    assert_eq!(targets.get(&1), Some(&slot(DORM, 2)));
+    assert!(!targets.contains_key(&0));
+    t.plan.set(slot(DORM, 3), FREE, WIDTH);
+    assert!(ordinary_release(&t, &GAME).is_none());
 }
 
 #[test]

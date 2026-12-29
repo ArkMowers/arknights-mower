@@ -107,14 +107,16 @@ pub fn limited(d: &Data, previous: &[Task]) -> Vec<Task> {
     result
 }
 
+fn keep_pending(t: &Task) -> bool {
+    t.request.is_some()
+        || t.retains()
+        || t.backup_active
+        || t.locked
+        || !matches!(t.kind, T::On | T::Release)
+}
+
 fn prune_queue(d: &Data, q: &mut Vec<Task>) {
-    q.retain(|t| {
-        t.request.is_some()
-            || t.retains()
-            || t.backup_active
-            || t.locked
-            || !matches!(t.kind, T::On | T::Release)
-    });
+    q.retain(keep_pending);
     if !q.iter().any(|t| t.kind == T::Fill) {
         return;
     }
@@ -196,7 +198,10 @@ fn idle_returns(
     mut returning: OpSet,
     verify: bool,
 ) {
-    for &id in &d.rules.clone().owners {
+    let mut idle = d.idle_owners;
+    while idle != 0 {
+        let id = d.rules.primary[idle.trailing_zeros() as usize];
+        idle &= idle - 1;
         let Some(recovery) = idle_deadline(actual, d, id) else {
             continue;
         };
@@ -344,9 +349,16 @@ pub(super) fn ordinary_fixed_point(d: &Data, q: &[Task]) -> bool {
 }
 
 pub fn plan(actual: &mut Data, q: &mut Vec<Task>) -> Result<(), String> {
+    let frozen = q.iter().any(|t| t.backup_active && t.failure.is_none());
     q.retain_mut(|t| {
         if t.kind != T::Release {
             return true;
+        }
+        // Ordinary releases are regenerated from the beds. Strict releases
+        // still supply their original deadline to limited(), and a backup
+        // can freeze the entire queue before regeneration.
+        if !frozen && !t.strict && !keep_pending(t) {
+            return false;
         }
         for n in t.targets(actual.game()).into_keys() {
             if actual.free_excluded(n) {
@@ -355,7 +367,7 @@ pub fn plan(actual: &mut Data, q: &mut Vec<Task>) -> Result<(), String> {
         }
         !t.plan.is_empty()
     });
-    if q.iter().any(|t| t.backup_active && t.failure.is_none()) {
+    if frozen && q.iter().any(|t| t.backup_active && t.failure.is_none()) {
         return Ok(());
     }
     let limited = limited(actual, q);
@@ -389,7 +401,10 @@ pub(super) fn preview_evidence(actual: &mut Data) {
     }
     let mut d = actual.project(&[], &Transitions::new());
     batches::sync_beds(actual, &mut d);
-    for &id in &actual.rules.clone().owners {
+    let mut idle = d.idle_owners;
+    while idle != 0 {
+        let id = d.rules.primary[idle.trailing_zeros() as usize];
+        idle &= idle - 1;
         idle_deadline(actual, &mut d, id);
     }
 }

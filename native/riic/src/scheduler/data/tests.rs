@@ -316,6 +316,42 @@ fn only_the_observed_card_consumes_its_idle_peer_evidence() {
 }
 
 #[test]
+fn owner_masks_follow_moves_backup_homes_and_isolated_previews() {
+    fn check(d: &Data) {
+        let mut working = 0;
+        let mut idle = 0;
+        for &id in &d.rules.owners {
+            let bit = 1 << d.spec(id).home;
+            if d.pos(id) == NONE {
+                idle |= bit;
+            } else if d.working(id) {
+                working |= bit;
+            }
+        }
+        assert_eq!((d.working_owners, d.idle_owners), (working, idle));
+    }
+    let mut d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    check(&d);
+    for &id in &d.rules.clone().owners {
+        d.set_position(id, d.spec(id).home);
+    }
+    for plans in [0, 33, 0] {
+        d.change_rules(Selection {
+            plans,
+            ..Default::default()
+        })
+        .unwrap();
+        check(&d);
+        let mut edit = Arrangement::default();
+        edit.insert(CENTRAL, [CURRENT, FREE]);
+        edit.insert(DORM, [d.at(0)]);
+        let trial = d.project(&[&edit], &Transitions::new());
+        check(&trial);
+        check(&d);
+    }
+}
+
+#[test]
 fn active_members_match_registration_order_after_each_binding_change() {
     let mut d = Data::new(Arc::new(fixture("342-smoke-aroma").unwrap()));
     let groups = d.rules.groups.clone();
