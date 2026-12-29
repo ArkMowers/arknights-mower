@@ -69,11 +69,27 @@ it('keeps the save retry available in the notification action', async () => {
       StatusNotification: { name: 'StatusNotification' },
       config_save_error: '保存失败',
       config_saving: false,
-      config: { save_config: save }
+      config: { retry_config_save: save }
     }
   )
   await notice.children.action()[0].props.onClick()
   expect(save).toHaveBeenCalledOnce()
+})
+
+it('周计划冲突只提示刷新，不提供重试旧草稿的按钮', () => {
+  const notice = renderConfigNotice(
+    {},
+    [],
+    {},
+    {
+      StatusNotification: { name: 'StatusNotification' },
+      config_save_error: '请刷新页面后重试',
+      config_saving: false,
+      config: { weekly_plan_conflict: true }
+    }
+  )
+  expect(notice.props.show).toBe(true)
+  expect(notice.children.action().some((node) => node.type.name === 'n-button')).toBe(false)
 })
 
 function notices(routeName) {

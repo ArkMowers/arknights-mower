@@ -3,7 +3,7 @@ import axios from 'axios'
 import { normalizePerformanceMode, performanceProfile } from '@/utils/performanceProfile'
 import { defineStore } from 'pinia'
 import { editDeviceDraft } from '@/utils/deviceSettings'
-import { inject, ref, watch, watchEffect } from 'vue'
+import { computed, inject, ref, shallowRef, watch, watchEffect } from 'vue'
 import { createWorkshopState } from '@/utils/workshopConfig'
 import { configPatch, configSnapshot, reconcileConfig } from '@/utils/configPatch'
 
@@ -13,7 +13,7 @@ export const useConfigStore = defineStore('config', () => {
   const weeklyPlanWeekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
   const adb = ref('')
   const device_profile = ref(null)
-  const config_save_error = ref('')
+  const configPatchError = ref('')
   const config_saving = ref(false)
   const configLoading = ref(false)
   let savedConfig = null
@@ -261,6 +261,14 @@ export const useConfigStore = defineStore('config', () => {
   let weeklyPlanSyncTimer = null
   let configSaveRequest = Promise.resolve()
   let weeklyPlanSaveRequest = Promise.resolve()
+  const weeklyPlanError = shallowRef(null)
+  const weeklyPlanSaving = ref(false)
+  const weeklyPlanConflict = computed(() => weeklyPlanError.value?.response?.status === 409)
+  const config_save_error = computed(() => {
+    const error = weeklyPlanError.value
+    if (!error) return configPatchError.value
+    return error.response?.data?.message || error.message || '周计划保存失败'
+  })
   const autosave_paused = ref(false)
 
   async function load_shop() {
@@ -421,32 +429,32 @@ export const useConfigStore = defineStore('config', () => {
     }
   }
 
+  async function postWeeklyPlan(activeKey, plan, createOnly = false) {
+    await configSaveRequest.catch(() => {})
+    const currentInventoryConfig = buildWeeklyPlanInventoryConfig()
+    const payload = {
+      active: activeKey,
+      ...(maa_weekly_plan_active.value ? { source_plan: maa_weekly_plan_active.value } : {}),
+      source_inventory_config: currentInventoryConfig
+    }
+    if (createOnly) payload.create_only = true
+    if (plan !== undefined) {
+      payload.plan = normalizeWeeklyPlan(plan)
+      payload.inventory_config = currentInventoryConfig
+    }
+    return axios.post(`${import.meta.env.VITE_HTTP_URL}/weekly-plans/active`, payload)
+  }
+
   async function update_weekly_plan_active(key, plan = undefined, { createOnly = false } = {}) {
     const activeKey = typeof key === 'string' ? key.trim() : ''
     if (!activeKey) {
       throw new Error('周计划方案不能为空')
     }
 
-    // Finish any autosave for the source plan before changing the active key,
-    // so an older /conf request cannot write its inventory rules into the target.
-    await configSaveRequest.catch(() => {})
+    await flushWeeklyPlanSaves({ retryFailed: true })
     syncingWeeklyPlan.value = true
     try {
-      const currentInventoryConfig = buildWeeklyPlanInventoryConfig()
-      const payload = {
-        active: activeKey,
-        ...(maa_weekly_plan_active.value ? { source_plan: maa_weekly_plan_active.value } : {}),
-        source_inventory_config: currentInventoryConfig
-      }
-      if (createOnly) payload.create_only = true
-      if (plan !== undefined) {
-        payload.plan = normalizeWeeklyPlan(plan)
-        payload.inventory_config = currentInventoryConfig
-      }
-      const response = await axios.post(
-        `${import.meta.env.VITE_HTTP_URL}/weekly-plans/active`,
-        payload
-      )
+      const response = await postWeeklyPlan(activeKey, plan, createOnly)
       maa_weekly_plan_active.value = response.data.active
       skipNextWeeklyPlanSync.value = true
       maa_weekly_plan.value = normalizeWeeklyPlan(response.data.plan)
@@ -465,15 +473,31 @@ export const useConfigStore = defineStore('config', () => {
     if (!maa_weekly_plan_active.value) {
       return
     }
-    weeklyPlanSaveRequest = update_weekly_plan_active(
-      maa_weekly_plan_active.value,
-      maa_weekly_plan.value
-    )
-    // 定时保存没有等待方。保留原请求的失败状态，供离开页面前的检查使用。
-    weeklyPlanSaveRequest.catch((error) => {
-      config_save_error.value = error.response?.data?.message || error.message || '周计划保存失败'
-    })
-    return weeklyPlanSaveRequest
+    // 同一方案的保存按编辑顺序提交。响应到达时用户可能又勾选了关卡，
+    // 只有显式切换方案才用服务器返回的周计划和库存规则替换草稿。
+    const active = maa_weekly_plan_active.value
+    const plan = normalizeWeeklyPlan(maa_weekly_plan.value)
+    weeklyPlanSaving.value = true
+    const request = weeklyPlanSaveRequest
+      .catch((error) => {
+        // 方案已切换或活动绑定已清理，排队的编辑也属于旧版本。
+        if (error.response?.status === 409) throw error
+      })
+      .then(async () => {
+        if (active !== maa_weekly_plan_active.value) return
+        const { data } = await postWeeklyPlan(active, plan)
+        if (active === maa_weekly_plan_active.value) applyWeeklyPlanMetadata(data)
+        return data
+      })
+    weeklyPlanSaveRequest = request
+    // 只让最后一次保存更新提示，保留失败的请求供切换和退出前检查。
+    function finish(error) {
+      if (weeklyPlanSaveRequest !== request) return
+      weeklyPlanSaving.value = false
+      weeklyPlanError.value = error
+    }
+    request.then(() => finish(null), finish)
+    return request
   }
 
   async function delete_weekly_plan(key) {
@@ -482,6 +506,7 @@ export const useConfigStore = defineStore('config', () => {
       throw new Error('周计划方案不能为空')
     }
 
+    await flushWeeklyPlanSaves({ retryFailed: true })
     await configSaveRequest.catch(() => {})
     syncingWeeklyPlan.value = true
     try {
@@ -792,9 +817,13 @@ export const useConfigStore = defineStore('config', () => {
       maa_signinevent.value = response.data.maa_signinevent ?? false
       maa_event_shop.value = { ...eventShopDefaults(), ...(response.data.maa_event_shop ?? {}) }
       maa_specialaccess.value = response.data.maa_specialaccess
+      if (weeklyPlanError.value && !weeklyPlanSaving.value) {
+        weeklyPlanError.value = null
+        weeklyPlanSaveRequest = Promise.resolve()
+      }
       await load_weekly_plan_state()
       savedConfig = configSnapshot(build_config())
-      config_save_error.value = ''
+      configPatchError.value = ''
     } finally {
       configLoading.value = false
     }
@@ -1138,11 +1167,11 @@ export const useConfigStore = defineStore('config', () => {
               response.data.workshop_manual_settings
             )
           }
-          config_save_error.value = ''
+          configPatchError.value = ''
           return response
         } catch (error) {
           const detail = error.response?.data?.message || error.response?.data?.error
-          config_save_error.value =
+          configPatchError.value =
             typeof detail === 'string' ? detail : error.message || '配置保存失败'
           throw error
         } finally {
@@ -1178,13 +1207,35 @@ export const useConfigStore = defineStore('config', () => {
     return configSaveRequest
   }
 
-  async function flush_config_saves() {
-    if (weeklyPlanSyncTimer) {
-      clearTimeout(weeklyPlanSyncTimer)
-      weeklyPlanSyncTimer = null
-      await sync_active_weekly_plan()
+  function retry_config_save() {
+    return weeklyPlanError.value ? flushWeeklyPlanSaves({ retryFailed: true }) : save_config()
+  }
+
+  async function flushWeeklyPlanSaves({ retryFailed = false } = {}) {
+    // 用户主动重试或再次操作方案时才补交失败的草稿，普通等待不自动重试。
+    if (
+      retryFailed &&
+      weeklyPlanError.value &&
+      !weeklyPlanConflict.value &&
+      !weeklyPlanSaving.value &&
+      !weeklyPlanSyncTimer
+    ) {
+      sync_active_weekly_plan()
     }
-    await weeklyPlanSaveRequest
+    let pending
+    do {
+      if (weeklyPlanSyncTimer) {
+        clearTimeout(weeklyPlanSyncTimer)
+        weeklyPlanSyncTimer = null
+        sync_active_weekly_plan()
+      }
+      pending = weeklyPlanSaveRequest
+      await pending
+    } while (weeklyPlanSyncTimer || pending !== weeklyPlanSaveRequest)
+  }
+
+  async function flush_config_saves() {
+    await flushWeeklyPlanSaves()
     let pending
     do {
       pending = configSaveRequest
@@ -1204,7 +1255,9 @@ export const useConfigStore = defineStore('config', () => {
     select_screenshot_backend,
     select_touch_backend,
     config_save_error,
-    config_saving,
+    config_saving: computed(() => config_saving.value || weeklyPlanSaving.value),
+    weekly_plan_conflict: weeklyPlanConflict,
+    retry_config_save,
     autosave_paused,
     flush_config_saves,
     adb,
