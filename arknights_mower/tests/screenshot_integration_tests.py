@@ -125,18 +125,26 @@ class ScreenshotMetricsTests(unittest.TestCase):
             patch.object(views, "_get_store") as get_store,
         ):
             client = server.app.test_client()
-            self.assertEqual(client.get("/screenshot/stats").status_code, 403)
+            for request in (client.get, client.head):
+                for headers in ({}, {"token": "invalid"}):
+                    response = request("/screenshot/stats", headers=headers)
+                    self.assertEqual(response.status_code, 403)
             get_store.assert_not_called()
             get_store.return_value = None
             response = client.get("/screenshot/stats", headers={"token": "secret"})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json, {})
-            get_store.return_value = SimpleNamespace(
-                stats=lambda: {"pending_count": 2, "preview_age": 0.15}
-            )
+            metrics = {
+                "pending_count": 2,
+                "preview_age": 0.15,
+                "history_written_bytes": 4096,
+                "history_linked_bytes": 8192,
+            }
+            get_store.return_value = SimpleNamespace(stats=metrics.copy)
             response = client.get("/screenshot/stats", headers={"token": "secret"})
-            self.assertEqual(response.json["pending_count"], 2)
-            self.assertEqual(response.json["preview_age"], 0.15)
+            self.assertEqual(response.json, metrics)
+            response = client.head("/screenshot/stats", headers={"token": "secret"})
+            self.assertEqual(response.status_code, 200)
 
 
 class ScreenshotShutdownTests(unittest.TestCase):

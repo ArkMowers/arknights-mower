@@ -1,5 +1,6 @@
 """JPEG worker input allocation and mapping lifetime with isolated transport."""
 
+import mmap
 import tracemalloc
 from unittest.mock import MagicMock, Mock
 
@@ -8,11 +9,9 @@ import pytest
 from arknights_mower.utils import jpeg_codec, jpeg_worker
 
 
-def serve_frames(tmp_path, monkeypatch, pixels, shape, encode, *, count=1):
-    path = tmp_path / "frame.bin"
-    path.write_bytes(pixels)
-    with path.open("r+b") as stream:
-        stream.truncate(jpeg_worker.MAPPING_BYTES)
+def serve_frames(monkeypatch, pixels, shape, encode, *, count=1):
+    shared = mmap.mmap(-1, jpeg_worker.MAPPING_BYTES)
+    shared[: len(pixels)] = pixels
     views = []
     mappings = []
     replies = []
@@ -52,20 +51,17 @@ def serve_frames(tmp_path, monkeypatch, pixels, shape, encode, *, count=1):
     )
     monkeypatch.setattr(jpeg_worker, "encode_packed", consume)
     with pytest.raises(EOFError, match="requests complete"):
-        jpeg_worker._serve(path, 0, "token")
+        jpeg_worker._serve(shared, 0, "token")
     assert len(views) == count
     assert all(mapping.closed for mapping in mappings)
     return replies
 
 
 @pytest.mark.parametrize("channels", (1, 3))
-def test_worker_encodes_mapping_views_without_changing_jpeg(
-    tmp_path, monkeypatch, channels
-):
+def test_worker_encodes_mapping_views_without_changing_jpeg(monkeypatch, channels):
     pixels = bytes(range(256)) * (48 * 32 * channels // 256)
     expected = jpeg_codec.encode_packed(48, 32, channels, pixels)
     replies = serve_frames(
-        tmp_path,
         monkeypatch,
         pixels,
         (48, 32, channels),
@@ -75,9 +71,7 @@ def test_worker_encodes_mapping_views_without_changing_jpeg(
     assert replies == [(0, expected), (0, expected)]
 
 
-def test_worker_releases_input_even_when_encoder_traceback_is_retained(
-    tmp_path, monkeypatch
-):
+def test_worker_releases_input_even_when_encoder_traceback_is_retained(monkeypatch):
     pixels = b"\x7f" * (48 * 32 * 3)
     expected = jpeg_codec.encode_packed(48, 32, 3, pixels)
     save = jpeg_codec._save
@@ -94,19 +88,19 @@ def test_worker_releases_input_even_when_encoder_traceback_is_retained(
 
     monkeypatch.setattr(jpeg_codec, "_save", fail_once)
     replies = serve_frames(
-        tmp_path, monkeypatch, pixels, (48, 32, 3), jpeg_codec.encode_packed, count=2
+        monkeypatch, pixels, (48, 32, 3), jpeg_codec.encode_packed, count=2
     )
     assert replies == [(1, b"offline allocation failure"), (0, expected)]
     assert errors[0].__traceback__ is not None
 
 
-def test_full_frame_worker_does_not_allocate_an_extra_rgb_copy(tmp_path, monkeypatch):
+def test_full_frame_worker_does_not_allocate_an_extra_rgb_copy(monkeypatch):
     pixels = b"\xdc\x1e\x0a" * (1920 * 1080)
     expected = jpeg_codec.encode_packed(1920, 1080, 3, pixels)
     tracemalloc.start()
     try:
         replies = serve_frames(
-            tmp_path, monkeypatch, pixels, (1920, 1080, 3), jpeg_codec.encode_packed
+            monkeypatch, pixels, (1920, 1080, 3), jpeg_codec.encode_packed
         )
         _, peak = tracemalloc.get_traced_memory()
     finally:
