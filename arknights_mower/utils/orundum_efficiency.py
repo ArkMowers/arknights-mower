@@ -26,7 +26,7 @@ def _activity_groups():
             if not isinstance(groups, dict):
                 raise ValueError
         except (requests.RequestException, ValueError, TypeError, KeyError):
-            _groups = {}
+            # 保留最后一次成功的响应，读取时仍按当前时间过滤活动。
             _expires = monotonic() + 60
         else:
             _groups = groups
@@ -35,7 +35,9 @@ def _activity_groups():
 
 
 def _efficiency(stage):
-    value = stage.get("OrundumEfficiency", stage.get("orundumEfficiency"))
+    value = stage.get("OrundumEfficiency")
+    if value is None:
+        value = stage.get("orundumEfficiency")
     if value is None:
         # 旧版 Drop 也可能是纯数字材料 ID，只接受明确标注效率的文本。
         match = re.fullmatch(
