@@ -26,6 +26,21 @@ def test_android_load_preserves_host_paths(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("existing_cache", [False, True])
+def test_desktop_load_provides_resource_directory_before_first_download(
+    tmp_path, monkeypatch, existing_cache
+):
+    monkeypatch.delenv("MOWER_ANDROID", raising=False)
+    monkeypatch.setattr(path, "_data_dir", tmp_path / "Application Support")
+    target = tmp_path / "MAA"
+    if existing_cache:
+        (maa_storage.storage_root(target) / "cache").mkdir(parents=True)
+
+    options = maa_storage.load_options(target)
+    assert (options["incremental_path"] / "resource").is_dir()
+    assert not target.exists()
+
+
 def test_runtime_paths_follow_data_root_and_preserve_legacy_cache(
     tmp_path, monkeypatch
 ):

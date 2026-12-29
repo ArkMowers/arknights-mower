@@ -618,8 +618,12 @@ def _run_maa_connectivity_check(command, result, preview_command=None):
     except subprocess.TimeoutExpired:
         verdict = maa_check_timeout_result(MAA_CHECK_TIMEOUT)
     except Exception as exc:
-        logger.exception("MAA 连通性测试失败")
+        logger.debug("MAA 连通性测试进程异常", exc_info=True)
         verdict = {"status": "error", "message": f"MAA 连通性测试失败：{exc}"}
+    report = logger.info if verdict["status"] == "success" else logger.error
+    report(
+        "MAA 连接测试结果：%s", verdict["message"], extra={"log_group": "maa-runtime"}
+    )
     result.set_result(verdict)
 
 
