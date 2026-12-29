@@ -475,6 +475,23 @@ class DeviceSettingsRouteTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.error.code, "package_ambiguous")
 
+    def test_macos_simulator_folder_does_not_change_other_pickers(self):
+        with (
+            patch.object(self.server.sys, "platform", "darwin"),
+            patch.object(
+                self.server, "conn_send", return_value="/Applications/MuMuPlayer.app"
+            ) as send,
+        ):
+            for query, expected in (
+                ("?purpose=simulator", "simulator_folder"),
+                ("", "folder"),
+            ):
+                response = self.client.get(
+                    "/dialog/folder" + query, headers=self.headers
+                )
+                self.assertEqual(response.text, "/Applications/MuMuPlayer.app")
+                send.assert_called_with(expected)
+
     def test_preflight_uses_application_contract_and_does_not_save(self):
         io = PreflightIO()
         self.control = DeviceControl(
@@ -812,9 +829,13 @@ class DeviceSettingsRouteTests(unittest.TestCase):
                 self.main.device_control = DeviceControl(
                     lambda: config.conf, ManualAdapter(), preflight=PreflightService(io)
                 )
-                response = self.client.post(
-                    "/device/preflight", headers=self.headers, json={"device": profile}
-                )
+                with self.assertLogs(self.server.logger, level="ERROR") as logs:
+                    response = self.client.post(
+                        "/device/preflight",
+                        headers=self.headers,
+                        json={"device": profile},
+                    )
+                self.assertIn(code, logs.output[-1])
                 self.assertEqual(response.status_code, 200)
                 self.assertFalse(response.json["ok"])
                 self.assertEqual(response.json["error"]["code"], code)

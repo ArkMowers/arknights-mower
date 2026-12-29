@@ -93,7 +93,8 @@ const startupWait = computed({
 async function browsePath(key) {
   if (state.value.locked) return
   try {
-    const selected = key === 'installation_path' ? await folder_dialog() : await file_dialog()
+    const selected =
+      key === 'installation_path' ? await folder_dialog('simulator') : await file_dialog()
     if (selected) {
       edit(key, selected)
     }

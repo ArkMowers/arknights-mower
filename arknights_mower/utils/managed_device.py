@@ -259,6 +259,21 @@ def discover(configuration):
     ).to_dict()
 
 
+def log_connection_test(result):
+    from .log import logger
+
+    group = {"log_group": "device-control"}
+    if result.ok:
+        logger.info("设备连接测试通过", extra=group)
+    elif result.error:
+        logger.error(
+            "设备连接测试失败（%s）：%s",
+            result.error.code,
+            result.error.message,
+            extra=group,
+        )
+
+
 def test_connection(configuration):
     """Check the selected device without starting it or saving configuration."""
     from time import monotonic
@@ -282,6 +297,7 @@ def test_connection(configuration):
             result = service.check_binding(
                 profile, preflight, confirmed_package=profile.game_package
             )
+        log_connection_test(result)
         return result.to_dict()
 
 

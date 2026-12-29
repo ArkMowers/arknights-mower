@@ -29,40 +29,9 @@ def choose_instance_directory(window, directory=""):
     if sys.platform != "darwin":
         return choose_directory(window, directory, title="选择实例保存目录")
 
-    # Instance directories use a native panel with directory creation enabled.
-    # Its JS API runs on a worker thread; Cocoa dialogs belong on the main thread.
-    from concurrent.futures import Future
+    from arknights_mower.utils.folder_dialog import choose_macos_directory
 
-    from AppKit import NSModalResponseOK, NSOpenPanel
-    from Foundation import NSURL, NSThread
-    from PyObjCTools import AppHelper
-
-    result = Future()
-
-    def show():
-        try:
-            panel = NSOpenPanel.openPanel()
-            panel.setTitle_("选择实例保存目录")
-            panel.setCanChooseFiles_(False)
-            panel.setCanChooseDirectories_(True)
-            panel.setAllowsMultipleSelection_(False)
-            panel.setCanCreateDirectories_(True)
-            if directory and Path(directory).is_dir():
-                panel.setDirectoryURL_(NSURL.fileURLWithPath_(directory))
-            folder = (
-                str(panel.URL().path())
-                if panel.runModal() == NSModalResponseOK
-                else None
-            )
-            result.set_result(folder)
-        except Exception as error:
-            result.set_exception(error)
-
-    if NSThread.isMainThread():
-        show()
-    else:
-        AppHelper.callAfter(show)
-    return result.result()
+    return choose_macos_directory(directory, "选择实例保存目录")
 
 
 class Api(InstanceController):
@@ -109,7 +78,12 @@ class Api(InstanceController):
         current = resolve_config_path(current)
         window = self._window if self._window is not None else webview.active_window()
         if field["kind"] == "directory":
-            result = choose_directory(window, current, title=field["label"])
+            result = choose_directory(
+                window,
+                current,
+                title=field["label"],
+                simulator=field["key"] == "device.installation_path",
+            )
         else:
             result = window.create_file_dialog(
                 webview.FileDialog.OPEN,
@@ -196,7 +170,13 @@ def manager_window(connection, ready, closed):
     window.events.closing += closing
     window.events.closed += closed.set
     Thread(target=receive, daemon=True).start()
-    webview.start(http_server=True)
+    from arknights_mower.utils.log import close_logging, init_file_logging
+
+    init_file_logging(manager=True)
+    try:
+        webview.start(http_server=True)
+    finally:
+        close_logging()
 
 
 def run_manager():

@@ -1618,9 +1618,11 @@ def device_preflight(provider=None):
                     confirmed_instance=payload["confirmed_instance"],
                     confirmed_package=confirmed,
                 ).to_dict()
-            return device_control.preflight(
+            result = device_control.preflight(
                 configuration, confirmed_package=confirmed
-            ).to_dict()
+            )
+            managed_device.log_connection_test(result)
+            return result.to_dict()
     except mumu_windows.ElevationError as exc:
         return {"message": str(exc)}, 409
     except MowerExit:
@@ -3471,6 +3473,8 @@ def open_file_dialog():
 @app.route("/dialog/folder")
 @require_token
 def open_folder_dialog():
+    if sys.platform == "darwin" and request.args.get("purpose") == "simulator":
+        return conn_send("simulator_folder")
     return conn_send("folder")
 
 

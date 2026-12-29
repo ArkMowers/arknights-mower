@@ -358,14 +358,14 @@ def init_stderr_logging(stream=None) -> None:
             _stderr_handler.setStream(stream)
 
 
-def init_file_logging() -> None:
+def init_file_logging(*, manager=False) -> None:
     global fhlr
     if fhlr is not None:
         return
     folder = Path(get_path("@app/log"))
     folder.mkdir(exist_ok=True, parents=True)
     fhlr = TimedRotatingFileHandler(
-        folder.joinpath("runtime.log"),
+        folder.joinpath("manager.log" if manager else "runtime.log"),
         when="h",
         interval=1,
         encoding="utf8",
@@ -376,7 +376,7 @@ def init_file_logging() -> None:
     fhlr.addFilter(filter)
     logger.addHandler(fhlr)
     # 已有报错归档时，即使本次启动尚未截图，也要继续定期清理过期记录。
-    if (Path(get_path("@app/screenshot")) / "errors").is_dir():
+    if not manager and (Path(get_path("@app/screenshot")) / "errors").is_dir():
         _store()
 
 
