@@ -246,6 +246,87 @@ describe('collect_plan_operators', () => {
   })
 })
 
+describe('排班高级设置和副表分组中的干员', () => {
+  it('收集仅出现在监视或宿舍隔离中的干员，替换时保留分组和同名绑组设置', () => {
+    const state = make_state()
+    state.advanced_settings = {
+      favorite: ['阿', '阿米娅', '能天使'],
+      dorm_isolation: [['初雪', '阿'], ['夕', '阿'], []],
+      group_resting_thresholds: { 阿: 0.5 },
+      group_mood_gap_exclusions: ['阿']
+    }
+    const before = structuredClone(state)
+    const names = collect_plan_operators(state)
+    expect(names).toEqual(expect.arrayContaining(['阿', '阿米娅', '初雪', '夕']))
+    expect(names.filter((name) => name === '阿')).toHaveLength(1)
+    expect(state).toEqual(before)
+
+    apply_operator_replace(state, '阿', '令')
+    expect(state.advanced_settings).toEqual({
+      favorite: ['令', '阿米娅', '能天使'],
+      dorm_isolation: [['初雪', '令'], ['夕', '令'], []],
+      group_resting_thresholds: { 阿: 0.5 },
+      group_mood_gap_exclusions: ['阿']
+    })
+    expect(collect_plan_operators(state)).not.toContain('阿')
+    expect(collect_plan_operators(state)).toContain('令')
+  })
+
+  it('目标已在名单时只在各自名单内去重，副表任务位置不合并', () => {
+    const state = make_state()
+    state.advanced_settings = {
+      favorite: ['能天使', '夕', '令'],
+      dorm_isolation: [['令', '夕', '能天使'], ['能天使', '令'], ['令']]
+    }
+    state.backup_plans[0].task.central = ['能天使', 'Current', '令', 'Free']
+    apply_operator_replace(state, '能天使', '令')
+    expect(state.advanced_settings.favorite).toEqual(['令', '夕'])
+    expect(state.advanced_settings.dorm_isolation).toEqual([['令', '夕'], ['令'], ['令']])
+    expect(state.backup_plans[0].task.central).toEqual(['令', 'Current', '令', 'Free'])
+  })
+
+  it('同步副表与分组的嵌套条件，忽略组名、材料名和字符串中的相似文本', () => {
+    const state = make_state()
+    state.backup_plans[0].trigger.left = 'op_data.operators["初雪"].is_working()'
+    state.backup_groups = [
+      {
+        id: 'g',
+        name: '令',
+        trigger: {
+          function: 'max',
+          args: [
+            "op_data.operators['令'].current_mood()",
+            { left: 'op_data.operators["令"].current_room', operator: '==', right: "'central'" },
+            "op_data . operators [ '令' ].is_working()",
+            "op_data.group_min_mood('令')",
+            "op_data.inventory_count('夕')",
+            'op_data.group_max_mood("op_data.operators[\'令\']")',
+            "op_data.operators['令'].mood + op_data.operators['初雪'].mood"
+          ]
+        }
+      }
+    ]
+    const before = structuredClone(state)
+    expect(collect_plan_operators(state)).toEqual(expect.arrayContaining(['令', '初雪']))
+    expect(collect_plan_operators(state)).not.toContain('夕')
+    expect(state).toEqual(before)
+    apply_operator_replace(state, '令', '风笛')
+    apply_operator_replace(state, '初雪', '风笛')
+    expect(state.backup_groups[0].name).toBe('令')
+    expect(state.backup_groups[0].trigger.args).toEqual([
+      "op_data.operators['风笛'].current_mood()",
+      { left: 'op_data.operators["风笛"].current_room', operator: '==', right: "'central'" },
+      "op_data . operators [ '风笛' ].is_working()",
+      "op_data.group_min_mood('令')",
+      "op_data.inventory_count('夕')",
+      'op_data.group_max_mood("op_data.operators[\'令\']")',
+      "op_data.operators['风笛'].mood + op_data.operators['风笛'].mood"
+    ])
+    expect(state.backup_plans[0].trigger.left).toBe('op_data.operators["风笛"].is_working()')
+    expect(collect_plan_operators(state)).not.toContain('令')
+  })
+})
+
 describe('复用自 PlanEditor 的换位工具', () => {
   it('swapSubstrings 双向交换', () => {
     expect(swapSubstrings('a-b-a-c', 'a', 'b')).toBe('b-a-b-c')

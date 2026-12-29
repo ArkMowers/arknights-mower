@@ -15,7 +15,8 @@ import { swap } from '@/utils/common'
 import {
   OPERATOR_CONF_FIELDS,
   apply_operator_replace,
-  collect_plan_operators
+  collect_plan_operators,
+  operatorReplacementState
 } from '@/utils/plan_edit'
 import { createSaveCoordinator, drainConfigurationSaves } from '@/utils/configPersistence'
 
@@ -50,8 +51,7 @@ const {
   refresh_drained,
   ope_resting_priority,
   dorm_order,
-  operators,
-  plan
+  operators
 } = storeToRefs(plan_store)
 const free_blacklist = rescue
   ? storeToRefs(plan_store).rescue_free_blacklist
@@ -478,28 +478,7 @@ async function validate_plan() {
   }
 }
 
-function replace_main_conf() {
-  return {
-    rest_in_full: rest_in_full.value,
-    exhaust_require: exhaust_require.value,
-    workaholic: workaholic.value,
-    resting_priority: resting_priority.value,
-    resting_priority_replacement: resting_priority_replacement.value,
-    free_room_exclusions: free_room_exclusions.value,
-    resting_standby: resting_standby.value,
-    refresh_trading: refresh_trading.value,
-    refresh_drained: refresh_drained.value,
-    free_blacklist: free_blacklist.value,
-    ope_resting_priority: ope_resting_priority.value,
-    operator_mood_limits: operator_mood_limits.value
-  }
-}
-
-const replace_plan_state = () => ({
-  main_plan: plan.value,
-  main_conf: replace_main_conf(),
-  backup_plans: backup_plans.value
-})
+const replace_plan_state = () => operatorReplacementState(plan_store, rescue ? null : config_store)
 
 // 被替换侧只列排班里出现过的干员（防选了个不在排班里的干员变 no-op）
 const replace_source_options = computed(() =>
@@ -510,7 +489,7 @@ const replace_source_options = computed(() =>
 const target_already_in_plan = computed(() => {
   const target = replace_target.value
   if (!target) return false
-  return collect_plan_operators(replace_plan_state()).includes(target)
+  return replace_source_options.value.some((option) => option.value === target)
 })
 
 function do_replace() {
@@ -1176,7 +1155,9 @@ function movePlanForward() {
       :style="{ width: '560px' }"
     >
       <n-alert title="警告" type="warning">
-        该操作会一键替换主表+副表所有干员名字，不可逆，使用前最好复制现有排班表，以防出错
+        将替换主表、副表和副表分组条件中的干员。
+        <template v-if="!rescue">高级设置中的“替换组心情监视”和“宿舍隔离”也会同步替换。</template>
+        操作无法撤销，建议先导出排班。
       </n-alert>
       <div class="replace-flow">
         <div class="replace-side">

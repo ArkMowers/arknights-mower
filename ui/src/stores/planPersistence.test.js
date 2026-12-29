@@ -2,11 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, reactive, ref } from 'vue'
 import { createPinia } from 'pinia'
 import axios from 'axios'
+import { useConfigStore } from './config'
 import { usePlanStore, useRescuePlanStore } from './plan'
 import { createSaveCoordinator } from '@/utils/configPersistence'
-import { apply_operator_replace } from '@/utils/plan_edit'
+import {
+  apply_operator_replace,
+  collect_plan_operators,
+  operatorReplacementState
+} from '@/utils/plan_edit'
 
-vi.mock('axios', () => ({ default: { post: vi.fn(), get: vi.fn() } }))
+vi.mock('axios', () => ({ default: { post: vi.fn(), patch: vi.fn(), get: vi.fn() } }))
 
 let stores = []
 afterEach(() => {
@@ -35,10 +40,76 @@ function setup() {
   stores = [normal, rescue]
   for (const store of stores) store.plan = store.fill_empty({})
   axios.post.mockResolvedValue({ data: {} })
-  return { normal, rescue, loaded }
+  return { normal, rescue, loaded, app }
 }
 
 describe('schedule save coalescing', () => {
+  it('一键替换同步保存普通排班、高级设置和分组条件，救急排班只改自身', async () => {
+    const { normal, rescue, loaded, app } = setup()
+    const config = app.runWithContext(() => useConfigStore())
+    stores.push(config)
+    config.maa_mall_buy = []
+    config.maa_mall_blacklist = []
+    config.free_blacklist = ['阿']
+    config.favorite = ['阿', '阿米娅']
+    config.dorm_isolation = [
+      ['阿', '令'],
+      ['阿', '夕']
+    ]
+    config.fodder_operators = ['阿']
+    normal.set_advanced_settings_source(() => config.build_advanced_settings())
+    normal.plan.central.plans[0].agent = '阿'
+    normal.refresh_trading = ['阿']
+    normal.backup_groups.push({
+      id: 'custom',
+      name: '阿',
+      exclusive_with: [],
+      trigger: { left: "op_data.operators['阿'].is_working()" }
+    })
+    rescue.rescue_free_blacklist = ['阿']
+    rescue.plan.central.plans[0].agent = '阿'
+    axios.patch.mockResolvedValue({ data: {} })
+    loaded.value = true
+    const saves = createSaveCoordinator(config, normal)
+    await saves.drain()
+    axios.post.mockClear()
+    axios.patch.mockClear()
+
+    apply_operator_replace(operatorReplacementState(normal, config), '阿', '令')
+    await saves.drain()
+    expect(axios.patch).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/conf$/), {
+      free_blacklist: '令',
+      favorite: '令,阿米娅',
+      dorm_isolation: [['令'], ['令', '夕']]
+    })
+    expect(axios.post).toHaveBeenCalledTimes(1)
+    const saved = axios.post.mock.lastCall[1]
+    expect(saved.advanced_settings).toMatchObject({
+      favorite: '令,阿米娅',
+      dorm_isolation: [['令'], ['令', '夕']]
+    })
+    expect(saved.plan1.central.plans[0].agent).toBe('令')
+    expect(saved.conf.refresh_trading).toBe('令')
+    expect(saved.backup_groups[1]).toMatchObject({
+      name: '阿',
+      trigger: { left: "op_data.operators['令'].is_working()" }
+    })
+    expect(config.fodder_operators).toEqual(['阿'])
+    expect(rescue.plan.central.plans[0].agent).toBe('阿')
+
+    const rescueState = operatorReplacementState(rescue, null)
+    expect(collect_plan_operators(rescueState)).not.toContain('阿米娅')
+    apply_operator_replace(rescueState, '阿', '夕')
+    await rescue.save_plan()
+    await saves.drain()
+    const payload = axios.post.mock.lastCall[1]
+    expect(payload.plan1.central.plans[0].agent).toBe('夕')
+    expect(payload.conf.free_blacklist).toBe('夕')
+    expect(payload).not.toHaveProperty('advanced_settings')
+    expect(axios.patch).toHaveBeenCalledTimes(1)
+    expect(normal.build_plan()).toEqual(saved)
+  })
+
   it('一键替换副表任务后自动保存新名字，重新载入保留任务位置与占位符', async () => {
     const { normal, loaded } = setup()
     axios.get.mockResolvedValue({
