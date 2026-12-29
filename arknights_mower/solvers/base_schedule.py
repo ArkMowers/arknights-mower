@@ -120,6 +120,7 @@ from arknights_mower.utils.character_recognize import (
     estimate_agent_mood,
     idle_card_confirmed,
 )
+from arknights_mower.utils.config.conf import has_maa_award_tasks
 from arknights_mower.utils.crash_recovery import is_memory_error
 from arknights_mower.utils.csleep import MowerExit, csleep
 from arknights_mower.utils.datetime import (
@@ -183,6 +184,12 @@ from arknights_mower.utils.long_task_windows import (
     automatic_long_tasks_enabled,
     long_task_schedule,
     long_task_window,
+)
+from arknights_mower.utils.maa_award import (
+    AWARD_CHECKS,
+    DAILY_REWARDS,
+    TICKET_MILESTONES,
+    maa_check_done,
 )
 from arknights_mower.utils.maa_callback import (
     REPORT_REQUEST,
@@ -26590,7 +26597,9 @@ class BaseSchedulerSolver(
         today = get_server_time().date()
         if key == "visit_friends":
             return getattr(self, "daily_visit_friend", None) == today
-        return getattr(self, "maa_daily_completed", {}).get(key) == today
+        return maa_check_done(
+            key, getattr(self, "maa_daily_completed", {}).get(key), today
+        )
 
     def _remember_maa_daily_task(self, task_id, chain, keys):
         if type(task_id) is not int or task_id <= 0 or not keys:
@@ -26613,7 +26622,18 @@ class BaseSchedulerSolver(
             if msg == 20000:
                 task["failed"] = True
             elif msg == 10002 and task["chain"] == "Award" and not task["failed"]:
-                completed = set(task["keys"])
+                completed = task["keys"].intersection(DAILY_REWARDS)
+            elif (
+                msg == 20002
+                and task["chain"] == "Award"
+                and details.get("subtask") == "ProcessTask"
+            ):
+                inner = details.get("details")
+                node = inner.get("task") if isinstance(inner, dict) else None
+                if isinstance(node, str):
+                    completed = task["keys"].intersection(
+                        TICKET_MILESTONES.get(node, ())
+                    )
             elif msg == 20002 and task["chain"] == "Mall":
                 inner = details.get("details")
                 node = inner.get("task") if isinstance(inner, dict) else None
@@ -27094,9 +27114,9 @@ class BaseSchedulerSolver(
 
         inventory, _ = load_inventory_snapshot()
         for task_id, entry in list(tasks.items()):
-            params, rules = entry
+            params, rules, plan_stage = entry
             targets = maa_fight_drop_targets(
-                params["stage"],
+                plan_stage,
                 rules,
                 inventory,
                 self.maa_drop_inventory.accumulated(task_id),
@@ -27107,7 +27127,7 @@ class BaseSchedulerSolver(
             if updated == params:
                 continue
             if self.MAA.set_task_params(task_id, updated):
-                tasks[task_id] = (updated, rules)
+                tasks[task_id] = (updated, rules, plan_stage)
                 if targets["reached"] and params["times"]:
                     logger.info(
                         "%s 库存已达上限，结束该关并继续后续任务",
@@ -27309,8 +27329,10 @@ class BaseSchedulerSolver(
             from arknights_mower.utils.config_backup import backup_lock
             from arknights_mower.utils.growth_farming import active_chip_farming_target
             from arknights_mower.utils.maa_stage_inventory import (
+                SUPPLY_PRESETS,
                 load_inventory_snapshot,
                 maa_fight_drop_targets,
+                supports_auto_supply,
             )
 
             with backup_lock:
@@ -27342,16 +27364,24 @@ class BaseSchedulerSolver(
             inventory = {} if plan.limit_fallback else load_inventory_snapshot()[0]
             if not hasattr(self, "maa_inventory_tasks"):
                 self.maa_inventory_tasks = {}
+            auto_supply = any(
+                stage in SUPPLY_PRESETS for stage in plan.stages
+            ) and supports_auto_supply(self.MAA.get_version())
             for stage in plan.stages:
                 rules = plan.limit_rules(stage, saved_rules)
                 targets = maa_fight_drop_targets(stage, rules, inventory)
                 if targets["reached"]:
                     continue
-                logger.info(f"提交关卡:{stage}", extra={"log_group": "maa-integration"})
+                fight_stage = (
+                    stage.split("-")[0]
+                    if auto_supply and stage in SUPPLY_PRESETS
+                    else stage
+                )
+                logger.info(
+                    f"提交关卡:{fight_stage}", extra={"log_group": "maa-integration"}
+                )
                 params = {
-                    # 空值表示上一次
-                    # 'stage': '',
-                    "stage": stage,
+                    "stage": fight_stage,
                     "medicine": _MAA_UNLIMITED_MEDICINE
                     if use_all_medicine
                     else _plan.medicine,
@@ -27370,13 +27400,15 @@ class BaseSchedulerSolver(
                 if targets["bound"]:
                     params.update(drops=targets["drops"])
                 task_id = self.MAA.append_task("Fight", params)
-                remember_maa_activity(self, task_id, "Fight", "stage-plan", stage=stage)
+                remember_maa_activity(
+                    self, task_id, "Fight", "stage-plan", stage=fight_stage
+                )
                 if targets["bound"] and task_id:
-                    self.maa_inventory_tasks[task_id] = (params, rules)
-                self.stages.append(stage)
+                    self.maa_inventory_tasks[task_id] = (params, rules, stage)
+                self.stages.append(fight_stage)
                 logger.info(
                     "MAA 已接受关卡:%s | task_id=%s",
-                    stage,
+                    fight_stage,
                     task_id,
                     extra={"log_group": "maa-integration"},
                 )
@@ -27422,14 +27454,13 @@ class BaseSchedulerSolver(
                 [key for key in ("visit_friends", "credit_fight") if params[key]],
             )
         elif type == "Award":
-            daily = ("recruit", "orundum", "mining", "specialaccess", "signinevent")
             params = {
                 "award": True,
-                "mail": config.conf.maa_mail,
+                "mail": getattr(config.conf, "maa_mail", False),
                 **{
                     key: getattr(config.conf, f"maa_{key}", False)
                     and not self._maa_daily_done(key)
-                    for key in daily
+                    for key in AWARD_CHECKS
                 },
             }
             task_id = self.MAA.append_task("Award", params)
@@ -27438,7 +27469,7 @@ class BaseSchedulerSolver(
             self._remember_maa_daily_task(
                 task_id,
                 "Award",
-                [key for key in daily if params[key]],
+                [key for key in AWARD_CHECKS if params[key]],
             )
 
     def maybe_switch_expired_activity_plan(self) -> _WeeklyPlanSettings | None:
@@ -27544,16 +27575,7 @@ class BaseSchedulerSolver(
                 getattr(conf, "visit_friend_enable", False)
                 and getattr(conf, "visit_friend_mode", "maa") == "maa"
             )
-            or any(
-                [
-                    getattr(conf, "maa_mail", False),
-                    getattr(conf, "maa_recruit", False),
-                    getattr(conf, "maa_orundum", False),
-                    getattr(conf, "maa_mining", False),
-                    getattr(conf, "maa_specialaccess", False),
-                    getattr(conf, "maa_signinevent", False),
-                ]
-            )
+            or has_maa_award_tasks(conf)
         )
 
     def has_maa_tasks(self) -> bool:

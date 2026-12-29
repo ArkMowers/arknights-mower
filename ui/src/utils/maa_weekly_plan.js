@@ -48,6 +48,9 @@ export const STAGE_DISPLAY_NAMES = {
   '1-7': '1-7'
 }
 
+// 与本地作战、库存规则共用原来的方案代号，提交新版 MAA 时才转换为前缀。
+const supplyPresets = { CE: 'CE-6', LS: 'LS-6', CA: 'CA-5', AP: 'AP-5', SK: 'SK-5' }
+
 export const PRESET_STAGES = Object.keys(STAGE_DISPLAY_NAMES)
 export const ANNIHILATION_STAGE = 'Annihilation'
 export const CHIP_STAGES = PRESET_STAGES.filter((stage) => /^PR-[ABCD]-[12]$/.test(stage))
@@ -90,8 +93,10 @@ export function normalizeCreatedStage(label) {
   return normalizedLabel
 }
 
-export function createStageOption(label) {
-  const value = normalizeCreatedStage(label)
+export function createStageOption(label, runner) {
+  const stage = normalizeCreatedStage(label)
+  const value =
+    runner === 'maa' && Object.hasOwn(supplyPresets, stage) ? supplyPresets[stage] : stage
   return {
     label: formatStageLabel(value),
     value
@@ -137,17 +142,19 @@ export function dedupeStageOptions(options) {
   return result
 }
 
-export function buildStageOptions(latestActivityOptions = []) {
+export function buildStageOptions(latestActivityOptions = [], runner) {
   return dedupeStageOptions([
     {
       label: STAGE_DISPLAY_NAMES[ANNIHILATION_STAGE],
       value: ANNIHILATION_STAGE
     },
     ...latestActivityOptions,
-    ...PRESET_STAGES.filter((value) => value !== ANNIHILATION_STAGE).map((value) => ({
-      label: value ? `${STAGE_DISPLAY_NAMES[value]} (${value})` : STAGE_DISPLAY_NAMES[value],
-      value
-    }))
+    ...PRESET_STAGES.filter((value) => value !== ANNIHILATION_STAGE).map((value) => {
+      const [prefix] = value.split('-')
+      const code = runner === 'maa' && supplyPresets[prefix] === value ? prefix : value
+      const label = STAGE_DISPLAY_NAMES[value]
+      return { label: code ? `${label} (${code})` : label, value }
+    })
   ])
 }
 

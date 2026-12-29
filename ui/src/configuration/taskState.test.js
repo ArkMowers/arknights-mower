@@ -1,3 +1,4 @@
+import { ticketFields } from './maaRewards'
 import { reactive } from 'vue'
 import { describe, expect, it } from 'vitest'
 import { configurationContext } from './catalog'
@@ -72,6 +73,23 @@ describe('task switches', () => {
     expect(maaRewardFields.every((key) => config[key] === true)).toBe(true)
     setTaskEnabled(config, 'rewards', false)
     expect(maaRewardFields.every((key) => config[key] === false)).toBe(true)
+    expect(taskState(config, 'rewards').enabled).toBe(false)
+  })
+
+  it('requires an explicit selection to spend tickets and clears it on disable', () => {
+    const config = reactive(Object.fromEntries(ticketFields.map((key) => [key, false])))
+    expect(taskIssues(config, 'rewards')).toEqual([])
+    setTaskEnabled(config, 'rewards', true)
+    expect(ticketFields.every((key) => !config[key])).toBe(true)
+    setTaskEnabled(config, 'rewards', false)
+    config.maa_yellow_ticket_module_data_block = true
+    expect(taskState(config, 'rewards').enabled).toBe(true)
+    expect(taskSummary(config, 'rewards')).toBe('已选 1/12 项')
+    expect(taskIssues(config, 'rewards')[0].fix).toBe('maa-path')
+    expect(taskIssues(config, 'rewards', { managed: true })).toEqual([])
+    expect(taskIssues(config, 'rewards', { android: true })).toEqual([])
+    setTaskEnabled(config, 'rewards', false)
+    expect(config.maa_yellow_ticket_module_data_block).toBe(false)
     expect(taskState(config, 'rewards').enabled).toBe(false)
   })
 

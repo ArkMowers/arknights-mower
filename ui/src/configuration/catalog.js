@@ -39,7 +39,7 @@ export const taskGroups = [
   }
 ]
 
-// enable 描述任务的开关：字段名表示普通开关；'rewards' 为六项 MAA 奖励的汇总开关；
+// enable 描述任务的开关：字段名表示普通开关；'rewards' 为 MAA 奖励和凭证兑换的汇总开关；
 // 'event-shop' 写入活动商店设置；always 与 entries 表示没有开关、随排班或逐条配置执行。
 // related 列出与任务配合的其他页面；primary 表示任务的主要配置在那里。
 const taskDefinitions = [
@@ -184,8 +184,9 @@ const taskDefinitions = [
     group: 'daily',
     title: 'MAA 领取奖励',
     enable: 'rewards',
-    description: '领取邮件、免费单抽、合成玉、月卡和签到活动奖励。',
-    keywords: '邮件奖励 免费单抽 幸运墙 合成玉 限时开采许可 赠送月卡 五周年月卡 限时签到活动奖励'
+    description: '领取邮件和活动奖励，用绿票、黄票或红票兑换所选商品。',
+    keywords:
+      '邮件奖励 免费单抽 幸运墙 合成玉 限时开采许可 赠送月卡 五周年月卡 限时签到活动奖励 每月凭证兑换 绿票 黄票 红票 寻访凭证 招聘许可 模组数据块'
   },
   {
     id: 'report',

@@ -610,6 +610,34 @@ PROCESS_TASK_COMPLETED = {
         "活动商店货币不足，结束本次兑换",
     ),
     ("Custom", "SS@Store@PurchasedConfirm"): (logging.INFO, "活动商店商品兑换成功"),
+    ("Award", "MonthlyGreenTicketCompleted"): (
+        logging.INFO,
+        "绿票商店本月所选商品已兑换完毕",
+    ),
+    ("Award", "MonthlyGreenTicketUnderfunded"): (
+        logging.WARNING,
+        "绿票不足，本次兑换未完成",
+    ),
+    ("Award", "MonthlyYellowTicketCompleted"): (
+        logging.INFO,
+        "黄票商店本月所选商品已兑换完毕",
+    ),
+    ("Award", "MonthlyYellowTicketUnderfunded"): (
+        logging.WARNING,
+        "黄票不足，本次兑换未完成",
+    ),
+    ("Award", "MonthlyRedTicketCompleted"): (
+        logging.INFO,
+        "红票商店本月所选商品已兑换完毕",
+    ),
+    ("Award", "MonthlyRedTicketUnderfunded"): (
+        logging.WARNING,
+        "红票不足，本次兑换未完成",
+    ),
+    ("Award", "MonthlyYellowTicketBalanceUnrecognized"): (
+        logging.WARNING,
+        "未识别到黄票余额，本次兑换未完成",
+    ),
     ("Award", "SignInEventReturn"): (logging.INFO, "限时签到活动检查结束"),
     ("Infrast", "UnlockClues"): (logging.INFO, "已开启线索交流"),
     ("Roguelike", "StartExplore"): (

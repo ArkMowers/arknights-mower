@@ -1,6 +1,6 @@
 // 运行日志“今日任务”使用的任务选择：只列出已启用且有游戏日记录的日常任务。
 import { findTask } from './catalog'
-import { maaRewardFields } from './taskState'
+import { awardFields } from './maaRewards'
 
 const dailyStatusRecords = [
   ['skland', 'skland'],
@@ -11,7 +11,7 @@ const dailyStatusRecords = [
   ['credit-fight', 'maa_credit_fight']
 ]
 // MAA 邮件奖励没有游戏日记录，不参与领取奖励的判断。
-const dailyMaaRewardFields = maaRewardFields.filter((key) => key !== 'maa_mail')
+const dailyMaaRewardFields = awardFields.filter((key) => key !== 'maa_mail')
 
 const enabled = (config, id) => Boolean(config[findTask(id).enable])
 

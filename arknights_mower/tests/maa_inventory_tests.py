@@ -251,7 +251,7 @@ def test_callback_promotes_and_rule_then_stops_only_fight_task(inventory, monkey
         }
     ]
     params = fight_params("PR-C-2", {})
-    solver = target_solver(monkeypatch, {1: (params, rules)})
+    solver = target_solver(monkeypatch, {1: (params, rules, "PR-C-2")})
     solver.on_maa_callback(20003, json.dumps(drops()).encode(), None)
     task_id, updated = solver.MAA.set_task_params.call_args.args
     assert task_id == 1
@@ -279,8 +279,10 @@ def test_preceding_stage_drops_refresh_queued_stage_targets(inventory, monkeypat
         {"stage": "CE-6", "items": [{"item_id": "4001", "limit": 2000}]},
     ]
     primary = fight_params("PR-C-2", {"3212": 4})
-    queued = fight_params("CE-6", {"4001": 1000})
-    solver = target_solver(monkeypatch, {1: (primary, rules), 2: (queued, rules)})
+    queued = fight_params("CE", {"4001": 1000})
+    solver = target_solver(
+        monkeypatch, {1: (primary, rules, "PR-C-2"), 2: (queued, rules, "CE-6")}
+    )
     solver.on_maa_callback(20003, json.dumps(drops()).encode(), None)
     solver.MAA.set_task_params.assert_called_once_with(
         2, {**queued, "drops": {"4001": 568}}
@@ -305,7 +307,7 @@ def test_task_start_refreshes_targets_and_retries_rejected_updates(
     inventory.save_inventory_counts({"先锋芯片组": 3})
     params = fight_params("PR-C-2", {"3212": 5})
     rules = [{"stage": "PR-C-2", "items": [{"item_id": "3212", "limit": 5}]}]
-    solver = target_solver(monkeypatch, {1: (params, rules)})
+    solver = target_solver(monkeypatch, {1: (params, rules, "PR-C-2")})
     solver.MAA.set_task_params.side_effect = [False, True]
     payload = json.dumps({"taskchain": "Fight", "taskid": 1}).encode()
     solver.on_maa_callback(10001, payload, None)

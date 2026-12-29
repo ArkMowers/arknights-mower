@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildStageOptions,
   buildTableStageOptions,
+  createStageOption,
   CHIP_STAGES,
   getGameWeekdayIndex,
   isStageAvailableOnWeekday,
@@ -15,6 +16,19 @@ import {
 } from './maa_weekly_plan.js'
 
 describe('刷理智周计划双视图同步', () => {
+  it.each([
+    ['CE', 'CE-6', '龙门币'],
+    ['LS', 'LS-6', '经验书'],
+    ['CA', 'CA-5', '技能书'],
+    ['AP', 'AP-5', '红票'],
+    ['SK', 'SK-5', '碳本']
+  ])('MAA 将 %s 显示为自动选关并保留方案代号', (prefix, value, label) => {
+    expect(buildStageOptions([], 'maa')).toContainEqual({ label: `${label} (${prefix})`, value })
+    expect(buildStageOptions([], 'mower')).toContainEqual({ label: `${label} (${value})`, value })
+    expect(createStageOption(prefix, 'maa')).toEqual({ label, value })
+    expect(createStageOption(prefix + '-3', 'maa').value).toBe(prefix + '-3')
+  })
+
   it('凌晨 4 点前仍使用前一天的刷取计划', () => {
     expect(getGameWeekdayIndex(new Date('2026-09-20T19:47:00.000Z'))).toBe(6)
     expect(getGameWeekdayIndex(new Date('2026-09-20T19:59:59.999Z'))).toBe(6)

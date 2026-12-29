@@ -337,6 +337,24 @@ describe('daily task editors', () => {
     expect(switchState(html, '领取赠送月卡奖励')).toBe('false')
   })
 
+  it('separates the six ticket purchases by store and floor', async () => {
+    const html = await render(RewardsTask, { maa_yellow_ticket_module_data_block: true })
+    expect(html).toContain('兑换会消耗对应的凭证')
+    expect(html).toContain('当月买空第一层后解锁')
+    expect(
+      [...html.matchAll(/data-control="NCheckbox" aria-label="([^"]+)" data-checked="(\w+)"/g)].map(
+        (match) => match.slice(1)
+      )
+    ).toEqual([
+      ['绿票 · 第一层兑换全部商品', 'false'],
+      ['绿票 · 第二层兑换寻访凭证', 'false'],
+      ['绿票 · 第二层兑换招聘许可', 'false'],
+      ['黄票兑换寻访凭证', 'false'],
+      ['黄票兑换模组数据块', 'true'],
+      ['红票兑换模组数据块', 'false']
+    ])
+  })
+
   it('stores the credit fight squad as a number', async () => {
     const { app, bindings } = createApp(CreditFightTask, { credit_fight: { squad: 2 } })
     const html = await renderToString(app)

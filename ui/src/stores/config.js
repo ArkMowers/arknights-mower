@@ -3,7 +3,8 @@ import axios from 'axios'
 import { normalizePerformanceMode, performanceProfile } from '@/utils/performanceProfile'
 import { defineStore } from 'pinia'
 import { editDeviceDraft } from '@/utils/deviceSettings'
-import { computed, inject, ref, shallowRef, watch, watchEffect } from 'vue'
+import { awardFields } from '@/configuration/maaRewards'
+import { computed, inject, reactive, ref, shallowRef, toRefs, watch, watchEffect } from 'vue'
 import { createWorkshopState } from '@/utils/workshopConfig'
 import { configPatch, configSnapshot, reconcileConfig } from '@/utils/configPatch'
 
@@ -243,11 +244,7 @@ export const useConfigStore = defineStore('config', () => {
   const notification_level = ref('INFO')
   const waiting_scene = ref({})
   const waiting_scene_network_adaptive = ref(false)
-  const maa_mail = ref(false)
-  const maa_recruit = ref(false)
-  const maa_orundum = ref(false)
-  const maa_mining = ref(false)
-  const maa_signinevent = ref(false)
+  const awards = reactive(Object.fromEntries(awardFields.map((key) => [key, false])))
   const eventShopDefaults = () => ({
     enable: false,
     blacklist: ['数据增补条', '数据增补仪', '家具零件'],
@@ -255,7 +252,6 @@ export const useConfigStore = defineStore('config', () => {
     switch_source: ''
   })
   const maa_event_shop = ref(eventShopDefaults())
-  const maa_specialaccess = ref(false)
   const syncingWeeklyPlan = ref(false)
   const skipNextWeeklyPlanSync = ref(false)
   let weeklyPlanSyncTimer = null
@@ -810,13 +806,8 @@ export const useConfigStore = defineStore('config', () => {
       notification_level.value = response.data.notification_level
       waiting_scene.value = response.data.waiting_scene
       waiting_scene_network_adaptive.value = response.data.waiting_scene_network_adaptive ?? false
-      maa_mail.value = response.data.maa_mail
-      maa_recruit.value = response.data.maa_recruit
-      maa_orundum.value = response.data.maa_orundum
-      maa_mining.value = response.data.maa_mining
-      maa_signinevent.value = response.data.maa_signinevent ?? false
+      for (const key of awardFields) awards[key] = response.data[key] === true
       maa_event_shop.value = { ...eventShopDefaults(), ...(response.data.maa_event_shop ?? {}) }
-      maa_specialaccess.value = response.data.maa_specialaccess
       if (weeklyPlanError.value && !weeklyPlanSaving.value) {
         weeklyPlanError.value = null
         weeklyPlanSaveRequest = Promise.resolve()
@@ -1020,13 +1011,8 @@ export const useConfigStore = defineStore('config', () => {
       notification_level: notification_level.value,
       waiting_scene: waiting_scene.value,
       waiting_scene_network_adaptive: waiting_scene_network_adaptive.value,
-      maa_mail: maa_mail.value,
-      maa_recruit: maa_recruit.value,
-      maa_orundum: maa_orundum.value,
-      maa_mining: maa_mining.value,
-      maa_signinevent: maa_signinevent.value,
-      maa_event_shop: maa_event_shop.value,
-      maa_specialaccess: maa_specialaccess.value
+      ...awards,
+      maa_event_shop: maa_event_shop.value
     }
   }
 
@@ -1457,12 +1443,7 @@ export const useConfigStore = defineStore('config', () => {
     notification_level,
     waiting_scene,
     waiting_scene_network_adaptive,
-    maa_mail,
-    maa_recruit,
-    maa_orundum,
-    maa_mining,
-    maa_specialaccess,
-    maa_signinevent,
+    ...toRefs(awards),
     maa_event_shop,
     load_weekly_plan_state,
     refresh_weekly_plan_metadata,

@@ -1626,11 +1626,13 @@ def test_copilot_queue_and_files_follow_long_task_profile_group(
 
 
 @pytest.mark.parametrize("inherit", [[], ["daily"], ["credit"]])
-def test_maa_activity_sign_in_follows_daily_profile_group(storage, inherit):
+def test_maa_rewards_follow_daily_profile_group(storage, inherit):
+    config.conf.maa_yellow_ticket_module_data_block = True
     config.conf.maa_signinevent = True
     config.save_conf()
     _create("MAA 活动签到配置", inherit)
     assert config.conf.maa_signinevent is ("daily" in inherit)
+    assert config.conf.maa_yellow_ticket_module_data_block is ("daily" in inherit)
 
 
 @pytest.mark.parametrize("inherit", [[], ["long"], ["other_settings"]])

@@ -33,6 +33,12 @@ describe('daily checklist selection', () => {
     expect(getDailyStatusItems(config, { maa_recruit: 'done', maa_orundum: 'pending' })).toEqual([
       { id: 'rewards', title: 'MAA 领取奖励', state: 'pending' }
     ])
+    expect(
+      getDailyStatusItems(
+        { maa_green_ticket_floor1: true },
+        { maa_green_ticket_floor1: 'done', maa_recruit: 'pending' }
+      )
+    ).toEqual([{ id: 'rewards', title: 'MAA 领取奖励', state: 'done' }])
     expect(hasDailyStatusTasks({ maa_mail: true })).toBe(false)
     expect(hasDailyStatusTasks({ maa_signinevent: true })).toBe(true)
     expect(hasDailyStatusTasks({ visit_friend_enable: true })).toBe(true)
