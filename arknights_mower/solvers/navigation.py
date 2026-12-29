@@ -1086,6 +1086,15 @@ class NavigationSolver(SceneGraphSolver, BaseMixin):
             if dx is None:
                 logger.debug("已扫至活动地图另一端，未找到 %s", target_norm)
                 break
+            logger.debug(
+                "地图选关 %s 第 %s 次滑动 dx=%s 附近=%s 反向扫图=%s 连续未移动=%s",
+                target_norm,
+                swipe_idx + 1,
+                dx,
+                near_target,
+                search.sweeping if search else False,
+                search.stationary if search else 0,
+            )
             swipe_start = (500 if dx > 0 else 1400, 540)
             swipe_vector = (dx, 0)
             self.swipe_noinertia(swipe_start, swipe_vector)
