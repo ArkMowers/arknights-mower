@@ -839,17 +839,26 @@ jobs:
 
           version="${{ needs.prepare.outputs.version }}"
           dmg_path="dist/arknights-mower_${version}_macos_${{ matrix.arch }}.dmg"
-          dmg_root="$(mktemp -d "${RUNNER_TEMP}/mower-dmg.XXXXXX")"
+          work="$(mktemp -d "${RUNNER_TEMP}/mower-dmg.XXXXXX")"
+          dmg_root="${work}/root"
+          apps="${dmg_root}/arknights_mower"
+          mkdir -p "${apps}" "${work}/mount"
 
-          ditto dist/mower.app "${dmg_root}/mower.app"
-          ditto dist/manager.app "${dmg_root}/manager.app"
+          ditto dist/mower.app "${apps}/mower.app"
+          ditto dist/manager.app "${apps}/manager.app"
           ln -s /Applications "${dmg_root}/Applications"
+          # 已发布的更新器从镜像根目录读取 mower.app。-srcfolder 不保留链接的隐藏标记。
+          ln -s arknights_mower/mower.app "${dmg_root}/mower.app"
           hdiutil create \
             -volname "arknights-mower ${version}" \
             -srcfolder "${dmg_root}" \
-            -ov \
-            -format UDZO \
-            "${dmg_path}"
+            -format UDRW "${work}/staging.dmg"
+          hdiutil attach -nobrowse -mountpoint "${work}/mount" "${work}/staging.dmg"
+          trap 'hdiutil detach "${work}/mount"' EXIT
+          chflags -h hidden "${work}/mount/mower.app"
+          hdiutil detach "${work}/mount"
+          trap - EXIT
+          hdiutil convert "${work}/staging.dmg" -ov -format UDZO -o "${dmg_path}"
           hdiutil verify "${dmg_path}"
 
       - name: Upload artifact

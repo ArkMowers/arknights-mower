@@ -167,10 +167,11 @@ Release 任务在全部平台构建成功后附加五个 Mower 产物，并生�
   等待实例登记为就绪且对应端口的主窗口可见，并核对 HTTP 首页内容与包内 `index.html` 一致。
   启动画面或托盘等桌面子进程在检查期间抛出未处理异常时，构建失败。
 - macOS spec 显式收集 pywebview Cocoa 后端依赖和当前 wheel 中存在的
-  onnxruntime 动态库。DMG 包含 `mower.app`、`manager.app` 和 `Applications` 快捷方式。
-  单实例只需安装并打开 `mower.app`。使用多开管理器时，将两个应用一起复制到同一目录，
-  保留文件名并打开 `manager.app`。它启动同目录下 `mower.app/Contents/MacOS/manager`，
-  因此更新 `mower.app` 时也会更新管理器。
+  onnxruntime 动态库。打开 DMG，将 `arknights_mower` 文件夹拖到旁边的 `Applications` 快捷方式，
+  即可同时安装两个应用。打开文件夹中的 `mower.app` 启动单实例，打开 `manager.app` 启动多开管理器。
+  只用单实例时，也可单独拖入 `mower.app`。多开管理器调用同目录的 `mower.app/Contents/MacOS/manager`，
+  因此更新 `mower.app` 时也会更新管理器。DMG 根目录保留指向 `arknights_mower/mower.app`
+  的隐藏符号链接，供已安装的更新器读取版本并提取主应用。
   构建任务检查两个应用的默认入口，分别启动并通过 `MOWER_DATA_DIR` 将配置、日志和数据库
   隔离到 runner 临时目录，随后检查目录结构、Mach-O 架构、外部动态库和 ad-hoc 签名。
 

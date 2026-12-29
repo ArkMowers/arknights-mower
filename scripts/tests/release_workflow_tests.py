@@ -584,10 +584,16 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("config log screenshot tmp instances.json", verify_run)
 
         package_run = job["steps"][package]["run"]
-        self.assertIn('ditto dist/manager.app "${dmg_root}/manager.app"', package_run)
-        self.assertIn('ditto dist/mower.app "${dmg_root}/mower.app"', package_run)
+        self.assertIn('apps="${dmg_root}/arknights_mower"', package_run)
+        self.assertIn('ditto dist/manager.app "${apps}/manager.app"', package_run)
+        self.assertIn('ditto dist/mower.app "${apps}/mower.app"', package_run)
         self.assertIn('ln -s /Applications "${dmg_root}/Applications"', package_run)
-        self.assertIn("hdiutil create", package_run)
+        self.assertIn(
+            'ln -s arknights_mower/mower.app "${dmg_root}/mower.app"', package_run
+        )
+        hide = package_run.index('chflags -h hidden "${work}/mount/mower.app"')
+        self.assertLess(package_run.index("hdiutil attach"), hide)
+        self.assertLess(hide, package_run.index("hdiutil convert"))
         self.assertIn("hdiutil verify", package_run)
 
         upload_path = job["steps"][upload]["with"]["path"]
