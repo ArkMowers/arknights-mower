@@ -725,26 +725,49 @@ class HTTPRangeReader(io.RawIOBase):
         self._position = 0
         self._cache_start = 0
         self._cache = b""
+        # A release URL signed for GET can reject HEAD even for a public ZIP.
         try:
             response, request_url = request_download(
                 self._session,
-                "head",
+                "get",
                 url,
-                allow_redirects=True,
+                headers={"Range": "bytes=0-0"},
+                stream=True,
                 timeout=REQUEST_TIMEOUT,
             )
         except requests.RequestException as e:
-            raise MaaUpdateError(f"读取 MAA Python 包信息失败：{e}") from e
-        try:
-            try:
-                self._length = int(response.headers["Content-Length"])
-            except (KeyError, TypeError, ValueError) as e:
-                raise MaaUpdateError("MAA Python 包没有提供文件大小") from e
-            # Keep Range reads on the chosen download station even if HEAD was
-            # redirected to GitHub's asset CDN. Pin one URL for this ZIP reader.
+            raise self._request_error("读取 MAA Python 包信息失败", e) from None
+        with response:
+            self._length = self._archive_length(response, 0, 1)
+            # Pin the selected station or the direct download's signed GET URL.
             self._url = request_url if request_url != url else response.url
-        finally:
-            response.close()
+
+    @staticmethod
+    def _request_error(
+        message: str, error: requests.RequestException
+    ) -> MaaUpdateError:
+        # Request exception messages may include the entire signed URL.
+        detail = (
+            f"HTTP {error.response.status_code}"
+            if error.response is not None
+            else type(error).__name__
+        )
+        return MaaUpdateError(f"{message}：{detail}")
+
+    @staticmethod
+    def _archive_length(response: requests.Response, start: int, end: int) -> int:
+        if response.status_code != 206:
+            raise MaaUpdateError(
+                "MAA 下载服务器未响应 Range 请求，已停止以避免下载完整 Windows 包"
+            )
+        content_range = response.headers.get("Content-Range", "")
+        try:
+            length = int(content_range.partition("/")[2])
+        except ValueError:
+            raise MaaUpdateError("MAA Python 包没有提供有效的文件大小") from None
+        if length < end or content_range != f"bytes {start}-{end - 1}/{length}":
+            raise MaaUpdateError("MAA 下载服务器返回了错误的 Range 数据")
+        return length
 
     @property
     def length(self) -> int:
@@ -779,28 +802,20 @@ class HTTPRangeReader(io.RawIOBase):
 
     def _fetch(self, start: int, end: int) -> bytes:
         try:
-            response = request_github(
+            with request_github(
                 self._session,
                 "get",
                 self._url,
                 headers={"Range": f"bytes={start}-{end - 1}"},
                 stream=True,
                 timeout=REQUEST_TIMEOUT,
-            )
+            ) as response:
+                response.raise_for_status()
+                if self._archive_length(response, start, end) != self._length:
+                    raise MaaUpdateError("MAA Python 包大小在下载期间发生变化")
+                data = response.content
         except requests.RequestException as e:
-            raise MaaUpdateError(f"按需下载 MAA Python 文件失败：{e}") from e
-        try:
-            if response.status_code != 206:
-                raise MaaUpdateError(
-                    "MAA 下载服务器未响应 Range 请求，已停止以避免下载完整 Windows 包"
-                )
-            content_range = response.headers.get("Content-Range", "")
-            expected_prefix = f"bytes {start}-{end - 1}/"
-            if not content_range.startswith(expected_prefix):
-                raise MaaUpdateError("MAA 下载服务器返回了错误的 Range 数据")
-            data = response.content
-        finally:
-            response.close()
+            raise self._request_error("按需下载 MAA Python 文件失败", e) from None
         if len(data) != end - start:
             raise MaaUpdateError("MAA Python 包分段下载不完整")
         if self._progress is not None:
