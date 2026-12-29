@@ -237,8 +237,13 @@ impl Simulation {
             if mood <= threshold || !rate.is_finite() || rate <= 0. {
                 continue;
             }
-            let due =
-                (now + 1).max(((p.time + (mood - threshold) / rate) * HOUR as f64).ceil() as i64);
+            let micros = (p.time + (mood - threshold) / rate) * HOUR as f64;
+            // Compare against the rounded winner so workers in the same
+            // microsecond stay in roster order, including the now + 1 floor.
+            if wake.deadline != i64::MAX && micros > wake.deadline as f64 {
+                continue;
+            }
+            let due = (now + 1).max(micros.ceil() as i64);
             if due < wake.deadline {
                 wake.deadline = due;
                 wake.names.clear()
@@ -411,10 +416,10 @@ impl Simulation {
         {
             p.time = self.integrator.saved.take().unwrap().end;
             for &id in &p.tracked {
-                if self.integrator.evaluated.is_some()
+                if !self.integrator.band_changed
                     && changed_band(p.mood[id], self.integrator.endpoint[id])
                 {
-                    self.integrator.evaluated = None;
+                    self.integrator.band_changed = true;
                 }
                 p.mood[id] = self.integrator.endpoint[id]
             }
@@ -424,11 +429,11 @@ impl Simulation {
                 let value = endpoint(p.mood[id], lane.rate, dt);
                 // As long as rates are current, all intermediate values have
                 // matched the band that was active at advance_target.
-                if self.integrator.evaluated.is_some()
+                if !self.integrator.band_changed
                     && !lane.same_band(value)
                     && changed_band(p.mood[id], value)
                 {
-                    self.integrator.evaluated = None;
+                    self.integrator.band_changed = true;
                 }
                 p.mood[id] = value
             }

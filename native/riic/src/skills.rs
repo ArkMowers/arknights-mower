@@ -183,6 +183,26 @@ impl SkillState {
         versions: &[u32],
         diag: &mut Diagnostics,
     ) -> &Rates {
+        self.refresh_rates(
+            book, game, layout, board, mood, confirmed, positions, versions, diag,
+        );
+        &self.rates
+    }
+    /// Report whether the integrator needs new slopes. A production or
+    /// scheduling breakpoint need not change any physical recovery skill.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn refresh_rates(
+        &mut self,
+        book: &SkillBook,
+        game: &GameData,
+        layout: &Layout,
+        board: &Board,
+        mood: &[f64],
+        confirmed: &[Op],
+        positions: &[Position],
+        versions: &[u32],
+        diag: &mut Diagnostics,
+    ) -> bool {
         let v = View {
             book,
             game,
@@ -196,7 +216,7 @@ impl SkillState {
             auxiliary,
         } = cache::RateCache::refresh(&mut self.rate_cache, v, confirmed, positions, versions)
         else {
-            return &self.rates;
+            return false;
         };
         let mood = morale::physical(
             v,
@@ -220,7 +240,7 @@ impl SkillState {
         }
         recovery::recovery(v, &self.recovery_resources, &mut self.rates, diag);
         if !auxiliary {
-            return &self.rates;
+            return true;
         }
         for r in [FACTORY, TRAIN] {
             for op in v.present(r) {
@@ -234,7 +254,7 @@ impl SkillState {
                 );
             }
         }
-        &self.rates
+        true
     }
     #[allow(clippy::too_many_arguments)]
     pub fn frame(

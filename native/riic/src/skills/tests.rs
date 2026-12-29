@@ -108,6 +108,40 @@ impl Base {
 }
 
 #[test]
+fn rate_refresh_tracks_recovery_thresholds_and_confirmation_versions() {
+    let mut b = Base::new();
+    b.assign(DORM, Kind::Dormitory, Product::None, &["闪灵", "红豆"]);
+    b.assign(CENTRAL, Kind::Central, Product::None, &["芬"]);
+    let vigna = b.id("红豆");
+    let fang = b.id("芬");
+    let refresh = |b: &mut Base| {
+        b.state.refresh_rates(
+            b.book,
+            b.game,
+            &b.layout,
+            &b.board,
+            &b.mood,
+            &b.confirmed,
+            &b.positions,
+            &b.versions,
+            &mut b.diag,
+        )
+    };
+    b.mood[vigna] = 18. - 2. * EPS;
+    assert!(refresh(&mut b));
+    b.mood[fang] = 12.;
+    assert!(!refresh(&mut b));
+    b.mood[vigna] = 18. - EPS / 2.;
+    assert!(refresh(&mut b));
+    b.mood[vigna] = 18. + EPS * 2.;
+    assert!(!refresh(&mut b));
+    b.versions[vigna] += 1;
+    assert!(refresh(&mut b));
+    b.mood[fang] = 0.;
+    assert!(refresh(&mut b));
+}
+
+#[test]
 fn automatic_recipient_survives_forecast_until_a_position_changes() {
     let mut b = Base::new();
     b.assign(

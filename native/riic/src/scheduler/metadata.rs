@@ -146,6 +146,47 @@ fn prune_queue(d: &Data, q: &mut Vec<Task>) {
     })
 }
 
+/// Idle owners can still advance a group recovery deadline. Do that before
+/// considering reservations or constructing a queued return.
+fn idle_deadline(actual: &mut Data, d: &mut Data, id: Op) -> Option<recovery::Deadline> {
+    let s = d.spec(id);
+    let g = d.group(id);
+    if d.pos(id) != NONE
+        || s.dorm()
+        || requests::held(d, g, false)
+        || batches::waiting_for_binding(actual, id)
+        || s.multi()
+            && s.shift_group == 0
+            && (!s.independent() || batches::waiting_for_binding(d, id))
+        || g != 0 && s.standby()
+    {
+        return None;
+    }
+    let independent = s.independent();
+    let recovery = if g == 0 {
+        recovery::Deadline::default()
+    } else {
+        recovery::deadline(d, g)
+    };
+    let recovered = g != 0
+        && d.plan.advanced.group_rest_in_full_on_mood_gap
+        && d.group_resting(g)
+        && d.observed_full(id)
+        && !d.obs(id).prediction;
+    if !(g == 0 && recovery::mood_complete(d, id)
+        || recovered
+        || d.complete(id)
+        || independent && d.has_mood(id) && d.current_mood(id) >= d.spec(id).upper
+        || recovery.strict() && d.observed_full(id))
+    {
+        return None;
+    }
+    if g != 0 {
+        batches::sync(actual, d, g)
+    }
+    Some(recovery)
+}
+
 fn idle_returns(
     actual: &mut Data,
     d: &mut Data,
@@ -156,43 +197,12 @@ fn idle_returns(
     verify: bool,
 ) {
     for &id in &d.rules.clone().owners {
-        let s = d.spec(id);
-        let g = d.group(id);
-        if d.pos(id) != NONE
-            || s.dorm()
-            || requests::held(d, g, false)
-            || batches::waiting_for_binding(actual, id)
-            || s.multi()
-                && s.shift_group == 0
-                && (!s.independent() || batches::waiting_for_binding(d, id))
-            || g != 0 && s.standby()
-        {
+        let Some(recovery) = idle_deadline(actual, d, id) else {
             continue;
-        }
-        let independent = s.independent();
-        let recovery = if g == 0 {
-            recovery::Deadline::default()
-        } else {
-            recovery::deadline(d, g)
         };
+        let g = d.group(id);
         let strict = recovery.strict();
         let full = |n| d.has_mood(n) && d.current_mood(n) >= d.spec(n).upper;
-        let recovered = g != 0
-            && d.plan.advanced.group_rest_in_full_on_mood_gap
-            && d.group_resting(g)
-            && d.observed_full(id)
-            && !d.obs(id).prediction;
-        if !(g == 0 && recovery::mood_complete(d, id)
-            || recovered
-            || d.complete(id)
-            || independent && full(id)
-            || strict && d.observed_full(id))
-        {
-            continue;
-        }
-        if g != 0 {
-            batches::sync(actual, d, g)
-        }
         if strict && recovery.time.is_none() {
             continue;
         }
@@ -359,12 +369,7 @@ pub fn preview(actual: &mut Data, q: &mut Vec<Task>) -> Result<(), String> {
     plan_alpha(&mut projection, q, vec![], false)
 }
 
-fn plan_alpha(
-    actual: &mut Data,
-    q: &mut Vec<Task>,
-    limited: Vec<Task>,
-    verify: bool,
-) -> Result<(), String> {
+fn refresh_evidence(actual: &mut Data) {
     for (g, &excluded) in actual.plan.excluded_gaps.iter().enumerate() {
         if excluded {
             actual.full_members.shift_remove(&g);
@@ -372,6 +377,30 @@ fn plan_alpha(
         }
     }
     actual.refresh_idle(false, None);
+}
+
+/// A shift trial consumes new departures and handoffs only. When there
+/// are no pending edits or dependencies, return and release tasks would
+/// be discarded immediately. Carry forward the recovery evidence alone.
+pub(super) fn preview_evidence(actual: &mut Data) {
+    refresh_evidence(actual);
+    if !actual.plan.advanced.group_rest_in_full_on_mood_gap && actual.full_members.is_empty() {
+        return;
+    }
+    let mut d = actual.project(&[], &Transitions::new());
+    batches::sync_beds(actual, &mut d);
+    for &id in &actual.rules.clone().owners {
+        idle_deadline(actual, &mut d, id);
+    }
+}
+
+fn plan_alpha(
+    actual: &mut Data,
+    q: &mut Vec<Task>,
+    limited: Vec<Task>,
+    verify: bool,
+) -> Result<(), String> {
+    refresh_evidence(actual);
     // A backup can retain a target from the previous plan. The final
     // assignment per operator wins before disposable returns are pruned.
     let mut existing = [Position::default(); OpSet::LIMIT];

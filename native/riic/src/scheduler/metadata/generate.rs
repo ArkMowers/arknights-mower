@@ -74,6 +74,10 @@ pub(super) fn generate(
         return result;
     }
     let mut projection: Option<Data> = None;
+    // Fixed, disjoint bindings cannot change another return. Only a closing
+    // automatic bed can make a later batch read an earlier bed edit.
+    let migrate = d.rules.auto_free != 0;
+    let linked = migrate || !d.rules.followers.is_empty() || !d.rules.primary_covers.is_empty();
     // Only the guarded group loses its lead. Put it after ordinary
     // returns with the same timer so it cannot delay those returns.
     batches.sort_by_key(|b| {
@@ -126,7 +130,7 @@ pub(super) fn generate(
                     .position(|b| !b.group && b.name == id && released & (1 << b.position) == 0)
                 {
                     let s = shadow.beds[i].position;
-                    if trailing {
+                    if !migrate || trailing {
                         // No later migration can inspect the bed column. Mark
                         // just the consumed slots and keep the original fallback.
                         released |= 1 << s;
@@ -190,14 +194,18 @@ pub(super) fn generate(
         }
         // Releases were emitted above and never build a combined plan.
         let shadow = projection.as_ref().unwrap_or(d);
-        let changes = shared::transitions(shadow, &plan);
-        if !shared::normalize(shadow, &mut plan, &changes, 0) {
+        let changes = if linked {
+            shared::transitions(shadow, &plan)
+        } else {
+            Transitions::new()
+        };
+        if linked && !shared::normalize(shadow, &mut plan, &changes, 0) {
             continue;
         }
         let closing = beds::closes_beds(shadow, &plan);
         // Only later returns and bed migration observe group transitions.
         // A trailing release reads the bed and mood, never the active group.
-        if last_return != Some(index) || closing {
+        if linked && last_return != Some(index) || closing {
             let shadow = projection.get_or_insert_with(|| d.project(&[], &Transitions::new()));
             for &id in &shadow.rules.followers {
                 if selected.contains(id) && shared::has_resting_binding(shadow, id, &changes) {

@@ -114,13 +114,22 @@ fn initial(d: &Data, scan: &Scan) -> Arrangement {
             }
         }
     }
+    let dynamic = !d.rules.followers.is_empty();
     let mut groups = SmallVec::<[Group; 16]>::new();
+    let mut seen = 0u128;
     let mut expanded = SmallVec::<[Group; 8]>::new();
     for &n in &d.rules.owners {
         let spec = d.spec(n);
         let g = d.group(n);
-        if g != 0 && !groups.contains(&g) {
-            groups.push(g);
+        if dynamic && g != 0 {
+            if g < 128 {
+                if seen & (1 << g) == 0 {
+                    seen |= 1 << g;
+                    groups.push(g);
+                }
+            } else if !groups.contains(&g) {
+                groups.push(g);
+            }
         }
         if d.claims.waiting.contains(n)
             || spec.multi()
@@ -164,26 +173,36 @@ fn initial(d: &Data, scan: &Scan) -> Arrangement {
             set(s, d.rules.primary[s])
         }
     }
-    for g in groups {
-        let peers = d.rules.members[g]
-            .iter()
-            .copied()
-            .filter(|&id| d.group(id) == g);
-        if peers.clone().any(|id| scan.covered.contains(id)) {
-            continue;
+    // A follower may change the first active owner of a group. Fixed
+    // bindings already have that order in the compiled rules.
+    let groups = if dynamic {
+        groups.as_slice()
+    } else {
+        &d.rules.groups
+    };
+    let mut absent = SmallVec::<[Op; 8]>::new();
+    'group: for &g in groups {
+        absent.clear();
+        let mut working = false;
+        for &n in &d.rules.members[g] {
+            if d.group(n) != g {
+                continue;
+            }
+            if scan.covered.contains(n) {
+                continue 'group;
+            }
+            if d.claims.waiting.contains(n) || !d.spec(n).anchor() || d.spec(n).multi() {
+                continue;
+            }
+            if d.working(n) {
+                working = true;
+            } else {
+                absent.push(n);
+            }
         }
-        let peers = peers.filter(|&n| {
-            !d.claims.waiting.contains(n)
-                && !d.spec(n).dorm()
-                && !d.spec(n).multi()
-                && !d.spec(n).workaholic
-                && !d.spec(n).standby()
-        });
-        if peers.clone().any(|n| d.working(n)) {
-            for n in peers {
-                if !d.working(n) {
-                    set(d.spec(n).home, n)
-                }
+        if working {
+            for &n in &absent {
+                set(d.spec(n).home, n);
             }
         }
     }

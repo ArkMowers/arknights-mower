@@ -37,7 +37,10 @@ pub fn transitions(d: &Data, plan: &Arrangement) -> Transitions {
             changes.insert_if_absent(g, true);
         }
     }
-    for (&g, &resting) in &d.shifts {
+    if !d.rules.has_workaholic_group {
+        return changes;
+    }
+    for (&g, &resting) in d.shifts.iter() {
         if !resting || !d.workaholic_group(g) {
             continue;
         }
@@ -63,6 +66,9 @@ pub fn transitions(d: &Data, plan: &Arrangement) -> Transitions {
 
 /// completeMowerWorkaholicGroupReturn
 pub fn complete_return(d: &Data, plan: &mut Arrangement) {
+    if !d.rules.has_workaholic_group {
+        return;
+    }
     let groups: IndexSet<_> = plan
         .cells()
         .filter_map(|(s, id)| {

@@ -135,15 +135,19 @@ pub struct Rules {
     pub primary_covers: OpSet,
     pub ranked_owners: Vec<Op>,
     pub(crate) ordinary_owners: Vec<Op>,
+    pub(crate) full_rest_owners: Vec<Op>,
     pub(crate) exhaust_groups: Vec<Group>,
     pub backup_slots: u128,
     pub fixed_dorm_groups: u128,
     pub groups: Vec<Group>,
     pub(crate) group_mask: Option<u128>,
     workaholic_groups: Vec<bool>,
+    pub(crate) has_workaholic_group: bool,
     pub members: Vec<Vec<Op>>,
     pub beds: Vec<Slot>,
     pub group_beds: Vec<Slot>,
+    // An automatic bed and a bound group bed can share a physical slot.
+    pub(crate) bed_indexes: [u64; SLOTS],
     pub bed_mask: u128,
     pub auto_free: u128,
     pub dorm_order: Vec<(Room, bool)>,
@@ -176,15 +180,18 @@ impl Default for Rules {
             primary_covers: OpSet::default(),
             ranked_owners: Vec::new(),
             ordinary_owners: Vec::new(),
+            full_rest_owners: Vec::new(),
             exhaust_groups: Vec::new(),
             backup_slots: 0,
             fixed_dorm_groups: 0,
             groups: vec![],
             group_mask: None,
             workaholic_groups: vec![],
+            has_workaholic_group: false,
             members: vec![],
             beds: vec![],
             group_beds: vec![],
+            bed_indexes: [0; SLOTS],
             bed_mask: 0,
             auto_free: 0,
             dorm_order: vec![],
@@ -443,6 +450,11 @@ impl Rules {
             .beds
             .sort_by_key(|&s| (result.dorm_rank[room(s)][0], s % WIDTH));
         result.init_bindings(p)?;
+        // A dorm slot can have an ordinary bed and a group bed.
+        const { assert!(2 * (OUTPUT - DORM) * WIDTH <= u64::BITS as usize) }
+        for (index, &s) in result.beds.iter().chain(&result.group_beds).enumerate() {
+            result.bed_indexes[s] |= 1 << index;
+        }
         result.init_limits(p, &policy);
         result.initial_groups = Arc::new(result.workers.iter().map(|op| op.group).collect());
         result.group_mask = result
@@ -452,6 +464,7 @@ impl Rules {
         result.workaholic_groups = (0..result.members.len())
             .map(|g| result.all_workaholic(g))
             .collect();
+        result.has_workaholic_group = result.workaholic_groups.contains(&true);
         result.validate(p)?;
         result.index_replacements(p);
         Ok(result)
@@ -464,6 +477,9 @@ impl Rules {
             .fold(0, |mask, l| mask | l.task.addressed());
         for &id in &self.owners {
             let spec = &self.workers[id];
+            if spec.rest_full {
+                self.full_rest_owners.push(id);
+            }
             // A follower whose active group can change has no shift group.
             // Only fixed bindings can require a whole group to exhaust.
             if spec.exhaust

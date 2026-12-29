@@ -12,6 +12,7 @@ use crate::{
     model::*,
 };
 use indexmap::IndexMap;
+use std::borrow::Cow;
 
 pub fn protected(t: &Task) -> bool {
     t.kind != T::On || t.retains() || t.backup_active || t.locked || !t.recovery_restore.is_empty()
@@ -61,9 +62,25 @@ pub fn fingerprint(d: &Data, pending: &[Task], names: &[Op], selected: Selection
             .collect(),
     }
 }
+fn started(t: &Task, allow: bool) -> bool {
+    t.started || t.backup_active || t.retains() && (!allow || t.failure.is_some())
+}
+
+fn needs_filter(t: &Task, source: &Arrangement, allow: bool) -> bool {
+    !t.empty_slots.is_empty()
+        || !started(t, allow)
+            && (!t.admissions.is_empty()
+                || source
+                    .rows()
+                    .any(|(_, row)| row.iter().all(|&id| id == CURRENT)))
+}
+
 pub fn task_plan(next: &Data, t: &Task, source: &Arrangement, allow: bool) -> Arrangement {
     let mut plan = source.clone();
-    let started = t.started || t.backup_active || t.retains() && (!allow || t.failure.is_some());
+    if !needs_filter(t, source, allow) {
+        return plan;
+    }
+    let started = started(t, allow);
     for (r, row) in &mut plan.0 {
         for (i, id) in row.iter_mut().enumerate() {
             let s = slot(*r, i);
@@ -97,14 +114,19 @@ fn filter_plans(next: &Data, t: &mut Task) {
         t.fill_plan = task_plan(next, t, &t.fill_plan, false)
     }
 }
-pub fn pending(next: &Data, q: &[Task]) -> Vec<Task> {
-    q.iter()
-        .cloned()
-        .map(|mut t| {
-            filter_plans(next, &mut t);
-            t
-        })
-        .collect()
+/// Most pending tasks have neither admissions nor vacancies to revisit.
+/// Keep their original queue borrowed throughout the speculative shift.
+pub fn pending<'a>(next: &Data, q: &'a [Task]) -> Cow<'a, [Task]> {
+    let mut result = Cow::Borrowed(q);
+    for (i, t) in q.iter().enumerate() {
+        if needs_filter(t, &t.plan, false)
+            || t.intent.as_ref().is_some_and(|a| needs_filter(t, a, false))
+            || !t.fill_plan.is_empty() && needs_filter(t, &t.fill_plan, false)
+        {
+            filter_plans(next, &mut result.to_mut()[i]);
+        }
+    }
+    result
 }
 pub fn cancel(next: &Data, q: &mut Vec<Task>, active: Option<usize>) {
     q.retain_mut(|t| {

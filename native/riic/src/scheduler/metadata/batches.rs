@@ -129,14 +129,18 @@ pub(super) fn sync(actual: &mut Data, d: &Data, g: Group) {
     }
 }
 
-/// Real planning carries active group timers back to the physical scheduler.
-/// Forecasts already own the projected state, and never produce idle releases.
-pub(super) fn batches(mut actual: Option<&mut Data>, d: &mut Data, p: &Protection) -> Batches {
+type Beds = SmallVec<[usize; 6]>;
+type Groups = SmallVec<[(Group, Beds); 8]>;
+
+fn bed_groups(
+    actual: Option<&Data>,
+    d: &Data,
+    p: &Protection,
+    mut release: Option<&mut Batches>,
+) -> Groups {
     // Only recovery latches change before generation. A bed index remains
     // valid throughout this pass and preserves the observation's original time.
-    type Beds = SmallVec<[usize; 6]>;
-    let mut groups = SmallVec::<[(Group, Beds); 8]>::new();
-    let mut release = Batches::new();
+    let mut groups = Groups::new();
     for (index, &b) in d.beds.iter().enumerate() {
         let n = b.name;
         if !d.has(n)
@@ -149,7 +153,7 @@ pub(super) fn batches(mut actual: Option<&mut Data>, d: &mut Data, p: &Protectio
         }
         let spec = d.spec(n);
         let g = d.group(n);
-        let waiting = waiting_for_binding(actual.as_deref().unwrap_or(d), n);
+        let waiting = waiting_for_binding(actual.unwrap_or(d), n);
         if !waiting
             && (!spec.multi() || spec.independent() || spec.shift_group != 0)
             && (g == 0
@@ -167,17 +171,44 @@ pub(super) fn batches(mut actual: Option<&mut Data>, d: &mut Data, p: &Protectio
                 groups.push((g, smallvec::smallvec![index]))
             }
         }
-        if actual.is_some() && d.rules.free_room && !b.group && !spec.limit && !d.skip_release(n) {
+        if let Some(release) = release.as_deref_mut()
+            && !b.group
+            && !spec.limit
+            && !d.skip_release(n)
+        {
             let due = if d.observed_full(n) {
                 Some(d.now)
             } else {
                 b.time
             };
             if let Some(time) = due {
-                add(&mut release, time, &[n], Kind::Release)
+                add(release, time, &[n], Kind::Release)
             }
         }
     }
+    groups
+}
+
+pub(super) fn sync_beds(actual: &mut Data, d: &mut Data) {
+    let p = Protection::new(d, Default::default(), 0);
+    for (g, _) in bed_groups(Some(actual), d, &p, None) {
+        if g != 0 && !requests::held(d, g, false) {
+            recovery::deadline(d, g);
+            sync(actual, d, g);
+        }
+    }
+}
+
+/// Real planning carries active group timers back to the physical scheduler.
+/// Forecasts already own the projected state, and never produce idle releases.
+pub(super) fn batches(mut actual: Option<&mut Data>, d: &mut Data, p: &Protection) -> Batches {
+    let mut release = Batches::new();
+    let groups = bed_groups(
+        actual.as_deref(),
+        d,
+        p,
+        (actual.is_some() && d.rules.free_room).then_some(&mut release),
+    );
     let mut returns = Batches::new();
     for (g, beds) in groups {
         if requests::held(d, g, false) {
