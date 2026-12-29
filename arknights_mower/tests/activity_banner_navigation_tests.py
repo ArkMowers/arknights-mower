@@ -316,7 +316,7 @@ def test_ordinary_activity_navigation_reuses_banner_before_ai(navigation):
         call((270, 70), "残照终尽", record_step=False),
     ]
     solver.click_subtitle_if_needed.assert_not_called()
-    solver.find_target_stage_after_entry.assert_called_once_with("TL-7", max_swipes=6)
+    solver.find_target_stage_after_entry.assert_called_once_with("TL-7")
     assert not solver._suppress_nav_recording
 
 

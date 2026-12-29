@@ -17,6 +17,53 @@ from arknights_mower.utils.scene import Scene
 from arknights_mower.utils.stage_map_labels import read_map_stage_labels
 
 
+class ActivityMapSearch:
+    """单次活动地图查找。正位移向右拖动，查看较小的关号。"""
+
+    max_swipes = 18
+    stride = 800
+
+    def __init__(self):
+        self.previous = []
+        self.last_dx = 0
+        self.stationary = 0
+        self.directed = 0
+        self.nudges = 0
+        self.sweeping = False
+
+    def next_swipe(self, labels, direction, near_target):
+        current = sorted(labels)
+        # 两次同向长滑后关号和位置都没变才认定到边，允许识别框轻微抖动。
+        unchanged = len(current) == len(self.previous) and all(
+            code == old_code and abs(x - old_x) <= 10 and abs(y - old_y) <= 10
+            for (code, (x, y)), (old_code, (old_x, old_y)) in zip(
+                current, self.previous
+            )
+        )
+        self.previous = current
+        self.stationary = (
+            self.stationary + 1 if unchanged and abs(self.last_dx) == self.stride else 0
+        )
+        if self.stationary >= 2:
+            if self.sweeping:
+                return None
+            # 已在一端，直接反向扫图。
+            self.sweeping = True
+            self.last_dx = -self.last_dx
+            self.stationary = 0
+        elif not self.sweeping:
+            if self.directed >= 4 or self.nudges >= 2:
+                # 沿最后一次移动方向找到边界，再从该端完整扫回。
+                self.last_dx = self.stride if self.last_dx > 0 else -self.stride
+            elif near_target or direction * self.last_dx < 0:
+                self.last_dx = direction * 320
+                self.nudges += 1
+            else:
+                self.last_dx = direction * self.stride
+            self.directed += 1
+        return self.last_dx
+
+
 def normalize_activity_text(text):
     return re.sub(r"\s+", "", str(text))
 
@@ -321,7 +368,7 @@ class ActivityNavigation:
         title = self.meta.get("subTitle")
         if not title or not self.open_page() or not self.open_chapter(title, target):
             return False
-        return self.solver.find_target_stage_after_entry(target, max_swipes=6)
+        return self.solver.find_target_stage_after_entry(target)
 
     def confirm_shop(self):
         for attempt in range(3):
