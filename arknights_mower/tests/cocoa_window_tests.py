@@ -117,6 +117,7 @@ class CocoaWindowTests(unittest.TestCase):
             NSLeftMouseDragged=11,
             NSLeftMouseUp=12,
             NSWindowDidResizeNotification="resize",
+            NSViewFrameDidChangeNotification="titlebar_frame",
             NSWindowDidMoveNotification="move",
             NSWindowDidMiniaturizeNotification="minimize",
             NSWindowDidDeminiaturizeNotification="restore",
@@ -216,7 +217,22 @@ class CocoaWindowTests(unittest.TestCase):
         button.convertRect_toView_.return_value = rectangle(13, 575, 14, 14)
         self.emit("resize")
         self.drain()
-        container.setFrameOrigin_.assert_called_with((4, 566))
+        container.setFrameOrigin_.assert_called_once_with((4, 566))
+
+    def test_appkit_can_reset_the_titlebar_without_a_window_resize(self):
+        self.adapter.install()
+        container = self.native.titlebar_container
+        container.setFrameOrigin_.reset_mock()
+        _, observed, _, notify = next(
+            item for item in self.observers if item[0] == "titlebar_frame"
+        )
+        self.assertIs(observed, container)
+        container.setFrameOrigin_.side_effect = lambda point: notify(None)
+        notify(None)
+        notify(None)
+        self.assertEqual(len(self.pending), 1)
+        self.drain()
+        container.setFrameOrigin_.assert_called_once_with((4, 568))
 
     def test_resize_places_controls_after_appkit_layout_and_coalesces_notifications(
         self,
@@ -461,7 +477,7 @@ class CocoaWindowTests(unittest.TestCase):
         self.assertEqual(self.removed_monitors, [])
         self.drain()
         self.assertEqual(self.removed_monitors, self.monitors)
-        self.assertEqual(len(self.removed_observers), 7)
+        self.assertEqual(len(self.removed_observers), 8)
 
     def test_fallback_restores_native_buttons_and_only_disables_this_adapter(self):
         self.adapter.install()

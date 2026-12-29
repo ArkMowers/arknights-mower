@@ -382,6 +382,13 @@ onBeforeUnmount(stopWatchingDrag)
   pointer-events: none;
 }
 
+.window-titlebar--native-controls .window-titlebar__brand-mark {
+  /* The round part of the 256px favicon spans rows 36–185, above its center. */
+  width: 24px;
+  height: 24px;
+  transform: translateY(1.5px);
+}
+
 .window-titlebar__control:hover:not(:disabled) {
   background: var(--window-titlebar-hover);
 }
