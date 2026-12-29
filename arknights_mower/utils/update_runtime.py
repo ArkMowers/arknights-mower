@@ -662,10 +662,13 @@ def _scan_failure_message(first, failure_count=1):
 _HEARTBEAT = struct.Struct("<dd")
 
 
-def _heartbeat_mapping(record, *, access):
+def _heartbeat_snapshot(record):
     # Include the saved time and all status fields. An older registration must
     # never borrow the heartbeat of a replacement or a newly busy instance.
-    snapshot = json.dumps(record, sort_keys=True).encode("ascii")
+    return json.dumps(record, sort_keys=True).encode("ascii")
+
+
+def _heartbeat_mapping(snapshot, *, access):
     name = "Local\\mower-heartbeat-" + hashlib.sha256(snapshot).hexdigest()
     return mmap.mmap(-1, _HEARTBEAT.size, tagname=name, access=access)
 
@@ -674,7 +677,9 @@ def _read_heartbeat(record):
     if os.name != "nt" or "heartbeat" not in record:
         return
     try:
-        with _heartbeat_mapping(record, access=mmap.ACCESS_READ) as shared:
+        with _heartbeat_mapping(
+            _heartbeat_snapshot(record), access=mmap.ACCESS_READ
+        ) as shared:
             first, second = _HEARTBEAT.unpack(shared[:])
     except OSError:
         return
@@ -906,27 +911,41 @@ class RuntimeRegistration:
                 )
             snapshot = self.record.copy()
             if heartbeat and self._heartbeat_view is not None:
-                previous = self._published
+                saved_at, published = self._published
+                # JSON types matter here. Python dict equality treats 1 as True,
+                # but the scanner and automatic update gate distinguish them.
                 if (
-                    snapshot == {**previous, "heartbeat": snapshot["heartbeat"]}
-                    and read_json(self.path) == previous
+                    _heartbeat_snapshot({**snapshot, "heartbeat": saved_at})
+                    == published
+                    and _heartbeat_snapshot(read_json(self.path)) == published
                 ):
                     stamp = snapshot["heartbeat"]
-                    self._heartbeat_view[:] = _HEARTBEAT.pack(stamp, stamp)
-                    return
+                    try:
+                        self._heartbeat_view[:] = _HEARTBEAT.pack(stamp, stamp)
+                        return
+                    except (OSError, ValueError):
+                        # A lost mapping needs a fresh file and a new view.
+                        pass
             self._close_heartbeat()
-            write_json(self.path, snapshot, sync=True)
+            # Reserve the writable mapping before a concurrent scan can see
+            # the new file and create the same mapping with read-only access.
             if os.name == "nt" and (
                 snapshot["kind"] != "instance" or snapshot["ready"]
             ):
                 try:
+                    published = _heartbeat_snapshot(snapshot)
                     self._heartbeat_view = _heartbeat_mapping(
-                        snapshot, access=mmap.ACCESS_WRITE
+                        published, access=mmap.ACCESS_WRITE
                     )
-                    self._published = snapshot
+                    self._published = snapshot["heartbeat"], published
                 except OSError:
                     # The file remains authoritative when shared memory is unavailable.
                     pass
+            try:
+                write_json(self.path, snapshot, sync=True)
+            except BaseException:
+                self._close_heartbeat()
+                raise
 
     def _heartbeat(self):
         while not self.closed.wait(1):

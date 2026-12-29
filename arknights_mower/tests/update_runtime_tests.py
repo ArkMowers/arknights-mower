@@ -907,6 +907,45 @@ class WindowsRegistrationHeartbeatTests(unittest.TestCase):
         self.tick(125.0)
         self.assertTrue(runtime.automatic_update_idle(self.scan()))
 
+    def test_type_only_edit_is_repaired_before_renewing_idle(self):
+        path = self.registration.path
+        saved = runtime.read_json(path)
+        runtime.write_json(path, {**saved, "idle": 1})
+        self.tick(110.0)
+        self.assertIs(runtime.read_json(path)["idle"], True)
+        self.assertTrue(runtime.automatic_update_idle(self.scan()))
+        self.tick(120.0)
+        self.assertEqual(runtime.read_json(path)["heartbeat"], 110)
+        self.assertEqual(self.scan()[0]["heartbeat"], 120)
+
+    def test_lost_mapping_falls_back_to_file_then_resumes_sharing(self):
+        self.registration._heartbeat_view.close()
+        self.tick(110.0)
+        self.assertEqual(runtime.read_json(self.registration.path)["heartbeat"], 110)
+        self.tick(120.0)
+        self.assertEqual(runtime.read_json(self.registration.path)["heartbeat"], 110)
+        self.assertEqual(self.scan()[0]["heartbeat"], 120)
+
+    def test_reader_at_publication_cannot_claim_the_mapping_before_the_writer(self):
+        write = runtime.write_json
+
+        def publish_and_scan(path, record, **options):
+            write(path, record, **options)
+            # Hold the reader open across the return to the publisher.
+            self.enterContext(
+                runtime._heartbeat_mapping(
+                    runtime._heartbeat_snapshot(runtime.read_json(path)),
+                    access=runtime.mmap.ACCESS_READ,
+                )
+            )
+
+        with patch.object(runtime, "write_json", side_effect=publish_and_scan):
+            self.clock.return_value = 110.0
+            self.registration.publish()
+        self.tick(120.0)
+        self.assertEqual(runtime.read_json(self.registration.path)["heartbeat"], 110)
+        self.assertEqual(self.scan()[0]["heartbeat"], 120)
+
     def test_failed_change_does_not_renew_idle_and_next_heartbeat_retries(self):
         self.tick(110.0)
         self.registration.idle = lambda: False
@@ -916,6 +955,7 @@ class WindowsRegistrationHeartbeatTests(unittest.TestCase):
             self.assertRaises(OSError),
         ):
             self.registration.publish(heartbeat=True)
+        self.assertIsNone(self.registration._heartbeat_view)
         self.assertTrue(runtime.read_json(self.registration.path)["idle"])
         self.assertFalse(runtime.automatic_update_idle(self.scan()))
         self.tick(121.0)
