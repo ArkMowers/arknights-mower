@@ -1,5 +1,6 @@
-"""Tests for the macOS .app bundle structural check (no macOS tools required)."""
+"""Tests for the macOS .app bundle structural check and native manager launcher."""
 
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -8,6 +9,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import check_macos_app  # noqa: E402
+from build_macos_manager import build_manager_launcher  # noqa: E402
+
+
+@unittest.skipUnless(sys.platform == "darwin", "requires the macOS SDK")
+class ManagerLauncherTests(unittest.TestCase):
+    def test_launcher_targets_macos_11_on_newer_build_hosts(self):
+        with tempfile.TemporaryDirectory() as dist:
+            build_manager_launcher(dist)
+            binary = Path(dist) / "manager.app/Contents/MacOS/manager"
+            commands = subprocess.check_output(
+                ["otool", "-l", binary], text=True, timeout=30
+            )
+            self.assertRegex(commands, r"\bminos\s+11\.0\b")
 
 
 class FakeResult:

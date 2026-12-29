@@ -31,6 +31,8 @@ def build_manager_launcher(dist):
         [
             "clang",
             "-Os",
+            "-mmacosx-version-min=11.0",
+            "-fobjc-arc",
             "-framework",
             "Cocoa",
             str(root / "scripts/macos_manager.m"),

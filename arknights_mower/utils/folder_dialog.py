@@ -165,7 +165,14 @@ def choose_macos_directory(directory, title, *, simulator=False):
             if simulator:
                 # Cocoa treats application bundles as files in the open panel.
                 panel.setTreatsFilePackagesAsDirectories_(False)
-                panel.setAllowedFileTypes_(["app"])
+                try:
+                    from UniformTypeIdentifiers import UTTypeApplicationBundle
+
+                    set_types = panel.setAllowedContentTypes_
+                except (ImportError, AttributeError):
+                    panel.setAllowedFileTypes_(["app"])
+                else:
+                    set_types([UTTypeApplicationBundle])
                 if directory and Path(directory).suffix.lower() == ".app":
                     initial = str(Path(directory).parent)
                 if not initial or not Path(initial).is_dir():
