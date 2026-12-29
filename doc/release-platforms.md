@@ -167,11 +167,12 @@ Release 任务在全部平台构建成功后附加五个 Mower 产物，并生�
   等待实例登记为就绪且对应端口的主窗口可见，并核对 HTTP 首页内容与包内 `index.html` 一致。
   启动画面或托盘等桌面子进程在检查期间抛出未处理异常时，构建失败。
 - macOS spec 显式收集 pywebview Cocoa 后端依赖和当前 wheel 中存在的
-  onnxruntime 动态库，并将主程序与多开管理器放入 `.app/Contents/MacOS`。
-  构建任务分别检查多开管理器与主程序 GUI，并通过 `MOWER_DATA_DIR` 将冒烟产生的
-  配置、日志和数据库隔离到 runner 临时目录。冒烟后再次检查应用目录结构、
-  Mach-O 架构、外部动态库和 ad-hoc 签名，最后生成包含 `.app` 与
-  `Applications` 快捷方式的压缩 DMG。
+  onnxruntime 动态库。DMG 包含 `mower.app`、`manager.app` 和 `Applications` 快捷方式。
+  单实例只需安装并打开 `mower.app`。使用多开管理器时，将两个应用一起复制到同一目录，
+  保留文件名并打开 `manager.app`。它启动同目录下 `mower.app/Contents/MacOS/manager`，
+  因此更新 `mower.app` 时也会更新管理器。
+  构建任务检查两个应用的默认入口，分别启动并通过 `MOWER_DATA_DIR` 将配置、日志和数据库
+  隔离到 runner 临时目录，随后检查目录结构、Mach-O 架构、外部动态库和 ad-hoc 签名。
 
 任意架构、动态库或冒烟检查失败时，对应构建任务失败，Release 任务不会执行。
 PyInstaller 只在 Windows 使用 UPX；Linux 不执行 UPX 压缩，macOS spec 也显式
