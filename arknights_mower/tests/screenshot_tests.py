@@ -1243,8 +1243,12 @@ class ScreenshotTests(unittest.TestCase):
         while not (archive / "event.json").exists() and time.monotonic() < deadline:
             Event().wait(0.005)
         self.assertTrue((archive / "event.json").exists())
-        self.assertFalse((archive / Path(filename).name).exists())
-        self.assertLessEqual(self.store._archive_bytes, 1024**2)
+        with self.store._archive_lock:
+            self.assertFalse((archive / Path(filename).name).exists())
+            self.assertLessEqual(self.store._archive_bytes, 1024**2)
+        stats = self.store.stats()
+        self.assertEqual(stats["history_written_bytes"], 0)
+        self.assertEqual(stats["history_linked_bytes"], 0)
 
     def test_archive_limit_discards_frame_if_manifest_cannot_fit(self):
         self.retention = 0
