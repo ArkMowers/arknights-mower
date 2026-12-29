@@ -13,6 +13,12 @@ pub struct Beds {
     dirty: u64,
 }
 
+fn prefix_mask(len: usize) -> u64 {
+    // The full column can use every bit of the mask.
+    debug_assert!(len <= u64::BITS as usize);
+    ((1u128 << len) - 1) as u64
+}
+
 impl Beds {
     pub(super) fn dirty(&self) -> u64 {
         self.dirty
@@ -27,7 +33,7 @@ impl Beds {
         self.dirty &= !(1 << index);
     }
     pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, Bed> {
-        self.dirty = (1 << self.len()) - 1;
+        self.dirty = prefix_mask(self.len());
         self.entries.iter_mut()
     }
 }
@@ -35,7 +41,7 @@ impl Beds {
 impl From<Vec<Bed>> for Beds {
     fn from(entries: Vec<Bed>) -> Self {
         Self {
-            dirty: (1 << entries.len()) - 1,
+            dirty: prefix_mask(entries.len()),
             entries: entries.into(),
         }
     }
@@ -70,7 +76,7 @@ impl IndexMut<usize> for Beds {
 
 impl IndexMut<RangeTo<usize>> for Beds {
     fn index_mut(&mut self, range: RangeTo<usize>) -> &mut [Bed] {
-        self.dirty |= (1 << range.end) - 1;
+        self.dirty |= prefix_mask(range.end);
         &mut self.entries[range]
     }
 }

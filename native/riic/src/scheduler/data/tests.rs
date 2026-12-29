@@ -11,6 +11,23 @@ fn all_positions_roundtrip_through_the_preview_column() {
 }
 
 #[test]
+fn bed_marks_cover_the_entire_mask_and_only_the_mutated_prefix() {
+    let d = Data::new(Arc::new(fixture("21trade-3proviso").unwrap()));
+    let mut beds = Beds::from(vec![d.beds[0]; u64::BITS as usize]);
+    assert_eq!(beds.dirty(), u64::MAX);
+    beds.settled();
+    beds[..0].fill(d.beds[0]);
+    assert_eq!(beds.dirty(), 0);
+    beds[..3].fill(d.beds[0]);
+    assert_eq!(beds.dirty(), 0b111);
+    beds[..64].fill(d.beds[0]);
+    assert_eq!(beds.dirty(), u64::MAX);
+    beds.settled();
+    beds.iter_mut().for_each(Bed::reset);
+    assert_eq!(beds.dirty(), u64::MAX);
+}
+
+#[test]
 fn bed_index_keeps_the_first_eligible_binding_in_dorm_order() {
     for name in ["21trade-3proviso", "342-smoke-aroma"] {
         let mut d = Data::new(Arc::new(fixture(name).unwrap()));

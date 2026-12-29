@@ -47,11 +47,11 @@ pub(super) struct Lane {
 }
 
 impl Lane {
-    fn new(id: Op, rate: f64, mood: f64) -> Self {
+    fn new(id: Op, rate: f64, work: f64, mood: f64) -> Self {
         Self {
             id,
             rate,
-            work: f64::NAN,
+            work,
             target: mood,
             band_min: mood,
             band_max: mood,
@@ -84,15 +84,8 @@ impl Lane {
         self.band_min <= value && value <= self.band_max
     }
 
-    fn advance_target(
-        &mut self,
-        mood: f64,
-        work: f64,
-        spec: &crate::plan::Spec,
-        fia: Option<f64>,
-    ) -> f64 {
+    fn advance_target(&mut self, mood: f64, spec: &crate::plan::Spec, fia: Option<f64>) -> f64 {
         self.bound_band(mood);
-        self.work = work;
         let rate = self.rate;
         let mut next = f64::INFINITY;
         self.target = f64::INFINITY.copysign(rate);
@@ -127,7 +120,7 @@ impl Lane {
             }
         }
         if spec.high() {
-            consider(spec.shift_at(work));
+            consider(spec.shift_at(self.work));
             consider(spec.event_upper);
         }
         if let Some(level) = fia {
@@ -343,12 +336,13 @@ impl Simulation {
                         derivative(rates, id, s, rules.fia_active && self.plan.fia == id);
                 }
                 let rate = derivatives[id];
+                let work = rates.work[id];
                 if let Some(lane) = lanes.get_mut(count) {
-                    if lane.id != id || lane.rate != rate || lane.work != rates.work[id] {
-                        *lane = Lane::new(id, rate, p.mood[id]);
+                    if lane.id != id || lane.rate != rate || lane.work != work {
+                        *lane = Lane::new(id, rate, work, p.mood[id]);
                     }
                 } else {
-                    lanes.push(Lane::new(id, rate, p.mood[id]));
+                    lanes.push(Lane::new(id, rate, work, p.mood[id]));
                 }
                 count += 1;
             }
@@ -365,7 +359,6 @@ impl Simulation {
             if dt <= EPS {
                 dt = lane.advance_target(
                     m,
-                    rates.work[id],
                     &rules.workers[id],
                     rules
                         .fia_targets
@@ -568,6 +561,41 @@ mod tests {
     use crate::plan::tests::fixture;
 
     #[test]
+    fn a_stationary_lane_keeps_its_work_rate_until_the_slot_is_active() {
+        let plan = std::sync::Arc::new(fixture("21trade-3proviso").unwrap());
+        let mut sim = Simulation::new(plan, Detail::Score).unwrap();
+        let id = sim.data.rules.primary[0];
+        let s = sim
+            .data
+            .beds
+            .iter()
+            .find(|b| sim.data.rules.primary[b.position] == FREE)
+            .unwrap()
+            .position;
+        // After a rule change the physical occupant can precede activation
+        // of the new recovery slot.
+        sim.physical.board.slots[0] = NONE;
+        sim.physical.board.slots[s] = id;
+        sim.physical.positions[id] = s;
+        sim.physical.mood[id] = 12.;
+        for active in [false, false, true] {
+            if active {
+                sim.physical.bed_mask |= 1 << s;
+            }
+            sim.physical.revision += 1;
+            sim.next_energy(None);
+            let lane = sim
+                .integrator
+                .lanes
+                .iter()
+                .find(|lane| lane.id == id)
+                .unwrap();
+            assert_eq!(lane.work, sim.skills.current_rates().work[id]);
+            assert_eq!(lane.rate > 0., active);
+        }
+    }
+
+    #[test]
     fn skipped_band_comparisons_are_exact_at_the_limits_and_thresholds() {
         let mut values: Vec<_> = (0..=96).map(|v| f64::from(v) / 4.).collect();
         for t in [0.].into_iter().chain(THRESHOLDS).chain([24.]) {
@@ -578,7 +606,7 @@ mod tests {
         }
         for rate in [-4., -1., -0., 0., 1., 4.] {
             for &start in &values {
-                let mut lane = Lane::new(0, rate, start);
+                let mut lane = Lane::new(0, rate, 0., start);
                 lane.bound_band(start);
                 for &end in &values {
                     if lane.same_band(end) {
@@ -679,7 +707,7 @@ mod tests {
                 let center = t + delta;
                 for mood in [center.next_down(), center, center.next_up()] {
                     for rate in [-4.7, -2., -1., -0.05, 0.05, 1., 2., 4.7] {
-                        let mut lane = Lane::new(0, rate, mood);
+                        let mut lane = Lane::new(0, rate, 1.25, mood);
                         for step in [0., 1e-12, 1e-9, EPS, 2. * EPS, 0.5, 1., 4., 12.] {
                             let mood = mood + step * rate;
                             let mut reference = f64::INFINITY;
@@ -693,7 +721,7 @@ mod tests {
                             }
                             let mut best = (lane.target - mood) / rate;
                             if best <= EPS {
-                                best = lane.advance_target(mood, 1.25, spec, Some(14.3));
+                                best = lane.advance_target(mood, spec, Some(14.3));
                             }
                             assert_eq!(
                                 best.to_bits(),
