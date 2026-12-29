@@ -749,7 +749,7 @@ class HTTPRangeReader(io.RawIOBase):
         # Request exception messages may include the entire signed URL.
         detail = (
             f"HTTP {error.response.status_code}"
-            if error.response is not None
+            if isinstance(error, requests.HTTPError) and error.response is not None
             else type(error).__name__
         )
         return MaaUpdateError(f"{message}：{detail}")
@@ -760,7 +760,7 @@ class HTTPRangeReader(io.RawIOBase):
             raise MaaUpdateError(
                 "MAA 下载服务器未响应 Range 请求，已停止以避免下载完整 Windows 包"
             )
-        content_range = response.headers.get("Content-Range", "")
+        content_range = response.headers.get("Content-Range", "").strip(" \t")
         try:
             length = int(content_range.partition("/")[2])
         except ValueError:

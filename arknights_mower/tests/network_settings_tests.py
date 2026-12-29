@@ -1058,6 +1058,37 @@ class GithubTokenTests(ProxySettingsBase):
         )
         self.assertFalse((self.folder / "resource").exists())
 
+    def test_maa_zip_accepts_outer_whitespace_in_content_range(self):
+        self.token_settings()
+        url = "https://github.com/owner/repo/releases/download/v1/win-arm64.zip"
+        probe, block = requests.Response(), requests.Response()
+        for response, body in ((probe, b"a"), (block, b"abc")):
+            response.url = url
+            response.status_code = 206
+            response.raw = io.BytesIO(body)
+        probe.headers["Content-Range"] = " bytes 0-0/3\t"
+        block.headers["Content-Range"] = "\tbytes 0-2/3 "
+        client = Mock()
+        client.get.side_effect = [probe, block]
+        with HTTPRangeReader(url, client) as reader:
+            self.assertEqual(reader.length, 3)
+            self.assertEqual(reader.read(), b"abc")
+
+    def test_maa_zip_reports_redirect_limit_without_echoing_url(self):
+        self.token_settings()
+        response = requests.Response()
+        response.status_code = 302
+        response.url = "https://objects.githubusercontent.com/asset?signature=fixture"
+        client = Mock()
+        client.get.side_effect = requests.TooManyRedirects(
+            response.url, response=response
+        )
+        with self.assertRaises(MaaUpdateError) as caught:
+            HTTPRangeReader("https://github.com/owner/repo/file.zip", client)
+        self.assertIn("TooManyRedirects", str(caught.exception))
+        self.assertNotIn("302", str(caught.exception))
+        self.assertNotIn("signature", str(caught.exception))
+
     def test_maa_zip_rejects_bad_probes_without_reading_body_or_echoing_url(self):
         self.token_settings()
         for status, content_range in (
