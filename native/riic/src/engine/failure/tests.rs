@@ -46,6 +46,33 @@ fn recover(sim: &mut Simulation, n: Op) {
 }
 
 #[test]
+fn a_later_resource_wait_ignores_the_previous_room_retry() {
+    let mut sim = simulation();
+    let mut t = ordinary(&sim);
+    let primary = t.plan.get(0);
+    sim.retain_arrangement(
+        &mut t,
+        CENTRAL,
+        &RoomError::Confirmation("room changed".into()),
+    );
+    sim.data.obs_mut(primary).stamp = Some(1);
+    assert!(sim.resume_failures());
+    let mut next = sim.queue[0].clone();
+    assert_eq!(next.retry_room, Some(CENTRAL));
+    sim.retain(
+        &mut next,
+        "waiting for cover",
+        vec![CENTRAL],
+        vec![primary],
+        true,
+    );
+    assert!(!sim.resume_failures());
+    sim.data.obs_mut(primary).stamp = Some(2);
+    assert!(sim.resume_failures());
+    assert_eq!((sim.queue[0].id, sim.queue[0].time), (t.id, t.time));
+}
+
+#[test]
 fn arrangement_keeps_remaining_work_and_allows_unrelated_dispatch() {
     let mut sim = simulation();
     let mut t = ordinary(&sim);

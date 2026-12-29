@@ -361,33 +361,39 @@ impl Simulation {
         &mut self,
         t: &mut Task,
         reason: &str,
-        mut rooms: Vec<Room>,
+        rooms: Vec<Room>,
         names: Vec<Op>,
         resource: bool,
     ) {
-        if rooms.is_empty() {
-            rooms.extend(t.plan.rows().map(|(r, _)| r));
+        self.retain_failure(
+            t,
+            Failure {
+                reason: reason.into(),
+                rooms,
+                names,
+                resource,
+                ..Default::default()
+            },
+        );
+    }
+
+    fn retain_failure(&mut self, t: &mut Task, mut failure: Failure) {
+        if failure.rooms.is_empty() {
+            failure.rooms.extend(t.plan.rows().map(|(r, _)| r));
         }
         let retention = t
             .retention_wait
             .as_ref()
             .map(|ns| Arc::new(self.retention_evidence(t, ns)));
-        let evidence = retention
-            .is_none()
-            .then(|| Box::new(Evidence::capture(self, t, &rooms, &names)));
-        t.failure = Some(Arc::new(Failure {
-            reason: reason.into(),
-            resource,
-            rooms,
-            names,
-            snapshot: Some(Snapshot {
-                plan: t.plan.clone(),
-                metadata: t.metadata.clone(),
-                retention,
-                evidence,
-            }),
-            ..Default::default()
-        }));
+        let evidence = (retention.is_none() && failure.free_selection.is_none())
+            .then(|| Box::new(Evidence::capture(self, t, &failure.rooms, &failure.names)));
+        failure.snapshot = Some(Snapshot {
+            plan: t.plan.clone(),
+            metadata: t.metadata.clone(),
+            retention,
+            evidence,
+        });
+        t.failure = Some(Arc::new(failure));
         if let Some(original) = self.queue.iter_mut().find(|q| q.id == t.id) {
             *original = t.clone();
         } else {
@@ -413,12 +419,16 @@ impl Simulation {
         if !rooms.contains(&failed_room) {
             rooms.push(failed_room)
         }
-        self.retain(
+        let free_selection = matches!(error, RoomError::EmptyFreePool(_)).then_some(failed_room);
+        self.retain_failure(
             t,
-            &error.message(),
-            rooms,
-            vec![],
-            matches!(error, RoomError::EmptyFreePool(_)),
+            Failure {
+                rooms,
+                resource: free_selection.is_some(),
+                free_selection,
+                reason: error.message(),
+                ..Default::default()
+            },
         );
     }
 
@@ -470,12 +480,12 @@ impl Simulation {
         let saved = f.snapshot.as_ref().unwrap();
         if t.plan == saved.plan && t.metadata == saved.metadata {
             match (
-                t.retry_room,
+                f.free_selection,
                 &t.retention_wait,
                 &saved.retention,
                 &saved.evidence,
             ) {
-                (Some(room), _, _, _) if f.resource => {
+                (Some(room), _, _, _) => {
                     if !self.free_selection_ready(t, room) {
                         return false;
                     }

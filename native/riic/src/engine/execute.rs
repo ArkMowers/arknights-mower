@@ -245,7 +245,6 @@ impl Simulation {
                         if retained && (attempt >= 3 || urgent) {
                             self.messages.add("mower-task-exception", error.message());
                             self.retain_arrangement(t, r, &error);
-                            self.runtime.flags.skip();
                             self.runtime.detail_room = None;
                             return Ok(false);
                         }

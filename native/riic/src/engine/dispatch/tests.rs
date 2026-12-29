@@ -169,3 +169,44 @@ fn failed_room_yields_dispatch_and_resumes_only_after_a_relevant_read() {
     assert_eq!(sim.physical.positions[central], slot(CENTRAL, 0));
     assert!(!sim.queue.iter().any(|t| t.id == blocked.id));
 }
+
+#[test]
+fn deferred_room_does_not_finish_the_dispatch_pass() {
+    let plan = Engine::load_game_data(&[]).unwrap().compile(
+        json!({"plan1":{
+          "room_3_3":{"name":"发电站","plans":[]},
+          "central":{"plans":[{"agent":"芬","replacement":["香草"]},{"agent":"克洛丝","replacement":["米格鲁"]}]},
+          "meeting":{"plans":[{"agent":"夜刀","replacement":["翎羽"]}]},
+          "dormitory_1":{"plans":[{"agent":"Free"}]}
+        }}),
+        json!({"operatorMode":"maximum","warmupDays":0,"sampleDays":1,"expectationMode":false,
+          "fixedSeed":42,"seed":42,"weightMode":"custom","inventorySource":"manual"})
+    ).unwrap();
+    let mut sim = Simulation::new(plan, Detail::Score).unwrap();
+    sim.observe_initial();
+    sim.runtime.initial_pending = false;
+    let seat = slot(MEETING, 0);
+    let original = sim.data.rules.primary[seat];
+    let cover = sim.data.replacements(original)[0];
+    sim.data.set_position(original, NONE);
+    sim.data.set_position(cover, seat);
+    sim.physical.confirm(&sim.data, MEETING, &mut [cover]);
+    let mut waiting = Task::new(T::Correction, -2 * SECOND);
+    waiting.started = true;
+    waiting.backup_active = true;
+    let first = sim.data.rules.primary[slot(CENTRAL, 0)];
+    waiting.plan.insert(CENTRAL, [CURRENT, first]);
+    let mut ready = Task::new(T::On, -SECOND);
+    ready.plan.set(seat, original, 1);
+    ready.started = true;
+    sim.queue = vec![waiting.clone(), ready.clone()];
+    sim.settle().unwrap();
+    // The return releases a cover for the original vacant position.
+    // Its selection can resume without inventing another deadline.
+    let held = sim.queue.iter().find(|q| q.id == waiting.id).unwrap();
+    assert!(held.retained && held.failure.is_none());
+    assert_eq!(held.retry_due, Some(waiting.time));
+    assert_eq!(held.time, waiting.time);
+    assert!(!sim.queue.iter().any(|q| q.id == ready.id));
+    assert_eq!(sim.physical.positions[original], seat);
+}

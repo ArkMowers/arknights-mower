@@ -324,13 +324,19 @@ impl Simulation {
             };
             skip
         } else {
-            self.execute(t).map_err(|s| {
+            let skip = self.execute(t).map_err(|s| {
                 if t.kind == T::Release && s.starts_with("组员尚未") {
                     Preview::Resource(s, vec![])
                 } else {
                     Preview::Invalid(s)
                 }
-            })?
+            })?;
+            // A retained room cannot end this dispatch pass while another
+            // task is ready. Only the actual selection attempts cost time.
+            if t.failure.is_some() {
+                return Ok(None);
+            }
+            skip
         };
         Ok(Some((skip, noop)))
     }

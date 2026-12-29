@@ -104,6 +104,7 @@ impl T {
 pub struct Failure {
     pub snapshot: Option<crate::engine::failure::Snapshot>,
     pub resource: bool,
+    pub free_selection: Option<Room>,
     pub reason: String,
     pub rooms: Vec<Room>,
     pub names: Vec<Op>,
