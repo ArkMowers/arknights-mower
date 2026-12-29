@@ -95,10 +95,10 @@ it.each([undefined, 'custom-dist'])(
       write(file, 'fixture')
     const output = path.join(root, outDir ?? 'dist')
     const options = { build: outDir ? { outDir } : {}, plugins: [relayBuildMetadata(project)] }
-    function publishedId() {
+    function publishedId(engine) {
       const { build } = JSON.parse(text(output, 'relay-ui.json'))
       expect(text(output, 'index.html')).toContain(`name="mower-relay-build" content="${build}"`)
-      expect(build).toBe(relayBuildId(project))
+      expect(build).toBe(relayBuildId(project, engine))
       return build
     }
     await runBuild(root, options)
@@ -108,8 +108,6 @@ it.each([undefined, 'custom-dist'])(
     expect(relayBuildId(project, accelerated.engine)).toBe(original)
     const legacyId = relayBuildId(project, legacy.engine)
     expect(legacyId).not.toBe(original)
-    await runBuild(root, { ...options, plugins: [relayBuildMetadata(project, legacy.engine)] })
-    expect(JSON.parse(text(output, 'relay-ui.json')).build).toBe(legacyId)
     write('../native/riic/src/lib.rs', 'fn run() {}\r\n')
     const wasmSource = relayBuildId(project)
     expect(wasmSource).not.toBe(original)
@@ -168,8 +166,9 @@ it.each([undefined, 'custom-dist'])(
     expect(scripts).toContain('worker-version-a')
     expect(scripts).not.toContain('version-b')
     expect(text(output, 'settings.json')).toBe('{"state":2}')
-    await runBuild(root, options)
-    expect(publishedId()).not.toBe(compiledId)
+    expect(relayBuildId(project)).not.toBe(compiledId)
+    await runBuild(root, { ...options, plugins: [relayBuildMetadata(project, legacy.engine)] })
+    expect(publishedId(legacy.engine)).not.toBe(compiledId)
   }
 )
 

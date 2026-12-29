@@ -97,6 +97,8 @@ class WebRoutingTests(unittest.TestCase):
                     ) as response,
                 ):
                     self.assertEqual(response.status_code, 200)
+                    if path.endswith(".wasm"):
+                        self.assertEqual(response.mimetype, "application/wasm")
                     self.assertEqual(response.cache_control.max_age, 31536000)
                     self.assertTrue(response.cache_control.immutable)
                     self.assertIn("Accept-Encoding", response.vary)
