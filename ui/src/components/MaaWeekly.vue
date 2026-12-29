@@ -65,6 +65,21 @@ onBeforeUnmount(() => {
   activityRequest += 1
 })
 
+async function loadOrundumEfficiency(request, options) {
+  if (!options.some((option) => !option.preloaded && option.materials?.length)) return
+  try {
+    const { data } = await axios.get(`${import.meta.env.VITE_HTTP_URL}/stage/orundum-efficiency`)
+    if (request !== activityRequest) return
+    latestActivityOptions.value = options.map((option) => {
+      const rate = data?.[option.value]
+      if (option.preloaded || !Number.isFinite(rate) || rate <= 0) return option
+      return { ...option, efficiencyHint: `搓玉 ${rate} 玉/理智` }
+    })
+  } catch {
+    // 效率数据不可用时保留已加载的本地关卡和库存。
+  }
+}
+
 async function loadLatestActivityStages() {
   const request = ++activityRequest
   activityLoading.value = true
@@ -73,6 +88,7 @@ async function loadLatestActivityStages() {
     const response = await axios.get(`${import.meta.env.VITE_HTTP_URL}/stage/latest-activity`)
     if (request !== activityRequest) return
     latestActivityOptions.value = Array.isArray(response.data) ? response.data : []
+    void loadOrundumEfficiency(request, latestActivityOptions.value)
   } catch {
     if (request !== activityRequest) return
     latestActivityOptions.value = []
@@ -215,7 +231,8 @@ function stageIconNodes(stage) {
 function renderStageOption(option) {
   return h('span', { class: 'weekly-stage-option' }, [
     ...stageIconNodes(option.value),
-    option.label
+    option.label,
+    option.efficiencyHint && h('span', { class: 'weekly-stage-efficiency' }, option.efficiencyHint)
   ])
 }
 
@@ -224,6 +241,7 @@ function renderStageTag(plan) {
     h(
       NTag,
       {
+        ...tipProps(option.efficiencyHint),
         class: stageIcons(option.value).length ? 'weekly-stage-tag' : undefined,
         type: isToday(plan.weekday) ? 'success' : 'default',
         closable: true,
@@ -1035,6 +1053,11 @@ function cancelCopyDialogLongPress() {
 
 .weekly-stage-icon + .weekly-stage-icon {
   margin-left: -8px;
+}
+
+.weekly-stage-efficiency {
+  margin-left: 0.6em;
+  font-variant-numeric: tabular-nums;
 }
 
 .weekly-stage-option {

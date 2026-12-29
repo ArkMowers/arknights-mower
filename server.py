@@ -2236,6 +2236,16 @@ def depot_history():
     return {"snapshots": depot.读取仓库历史(depot.历史条数(request.args.get("limit")))}
 
 
+@app.route("/stage/orundum-efficiency")
+@require_token
+def stage_orundum_efficiency():
+    """单独读取当前活动的每理智合成玉产量，外部请求不阻塞本地选关。"""
+    from arknights_mower.utils.config.weekly_plan_loader import WeeklyPlanManager
+    from arknights_mower.utils.orundum_efficiency import current_efficiencies
+
+    return current_efficiencies(WeeklyPlanManager._current_server_timestamp())
+
+
 @app.route("/stage/latest-activity")
 @require_token
 def stage_latest_activity():

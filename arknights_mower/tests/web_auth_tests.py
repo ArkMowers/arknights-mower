@@ -116,6 +116,8 @@ def protected_server(monkeypatch):
         ("GET", "/item?kind=deer-fodder", "json"),
         ("GET", "/getwatermark", "json"),
         ("GET", "/facility-state", "json"),
+        ("GET", "/stage/orundum-efficiency", "json"),
+        ("HEAD", "/stage/orundum-efficiency", "json"),
         ("GET", "/stage/latest-activity", "json"),
         ("HEAD", "/stage/latest-activity", "json"),
         ("GET", "/stage/inventory-rules", "json"),
@@ -256,6 +258,18 @@ def test_current_token_reads_saved_facility_state(authenticated_request, monkeyp
     response = authenticated_request("GET", "/facility-state")
     assert (response.status_code, response.json) == (200, states)
     read_state.assert_called_once_with()
+
+
+def test_current_token_reads_orundum_efficiency(authenticated_request, monkeypatch):
+    from arknights_mower.utils import orundum_efficiency
+
+    read = Mock(return_value={"UR-5": 0.7})
+    monkeypatch.setattr(orundum_efficiency, "current_efficiencies", read)
+    path = "/stage/orundum-efficiency"
+    response = authenticated_request("GET", path)
+    assert (response.status_code, response.json) == (200, read.return_value)
+    assert authenticated_request("POST", path).status_code == 405
+    read.assert_called_once()
 
 
 def test_current_token_reads_latest_activity(

@@ -238,6 +238,7 @@ class TestSelectLatestActivityStages(unittest.TestCase):
                 options = build_options(selected, {"30023": 12})
                 self.assertEqual([opt["value"] for opt in options], expected)
                 if "UR-8" in expected:
+                    self.assertEqual(options[-1].get("preloaded", False), now < 2001)
                     label = "UR-8（预载）" if now < 2001 else "UR-8"
                     self.assertEqual(options[-1]["label"], label + ":糖组(库存:12)")
 

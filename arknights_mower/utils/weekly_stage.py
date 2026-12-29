@@ -218,7 +218,8 @@ def build_options(selected, inventory) -> list[dict]:
                 count = int(inventory.get(mat["id"], 0) or 0)
                 segments.append(f"{mat['name']}(库存:{count})")
             label += ":" + ",".join(segments)
-        options.append(
-            {"value": code, "label": label, "code": code, "materials": materials}
-        )
+        option = {"value": code, "label": label, "code": code, "materials": materials}
+        if item.get("preloaded"):
+            option["preloaded"] = True
+        options.append(option)
     return options

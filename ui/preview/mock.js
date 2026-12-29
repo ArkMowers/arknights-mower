@@ -1034,7 +1034,8 @@ export function createPreviewAdapter(data, requests = []) {
   const previewEventStages = [
     ['XS-8', '30013', '固源岩组', 42],
     ['XS-7', '30023', '糖组', 17],
-    ['XS-6', '30033', '聚酸酯组', 9]
+    ['XS-6', '30033', '聚酸酯组', 9],
+    ['XS-5', '30012', '固源岩', 28]
   ].map(([code, id, name, count]) => ({
     value: code,
     label: `${code}:${name}(库存:${count})`,
@@ -1426,6 +1427,7 @@ export function createPreviewAdapter(data, requests = []) {
         }
       },
       '/stage/latest-activity': () => clone(previewEventStages),
+      '/stage/orundum-efficiency': () => ({ 'XS-5': 0.7 }),
       '/stage/inventory-rules': () => ({
         stages: previewStageDrops.map(([code, ...names]) => ({
           value: code,
