@@ -3870,13 +3870,17 @@ def get_maa_adb_version():
 
         try:
             with device_control.configuration_lock:
-                params = (
-                    device_control.execute(
+                if device_control.active:
+                    check = device_control.execute(
                         lambda device: maa_check_params(device=device)
-                    ).unwrap()
-                    if device_control.active
-                    else maa_check_params()
-                )
+                    )
+                    if check.error is not None:
+                        message = f"MAA测试启动失败：{check.error.message}"
+                        logger.error(message, exc_info=check.error.cause)
+                        return {"status": "error", "message": message}
+                    params = check.value
+                else:
+                    params = maa_check_params()
                 preview_command = (
                     config.conf.custom_screenshot.command
                     if params.get("bridge_profile", {}).get("screenshot_backend")
