@@ -28,6 +28,10 @@ class Progress:
     drag_y: int
     scale: float
 
+    @property
+    def day_counts(self) -> tuple[int, int]:
+        return self.total_days, self.unlocked_days
+
 
 @dataclass(frozen=True)
 class Card:

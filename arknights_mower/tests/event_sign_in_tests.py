@@ -883,6 +883,48 @@ def test_lost_overlap_anchor_stops_after_one_swipe_without_claiming(activity):
     assert state.inputs == [((172, 160), "index")]
 
 
+@pytest.mark.parametrize("after_swipe", [7, 8, 9])
+def test_paging_preserves_the_initial_unlocked_day_count(
+    activity, monkeypatch, after_swipe
+):
+    solver, state, _ = activity
+    state.states = ["claimed"] * 7 + ["available", "locked", "locked"]
+    detect = sign_in.detect_progress
+
+    def observe(image):
+        state.unlocked_days = after_swipe if state.swipes else 8
+        return detect(image)
+
+    monkeypatch.setattr(sign_in, "detect_progress", observe)
+
+    assert solver.run() is (after_swipe == 8)
+    assert state.claimed == ([8] if after_swipe == 8 else [])
+    assert len(state.swipes) == (2 if after_swipe == 8 else 1)
+
+
+@pytest.mark.parametrize(
+    "positions,complete",
+    [
+        ((0.0, 0.5, 0.25), False),
+        ((0.0, None, 0.0), False),
+        ((0.0, 0.5, 1.0), True),
+        ((None, None, None), True),
+    ],
+)
+def test_forward_paging_cannot_ignore_a_reversed_scrollbar(
+    activity, monkeypatch, positions, complete
+):
+    solver, state, _ = activity
+    state.states = ["claimed"] * 7 + ["available", "locked", "locked"]
+    monkeypatch.setattr(
+        sign_in, "get_scrollbar_position", lambda *_: positions[len(state.swipes)]
+    )
+
+    assert solver.run() is complete
+    assert state.claimed == ([8] if complete else [])
+    assert len(state.swipes) == 2
+
+
 def test_transient_card_ocr_can_recover_before_any_swipe(activity):
     solver, state, _ = activity
     state.day_script = [

@@ -105,7 +105,7 @@ def test_seek_left_uses_scrollbar_when_claimed_rewards_look_identical(
 
     solver = object.__new__(EventSignInSolver)
     solver.deadline = time.monotonic() + 180
-    solver.activity_days = 7
+    solver.activity_days = (7, 5)
     solver.recog = SimpleNamespace(
         img=frame("seven_day_identical_rewards_right_20261116"),
         check_announcement=lambda: (1870, 152),
@@ -715,7 +715,7 @@ def test_real_claimed_four_day_prefix_can_be_rechecked_without_reward_clicks(
 
     solver = object.__new__(EventSignInSolver)
     solver.deadline = time.monotonic() + 180
-    solver.activity_days = 7
+    solver.activity_days = (7, 4)
     solver.claimed_days = set()
     solver.attempted_days = set()
     solver.swipe_noinertia = Mock()
@@ -762,7 +762,7 @@ def test_clipped_receipt_does_not_relabel_cards_when_paging_toward_day_one(
 
     solver = object.__new__(EventSignInSolver)
     solver.deadline = time.monotonic() + 180
-    solver.activity_days = 10
+    solver.activity_days = (10, 8)
     solver.swipe_noinertia = Mock()
     solver.sleep = Mock()
     monkeypatch.setattr(config, "stop_mower", Event())
@@ -803,7 +803,7 @@ def test_real_claimed_six_day_prefix_keeps_overlap_despite_card_crop_rounding(
 
     solver = object.__new__(sign_in.EventSignInSolver)
     solver.deadline = time.monotonic() + 180
-    solver.activity_days = 7
+    solver.activity_days = (7, 6)
     solver.claimed_days = set()
     solver.attempted_days = set()
     solver.swipe_noinertia = Mock()
