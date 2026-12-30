@@ -160,11 +160,17 @@ def test_grayscale_conversion_only_reads_the_existing_name_strips(
     convert = cv2.cvtColor
 
     def record(image, code, *args, **kwargs):
-        if code == cv2.COLOR_RGB2GRAY:
-            converted.append(image.shape)
+        if code in (cv2.COLOR_RGB2GRAY, cv2.COLOR_RGB2HSV):
+            converted.append((code, image.shape))
         return convert(image, code, *args, **kwargs)
 
     monkeypatch.setattr(recognition, "_match_name_template", template_fingerprint)
     monkeypatch.setattr(cv2, "cvtColor", record)
     recognition.operator_list(frame, full_scan=full_scan)
-    assert converted == [(32, 1320 if full_scan else 1260, 3)] * 3
+    width = 1320 if full_scan else 1260
+    assert converted == [
+        (cv2.COLOR_RGB2HSV, (1, width, 3)),
+        (cv2.COLOR_RGB2GRAY, (1, width, 3)),
+        (cv2.COLOR_RGB2GRAY, (32, width, 3)),
+        (cv2.COLOR_RGB2GRAY, (32, width, 3)),
+    ]

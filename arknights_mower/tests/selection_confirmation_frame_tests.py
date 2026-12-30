@@ -16,6 +16,7 @@ from arknights_mower.tests.trade_restore_selection_tests import (
     selection_modules as selection_modules,
 )
 from arknights_mower.utils import config, recognize
+from arknights_mower.utils.scene import Scene
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
@@ -73,6 +74,67 @@ def choose(solver, **options):
     return solver.choose_agent(
         ORIGINAL.copy(), ROOM, fresh_room_entry=True, dorm_mood_candidates=[], **options
     )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "current",
+        "stale",
+        "changed",
+        "low_fps",
+        "run_order",
+        "no_slot",
+        "focus",
+        "incomplete",
+    ],
+)
+def test_departing_worker_requires_current_numbered_entry_page(
+    selection, selection_modules, monkeypatch, case
+):
+    solver = selection
+    _, schedule = selection_modules
+    # 房间缓存的排列和屏幕不同，撤下蕾缪安必须用姓名对应的第二列上方卡片。
+    solver.op_data.get_current_room = lambda *_: list(reversed(ORIGINAL))
+    target = ORIGINAL[:2] + ["但书"]
+    solver.task.plan[ROOM] = target.copy()
+    if case == "incomplete":
+        img = load_frame("cancel_missed")
+        capture = solver.device.screencap.side_effect
+        solver.device.screencap.side_effect = [
+            (None, img, cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)),
+            capture(),
+        ]
+    assert solver.scene() == Scene.INFRA_ARRANGE_ORDER
+    if case == "stale":
+        schedule.datetime.elapsed = timedelta(
+            milliseconds=solver.performance_profile.screenshot_interval
+        )
+    elif case == "changed":
+        solver._prepare_named_station_filter.side_effect = solver.recog.update
+    elif case == "low_fps":
+        monkeypatch.setattr(config, "conf", config.Conf(performance_mode="low"))
+    elif case == "run_order":
+        solver.task.type = TaskTypes.RUN_ORDER
+    elif case == "no_slot":
+        monkeypatch.setattr(schedule, "selection_slot", lambda *_: None)
+    elif case == "focus":
+        solver.device.check_current_focus.side_effect = [True, False, False]
+
+    class FirstTap(Exception):
+        pass
+
+    solver.tap.side_effect = FirstTap
+    with pytest.raises(FirstTap):
+        solver.choose_agent(
+            target, ROOM, fresh_room_entry=True, dorm_mood_candidates=[]
+        )
+    assert solver.tap.call_args.args[0] == ((847, 488), (1036, 520))
+    if case == "current":
+        assert solver.device.screencap.call_count == 1
+        assert solver.recog._matcher is None
+    else:
+        assert solver.device.screencap.call_count >= 2
 
 
 def test_first_confirmation_reuses_only_the_final_verified_roster(selection):

@@ -6,6 +6,48 @@ import numpy as np
 from arknights_mower.utils.image import loadres
 
 
+def _matches_at(img, template, x, y, *, error, score):
+    h, w = template.shape[:2]
+    region = img[y : y + h, x : x + w]
+    if (
+        region.shape != template.shape
+        or cv2.norm(region, template, cv2.NORM_L1) > error * template.size
+    ):
+        return False
+    return cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED).item() >= score
+
+
+def stationary_selection_buttons(img):
+    """同时保留侧栏两端的命中，避免把移动中的按钮当成静止。"""
+    if not isinstance(img, np.ndarray) or img.shape != (1080, 1920, 3):
+        return ()
+    buttons = []
+    for resource, y, positions in (
+        ("confirm_blue", 990, (1609, 1724)),
+        ("confirm_train", 997, (1554, 1669)),
+    ):
+        template = loadres(resource)
+        for x in positions:
+            if _matches_at(img, template, x, y, error=12, score=0.95):
+                buttons.append((resource, x, y))
+    return tuple(buttons)
+
+
+def stationary_selection_confirm(img):
+    """普通选人页的左上标题和唯一蓝色确认按钮须同时到位。"""
+    if not isinstance(img, np.ndarray) or img.shape != (1080, 1920, 3):
+        return None
+    title = loadres("arrange_order_options_scene")
+    if not _matches_at(img, title, 207, 6, error=6, score=0.99):
+        return None
+    buttons = stationary_selection_buttons(img)
+    if len(buttons) == 1 and buttons[0][0] == "confirm_blue":
+        _, x, y = buttons[0]
+        h, w = loadres("confirm_blue").shape[:2]
+        return (x, y), (x + w, y + h)
+    return None
+
+
 def room_shows_two_slots(img) -> bool:
     """在入住详情的同一行核对“进驻人数”和分母“/2”。"""
     if not isinstance(img, np.ndarray) or img.shape != (1080, 1920, 3):

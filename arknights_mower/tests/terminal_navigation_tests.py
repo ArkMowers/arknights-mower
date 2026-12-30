@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 import pytest
 
+from arknights_mower.utils import recognize
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.image import loadres
 from arknights_mower.utils.recognize import RecognizeError, Recognizer
@@ -38,6 +39,71 @@ def test_terminal_scene_uses_visible_home_tab_without_full_search(
     assert getattr(reader, method)() == Scene.TERMINAL_MAIN
     assert call("terminal_main") not in reader.find.call_args_list
     terminal_solver.device.screencap.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "fixture", ["depot_all_20261018.jpg", "selection/dorm4_mood_20261123.jpg"]
+)
+def test_unrelated_scenes_skip_full_resolution_search(terminal_solver, fixture):
+    reader = Recognizer(
+        terminal_solver.device, (FIXTURES.parent / fixture).read_bytes()
+    )
+    assert reader.find("terminal_main") is None
+    reader.find = Mock(wraps=reader.find)
+
+    assert not reader._is_terminal_main()
+    reader.find.assert_not_called()
+
+
+@pytest.mark.parametrize("x", [0, 321])
+@pytest.mark.parametrize("y", [0, 755])
+def test_partially_covered_tab_at_any_pixel_alignment(terminal_solver, x, y):
+    reader = terminal_solver.recog
+    frame = np.full_like(reader.gray, 210)
+    template = loadres("terminal_main", True)
+    height, width = template.shape
+    tab = frame[y : y + height, x : x + width]
+    tab[:] = template // 4 + 180
+    tab[:, :16] = np.median(tab)
+    assert 0.9 < cv2.matchTemplate(tab, template, cv2.TM_CCOEFF_NORMED)[0, 0] < 0.98
+    reader.set_frame((None, cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB), frame))
+    reader.find = Mock(wraps=reader.find)
+
+    assert reader._is_terminal_main()
+    reader.find.assert_called_once_with("terminal_main")
+
+
+def test_coarse_match_alone_does_not_confirm_terminal(terminal_solver):
+    reader = terminal_solver.recog
+    frame = np.zeros_like(reader.gray)
+    template = loadres("terminal_main", True)
+    height, width = template.shape
+    # 棋盘纹理在缩图时相互抵消，原图分数仍须达到阈值。
+    checkerboard = (np.indices(template.shape).sum(axis=0) % 2) * 127
+    frame[:height, :width] = template // 2 + checkerboard
+    reader.set_frame((None, cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB), frame))
+    reader.find = Mock(wraps=reader.find)
+
+    assert not reader._is_terminal_main()
+    reader.find.assert_called_once_with("terminal_main")
+
+
+def test_replaced_template_without_coarse_detail_uses_original_search(
+    terminal_solver, monkeypatch
+):
+    reader = terminal_solver.recog
+    frame = np.zeros_like(reader.gray)
+    reader.set_frame((None, cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB), frame))
+    assert not reader._is_terminal_main()
+    # 同尺寸资源更新后，棋盘格经 2×2 平均失去所有纹理。
+    shape = loadres("terminal_main", True).shape
+    template = (np.indices(shape).sum(axis=0) % 2).astype(np.uint8) * 255
+    monkeypatch.setattr(recognize, "loadres", lambda *args: template)
+    frame[: shape[0], : shape[1]] = template
+    reader.set_frame((None, cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB), frame))
+    reader.find = Mock(wraps=reader.find)
+    assert reader._is_terminal_main()
+    reader.find.assert_called_once_with("terminal_main")
 
 
 def test_shifted_terminal_tab_still_confirms_the_scene(terminal_solver):

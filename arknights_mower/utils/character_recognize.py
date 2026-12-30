@@ -432,27 +432,26 @@ def _name_regions(image):
 @timed_step("names")
 def operator_list(img, draw=False, full_scan=True):
     name_y = ((488, 520), (909, 941))
-    line1 = cropimg(img, tuple(zip((600, 1860 if not full_scan else 1920), name_y[0])))
-    hsv = cv2.cvtColor(line1, cv2.COLOR_RGB2HSV)
+    right = 1920 if full_scan else 1860
+    # 分列只看第一排姓名条的底边，蓝框在这一行按亮色间隔处理。
+    top, bottom = name_y[0]
+    line = img[top:bottom, 600:right][-1:]
+    hsv = cv2.cvtColor(line, cv2.COLOR_RGB2HSV)
     mask = cv2.inRange(hsv, (98, 140, 200), (102, 255, 255))
-    line1 = cv2.cvtColor(line1, cv2.COLOR_RGB2GRAY)
-    line1[mask > 0] = (255,)
-    line1 = thres2(line1, 140)
+    gray = cv2.cvtColor(line, cv2.COLOR_RGB2GRAY)
+    gray[mask > 0] = 255
+    row = thres2(gray, 140)[0]
 
-    last_line = line1[-1]
-    prev = last_line[0]
     start = None
     name_x = []
-    for i in range(1, line1.shape[1]):
-        curr = last_line[i]
-        if prev == 0 and curr == 255 and start and i - start > 186:
-            name_x.append((start + 600, i + 598))
-        elif prev == 255 and curr == 0:
+    for i in (np.flatnonzero(row[1:] != row[:-1]) + 1).tolist():
+        if row[i] == 0:
             start = i
-        prev = curr
+        elif start is not None and i - start > 186:
+            name_x.append((start + 600, i + 598))
 
     right_clipped_name_left = None
-    if full_scan and img.shape[1] == 1920 and prev == 0 and start is not None:
+    if full_scan and img.shape[1] == 1920 and row[-1] == 0 and start is not None:
         name_left = start + 600
         # 选中边框扩宽姓名条后可能没有结束像素；只接纳右缘少量裁切。
         # 沿用普通卡片的 225 像素宽度和 95% 可见要求，缩小扫描不补尾列。
@@ -465,13 +464,10 @@ def operator_list(img, draw=False, full_scan=True):
         for y in name_y:
             name_p.append(tuple(zip(x, y)))
 
-    op_name = []
-    # 名字只占两条横带；遮罩分割后的 line1 不可用于名字识别。
+    # 识别姓名时保留原始灰度，不使用分列遮罩。
     gray_rows = (
         {
-            y0: cv2.cvtColor(
-                img[y0:y1, 600 : 1920 if full_scan else 1860], cv2.COLOR_RGB2GRAY
-            )
+            y0: cv2.cvtColor(img[y0:y1, 600:right], cv2.COLOR_RGB2GRAY)
             for y0, y1 in name_y
         }
         if name_p
@@ -502,11 +498,12 @@ def operator_list(img, draw=False, full_scan=True):
         tpl = cv2.copyMakeBorder(tpl, 2, 2, 2, 2, cv2.BORDER_CONSTANT, None, (0,))
         return _match_name_template(False, tpl.shape, tpl.tobytes())
 
-    if name_p:
-        # 在线程池启动前只打包一次，避免首屏多张卡片并发构建同一份模板。
-        _packed_selection_names()
-    with ThreadPoolExecutor() as executor:
-        op_name = list(executor.map(process_name_region, name_p))
+    if name_p and _packed_selection_names() is None:
+        # 非二值资源逐模板匹配。常规模型已由 OpenCV 批量计算，无需每帧新建线程池。
+        with ThreadPoolExecutor() as executor:
+            op_name = list(executor.map(process_name_region, name_p))
+    else:
+        op_name = [process_name_region(p) for p in name_p]
 
     if draw:
         display = img.copy()

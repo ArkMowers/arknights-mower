@@ -304,6 +304,8 @@ from arknights_mower.utils.selection_order import (
     read_room_occupancy,
     room_occupancy,
     room_shows_two_slots,
+    selection_slot,
+    stationary_selection_confirm,
 )
 from arknights_mower.utils.simulator import restart_simulator
 from arknights_mower.utils.skland_log import redact_signing_text
@@ -18034,7 +18036,7 @@ class BaseSchedulerSolver(
         )
 
     def _verified_selection_button(self, room, frame):
-        """仅在刚核对名单的同一帧上定位首次确认按钮。"""
+        """核对名单后，首次输入前再检查前台、按钮和画面时效。"""
         image, frame.image = frame.image, None
         if (
             frame.room != room
@@ -19986,6 +19988,42 @@ class BaseSchedulerSolver(
         )
         return True
 
+    def _selection_confirm(self):
+        """仅判断普通选人页是否到位及侧栏状态，点击仍需单独定位。"""
+        img = getattr(getattr(self, "recog", None), "_img", None)
+        return stationary_selection_confirm(img) or self.find("confirm_blue")
+
+    def _entry_resident_scopes(self, frame, image, residents, *, full_scan):
+        """普通换班撤人前，核对进页原帧上的全部姓名、蓝框和连续序号。"""
+        if (
+            frame is None
+            or frame.image is not image
+            or not self._selection_frame_current(frame, image)
+            or self.recog.scene != Scene.INFRA_ARRANGE_ORDER
+            or not stationary_selection_confirm(image)
+            or self.find("connecting")
+            or self.find("loading")
+        ):
+            return None
+        self.require_agent_selection_page()
+        observation = self.current_search_page(full_scan=full_scan)
+        if not observation or observation.image is not image:
+            return None
+        scopes = {}
+        numbers = set()
+        for name, scope in observation.page:
+            resident = name in residents
+            if name in scopes or agent_card_selected(image, scope) is not resident:
+                return None
+            scopes[name] = scope
+            if resident:
+                numbers.add(selection_slot(image, scope))
+        if numbers != set(range(1, len(residents) + 1)):
+            return None
+        if not self._verified_selection_button(frame.room, frame):
+            return None
+        return scopes
+
     def _prepare_named_station_filter(self) -> str | None:
         """“未进驻”可能让名单为空，须在清空暂选和读卡之前处理。"""
         frame = getattr(getattr(self, "recog", None), "_img", None)
@@ -19993,7 +20031,7 @@ class BaseSchedulerSolver(
         if current != "未进驻":
             return current
         self.require_agent_selection_page()
-        if self.find("connecting") or not self.find("confirm_blue"):
+        if self.find("connecting") or not self._selection_confirm():
             raise AgentSelectionNotReady("选人页尚未就绪，无法解除进驻筛选")
         return self.agent_station_filter("全部")
 
@@ -20031,6 +20069,23 @@ class BaseSchedulerSolver(
         )
         if getattr(task, "emergency_staffing", False):
             fast_mode = False
+        # 记录进页时的任务与设备。后续若切换筛选或排序，不能用新画面冒充进页帧。
+        resident_frame = None
+        if (
+            fresh_room_entry
+            and room.startswith("room_")
+            and fast_mode
+            and not choose_error
+            and getattr(task, "type", None) in (TaskTypes.SHIFT_ON, TaskTypes.SHIFT_OFF)
+            and not self.low_frame_rate_mode
+        ):
+            resident_frame = self._arrangement_frame(
+                room,
+                tuple(agents),
+                datetime.now()
+                - timedelta(milliseconds=self.performance_profile.screenshot_interval),
+                task,
+            )
         station_filter = None
         if any(name not in ("", "Free", "Current") for name in agents):
             station_filter = self._prepare_named_station_filter()
@@ -20173,7 +20228,7 @@ class BaseSchedulerSolver(
             self.require_agent_selection_page()
             sidebar_covers_cards = True
         elif fresh_room_entry and not is_dorm and agents and "Free" not in agents:
-            confirm = self.find("confirm_blue")
+            confirm = self._selection_confirm()
             if not confirm:
                 entry_frame = None
             sidebar_covers_cards = not confirm or confirm[0][0] <= 1650
@@ -20239,17 +20294,26 @@ class BaseSchedulerSolver(
             if differences and is_dorm and sidebar_covers_cards:
                 points = [dorm_scopes[current_room[pos]] for pos in differences]
             elif differences and fresh_room_entry and room.startswith("room"):
-                scopes = {}
                 residents = [name for name in current_room if name]
-                actual = self.wait_for_arranged_agents(
+                scopes = self._entry_resident_scopes(
+                    resident_frame,
+                    entry_frame,
                     residents,
-                    ordered=False,
                     full_scan=not sidebar_covers_cards,
-                    visible_only=True,
-                    card_scopes=scopes,
                 )
+                if scopes is None:
+                    scopes = {}
+                    actual = self.wait_for_arranged_agents(
+                        residents,
+                        ordered=False,
+                        full_scan=not sidebar_covers_cards,
+                        visible_only=True,
+                        card_scopes=scopes,
+                    )
+                    if actual is None:
+                        scopes.clear()
                 points = [scopes.get(current_room[pos]) for pos in differences]
-                if actual is None or any(
+                if any(
                     scope is None or (sidebar_covers_cards and scope[1][0] > 1790)
                     for scope in points
                 ):
@@ -20264,6 +20328,7 @@ class BaseSchedulerSolver(
                     )
                     for pos in differences
                 ]
+            resident_frame = None
             for point in points:
                 entry_frame = None
                 self.tap(point, interval=0.2 if self.low_frame_rate_mode else 0)
@@ -23966,8 +24031,10 @@ class BaseSchedulerSolver(
                     raise RecognizeError("打开选人页时出现确认弹窗，返回房间重试")
                 if (
                     not self.find("connecting")
-                    and self.find(
-                        "confirm_train" if training_slot == 1 else "confirm_blue"
+                    and (
+                        self.find("confirm_train")
+                        if training_slot == 1
+                        else self._selection_confirm()
                     )
                     and self.scene()
                     in (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT)
@@ -25154,7 +25221,7 @@ class BaseSchedulerSolver(
                         two_slot_room = False
                         entry_tap_limit = 4
                         final_tap_timing = None
-                        while self.find("confirm_blue") is None:
+                        while self._selection_confirm() is None:
                             if error_count >= entry_tap_limit:
                                 if final_tap_timing is not None:
                                     deadline, poll_interval = final_tap_timing
