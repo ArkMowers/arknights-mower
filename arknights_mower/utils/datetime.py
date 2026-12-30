@@ -1,6 +1,8 @@
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
-import pytz
+# 国服每天北京时间 04:00 换日，对应迪拜时间 00:00。
+SERVER_ZONE = ZoneInfo("Asia/Dubai")
 
 
 def the_same_day(a: datetime = None, b: datetime = None) -> bool:
@@ -16,11 +18,11 @@ def the_same_time(a: datetime | None = None, b: datetime | None = None) -> bool:
 
 
 def get_server_weekday():
-    return datetime.now(pytz.timezone("Asia/Dubai")).weekday()
+    return get_server_time().weekday()
 
 
 def get_server_time():
-    return datetime.now(pytz.timezone("Asia/Dubai"))
+    return datetime.now(SERVER_ZONE)
 
 
 def is_game_date(day: str | None) -> bool:

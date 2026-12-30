@@ -272,8 +272,7 @@ def test_nested_terms_expand_once_and_missing_terms_remain_visible(state, monkey
     assert "<" not in response["operators"][0]["active_skills"][0]["des"]
 
 
-@pytest.mark.parametrize("workflow", ["manual", "graph"])
-def test_model_workflows_dispatch_real_read_only_trial(state, monkeypatch, workflow):
+def test_legacy_chat_dispatches_real_read_only_trial(state, monkeypatch):
     from langchain_core.messages import AIMessage, ToolMessage
 
     from arknights_mower.agent import agent
@@ -297,27 +296,16 @@ def test_model_workflows_dispatch_real_read_only_trial(state, monkeypatch, workf
 
     class Model:
         def stream(self, messages):
-            yield self.invoke(messages)
-
-        def invoke(self, messages):
             observations.extend(m for m in messages if isinstance(m, ToolMessage))
             if not observations:
-                return AIMessage(content="", additional_kwargs={"tool_calls": [call]})
-            return AIMessage(content="主班草案已检查")
+                yield AIMessage(content="", additional_kwargs={"tool_calls": [call]})
+            else:
+                yield AIMessage(content="主班草案已检查")
 
     monkeypatch.setattr(agent, "build_llm", lambda *args, **kwargs: Model())
     before = state[1].model_dump()
-    messages = agent._build_messages("按我的BOX尝试排班")
-    if workflow == "manual":
-        assert (
-            list(agent._run_manual_tool_loop(messages, "test-key"))[-1]
-            == "主班草案已检查"
-        )
-    else:
-        if agent.StateGraph is None:
-            pytest.skip("LangGraph optional dependency unavailable")
-        reply = agent.build_workflow("test-key").invoke({"messages": messages})
-        assert reply["messages"][-1].content == "主班草案已检查"
+    replies = list(agent.ask_llm("按我的BOX尝试排班", api_key="test-key"))
+    assert replies[-1] == "主班草案已检查"
     assert json.loads(observations[-1].content)["valid"]
     assert state[1].model_dump() == before
 

@@ -115,7 +115,6 @@ httpcore==1.0.9
 httpx[socks]==0.28.1
     # via
     #   -r requirements.txt
-    #   langgraph-sdk
     #   langsmith
     #   openai
 idna==3.7
@@ -155,26 +154,8 @@ langchain-core==0.3.66
     # via
     #   -r requirements.txt
     #   langchain-openai
-    #   langgraph
-    #   langgraph-checkpoint
-    #   langgraph-prebuilt
 langchain-openai==0.3.24
     # via -r requirements.txt
-langgraph==0.5.1
-    # via -r requirements.txt
-langgraph-checkpoint==2.1.0
-    # via
-    #   -r requirements.txt
-    #   langgraph
-    #   langgraph-prebuilt
-langgraph-prebuilt==0.5.1
-    # via
-    #   -r requirements.txt
-    #   langgraph
-langgraph-sdk==0.1.72
-    # via
-    #   -r requirements.txt
-    #   langgraph
 langsmith==0.4.4
     # via
     #   -r requirements.txt
@@ -231,12 +212,7 @@ opencv-python-headless==4.11.0.86
 orjson==3.13.0
     # via
     #   -r requirements.txt
-    #   langgraph-sdk
     #   langsmith
-ormsgpack==1.10.0
-    # via
-    #   -r requirements.txt
-    #   langgraph-checkpoint
 packaging==24.1
     # via
     #   -r requirements.txt
@@ -280,7 +256,6 @@ pydantic==2.14.4
     # via
     #   -r requirements.txt
     #   langchain-core
-    #   langgraph
     #   langsmith
     #   openai
 pydantic-core==2.50.5
@@ -325,8 +300,6 @@ pytweening==1.2.0
     # via
     #   -r requirements.txt
     #   pyautogui
-pytz==2024.1
-    # via -r requirements.txt
 pywebview==6.2.1
     # via -r requirements.txt
 pyyaml==6.0.1
@@ -448,10 +421,6 @@ wsproto==1.2.0
     # via
     #   -r requirements.txt
     #   simple-websocket
-xxhash==3.5.0
-    # via
-    #   -r requirements.txt
-    #   langgraph
 yamlcore==0.0.2
     # via -r requirements.txt
 yarl==1.25.1

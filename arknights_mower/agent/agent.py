@@ -9,12 +9,6 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_openai import ChatOpenAI
 from openai import APIConnectionError, APITimeoutError, BadRequestError, NotFoundError
 
-try:
-    from langgraph.graph import END, MessagesState, StateGraph
-except ImportError:
-    END = "__end__"
-    StateGraph = None
-
 from arknights_mower import __version__
 from arknights_mower.agent.execution import ModelCallError, legacy_tool
 from arknights_mower.agent.missed_order import (
@@ -264,46 +258,6 @@ class _ResponsesOpenAI(ChatOpenAI):
         if not kwargs.get("tools") and isinstance(reply.content, list):
             return reply.model_copy(update={"content": reply.text()})
         return reply
-
-
-def build_workflow(api_key):
-    if StateGraph is None:
-        return None
-    model_with_tools = build_llm(api_key, with_tools=True)
-    workflow = StateGraph(MessagesState)
-
-    def agent_node(state):
-        return {"messages": [model_with_tools.invoke(state["messages"])]}
-
-    def tool_node(state):
-        last_message = state["messages"][-1]
-        tool_calls = last_message.tool_calls
-        tool_messages = []
-        for tool_call in tool_calls:
-            tool_name = tool_call["name"]
-            tool_args = tool_call["args"]
-            result = legacy_tool(tool_name, tool_args, tool_func_map)
-            tool_messages.append(
-                ToolMessage(content=result, tool_call_id=tool_call["id"])
-            )
-        return {"messages": tool_messages}
-
-    workflow.add_node("agent", agent_node)
-    workflow.add_node("action", tool_node)
-    workflow.set_entry_point("agent")
-
-    def should_continue(state):
-        last_message = state["messages"][-1]
-        tool_calls = last_message.tool_calls
-        if tool_calls:
-            return "action"
-        return END
-
-    workflow.add_conditional_edges(
-        "agent", should_continue, {"action": "action", "agent": "agent", END: END}
-    )
-    workflow.add_edge("action", "agent")
-    return workflow.compile()
 
 
 def _run_manual_tool_loop(messages, api_key, execution=None):

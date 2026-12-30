@@ -42,7 +42,6 @@ jsonpickle==3.0.4
 
 # 时区
 tzlocal==5.4.5
-pytz==2024.1
 
 # 网络请求、官网公告解析、HTML转Markdown、检查版本
 certifi==2026.11.20
@@ -62,7 +61,6 @@ cryptography==43.0.1
 # Agent
 langchain-core==0.3.66
 langchain-openai==0.3.24
-langgraph==0.5.1
 # Rust 实现的中文分词，替代 jieba（体积更小、性能更快）
 rjieba==0.2.2
 

@@ -8,10 +8,9 @@
 
 import json
 from copy import copy
-from datetime import datetime
+from datetime import UTC, datetime
 from threading import Lock
 
-import pytz
 from flask import Blueprint, request
 from tzlocal import get_localzone
 
@@ -94,7 +93,7 @@ def add_task():
                         }, 400
                     utc_time = datetime.strptime(task["time"], "%Y-%m-%dT%H:%M:%S.%f%z")
                     task_time = (
-                        utc_time.replace(tzinfo=pytz.utc)
+                        utc_time.replace(tzinfo=UTC)
                         .astimezone(get_localzone())
                         .replace(tzinfo=None)
                     )

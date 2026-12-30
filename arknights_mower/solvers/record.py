@@ -11,12 +11,12 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta
 from threading import Event, Lock
 
-import pytz
 from tzlocal import get_localzone
 
 from arknights_mower.solvers import mood_history_query
 from arknights_mower.utils import config
 from arknights_mower.utils.activity_observations import snapshot_observations
+from arknights_mower.utils.datetime import SERVER_ZONE
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.path import get_path
 
@@ -1278,12 +1278,11 @@ def save_trading_info(func):
                 result = func(*args, **kwargs)
 
                 if result:
-                    dubai_tz = pytz.timezone("Asia/Dubai")
                     cursor.execute(
                         "INSERT INTO trading_history VALUES (?, ?, ?, ?)",
                         (
                             int(result.time.timestamp()),
-                            result.time.astimezone(dubai_tz).date(),
+                            result.time.astimezone(SERVER_ZONE).date().isoformat(),
                             result.buff,
                             result.price,
                         ),
@@ -1304,19 +1303,16 @@ def save_trading_info(func):
 
 
 def get_trading_history(start_date: str, end_date: str):
-    if start_date == "" or end_date == "":
-        pass
-    dubai_tz = pytz.timezone("Asia/Dubai")
-    dubai_start = dubai_tz.localize(datetime.strptime(start_date, "%Y-%m-%d"))
-    dubai_end = (
-        dubai_tz.localize(datetime.strptime(end_date, "%Y-%m-%d"))
+    server_start = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=SERVER_ZONE)
+    server_end = (
+        datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=SERVER_ZONE)
         + timedelta(days=1)
         - timedelta(seconds=1)
     )
     local_tz = get_localzone()
 
-    start_dt = dubai_start.astimezone(local_tz)
-    end_dt = dubai_end.astimezone(local_tz)
+    start_dt = server_start.astimezone(local_tz)
+    end_dt = server_end.astimezone(local_tz)
 
     start_timestamp = int(start_dt.timestamp())
     end_timestamp = int(end_dt.timestamp())
