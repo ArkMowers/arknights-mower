@@ -10,6 +10,7 @@ from arknights_mower.utils.image import cropimg, loadres
 Scope = tuple[tuple[int, int], tuple[int, int]]
 CARD_PITCH = 280
 CARD_HALF_WIDTH_RATIO = 0.46
+RECEIPT_ANCHOR = (128, 45)
 # 跨年签到的蓝色日数印在浅色卡片上，提取深色字形时只限制红、绿通道。
 DAY_GLYPH_RANGES = (
     ((0, 0, 0), (180, 180, 255)),
@@ -70,10 +71,12 @@ def _colored_centers(image, origin):
     return centers
 
 
-def _progress_row(image, *, enhance_white=False):
+def _progress_row(image, *, enhance_white=False, denoise=False):
     height, width = image.shape[:2]
     origin = (round(width * 0.25), round(height * 0.10))
     band = image[origin[1] : round(height * 0.42), origin[0] : round(width * 0.98)]
+    if denoise:
+        band = cv2.GaussianBlur(band, (3, 3), 0)
     gray = cv2.cvtColor(band, cv2.COLOR_RGB2GRAY)
     if enhance_white:
         # 用亮区的平均灰度估计白色亮度，避免 JPEG 的孤立亮点抬高阈值。
@@ -171,11 +174,32 @@ def _progress_row(image, *, enhance_white=False):
     return max(rows, key=lambda points: points[-1][0] - points[0][0], default=None)
 
 
+def _complete_progress_row(image):
+    row = _progress_row(image) or _progress_row(image, enhance_white=True)
+    if row is None:
+        return _progress_row(image, denoise=True)
+    # 七个点横跨六个间隔。只有同样间距的十个点能放进搜索区域时才需要复核。
+    span = row[-1][0] - row[0][0]
+    if len(row) != 7 or span * 9 / 6 > image.shape[1] * 0.75:
+        return row
+    candidate = _progress_row(image, denoise=True)
+    if candidate is None or len(candidate) != 10:
+        return row
+    # 压缩可能截断十日活动的进度线。两次识别的公共圆点必须逐个对齐。
+    tolerance = max(3, image.shape[0] * 0.005)
+    points = np.asarray(row)[:, :2]
+    extended = np.asarray(candidate)[:, :2]
+    for start in range(len(candidate) - len(row) + 1):
+        if np.max(np.abs(points - extended[start : start + len(row)])) <= tolerance:
+            return candidate
+    return None
+
+
 def detect_progress(image):
     """Find a complete circular progress row without fixed endpoints or day count."""
     if image.ndim != 3 or image.shape[2] != 3:
         return None
-    row = _progress_row(image) or _progress_row(image, enhance_white=True)
+    row = _complete_progress_row(image)
     if row is None:
         return None
     points = tuple((round(x), round(y)) for x, y, _ in row)
@@ -193,8 +217,13 @@ def detect_progress(image):
         white = (low >= 180) & (spread <= 45)
         # 跨年签到未解锁的蓝点也有较高饱和度，进度高亮为金色或红色。
         highlight = (high >= 120) & (spread >= 65) & (pixels[:, 0] == high)
-        if np.mean(white | highlight) >= 0.08:
-            unlocked = index
+        fraction = np.mean(white | highlight)
+        if fraction < 0.08:
+            continue
+        # 解锁日从首日连续点亮。局部反光或跳日亮点都不能确定累计登录天数。
+        if fraction < 0.5 or index != unlocked + 1:
+            return None
+        unlocked = index
     x0 = points[0][0] - 35 * scale
     x1 = points[-1][0] + 50 * scale
     return Progress(
@@ -454,8 +483,8 @@ def _receipt_positions(image, progress):
                 break
             x, y = location
             position = (
-                round(x + 128 * scale + progress.day_scope[0][0]),
-                round(y + 45 * scale + progress.day_scope[0][1]),
+                round(x + RECEIPT_ANCHOR[0] * scale + progress.day_scope[0][0]),
+                round(y + RECEIPT_ANCHOR[1] * scale + progress.day_scope[0][1]),
             )
             matches.append((score, position))
             x0, x1 = max(0, x - resized.shape[1] // 2), x + resized.shape[1] // 2
@@ -470,6 +499,43 @@ def _receipt_positions(image, progress):
     return positions
 
 
+def _has_obscured_receipt(image, progress, x, y):
+    """只在缺少日数和领取标记的完整卡位上复核被光效覆盖的勾形。"""
+    scale = progress.scale
+    template = cv2.resize(
+        loadres("event_sign_in/claimed", True),
+        None,
+        fx=scale,
+        fy=scale,
+        interpolation=cv2.INTER_AREA,
+    )
+    height, width = template.shape
+    (left, top), (right, bottom) = progress.day_scope
+    x0 = round(x - RECEIPT_ANCHOR[0] * scale)
+    y0 = round(y - RECEIPT_ANCHOR[1] * scale)
+    margin = round(CARD_PITCH * 0.15 * scale)
+    region = image[
+        max(top, y0 - margin) : min(bottom, y0 + height + margin),
+        max(left, x0 - margin) : min(right, x0 + width + margin),
+    ]
+    if region.shape[0] < height or region.shape[1] < width:
+        return False
+    gray = cv2.cvtColor(region, cv2.COLOR_RGB2GRAY)
+    scores = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED)
+    _, score, _, (match_x, match_y) = cv2.minMaxLoc(scores)
+    if score < 0.6:
+        return False
+
+    def detail(patch):
+        pixels = patch.astype(np.float32)
+        return pixels - cv2.GaussianBlur(pixels, (0, 0), 16 * scale)
+
+    # 在同一位置扣除大范围亮度变化，再核对完整的领取标记。
+    match = gray[match_y : match_y + height, match_x : match_x + width]
+    score = cv2.matchTemplate(detail(match), detail(template), cv2.TM_CCOEFF_NORMED)
+    return float(score[0, 0]) >= 0.85
+
+
 def read_cards(image, progress, ocr_result):
     """Keep explicit receipts and unreadable card slots separate from day numerals."""
     numbers = day_positions(ocr_result, progress)
@@ -482,7 +548,7 @@ def read_cards(image, progress, ocr_result):
         )
     )
     for box, text, score in ocr_result or []:
-        if score >= 0.9 and "已领取" in "".join(text.split()):
+        if np.isfinite(score) and score >= 0.9 and "已领取" in "".join(text.split()):
             points = np.asarray(box)
             x = (points[:, 0].min() + points[:, 0].max()) / 2
             receipts.append((round(x + progress.day_scope[0][0]), header_y))
@@ -555,6 +621,8 @@ def read_cards(image, progress, ocr_result):
         x, y, day, claimed = slots.get(
             index, (origin + index * pitch, number_y, None, False)
         )
+        if index not in slots and first_day is not None:
+            claimed = _has_obscured_receipt(image, progress, x, header_y)
         if claimed and first_day is not None:
             day = first_day + index
         if day is not None and not 1 <= day <= progress.total_days:

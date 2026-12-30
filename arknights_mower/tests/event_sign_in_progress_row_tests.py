@@ -134,6 +134,44 @@ def test_six_blue_points_without_the_white_endpoint_do_not_establish_a_row():
     assert detect_progress(image) is None
 
 
+@pytest.mark.parametrize("quality", [70, 75, 85, 93])
+def test_compression_cannot_turn_the_last_seven_points_into_a_seven_day_event(quality):
+    image = frame("celebration_eight_claimed_middle_20261108")
+    encoded = cv2.imencode(
+        ".jpg",
+        cv2.cvtColor(image, cv2.COLOR_RGB2BGR),
+        [cv2.IMWRITE_JPEG_QUALITY, quality],
+    )[1]
+    compressed = cv2.cvtColor(cv2.imdecode(encoded, 1), cv2.COLOR_BGR2RGB)
+
+    progress = detect_progress(compressed)
+
+    assert progress is not None
+    assert (progress.total_days, progress.unlocked_days) == (10, 8)
+    assert abs(progress.points[0][0] - 697) <= 3
+
+
+@pytest.mark.parametrize("x,radius", [(886, 2), (1416, 3), (1416, 10)])
+def test_partial_or_isolated_highlights_leave_the_progress_unconfirmed(x, radius):
+    image = frame("seven_day_new_year_claimed_20261230")
+    cv2.circle(image, (x, 256), radius, (255, 255, 255), -1)
+
+    assert detect_progress(image) is None
+
+
+def test_a_longer_row_at_another_height_cannot_extend_a_seven_point_row(monkeypatch):
+    from arknights_mower.solvers import event_sign_in_recognition as vision
+
+    image = frame("celebration_eight_claimed_middle_20261108")
+    short = [(1050 + 118 * i, 248, 11) for i in range(7)]
+    other = [(696 + 118 * i, 270, 11) for i in range(10)]
+    monkeypatch.setattr(
+        vision, "_progress_row", lambda _, *, denoise=False: other if denoise else short
+    )
+
+    assert detect_progress(image) is None
+
+
 @pytest.mark.parametrize("days", [7, 10])
 @pytest.mark.parametrize("jpeg", [False, True], ids=["rgb", "jpeg"])
 def test_short_white_prefix_retains_first_day_when_line_edges_change(days, jpeg):
