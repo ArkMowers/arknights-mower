@@ -75,6 +75,28 @@ def _colored_centers(image, origin):
     return centers
 
 
+def _could_be_partial_row(row, width):
+    # 七个点横跨六个间隔，按当前点距估计十个点能否放进搜索区域。
+    return len(row) == 7 and (row[-1][0] - row[0][0]) * 9 / 6 <= width * 0.75
+
+
+def _line_continues(edges, row, origin, tolerance):
+    """在两端各向外半个点距，检查进度线的上下边缘是否仍然连续。"""
+    spacing = (row[-1][0] - row[0][0]) / (len(row) - 1)
+    y = round(np.median([point[1] for point in row])) - origin[1]
+    margin = round(tolerance)
+    strip = edges[max(0, y - margin) : y + margin + 1]
+    for endpoint, direction in ((row[0], -1), (row[-1], 1)):
+        x = endpoint[0] - origin[0]
+        if not 0 <= x + direction * spacing < edges.shape[1]:
+            continue
+        center = x + direction * spacing / 2
+        band = strip[:, round(center - spacing * 0.15) : round(center + spacing * 0.15)]
+        if np.mean(np.count_nonzero(band, axis=0) >= 2) >= 0.8:
+            return True
+    return False
+
+
 def _progress_row(image, *, enhance_white=False, denoise=False):
     height, width = image.shape[:2]
     origin = (round(width * 0.25), round(height * 0.10))
@@ -175,16 +197,21 @@ def _progress_row(image, *, enhance_white=False, denoise=False):
         ):
             continue
         rows.append(merged)
-    return max(rows, key=lambda points: points[-1][0] - points[0][0], default=None)
+    if not rows:
+        return None
+    row = max(rows, key=lambda points: points[-1][0] - points[0][0])
+    if _could_be_partial_row(row, width) and _line_continues(
+        edges, row, origin, tolerance
+    ):
+        return None
+    return row
 
 
 def _complete_progress_row(image):
     row = _progress_row(image) or _progress_row(image, enhance_white=True)
     if row is None:
         return _progress_row(image, denoise=True)
-    # 七个点横跨六个间隔。只有同样间距的十个点能放进搜索区域时才需要复核。
-    span = row[-1][0] - row[0][0]
-    if len(row) != 7 or span * 9 / 6 > image.shape[1] * 0.75:
+    if not _could_be_partial_row(row, image.shape[1]):
         return row
     candidate = _progress_row(image, denoise=True)
     if candidate is None or len(candidate) != 10:

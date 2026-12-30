@@ -134,21 +134,52 @@ def test_six_blue_points_without_the_white_endpoint_do_not_establish_a_row():
     assert detect_progress(image) is None
 
 
-@pytest.mark.parametrize("quality", [70, 75, 85, 93])
-def test_compression_cannot_turn_the_last_seven_points_into_a_seven_day_event(quality):
-    image = frame("celebration_eight_claimed_middle_20261108")
+def compressed_frame(image, quality):
     encoded = cv2.imencode(
         ".jpg",
         cv2.cvtColor(image, cv2.COLOR_RGB2BGR),
         [cv2.IMWRITE_JPEG_QUALITY, quality],
     )[1]
-    compressed = cv2.cvtColor(cv2.imdecode(encoded, 1), cv2.COLOR_BGR2RGB)
+    return cv2.cvtColor(cv2.imdecode(encoded, 1), cv2.COLOR_BGR2RGB)
 
-    progress = detect_progress(compressed)
+
+@pytest.mark.parametrize("quality", [70, 75, 85, 93])
+def test_compression_cannot_turn_the_last_seven_points_into_a_seven_day_event(quality):
+    image = frame("celebration_eight_claimed_middle_20261108")
+
+    progress = detect_progress(compressed_frame(image, quality))
 
     assert progress is not None
     assert (progress.total_days, progress.unlocked_days) == (10, 8)
     assert abs(progress.points[0][0] - 697) <= 3
+
+
+@pytest.mark.parametrize(
+    "missing,quality",
+    [
+        ((696,), 85),
+        ((1756,), 75),
+        ((696, 814, 932), 90),
+        ((1522, 1638, 1756), 70),
+    ],
+)
+def test_continuing_line_beyond_seven_points_rules_out_a_complete_row(missing, quality):
+    image = frame("celebration_eight_claimed_middle_20261108")
+    for x in missing:
+        image[218:279, x - 30 : x + 31] = (35, 40, 65)
+
+    assert detect_progress(compressed_frame(image, quality)) is None
+
+
+def test_a_small_seven_day_panel_keeps_both_endpoints():
+    image = frame("seven_day_four_claimed_left")
+    canvas = np.zeros_like(image)
+    canvas[108:972, 192:1728] = cv2.resize(image, (1536, 864))
+
+    progress = detect_progress(canvas)
+
+    assert progress is not None
+    assert (progress.total_days, progress.unlocked_days) == (7, 4)
 
 
 @pytest.mark.parametrize("x,radius", [(886, 2), (1416, 3), (1416, 10)])
