@@ -225,15 +225,16 @@ def run_maa_check(params: dict) -> dict[str, str]:
         # Match the desktop task's ADB transport and shared-server policy.
         asst.set_instance_option(4, "0")  # Disable AdbLite.
         asst.set_instance_option(5, "0")  # Leave the shared ADB server running.
+        adb_path = params["maa_adb_path"]
         if not bridge:
             from arknights_mower.utils.device.adb_client.server import guard_adb
+            from arknights_mower.utils.maa_runtime import maa_adb_command
 
             if not params["adb"].strip():
                 raise RuntimeError("请先在设备设置中测试并保存连接。")
-            guard_adb(params["maa_adb_path"], timeout=10)
-        connected = asst.connect(
-            params["maa_adb_path"], params["adb"], params["maa_conn_preset"]
-        )
+            guard_adb(adb_path, timeout=10)
+            adb_path = maa_adb_command(adb_path)
+        connected = asst.connect(adb_path, params["adb"], params["maa_conn_preset"])
         if bridge and (bridge.error or not bridge.has_frame):
             raise RuntimeError(
                 bridge.error or "未获取设备画面，请检查 Mower 截图设置。"

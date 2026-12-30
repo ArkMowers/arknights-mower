@@ -1,4 +1,5 @@
 import json
+import shlex
 import sys
 import threading
 from datetime import datetime, timedelta
@@ -147,6 +148,19 @@ def test_download_is_loaded_before_success_is_reported(desktop):
         and "2026-10-10 01:00:00.000" in str(call)
         for call in desktop.log.info.call_args_list
     )
+
+
+def test_task_preserves_adb_path_as_one_executable(desktop):
+    adb = "/Applications/玩家's MuMu Pro.app/tools/adb"
+    desktop.scheduler.device.client.adb_bin = adb
+    desktop.scheduler.initialize_maa()
+    base_schedule.guard_adb.assert_called_once_with(adb, timeout=10)
+    command, serial, preset = desktop.native.connect.call_args.args
+    if sys.platform == "win32":
+        assert command == adb
+    else:
+        assert shlex.split(f"{command} devices") == [adb, "devices"]
+    assert (serial, preset) == ("127.0.0.1:5555", "General")
 
 
 def test_external_core_reload_uses_new_sdk_and_instance_options(desktop, monkeypatch):

@@ -3,6 +3,7 @@
 import importlib
 import json
 import os
+import shlex
 import sys
 import tempfile
 from contextlib import ExitStack, suppress
@@ -22,6 +23,11 @@ from arknights_mower.utils.maa_update import (
     missing_maa_resource_files,
     read_installed_version,
 )
+
+
+def maa_adb_command(adb_path: str) -> str:
+    """MaaCore substitutes [Adb] directly into a shell command on POSIX."""
+    return shlex.quote(adb_path) if sys.platform in ("darwin", "linux") else adb_path
 
 
 class MaaCoreRestartRequired(MaaUpdateError):

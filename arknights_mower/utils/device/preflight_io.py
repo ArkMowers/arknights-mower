@@ -162,6 +162,7 @@ class ProductionPreflightIO:
             "macos.mumu_pro": (
                 "Contents/MacOS/adb",
                 "Contents/MacOS/MuMuEmulator.app/Contents/MacOS/tools/adb",
+                "Contents/MacOS/MuMu Android Device.app/Contents/MacOS/tools/adb",
             ),
             "macos.avd": ("platform-tools/adb",),
             "linux.avd": ("platform-tools/adb",),

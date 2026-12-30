@@ -1,6 +1,7 @@
 import gc
 import io
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -345,6 +346,51 @@ class TestMaaCheck(unittest.TestCase):
                     client=SimpleNamespace(device_id="active", adb_bin="active-adb")
                 )
                 self.assertNotIn("mumu_pro", maa_check_params(device=device))
+
+    def test_mumu_pro_path_is_quoted_only_for_maacore(self):
+        from arknights_mower.utils.config.conf import Conf
+        from arknights_mower.utils.device.preflight_io import ProductionPreflightIO
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            app = root / "MuMuPlayer Pro.app"
+            adb = str(
+                app / "Contents/MacOS/MuMu Android Device.app/Contents/MacOS/tools/adb"
+            )
+            conf = Conf(
+                maa_conn_preset="CompatMac",
+                device={
+                    "preset_id": "macos.mumu_pro",
+                    "installation_path": str(app),
+                    "last_serial": "127.0.0.1:26656",
+                },
+            )
+            sdk = MagicMock()
+            with (
+                patch("arknights_mower.utils.path._data_dir", root),
+                patch("arknights_mower.utils.maa_check.config.conf", conf),
+                patch.dict(sys.modules, {"asst.asst": SimpleNamespace(Asst=sdk)}),
+                patch.object(
+                    ProductionPreflightIO,
+                    "validate_adb",
+                    side_effect=lambda p: p == adb,
+                ),
+                patch(
+                    "arknights_mower.utils.device.adb_client.server.guard_adb"
+                ) as guard,
+            ):
+                result = run_maa_check(maa_check_params())
+                self.assertEqual(result["status"], "success", result)
+                guard.assert_called_once_with(adb, timeout=10)
+                sdk.return_value.connect.assert_called_once()
+                command, serial, preset = sdk.return_value.connect.call_args.args
+                if sys.platform == "win32":
+                    self.assertEqual(command, adb)
+                else:
+                    self.assertEqual(
+                        shlex.split(f"{command} devices"), [adb, "devices"]
+                    )
+                self.assertEqual((serial, preset), ("127.0.0.1:26656", "CompatMac"))
 
     def test_failed_check_reports_core_reason_and_existing_log(self):
         with tempfile.TemporaryDirectory() as directory:
