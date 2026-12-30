@@ -76,8 +76,11 @@ def _progress_row(image, *, enhance_white=False):
     band = image[origin[1] : round(height * 0.42), origin[0] : round(width * 0.98)]
     gray = cv2.cvtColor(band, cv2.COLOR_RGB2GRAY)
     if enhance_white:
-        # 浅色底上的白点和白线对比度低，增强其边缘时保留蓝色进度线。
-        white = cv2.inRange(band, (250, 250, 250), (255, 255, 255))
+        # 用亮区的平均灰度估计白色亮度，避免 JPEG 的孤立亮点抬高阈值。
+        peak = int(cv2.blur(gray, (7, 7)).max())
+        white = cv2.inRange(gray, max(230, peak - 2), 255)
+        # 只平滑底图，保留白点和细线的边缘。
+        gray = cv2.GaussianBlur(gray, (3, 3), 0)
         gray = cv2.addWeighted(gray, 0.7, white, 0.3, 0)
     candidates = []
     for radius_limit in (0.014, 0.018):
@@ -179,7 +182,8 @@ def detect_progress(image):
     scale = (points[-1][0] - points[0][0]) / 1060
     row_y = float(np.median([y for _, y in points]))
     unlocked = 0
-    radius = max(3, round(11 * scale))
+    # 只取圆点内部，给圆心定位误差留出余量，避免混入浅色背景。
+    radius = max(3, round(5 * scale))
     yy, xx = np.ogrid[-radius : radius + 1, -radius : radius + 1]
     disk = xx * xx + yy * yy <= radius * radius
     for index, (x, y) in enumerate(points, 1):

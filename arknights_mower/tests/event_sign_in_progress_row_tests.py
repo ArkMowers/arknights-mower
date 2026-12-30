@@ -96,6 +96,37 @@ def test_gold_highlight_counts_but_future_blue_points_do_not(day):
     assert (progress.total_days, progress.unlocked_days) == (7, day)
 
 
+@pytest.mark.parametrize("shift", [-6, 3])
+@pytest.mark.parametrize("jpeg", [False, True], ids=["rgb", "jpeg"])
+def test_new_year_white_endpoint_survives_brightness_changes(shift, jpeg):
+    image = frame("seven_day_new_year_claimed_20261230")
+    image = cv2.add(image, (shift, shift, shift, 0))
+    if jpeg:
+        from arknights_mower.utils.jpeg_codec import encode_jpeg
+
+        data = np.frombuffer(encode_jpeg(image), np.uint8)
+        image = cv2.cvtColor(cv2.imdecode(data, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+
+    progress = detect_progress(image)
+
+    assert progress is not None
+    assert (progress.total_days, progress.unlocked_days) == (7, 1)
+
+
+def test_offset_blue_point_does_not_count_its_pale_background(monkeypatch):
+    from arknights_mower.solvers import event_sign_in_recognition as vision
+
+    image = frame("seven_day_new_year_claimed_20261230")
+    row = [(x, 256, 11) for x in (709, 886, 1062, 1239, 1416, 1592, 1769)]
+    # 第二个圆心在横纵方向各偏移两个像素，采样边缘会碰到浅色底。
+    row[1] = (888, 258, 11)
+    monkeypatch.setattr(vision, "_progress_row", lambda _: row)
+
+    progress = detect_progress(image)
+
+    assert progress.unlocked_days == 1
+
+
 def test_six_blue_points_without_the_white_endpoint_do_not_establish_a_row():
     image = frame("seven_day_new_year_claimed_20261230")
     image[242:271, 694:720] = (248, 247, 247)
