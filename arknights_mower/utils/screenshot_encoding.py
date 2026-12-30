@@ -7,7 +7,9 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from threading import Event, Lock, RLock, Thread
 
@@ -29,12 +31,25 @@ PRIMARY_IDLE_TIMEOUT = 300
 AUXILIARY_IDLE_TIMEOUT = 30
 
 
-def worker_command(mapping_path, port, token):
+def worker_command(mapping, port, token):
     if getattr(sys, "frozen", False):
         command = [sys.executable, "--jpeg-encode-worker"]
     else:
         command = [sys.executable, "-m", "arknights_mower.utils.jpeg_worker"]
-    return [*command, str(mapping_path), str(port), token]
+    return [*command, str(mapping), str(port), token]
+
+
+def _posix_mapping_file():
+    """Use a memory file when available, with an unlinked scratch file as fallback."""
+    if hasattr(os, "memfd_create"):
+        try:
+            descriptor = os.memfd_create("mower-jpeg")
+        except OSError:
+            # A sandbox can disallow memfd even on a supported kernel.
+            pass
+        else:
+            return os.fdopen(descriptor, "w+b")
+    return tempfile.TemporaryFile(dir=temporary_root())
 
 
 class _EncodingSlot:
@@ -49,8 +64,6 @@ class _EncodingSlot:
         self._channel = None
         self._listener = None
         self._mapping = None
-        self._file = None
-        self._mapping_path = None
         self._last_used = 0.0
         self.owner_pid = os.getpid()
 
@@ -63,17 +76,21 @@ class _EncodingSlot:
         return remaining
 
     def _start(self, deadline):
-        with self._state:
+        with self._state, ExitStack() as startup:
             self._remaining(deadline)
-            path = temporary_root() / f"mower-jpeg-{secrets.token_hex(16)}.bin"
-            flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_BINARY", 0)
-            # Both ends use O_TEMPORARY: Windows deletes on the last kernel handle.
-            flags |= getattr(os, "O_TEMPORARY", 0)
-            descriptor = os.open(path, flags, 0o600)
-            self._mapping_path = path
-            self._file = os.fdopen(descriptor, "w+b")
-            self._file.truncate(MAPPING_BYTES)
-            self._mapping = mmap.mmap(self._file.fileno(), MAPPING_BYTES)
+            options = {}
+            if sys.platform == "win32":
+                mapping = f"Local\\mower-jpeg-{secrets.token_hex(16)}"
+                self._mapping = mmap.mmap(-1, MAPPING_BYTES, tagname=mapping)
+            else:
+                # Only the launcher needs the original descriptor. Both mappings
+                # remain valid after the parent and child close their copies.
+                source = startup.enter_context(_posix_mapping_file())
+                source.truncate(MAPPING_BYTES)
+                descriptor = source.fileno()
+                self._mapping = mmap.mmap(descriptor, MAPPING_BYTES)
+                mapping = str(descriptor)
+                options["pass_fds"] = (descriptor,)
             self._listener = socket.socket()
             self._listener.bind(("127.0.0.1", 0))
             self._listener.listen(1)
@@ -83,13 +100,14 @@ class _EncodingSlot:
             env = os.environ.copy()
             env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
             self._process = self._process_factory(
-                self._command_factory(path, port, token),
+                self._command_factory(mapping, port, token),
                 cwd=Path(__file__).resolve().parents[2],
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                **options,
             )
             listener = self._listener
         while True:
@@ -133,13 +151,6 @@ class _EncodingSlot:
         if self._mapping is not None:
             self._mapping.close()
             self._mapping = None
-        if self._file is not None:
-            self._file.close()
-            self._file = None
-        if self._mapping_path is not None:
-            if sys.platform != "win32":
-                self._mapping_path.unlink(missing_ok=True)
-            self._mapping_path = None
 
     def encode(
         self, rgb, *, deadline=None, wait=True, lossless=False, with_preview=False

@@ -111,6 +111,7 @@ class StartBoundTests(unittest.TestCase):
         self.addCleanup(registration.close)
         registration.record["ready"] = True
         registration.idle = lambda: update.instance_idle(self.server)
+        registration.publish()
         update.save_settings({"auto_update": True})
 
         for route, method, payload in (
@@ -137,7 +138,7 @@ class StartBoundTests(unittest.TestCase):
                     entered.set()
                     if not release.wait(5):
                         raise TimeoutError("test did not release device request")
-                    return SimpleNamespace(to_dict=lambda: {"ok": True})
+                    return SimpleNamespace(ok=True, to_dict=lambda: {"ok": True})
 
                 def request_device():
                     with self.server.app.test_client() as client:
@@ -156,7 +157,10 @@ class StartBoundTests(unittest.TestCase):
                     future = pool.submit(request_device)
                     try:
                         self.assertTrue(entered.wait(3))
-                        registration.publish()
+                        registration.publish(heartbeat=True)
+                        self.assertFalse(
+                            runtime.automatic_update_idle(runtime.instances(state))
+                        )
                         runtime.write_json(
                             registration.request,
                             {"job": "automatic", "idle_only": True},
@@ -170,7 +174,10 @@ class StartBoundTests(unittest.TestCase):
                         response = future.result(timeout=5)
                     self.assertEqual(response.status_code, 200, response.json)
                     self.assertEqual(self.server.device_operation_active_requests, 0)
-                    registration.publish()
+                    registration.publish(heartbeat=True)
+                    self.assertTrue(
+                        runtime.automatic_update_idle(runtime.instances(state))
+                    )
                     self.assertTrue(registration.shutdown_requested())
                     update.check_on_launch()
                     submit.assert_called_once_with("checked", False, automatic=True)

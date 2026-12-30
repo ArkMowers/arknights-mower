@@ -3,6 +3,7 @@
 import gc
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -27,21 +28,32 @@ from arknights_mower.utils.screenshot import ScreenshotStore
 from arknights_mower.utils.screenshot_encoding import ScreenshotEncoding, worker_command
 
 
+def windows_mapping_exists(name):
+    from multiprocessing.shared_memory import SharedMemory
+
+    try:
+        shared = SharedMemory(name=name)
+    except FileNotFoundError:
+        return False
+    shared.close()
+    return True
+
+
 class WorkerCommands:
     def __init__(self, first_mode):
         self.first_mode = first_mode
         self.calls = 0
 
-    def __call__(self, path, port, token):
+    def __call__(self, mapping, port, token):
         self.calls += 1
-        self.mapping_path = path
+        self.mapping = mapping
         mode = self.first_mode if self.calls == 1 else "lean"
         return [
             sys.executable,
             "-m",
             "arknights_mower.tests.jpeg_worker_fixtures",
             mode,
-            str(path),
+            str(mapping),
             str(port),
             token,
         ]
@@ -176,6 +188,27 @@ class ScreenshotEncodingTests(unittest.TestCase):
         with self.assertRaisesRegex(TimeoutError, "offline socket timeout"):
             receive(10)
 
+    @unittest.skipUnless(
+        sys.platform == "win32" or hasattr(os, "memfd_create"),
+        "in-memory JPEG transport",
+    )
+    def test_full_frame_preview_without_history_needs_no_scratch_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            store = ScreenshotStore(root, lambda: 0, logger=Mock())
+            rgb = np.full((1080, 1920, 3), (20, 50, 100), np.uint8)
+            try:
+                with patch("arknights_mower.utils.path._data_dir", root):
+                    store.start()
+                    name = store.submit_frame(rgb)
+                    wait_until(lambda: store.stats()["pending_count"] == 0)
+                    self.assertEqual(store.latest().filename, name)
+                    self.assertEqual(store.latest().data, encode_jpeg(rgb))
+                    self.assertEqual(store.stats()["encode_worker_count"], 1)
+                    self.assertEqual(list(root.rglob("*")), [])
+            finally:
+                store.close()
+
     def test_real_child_exit_hang_error_partial_and_oversized_reply_recover_next_frame(
         self,
     ):
@@ -226,7 +259,8 @@ class ScreenshotEncodingTests(unittest.TestCase):
                 self.assertFalse(getattr(failed.exception, "__notes__", ()))
                 self.assertIsNone(bank._slots[0]._mapping)
                 self.assertEqual(commands.calls, 1)
-                self.assertFalse(commands.mapping_path.exists())
+                if sys.platform == "win32":
+                    self.assertFalse(windows_mapping_exists(commands.mapping))
                 self.assertTrue(
                     all(child.poll() is not None for child in self.children)
                 )
@@ -253,7 +287,8 @@ class ScreenshotEncodingTests(unittest.TestCase):
         self.addCleanup(bank.close)
         with self.assertRaises(OSError):
             bank.encode(self.rgb())
-        self.assertIsNone(bank._slots[0]._mapping_path)
+        if sys.platform == "win32":
+            self.assertFalse(windows_mapping_exists(calls[0][-3]))
         self.assertIsNone(bank._slots[0]._mapping)
         self.assertTrue(bank.encode(self.rgb()).startswith(b"\xff\xd8"))
 
@@ -346,11 +381,11 @@ class ScreenshotEncodingTests(unittest.TestCase):
                 )
                 latest = store.latest()
                 primary = self.children[0]
-                mapping = bank._slots[0]._mapping_path
+                mapping = bank._slots[0]._mapping
                 self.assertIsNotNone(mapping)
-                wait_until(lambda: bank._slots[0]._mapping_path is None)
+                wait_until(lambda: bank._slots[0]._mapping is None)
                 self.assertIsNotNone(primary.poll())
-                self.assertFalse(mapping.exists())
+                self.assertTrue(mapping.closed)
                 self.assertEqual(bank.remaining_workers(), [])
                 self.assertIs(store.latest(), latest)
 
@@ -404,12 +439,11 @@ class ScreenshotEncodingTests(unittest.TestCase):
             wait_until(lambda: bank._slots[0]._channel is not None)
             bank.encode(self.rgb(), preview=True)
             auxiliary = self.children[-1]
-            mapping = bank._slots[1]._mapping_path
-            # The process exits before its mapping is closed and unlinked.
-            wait_until(lambda: bank._slots[1]._mapping_path is None)
+            mapping = bank._slots[1]._mapping
+            wait_until(lambda: bank._slots[1]._mapping is None)
             self.assertIsNone(bank._slots[1]._process)
             self.assertIsNotNone(auxiliary.poll())
-            self.assertFalse(mapping.exists())
+            self.assertTrue(mapping.closed)
             self.assertTrue(thread.is_alive())
             self.assertEqual(len(bank.remaining_workers()), 1)
             self.assertTrue(
@@ -487,8 +521,8 @@ class ScreenshotEncodingTests(unittest.TestCase):
     def test_frozen_command_uses_early_worker_dispatch(self):
         with patch.object(sys, "frozen", True, create=True):
             self.assertEqual(
-                worker_command(Path("frame.bin"), 12345, "token"),
-                [sys.executable, "--jpeg-encode-worker", "frame.bin", "12345", "token"],
+                worker_command("frame", 12345, "token"),
+                [sys.executable, "--jpeg-encode-worker", "frame", "12345", "token"],
             )
 
     def test_desktop_worker_dispatch_encodes_without_launching_application(self):
@@ -511,23 +545,35 @@ class ScreenshotEncodingTests(unittest.TestCase):
         bank.close()
         self.assertTrue(all(child.poll() is not None for child in self.children))
 
-    def test_worker_startup_connection_failure_releases_its_mapping_file(self):
+    def test_worker_startup_connection_failure_releases_its_mapping(self):
+        with patch.object(jpeg_worker.socket, "create_connection", side_effect=OSError):
+            if sys.platform == "win32":
+                name = f"Local\\mower-test-{secrets.token_hex(16)}"
+                with self.assertRaises(OSError):
+                    jpeg_worker.worker_main(name, 0, "a" * 64)
+                self.assertFalse(windows_mapping_exists(name))
+            else:
+                with tempfile.TemporaryFile() as source:
+                    source.truncate(MAPPING_BYTES)
+                    descriptor = os.dup(source.fileno())
+                    with self.assertRaises(OSError):
+                        jpeg_worker.worker_main(str(descriptor), 0, "a" * 64)
+                    with self.assertRaises(OSError):
+                        os.fstat(descriptor)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX descriptor passing")
+    def test_unavailable_memfd_falls_back_to_unlinked_file(self):
+        bank, _ = self.bank()
         with tempfile.TemporaryDirectory() as folder:
-            directory = Path(folder) / "mower-jpeg-offline"
-            directory.mkdir()
-            path = directory / "frame.bin"
-            with path.open("wb") as output:
-                output.truncate(MAPPING_BYTES)
-            child = self.start_process(
-                worker_command(path, 0, "a" * 64),
-                cwd=Path(__file__).resolve().parents[2],
-                env=os.environ.copy(),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            child.wait(timeout=2)
-            self.assertNotEqual(child.returncode, 0)
-            self.assertFalse(path.exists())
+            with (
+                patch.object(os, "memfd_create", side_effect=OSError, create=True),
+                patch(
+                    "arknights_mower.utils.screenshot_encoding.temporary_root",
+                    return_value=Path(folder),
+                ),
+            ):
+                self.assertEqual(bank.encode(self.rgb()), encode_jpeg(self.rgb()))
+                self.assertEqual(list(Path(folder).iterdir()), [])
 
     def test_store_discards_failed_raw_frame_once_then_publishes_new_capture(self):
         bank, commands = self.bank(mode="exit", timeout=1)
@@ -623,14 +669,16 @@ class ScreenshotEncodingTests(unittest.TestCase):
                 wait_until(report.exists)
                 owned = json.loads(report.read_text(encoding="utf-8"))
                 self.assertTrue(process_alive(owned["pid"]))
-                self.assertTrue(Path(owned["mapping"]).exists())
+                if sys.platform == "win32":
+                    self.assertTrue(windows_mapping_exists(owned["mapping"]))
                 parent.kill()
                 parent.wait(timeout=1)
                 wait_until(lambda: not process_alive(owned["pid"]))
                 wait_until(lambda: not process_alive(owned["child_pid"]))
                 if owned["descendant_pid"]:
                     wait_until(lambda: not process_alive(owned["descendant_pid"]))
-                wait_until(lambda: not Path(owned["mapping"]).exists())
+                if sys.platform == "win32":
+                    wait_until(lambda: not windows_mapping_exists(owned["mapping"]))
             finally:
                 if parent.poll() is None:
                     parent.kill()
@@ -650,7 +698,7 @@ class ScreenshotEncodingTests(unittest.TestCase):
             wait_until(lambda: not process_alive(owned["pid"]))
             wait_until(lambda: not process_alive(owned["descendant_pid"]))
             self.assertTrue(all(child.poll() is not None for child in self.children))
-            self.assertIsNone(bank._slots[0]._mapping_path)
+            self.assertIsNone(bank._slots[0]._mapping)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows kernel Job guarantee")
     def test_exited_launcher_reaps_gil_held_descendants_before_replacement(self):

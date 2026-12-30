@@ -813,6 +813,178 @@ class AtomicJsonTests(unittest.TestCase):
             self.assertEqual(list(Path(folder).iterdir()), [path])
 
 
+@unittest.skipUnless(os.name == "nt", "Windows shared registration heartbeat")
+class WindowsRegistrationHeartbeatTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="mower heartbeat ")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.clock = self.enterContext(
+            patch.object(runtime.time, "time", return_value=100.0)
+        )
+        with patch.object(threading.Thread, "start"):
+            self.registration = runtime.RuntimeRegistration(
+                "instance", directory=self.directory, maintenance=False
+            )
+        self.addCleanup(self.registration.close)
+        self.registration.record["ready"] = True
+        self.registration.idle = lambda: True
+        self.registration.publish()
+
+    def tick(self, when):
+        self.clock.return_value = when
+        with patch.object(self.registration.closed, "wait", side_effect=[False, True]):
+            self.registration._heartbeat()
+
+    def scan(self):
+        return runtime.instances(self.directory, timeout=0)
+
+    def test_unchanged_heartbeats_reach_another_process_without_file_writes(self):
+        with patch.object(runtime, "write_json", wraps=runtime.write_json) as write:
+            for tick in range(101, 401):
+                self.tick(float(tick))
+            self.assertEqual(write.call_count, 0)
+        self.assertEqual(runtime.read_json(self.registration.path)["heartbeat"], 100)
+        self.assertEqual(self.scan()[0]["heartbeat"], 400)
+        self.assertTrue(runtime.automatic_update_idle(self.scan()))
+        child = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from arknights_mower.utils.update_runtime import instances; "
+                "print(instances(sys.argv[1])[0]['heartbeat'])",
+                str(self.directory),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(float(child.stdout), 400)
+        self.clock.return_value = 406
+        self.assertFalse(runtime.automatic_update_idle(self.scan()))
+
+    def test_manager_and_ocr_publish_unchanged_observations_without_rewrites(self):
+        for kind in ("manager", "ocr-service", "ocr-worker"):
+            with self.subTest(kind=kind), patch.object(threading.Thread, "start"):
+                directory = self.directory / kind
+                registration = runtime.RuntimeRegistration(
+                    kind, directory=directory, maintenance=False
+                )
+                try:
+                    self.clock.return_value += 10
+                    with patch.object(runtime, "write_json") as write:
+                        registration.publish(heartbeat=True)
+                        write.assert_not_called()
+                    self.assertEqual(
+                        runtime.instances(directory)[0]["heartbeat"],
+                        self.clock.return_value,
+                    )
+                finally:
+                    registration.close()
+
+    def test_state_changes_and_missing_or_edited_files_force_replacement(self):
+        self.tick(110.0)
+        path = self.registration.path
+        self.registration.idle = lambda: False
+        self.tick(111.0)
+        busy = runtime.read_json(path)
+        self.assertFalse(busy["idle"])
+        self.assertEqual(busy["heartbeat"], 111)
+        self.tick(121.0)
+        self.assertFalse(runtime.automatic_update_idle(self.scan()))
+        runtime.write_json(path, {**busy, "idle": True})
+        self.assertFalse(runtime.automatic_update_idle(self.scan()))
+        self.tick(122.0)
+        self.assertFalse(runtime.read_json(path)["idle"])
+        path.unlink()
+        self.tick(123.0)
+        self.assertEqual(runtime.read_json(path)["heartbeat"], 123)
+        self.registration.record["port"] = 12345
+        self.tick(124.0)
+        self.assertEqual(runtime.read_json(path)["port"], 12345)
+        self.registration.idle = lambda: True
+        self.tick(125.0)
+        self.assertTrue(runtime.automatic_update_idle(self.scan()))
+
+    def test_type_only_edit_is_repaired_before_renewing_idle(self):
+        path = self.registration.path
+        saved = runtime.read_json(path)
+        runtime.write_json(path, {**saved, "idle": 1})
+        self.tick(110.0)
+        self.assertIs(runtime.read_json(path)["idle"], True)
+        self.assertTrue(runtime.automatic_update_idle(self.scan()))
+        self.tick(120.0)
+        self.assertEqual(runtime.read_json(path)["heartbeat"], 110)
+        self.assertEqual(self.scan()[0]["heartbeat"], 120)
+
+    def test_lost_mapping_falls_back_to_file_then_resumes_sharing(self):
+        self.registration._heartbeat_view.close()
+        self.tick(110.0)
+        self.assertEqual(runtime.read_json(self.registration.path)["heartbeat"], 110)
+        self.tick(120.0)
+        self.assertEqual(runtime.read_json(self.registration.path)["heartbeat"], 110)
+        self.assertEqual(self.scan()[0]["heartbeat"], 120)
+
+    def test_reader_at_publication_cannot_claim_the_mapping_before_the_writer(self):
+        write = runtime.write_json
+
+        def publish_and_scan(path, record, **options):
+            write(path, record, **options)
+            # Hold the reader open across the return to the publisher.
+            self.enterContext(
+                runtime._heartbeat_mapping(
+                    runtime._heartbeat_snapshot(runtime.read_json(path)),
+                    access=runtime.mmap.ACCESS_READ,
+                )
+            )
+
+        with patch.object(runtime, "write_json", side_effect=publish_and_scan):
+            self.clock.return_value = 110.0
+            self.registration.publish()
+        self.tick(120.0)
+        self.assertEqual(runtime.read_json(self.registration.path)["heartbeat"], 110)
+        self.assertEqual(self.scan()[0]["heartbeat"], 120)
+
+    def test_failed_change_does_not_renew_idle_and_next_heartbeat_retries(self):
+        self.tick(110.0)
+        self.registration.idle = lambda: False
+        self.clock.return_value = 120.0
+        with (
+            patch.object(os, "fsync", side_effect=OSError("sync failed")),
+            self.assertRaises(OSError),
+        ):
+            self.registration.publish(heartbeat=True)
+        self.assertIsNone(self.registration._heartbeat_view)
+        self.assertTrue(runtime.read_json(self.registration.path)["idle"])
+        self.assertFalse(runtime.automatic_update_idle(self.scan()))
+        self.tick(121.0)
+        self.assertFalse(runtime.read_json(self.registration.path)["idle"])
+        self.assertFalse(runtime.automatic_update_idle(self.scan()))
+
+    def test_missing_or_torn_heartbeat_cannot_refresh_an_old_observation(self):
+        self.tick(112.0)
+        shared = self.registration._heartbeat_view
+        shared[8:] = bytes(8)
+        self.assertFalse(runtime.automatic_update_idle(self.scan()))
+        self.tick(113.0)
+        self.assertTrue(runtime.automatic_update_idle(self.scan()))
+        old = runtime.read_json(self.registration.path)
+        self.registration.close()
+        self.assertTrue(shared.closed)
+        runtime.write_json(self.registration.path, old)
+        self.assertFalse(runtime.automatic_update_idle(self.scan()))
+
+    def test_unavailable_shared_memory_falls_back_to_file_heartbeats(self):
+        with patch.object(runtime, "_heartbeat_mapping", side_effect=OSError):
+            self.registration.publish()
+            self.tick(115.0)
+            self.assertEqual(
+                runtime.read_json(self.registration.path)["heartbeat"], 115
+            )
+            self.assertTrue(runtime.automatic_update_idle(self.scan()))
+
+
 class RuntimeRegistrationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="mower registration ")

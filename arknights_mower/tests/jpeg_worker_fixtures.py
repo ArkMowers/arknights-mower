@@ -75,7 +75,7 @@ def main(mode, mapping_path, port, token):
             json.dumps(
                 {
                     "pid": slot._process.pid,
-                    "mapping": str(slot._mapping_path),
+                    "mapping": slot._process.args[-3],
                     "child_pid": owned["pid"],
                     "descendant_pid": owned.get("descendant_pid"),
                 }

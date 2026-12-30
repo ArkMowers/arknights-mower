@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 import tempfile
 import time
 import unittest
@@ -781,6 +782,156 @@ class ScreenshotTests(unittest.TestCase):
         self.assertEqual((self.root / important).read_bytes(), b"order")
         self.assertEqual(self.store.last_saved(), files[-1])
 
+    def test_repeated_history_keeps_timestamps_and_only_writes_changed_bytes(self):
+        from arknights_mower.utils.diagnostics import screenshots_between
+
+        start = time.time_ns() - 10**9
+        prefix = b"x" * (128 * 1024)
+        first, second = prefix + b"first", prefix + b"other"
+        files = [
+            self.root / self.store.submit(data)
+            for data in (first, first, second, second)
+        ]
+        self.store.start()
+        self.wait_idle()
+        self.assertTrue(files[0].samefile(files[1]))
+        self.assertFalse(files[1].samefile(files[2]))
+        self.assertTrue(files[2].samefile(files[3]))
+        self.assertEqual(files[2].read_bytes(), second)
+        self.assertEqual(self.store.latest().data, second)
+        self.assertEqual(self.store.stats()["saved"], 4)
+        total = len(first) + len(second)
+        self.assertEqual(self.store.stats()["history_written_bytes"], total)
+        self.assertEqual(self.store.stats()["history_linked_bytes"], total)
+        images = screenshots_between(
+            self.root,
+            datetime.fromtimestamp(start / 10**9),
+            datetime.fromtimestamp(time.time() + 1),
+        )
+        self.assertEqual([self.root / name for _, name in images], files)
+        files[0].unlink()
+        self.assertEqual(files[1].read_bytes(), first)
+        self.assertFalse(list(self.root.rglob("*.tmp")))
+
+    def test_failed_link_publish_keeps_previous_image_and_releases_temporary(self):
+        first = self.root / self.store.submit(b"frame")
+        self.store.start()
+        self.wait_idle()
+        with patch("os.replace", side_effect=PermissionError("locked")):
+            failed = self.root / self.store.submit(b"frame")
+            self.wait_idle()
+        self.assertFalse(failed.exists())
+        self.assertEqual(first.read_bytes(), b"frame")
+        self.assertEqual(self.store.stats()["failed"], 1)
+        self.assertEqual(self.store.stats()["history_linked_bytes"], 0)
+        self.assertFalse(list(self.root.rglob("*.tmp")))
+        third = self.root / self.store.submit(b"frame")
+        self.wait_idle()
+        self.assertTrue(first.samefile(third))
+
+    def test_history_rewrites_missing_or_changed_source_and_unsupported_links(self):
+        self.store.start()
+
+        def save():
+            path = self.root / self.store.submit(b"frame")
+            self.wait_idle()
+            self.assertEqual(path.read_bytes(), b"frame")
+            return path
+
+        first = save()
+        first.unlink()
+        second = save()
+        second.write_bytes(b"other")
+        third = save()
+        self.assertEqual(second.read_bytes(), b"other")
+        with patch("os.link", side_effect=OSError("unsupported")) as link:
+            fourth = save()
+            link.assert_called_once()
+        self.assertFalse(third.samefile(fourth))
+        self.assertEqual(self.store.stats()["failed"], 0)
+        self.assertEqual(self.store.stats()["history_written_bytes"], 20)
+        self.assertEqual(self.store.stats()["history_linked_bytes"], 0)
+        self.assertFalse(list(self.root.rglob("*.tmp")))
+
+    def test_failed_comparison_releases_link_and_next_capture_recovers(self):
+        first = self.root / self.store.submit(b"frame")
+        self.store.start()
+        self.wait_idle()
+        with patch(
+            "arknights_mower.utils.screenshot._same_image", side_effect=MemoryError
+        ):
+            failed = self.root / self.store.submit(b"frame")
+            self.wait_idle()
+        self.assertFalse(failed.exists())
+        self.assertEqual(first.read_bytes(), b"frame")
+        self.assertFalse(list(self.root.rglob("*.tmp")))
+        recovered = self.root / self.store.submit(b"frame")
+        self.wait_idle()
+        self.assertTrue(recovered.samefile(first))
+        self.assertEqual(self.store.stats()["failed"], 1)
+
+    def test_existing_temporary_link_cannot_block_or_redirect_publication(self):
+        first = self.root / self.store.submit(b"frame")
+        second = self.root / self.store.submit(b"other")
+        third = self.root / self.store.submit(b"other")
+        first.parent.mkdir(parents=True, exist_ok=True)
+        previous = first.parent / "previous.jpg"
+        previous.write_bytes(b"owned")
+        existing = [p.with_suffix(".jpg.tmp") for p in (second, third)]
+        for path in existing:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            os.link(previous, path)
+        self.store.start()
+        self.wait_idle()
+        self.assertEqual(first.read_bytes(), b"frame")
+        self.assertEqual(second.read_bytes(), b"other")
+        self.assertTrue(second.samefile(third))
+        self.assertEqual(previous.read_bytes(), b"owned")
+        self.assertEqual(set(self.root.rglob("*.tmp")), set(existing))
+        self.assertTrue(all(p.samefile(previous) for p in existing))
+        self.assertEqual(self.store.stats()["failed"], 0)
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only hard links")
+    def test_read_only_history_does_not_block_the_next_capture_or_leave_links(self):
+        self.store.start()
+        for content in (b"other", b"frame"):
+            first = self.root / self.store.submit(b"frame")
+            self.wait_idle()
+            first.write_bytes(content)
+            first.chmod(stat.S_IREAD)
+            try:
+                second = self.root / self.store.submit(b"frame")
+                self.wait_idle()
+                self.assertEqual(second.read_bytes(), b"frame")
+                self.assertFalse(first.samefile(second))
+                self.assertEqual(first.read_bytes(), content)
+                self.assertFalse(first.stat().st_mode & stat.S_IWRITE)
+                self.assertFalse(list(self.root.rglob("*.tmp")))
+            finally:
+                first.chmod(stat.S_IWRITE)
+        self.assertEqual(self.store.stats()["failed"], 0)
+
+    def test_linked_history_does_not_share_business_or_error_archive_files(self):
+        first = self.root / self.store.submit(b"frame")
+        second = self.root / self.store.submit(b"frame")
+        special = self.root / self.store.submit(b"frame", "run_order")
+        self.store.start()
+        self.wait_idle()
+        archive_id = self.store.mark_error(time.time_ns(), "画面异常")
+        self.wait_archive_images(archive_id, first, second)
+        archive = self.root / "errors" / archive_id / second.name
+        self.assertTrue(first.samefile(second))
+        self.assertFalse(second.samefile(special))
+        self.assertFalse(second.samefile(archive))
+        self.assertEqual(self.store.stats()["history_written_bytes"], 5)
+        self.assertEqual(self.store.stats()["history_linked_bytes"], 5)
+        self.retention = 0
+        self.store.cleanup()
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assertEqual(archive.read_bytes(), b"frame")
+        self.assertEqual(special.read_bytes(), b"frame")
+
     def test_slow_disk_does_not_block_capture_or_memory_preview(self):
         entered, release = Event(), Event()
         write = self.store._write
@@ -1092,8 +1243,12 @@ class ScreenshotTests(unittest.TestCase):
         while not (archive / "event.json").exists() and time.monotonic() < deadline:
             Event().wait(0.005)
         self.assertTrue((archive / "event.json").exists())
-        self.assertFalse((archive / Path(filename).name).exists())
-        self.assertLessEqual(self.store._archive_bytes, 1024**2)
+        with self.store._archive_lock:
+            self.assertFalse((archive / Path(filename).name).exists())
+            self.assertLessEqual(self.store._archive_bytes, 1024**2)
+        stats = self.store.stats()
+        self.assertEqual(stats["history_written_bytes"], 0)
+        self.assertEqual(stats["history_linked_bytes"], 0)
 
     def test_archive_limit_discards_frame_if_manifest_cannot_fit(self):
         self.retention = 0
