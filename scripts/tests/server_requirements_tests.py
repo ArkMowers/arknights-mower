@@ -69,6 +69,11 @@ class DockerDependencyInstallTests(unittest.TestCase):
         smoke = dockerfile.index("python /tmp/prune_opencv.py")
         self.assertLess(install, check)
         self.assertLess(check, smoke)
+        strip = dockerfile.index("strip --strip-debug")
+        runtime = dockerfile.index("COPY --from=dependencies /usr/local/ /usr/local/")
+        self.assertLess(smoke, strip)
+        self.assertLess(strip, runtime)
+        self.assertNotIn("binutils", dockerfile[dockerfile.rindex("FROM base") :])
         self.assertNotIn("pnnx", dockerfile)
 
     def test_server_installs_filtered_roots_with_locked_version_constraints(self):

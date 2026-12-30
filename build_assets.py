@@ -2,7 +2,7 @@ import shutil
 import subprocess
 import sys
 from importlib.metadata import distribution
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
@@ -114,6 +114,39 @@ def get_pyinstaller_common_datas():
         (_require_path("logo.png"), "."),
         (_require_path("CHANGELOG.md"), "."),
         *[(src, dst) for src, dst in _collect_ui_dist_datas()],
+    ]
+
+
+def desktop_archives(*analyses):
+    """Keep both launchers independent of each other, including in the update runner."""
+    from PyInstaller.building.api import PYZ
+
+    # Mower already ships as source. The two entry points can import different
+    # third-party modules, so collect the union before PyInstaller deduplicates.
+    shared = PYZ(
+        [
+            entry
+            for analysis in analyses
+            for entry in analysis.pure
+            if entry[0].partition(".")[0] != "arknights_mower"
+        ]
+    )
+    # The bootloader requires a PYZ entry. Redirect its reader before the
+    # bootstrap script supplied by the empty PYZ installs the import hooks.
+    select = ("mower_archive", _require_path("scripts/mower_archive.py"), "PYSOURCE")
+    return ([select], PYZ([])), [("mower.pyz", shared.name, "DATA")]
+
+
+def windows_runtime_files(*analyses):
+    # The CPU Python binding includes its own ONNX runtime. Keep the provider
+    # DLL and the root copy of libiconv next to libzbar-64.dll.
+    excluded = {"onnxruntime/capi/onnxruntime.dll", "pyzbar/libiconv.dll"}
+    return [
+        entry
+        for analysis in analyses
+        for entries in (analysis.binaries, analysis.datas)
+        for entry in entries
+        if PureWindowsPath(entry[0]).as_posix().lower() not in excluded
     ]
 
 

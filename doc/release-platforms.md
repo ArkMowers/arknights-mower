@@ -154,12 +154,16 @@ Release 任务在全部平台构建成功后附加五个 Mower 产物，并生�
 
 ## 构建检查
 
+- 三个桌面平台的主程序和多开管理器[共用一份 Python 模块归档](../.agents/notes/implemented/process/2026-12-30-shared-desktop-pyz.zh.md)。
+  每个入口都可以单独与运行目录一起复制。升级 PyInstaller 时需要分别验证两个入口的启动和独立更新。
 - 三个平台的构建都在安装依赖之后、PyInstaller 打包之前运行
   `scripts/prune_opencv.py`，移除 OpenCV 中不使用的 videoio FFmpeg 插件和
   级联分类器数据。脚本先把候选文件移到暂存目录并冒烟调用核心识别 API，通过
   后才真正删除，失败则回滚。
 - Windows 构建下载并校验固定版本的 UPX，PyInstaller 通过 `PATH` 使用它压缩
-  支持的 PE 文件。构建在打包前检查可执行文件的 PE 架构。
+  支持的 PE 文件。构建在打包前检查 PE 架构、共享归档和原生库加载，分别运行两个入口的
+  `--repair-permissions --help`，然后用 Deflate 级别 9 生成 ZIP。
+- Android 构建在中间镜像中移除 Python 扩展的调试信息。导出前在最终的 ARM64 镜像中验证原生依赖。
 - Linux 构建将随包原生库中的 DWARF 调试信息单独上传到该次构建的 Actions 构件，
   在独立包里保留调试文件名及其校验值。调试符号的[加载方法](../docs/cookbook/packaging.md#3-linux)
   适用于相同版本和架构的同一次构建。构建检查主程序、`CHANGELOG.md` 和必要资源，

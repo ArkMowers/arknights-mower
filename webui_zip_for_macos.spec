@@ -22,7 +22,12 @@ SPEC_DIR = Path(__file__).resolve().parent if "__file__" in globals() else Path.
 if str(SPEC_DIR) not in sys.path:
     sys.path.insert(0, str(SPEC_DIR))
 
-from build_assets import build_maa_bridge, get_pyinstaller_common_datas, get_rapidocr_datas
+from build_assets import (
+    build_maa_bridge,
+    desktop_archives,
+    get_pyinstaller_common_datas,
+    get_rapidocr_datas,
+)
 from scripts.build_macos_manager import build_manager_launcher
 from scripts.prepare_macos_adb import prepare_macos_adb
 
@@ -100,35 +105,6 @@ mower_a = Analysis(
     noarchive=False,
 )
 
-mower_pure = [i for i in mower_a.pure if not i[0].startswith("arknights_mower")]
-
-mower_pyz = PYZ(
-    mower_pure,
-    mower_a.zipped_data,
-    cipher=block_cipher,
-)
-
-
-mower_exe = EXE(
-    mower_pyz,
-    mower_a.scripts,
-    [],
-    exclude_binaries=True,
-    name="mower",
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    icon="logo.icns",
-)
-
-
 manager_a = Analysis(
     ["manager.py"],
     pathex=[],
@@ -157,14 +133,30 @@ manager_a = Analysis(
     noarchive=False,
 )
 
-manager_pyz = PYZ(
-    manager_a.pure,
-    manager_a.zipped_data,
-    cipher=block_cipher,
+launch_archives, shared_modules = desktop_archives(mower_a, manager_a)
+
+mower_exe = EXE(
+    *launch_archives,
+    mower_a.scripts,
+    [],
+    exclude_binaries=True,
+    name="mower",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon="logo.icns",
 )
 
+
 manager_exe = EXE(
-    manager_pyz,
+    *launch_archives,
     manager_a.scripts,
     [],
     exclude_binaries=True,
@@ -185,6 +177,7 @@ manager_exe = EXE(
 
 coll = COLLECT(
     mower_exe,
+    shared_modules,
     mower_a.binaries,
     mower_a.zipfiles,
     mower_a.datas,

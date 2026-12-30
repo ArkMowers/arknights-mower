@@ -433,19 +433,31 @@ jobs:
           PYTHONUTF8: "1"
         run: |
           python - <<'PY'
+          import ctypes
+          import os
+          import subprocess
           from pathlib import Path
-          from PyInstaller.archive.readers import CArchiveReader
+          from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
 
           root = Path("dist/mower")
-          sources = root / "_internal/arknights_mower"
+          internal = (root / "_internal").resolve()
+          with os.add_dll_directory(internal):
+              ctypes.WinDLL(str(internal / "libzbar-64.dll"))
+              ctypes.WinDLL(str(internal / "onnxruntime/capi/onnxruntime_pybind11_state.pyd"))
+          sources = internal / "arknights_mower"
           for name in ("__init__.py", "utils/manager_instances.py", "utils/software_update_worker.py"):
               if not (sources / name).is_file():
                   raise SystemExit(f"Missing shared source: {name}")
+          modules = ZlibArchiveReader(str(internal / "mower.pyz"), check_pymagic=True).toc
+          if not {"webview_ui", "webview", "onnxruntime"} <= modules.keys():
+              raise SystemExit("Missing modules in the shared Python archive")
+          if any(module.partition(".")[0] == "arknights_mower" for module in modules):
+              raise SystemExit("Shared Python archive duplicates Mower sources")
           for name in ("mower.exe", "多开管理器.exe"):
-              modules = CArchiveReader(str(root / name)).open_embedded_archive("PYZ.pyz").toc
-              bundled = sorted(module for module in modules if module.partition(".")[0] == "arknights_mower")
-              if bundled:
-                  raise SystemExit(f"{name} embeds shared project modules: {', '.join(bundled)}")
+              executable = root / name
+              if CArchiveReader(str(executable)).open_embedded_archive("PYZ.pyz").toc:
+                  raise SystemExit(f"{name} embeds Python modules")
+              subprocess.run([executable, "--repair-permissions", "--help"], check=True, timeout=60)
           PY
 
       - name: Verify asInvoker manifests
@@ -479,10 +491,22 @@ jobs:
           PY
 
       - name: Package into zip
-        shell: pwsh
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          $version = "${{ needs.prepare.outputs.version }}"
-          Compress-Archive -Path dist/mower -DestinationPath "dist/arknights-mower_${version}_windows_x64.zip"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          root = Path("dist/mower")
+          target = root.parent / f"arknights-mower_{os.environ['VERSION']}_windows_x64.zip"
+          with ZipFile(target, "w", ZIP_DEFLATED, compresslevel=9) as archive:
+              for path in sorted(root.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(root.parent))
+          PY
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
