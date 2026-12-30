@@ -117,7 +117,7 @@ class EventSignInSolver(SceneGraphSolver):
                 if page is None:
                     completed = self._incomplete("未识别到支持的签到进度")
                 else:
-                    self.activity_days = page.progress.total_days
+                    self.activity_days = page.progress.day_counts
                     if not self._collect_activity(page):
                         return False
                 if not self._close_panel():
@@ -328,7 +328,14 @@ class EventSignInSolver(SceneGraphSolver):
             return None
         image = self.recog.img
         progress = detect_progress(image)
-        if progress is None or self.activity_days not in (None, progress.total_days):
+        if progress is None:
+            return None
+        if self.activity_days is not None and self.activity_days != progress.day_counts:
+            logger.debug(
+                "签到进度与打开活动时不一致，活动总天数和累计登录天数从 %s 变为 %s",
+                self.activity_days,
+                progress.day_counts,
+            )
             return None
         result = supplement_day_numbers(
             image, progress, self._ocr(progress.day_scope), self._ocr_image
@@ -361,8 +368,7 @@ class EventSignInSolver(SceneGraphSolver):
     def _same_page(before, after):
         return (
             before is not None
-            and before.progress.total_days == after.progress.total_days
-            and before.progress.unlocked_days == after.progress.unlocked_days
+            and before.progress.day_counts == after.progress.day_counts
             and len(before.cards) == len(after.cards)
             and all(
                 left.day == right.day
@@ -493,11 +499,23 @@ class EventSignInSolver(SceneGraphSolver):
         after = self._wait_panel()
         if after is None:
             return None
+        before_position = page.scroll_position
+        after_position = after.scroll_position
+        if (
+            before_position is not None
+            and after_position is not None
+            and (after_position - before_position) * direction
+            > SCROLL_POSITION_TOLERANCE
+        ):
+            logger.debug(
+                "签到奖励列表滚动条与翻页方向相反，位置从 %.3f 变为 %.3f",
+                before_position,
+                after_position,
+            )
+            return None
         if direction > 0:
-            if after.scroll_position == 0:
+            if after_position == 0:
                 return (after, True) if after.first_day in (None, 1) else None
-            before_position = page.scroll_position
-            after_position = after.scroll_position
             if before_position is not None and after_position is not None:
                 if after_position < before_position - SCROLL_POSITION_TOLERANCE:
                     if (
@@ -507,8 +525,6 @@ class EventSignInSolver(SceneGraphSolver):
                     ):
                         return None
                     return after, True
-                if after_position > before_position + SCROLL_POSITION_TOLERANCE:
-                    return None
         unchanged = (
             np.mean(
                 np.abs(self._list_fingerprint(page) - self._list_fingerprint(after))
@@ -521,6 +537,9 @@ class EventSignInSolver(SceneGraphSolver):
             if after.first_day is None:
                 after = replace(after, first_day=page.first_day)
             return after, False
+        if direction < 0 and after_position == 0:
+            # 上一页滚动条不可见时，也不能把最左端当作下一页。
+            return None
         before_days = [card.day for card in page.cards if card.day is not None]
         after_days = [card.day for card in after.cards if card.day is not None]
         if before_days and after_days:
