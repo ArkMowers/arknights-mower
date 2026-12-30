@@ -3,11 +3,13 @@ from contextlib import closing
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers import record
 from arknights_mower.utils.image import loadres
 from arknights_mower.utils.scheduler_task import TaskTypes
 from arknights_mower.utils.trading_order import TradingOrder
@@ -417,6 +419,23 @@ def test_accept_order_records_rgb_order(income_db, price, top, buff, price_reads
     assert rows == [(buff, price)]
     notify.assert_not_called()
     warn.assert_not_called()
+
+
+def test_trading_history_uses_four_am_in_china_for_both_date_bounds(income_db):
+    china = ZoneInfo("Asia/Shanghai")
+
+    @record.save_trading_info
+    def save_order(at, price):
+        return SimpleNamespace(time=at, buff="但书", price=price)
+
+    save_order(datetime(2026, 11, 2, 3, 59, 59, tzinfo=china), 1000)
+    save_order(datetime(2026, 11, 2, 4, tzinfo=china), 1500)
+    save_order(datetime(2026, 11, 3, 3, 59, 59, tzinfo=china), 2000)
+    save_order(datetime(2026, 11, 3, 4, tzinfo=china), 2500)
+
+    assert record.get_trading_history("2026-11-02", "2026-11-02") == [
+        {"日期": "2026-11-02", "但书_1500": 1, "但书_2000": 1}
+    ]
 
 
 def test_trading_order_regular_order_is_missed_order(monkeypatch):

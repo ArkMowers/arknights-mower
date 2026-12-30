@@ -65,6 +65,7 @@ ENV PATH="/opt/venv/bin:${PATH}"
 WORKDIR /app
 
 COPY --from=python-deps \
+    --exclude=**/ddddocr/common.onnx \
     --exclude=**/rapidocr/models/PP-OCRv6_det_small.onnx \
     --exclude=**/rapidocr/models/PP-OCRv6_rec_small.onnx \
     /opt/venv /opt/venv

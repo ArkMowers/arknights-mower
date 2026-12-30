@@ -8,13 +8,12 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-
-import pytz
+from zoneinfo import ZoneInfo
 
 from arknights_mower.solvers import record
 from arknights_mower.tests import device_settings_route_tests as settings_routes
 
-SERVER_ZONE = pytz.timezone("Asia/Dubai")
+SERVER_ZONE = ZoneInfo("Asia/Dubai")
 GAME_DAY = date(2026, 11, 1)
 DAILY = ("skland", "mail", "event_sign_in", "report", "visit_friend")
 MAA = (
@@ -41,7 +40,7 @@ NO_RECORDS = {
 
 
 def server_time(day, hour=12, minute=0):
-    return SERVER_ZONE.localize(datetime(day.year, day.month, day.day, hour, minute))
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=SERVER_ZONE)
 
 
 class DailyStatusTests(unittest.TestCase):
@@ -365,8 +364,7 @@ class DailyStatusTests(unittest.TestCase):
     def test_activity_route_reads_live_facts_and_keeps_task_identity_and_order(self):
         from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
-        zone = pytz.timezone("Asia/Shanghai")
-        checked = zone.localize(datetime(2026, 11, 1, 9, 30))
+        checked = datetime(2026, 11, 1, 9, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
         first = SchedulerTask(
             time=checked + timedelta(minutes=35), task_type=TaskTypes.CLUE
         )
@@ -418,7 +416,7 @@ class DailyStatusTests(unittest.TestCase):
     def test_saved_activity_does_not_restore_live_clocks_or_running(self):
         from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
-        observed = pytz.timezone("Asia/Shanghai").localize(datetime(2026, 11, 1, 9, 30))
+        observed = datetime(2026, 11, 1, 9, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
         self.save(
             {
                 "last_execution": {"recruit": observed},
@@ -447,17 +445,17 @@ class DailyStatusTests(unittest.TestCase):
         self.assertEqual(self.execute("SELECT time, state FROM saved_state"), rows)
 
     def test_weekly_annihilation_observation_expires_on_monday_at_four_in_china(self):
-        zone = pytz.timezone("Asia/Shanghai")
+        zone = ZoneInfo("Asia/Shanghai")
         observation = {
-            "at": zone.localize(datetime(2026, 11, 1, 23)),
+            "at": datetime(2026, 11, 1, 23, tzinfo=zone),
             "runner": "mower",
             "outcome": "reward_full",
         }
         scheduler = self.scheduler(display_observations={"annihilation": observation})
         self.run_live(scheduler)
         for moment, expected_week, present in (
-            (zone.localize(datetime(2026, 11, 2, 3, 59, 59)), "2026-10-26", True),
-            (zone.localize(datetime(2026, 11, 2, 4)), "2026-11-02", False),
+            (datetime(2026, 11, 2, 3, 59, 59, tzinfo=zone), "2026-10-26", True),
+            (datetime(2026, 11, 2, 4, tzinfo=zone), "2026-11-02", False),
         ):
             with (
                 self.subTest(moment=moment),

@@ -3,13 +3,13 @@
 from datetime import datetime, timedelta, timezone
 from threading import Event
 from unittest.mock import Mock
+from zoneinfo import ZoneInfo
 
 import pytest
-import pytz
 
 from arknights_mower.solvers import base_schedule
 
-SERVER_ZONE = pytz.timezone("Asia/Dubai")
+SERVER_ZONE = ZoneInfo("Asia/Dubai")
 
 
 @pytest.mark.parametrize("offset", [-5, 0, 8, 9, 10, 14])
@@ -17,7 +17,7 @@ SERVER_ZONE = pytz.timezone("Asia/Dubai")
 def test_new_scheduler_keeps_daily_work_due_in_current_game_day(
     monkeypatch, offset, server_hour
 ):
-    server_now = SERVER_ZONE.localize(datetime(2026, 11, 1, server_hour, 30))
+    server_now = datetime(2026, 11, 1, server_hour, 30, tzinfo=SERVER_ZONE)
     local_zone = timezone(timedelta(hours=offset))
 
     class LocalClock(datetime):

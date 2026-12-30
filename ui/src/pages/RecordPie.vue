@@ -111,40 +111,14 @@
 import { computed, onMounted, ref } from 'vue'
 import axios from 'axios'
 import { Pie } from 'vue-chartjs'
-import 'chartjs-adapter-luxon'
 import ChartDataLabels from 'chartjs-plugin-datalabels'
-import {
-  CategoryScale,
-  TimeScale,
-  TimeSeriesScale,
-  Chart as ChartJS,
-  Legend,
-  LinearScale,
-  Colors,
-  LineElement,
-  PointElement,
-  Title,
-  Tooltip,
-  ArcElement
-} from 'chart.js'
+import { Chart as ChartJS, Legend, Colors, Title, Tooltip, ArcElement } from 'chart.js'
 import MoodCardGrid from '@/components/MoodCardGrid.vue'
 import { useMoodBoardStore } from '@/stores/mood_board'
 import { useRecordStore } from '@/stores/record'
 import { useMoodGroups } from '@/composables/useMoodGroups'
 
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  TimeScale,
-  TimeSeriesScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Colors,
-  ArcElement
-)
+ChartJS.register(Title, Tooltip, Legend, Colors, ArcElement)
 
 function durationRatio(points) {
   let work = 0

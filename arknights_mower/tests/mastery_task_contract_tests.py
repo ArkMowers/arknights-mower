@@ -12,12 +12,11 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
-import pytz
 from flask import Flask
 
 import arknights_mower.views.task as task_module
@@ -47,7 +46,7 @@ class _FakeScheduler:
 
 
 def _task_payload(task_type, meta_data="", plan_key=None, upgrade_support=None):
-    time_str = (datetime.now(pytz.utc) + timedelta(minutes=1)).strftime(
+    time_str = (datetime.now(UTC) + timedelta(minutes=1)).strftime(
         "%Y-%m-%dT%H:%M:%S.%f%z"
     )
     body = {

@@ -64,9 +64,13 @@ jobs:
           from pathlib import Path
 
           import cv2
+          from ddddocr import DdddOcr
           from arknights_mower.utils.rapidocr import create_engine
 
           assert not Path("/app/arknights_mower/tests").exists()
+          assert not Path(find_spec("ddddocr").origin).with_name("common.onnx").exists()
+          DdddOcr(det=True, show_ad=False)
+          DdddOcr(show_ad=False)
           model_dir = Path(find_spec("rapidocr").origin).parent / "models"
           for filename in ("PP-OCRv6_det_small.onnx", "PP-OCRv6_rec_small.onnx"):
               assert not (model_dir / filename).exists(), filename

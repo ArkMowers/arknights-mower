@@ -1,4 +1,4 @@
-"""Exercise the assistant's synchronous SDK and graph with offline HTTP responses."""
+"""Exercise the assistant's SDK and tool calls with offline HTTP responses."""
 
 import json
 from unittest.mock import Mock
