@@ -167,6 +167,7 @@ async function returnToSettings() {
 // Select menus teleport to body; consider the toolbar controls and the popup "inside".
 const sub_plan_dropdown_open = ref(false)
 let running_status_timer
+let disposed = false
 
 async function refreshRunningStatus() {
   try {
@@ -204,12 +205,13 @@ onMounted(async () => {
   if (rescue) {
     try {
       await Promise.all([load_plan(), plan_store.load_operators()])
+      if (disposed) return
       rescue_ready.value = true
     } catch (error) {
+      if (disposed) return
       message.error('救急排班加载失败：' + error.message)
-    } finally {
-      rescue_loading.value = false
     }
+    rescue_loading.value = false
   }
   void refreshRunningStatus()
   running_status_timer = setInterval(refreshRunningStatus, 5000)
@@ -217,6 +219,7 @@ onMounted(async () => {
   document.addEventListener('keydown', onSubPlanKeydown, true)
 })
 onUnmounted(() => {
+  disposed = true
   clearInterval(running_status_timer)
   document.removeEventListener('pointerdown', onSubPlanOutsidePointer, true)
   document.removeEventListener('keydown', onSubPlanKeydown, true)

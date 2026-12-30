@@ -2,15 +2,21 @@ import os
 import tempfile
 import threading
 import time
+from weakref import WeakValueDictionary
 
-_ATOMIC_WRITE_LOCKS = {}
+# 写入者和等待者持有锁的强引用。最后一次写入结束后，回收一次性备份路径。
+_ATOMIC_WRITE_LOCKS = WeakValueDictionary()
 _ATOMIC_WRITE_LOCKS_GUARD = threading.Lock()
 
 
 def _path_write_lock(path):
     key = os.path.normcase(str(path))
     with _ATOMIC_WRITE_LOCKS_GUARD:
-        return _ATOMIC_WRITE_LOCKS.setdefault(key, threading.Lock())
+        lock = _ATOMIC_WRITE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _ATOMIC_WRITE_LOCKS[key] = lock
+        return lock
 
 
 def atomic_write(path, writer, replace_retries=3):

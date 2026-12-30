@@ -698,6 +698,54 @@ class DeviceSessionTests(unittest.TestCase):
         gc.collect()
         self.assertIsNone(failures[-1]())
 
+    def test_repeated_access_to_failed_session_releases_previous_callers(self):
+        from arknights_mower.utils.device.device import Device
+        from arknights_mower.utils.device.recovery import SessionFailure
+
+        self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"
+        device = self.control.start().unwrap()
+        self.adb.rows = [("USB-A", "unauthorized")]
+        failure = self.control.recover()
+        self.assertEqual(failure.error.code, "device_unauthorized")
+        cause = weakref.ref(failure.error.cause)
+        source = failure.error.cause.__traceback__
+        self.assertIsNotNone(source)
+        callers = weakref.WeakSet()
+
+        def attempt(operation):
+            marker = Handle("USB-A")
+            callers.add(marker)
+            try:
+                operation()
+            except SessionFailure as exc:
+                self.assertEqual(exc.observation.code, "device_unauthorized")
+                self.assertIs(exc, cause())
+            else:
+                self.fail("failed session accepted an operation")
+
+        for operation in (
+            failure.unwrap,
+            lambda: Device.screencap(device),
+            self.control.capture_once,
+            lambda: self.control.execute(
+                lambda _: self.fail("unexpected input")
+            ).unwrap(),
+        ):
+            for _ in range(10):
+                attempt(operation)
+            gc.collect()
+            self.assertLessEqual(len(callers), 1)
+        trace = failure.error.cause.__traceback__
+        while trace is not None and trace is not source:
+            trace = trace.tb_next
+        self.assertIs(trace, source)
+        del failure, source, trace
+        self.adb.rows = [("USB-A", "device")]
+        self.assertIs(self.control.recover().unwrap(), device)
+        gc.collect()
+        self.assertFalse(callers)
+        self.assertIsNone(cause())
+
     def test_failed_first_frame_does_not_keep_previous_tracebacks(self):
         self.simulator.state, self.simulator.serial = "running", "USB-A"
         self.adb.rows, self.adb.boot = [("USB-A", "device")], "1"

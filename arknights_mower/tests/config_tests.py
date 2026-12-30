@@ -1,8 +1,10 @@
+import gc
 import json
 import os
 import tempfile
 import threading
 import unittest
+import weakref
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -212,6 +214,30 @@ class TestAtomicWrite(unittest.TestCase):
 
     def _writer(self, f):
         f.write("{}")
+
+    def test_one_time_paths_release_locks_after_success_and_failure(self):
+        from arknights_mower.utils.atomic_write import _path_write_lock
+
+        locks = []
+
+        def write(f):
+            lock = _path_write_lock(target)
+            self.assertTrue(lock.locked())
+            locks.append(weakref.ref(lock))
+            if index % 2:
+                raise RuntimeError("failed")
+            f.write("{}")
+
+        for index in range(10):
+            target = self.dir / f"snapshot-{index}.json"
+            if index % 2:
+                with self.assertRaisesRegex(RuntimeError, "failed"):
+                    atomic_write(target, write)
+            else:
+                atomic_write(target, write)
+        gc.collect()
+        self.assertEqual(len(locks), 10)
+        self.assertTrue(all(ref() is None for ref in locks))
 
     def test_writes_content_and_removes_temp(self):
         atomic_write(self.target, self._writer)
