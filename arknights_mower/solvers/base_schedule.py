@@ -27334,7 +27334,10 @@ class BaseSchedulerSolver(
                 raise RuntimeError("安卓 MAA 引擎未连接")
             return
         from arknights_mower.utils.maa_bridge import CONNECTION, selected_profile
-        from arknights_mower.utils.maa_runtime import load_maa_with_navigation
+        from arknights_mower.utils.maa_runtime import (
+            load_maa_with_navigation,
+            maa_adb_command,
+        )
 
         conf = config.conf
         path = pathlib.Path(resolve_config_path(conf.maa_path))
@@ -27380,7 +27383,11 @@ class BaseSchedulerSolver(
         connection = (
             CONNECTION
             if selected is not None
-            else (adb_path, self.device.client.device_id, conf.maa_conn_preset)
+            else (
+                maa_adb_command(adb_path),
+                self.device.client.device_id,
+                conf.maa_conn_preset,
+            )
         )
         if self.MAA.connect(*connection):
             logger.info("MAA 连接成功", extra={"log_group": "maa-runtime"})

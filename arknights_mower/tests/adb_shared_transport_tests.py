@@ -2,6 +2,7 @@
 
 import io
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -438,7 +439,7 @@ def test_ldplayer_delegation_matches_direct_adb_without_affecting_vendor_command
             assert argv[1:3] in (["devices", "-l"], ["-s", SERIAL])
 
 
-@pytest.mark.parametrize("platform", ["nt", "posix"])
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
 @pytest.mark.parametrize("selected_adb", [False, True], ids=["fallback", "selected"])
 @pytest.mark.parametrize(
     "failure",
@@ -457,13 +458,14 @@ def test_maa_connect_preserves_shared_compatibility(
 ):
     from arknights_mower.solvers import base_schedule
     from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
+    from arknights_mower.utils import maa_runtime
 
     monkeypatch.setattr("arknights_mower.utils.maa_process.MaaProcess", fake_sdk_worker)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(base_schedule, "Message", int, raising=False)
     adb_path = (
         'C:\\Program Files\\chosen "adb"\\adb.exe'
-        if platform == "nt"
+        if platform == "win32"
         else "/chosen adb's directory/adb"
     )
     assistant = Mock()
@@ -495,10 +497,9 @@ def test_maa_connect_preserves_shared_compatibility(
         "resolve_config_path",
         lambda path: str(tmp_path) if path == configuration.maa_path else adb_path,
     )
+    # Keep filesystem locking on the host OS while varying MaaCore's platform.
     monkeypatch.setattr(
-        base_schedule,
-        "os",
-        SimpleNamespace(name=platform, path=os.path, environ=os.environ),
+        maa_runtime, "sys", SimpleNamespace(platform=platform, path=sys.path)
     )
     guard = Mock(wraps=server.guard_adb)
     if failure == "guard":
@@ -543,7 +544,13 @@ def test_maa_connect_preserves_shared_compatibility(
         assert assistant.set_instance_option.call_args_list == expected_options
         guard.assert_called_once_with(adb_path, timeout=10)
         assert [entry[0] for entry in order.mock_calls] == ["guard", "connect"]
-        assistant.connect.assert_called_once_with(adb_path, SERIAL, "General")
+        assistant.connect.assert_called_once()
+        command, serial, preset = assistant.connect.call_args.args
+        if platform == "win32":
+            assert command == adb_path
+        else:
+            assert shlex.split(f"{command} devices") == [adb_path, "devices"]
+        assert (serial, preset) == (SERIAL, "General")
         assert configuration.maa_adb_path == "fallback-adb"
         assert solver.device.client.adb_bin == (adb_path if selected_adb else None)
     finally:

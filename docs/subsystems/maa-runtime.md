@@ -45,4 +45,6 @@ Normal desktop MAA use requires read access to its installation and write access
 
 The settings check reuses the active Device Session’s ADB executable and serial. Without an active session, a [bound MuMu Pro instance](device-control.md#mumu-pro-verified-selection) must report its current port before MAA can connect. The check never starts the instance or writes the observed port to the Device Profile. A manual MuMu Pro binding retains its saved serial. Direct ADB checks use the shared server guard and disable AdbLite and server shutdown on exit.
 
+On macOS and Linux, MaaCore substitutes the ADB executable into a shell command. Both the settings check and scheduled tasks quote the executable as one shell word when calling `Asst.connect` for direct ADB. The Device Profile, executable validation and shared server guard use the original path. MowerBridge supplies its own connection parameters.
+
 The parent process records the check result in the instance’s `log/runtime.log`. When MaaCore rejects the connection, the check includes the connection callback’s reason when available and points to an existing `user/debug/asst.log` under the [runtime storage directory](#4-runtime-file-storage). Failure before loading MaaCore can leave no native log.
