@@ -12,9 +12,11 @@ if str(SPEC_DIR) not in sys.path:
 
 from build_assets import (
     build_maa_bridge,
+    desktop_archives,
     get_pyinstaller_common_datas,
     get_rapidocr_datas,
     verify_windows_maa_bridge,
+    windows_runtime_files,
 )
 
 block_cipher = None
@@ -60,6 +62,8 @@ mower_a = Analysis(
         "opencv_videoio_ffmpeg",
         "sympy",
         "mpmath",
+        "PIL.AvifImagePlugin",
+        "PIL._avif",
         "setuptools",
         "pkg_resources",
         "pygments",
@@ -77,23 +81,40 @@ mower_a = Analysis(
 )
 
 
-def modules_without_project_sources(analysis):
-    return [
-        entry
-        for entry in analysis.pure
-        if entry[0].partition(".")[0] != "arknights_mower"
-    ]
-
-
-mower_pyz = PYZ(
-    modules_without_project_sources(mower_a),
-    mower_a.zipped_data,
+manager_a = Analysis(
+    ["manager.py"],
+    pathex=[],
+    binaries=[],
+    datas=[],
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[
+        "PIL.AvifImagePlugin",
+        "PIL._avif",
+        "setuptools",
+        "pkg_resources",
+        "sympy",
+        "mpmath",
+        "pygments",
+        "rich",
+        "fsspec",
+        "xlsxwriter",
+        "openpyxl",
+        "_pytest",
+        "pytest",
+    ],
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
     cipher=block_cipher,
+    noarchive=False,
 )
 
+launch_archives, shared_modules = desktop_archives(mower_a, manager_a)
 
 mower_exe = EXE(
-    mower_pyz,
+    *launch_archives,
     mower_a.scripts,
     [],
     exclude_binaries=True,
@@ -113,42 +134,8 @@ mower_exe = EXE(
 )
 
 
-manager_a = Analysis(
-    ["manager.py"],
-    pathex=[],
-    binaries=[],
-    datas=[],
-    hiddenimports=[],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=[
-        "setuptools",
-        "pkg_resources",
-        "sympy",
-        "mpmath",
-        "pygments",
-        "rich",
-        "fsspec",
-        "xlsxwriter",
-        "openpyxl",
-        "_pytest",
-        "pytest",
-    ],
-    win_no_prefer_redirects=False,
-    win_private_assemblies=False,
-    cipher=block_cipher,
-    noarchive=False,
-)
-
-manager_pyz = PYZ(
-    modules_without_project_sources(manager_a),
-    manager_a.zipped_data,
-    cipher=block_cipher,
-)
-
 manager_exe = EXE(
-    manager_pyz,
+    *launch_archives,
     manager_a.scripts,
     [],
     exclude_binaries=True,
@@ -170,13 +157,9 @@ manager_exe = EXE(
 
 coll = COLLECT(
     mower_exe,
-    mower_a.binaries,
-    mower_a.zipfiles,
-    mower_a.datas,
+    shared_modules,
+    windows_runtime_files(mower_a, manager_a),
     manager_exe,
-    manager_a.binaries,
-    manager_a.zipfiles,
-    manager_a.datas,
     strip=False,
     upx=True,
     upx_exclude=["mower-bridge.exe"],

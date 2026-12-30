@@ -154,16 +154,23 @@ Release 任务在全部平台构建成功后附加五个 Mower 产物，并生�
 
 ## 构建检查
 
+- 三个桌面平台的主程序和多开管理器[共用一份 Python 模块归档](../.agents/notes/implemented/process/2026-12-30-shared-desktop-pyz.zh.md)。
+  `server.py` 和 `webview_ui.py` 随项目源码单独分发，避免只修改入口逻辑就触发 OTA 重发整个归档。
+  每个入口都可以单独与运行目录一起复制。升级 PyInstaller 时需要分别验证两个入口的启动和独立更新。
 - 三个平台的构建都在安装依赖之后、PyInstaller 打包之前运行
   `scripts/prune_opencv.py`，移除 OpenCV 中不使用的 videoio FFmpeg 插件和
   级联分类器数据。脚本先把候选文件移到暂存目录并冒烟调用核心识别 API，通过
   后才真正删除，失败则回滚。
 - Windows 构建下载并校验固定版本的 UPX，PyInstaller 通过 `PATH` 使用它压缩
-  支持的 PE 文件。构建在打包前检查可执行文件的 PE 架构。
+  支持的 PE 文件。构建在打包前检查 PE 架构、共享归档和原生库加载，分别运行两个入口的
+  `--repair-permissions --help`，然后用 Deflate 级别 9 生成 ZIP。
+- Android 构建在中间镜像中检查 Python 扩展和随包共享库，只对含调试段的文件移除调试信息。
+  导出前在最终的 ARM64 镜像中验证原生依赖。
 - Linux 构建将随包原生库中的 DWARF 调试信息单独上传到该次构建的 Actions 构件，
   在独立包里保留调试文件名及其校验值。调试符号的[加载方法](../docs/cookbook/packaging.md#3-linux)
   适用于相同版本和架构的同一次构建。构建检查主程序、`CHANGELOG.md` 和必要资源，
-  验证 ELF 架构及动态库解析结果。构建流程在 Xvfb 中启动解包后的主程序，使用独立数据目录，
+  验证 ELF 架构及动态库解析结果。解包后检查共享归档，并运行多开管理器的帮助命令。
+  构建流程在 Xvfb 中启动解包后的主程序，使用独立数据目录，
   等待实例登记为就绪且对应端口的主窗口可见，并核对 HTTP 首页内容与包内 `index.html` 一致。
   启动画面或托盘等桌面子进程在检查期间抛出未处理异常时，构建失败。
 - macOS spec 显式收集 pywebview Cocoa 后端依赖和当前 wheel 中存在的

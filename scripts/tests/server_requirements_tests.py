@@ -69,6 +69,14 @@ class DockerDependencyInstallTests(unittest.TestCase):
         smoke = dockerfile.index("python /tmp/prune_opencv.py")
         self.assertLess(install, check)
         self.assertLess(check, smoke)
+        self.assertIn("-name '*.so' -o -name '*.so.*'", dockerfile)
+        inspect = dockerfile.index("readelf -SW")
+        strip = dockerfile.index("strip --strip-debug")
+        runtime = dockerfile.index("COPY --from=dependencies /usr/local/ /usr/local/")
+        self.assertLess(smoke, inspect)
+        self.assertLess(inspect, strip)
+        self.assertLess(strip, runtime)
+        self.assertNotIn("binutils", dockerfile[dockerfile.rindex("FROM base") :])
         self.assertNotIn("pnnx", dockerfile)
 
     def test_server_installs_filtered_roots_with_locked_version_constraints(self):

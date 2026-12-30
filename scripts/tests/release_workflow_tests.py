@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from contextlib import redirect_stdout
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
@@ -400,6 +401,33 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
         self.assertLess(pe_index, package_index)
         self.assertIn("--arch x64", job["steps"][pe_index]["run"])
 
+    def test_windows_zip_preserves_launcher_names_and_shared_archive(self):
+        step = find_step(self.jobs["build-windows"], "Package into zip")
+        source = step["run"].split("python - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+        files = ["mower.exe", "多开管理器.exe", "_internal/mower.pyz"]
+        with tempfile.TemporaryDirectory() as directory:
+            dist = Path(directory) / "dist"
+            for name in files:
+                file = dist / "mower" / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b"payload")
+            subprocess.run(
+                [sys.executable, "-c", source],
+                cwd=directory,
+                env={**os.environ, "VERSION": "1.0.0"},
+                check=True,
+            )
+            with zipfile.ZipFile(
+                dist / "arknights-mower_1.0.0_windows_x64.zip"
+            ) as archive:
+                self.assertCountEqual(
+                    archive.namelist(), ["mower/" + name for name in files]
+                )
+                for entry in archive.infolist():
+                    self.assertEqual(entry.compress_type, zipfile.ZIP_DEFLATED)
+                    self.assertEqual((entry.external_attr >> 16) & 0o777, 0o644)
+                    self.assertEqual(archive.read(entry), b"payload")
+
     def test_both_windows_desktop_executables_inherit_launcher_permissions(self):
         spec = ast.parse((REPO_ROOT / "webui_zip.spec").read_text("utf-8"))
         executables = {
@@ -619,6 +647,8 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
             smoke_check,
             r'arm64\)\s+file smoke/mower/mower \| grep "aarch64" >/dev/null',
         )
+        self.assertIn("test -s smoke/mower/_internal/mower.pyz", smoke_check)
+        self.assertIn("smoke/mower/多开管理器 --repair-permissions --help", smoke_check)
         self.assertIn("smoke/mower/_internal/platform-tools/adb version", smoke_check)
         self.assertIn("check_ldd smoke/mower/_internal/platform-tools/adb", smoke_check)
         self.assertIn("ldd", smoke_check)
