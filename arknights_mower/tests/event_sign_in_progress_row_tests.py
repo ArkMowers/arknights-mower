@@ -120,7 +120,7 @@ def test_offset_blue_point_does_not_count_its_pale_background(monkeypatch):
     row = [(x, 256, 11) for x in (709, 886, 1062, 1239, 1416, 1592, 1769)]
     # 第二个圆心在横纵方向各偏移两个像素，采样边缘会碰到浅色底。
     row[1] = (888, 258, 11)
-    monkeypatch.setattr(vision, "_progress_row", lambda _: row)
+    monkeypatch.setattr(vision, "_progress_row", lambda _: (row, False))
 
     progress = detect_progress(image)
 
@@ -171,12 +171,28 @@ def test_continuing_line_beyond_seven_points_rules_out_a_complete_row(missing, q
     assert detect_progress(compressed_frame(image, quality)) is None
 
 
-def test_a_small_seven_day_panel_keeps_both_endpoints():
+@pytest.mark.parametrize("contrast,quality", [(0.1, 90), (0.2, 70), (0.3, 90)])
+def test_a_faint_line_cannot_turn_seven_visible_points_into_a_complete_row(
+    contrast, quality
+):
+    image = frame("celebration_eight_claimed_middle_20261108")
+    for x in (1522, 1638, 1756):
+        image[218:279, x - 30 : x + 31] = (35, 40, 65)
+    band = image[236:260, 1442:1484]
+    band[:] = (band.astype(float) - 75) * contrast + 75
+
+    assert detect_progress(compressed_frame(image, quality)) is None
+
+
+def small_seven_day_panel():
     image = frame("seven_day_four_claimed_left")
     canvas = np.zeros_like(image)
     canvas[108:972, 192:1728] = cv2.resize(image, (1536, 864))
+    return canvas
 
-    progress = detect_progress(canvas)
+
+def test_a_small_seven_day_panel_keeps_both_endpoints():
+    progress = detect_progress(small_seven_day_panel())
 
     assert progress is not None
     assert (progress.total_days, progress.unlocked_days) == (7, 4)
@@ -198,10 +214,35 @@ def test_conflicting_rows_leave_the_progress_unconfirmed(monkeypatch, length, y)
     short = [(1050 + 118 * i, 248, 11) for i in range(7)]
     other = [(696 + 118 * i, y, 11) for i in range(length)]
     monkeypatch.setattr(
-        vision, "_progress_row", lambda _, *, denoise=False: other if denoise else short
+        vision,
+        "_progress_row",
+        lambda _, *, denoise=False: (other if denoise else short, False),
     )
 
     assert detect_progress(image) is None
+
+
+@pytest.mark.parametrize("truncated", [False, True])
+def test_denoising_distinguishes_a_missing_row_from_a_visible_extension(
+    monkeypatch, truncated
+):
+    from arknights_mower.solvers import event_sign_in_recognition as vision
+
+    image = small_seven_day_panel()
+    row = [(round(x), 306, 9) for x in np.linspace(750, 1598, 7)]
+
+    def locate(_, *, denoise=False):
+        if denoise:
+            return (row, True) if truncated else None
+        return row, False
+
+    monkeypatch.setattr(vision, "_progress_row", locate)
+    progress = detect_progress(image)
+    if truncated:
+        assert progress is None
+    else:
+        assert progress is not None
+        assert (progress.total_days, progress.unlocked_days) == (7, 4)
 
 
 @pytest.mark.parametrize("days", [7, 10])

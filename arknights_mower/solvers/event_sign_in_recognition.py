@@ -80,19 +80,27 @@ def _could_be_partial_row(row, width):
     return len(row) == 7 and (row[-1][0] - row[0][0]) * 9 / 6 <= width * 0.75
 
 
-def _line_continues(edges, row, origin, tolerance):
+def _line_continues(gray, edges, row, origin, tolerance):
     """在两端各向外半个点距，检查进度线的上下边缘是否仍然连续。"""
     spacing = (row[-1][0] - row[0][0]) / (len(row) - 1)
     y = round(np.median([point[1] for point in row])) - origin[1]
     margin = round(tolerance)
-    strip = edges[max(0, y - margin) : y + margin + 1]
+    rows = slice(max(0, y - margin), y + margin + 1)
     for endpoint, direction in ((row[0], -1), (row[-1], 1)):
         x = endpoint[0] - origin[0]
         if not 0 <= x + direction * spacing < edges.shape[1]:
             continue
         center = x + direction * spacing / 2
-        band = strip[:, round(center - spacing * 0.15) : round(center + spacing * 0.15)]
-        if np.mean(np.count_nonzero(band, axis=0) >= 2) >= 0.8:
+        cols = slice(round(center - spacing * 0.15), round(center + spacing * 0.15))
+        if np.mean(np.count_nonzero(edges[rows, cols], axis=0) >= 2) >= 0.8:
+            return True
+        # 低对比度的线可能没有足够的边缘，核对中心与上下背景的亮度差。
+        profile = np.median(gray[rows, cols], axis=1)
+        middle = profile[len(profile) // 2]
+        if (
+            middle - max(profile[0], profile[-1]) >= 12
+            or min(profile[0], profile[-1]) - middle >= 12
+        ):
             return True
     return False
 
@@ -200,22 +208,27 @@ def _progress_row(image, *, enhance_white=False, denoise=False):
     if not rows:
         return None
     row = max(rows, key=lambda points: points[-1][0] - points[0][0])
-    if _could_be_partial_row(row, width) and _line_continues(
-        edges, row, origin, tolerance
-    ):
-        return None
-    return row
+    truncated = _could_be_partial_row(row, width) and _line_continues(
+        gray, edges, row, origin, tolerance
+    )
+    return row, truncated
 
 
 def _complete_progress_row(image):
-    row = _progress_row(image) or _progress_row(image, enhance_white=True)
-    if row is None:
-        return _progress_row(image, denoise=True)
-    if not _could_be_partial_row(row, image.shape[1]):
+    initial = _progress_row(image) or _progress_row(image, enhance_white=True)
+    row, truncated = initial or (None, False)
+    if row is not None and not _could_be_partial_row(row, image.shape[1]):
         return row
-    candidate = _progress_row(image, denoise=True)
+    # 未检出候选可以沿用完整的原始行，检出延伸线则必须找到完整十点才能确认。
+    candidate, candidate_truncated = _progress_row(image, denoise=True) or (None, False)
+    if candidate_truncated:
+        return None
     if candidate is None:
-        return row
+        return None if truncated else row
+    if row is None:
+        return candidate
+    if truncated and len(candidate) == 7:
+        return None
     # 压缩可能截断十日活动的进度线。两次识别的公共圆点必须逐个对齐。
     tolerance = max(3, image.shape[0] * 0.005)
     points = np.asarray(row)[:, :2]
