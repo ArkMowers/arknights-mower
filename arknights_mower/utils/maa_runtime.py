@@ -27,7 +27,9 @@ from arknights_mower.utils.maa_update import (
 
 def maa_adb_command(adb_path: str) -> str:
     """MaaCore substitutes [Adb] directly into a shell command on POSIX."""
-    return shlex.quote(adb_path) if sys.platform in ("darwin", "linux") else adb_path
+    if adb_path and sys.platform in ("darwin", "linux"):
+        return shlex.quote(adb_path)
+    return adb_path
 
 
 class MaaCoreRestartRequired(MaaUpdateError):

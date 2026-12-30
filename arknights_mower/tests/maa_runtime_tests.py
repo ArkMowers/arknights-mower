@@ -8,6 +8,16 @@ from arknights_mower.utils import maa_runtime as runtime
 from arknights_mower.utils.maa_storage import storage_root
 
 
+class MaaAdbCommandTests(unittest.TestCase):
+    def test_empty_path_stays_empty(self):
+        for platform in ("darwin", "linux", "win32"):
+            with (
+                self.subTest(platform=platform),
+                patch.object(runtime.sys, "platform", platform),
+            ):
+                self.assertEqual(runtime.maa_adb_command(""), "")
+
+
 class MaaRuntimeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
