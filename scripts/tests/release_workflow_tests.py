@@ -647,6 +647,8 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
             smoke_check,
             r'arm64\)\s+file smoke/mower/mower \| grep "aarch64" >/dev/null',
         )
+        self.assertIn("test -s smoke/mower/_internal/mower.pyz", smoke_check)
+        self.assertIn("smoke/mower/多开管理器 --repair-permissions --help", smoke_check)
         self.assertIn("smoke/mower/_internal/platform-tools/adb version", smoke_check)
         self.assertIn("check_ldd smoke/mower/_internal/platform-tools/adb", smoke_check)
         self.assertIn("ldd", smoke_check)

@@ -12,7 +12,9 @@ RUN python /tmp/gen_server_requirements.py /tmp/requirements.in /tmp/android-req
     && python /tmp/prune_opencv.py
 # Strip only debug information. Keep the build tools out of the exported rootfs.
 RUN apt-get update && apt-get install -y --no-install-recommends binutils \
-    && find /usr/local/lib/python*/site-packages -type f -name '*.so' -exec strip --strip-debug {} +
+    && find /usr/local/lib/python*/site-packages -type f \( -name '*.so' -o -name '*.so.*' \) \
+        -exec sh -c 'readelf -SW "$1" | grep -Eq " \.z?debug_"' sh {} \; \
+        -exec strip --strip-debug {} +
 
 FROM base
 COPY --from=dependencies /usr/local/ /usr/local/

@@ -640,6 +640,9 @@ jobs:
           tar -xzf "${pkg}" -C smoke
           # 主程序存在且带可执行权限
           test -x smoke/mower/mower
+          test -s smoke/mower/_internal/mower.pyz
+          # Help loads the manager's importer and exits before any Windows API call.
+          timeout 60s smoke/mower/多开管理器 --repair-permissions --help >/dev/null
           test -x smoke/mower/_internal/platform-tools/adb
           smoke/mower/_internal/platform-tools/adb version
           # 必备资源存在（PyInstaller 目录布局随版本变化，用 find 兜底）
