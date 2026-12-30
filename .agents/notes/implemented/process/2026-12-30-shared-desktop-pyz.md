@@ -22,4 +22,6 @@ PyInstaller's MERGE handles binaries and data, leaving both module archives inta
 
 ## Consequences
 
+The OTA publisher replaces the entire shared archive when its contents change. Shipping `server.py` and `webview_ui.py` as source keeps edits to these modules out of the dependency archive when the import graph stays the same.
+
 The launchers share one copy of the dependencies and can still run separately with the runtime directory. A missing archive affects both. The handoff relies on the bootstrap order and private archive path in PyInstaller. When updating PyInstaller, check the [release packages](../../../../doc/release-platforms.md) by running each launcher with its runtime and without its sibling.

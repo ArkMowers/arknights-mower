@@ -155,6 +155,7 @@ Release 任务在全部平台构建成功后附加五个 Mower 产物，并生�
 ## 构建检查
 
 - 三个桌面平台的主程序和多开管理器[共用一份 Python 模块归档](../.agents/notes/implemented/process/2026-12-30-shared-desktop-pyz.zh.md)。
+  `server.py` 和 `webview_ui.py` 随项目源码单独分发，避免只修改入口逻辑就触发 OTA 重发整个归档。
   每个入口都可以单独与运行目录一起复制。升级 PyInstaller 时需要分别验证两个入口的启动和独立更新。
 - 三个平台的构建都在安装依赖之后、PyInstaller 打包之前运行
   `scripts/prune_opencv.py`，移除 OpenCV 中不使用的 videoio FFmpeg 插件和

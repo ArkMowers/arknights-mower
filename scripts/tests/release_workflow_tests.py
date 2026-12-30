@@ -425,6 +425,7 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
                 )
                 for entry in archive.infolist():
                     self.assertEqual(entry.compress_type, zipfile.ZIP_DEFLATED)
+                    self.assertEqual((entry.external_attr >> 16) & 0o777, 0o644)
                     self.assertEqual(archive.read(entry), b"payload")
 
     def test_both_windows_desktop_executables_inherit_launcher_permissions(self):

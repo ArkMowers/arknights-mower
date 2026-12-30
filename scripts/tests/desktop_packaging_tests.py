@@ -25,17 +25,20 @@ def test_launchers_share_both_dependency_sets_but_load_mower_from_source(tmp_pat
     api = SimpleNamespace(PYZ=pyz)
     with patch.dict(sys.modules, {"PyInstaller.building.api": api}):
         (scripts, bootstrap), files = build_assets.desktop_archives(
-            analysis("webview", "onnxruntime", "arknights_mower"),
-            analysis("webview", "webview_ui", "arknights_mower.utils.path"),
+            analysis("server", "webview", "arknights_mower"),
+            analysis("onnxruntime", "webview_ui", "arknights_mower.utils.path"),
         )
 
     shared = archives[0]
     assert {name for name, *_ in shared.entries} == {
         "webview",
         "onnxruntime",
-        "webview_ui",
     }
-    assert files == [("mower.pyz", shared.name, "DATA")]
+    assert files[0] == ("mower.pyz", shared.name, "DATA")
+    assert {dest for dest, *_ in files[1:]} == {"server.py", "webview_ui.py"}
+    for dest, source, kind in files[1:]:
+        assert Path(source) == build_assets.PROJECT_ROOT / dest
+        assert kind == "DATA"
     assert bootstrap.entries == []
     [(name, script, kind)] = scripts
     assert kind == "PYSOURCE"

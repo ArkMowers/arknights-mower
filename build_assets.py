@@ -121,20 +121,23 @@ def desktop_archives(*analyses):
     """Keep both launchers independent of each other, including in the update runner."""
     from PyInstaller.building.api import PYZ
 
-    # Mower already ships as source. The two entry points can import different
-    # third-party modules, so collect the union before PyInstaller deduplicates.
+    # OTA replaces mower.pyz in full when a single byte changes. Keep the
+    # top-level application modules alongside the other Mower sources.
+    sources = ("server", "webview_ui")
     shared = PYZ(
         [
             entry
             for analysis in analyses
             for entry in analysis.pure
             if entry[0].partition(".")[0] != "arknights_mower"
+            and entry[0] not in sources
         ]
     )
     # The bootloader requires a PYZ entry. Redirect its reader before the
     # bootstrap script supplied by the empty PYZ installs the import hooks.
     select = ("mower_archive", _require_path("scripts/mower_archive.py"), "PYSOURCE")
-    return ([select], PYZ([])), [("mower.pyz", shared.name, "DATA")]
+    files = [(f"{name}.py", _require_path(f"{name}.py"), "DATA") for name in sources]
+    return ([select], PYZ([])), [("mower.pyz", shared.name, "DATA"), *files]
 
 
 def windows_runtime_files(*analyses):
