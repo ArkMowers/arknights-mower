@@ -82,6 +82,27 @@ def test_supplied_last_day_highlight_preserves_the_complete_seven_day_row():
     )
 
 
+@pytest.mark.parametrize("day", [1, 2])
+def test_gold_highlight_counts_but_future_blue_points_do_not(day):
+    image = frame("seven_day_new_year_claimed_20261230")
+    center = (709, 256) if day == 1 else (886, 256)
+    if day == 2:
+        cv2.line(image, (709, 256), center, (255, 255, 255), 5, cv2.LINE_AA)
+    cv2.circle(image, center, 11, (220, 152, 5), -1, cv2.LINE_AA)
+
+    progress = detect_progress(image)
+
+    assert progress is not None
+    assert (progress.total_days, progress.unlocked_days) == (7, day)
+
+
+def test_six_blue_points_without_the_white_endpoint_do_not_establish_a_row():
+    image = frame("seven_day_new_year_claimed_20261230")
+    image[242:271, 694:720] = (248, 247, 247)
+
+    assert detect_progress(image) is None
+
+
 @pytest.mark.parametrize("days", [7, 10])
 @pytest.mark.parametrize("jpeg", [False, True], ids=["rgb", "jpeg"])
 def test_short_white_prefix_retains_first_day_when_line_edges_change(days, jpeg):

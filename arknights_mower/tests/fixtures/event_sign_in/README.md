@@ -55,6 +55,18 @@ four claimed cards share the same reward artwork and receipt marks. The test
 replays these crops with local OCR and checks that the solver recognizes the
 left edge from the scrollbar, including when the receipt marks cover the day numerals.
 
+## New Year sign-in
+
+The two 2026-12-30 MuMu captures show the seven-day 跨年纪念 activity at
+1920 × 1080. Both crops start at `(650, 205)` and retain the original pixels.
+
+- [Left page](seven_day_new_year_claimed_20261230.png) ends at `(1850, 920)`.
+  The first point is white on a pale background. The six blue points mark
+  future days. Only the first card carries a receipt.
+- [Right page headers](seven_day_new_year_headers_20261230.png) end at
+  `(1850, 541)`. The OCR test reads the blue numerals 4 through 7 with no
+  initial detections.
+
 ## Costume presentation
 
 `costume_without_wear_20261106.jpg` is a 1920 × 1080 frame from the 2026-11-06

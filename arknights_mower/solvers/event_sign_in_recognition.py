@@ -10,6 +10,11 @@ from arknights_mower.utils.image import cropimg, loadres
 Scope = tuple[tuple[int, int], tuple[int, int]]
 CARD_PITCH = 280
 CARD_HALF_WIDTH_RATIO = 0.46
+# 跨年签到的蓝色日数印在浅色卡片上，提取深色字形时只限制红、绿通道。
+DAY_GLYPH_RANGES = (
+    ((0, 0, 0), (180, 180, 255)),
+    ((180, 180, 180), (255, 255, 255)),
+)
 
 
 @dataclass(frozen=True)
@@ -65,14 +70,15 @@ def _colored_centers(image, origin):
     return centers
 
 
-def detect_progress(image):
-    """Find a complete circular progress row without fixed endpoints or day count."""
-    if image.ndim != 3 or image.shape[2] != 3:
-        return None
+def _progress_row(image, *, enhance_white=False):
     height, width = image.shape[:2]
     origin = (round(width * 0.25), round(height * 0.10))
     band = image[origin[1] : round(height * 0.42), origin[0] : round(width * 0.98)]
     gray = cv2.cvtColor(band, cv2.COLOR_RGB2GRAY)
+    if enhance_white:
+        # 浅色底上的白点和白线对比度低，增强其边缘时保留蓝色进度线。
+        white = cv2.inRange(band, (250, 250, 250), (255, 255, 255))
+        gray = cv2.addWeighted(gray, 0.7, white, 0.3, 0)
     candidates = []
     for radius_limit in (0.014, 0.018):
         circles = cv2.HoughCircles(
@@ -159,9 +165,16 @@ def detect_progress(image):
         ):
             continue
         rows.append(merged)
-    if not rows:
+    return max(rows, key=lambda points: points[-1][0] - points[0][0], default=None)
+
+
+def detect_progress(image):
+    """Find a complete circular progress row without fixed endpoints or day count."""
+    if image.ndim != 3 or image.shape[2] != 3:
         return None
-    row = max(rows, key=lambda points: points[-1][0] - points[0][0])
+    row = _progress_row(image) or _progress_row(image, enhance_white=True)
+    if row is None:
+        return None
     points = tuple((round(x), round(y)) for x, y, _ in row)
     scale = (points[-1][0] - points[0][0]) / 1060
     row_y = float(np.median([y for _, y in points]))
@@ -174,8 +187,9 @@ def detect_progress(image):
         low, high = _channel_bounds(pixels)
         spread = high - low
         white = (low >= 180) & (spread <= 45)
-        colored = (high >= 120) & (spread >= 65)
-        if np.mean(white | colored) >= 0.08:
+        # 跨年签到未解锁的蓝点也有较高饱和度，进度高亮为金色或红色。
+        highlight = (high >= 120) & (spread >= 65) & (pixels[:, 0] == high)
+        if np.mean(white | highlight) >= 0.08:
             unlocked = index
     x0 = points[0][0] - 35 * scale
     x1 = points[-1][0] + 50 * scale
@@ -293,14 +307,7 @@ def day_positions(result, progress):
 
 
 def _plain_day_glyph(image, scale, light):
-    lower, upper = (
-        ((180, 180, 180), (255, 255, 255))
-        if light
-        else (
-            (0, 0, 0),
-            (180, 180, 180),
-        )
-    )
+    lower, upper = DAY_GLYPH_RANGES[light]
     foreground = image[cv2.inRange(image, lower, upper) != 0]
     if not len(foreground):
         return None
@@ -335,12 +342,7 @@ def supplement_day_numbers(image, progress, result, recognize):
     band = cropimg(image, progress.day_scope)
     header = band[: min(band.shape[0], round(190 * progress.scale))]
     glyphs = []
-    for light, (lower, upper) in enumerate(
-        (
-            ((0, 0, 0), (180, 180, 180)),
-            ((180, 180, 180), (255, 255, 255)),
-        )
-    ):
+    for light, (lower, upper) in enumerate(DAY_GLYPH_RANGES):
         mask = cv2.inRange(header, lower, upper)
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in contours:

@@ -301,6 +301,21 @@ def glyph_panel(*, light=False):
     return image, progress, foreground
 
 
+def test_missed_blue_day_numbers_are_read_from_the_new_year_headers(local_ocr):
+    image = frame("seven_day_new_year_headers_20261230")
+    progress = detect_progress(image)
+    assert progress is not None
+
+    rows = supplement_day_numbers(
+        image,
+        progress,
+        [],
+        lambda glyph, **options: local_ocr(glyph, use_cls=False, **options)[0],
+    )
+
+    assert list(day_positions(rows, progress)) == [4, 5, 6, 7]
+
+
 @pytest.mark.parametrize("light", [False, True])
 def test_complete_light_and_dark_day_glyphs_are_read_without_mutating_the_frame(light):
     image, progress, color = glyph_panel(light=light)
@@ -616,8 +631,25 @@ def test_actual_solver_assembles_real_panel_geometry_and_receipts(
     assert [(card.day, card.claimed) for card in page.cards] == expected
 
 
-def test_actual_solver_confirms_the_supplied_panel_with_day_seven_unclaimed(
-    local_ocr, monkeypatch
+@pytest.mark.parametrize(
+    "name,unlocked,first_day,expected",
+    [
+        (
+            "seven_day_seven_unclaimed_right_20261030",
+            7,
+            4,
+            [(4, True), (5, True), (6, True), (7, False)],
+        ),
+        (
+            "seven_day_new_year_claimed_20261230",
+            1,
+            1,
+            [(1, True), (2, False), (3, False), (4, False)],
+        ),
+    ],
+)
+def test_actual_solver_confirms_seven_day_progress_and_receipts(
+    name, unlocked, first_day, expected, local_ocr, monkeypatch
 ):
     from arknights_mower.solvers.event_sign_in import EventSignInSolver
     from arknights_mower.utils import config
@@ -627,7 +659,7 @@ def test_actual_solver_confirms_the_supplied_panel_with_day_seven_unclaimed(
     solver.activity_days = None
     solver.sleep = Mock()
     solver.recog = SimpleNamespace(
-        img=frame("seven_day_seven_unclaimed_right_20261030"),
+        img=frame(name),
         check_announcement=lambda: (1875, 152),
         update=Mock(),
     )
@@ -637,14 +669,9 @@ def test_actual_solver_confirms_the_supplied_panel_with_day_seven_unclaimed(
     page = solver._wait_panel()
 
     assert page is not None
-    assert (page.progress.total_days, page.progress.unlocked_days) == (7, 7)
-    assert page.first_day == 4
-    assert [(card.day, card.claimed) for card in page.cards] == [
-        (4, True),
-        (5, True),
-        (6, True),
-        (7, False),
-    ]
+    assert (page.progress.total_days, page.progress.unlocked_days) == (7, unlocked)
+    assert page.first_day == first_day
+    assert [(card.day, card.claimed) for card in page.cards] == expected
     assert solver.recog.update.call_count == 2
 
 
