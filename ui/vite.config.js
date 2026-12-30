@@ -6,7 +6,6 @@ import { resolve } from 'path'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import Inspect from 'vite-plugin-inspect'
-import vueJsx from '@vitejs/plugin-vue-jsx'
 
 import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
@@ -62,7 +61,6 @@ const mowerConfig = ({ command, mode }, income) => ({
     mode === 'mock-preview' ? mockPreview() : null,
     Inspect(),
     vue(),
-    vueJsx(),
     AutoImport({
       imports: [
         'vue',
