@@ -1,6 +1,7 @@
 """离线复现后台消费停滞时的内存保留，并固定日志、截图归档与 OCR 预处理边界。"""
 
 import logging
+import weakref
 from unittest.mock import Mock
 
 import pytest
@@ -453,10 +454,8 @@ def test_legacy_detector_geometry_is_preserved_where_edge_caps_do_not_apply(
     assert _detector_input(production_ocr_engine, height, width) == expected
 
 
-def test_detector_returns_caller_coordinate_space_for_wide_crop(production_ocr_engine):
-    # 先取包装器对原始裁剪的尺寸（包装器层；生产 RapidOCR.__call__ 会先做 letterbox，
-    # 实际检测输入可能不同），再跑真实引擎：返回框必须仍按调用方原始图像尺寸回映射，
-    # 而不是落在检测张量坐标空间（否则 x 可超过原图宽度）。
+@pytest.fixture
+def furniture_name_crop():
     from pathlib import Path
 
     from arknights_mower.solvers import furniture
@@ -464,7 +463,39 @@ def test_detector_returns_caller_coordinate_space_for_wide_crop(production_ocr_e
 
     fixture = Path(__file__).parent / "fixtures/furniture/panel_on.png"
     image = bytes2img(fixture.read_bytes())
-    crop = furniture.crop_relative(image, furniture.NAME_SCOPE)
+    return furniture.crop_relative(image, furniture.NAME_SCOPE)
+
+
+def test_idle_local_ocr_releases_onnx_sessions_after_each_inference(
+    monkeypatch, furniture_name_crop
+):
+    from arknights_mower.utils import rapidocr
+
+    monkeypatch.setenv(rapidocr.OCR_MODE_ENV, "local")
+    monkeypatch.setattr(rapidocr, "engine", None)
+    rapidocr.initialize_ocr()
+    for _cycle in range(2):
+        result, _ = rapidocr.engine(
+            furniture_name_crop, use_det=True, use_cls=True, use_rec=True
+        )
+        assert result
+        sdk = rapidocr.engine._engine._sdk
+        sessions = [
+            weakref.ref(stage.session.session)
+            for stage in (sdk.text_det, sdk.text_cls, sdk.text_rec)
+        ]
+        del sdk
+        rapidocr.release_idle_local_model()
+        assert all(session() is None for session in sessions)
+
+
+def test_detector_returns_caller_coordinate_space_for_wide_crop(
+    production_ocr_engine, furniture_name_crop
+):
+    # 先取包装器对原始裁剪的尺寸（包装器层；生产 RapidOCR.__call__ 会先做 letterbox，
+    # 实际检测输入可能不同），再跑真实引擎：返回框必须仍按调用方原始图像尺寸回映射，
+    # 而不是落在检测张量坐标空间（否则 x 可超过原图宽度）。
+    crop = furniture_name_crop
     height, width = crop.shape[:2]
     detector_height, detector_width = _detector_input(
         production_ocr_engine, height, width

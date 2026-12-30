@@ -9,7 +9,9 @@ import json
 import logging
 import math
 import os
+import secrets
 import shutil
+import stat
 import time
 from collections import Counter, deque
 from dataclasses import dataclass, field
@@ -139,6 +141,19 @@ def _first_event(timestamp, message):
     }
 
 
+def _same_image(path: Path, data: bytes) -> bool:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size != len(data):
+        return False
+    # Compare in blocks so a duplicate never needs a second full JPEG in memory.
+    block = 64 * 1024
+    with path.open("rb") as source, memoryview(data) as image:
+        for offset in range(0, len(data), block):
+            if source.read(block) != image[offset : offset + block]:
+                return False
+        return not source.read(1)
+
+
 class ScreenshotStore:
     def __init__(
         self,
@@ -229,6 +244,9 @@ class ScreenshotStore:
         self._threads: list[Thread] = []
         self._latest: Screenshot | None = None
         self._last_saved = ""
+        self._last_saved_size = None
+        self._history_written_bytes = 0
+        self._history_linked_bytes = 0
         self._last_timestamp = 0
         self._pending_count = 0
         self._pending_bytes = 0
@@ -1405,6 +1423,8 @@ class ScreenshotStore:
                 "max_pending_count": self.max_pending_count,
                 "max_pending_bytes": self.max_pending_bytes,
                 "saved": self._saved,
+                "history_written_bytes": self._history_written_bytes,
+                "history_linked_bytes": self._history_linked_bytes,
                 "failed": self._failed,
                 "dropped": self._dropped,
                 "dropped_bytes": self._dropped_bytes,
@@ -1428,28 +1448,72 @@ class ScreenshotStore:
             self._last_error_log = now
         self.logger.error("%s: %s", message, exc)
 
+    def _link_duplicate(self, frame: Screenshot, temporary: Path) -> bool:
+        """只复用上一张普通截图。校验临时链接本身，避免清理或替换源文件影响判断。"""
+        if not frame.preview or frame.size != self._last_saved_size:
+            return False
+        previous = self.folder / self._last_saved
+        try:
+            # Windows shares the read-only attribute across all names. Such a
+            # temporary link cannot be removed without modifying the source.
+            if os.name == "nt" and not previous.lstat().st_mode & stat.S_IWRITE:
+                return False
+            os.link(previous, temporary, follow_symlinks=False)
+        except (OSError, NotImplementedError):
+            return False
+        matches = False
+        try:
+            matches = _same_image(temporary, frame.data)
+        except OSError:
+            pass
+        finally:
+            # 不能在已有链接上覆盖写入，否则会连带修改之前的截图。
+            if not matches:
+                temporary.unlink(missing_ok=True)
+        return matches
+
     def _write(self, frame: Screenshot):
         destination = self.folder / frame.filename
-        temporary = destination.with_suffix(destination.suffix + ".tmp")
+        # A previous writer may have left a link at the timestamp-based path.
+        # Only publish or clean up a temporary name created by this write.
+        temporary = destination.with_name(f"{secrets.token_hex(12)}.tmp")
+        created = False
         try:
             for attempt in range(2):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 try:
                     if self._flush_expired():
                         return False
-                    with temporary.open("wb") as output:
+                    linked = self._link_duplicate(frame, temporary)
+                    if linked:
+                        created = True
                         if self._flush_expired():
                             return False
-                        output.write(frame.data)
+                    else:
+                        with temporary.open("xb") as output:
+                            created = True
+                            if self._flush_expired():
+                                return False
+                            output.write(frame.data)
                     break
                 except FileNotFoundError:
                     # 清理线程可能刚删除了这个空目录，重建后再试一次。
                     if attempt:
                         raise
             os.replace(temporary, destination)
+            # POSIX rename may leave both names when they already refer to
+            # the same file. A new independent file is always moved.
+            created = linked and os.name != "nt"
+            if frame.preview:
+                with self._lock:
+                    if linked:
+                        self._history_linked_bytes += frame.size
+                    else:
+                        self._history_written_bytes += frame.size
             return True
         finally:
-            temporary.unlink(missing_ok=True)
+            if created:
+                temporary.unlink(missing_ok=True)
 
     def _writer(self):
         while True:
@@ -1510,6 +1574,7 @@ class ScreenshotStore:
                             self._latest_persisted_at = frame.queued_at
                         if frame.preview and self.retention_hours() > 0:
                             self._last_saved = frame.filename
+                            self._last_saved_size = frame.size
                 finally:
                     with self._lock:
                         self._release_pending(frame)

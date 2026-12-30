@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from threading import Event, RLock
-from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Generic, Literal, NoReturn, Protocol, TypeVar, cast
 
 import numpy as np
 
@@ -245,6 +245,20 @@ def create_device_control() -> "DeviceControl[Device]":
     )
 
 
+def _raise_device_error(cause: Exception) -> NoReturn:
+    """Keep the original failure frames when a session reuses the same exception."""
+    trace = cause.__traceback__
+    while trace is not None:
+        if trace.tb_frame.f_code is _raise_device_error.__code__:
+            # Drop the last caller and this boundary's previous frame, including
+            # the local reference to it, before attaching the new caller.
+            trace = trace.tb_next
+            cause.__traceback__ = trace
+            break
+        trace = trace.tb_next
+    raise cause
+
+
 @dataclass(frozen=True)
 class DeviceError:
     code: str
@@ -265,7 +279,7 @@ class DeviceResult(Generic[T]):
     def unwrap(self) -> T:
         """Compatibility boundary for callers using the existing exceptions."""
         if self.error is not None:
-            raise self.error.cause
+            _raise_device_error(self.error.cause)
         return cast(T, self.value)
 
 
@@ -1408,9 +1422,9 @@ class DeviceControl(Generic[D]):
             ):
                 raise MowerExit("设备会话正在关闭")
             if self._helper_cleanup_error is not None:
-                raise self._helper_cleanup_error
+                _raise_device_error(self._helper_cleanup_error)
             if self._session_error is not None:
-                raise self._session_error
+                _raise_device_error(self._session_error)
             if self._device is None:
                 raise DeviceRecoveryError("设备会话尚未建立")
             if self._screenshot is not None and self._screenshot.degraded:

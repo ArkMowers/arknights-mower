@@ -170,6 +170,8 @@ def test_background_desktop_processes_show_requests_without_replacing_window(
     children = Mock(side_effect=start_child)
     monkeypatch.setattr(webview_ui, "start_desktop_child", children)
     webview_ui._run_desktop()
+    if sys.platform != "darwin":
+        webview_ui.mp.Queue.assert_called_once_with(maxsize=log.CHILD_LOG_CAPACITY)
     assert [call.args[0] for call in children.call_args_list].count("window") == 1
     connection.send.assert_called_once_with("show")
     server.start.assert_not_called()

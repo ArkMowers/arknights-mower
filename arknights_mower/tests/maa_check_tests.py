@@ -1,9 +1,11 @@
+import gc
 import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+import weakref
 from concurrent.futures import Future
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -132,6 +134,58 @@ class TestMaaCheck(unittest.TestCase):
         params = json.loads(command[-1])
         self.assertEqual(params["maa_adb_path"], "sdk-adb")
         self.assertEqual(params["adb"], "USB-123")
+
+    def test_failed_session_does_not_retain_maa_check_requests(self):
+        import server
+        from arknights_mower.utils.device.application import DeviceControl
+        from arknights_mower.utils.device.recovery import DeviceRecoveryError
+
+        device = SimpleNamespace(device_id="USB-A", close=lambda: None)
+        adapter = SimpleNamespace(open=lambda conf, **kwargs: device)
+        control = DeviceControl(lambda: SimpleNamespace(adb="USB-A"), adapter)
+        self.assertTrue(control.start().ok)
+        self.addCleanup(control.close)
+
+        def fail(_):
+            raise DeviceRecoveryError("设备离线")
+
+        self.assertFalse(control.execute(fail).ok)
+        requests = weakref.WeakSet()
+
+        class TrackedRequest(server.app.request_class):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                requests.add(self)
+
+        with (
+            patch.dict(
+                sys.modules,
+                {"arknights_mower.__main__": SimpleNamespace(device_control=control)},
+            ),
+            patch.object(server.app, "request_class", TrackedRequest),
+            patch.object(server.app, "token", "maa-test-token", create=True),
+            patch.dict(server.maa_check_job, {"status": "idle", "result": None}),
+            patch.object(server, "Thread") as worker,
+            patch.object(control, "execute", wraps=control.execute) as execute,
+        ):
+            client = server.app.test_client()
+            for headers in ({}, {"token": "wrong"}):
+                self.assertEqual(
+                    client.get("/check-maa", headers=headers).status_code, 403
+                )
+            execute.assert_not_called()
+            for _ in range(5):
+                with client.get(
+                    "/check-maa", headers={"token": "maa-test-token"}
+                ) as response:
+                    self.assertEqual(
+                        response.json,
+                        {"status": "error", "message": "MAA测试启动失败：设备离线"},
+                    )
+            del response
+            worker.assert_not_called()
+        gc.collect()
+        self.assertFalse(requests)
 
     def test_session_check_uses_verified_adb_and_serial(self):
         for configured_adb in ("", "missing-manual-adb"):

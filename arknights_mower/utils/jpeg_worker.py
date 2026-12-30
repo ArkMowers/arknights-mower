@@ -49,22 +49,9 @@ def authenticate(channel, token, *, deadline=None):
         raise RuntimeError("截图编码工作进程身份校验失败")
 
 
-def _remove_mapping(mapping_path):
-    try:
-        os.unlink(mapping_path)
-    except OSError:
-        # Windows deletes the mapping after the last kernel handle closes.
-        pass
-
-
-def _serve(mapping_path, port, token):
-    descriptor = os.open(
-        mapping_path,
-        os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_TEMPORARY", 0),
-    )
+def _serve(shared, port, token):
     with (
-        os.fdopen(descriptor, "r+b") as source,
-        mmap.mmap(source.fileno(), MAPPING_BYTES) as shared,
+        shared,
         socket.create_connection(("127.0.0.1", int(port)), timeout=5) as channel,
     ):
         channel.sendall(token.encode("ascii"))
@@ -78,13 +65,8 @@ def _serve(mapping_path, port, token):
                         REQUEST.unpack(receive_exact(channel, REQUEST.size))
                     )
             except (EOFError, OSError):
-                # Portable EOF cleanup needs the GIL; Windows has kernel Job ownership.
-                try:
-                    shared.close()
-                    source.close()
-                finally:
-                    _remove_mapping(mapping_path)
-                    os._exit(0)
+                # Process exit also releases an in-flight encoder's mapping views.
+                os._exit(0)
             except Exception:
                 os._exit(1)
 
@@ -118,11 +100,13 @@ def _serve(mapping_path, port, token):
                 channel.sendall(RESPONSE.pack(1, len(message)) + message)
 
 
-def worker_main(mapping_path, port, token):
-    try:
-        _serve(mapping_path, port, token)
-    finally:
-        _remove_mapping(mapping_path)
+def worker_main(mapping, port, token):
+    if sys.platform == "win32":
+        shared = mmap.mmap(-1, MAPPING_BYTES, tagname=mapping)
+    else:
+        with os.fdopen(int(mapping), "r+b") as source:
+            shared = mmap.mmap(source.fileno(), MAPPING_BYTES)
+    _serve(shared, port, token)
 
 
 if __name__ == "__main__":
