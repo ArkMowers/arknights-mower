@@ -902,6 +902,7 @@ def _run_desktop():
     path.global_space = space
     instance_name = sys.argv[2] if len(sys.argv) >= 3 else ""
     from arknights_mower.utils.log import (
+        CHILD_LOG_CAPACITY,
         close_logging,
         close_mp_logging,
         close_screenshot_store,
@@ -984,7 +985,7 @@ def _run_desktop():
 
             mp_log_queue = log_channel()
         else:
-            mp_log_queue = mp.Queue()
+            mp_log_queue = mp.Queue(maxsize=CHILD_LOG_CAPACITY)
         own_channel(mp_log_queue)
         start_mp_listener(mp_log_queue)
         shutdown.own("child log listener", close_mp_logging, Phase.LOG_RELAY)

@@ -294,7 +294,8 @@ class DesktopStartupTests(unittest.TestCase):
 
         with ExitStack() as stack:
             generation = ["0"]
-            config = Mock()
+            # The live server log reader also sees this configuration during startup.
+            config = Mock(log_queue=task_server.config.log_queue)
             config.conf.webview.tray = True
             config.conf.webview.token = token
             config.conf.start_automatically = automatic

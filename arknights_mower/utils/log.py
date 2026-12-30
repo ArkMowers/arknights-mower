@@ -7,7 +7,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 from logging.handlers import QueueHandler, QueueListener, TimedRotatingFileHandler
 from pathlib import Path
-from queue import Queue
+from queue import Full, Queue
 from threading import Lock, Thread
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -28,6 +28,7 @@ DATE_FORMAT = None
 basic_formatter = logging.Formatter(BASIC_FORMAT, DATE_FORMAT)
 color_formatter = colorlog.ColoredFormatter(COLOR_FORMAT, DATE_FORMAT)
 LIVE_LOG_CAPACITY = 256
+CHILD_LOG_CAPACITY = 256
 LIVE_LOG_MESSAGE_LIMIT = log_snapshots.LIVE_LOG_MESSAGE_LIMIT
 LIVE_LOG_RECRUITMENT_LIMIT = log_snapshots.LIVE_LOG_RECRUITMENT_LIMIT
 ID_ONLY_LOG_PARENT_TYPES = log_snapshots.ID_ONLY_LOG_PARENT_TYPES
@@ -391,6 +392,26 @@ mp_queue_handler = None  # 子进程侧：把本进程的 logger 记录送上共
 mp_listener = None  # 主进程侧：把共享队列里的记录写入 fhlr
 
 
+class _ChildLogHandler(QueueHandler):
+    """主进程写盘落后时跳过新记录，恢复传输后报告缺失条数。"""
+
+    def __init__(self, queue):
+        super().__init__(queue)
+        self.dropped = 0
+
+    def enqueue(self, record):
+        if self.dropped:
+            record.msg = record.message = (
+                f"桌面子进程日志队列已满，省略 {self.dropped} 条记录。\n{record.message}"
+            )
+        try:
+            self.queue.put_nowait(record)
+        except Full:
+            self.dropped += 1
+        else:
+            self.dropped = 0
+
+
 def bind_mp_queue(queue) -> None:
     """mp.Process 子进程使用：把本进程日志上行到主进程的共享队列。
 
@@ -400,7 +421,7 @@ def bind_mp_queue(queue) -> None:
     global mp_queue_handler
     if mp_queue_handler is not None:
         return
-    mp_queue_handler = QueueHandler(queue)
+    mp_queue_handler = _ChildLogHandler(queue)
     logger.addHandler(mp_queue_handler)
 
 
@@ -427,8 +448,11 @@ def _stop_listener(bounded_listener, timeout=2):
     # The daemon sender and bounded reader join keep shutdown finite.
     def notify():
         try:
-            bounded_listener.enqueue_sentinel()
-        except (EOFError, OSError, ValueError):
+            try:
+                bounded_listener.enqueue_sentinel()
+            except Full:
+                bounded_listener.queue.put(bounded_listener._sentinel, timeout=timeout)
+        except (EOFError, Full, OSError, ValueError):
             pass
 
     sender = Thread(target=notify, daemon=True)
