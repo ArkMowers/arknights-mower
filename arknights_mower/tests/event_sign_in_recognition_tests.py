@@ -283,6 +283,7 @@ def test_a_missed_middle_numeral_retains_an_unconfirmed_card_instead_of_hiding_i
     ]
 
 
+@pytest.mark.parametrize("scale", [1, 2])
 @pytest.mark.parametrize(
     "name,blur,first",
     [
@@ -292,7 +293,7 @@ def test_a_missed_middle_numeral_retains_an_unconfirmed_card_instead_of_hiding_i
     ],
 )
 def test_resampled_card_needs_a_visible_check_mark_when_the_first_day_is_unreadable(
-    name, blur, first, local_ocr
+    name, blur, first, scale, local_ocr
 ):
     original = frame(name)
     if blur:
@@ -300,7 +301,7 @@ def test_resampled_card_needs_a_visible_check_mark_when_the_first_day_is_unreada
         mark = frame("ten_receipt_two")[219:420, 489:635]
         original[219:420, 489:635] = cv2.GaussianBlur(mark, (0, 0), 8)
     small = cv2.resize(original, None, fx=0.9, fy=0.9, interpolation=cv2.INTER_AREA)
-    image = cv2.resize(small, original.shape[1::-1])
+    image = cv2.resize(small, (original.shape[1] * scale, original.shape[0] * scale))
     progress = detect_progress(image)
     result, _ = local_ocr(cropimg(image, progress.day_scope), use_cls=False)
     # 只保留右侧三张卡的日数，首张卡必须由实际领取标记判定。

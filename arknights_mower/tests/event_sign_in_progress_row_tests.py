@@ -190,12 +190,13 @@ def test_partial_or_isolated_highlights_leave_the_progress_unconfirmed(x, radius
     assert detect_progress(image) is None
 
 
-def test_a_longer_row_at_another_height_cannot_extend_a_seven_point_row(monkeypatch):
+@pytest.mark.parametrize("length,y", [(10, 270), (7, 248)])
+def test_conflicting_rows_leave_the_progress_unconfirmed(monkeypatch, length, y):
     from arknights_mower.solvers import event_sign_in_recognition as vision
 
     image = frame("celebration_eight_claimed_middle_20261108")
     short = [(1050 + 118 * i, 248, 11) for i in range(7)]
-    other = [(696 + 118 * i, 270, 11) for i in range(10)]
+    other = [(696 + 118 * i, y, 11) for i in range(length)]
     monkeypatch.setattr(
         vision, "_progress_row", lambda _, *, denoise=False: other if denoise else short
     )

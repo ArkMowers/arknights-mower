@@ -214,15 +214,15 @@ def _complete_progress_row(image):
     if not _could_be_partial_row(row, image.shape[1]):
         return row
     candidate = _progress_row(image, denoise=True)
-    if candidate is None or len(candidate) != 10:
+    if candidate is None:
         return row
     # 压缩可能截断十日活动的进度线。两次识别的公共圆点必须逐个对齐。
     tolerance = max(3, image.shape[0] * 0.005)
     points = np.asarray(row)[:, :2]
-    extended = np.asarray(candidate)[:, :2]
+    checked = np.asarray(candidate)[:, :2]
     for start in range(len(candidate) - len(row) + 1):
-        if np.max(np.abs(points - extended[start : start + len(row)])) <= tolerance:
-            return candidate
+        if np.max(np.abs(points - checked[start : start + len(row)])) <= tolerance:
+            return candidate if len(candidate) > len(row) else row
     return None
 
 
@@ -538,7 +538,7 @@ def _has_obscured_receipt(image, progress, x, y):
         None,
         fx=scale,
         fy=scale,
-        interpolation=cv2.INTER_AREA,
+        interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR,
     )
     height, width = template.shape
     (left, top), (right, bottom) = progress.day_scope
