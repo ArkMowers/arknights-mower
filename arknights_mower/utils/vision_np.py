@@ -1,6 +1,6 @@
 """复刻 scipy/scikit-image/scikit-learn 被用到的函数（纯 numpy + opencv，与上游数值等价）。
 
-对齐版本：scipy 1.13.0 / scikit-image 0.23.2 / scikit-learn 1.4.2。
+对齐版本：scipy 1.13.0 / scikit-image 0.23.2 / scikit-learn 1.10.0。
 SSIM 的均值窗使用 OpenCV 的方框滤波，均值和平方均值均以 float64 输出。
 HOG 的 cell 直方图用 np.add.at 向量化（比 skimage 的 Cython 更快，偏差 1.3e-6）。
 """

@@ -2,11 +2,13 @@ import datetime
 import json
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import requests
+from cryptography.utils import CryptographyDeprecationWarning
 
 from arknights_mower.solvers import skland as sign_module
 from arknights_mower.utils import (
@@ -245,6 +247,13 @@ class TestEnsureDeviceId(unittest.TestCase):
     def test_returns_device_id(self):
         with patch.object(skland, "get_d_id", return_value="B123"):
             self.assertEqual(skland._ensure_device_id(), "B123")
+
+    def test_device_profile_preserves_field_encoding_without_deprecation(self):
+        from arknights_mower.utils import SecuritySm
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", CryptographyDeprecationWarning)
+            self.assertEqual(SecuritySm._DES({"os": "web"}), {"pj": "qeDGcpUpK4Y="})
 
     def test_device_profile_request_has_a_deadline(self):
         # 设备信息服务无响应时，单次请求在期限内结束，交给上面的重试和降级处理

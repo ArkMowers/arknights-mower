@@ -88,7 +88,7 @@ describe('group transitions follow the physical arrangement lifecycle',()=>{
   const {state,source,task}=fixture()
   source.initial=false
   const independent=new MowerTask({time:1}),pending=[task,independent];source.queue.tasks=[...pending]
-  const before=structuredClone(task),keys=Object.keys(task).sort(),fallback=source.data.operators.A!.dormMoodFallback
+  const before=structuredClone(task),expectedKeys=new Set([...Object.keys(task),'executionFailure']),fallback=source.data.operators.A!.dormMoodFallback
   const preview=vi.spyOn(shiftCycle,'prepareMowerShiftCycle').mockImplementationOnce((_data,current,queue)=>{
    current.plan={room_1_1:['Y']};current.backupShiftIntent={room_1_2:['Y']};current.backupShiftConditions=[true];current.backupExplicitSlots.add('room_1_2\0'+'0');current.previewReturnVeto={conditions:[0],names:['B']};Reflect.set(current,'uncommittedPreviewProof',true)
    queue.tasks=[current];source.data.operators.A!.dormMoodFallback='dormitory_1'
@@ -98,7 +98,8 @@ describe('group transitions follow the physical arrangement lifecycle',()=>{
   expect(source.queue.tasks).toContain(task);expect(source.queue.tasks).toContain(independent)
   expect(task.plan).toEqual(before.plan);expect(task.timeMicros).toBe(before.timeMicros)
   expect(task.backupShiftIntent).toBeUndefined();expect(task.backupShiftConditions).toBeUndefined();expect(task.previewReturnVeto).toBeUndefined();expect(task.backupExplicitSlots).toEqual(before.backupExplicitSlots)
-  expect(Object.keys(task).sort()).toEqual(keys)
+  expect(task.executionFailure?.reason).toBe('injected final validation failure')
+  expect(new Set(Object.keys(task))).toEqual(expectedKeys)
   expect(task.groupShiftTransitions).toEqual(before.groupShiftTransitions)
   expect(Reflect.has(task,'uncommittedPreviewProof')).toBe(false)
   expect(source.data.operators.A!.dormMoodFallback).toBe(fallback)

@@ -8,6 +8,7 @@ from threading import Event, Thread
 from unittest.mock import Mock
 
 import httpx
+import httpx2
 import pytest
 from langchain_core.messages import AIMessageChunk
 from openai import APIConnectionError, APITimeoutError
@@ -849,7 +850,7 @@ def test_failed_compaction_keeps_evidence_and_dispatches_no_further_tools(
     monkeypatch.setitem(agent.tool_func_map, "set_route", write)
     result = {
         "timeout": APITimeoutError(
-            request=httpx.Request("POST", "https://model.invalid")
+            request=httpx2.Request("POST", "https://model.invalid")
         ),
         "tool": [tool_call("set_route", {"profession": "先锋", "supports_json": "[]"})],
         "oversized": [AIMessageChunk(content="x" * 9000)],
@@ -1313,15 +1314,17 @@ def test_requirement_capacity_rejects_instead_of_dropping_prior_restrictions(run
     [
         (TimeoutError("timeout"), "model_timeout"),
         (
-            APITimeoutError(request=httpx.Request("POST", "https://model.invalid")),
+            APITimeoutError(request=httpx2.Request("POST", "https://model.invalid")),
             "model_timeout",
         ),
         (httpx.ReadTimeout("read timed out"), "model_timeout"),
+        (httpx2.ReadTimeout("read timed out"), "model_timeout"),
         (
-            APIConnectionError(request=httpx.Request("POST", "https://model.invalid")),
+            APIConnectionError(request=httpx2.Request("POST", "https://model.invalid")),
             "model_connection",
         ),
         (httpx.ConnectError("cannot connect"), "model_connection"),
+        (httpx2.ConnectError("cannot connect"), "model_connection"),
         (ValueError("bad response"), "model_error"),
     ],
 )

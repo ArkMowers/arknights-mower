@@ -198,7 +198,9 @@ def _DES(o: dict):
             rule = DES_RULE[i]
             res = o[i]
             if rule["is_encrypt"] == 1:
-                c = Cipher(TripleDES(rule["key"].encode("utf-8")), ECB())
+                # 设备指纹协议使用单 DES，显式重复 8 字节密钥以保持原有密文。
+                key = rule["key"].encode("utf-8")
+                c = Cipher(TripleDES(key * 3), ECB())
                 data = str(res).encode("utf-8")
                 # 补足字节
                 data += b"\x00" * 8

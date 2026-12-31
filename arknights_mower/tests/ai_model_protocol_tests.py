@@ -3,7 +3,7 @@
 import json
 from unittest.mock import Mock
 
-import httpx
+import httpx2
 import pytest
 from openai import APIStatusError
 
@@ -22,13 +22,13 @@ def serve(monkeypatch):
         def handle(transport, request):
             return handler(request.url.path, json.loads(request.content))
 
-        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+        monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handle)
 
     return install
 
 
 def event_stream(*events):
-    return httpx.Response(
+    return httpx2.Response(
         200,
         headers={"content-type": "text/event-stream"},
         content="".join(f"data: {json.dumps(e)}\n\n" for e in events),
@@ -95,11 +95,13 @@ def test_two_streamed_questions_in_one_process(serve, monkeypatch, protocol, url
     previous_reply = next(
         m for m in requests[2]["input"] if m.get("role") == "assistant"
     )
-    assert previous_reply["content"] == [{"type": "output_text", "text": "first plan"}]
+    assert previous_reply["content"] == [
+        {"type": "output_text", "text": "first plan", "annotations": []}
+    ]
 
 
 def rejection(status, message, code=None, param=None):
-    return httpx.Response(
+    return httpx2.Response(
         status,
         json={
             "error": {
@@ -181,7 +183,7 @@ def test_model_unavailable_can_fall_back_for_text_only_callers(
         if path == "/v1/responses":
             return rejection(status, message, code=code)
         assert body["model"] == "fixture-model" and "tools" not in body
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "id": "chatcmpl-1",
@@ -245,7 +247,7 @@ def test_unrelated_api_error_does_not_switch_protocol(serve, status, code, param
 
 
 def responses_text(text):
-    return httpx.Response(
+    return httpx2.Response(
         200,
         json={
             "id": "resp-fixture",
@@ -304,7 +306,7 @@ def test_selected_protocol_controls_actual_request(
         if path.endswith("/responses"):
             assert "temperature" not in body
             return responses_text("answer")
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "id": "chatcmpl-fixture",
