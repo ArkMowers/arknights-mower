@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import dorm_release
 from arknights_mower.utils import config, operators, scheduler_task
 from arknights_mower.utils.operators import Operator
 from arknights_mower.utils.plan import Plan, PlanConfig
@@ -70,7 +71,7 @@ def solver(monkeypatch):
             {"central": ["陈"], "dormitory_1": ["歌蕾蒂娅"]}
         )
     )
-    monkeypatch.setattr(base, "try_reorder", lambda data, plan, **kwargs: {})
+    monkeypatch.setattr(dorm_release, "try_reorder", lambda data, plan, **kwargs: {})
     return instance
 
 

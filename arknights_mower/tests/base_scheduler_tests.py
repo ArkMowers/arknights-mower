@@ -16,6 +16,7 @@ from arknights_mower.solvers.base_schedule import (
     BaseSchedulerSolver,
     _add_group_to_fix_plan,
 )
+from arknights_mower.solvers.base_scheduler import dorm_release
 from arknights_mower.utils.config.device_profile import DeviceProfile
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.device.session import (
@@ -2831,7 +2832,7 @@ class TestDormShiftOffMerge(unittest.TestCase):
         solver.resting = resting
         dorm_plan = {"dormitory_1": ["Current", "Current", "银灰", "讯使", "Current"]}
         with (
-            patch.object(base_schedule, "try_reorder", return_value=dorm_plan),
+            patch.object(dorm_release, "try_reorder", return_value=dorm_plan),
             patch.object(
                 base_schedule,
                 "dorm_candidates",

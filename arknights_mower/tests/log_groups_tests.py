@@ -29,6 +29,7 @@ class GroupForPathnameTest(unittest.TestCase):
     def test_known_modules_map_to_their_subsystem(self):
         cases = (
             (PACKAGE + r"\solvers\base_schedule.py", "base-scheduler"),
+            (PACKAGE + r"\solvers\base_scheduler\group_shift.py", "base-scheduler"),
             (PACKAGE + r"\solvers\emergency.py", "base-scheduler"),
             (PACKAGE + r"\solvers\base_mixin.py", "base-scheduler"),
             (PACKAGE + r"\utils\scheduler_task.py", "base-scheduler"),
@@ -123,6 +124,8 @@ class GroupForPathnameTest(unittest.TestCase):
             r"D:\repo\tools\build_assets.py",
             r"D:\repo\arknights_mower\tests\log_tests.py",
             "/tmp/script.py",
+            PACKAGE + r"\solvers\base_scheduler_extra\group_shift.py",
+            PACKAGE + r"\utils\base_scheduler\group_shift.py",
             PACKAGE + r"\__main__.py",
             "/srv/mower/arknights_mower/__main__.py",
             "__main__.py",

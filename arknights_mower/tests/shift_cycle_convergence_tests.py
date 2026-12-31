@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import shift_cycle
 from arknights_mower.tests import shift_backup_convergence_tests as backup
 from arknights_mower.tests.local_backup_replay_tests import assert_only_stale_mood_reads
 from arknights_mower.utils import config, operators, scheduler_task
@@ -294,7 +295,7 @@ def test_unknown_game_selected_fill_is_left_for_one_actual_read(solver, monkeypa
             task_plan={"dormitory_1": ["Current", "Current", "Free", "Free", "Free"]},
         )
 
-    monkeypatch.setattr(base, "plan_dorm_fill", fill)
+    monkeypatch.setattr(shift_cycle, "plan_dorm_fill", fill)
     task = SchedulerTask(task_type=TaskTypes.SHIFT_OFF)
     solver._prepare_shift_cycle(task)
     assert task.plan == {"dormitory_1": ["Current", "Current", "Free", "Free", "Free"]}

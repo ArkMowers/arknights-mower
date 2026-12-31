@@ -191,13 +191,13 @@ def test_unchanged_backup_does_not_emit_convergence_timing(solver, monkeypatch):
 
 
 def test_backup_timing_includes_initial_selection_and_all_rounds(solver, monkeypatch):
-    from arknights_mower.solvers import base_schedule as base
+    from arknights_mower.solvers.base_scheduler import backup_transition
 
     solver.op_data.operators["伊内丝"].mood = 5
     ticks = iter([1.0, 1.25, 2.0, 2.5])
-    monkeypatch.setattr(base, "perf_counter", lambda: next(ticks))
+    monkeypatch.setattr(backup_transition, "perf_counter", lambda: next(ticks))
     info = MagicMock()
-    monkeypatch.setattr(base.logger, "info", info)
+    monkeypatch.setattr(backup_transition.logger, "info", info)
 
     assert solver.backup_plan_solver() is False
     assert solver.op_data.plan_condition == [True]
@@ -205,4 +205,4 @@ def test_backup_timing_includes_initial_selection_and_all_rounds(solver, monkeyp
     records = [call for call in info.call_args_list if "收敛演算耗时" in call.args[0]]
     assert len(records) == 1
     assert records[0].args[1:] == ("副表切换", 0.75, "副表切换 2 轮", "已收敛")
-    assert base._backup_timing_runtime.current is None
+    assert backup_transition._backup_timing_runtime.current is None

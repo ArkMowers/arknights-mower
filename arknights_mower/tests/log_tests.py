@@ -110,6 +110,16 @@ class ErrorArchivePolicyTest(MultiProcessLogTestBase):
     def test_only_visual_runtime_errors_trigger_archive(self):
         for source, expected in (
             ("solvers/base_schedule.py", True),
+            ("solvers/base_scheduler/task_recovery.py", True),
+            ("solvers/base_scheduler/order_planning.py", True),
+            ("solvers/base_scheduler/dorm_release.py", True),
+            ("solvers/base_scheduler/group_shift.py", True),
+            ("solvers/base_scheduler/shift_cycle.py", True),
+            ("solvers/base_scheduler/backup_transition.py", True),
+            (r"solvers\base_scheduler\arrangement.py", True),
+            ("solvers/base_scheduler_extra/arrangement.py", False),
+            ("solvers/arrangement.py", False),
+            ("utils/base_scheduler/arrangement.py", False),
             ("solvers/captcha_solver.py", True),
             ("solvers/local_operation_execution.py", True),
             ("utils/device/device.py", True),

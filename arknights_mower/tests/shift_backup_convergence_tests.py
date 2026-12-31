@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import backup_transition
 from arknights_mower.utils import config
 from arknights_mower.utils.logic_expression import LogicExpression
 from arknights_mower.utils.operators import Operators
@@ -463,7 +464,7 @@ def test_cycle_keeps_live_state_queue_and_original_task_unchanged(solver, monkey
     assert records[0].args[3].startswith("上下班副表 ")
     assert int(records[0].args[3].split()[1]) > 1
     assert records[0].args[4] == "异常中断（ValueError）"
-    assert base._backup_timing_runtime.current is None
+    assert backup_transition._backup_timing_runtime.current is None
 
 
 def test_activation_changes_configuration_but_never_fakes_actual_positions(solver):
@@ -702,7 +703,7 @@ def test_full_shift_emits_one_timing_for_nested_backup_rounds(solver, monkeypatc
     assert "上下班副表" in records[0].args[3]
     assert records[0].args[4] == "已收敛"
     assert task.backup_shift_conditions == [True]
-    assert base._backup_timing_runtime.current is None
+    assert backup_transition._backup_timing_runtime.current is None
 
 
 def test_concurrent_group_state_survives_complete_shift_and_saved_task(solver):
