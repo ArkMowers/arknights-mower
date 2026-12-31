@@ -209,6 +209,7 @@ def test_real_card_scan_keeps_full_fixed_occupants_in_temporary_roster(
     solver, monkeypatch, full_fixed_index, measured
 ):
     from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import mood_reading
 
     data = solver.op_data
     fixed = FINAL[full_fixed_index]
@@ -218,9 +219,9 @@ def test_real_card_scan_keeps_full_fixed_occupants_in_temporary_roster(
         data.dorm_mood_estimates[fixed] = (24, datetime.now())
     estimates = dict(data.dorm_mood_estimates)
     sample = data.operators[fixed].time_stamp
-    monkeypatch.setattr(base_schedule, "agent_card_selected", lambda img, scope: False)
+    monkeypatch.setattr(mood_reading, "agent_card_selected", lambda img, scope: False)
     monkeypatch.setattr(
-        base_schedule, "estimate_agent_mood", lambda img, scope: 5 if scope == 0 else 24
+        mood_reading, "estimate_agent_mood", lambda img, scope: 5 if scope == 0 else 24
     )
     monkeypatch.setattr(base_schedule, "monotonic", lambda: 0)
     solver.recog.w, solver.recog.h = 1920, 1080

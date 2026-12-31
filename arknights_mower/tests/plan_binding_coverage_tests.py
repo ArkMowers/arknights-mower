@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule, mastery, record
+from arknights_mower.solvers.base_scheduler import mood_reading
 from arknights_mower.tests import multi_group_shift_tests
 from arknights_mower.tests.mastery_support_fixtures import game as game
 from arknights_mower.tests.mastery_support_fixtures import owned
@@ -182,7 +183,7 @@ def test_manual_training_stop_uses_additional_replacements(
     )
     stop = Event()
     monkeypatch.setattr(config, "stop_mower", stop)
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
+    monkeypatch.setattr(mood_reading, "send_message", MagicMock())
     save = MagicMock()
     monkeypatch.setattr(record, "save_current_state", save)
     room = SimpleNamespace(
@@ -193,11 +194,11 @@ def test_manual_training_stop_uses_additional_replacements(
     solver = MagicMock()
     if active and not mastery_enabled:
         with pytest.raises(base_schedule.MowerExit):
-            base_schedule._stop_if_scheduled_trainee(solver, "异客", room)
+            mood_reading._stop_if_scheduled_trainee(solver, "异客", room)
         save.assert_called_once()
-        assert base_schedule.send_message.call_args.kwargs["level"] == "ERROR"
+        assert mood_reading.send_message.call_args.kwargs["level"] == "ERROR"
     else:
-        base_schedule._stop_if_scheduled_trainee(solver, "异客", room)
+        mood_reading._stop_if_scheduled_trainee(solver, "异客", room)
         save.assert_not_called()
     assert stop.is_set() is (active and not mastery_enabled)
 

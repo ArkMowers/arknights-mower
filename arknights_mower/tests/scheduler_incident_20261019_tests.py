@@ -100,7 +100,9 @@ def test_personal_release_keeps_food_beast_in_recovery(incident, monkeypatch):
         assert returning.plan["room_2_2"][1] == "食铁兽"
         raise BeforeInput
 
-    monkeypatch.setattr(base, "defer_dorm_before_priority_task", before_input)
+    from arknights_mower.solvers.base_scheduler import staffing_batch
+
+    monkeypatch.setattr(staffing_batch, "defer_dorm_before_priority_task", before_input)
     with pytest.raises(BeforeInput):
         solver.arrange_release_dorm()
     assert returning in solver.tasks

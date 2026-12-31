@@ -14,6 +14,7 @@ from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 from arknights_mower.solvers.base_scheduler import (
     facility_observation,
     order_execution,
+    rest_planning,
     room_observation,
 )
 from arknights_mower.tests.product_recognition_tests import FIXTURES, card
@@ -783,7 +784,9 @@ def test_three_slot_panel_requires_strategy_card_with_low_order_page_title(
 
 def use_mood_pages(solver, monkeypatch, occupants):
     solver.op_data.facility_levels["train"] = 0
-    monkeypatch.setattr(base_schedule, "try_workshop_tasks", MagicMock())
+    workshop = MagicMock()
+    monkeypatch.setattr(base_schedule, "try_workshop_tasks", workshop)
+    monkeypatch.setattr(rest_planning, "try_workshop_tasks", workshop)
     if not hasattr(solver, "_page"):
         solver.back = MagicMock()
     solver._plan_dorm_recovery = MagicMock(return_value=True)

@@ -312,6 +312,8 @@ def test_startup_urgent_order_yields_and_resumes_same_arrangement(staffed_order)
 def test_initial_mood_scan_reuses_only_unchanged_strict_startup_observation(
     staffed_order, monkeypatch, changed
 ):
+    from arknights_mower.solvers.base_scheduler import mood_reading
+
     ui = staffed_order
     solver = prepare(ui)
     solver.defer_backup_plan_until_mood_read = True
@@ -339,7 +341,7 @@ def test_initial_mood_scan_reuses_only_unchanged_strict_startup_observation(
     operator = solver.op_data.operators["孑"]
     if changed:
         operator.current_room = ""
-    monkeypatch.setattr(ui.base, "base_room_list", ["room_1_1", "room_2_2"])
+    monkeypatch.setattr(mood_reading, "base_room_list", ["room_1_1", "room_2_2"])
     solver.get_agent_from_room.reset_mock()
     solver._read_agent_mood()
     scanned = [call.args[0] for call in solver.get_agent_from_room.call_args_list]
@@ -421,12 +423,14 @@ def test_incomplete_strict_mood_is_not_reused_and_does_not_block_other_station(
 
 
 def test_stale_startup_mood_does_not_bypass_normal_refresh(staffed_order, monkeypatch):
+    from arknights_mower.solvers.base_scheduler import mood_reading
+
     ui = staffed_order
     solver = prepare(ui)
     solver.defer_backup_plan_until_mood_read = True
     solver._check_startup_run_orders()
     ui.clock.current += timedelta(hours=3)
-    monkeypatch.setattr(ui.base, "base_room_list", ["room_1_1", "room_2_2"])
+    monkeypatch.setattr(mood_reading, "base_room_list", ["room_1_1", "room_2_2"])
     solver.get_agent_from_room.reset_mock()
     solver._read_agent_mood()
     assert {call.args[0] for call in solver.get_agent_from_room.call_args_list} == {

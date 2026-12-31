@@ -10,6 +10,7 @@ from flask import Flask
 
 from arknights_mower import __main__ as main
 from arknights_mower.solvers import base_schedule, furniture
+from arknights_mower.solvers.base_scheduler import rest_planning
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils.furniture_task import (
     FurnitureNavigationError,
@@ -365,12 +366,12 @@ def test_plan_solver_runs_primary_phase_once_before_both_idle_stages(
         side_effect=lambda **kwargs: order.append("fill")
     )
     monkeypatch.setattr(
-        base_schedule,
+        rest_planning,
         "try_add_release_dorm",
         lambda *args, **kwargs: order.append("replace"),
     )
     monkeypatch.setattr(
-        base_schedule, "try_workshop_tasks", lambda *args: order.append("workshop")
+        rest_planning, "try_workshop_tasks", lambda *args: order.append("workshop")
     )
 
     solver.plan_solver()

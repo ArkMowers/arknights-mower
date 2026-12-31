@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import staffing_batch
 from arknights_mower.tests import exhaust_replacement_tests
 from arknights_mower.utils import config
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes, plan_metadata
@@ -44,9 +45,7 @@ def finish_restoration(solver, charge, monkeypatch, *, confirmed=True, additiona
         charge.plan = {"dormitory_1": ["冰酿", "闪灵", "苍苔", "絮雨", "Free"]}
     solver._refresh_fia_candidate_moods = MagicMock()
     solver._fia_targets_all_full = MagicMock(return_value=False)
-    monkeypatch.setattr(
-        "arknights_mower.solvers.base_schedule.save_current_state", MagicMock()
-    )
+    monkeypatch.setattr(staffing_batch, "save_current_state", MagicMock())
     monkeypatch.setattr(solver, "_emergency_frozen", lambda: False)
     monkeypatch.setattr(solver, "_suppress_facility_arrangement", lambda plan: None)
     monkeypatch.setattr(
@@ -60,7 +59,8 @@ def finish_restoration(solver, charge, monkeypatch, *, confirmed=True, additiona
     monkeypatch.setattr(solver, "back_to_infrastructure", lambda: None)
     monkeypatch.setattr(solver, "skip", lambda *args: None)
     monkeypatch.setattr(
-        "arknights_mower.solvers.base_schedule.defer_dorm_before_priority_task",
+        staffing_batch,
+        "defer_dorm_before_priority_task",
         lambda *args: False,
     )
     monkeypatch.setattr(

@@ -11,6 +11,7 @@ import pytest
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import mastery_reader
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import staffing_batch
 from arknights_mower.tests import (
     scheduler_recovery_preservation_tests as recovery,
 )
@@ -81,7 +82,7 @@ def test_one_room_failure_releases_independent_rooms_in_either_order(
     other = next(room for room in task.plan if room != failed_room)
     # 两种既定顺序都让故障房间先执行。
     monkeypatch.setattr(
-        base,
+        staffing_batch,
         "_arrangement_room_order",
         lambda plan, _, **kwargs: [
             room for room in (failed_room, other) if room in plan

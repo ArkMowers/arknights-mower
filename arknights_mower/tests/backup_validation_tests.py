@@ -9,10 +9,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from arknights_mower.solvers.base_schedule import (
-    BaseSchedulerSolver,
-    _merge_plan_overlay,
-)
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler.arrangement import _merge_plan_overlay
 from arknights_mower.utils import backup_validation, config, operators, schedule_roster
 from arknights_mower.utils.config.plan import parse_plan_document
 from arknights_mower.utils.config.plan_advanced import apply_advanced_settings

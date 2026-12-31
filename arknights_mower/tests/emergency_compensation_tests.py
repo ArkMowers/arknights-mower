@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule, emergency
+from arknights_mower.solvers.base_scheduler import staffing_batch
 from arknights_mower.tests.automatic_rescue_tests import make_episode
 from arknights_mower.tests.automatic_rescue_tests import offline as offline
 from arknights_mower.tests.mass_mood_recovery_tests import COVERS, NOW, PRIMARY
@@ -64,7 +65,7 @@ def selection_harness(solver, monkeypatch, *, primary=PRIMARY[0], add_slot=True)
     solver.get_order_remaining_time = MagicMock(return_value=60)
     solver.skip = MagicMock()
     monkeypatch.setattr(
-        base_schedule, "defer_dorm_before_priority_task", lambda *a: False
+        staffing_batch, "defer_dorm_before_priority_task", lambda *a: False
     )
     monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
 

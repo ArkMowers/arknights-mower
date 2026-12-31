@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule
-from arknights_mower.solvers.base_scheduler import room_arrangement
+from arknights_mower.solvers.base_scheduler import room_arrangement, staffing_batch
 from arknights_mower.tests.automatic_rescue_tests import offline as offline
 from arknights_mower.tests.emergency_compensation_tests import selection_harness
 from arknights_mower.tests.mass_mood_recovery_tests import COVERS, NOW, PRIMARY
@@ -775,7 +775,7 @@ def test_blocked_restoration_dispatches_source_room_release(
         )
         bed.name, bed.time = name, NOW + timedelta(hours=1)
     monkeypatch.setattr(
-        base_schedule,
+        staffing_batch,
         "defer_dorm_before_priority_task",
         scheduler_task.defer_dorm_before_priority_task,
     )

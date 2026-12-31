@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import staffing_batch
 from arknights_mower.utils import (
     config,
     operators,
@@ -404,7 +405,9 @@ def test_early_limit_release_does_not_recall_unfinished_group(solver, monkeypatc
     def stop_before_input(*args, **kwargs):
         raise BeforeDeviceInput
 
-    monkeypatch.setattr(base, "defer_dorm_before_priority_task", stop_before_input)
+    monkeypatch.setattr(
+        staffing_batch, "defer_dorm_before_priority_task", stop_before_input
+    )
     with pytest.raises(BeforeDeviceInput):
         solver.arrange_release_dorm()
     assert task.plan == original

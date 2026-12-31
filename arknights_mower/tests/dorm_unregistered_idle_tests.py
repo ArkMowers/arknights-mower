@@ -339,7 +339,7 @@ def test_full_dorm_keeps_nearby_order_guard(solver):
 
 
 def test_full_resident_replacement_is_queued_before_workshop(solver, monkeypatch):
-    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import rest_planning
 
     instance, _ = solver
     instance.op_data.operators["银灰"].current_room = "meeting"
@@ -353,7 +353,7 @@ def test_full_resident_replacement_is_queued_before_workshop(solver, monkeypatch
             SchedulerTask(task_type=TaskTypes.WORKSHOP)
         )
     )
-    monkeypatch.setattr(base_schedule, "try_workshop_tasks", workshop)
+    monkeypatch.setattr(rest_planning, "try_workshop_tasks", workshop)
 
     instance.plan_solver()
 
@@ -469,6 +469,6 @@ def test_simple_fill_drops_bed_that_became_occupied_while_waiting(solver):
     instance.tasks = [instance.task]
     instance.agent_arrange_room = MagicMock()
     instance.back = MagicMock()
-    instance.agent_arrange(instance.task.plan)
+    assert instance.agent_arrange(instance.task.plan) is not False
     instance.agent_arrange_room.assert_not_called()
     assert instance.task.plan == {}

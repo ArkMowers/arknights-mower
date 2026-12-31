@@ -10,6 +10,7 @@ import pytest
 from arknights_mower.data import agent_list
 from arknights_mower.solvers import base_schedule, emergency
 from arknights_mower.solvers.base_mixin import AgentSelectionNotReady
+from arknights_mower.solvers.base_scheduler import staffing_batch
 from arknights_mower.tests.emergency_group_return_tests import (
     group_return as group_return,
 )
@@ -64,7 +65,7 @@ def test_multiroom_staffing_failure_must_stop_outer_arrangement(staffing, monkey
     solver.record_selection_failure = MagicMock()
     monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
     monkeypatch.setattr(
-        base_schedule, "defer_dorm_before_priority_task", lambda *args: False
+        staffing_batch, "defer_dorm_before_priority_task", lambda *args: False
     )
     with pytest.raises(base_schedule.RoomArrangementDeferred):
         base_schedule.BaseSchedulerSolver.agent_arrange(
@@ -167,7 +168,7 @@ def test_multiroom_release_failure_must_stop_outer_arrangement(
     solver.record_selection_failure = MagicMock()
     monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
     monkeypatch.setattr(
-        base_schedule, "defer_dorm_before_priority_task", lambda *args: False
+        staffing_batch, "defer_dorm_before_priority_task", lambda *args: False
     )
     solver.agent_arrange = base_schedule.BaseSchedulerSolver.agent_arrange.__get__(
         solver
@@ -247,7 +248,7 @@ def test_pending_admission_does_not_reinsert_newly_ready_idle_primary(
     solver.back = MagicMock()
     solver.scene = MagicMock(return_value=base_schedule.Scene.INFRA_MAIN)
     monkeypatch.setattr(
-        base_schedule, "defer_dorm_before_priority_task", lambda *args: False
+        staffing_batch, "defer_dorm_before_priority_task", lambda *args: False
     )
     with pytest.raises(MowerExit, match="offline selection boundary"):
         base_schedule.BaseSchedulerSolver.agent_arrange(
@@ -358,7 +359,7 @@ def release_room_readback(solver, monkeypatch):
     solver.back = MagicMock()
     solver.record_selection_success = MagicMock()
     monkeypatch.setattr(
-        base_schedule, "defer_dorm_before_priority_task", lambda *args: False
+        staffing_batch, "defer_dorm_before_priority_task", lambda *args: False
     )
 
     def choose(row, room, **kwargs):
