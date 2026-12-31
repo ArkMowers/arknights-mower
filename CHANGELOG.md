@@ -1,5 +1,206 @@
 # CHANGELOG
 
+## 4.1.6-alpha.18 - 2026-12-31
+
+### New
+
+- 新增公招统计页面，可查看公招位和人力办公室状态、对比标签趋势、计算招募组合，并让 Mower 检查公招位、刷新标签、招募、加急或收取干员。 [(#2465)](https://github.com/ArkMowers/arknights-mower/pull/2465) @NiceAfternoon
+- 支持按实例限制 Web UI 的 IPv4 监听地址 [(#2464)](https://github.com/ArkMowers/arknights-mower/pull/2464) @NiceAfternoon
+- 在刷理智周计划显示活动关搓玉效率 [(#2452)](https://github.com/ArkMowers/arknights-mower/pull/2452) @ALEXsun0
+- 优化活动地图选关并在定位失败时反向扫图 [(#2450)](https://github.com/ArkMowers/arknights-mower/pull/2450) @ALEXsun0
+- 支持每月凭证兑换和资源关自动选择最高可代理关卡 [(#2449)](https://github.com/ArkMowers/arknights-mower/pull/2449) @ALEXsun0
+- 支持桌面设备沿用 Mower 截图和触控并修复 MuMu 分身连接 [(#2442)](https://github.com/ArkMowers/arknights-mower/pull/2442) @ALEXsun0
+- 添加按本地日期自动切换的圣诞节主题 [(#2319)](https://github.com/ArkMowers/arknights-mower/pull/2319) @NiceAfternoon
+- 在运行日志中记录 Android 报告的游戏主进程退出原因 [(#2296)](https://github.com/ArkMowers/arknights-mower/pull/2296) @NiceAfternoon
+- 支持从「立即停止」菜单直接暂停 10 分钟，任务弹窗中的「计划暂停」也默认选中「直接暂停」。 [(#2286)](https://github.com/ArkMowers/arknights-mower/pull/2286) @ALEXsun0
+
+### Bug Fixes
+
+- 修复 macOS 和 Linux 上 ADB 路径包含空格时 MAA 测试连接和正式任务失败的问题，补充识别 MuMuPlayer Pro 内置的 ADB 路径。 [(#2463)](https://github.com/ArkMowers/arknights-mower/pull/2463) @ALEXsun0
+- 修复活动签到因截图压缩、局部反光或翻页后进度变化而漏查奖励、尝试点击未解锁卡片的问题。 [(#2462)](https://github.com/ArkMowers/arknights-mower/pull/2462) @NiceAfternoon
+- 修复跨年活动签到领取后无法确认进度和蓝色日数漏识别的问题 [(#2461)](https://github.com/ArkMowers/arknights-mower/pull/2461) @NiceAfternoon
+- 修复救急排班、设备异常和备份写入的内存滞留，限制桌面日志积压 [(#2458)](https://github.com/ArkMowers/arknights-mower/pull/2458) @NiceAfternoon
+- 分开单实例与多开入口，修复模拟器选择和 MAA 首次连接失败 [(#2455)](https://github.com/ArkMowers/arknights-mower/pull/2455) @ALEXsun0
+- 修复一键替换干员遗漏排班高级设置和副表分组条件的问题 [(#2454)](https://github.com/ArkMowers/arknights-mower/pull/2454) @CarrotLouis
+- 修复 macOS 更新 MAA 时因分段响应头首尾有空白而失败的问题，并在重定向次数超限时显示具体原因。 [(#2447)](https://github.com/ArkMowers/arknights-mower/pull/2447) @ALEXsun0
+- 修复 macOS 从 GitHub 更新 MAA 时，下载地址拒绝 HEAD 请求导致读取 Python 包信息失败的问题。 [(#2446)](https://github.com/ArkMowers/arknights-mower/pull/2446) @ALEXsun0
+- 修复在刷理智周计划中连续勾选全选和单日时，后一次选择可能被撤销的问题。 [(#2444)](https://github.com/ArkMowers/arknights-mower/pull/2444) @CarrotLouis
+- 修复排班收益演算把额外池材料当作额外产出、导致回收站理智收益偏高的问题。 [(#2443)](https://github.com/ArkMowers/arknights-mower/pull/2443) @ALEXsun0
+- 修复自动救急提前清退心情未达标的干员后不再分床的问题 [(#2424)](https://github.com/ArkMowers/arknights-mower/pull/2424) @CarrotLouis
+- 修复自选观察表与默认表的心情记录范围不一致的问题，心情折线表和工休比报表现在都从本地时间 7 天前的零点开始取数。 [(#2441)](https://github.com/ArkMowers/arknights-mower/pull/2441) @ALEXsun0
+- 避免葛朗台跑单在选人页等待确认时被误判为卡屏 [(#2377)](https://github.com/ArkMowers/arknights-mower/pull/2377) @CarrotLouis
+- 修复切回原刷理智方案后旧预约再次触发切换的问题 [(#2439)](https://github.com/ArkMowers/arknights-mower/pull/2439) @ALEXsun0
+- 修复回收站积分清零后仍按保留余分估算，导致理论收益偏高的问题。 [(#2440)](https://github.com/ArkMowers/arknights-mower/pull/2440) @ALEXsun0
+- 修复常规刷理智方案因旧活动结束时间被自动切走的问题 [(#2437)](https://github.com/ArkMowers/arknights-mower/pull/2437) @CarrotLouis
+- 修复导航时将加载画面误认为基建房间或全局视角，导致误按返回键的问题。 [(#2391)](https://github.com/ArkMowers/arknights-mower/pull/2391) @CarrotLouis
+- 修复基建选人时切回全部职业未生效，导致换班或跑单后恢复原班被挂起的问题。 [(#2390)](https://github.com/ArkMowers/arknights-mower/pull/2390) @CarrotLouis
+- Windows MuMu 12 在默认屏已能确认游戏位于前台时，减少可能触发安卓窗口服务崩溃的完整窗口查询。 [(#2379)](https://github.com/ArkMowers/arknights-mower/pull/2379) @CarrotLouis
+- 修复周计划删除活动关卡后仍按旧时间切换，以及复刻关卡仍开放时提前切换的问题。 [(#2327)](https://github.com/ArkMowers/arknights-mower/pull/2327) @cangercat
+- 避免浏览器原生提示与悬停说明同时出现 [(#2431)](https://github.com/ArkMowers/arknights-mower/pull/2431) @NiceAfternoon
+- 修复窄屏下刷理智周计划中“每次吃药”和“体力阈值”输入框与日期分隔线重叠的问题。 [(#2402)](https://github.com/ArkMowers/arknights-mower/pull/2402) @NiceAfternoon
+- 修复排班收益演算中岗位暂时空缺时，原干员归位后同房间的其他干员仍无法接班的问题。 [(#2396)](https://github.com/ArkMowers/arknights-mower/pull/2396) @NiceAfternoon
+- 修复旧附件损坏导致当前任务无法停止或重连的问题 [(#2373)](https://github.com/ArkMowers/arknights-mower/pull/2373) @NiceAfternoon
+- 修复 Mower AI 确认写入后、实际调用前停止时，继续处理或重试会跳过未执行操作的问题。 [(#2372)](https://github.com/ArkMowers/arknights-mower/pull/2372) @NiceAfternoon
+- 修复 Mower AI 历史满额且系统时钟回拨时新会话显示成功却未保存的问题，并加快附件较多时的历史加载。 [(#2371)](https://github.com/ArkMowers/arknights-mower/pull/2371) @NiceAfternoon
+- 避免报错归档空间不足时误删旧记录并隔离异常清单 [(#2374)](https://github.com/ArkMowers/arknights-mower/pull/2374) @NiceAfternoon
+- 保持心情历史清理结果和自选曲线一致 [(#2375)](https://github.com/ArkMowers/arknights-mower/pull/2375) @NiceAfternoon
+- 修复重启后救急换班抢在已让行的跑单或专精换协助位任务之前执行的问题。 [(#2362)](https://github.com/ArkMowers/arknights-mower/pull/2362) @NiceAfternoon
+- 修复清理历史记录时，包含工休比的心情报表可能加载失败或少算工休时长的问题。 [(#2367)](https://github.com/ArkMowers/arknights-mower/pull/2367) @NiceAfternoon
+- 修复副表分组中跑单主班的维护许可误判并减少重复条件分析 [(#2363)](https://github.com/ArkMowers/arknights-mower/pull/2363) @NiceAfternoon
+- 修复干员姓名重叠时的漏排和同一时间任务的误删 [(#2361)](https://github.com/ArkMowers/arknights-mower/pull/2361) @NiceAfternoon
+- 独立使用共享 OCR 或计算设备超时时，不再因为检查停止信号而迁移配置或读取无关的排班表。 [(#2355)](https://github.com/ArkMowers/arknights-mower/pull/2355) @NiceAfternoon
+- 修复多开管理器使用 MuMu IPC 截图时连接测试失败的问题 [(#2326)](https://github.com/ArkMowers/arknights-mower/pull/2326) @cangercat
+- 修复替班交接长期等待、可回班人选判断错误和等待期间基建漏收产物的问题。 [(#2344)](https://github.com/ArkMowers/arknights-mower/pull/2344) @ALEXsun0
+- 兼容旧版安卓宿主在 Mower 更新重启时传入的停止参数 [(#2338)](https://github.com/ArkMowers/arknights-mower/pull/2338) @NiceAfternoon
+- 调整窗口宽度时，设置和任务配置会留在刚刚选中的分类，切换侧栏与底栏后也能继续阅读。 [(#2317)](https://github.com/ArkMowers/arknights-mower/pull/2317) @NiceAfternoon
+- 修复同一进程内反复创建和关闭实例登记后，旧登记及其状态回调仍被保留的问题。 [(#2312)](https://github.com/ArkMowers/arknights-mower/pull/2312) @NiceAfternoon
+- 关闭窗口和托盘后释放子进程与通信通道的清理记录 [(#2305)](https://github.com/ArkMowers/arknights-mower/pull/2305) @NiceAfternoon
+- 连续恢复设备失败时释放前一轮异常回溯 [(#2304)](https://github.com/ArkMowers/arknights-mower/pull/2304) @NiceAfternoon
+- 修复基建选人翻页时抬手失败，重建设备会话后仍占用旧截图内存的问题。 [(#2300)](https://github.com/ArkMowers/arknights-mower/pull/2300) @NiceAfternoon
+- 最后一个写入任务结束后释放报错归档的删除标记 [(#2307)](https://github.com/ArkMowers/arknights-mower/pull/2307) @NiceAfternoon
+- 修复通过读房确认加工结果后，计算心情的已结算事件记录随运行时间持续增长的问题。 [(#2306)](https://github.com/ArkMowers/arknights-mower/pull/2306) @NiceAfternoon
+- 修复 Windows 管理器反复检查缺少进程创建时间的实例时内存持续增长的问题。 [(#2303)](https://github.com/ArkMowers/arknights-mower/pull/2303) @NiceAfternoon
+- 修复生息演算在剧情对话中停止或识别出错后仍继续点击的问题。 [(#2301)](https://github.com/ArkMowers/arknights-mower/pull/2301) @NiceAfternoon
+- 复用 Windows 安装锁的结构体类型，避免重复取锁时内存增长 [(#2302)](https://github.com/ArkMowers/arknights-mower/pull/2302) @NiceAfternoon
+- 修复仅剩推送进程时跳过游戏启动设置的问题 [(#2295)](https://github.com/ArkMowers/arknights-mower/pull/2295) @NiceAfternoon
+- 将任务结束后的“返回首页”改为“返回设备桌面”，说明短暂空闲时也会按 Home 键。 [(#2294)](https://github.com/ArkMowers/arknights-mower/pull/2294) @NiceAfternoon
+- 修复手动选择“未进驻”后基建换班找不到已进驻干员的问题 [(#2293)](https://github.com/ArkMowers/arknights-mower/pull/2293) @NiceAfternoon
+- 修复 Windows MuMu 12 通过 ADB 启动游戏时，窗口持续无焦点、前台信息稍后才补齐导致 Mower 无法恢复游戏并取图的问题。 [(#2291)](https://github.com/ArkMowers/arknights-mower/pull/2291) @NiceAfternoon
+- 修复桌面端未启用 MAA 干员培养时，读取活动导航缓存被拒绝就直接中断 MAA 初始化的问题。 [(#2292)](https://github.com/ArkMowers/arknights-mower/pull/2292) @NiceAfternoon
+- 修复 Windows MuMu 12 选用 ADB 启动游戏时，窗口持续无焦点导致 Mower 反复检查前台却无法取图的问题。 [(#2285)](https://github.com/ArkMowers/arknights-mower/pull/2285) @ALEXsun0 @NiceAfternoon
+- 更正主仓发布说明和工作流提示中关于 Android 仓库会定时检查新版本的错误说法。 [(#2281)](https://github.com/ArkMowers/arknights-mower/pull/2281) @ALEXsun0
+
+### Improvements
+
+- 复用 ADB 焦点查询连接并减少重复日志 [(#2468)](https://github.com/ArkMowers/arknights-mower/pull/2468) @NiceAfternoon
+- 同一批心情推算中，每种步骤只在首次执行时显示一次，分项耗时仍包含所有调用。 [(#2466)](https://github.com/ArkMowers/arknights-mower/pull/2466) @NiceAfternoon
+- 加快基建选人页识别并减少换班撤人前的重复截图 [(#2457)](https://github.com/ArkMowers/arknights-mower/pull/2457) @NiceAfternoon
+- 减少截图编码、连续相同的历史截图和 Windows 实例心跳产生的磁盘写入，保留原有截图文件名和保留期限。 [(#2456)](https://github.com/ArkMowers/arknights-mower/pull/2456) @NiceAfternoon
+- 减少收益演算中换班预演和心情恢复速率的重复计算 [(#2451)](https://github.com/ArkMowers/arknights-mower/pull/2451) @NiceAfternoon
+- 加速收益演算中的换班预演，复用已编译的 Wasm 模块 [(#2448)](https://github.com/ArkMowers/arknights-mower/pull/2448) @NiceAfternoon
+- 加速排班收益演算，修复替班反复上下班和长周期收益偏低 [(#2445)](https://github.com/ArkMowers/arknights-mower/pull/2445) @NiceAfternoon
+- 提取基建选人时职业筛选的共用补点逻辑 [(#2438)](https://github.com/ArkMowers/arknights-mower/pull/2438) @ALEXsun0
+- 仓库历史较长时，缩短常规刷新等待时间，降低读取时的内存峰值。 [(#2370)](https://github.com/ArkMowers/arknights-mower/pull/2370) @NiceAfternoon
+- 加快从养成规划和任务弹窗手动插入专精任务的速度，降低干员较多时的内存峰值。 [(#2368)](https://github.com/ArkMowers/arknights-mower/pull/2368) @NiceAfternoon
+- 降低导出完整备份时的内存峰值，尤其是数据库较大或备份大小上限较高时。 [(#2369)](https://github.com/ArkMowers/arknights-mower/pull/2369) @NiceAfternoon
+- 信用商店识别命中倒计时后，只转换判定色相所需的像素，每次省去一张全屏 HSV 临时图。 [(#2365)](https://github.com/ArkMowers/arknights-mower/pull/2365) @NiceAfternoon
+- 自动救急在初始化时预演多组主班轮休，减少成功候选重复复制干员和床位的开销。 [(#2364)](https://github.com/ArkMowers/arknights-mower/pull/2364) @NiceAfternoon
+- 多开管理器刷新实例列表时，每条进程登记的目录只解析一次，减少多实例同时运行时的等待。 [(#2360)](https://github.com/ArkMowers/arknights-mower/pull/2360) @NiceAfternoon
+- 养成计算按需加载实例配置并保留旧计划迁移 [(#2357)](https://github.com/ArkMowers/arknights-mower/pull/2357) @NiceAfternoon
+- 统一实时日志入队和发送时的快照校验 [(#2356)](https://github.com/ArkMowers/arknights-mower/pull/2356) @NiceAfternoon
+- 读取刷理智周计划列表时复用同一份方案数据 [(#2358)](https://github.com/ArkMowers/arknights-mower/pull/2358) @NiceAfternoon
+- 按优先级集中管理通用场景与加工站的识别规则 [(#2359)](https://github.com/ArkMowers/arknights-mower/pull/2359) @NiceAfternoon
+- 连续查看基建干员推荐中的技能提示时，练度未变可减少列表和卡片的重复计算。 [(#2354)](https://github.com/ArkMowers/arknights-mower/pull/2354) @NiceAfternoon
+- 日志调度中有大量异常归档或日志时，切换关联截图和筛选日志更快。 [(#2351)](https://github.com/ArkMowers/arknights-mower/pull/2351) @NiceAfternoon
+- 养成规划已有较多目标时，切换干员筛选和按筛选加入计划更快。 [(#2353)](https://github.com/ArkMowers/arknights-mower/pull/2353) @NiceAfternoon
+- 干员心情报表有多张卡片或较长的自选历史时，点击图例切换曲线显隐更快。 [(#2352)](https://github.com/ArkMowers/arknights-mower/pull/2352) @NiceAfternoon
+- 基建报表切换日期时，收益数字的动画不再逐帧刷新逐日明细。 [(#2350)](https://github.com/ArkMowers/arknights-mower/pull/2350) @NiceAfternoon
+- 加快基建技能页按技能名称或描述搜索中文、数值和拼音时的筛选。 [(#2348)](https://github.com/ArkMowers/arknights-mower/pull/2348) @NiceAfternoon
+- 勾选基建推荐干员时只更新受影响的组合卡片 [(#2345)](https://github.com/ArkMowers/arknights-mower/pull/2345) @NiceAfternoon
+- 减少日志调度页输入搜索词和切换日志级别时的等待。 [(#2346)](https://github.com/ArkMowers/arknights-mower/pull/2346) @NiceAfternoon
+- 仓库历史较长时，切换物品排序和筛选更流畅。 [(#2349)](https://github.com/ArkMowers/arknights-mower/pull/2349) @NiceAfternoon
+- 减少 Mower AI 助手在长会话中输入问题和接收流式回复时的卡顿。 [(#2347)](https://github.com/ArkMowers/arknights-mower/pull/2347) @NiceAfternoon
+- 翻阅长篇运行日志时减少重复布局读取，保留缩放、重排和记录淘汰后的阅读位置。 [(#2343)](https://github.com/ArkMowers/arknights-mower/pull/2343) @NiceAfternoon
+- 副表较多时，重命名副表和修改替班干员更加流畅。 [(#2342)](https://github.com/ArkMowers/arknights-mower/pull/2342) @NiceAfternoon
+- 减少心情记录较多时打开报表、切换曲线和选择默认干员的等待时间。 [(#2341)](https://github.com/ArkMowers/arknights-mower/pull/2341) @NiceAfternoon
+- 干员较多时，在养成规划总览切换「值得练」排序更快。 [(#2340)](https://github.com/ArkMowers/arknights-mower/pull/2340) @NiceAfternoon
+- 复用任务与设置搜索索引并跳过未变化的任务面板 [(#2339)](https://github.com/ArkMowers/arknights-mower/pull/2339) @NiceAfternoon
+- 按配方层级汇总养成缺口并复用备料核算结果 [(#2334)](https://github.com/ArkMowers/arknights-mower/pull/2334) @NiceAfternoon
+- 直接读取 Windows 监听端口以加快雷电实例验证 [(#2336)](https://github.com/ArkMowers/arknights-mower/pull/2336) @NiceAfternoon
+- 缩短大量副表分组同时参与排班时的互斥检查时间。 [(#2335)](https://github.com/ArkMowers/arknights-mower/pull/2335) @NiceAfternoon
+- 加快无索引旧库的自选心情曲线查询和日常心情报表加载。 [(#2337)](https://github.com/ArkMowers/arknights-mower/pull/2337) @NiceAfternoon
+- 复用进驻总览和制造站相同数字字形的匹配评分 [(#2333)](https://github.com/ArkMowers/arknights-mower/pull/2333) @NiceAfternoon
+- 开启宿舍隔离时，减少补位和换班前比较床位安排的耗时。 [(#2329)](https://github.com/ArkMowers/arknights-mower/pull/2329) @NiceAfternoon
+- 加快基建首页蓝色通知检测 [(#2332)](https://github.com/ArkMowers/arknights-mower/pull/2332) @NiceAfternoon
+- 同步森空岛数据时，累积了大量专精计划的账号可以更快地确认已完成的专三技能。 [(#2331)](https://github.com/ArkMowers/arknights-mower/pull/2331) @NiceAfternoon
+- 养成计划中有连续多名干员需要补充经验，或成品库存足够时，刷新材料汇总更快。 [(#2330)](https://github.com/ArkMowers/arknights-mower/pull/2330) @NiceAfternoon
+- 当设备通过 ADB 返回 RGB565 截图时，缩短颜色转换时间并减少解码时的临时内存。 [(#2328)](https://github.com/ArkMowers/arknights-mower/pull/2328) @NiceAfternoon
+- 加快多张副表合并到相同排班时的手动校验和启动校验。 [(#2325)](https://github.com/ArkMowers/arknights-mower/pull/2325) @NiceAfternoon
+- 限制共享 ADB 版本校验的临时内存占用 [(#2321)](https://github.com/ArkMowers/arknights-mower/pull/2321) @NiceAfternoon
+- 缩短仓库扫描、加工确认和新增计划后检查自动专精候选的时间。 [(#2324)](https://github.com/ArkMowers/arknights-mower/pull/2324) @NiceAfternoon
+- 加快训练室选人页的干员姓名识别 [(#2323)](https://github.com/ArkMowers/arknights-mower/pull/2323) @NiceAfternoon
+- 按操作和场景增量淘汰实时日志 [(#2322)](https://github.com/ArkMowers/arknights-mower/pull/2322) @NiceAfternoon
+- 调整签到奖励分布，按收取记录显示回收站上传错误 [(#2316)](https://github.com/ArkMowers/arknights-mower/pull/2316) @NiceAfternoon
+- 调整设置与任务配置的分组、导航和编辑定位 [(#2315)](https://github.com/ArkMowers/arknights-mower/pull/2315) @NiceAfternoon
+- 统一页头和浮层主题，改进行内选择与窄屏布局 [(#2314)](https://github.com/ArkMowers/arknights-mower/pull/2314) @NiceAfternoon
+- 加快基建选人页的干员姓名识别 [(#2299)](https://github.com/ArkMowers/arknights-mower/pull/2299) @NiceAfternoon
+- 普通上下班换班在选人页核实完整名单和岗位后，可以少等一次截图再点确认。 [(#2298)](https://github.com/ArkMowers/arknights-mower/pull/2298) @NiceAfternoon
+- 复用换班时的心情推算结果并折叠连续的短耗时日志 [(#2297)](https://github.com/ArkMowers/arknights-mower/pull/2297) @NiceAfternoon
+- 降低识别活动签到页登录进度的耗时和临时内存开销 [(#2290)](https://github.com/ArkMowers/arknights-mower/pull/2290) @NiceAfternoon
+- 减少计算图像结构相似度的耗时和临时内存占用 [(#2289)](https://github.com/ArkMowers/arknights-mower/pull/2289) @NiceAfternoon
+- 减少仓库扫描时提取物品图标特征的耗时和临时内存开销 [(#2288)](https://github.com/ArkMowers/arknights-mower/pull/2288) @NiceAfternoon
+- 减少按条数读取仓库历史的时间和内存开销 [(#2287)](https://github.com/ArkMowers/arknights-mower/pull/2287) @NiceAfternoon
+
+### Dependencies
+
+- 升级图像识别、任务序列化和路由依赖并引入 Oxfmt 与 Oxlint [(#2471)](https://github.com/ArkMowers/arknights-mower/pull/2471) @NiceAfternoon
+- 升级 Python、前端和基建收益计算引擎依赖 [(#2470)](https://github.com/ArkMowers/arknights-mower/pull/2470) @NiceAfternoon
+- 精简前后端依赖并缩小 Windows 发布包 [(#2460)](https://github.com/ArkMowers/arknights-mower/pull/2460) @NiceAfternoon
+- 按换班变化更新收益演算的任务依赖、组状态和床位 [(#2453)](https://github.com/ArkMowers/arknights-mower/pull/2453) @NiceAfternoon
+- 验证 macOS 更新兼容性检查前的依赖安装和失败退出 [(#2388)](https://github.com/ArkMowers/arknights-mower/pull/2388) @NiceAfternoon
+
+### Documentation
+
+- 明确页面构图、控件选择和交互验收方法 [(#2318)](https://github.com/ArkMowers/arknights-mower/pull/2318) @NiceAfternoon
+- 精简 Agent 任务指引和提交写作流程 [(#2246)](https://github.com/ArkMowers/arknights-mower/pull/2246) @ALEXsun0 @NiceAfternoon
+
+### Other
+
+- 隔离网络视图测试，核对鉴权前的配置读取和超时并缩短关闭等待 [(#2435)](https://github.com/ArkMowers/arknights-mower/pull/2435) @NiceAfternoon
+- 验证监督进程退出后子锁阻止重复启动且释放后可重试 [(#2434)](https://github.com/ArkMowers/arknights-mower/pull/2434) @NiceAfternoon
+- 逐人核对养成名册、满级经验与专精和模组材料 [(#2433)](https://github.com/ArkMowers/arknights-mower/pull/2433) @NiceAfternoon
+- 核对无亮标和双标订单的读价次数与入库结果 [(#2432)](https://github.com/ArkMowers/arknights-mower/pull/2432) @NiceAfternoon
+- 减少外部进程超时检查中重复的语法树遍历 [(#2430)](https://github.com/ArkMowers/arknights-mower/pull/2430) @NiceAfternoon
+- 缩短断连测试的队列等待并核对其余连接的消息和退订 [(#2429)](https://github.com/ArkMowers/arknights-mower/pull/2429) @NiceAfternoon
+- 验证更新被拒后可在连接测试结束时复用检查凭据 [(#2428)](https://github.com/ArkMowers/arknights-mower/pull/2428) @NiceAfternoon
+- 从日志页新增任务按钮验证表单加载失败提示和重试 [(#2427)](https://github.com/ArkMowers/arknights-mower/pull/2427) @NiceAfternoon
+- 用受控时钟核对策略达标后滚动重读的次数和截止时间 [(#2426)](https://github.com/ArkMowers/arknights-mower/pull/2426) @NiceAfternoon
+- 核对大档案导入前后的大小与报表落盘结果 [(#2421)](https://github.com/ArkMowers/arknights-mower/pull/2421) @NiceAfternoon
+- 隔离同刻心情查询的 JSON 检查，避免干扰日志线程 [(#2425)](https://github.com/ArkMowers/arknights-mower/pull/2425) @NiceAfternoon
+- 验证默认和显式设备的连接检查命令参数 [(#2420)](https://github.com/ArkMowers/arknights-mower/pull/2420) @NiceAfternoon
+- 核对倒计时读失败后的换人任务和原定时间 [(#2419)](https://github.com/ArkMowers/arknights-mower/pull/2419) @NiceAfternoon
+- 验证设备连接中断后释放客户端和退出钩子 [(#2418)](https://github.com/ArkMowers/arknights-mower/pull/2418) @NiceAfternoon
+- 验证调度器未启动时删除计划不读写队列快照 [(#2417)](https://github.com/ArkMowers/arknights-mower/pull/2417) @NiceAfternoon
+- 验证空闲基建不轮询专精计划或补发任务 [(#2416)](https://github.com/ArkMowers/arknights-mower/pull/2416) @NiceAfternoon
+- 核对退化轮廓的订单读数和邻字段 [(#2415)](https://github.com/ArkMowers/arknights-mower/pull/2415) @NiceAfternoon
+- 核实旧训练室数据能走到开训确认 [(#2414)](https://github.com/ArkMowers/arknights-mower/pull/2414) @NiceAfternoon
+- 将四处参数迭代器转换为有序元组 [(#2413)](https://github.com/ArkMowers/arknights-mower/pull/2413) @NiceAfternoon
+- 验证排班 JSON 落盘后完整保留房间与干员 [(#2412)](https://github.com/ArkMowers/arknights-mower/pull/2412) @NiceAfternoon
+- 用受控时钟验证桌面桥接重试和清理 [(#2411)](https://github.com/ArkMowers/arknights-mower/pull/2411) @NiceAfternoon
+- 核对慢请求头的总时限与预算内补齐行为 [(#2410)](https://github.com/ArkMowers/arknights-mower/pull/2410) @NiceAfternoon
+- 在收益图导入时核对完整排班快照 [(#2409)](https://github.com/ArkMowers/arknights-mower/pull/2409) @NiceAfternoon
+- 核对进程不可用时不发送标题及管道断开后仍广播 [(#2408)](https://github.com/ArkMowers/arknights-mower/pull/2408) @NiceAfternoon
+- 缩短跨进程争锁等待并核对默认超时和重试 [(#2407)](https://github.com/ArkMowers/arknights-mower/pull/2407) @NiceAfternoon
+- 核对真实扫码的放大上限并降低空白图测试峰值内存 [(#2406)](https://github.com/ArkMowers/arknights-mower/pull/2406) @NiceAfternoon
+- 隔离替班失败摘要测试中的维护公告请求 [(#2405)](https://github.com/ArkMowers/arknights-mower/pull/2405) @NiceAfternoon
+- 补齐三平台漏跑的活动商店资源换行回归 [(#2398)](https://github.com/ArkMowers/arknights-mower/pull/2398) @NiceAfternoon
+- 等待配置保存完成并核对提交内容和请求顺序 [(#2403)](https://github.com/ArkMowers/arknights-mower/pull/2403) @NiceAfternoon
+- 核对截图编码分片回复的总超时和失败回收 [(#2404)](https://github.com/ArkMowers/arknights-mower/pull/2404) @NiceAfternoon
+- 核对数据库清理后的实际数据并隔离建表状态 [(#2401)](https://github.com/ArkMowers/arknights-mower/pull/2401) @NiceAfternoon
+- 核对跑单冲突的选择顺序和原班恢复期间的调时边界 [(#2400)](https://github.com/ArkMowers/arknights-mower/pull/2400) @NiceAfternoon
+- 验证不同数据根的实例仍能阻止安装更新 [(#2399)](https://github.com/ArkMowers/arknights-mower/pull/2399) @NiceAfternoon
+- 保留全部畸形回调输入，仅在失败时报告子测试 [(#2397)](https://github.com/ArkMowers/arknights-mower/pull/2397) @NiceAfternoon
+- 缩短更新期间共享 OCR 冷启动测试等待并验证认证与退出 [(#2394)](https://github.com/ArkMowers/arknights-mower/pull/2394) @NiceAfternoon
+- 覆盖训练室待收取时的排班跳过和专精核对 [(#2395)](https://github.com/ArkMowers/arknights-mower/pull/2395) @NiceAfternoon
+- 复用保全导航测试中相同画面与终端主页模板的全屏匹配得分 [(#2393)](https://github.com/ArkMowers/arknights-mower/pull/2393) @NiceAfternoon
+- 修复 Android 回调测试导致后续桌面连接测试误报版本不一致的问题 [(#2392)](https://github.com/ArkMowers/arknights-mower/pull/2392) @NiceAfternoon
+- 复用空库结构并验证重启后专精材料只扣一次 [(#2386)](https://github.com/ArkMowers/arknights-mower/pull/2386) @NiceAfternoon
+- 用信号控制实例登记心跳测试并保留真实重试周期 [(#2389)](https://github.com/ArkMowers/arknights-mower/pull/2389) @NiceAfternoon
+- 避免更新进度测试反查回环地址并验证监听资源释放 [(#2385)](https://github.com/ArkMowers/arknights-mower/pull/2385) @NiceAfternoon
+- 减少活动签到测试的全量垃圾回收并核验跨页扫描 [(#2387)](https://github.com/ArkMowers/arknights-mower/pull/2387) @NiceAfternoon
+- 验证批量保存维护权限时跳过运行中的实例并继续写入 [(#2384)](https://github.com/ArkMowers/arknights-mower/pull/2384) @NiceAfternoon
+- 验证专精计划的后台派发并清理测试线程 [(#2382)](https://github.com/ArkMowers/arknights-mower/pull/2382) @NiceAfternoon
+- 加快长日志导出测试并逐行核对脱敏结果 [(#2383)](https://github.com/ArkMowers/arknights-mower/pull/2383) @NiceAfternoon
+- 用模拟时钟验证跑单订单页的重试、超时和恢复 [(#2380)](https://github.com/ArkMowers/arknights-mower/pull/2380) @NiceAfternoon
+- 避免资源安装测试干扰后续版本读取 [(#2376)](https://github.com/ArkMowers/arknights-mower/pull/2376) @NiceAfternoon
+- 消除测试收集顺序对森空岛同步的影响 [(#2366)](https://github.com/ArkMowers/arknights-mower/pull/2366) @NiceAfternoon
+- 隔离静默重启测试中的后台备份清理 [(#2310)](https://github.com/ArkMowers/arknights-mower/pull/2310) @NiceAfternoon
+- 用独立的 DMG 副本验证 macOS 安装和回滚 [(#2311)](https://github.com/ArkMowers/arknights-mower/pull/2311) @NiceAfternoon
+- 隔离截图耗时，避免跑单确认测试的模拟时钟停滞 [(#2313)](https://github.com/ArkMowers/arknights-mower/pull/2313) @NiceAfternoon
+- 隔离每日刷新时间对线索派发和 MAA 设备恢复测试的影响 [(#2309)](https://github.com/ArkMowers/arknights-mower/pull/2309) @NiceAfternoon
+
+**Full Changelog**: [v4.1.6-alpha.17...v4.1.6-alpha.18](https://github.com/ArkMowers/arknights-mower/compare/v4.1.6-alpha.17...v4.1.6-alpha.18)
+
 ## 4.1.6-alpha.17 - 2026-12-21
 
 ### New
