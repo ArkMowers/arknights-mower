@@ -9,6 +9,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from arknights_mower.tests.android_config_isolation_tests import (
+    android_settings as android_settings,
+)
 from arknights_mower.tests.config_profiles_tests import storage as storage
 from arknights_mower.tests.mastery_start_tests import dialog_context as dialog_context
 
@@ -678,6 +681,144 @@ def _replace_configuration(api, operation):
             data={"backup": (BytesIO(raw), "backup.zip"), "name": "imported"},
         )
     return api.client.post("/config-backup/import", headers=headers, data=raw)
+
+
+@pytest.mark.parametrize("operation", ["import", "backup"])
+@pytest.mark.parametrize("still_running", [False, True])
+def test_android_manual_control_can_stop_after_import(
+    profile_run_intent, android_settings, monkeypatch, operation, still_running
+):
+    api = profile_run_intent
+    assert _replace_configuration(api, operation).status_code == 200
+    assert api.profiles.current_generation() != "0"
+    assert api.config.conf.device.last_serial == "Android"
+    api.config.stop_mower.clear()
+    monkeypatch.setattr(api.config, "keep_game_on_stop", Event())
+    worker = Mock()
+    worker.is_alive.return_value = still_running
+    monkeypatch.setattr(api.server, "mower_thread", worker)
+    monkeypatch.setattr(api.server, "set_mower_thread", Mock())
+
+    response = api.client.get(
+        "/stop",
+        base_url="http://127.0.0.1:12345",
+        headers={"token": "intent-test-token"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.data == (b"false" if still_running else b"true")
+    assert api.config.stop_mower.is_set()
+    worker.join.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("generation", "internal_stop", "expected_handoff"),
+    [
+        (None, False, [True]),
+        ("current", False, [True]),
+        (None, True, [False]),
+        ("old", False, []),
+    ],
+)
+def test_android_host_sees_game_handoff_before_signalling_stop(
+    profile_run_intent, monkeypatch, generation, internal_stop, expected_handoff
+):
+    api = profile_run_intent
+    app = api.server.app
+    monkeypatch.setenv("MOWER_ANDROID", "1")
+    monkeypatch.setattr(api.profiles, "current_generation", lambda: "current")
+    monkeypatch.setattr(api.config, "keep_game_on_stop", Event())
+    if internal_stop:
+        api.config.stop_mower.set()
+    handoffs = []
+
+    # The APK cancels pending startup in a hook registered after the server's.
+    def cancel_pending_start():
+        api.config.stop_mower.set()
+        handoffs.append(api.config.keep_game_on_stop.is_set())
+
+    monkeypatch.setitem(app.extensions, "android_task_startup", True)
+    monkeypatch.setitem(
+        app.before_request_funcs,
+        None,
+        [*app.before_request_funcs[None], cancel_pending_start],
+    )
+    headers = {"token": "intent-test-token"}
+    if generation is not None:
+        headers["X-Mower-Config-Generation"] = generation
+    response = api.client.get(
+        "/stop", base_url="http://127.0.0.1:58000", headers=headers
+    )
+    assert response.status_code == (409 if generation == "old" else 200)
+    assert handoffs == expected_handoff
+    assert api.config.stop_mower.is_set() == (generation != "old")
+    assert not api.config.keep_game_on_stop.is_set()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"HTTP_X_MOWER_CONFIG_GENERATION": "0"},
+        {"HTTP_X_MOWER_CONFIG_GENERATION": ""},
+        {"HTTP_ORIGIN": "http://127.0.0.1:12345"},
+        {"HTTP_REFERER": "http://127.0.0.1:12345/"},
+        {"HTTP_SEC_FETCH_SITE": "same-origin"},
+        {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest"},
+        {"HTTP_FORWARDED": "for=192.0.2.1"},
+        {"HTTP_X_FORWARDED_FOR": "192.0.2.1"},
+        {"HTTP_X_REAL_IP": "192.0.2.1"},
+        {"HTTP_HOST": "example.org:12345"},
+        {"HTTP_HOST": "127.0.0.1:54321"},
+        {"REMOTE_ADDR": "192.0.2.1"},
+        {"mower.relay": True},
+        {"QUERY_STRING": "source=page"},
+        {"REQUEST_METHOD": "HEAD"},
+        {"PATH_INFO": "/start/0"},
+        {"PATH_INFO": "/stop-maa"},
+        {"PATH_INFO": "/conf", "REQUEST_METHOD": "POST"},
+    ],
+)
+def test_android_host_stop_does_not_relax_other_generation_checks(
+    guarded_server, monkeypatch, overrides
+):
+    server, _, client = guarded_server
+    monkeypatch.setenv("MOWER_ANDROID", "1")
+    monkeypatch.setattr(server.config.conf.webview, "port", 12345)
+    stop = Mock(side_effect=AssertionError("Unexpected task stop"))
+    monkeypatch.setattr(server, "_request_mower_stop", stop)
+    response = client.get(
+        "/stop",
+        base_url="http://127.0.0.1:12345",
+        headers={"token": "profile-test-token"},
+        environ_overrides=overrides,
+    )
+    assert response.status_code == 409
+    stop.assert_not_called()
+
+
+@pytest.mark.parametrize("token", [None, "wrong", "profile-test-token"])
+def test_android_host_stop_authenticates_before_reading_damaged_registry(
+    guarded_server, monkeypatch, token
+):
+    from arknights_mower.utils.config_backup import LocalConfigError
+
+    server, profiles, client = guarded_server
+    monkeypatch.setenv("MOWER_ANDROID", "1")
+    monkeypatch.setattr(server.config.conf.webview, "port", 12345)
+    lookup = Mock(side_effect=LocalConfigError("invalid registry"))
+    monkeypatch.setattr(profiles, "current_generation", lookup)
+    response = client.get(
+        "/stop",
+        base_url="http://127.0.0.1:12345",
+        headers={"token": token} if token else {},
+    )
+    if token == "profile-test-token":
+        assert response.status_code == 503
+        assert response.json["error"] == "configuration_unavailable"
+        lookup.assert_called_once()
+    else:
+        assert response.status_code == 403
+        lookup.assert_not_called()
 
 
 @pytest.mark.parametrize("operation", ["create", "activate", "import", "backup"])

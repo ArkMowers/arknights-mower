@@ -1144,6 +1144,25 @@ def authorize_instance_updates():
         }, 403
 
 
+def _is_android_host_stop():
+    # NativeRuntimeClient stops the current task before enabling manual input.
+    if request.path != "/stop" or request.method != "GET":
+        return False
+    excluded = {"origin", "referer", "x-requested-with", "forwarded", "x-real-ip"}
+    return (
+        os.environ.get("MOWER_ANDROID") == "1"
+        and bool(getattr(app, "token", ""))
+        and not request.environ.get("mower.relay")
+        and request.remote_addr == "127.0.0.1"
+        and request.host == f"127.0.0.1:{config.conf.webview.port}"
+        and not request.query_string
+        and not any(
+            key in excluded or key.startswith(("sec-fetch-", "x-forwarded-"))
+            for key in map(str.lower, request.headers.keys())
+        )
+    )
+
+
 @app.before_request
 def serialize_configuration_requests():
     if request.path == "/instances" or request.path.startswith("/instances/"):
@@ -1212,10 +1231,17 @@ def serialize_configuration_requests():
         from arknights_mower.utils.config_profiles import (
             ProfileConflict,
             check_generation,
+            current_generation,
         )
 
+        generation = request.headers.get("X-Mower-Config-Generation")
+        android_host_stop = _is_android_host_stop()
         try:
-            check_generation(request.headers.get("X-Mower-Config-Generation"))
+            if generation is None and android_host_stop:
+                # The host has no page generation. A damaged registry still blocks it.
+                current_generation()
+            else:
+                check_generation(generation)
         except ProfileConflict as exc:
             return {
                 "ok": False,
@@ -1229,6 +1255,11 @@ def serialize_configuration_requests():
                 "error": "configuration_unavailable",
                 "message": "无法读取已保存配置，请检查配置目录后刷新页面",
             }, 503
+        if android_host_stop and app.extensions.get("android_task_startup"):
+            # The APK's next hook signals stop before the route can request handoff.
+            with scheduled_start_lock:
+                if not shutdown.closing:
+                    _signal_mower_stop(keep_game=True)
     if request.path == "/conf" or (
         request.path.startswith("/device/")
         and request.path != "/device/performance-test"
@@ -3054,6 +3085,12 @@ def apply_schedule():
     return {"ok": True, "message": "已按当前排班启动任务"}
 
 
+def _signal_mower_stop(*, keep_game):
+    if keep_game and not config.stop_mower.is_set():
+        config.keep_game_on_stop.set()
+    config.stop_mower.set()
+
+
 def _request_mower_stop(*, preserve_run_intent=False, keep_game=False):
     """Signal a stop without joining the calling worker."""
     from arknights_mower.utils import crash_recovery
@@ -3065,9 +3102,7 @@ def _request_mower_stop(*, preserve_run_intent=False, keep_game=False):
     except Exception:
         logger.exception("记录任务停止意图失败，继续取消工作线程")
     finally:
-        if keep_game and not config.stop_mower.is_set():
-            config.keep_game_on_stop.set()
-        config.stop_mower.set()
+        _signal_mower_stop(keep_game=keep_game)
         round_stop.cancel()
         if not preserve_run_intent:
             try:

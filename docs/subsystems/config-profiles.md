@@ -109,12 +109,25 @@ with only the selected weekly-plan key added as configuration metadata.
 
 Profile writes require the access token, `X-Mower-Settings: 1` and the current
 `X-Mower-Config-Generation` header. Other state-changing requests and task startup
-also check the generation under the serialization lock. A missing generation is
-accepted for legacy clients only before the first activation or full backup
-import, when the generation is `0`. After either operation, a missing or old
-generation returns HTTP 409 with
-`configuration_changed`; clients reload before submitting more work. A malformed
-registry refuses writes instead of falling back to an unprotected generation.
+also check the generation under the serialization lock. A malformed registry
+blocks changes. Legacy clients can omit the generation while it is `0`. After
+the first activation or full backup import, clients must supply the current
+generation except for the Android stop request below. A missing required
+generation or any stale generation returns HTTP 409 with `configuration_changed`.
+Clients reload before submitting more work.
+
+The Android host calls `GET /stop` before enabling manual input. It can omit the
+generation to stop the current task. The [server](../../server.py) requires the
+current nonempty instance token and a direct connection over `127.0.0.1` on
+the configured port. Query strings, relay requests and browser or forwarding
+headers exclude this exception. The server reads the active generation under
+the same lock. An invalid registry returns HTTP 503 before the task is stopped.
+After validation, the server marks a new stop for
+[manual handoff](maa-integration.md#large-task-stop) before the Android startup
+hook signals cancellation. An internal stop already in progress keeps its
+original cleanup policy. The host requires a `true` response to proceed.
+[Request tests](../../arknights_mower/tests/config_profile_request_tests.py)
+cover both import paths and the limits of this exception.
 
 Existing backup imports retain their compatibility behavior for missing tmp
 files. Successful profile activation additionally clears prior runtime feedback
