@@ -365,6 +365,58 @@ def test_app_query_requires_display_metadata_and_correct_user(adb, prefix):
     assert "dumpsys window |" in adb.sockets[1].sent[1]
 
 
+def test_incomplete_window_stays_unconfirmed_after_fallback(adb, caplog):
+    caplog.set_level(logging.DEBUG, logger="arknights_mower.utils.log")
+    partial = GAME.replace(b"}", b"")
+    adb.replies = [partial, partial, DIALOG]
+    adb.once = [partial]
+    assert adb.device.current_focus() == ""
+    assert adb.device.current_focus() == ""
+    assert adb.device.current_focus() == "android/Dialog"
+    (issue,) = focus_issues(caplog)
+    assert "无法解析窗口记录" in issue
+
+
+@pytest.mark.parametrize("broken", ["truncated", "extra_app", "extra_null", "multiple"])
+def test_inconsistent_full_dump_cannot_confirm_or_launch_a_clone(adb, broken):
+    device = adb.device
+    device._profile.preset_id = "windows.mumu12"
+    device._profile.mumu_app_index = 1
+    app = f"mFocusedApp=ActivityRecord{{abc u10 {device.game_package}/Main t1}}\n".encode()
+    display = b"Display: mDisplayId=3\n"
+    if broken == "extra_app":
+        data = display + b"mFocusedApp=null\n" + app
+    elif broken == "extra_null":
+        data = display + app + b"mFocusedApp=null\n"
+    elif broken == "multiple":
+        data = display + app + b"Display: mDisplayId=4\n" + app
+    else:
+        data = display + app.replace(b"}", b"")
+    adb.replies = [b"" if broken == "multiple" else data]
+    adb.once = [data]
+    with pytest.raises(DeviceRecoveryError):
+        device.check_current_focus()
+    assert len(adb.sockets) == 2
+    assert all("dumpsys window" in conn.sent[1] for conn in adb.sockets)
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_only_one_identified_top_display_can_confirm_a_window(adb, duplicate):
+    adb.device._profile.preset_id = "windows.mumu12"
+    adb.replies = [b""]
+    window = (
+        b"Display: mDisplayId=0\n"
+        + DIALOG.replace(b"}", b"")
+        + b"Display: mDisplayId=3\n"
+        + GAME
+        + b"mTopFocusedDisplayId=3\n"
+    )
+    if duplicate:
+        window = b"mTopFocusedDisplayId=0\n" + window
+    adb.once = [window]
+    assert adb.device.current_focus() == ("" if duplicate else "game/Main")
+
+
 @pytest.mark.parametrize("failure", ["eof", "stale", "oversize"])
 def test_incomplete_or_mismatched_response_is_discarded_before_fallback(adb, failure):
     adb.replies = [

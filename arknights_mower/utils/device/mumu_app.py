@@ -187,27 +187,35 @@ class MuMuApp:
         diagnostics = diagnostics or FocusDiagnostics()
         output = diagnostics.decode(FocusQuery.APP, run(FocusQuery.APP))
         display = None
+        component = ""
         reason = "缺少显示屏或焦点应用字段"
         for line in output.splitlines():
-            if screen := re.match(r"\s*Display: mDisplayId=(\d+)\b", line):
+            line = line.strip()
+            if screen := re.match(r"Display: mDisplayId=(\d+)\b", line):
                 display = int(screen[1])
-            elif app := re.match(
-                r"\s*mFocusedApp=ActivityRecord\{\S+ u(\d+) (\S+)", line
-            ):
-                if display is not None:
-                    reason = None
-                if int(app[1]) == self.user and app[2].startswith(self.package + "/"):
-                    if not display:
-                        diagnostics.record(FocusQuery.APP, "游戏没有独立显示屏", output)
-                        raise DeviceRecoveryError(
-                            "未找到独立游戏显示屏，请开启 MuMu 后台保活并重启实例。"
-                        )
-                    diagnostics.record(FocusQuery.APP, None, output)
-                    return app[2]
-            elif display is not None and line.strip() == "mFocusedApp=null":
-                reason = None
+            if not line.startswith("mFocusedApp="):
+                continue
+            # 每个显示屏仅使用一次。找到目标后仍需排除后续冲突记录。
+            screen_id, display = display, None
+            reason = None
+            if screen_id is not None and line == "mFocusedApp=null":
+                continue
+            app = re.fullmatch(
+                r"mFocusedApp=ActivityRecord\{\S+ u(\d+) ([^\s}]+)(?: [^}]*)?\}", line
+            )
+            if screen_id is None or not app:
+                diagnostics.record(FocusQuery.APP, "焦点应用与显示屏无法配对", output)
+                raise DeviceRecoveryError("无法确认 MuMu 焦点应用所属的显示屏。")
+            if int(app[1]) != self.user or not app[2].startswith(self.package + "/"):
+                continue
+            if not screen_id or component:
+                diagnostics.record(FocusQuery.APP, "游戏没有唯一的独立显示屏", output)
+                raise DeviceRecoveryError(
+                    "未找到唯一的独立游戏显示屏，请开启 MuMu 后台保活并重启实例。"
+                )
+            component = app[2]
         diagnostics.record(FocusQuery.APP, reason, output)
-        return ""
+        return component
 
     def launch(self, run, activity):
         installed = run(f"pm list packages --user {self.user} {self.package}")
