@@ -187,12 +187,11 @@ def test_depot_mastery_dispatch_keeps_source_release_available(
         "_resume_device_dispatch",
         Mock(side_effect=AssertionError("unexpected device recovery during dispatch")),
     )
+    from arknights_mower.solvers import daily_tasks
+
     depot = tmp_path / "depotresult.csv"
-    depot.touch()
-    monkeypatch.setattr(main, "get_path", lambda value: depot)
-    monkeypatch.setattr(
-        main, "_read_depot_scan_timestamp", lambda value: int(now.timestamp()) - 86400
-    )
+    depot.write_text(f"time\n{int(now.timestamp()) - 86400}\n", encoding="utf-8")
+    monkeypatch.setattr(daily_tasks, "get_path", lambda value: depot)
     for daily in ("daily_visit_friend", "daily_report", "daily_skland", "daily_mail"):
         setattr(solver, daily, now.date())
     solver.recruit_plan_solver = Mock()
