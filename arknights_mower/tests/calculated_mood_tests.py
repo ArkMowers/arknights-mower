@@ -2047,6 +2047,15 @@ def test_batch_counts_actual_skill_evaluations_separately_from_queries(
     assert [record.log_parent["id"] for record in stats] == [
         event["id"] for event in mood_timing_events(caplog) if event["anchor"]
     ]
+    for batch in stats:
+        estimate, deadline, breakdown = [
+            record.getMessage()
+            for record in mood_timing_details(caplog)
+            if record.log_parent == batch.log_parent
+        ]
+        assert estimate == "推算心情和变化速度（推算从已有心情读数开始）"
+        assert deadline == "推算达到目标心情的时间"
+        assert breakdown.startswith("分项耗时：")
 
 
 def test_dorm_forecasts_report_each_warning_once_per_calculation_batch(
@@ -2381,7 +2390,7 @@ def test_planning_timing_includes_projection_queries_without_between_call_work(
     ticks = iter(
         [10.0, 10.125, 20.0, 20.625, 30.0, 30.75, 40.0, 40.25, 50.0, 51.0, 60.0, 60.375]
     )
-    expected_details = iter([1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5, 5])
+    expected_details = iter([1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3])
 
     def measure_time():
         assert sum(
@@ -2427,9 +2436,7 @@ def test_planning_timing_includes_projection_queries_without_between_call_work(
     assert [record.getMessage() for record in details] == [
         "更新设施和基建技能资料（推算从已有心情读数开始）",
         "推算心情和变化速度",
-        "更新设施和基建技能资料",
         "推算达到目标心情的时间",
-        "推算心情和变化速度",
         "分项耗时：更新设施和基建技能资料 0.375 秒、推算心情和变化速度 1.750 秒、"
         "推算达到目标心情的时间 1.000 秒",
     ]
