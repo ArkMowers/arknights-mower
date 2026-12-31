@@ -9,6 +9,10 @@ import { useMowerStore } from '@/stores/mower'
 import { useGuiStore } from '@/stores/gui'
 import { routes } from '@/routes'
 import { configurationTasks } from '@/configuration/catalog'
+import TaskNavigation from '@/configuration/TaskNavigation.vue'
+import MaaStageInventory from '@/components/MaaStageInventory.vue'
+import { useGameDay } from '@/composables/gameWeekday'
+import { WEEKDAYS } from '@/utils/maa_weekly_plan'
 import { maaRewardFields } from '@/configuration/taskState'
 // 页面在替换 window 之前导入，组件库按服务端渲染方式初始化。
 import InterfaceSection from '@/configuration/sections/InterfaceSection.vue'
@@ -264,6 +268,54 @@ async function mountSettings(path) {
 }
 
 describe('task configuration page', () => {
+  it('updates the task summary and inventory preview at the game day boundary', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-30T03:59:59+08:00'))
+    const { node, renderer } = nodeRenderer()
+    const navigation = { ...TaskNavigation, render: () => h('nav') }
+    const inventory = { ...MaaStageInventory, render: () => h('section') }
+    const app = renderer.createApp({
+      setup() {
+        const { date } = useGameDay()
+        return () =>
+          h('main', [
+            h(navigation, { ref: 'nav' }),
+            h(inventory, { ref: 'card', gameDate: date.value })
+          ])
+      }
+    })
+    const router = createRouter({ history: createMemoryHistory(), routes })
+    await router.push('/tasks/stage-plan')
+    app.use(router)
+    app.use(createPinia())
+    app.provide('axios', axios)
+    app.provide('loaded', ref(false))
+    app.provide('mobile', ref(false))
+    store = app.runWithContext(() => useConfigStore())
+    store.stage_plan_runner = 'mower'
+    store.maa_weekly_plan = WEEKDAYS.map((weekday, index) => ({
+      weekday,
+      stage: [index === 6 ? '1-7' : 'LS-6']
+    }))
+    axios.get.mockResolvedValueOnce({ data: {} }).mockResolvedValueOnce({ data: {} })
+    const { nav, card } = app.mount(node('root')).$refs
+    const summary = () =>
+      nav.$.setupState.groups
+        .flatMap((group) => group.items)
+        .find(({ task }) => task.id === 'stage-plan').description
+    const preview = () => card.$.setupState.previewResult.stages
+    try {
+      await vi.advanceTimersByTimeAsync(999)
+      expect(summary()).toBe('今天 1-7')
+      expect(preview()).toEqual(['1-7'])
+      await vi.advanceTimersByTimeAsync(1)
+      expect.soft(summary()).toBe('今天 经验书')
+      expect.soft(preview()).toEqual(['LS-6'])
+    } finally {
+      app.unmount()
+    }
+  })
+
   it('opens the requested settings category when its group is unavailable in the combined page', async () => {
     const { app, page } = await mountTasks({
       combined: true,

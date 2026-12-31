@@ -36,6 +36,7 @@ export function useGameDay() {
   onDeactivated(stop)
   onScopeDispose(stop)
   return {
+    time,
     date: computed(() => getGameDate(time.value)),
     weekdayIndex: computed(() => getGameWeekdayIndex(time.value))
   }
