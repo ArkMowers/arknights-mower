@@ -117,6 +117,18 @@ def trade_title_level(frame):
     return None
 
 
+def trade_card_obscured(frame):
+    """房间的隐藏界面图标在订单页淡入时仍盖着策略卡右侧。"""
+    if getattr(frame, "shape", None) != (1080, 1920, 3):
+        return False
+    # 横穿眼形图标中心，左右轮廓和斜杠都应比中间的两个空隙亮。
+    strip = cv2.cvtColor(frame[956:965, 1700:1830], cv2.COLOR_RGB2GRAY)
+    left, gap1, slash, gap2, right = (
+        cv2.mean(strip[:, x - 3 : x + 3])[0] for x in (15, 40, 67, 92, 115)
+    )
+    return min(left, slash, right) - max(gap1, gap2) >= 35
+
+
 def trade_strategy_card(frame):
     if getattr(frame, "shape", None) != (1080, 1920, 3):
         return None

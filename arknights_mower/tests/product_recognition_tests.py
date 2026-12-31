@@ -174,6 +174,69 @@ def test_open_and_locked_trade_cards_without_ocr(index, expected):
     solver._product_ocr_text.assert_not_called()
 
 
+def draw_room_overlay(frame):
+    cv2.ellipse(frame, (1765, 960), (50, 24), 0, 0, 360, (165,) * 3, 10)
+    cv2.line(frame, (1735, 998), (1797, 925), (165,) * 3, 12)
+
+
+def test_readable_trade_card_needs_no_new_frame_while_overlay_fades():
+    frame = card(0)
+    draw_room_overlay(frame)
+    solver = solver_for(frame)
+    solver.sleep = Mock(side_effect=AssertionError("unexpected recheck"))
+    assert solver._read_trade_product_card() == ("lmd", True)
+    solver.sleep.assert_not_called()
+
+
+def opening_trade_solver(next_frame, *, title=True):
+    # 订单标题已出现，房间的隐藏界面图标仍压在半透明的策略卡上。
+    frame = card(0) // 3
+    draw_room_overlay(frame)
+    label = loadres("order_label")
+    if title:
+        frame[137:195, 404:556] = label
+    next_frame[137:195, 404:556] = label
+    solver = object.__new__(base.BaseSchedulerSolver)
+    solver.recog = Recognizer(None)
+
+    def show(image):
+        solver.recog.set_frame((None, image, cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)))
+
+    show(frame)
+    solver.sleep = Mock(side_effect=lambda _: show(next_frame))
+    solver._product_ocr_text = Mock(side_effect=AssertionError("OCR on overlay"))
+    return solver
+
+
+@pytest.mark.parametrize(
+    ("index", "expected"),
+    [(0, ("lmd", True)), (1, ("lmd", False)), (2, ("orundum", True))],
+)
+def test_trade_card_uses_fresh_order_page_after_room_overlay(index, expected):
+    solver = opening_trade_solver(card(index))
+    assert solver._read_trade_product_card() == expected
+    solver.sleep.assert_called_once()
+    solver._product_ocr_text.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["stuck", "dialog", "missing_title", "left"])
+def test_trade_card_never_reads_through_room_overlay_or_another_scene(state):
+    next_frame = card(0)
+    if state == "dialog":
+        drone = loadres("drone")
+        height, width = drone.shape[:2]
+        next_frame[437 : 437 + height, 274 : 274 + width] = drone
+    solver = opening_trade_solver(next_frame, title=state != "missing_title")
+    if state == "stuck":
+        solver.sleep.side_effect = None
+    elif state == "left":
+        next_frame[137:195, 404:556] = 0
+    with pytest.raises(RecognizeError):
+        solver._read_trade_product_card()
+    assert solver.sleep.call_count == (0 if state == "missing_title" else 1)
+    solver._product_ocr_text.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("index", "roi"),
     [

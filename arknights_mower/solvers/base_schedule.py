@@ -16967,9 +16967,22 @@ class BaseSchedulerSolver(
 
     def _read_trade_product_card(self) -> tuple[str, bool]:
         """从订单列表右下角卡片读取订单类型及是否允许切换。"""
-        from arknights_mower.utils.product_recognition import trade_strategy_card
+        from arknights_mower.utils.product_recognition import (
+            trade_card_obscured,
+            trade_strategy_card,
+        )
 
-        strategy = trade_strategy_card(getattr(self.recog, "img", None))
+        # 订单标题出现时房间图标可能还没消失。只在两者同屏时补读一次。
+        for attempt in range(2):
+            frame = getattr(self.recog, "img", None)
+            strategy = trade_strategy_card(frame)
+            if strategy is not None or not trade_card_obscured(frame):
+                break
+            if attempt or self.find("order_label") is None:
+                raise RecognizeError("贸易站订单类型仍被房间界面遮挡")
+            self.sleep(0.2)
+            if self.find("order_label") is None or self.scene() != Scene.ORDER_LIST:
+                raise RecognizeError("补读订单类型时未确认贸易站订单列表")
         if strategy is not None:
             product_id, switchable = strategy
         else:
