@@ -1031,6 +1031,55 @@ class RuntimeRegistrationTests(unittest.TestCase):
             registration.closed.set()
             registration.thread.join(3)
 
+    @unittest.skipUnless(os.name == "nt", "Windows native sharing locks")
+    def test_ocr_close_survives_concurrent_registration_reader(self):
+        registration = runtime.RuntimeRegistration("ocr-service", maintenance=False)
+        self.addCleanup(registration.close)
+        runtime.write_json(registration.request, {"idle_only": True})
+        with registration.path.open("rb") as reader:
+            # Release the real non-delete-sharing handle only after unlink fails.
+            clock = SimpleNamespace(
+                monotonic=time.monotonic, sleep=lambda _: reader.close()
+            )
+            with patch.object(runtime, "time", clock):
+                registration.close()
+            self.assertTrue(reader.closed)
+        self.assertFalse(registration.thread.is_alive())
+        self.assertFalse(registration.path.exists())
+        self.assertFalse(registration.request.exists())
+
+    def test_persistent_shutdown_file_lock_keeps_exit_cleanup_bounded(self):
+        registration = self.registration
+        runtime.write_json(registration.request, {"idle_only": True})
+        unlink = Path.unlink
+        elapsed = 0.0
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            self.assertLess(elapsed, 6)
+
+        def busy(path, **kwargs):
+            if path == registration.request:
+                error = PermissionError("sharing violation")
+                error.winerror = 32
+                raise error
+            unlink(path, **kwargs)
+
+        with (
+            patch.object(runtime.sys, "platform", "win32"),
+            patch.object(
+                runtime, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep)
+            ),
+            patch.object(Path, "unlink", busy),
+            self.assertRaises(PermissionError),
+        ):
+            registration.close()
+        self.assertGreaterEqual(elapsed, 5)
+        self.assertTrue(registration.request.exists())
+        registration.close()
+        self.assertFalse(registration.request.exists())
+
     def test_failed_heartbeat_start_removes_registration_and_exit_hook(self):
         callbacks = self.capture_exit_callbacks()
         directory = self.directory / "failed-start"

@@ -190,20 +190,23 @@ def write_json(path, value, *, indent=None, sync=False):
 
 
 def replace_with_retry(source, destination):
-    """Atomically replace ``destination``, tolerating transient Windows locks.
+    """Atomically replace ``destination``, tolerating transient Windows locks."""
+    _retry_windows_file_change(os.replace, source, destination)
 
-    ``os.replace`` is atomic, but on Windows it fails with a sharing violation
-    (WinError 5/32) when another handle keeps the destination open without
-    ``FILE_SHARE_DELETE`` — for example a concurrent ``instances()`` directory
-    scan reading the same JSON. Retrying briefly is enough for the reader to
-    release the file. POSIX ``os.replace`` never contends this way, so it
-    always re-raises immediately.
+
+def unlink_with_retry(path):
+    """Remove an owned file after concurrent Windows readers release it."""
+    _retry_windows_file_change(path.unlink, missing_ok=True)
+
+
+def _retry_windows_file_change(operation, *args, **kwargs):
+    """A reader without FILE_SHARE_DELETE can block both replacement and
+    deletion, for example while instances() reads a registration on Windows.
     """
     deadline = time.monotonic() + 5
     while True:
         try:
-            os.replace(source, destination)
-            return
+            return operation(*args, **kwargs)
         except OSError as exc:
             winerror = getattr(exc, "winerror", None)
             if sys.platform != "win32" or winerror not in (5, 32):
@@ -1055,8 +1058,8 @@ class RuntimeRegistration:
             raise TimeoutError("实例登记仍在发布，保留登记文件，请稍后重试关闭")
         try:
             self._close_heartbeat()
-            self.path.unlink(missing_ok=True)
-            self.request.unlink(missing_ok=True)
+            unlink_with_retry(self.path)
+            unlink_with_retry(self.request)
             rmtree(self.directory / "commands" / self.id, ignore_errors=True)
         finally:
             self._publication_lock.release()

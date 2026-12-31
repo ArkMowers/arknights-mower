@@ -419,7 +419,7 @@ def _coordinate(directory, registration, idle_timeout, factory, max_requests):
                 max_requests,
             )
         finally:
-            endpoint.unlink(missing_ok=True)
+            runtime.unlink_with_retry(endpoint)
 
 
 def _send_control(control, message):
@@ -653,7 +653,12 @@ def _generation(
 
 def main():
     mp.freeze_support()
-    serve(sys.argv[-1])
+    try:
+        serve(sys.argv[-1])
+    except Exception:
+        # 桌面包的未处理异常会等待用户关闭弹窗，导致更新一直等不到进程退出。
+        _log("共享 OCR 协调进程异常退出：" + traceback.format_exc())
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":
