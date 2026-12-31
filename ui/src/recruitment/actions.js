@@ -44,7 +44,10 @@ export function commandFor(item) {
 
 export function actionRequest(row, action, choice) {
   const data = { slot: row.slot, version: row.source.version ?? null, action }
-  if (action === 'hire') data.tags = [...choice.tags]
+  if (action === 'hire') {
+    data.tags = [...choice.tags]
+    data.minutes = choice.minutes
+  }
   if (action === 'rush' && row.preview?.hire) data.parent_id = row.preview.id
   if (action === 'rush' && row.pending?.status === 'queued') data.manual_id = row.pending.id
   return data

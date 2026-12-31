@@ -44,7 +44,8 @@ function inspect(tag, animate) {
     })
 }
 function show(event) {
-  if (event.type === 'pointermove') sway.move(event)
+  if (!fieldRef.value) return
+  if (event.type === 'pointermove') sway?.move(event)
   const btn = event.target.closest('.word')
   if (!btn || fieldRef.value.restoring || event.pointerType === 'touch' || hovered === btn) return
   hovered = btn

@@ -64,11 +64,13 @@ def _read(solver, source):
     regions = REGIONS[source]
     try:
         counter = _text(frame, regions["available"])
-        if counter is None or not re.fullmatch(r"[0-3]/3", counter):
+        if not counter or not re.fullmatch(r"[0-3]/[1-3]", counter):
             return None
-        available = int(counter[0])
+        available, capacity = map(int, counter.split("/"))
+        if available > capacity:
+            return None
         remaining, progress = None, None
-        if available < 3:
+        if available < capacity:
             remaining = _countdown_seconds(_text(frame, regions["remaining"]))
             if "progress" in regions:
                 percentage = _text(frame, regions["progress"])
@@ -78,6 +80,7 @@ def _read(solver, source):
             "source": source,
             "observed_at": observed_at,
             "available": available,
+            "capacity": capacity,
             "remaining_seconds": remaining,
             "progress_percent": progress,
         }

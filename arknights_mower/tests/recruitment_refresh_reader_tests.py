@@ -70,6 +70,7 @@ def test_recorded_screens_read_available_count_timer_and_progress(
         "source": source,
         "observed_at": 1793430000.0,
         "available": 0,
+        "capacity": 3,
         "remaining_seconds": seconds,
         "progress_percent": percent,
     }
@@ -134,7 +135,9 @@ def test_slot_countdown_bounds_shared_ocr(monkeypatch, session_budget, maximum):
         )
 
 
-@pytest.mark.parametrize("text,score", [("03", 0.99), ("4/3", 0.99), ("0/3", 0.3)])
+@pytest.mark.parametrize(
+    "text,score", [("03", 0.99), ("4/3", 0.99), ("2/1", 0.99), ("0/3", 0.3)]
+)
 def test_unreadable_counter_does_not_become_zero(monkeypatch, text, score):
     engine = Mock(return_value=text_result(text, score))
     monkeypatch.setattr(reader.rapidocr, "engine", engine)
@@ -142,11 +145,12 @@ def test_unreadable_counter_does_not_become_zero(monkeypatch, text, score):
     assert engine.call_count == 1
 
 
-def test_full_counter_has_no_running_timer(monkeypatch):
-    engine = Mock(return_value=text_result("3/3"))
+@pytest.mark.parametrize("capacity", [1, 2, 3])
+def test_full_counter_has_no_running_timer(monkeypatch, capacity):
+    engine = Mock(return_value=text_result(f"{capacity}/{capacity}"))
     monkeypatch.setattr(reader.rapidocr, "engine", engine)
     result = reader.read_office_refresh(make_solver())
-    assert result["available"] == 3
+    assert result["available"] == result["capacity"] == capacity
     assert result["remaining_seconds"] is None
     assert result["progress_percent"] is None
     engine.assert_called_once()

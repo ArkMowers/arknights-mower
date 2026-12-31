@@ -756,6 +756,9 @@ def test_manual_get_storage_failure_hides_paths(manual_client, monkeypatch, erro
         {"id": 7},
         {"tags": ["输出"]},
         {"id": 7, "tags": ["输出"], "extra": True},
+        {"id": 7, "tags": ["输出"], "minutes": None},
+        {"id": 7, "tags": ["输出"], "minutes": 230.0},
+        {"id": 7, "tags": ["输出"], "minutes": 180},
         {"id": "7", "tags": ["输出"]},
         {"id": 0, "tags": ["输出"]},
         {"id": -1, "tags": ["输出"]},
@@ -800,7 +803,7 @@ def test_manual_post_queues_selection_and_schedules_recruit(manual_client):
         "scheduled": True,
     }
     assert response.headers["Cache-Control"] == "no-store"
-    choose.assert_called_once_with(7, ["输出", "生存"])
+    choose.assert_called_once_with(7, ["输出", "生存"], None)
     schedule.assert_called_once_with()
 
 
@@ -919,6 +922,40 @@ def test_manual_routes_have_no_extra_methods(manual_client):
     schedule.assert_not_called()
 
 
+def test_manual_route_keeps_selected_duration(income_db, monkeypatch):
+    from arknights_mower.utils import recruitment_manual as manual
+
+    item, _ = manual.save_pending(
+        1,
+        "d" * 32,
+        "manual_five_star",
+        ["爆发", "狙击干员", "特种干员", "远程位", "输出"],
+        [
+            {
+                "tags": ["爆发"],
+                "stars": 4,
+                "candidates": [
+                    {"char_id": "char_301_cutter", "name": "刻刀", "stars": 4}
+                ],
+            }
+        ],
+    )
+    app = Flask(__name__)
+    app.token = "manual-duration"
+    app.register_blueprint(recruitment.recruitment_bp)
+    web = app.test_client()
+    monkeypatch.setattr(recruitment, "_schedule_recruit", Mock(return_value=True))
+    for minutes, stars in [(540, 4), (230, 1), (230, 1), (540, 4)]:
+        response = web.post(
+            "/recruitment/manual",
+            headers={"token": app.token},
+            json={"id": item["id"], "tags": ["爆发"], "minutes": minutes},
+        )
+        assert response.status_code == 200
+        assert response.json["item"]["duration_minutes"] == minutes
+        assert manual.get_queued_for_slot(1)["expected_star"] == stars
+
+
 def test_manual_routes_real_storage_round_trip(income_db, monkeypatch):
     from arknights_mower.utils import recruitment_manual as manual
 
@@ -971,11 +1008,12 @@ def test_manual_routes_real_storage_round_trip(income_db, monkeypatch):
     assert [item["id"] for item in remaining.json["items"]] == [first["id"]]
 
 
-def test_schedule_recruit_appends_one_task_when_mower_runs(monkeypatch):
+@pytest.mark.parametrize("automatic", [True, False])
+def test_schedule_recruit_appends_one_task_when_mower_runs(monkeypatch, automatic):
     from arknights_mower.utils import config
     from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
-    tasks = []
+    tasks = [SchedulerTask(task_type=TaskTypes.RECRUIT)] if automatic else []
     scheduler = SimpleNamespace(tasks=tasks)
     running = Mock()
     running.is_alive.return_value = True
@@ -989,9 +1027,10 @@ def test_schedule_recruit_appends_one_task_when_mower_runs(monkeypatch):
             },
         ):
             assert recruitment._schedule_recruit() is True
-        assert len(tasks) == 1
-        assert tasks[0].type == TaskTypes.RECRUIT
-        assert isinstance(tasks[0], SchedulerTask)
+        assert len(tasks) == 1 + int(automatic)
+        assert tasks[-1].type == TaskTypes.RECRUIT
+        assert isinstance(tasks[-1], SchedulerTask)
+        assert tasks[-1].meta_data == "recruit_actions"
         assert config.wake_scheduler.is_set()
     finally:
         config.wake_scheduler.clear()
@@ -1001,7 +1040,7 @@ def test_schedule_recruit_skips_duplicate_pending_task(monkeypatch):
     from arknights_mower.utils import config
     from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
-    tasks = [SchedulerTask(task_type=TaskTypes.RECRUIT)]
+    tasks = [SchedulerTask(task_type=TaskTypes.RECRUIT, meta_data="recruit_actions")]
     scheduler = SimpleNamespace(tasks=tasks)
     running = Mock()
     running.is_alive.return_value = True
@@ -1064,7 +1103,9 @@ def test_schedule_recruit_appends_due_task_after_future_task(monkeypatch):
     from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
     future = SchedulerTask(
-        time=datetime.now() + timedelta(hours=1), task_type=TaskTypes.RECRUIT
+        time=datetime.now() + timedelta(hours=1),
+        task_type=TaskTypes.RECRUIT,
+        meta_data="recruit_actions",
     )
     tasks = [future]
     scheduler = SimpleNamespace(tasks=tasks)
@@ -1102,7 +1143,7 @@ def test_schedule_recruit_appends_due_task_after_retained_failure(
     from arknights_mower.utils import config
     from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
-    retained = SchedulerTask(task_type=TaskTypes.RECRUIT)
+    retained = SchedulerTask(task_type=TaskTypes.RECRUIT, meta_data="recruit_actions")
     for name, value in attributes.items():
         setattr(retained, name, value)
     assert retained.retains_execution

@@ -147,8 +147,10 @@ const liveOffice = computed(() => {
     ...office,
     latest: {
       ...latest,
-      capacity: 3,
-      estimated_cycle_seconds: office?.latest?.estimated_cycle_seconds
+      estimated_cycle_seconds:
+        latest.capacity === office?.latest?.capacity
+          ? office?.latest?.estimated_cycle_seconds
+          : null
     }
   }
 })

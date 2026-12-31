@@ -240,6 +240,21 @@ def get_account_binding(connection=None):
     )
 
 
+def _retire_requests(connection):
+    """切换绑定后，即使再次回到未绑定状态也不能重放旧请求。"""
+    now = time()
+    connection.execute(
+        "UPDATE recruitment_action SET status='cancelled',updated_at=? "
+        "WHERE status IN ('queued','running')",
+        (now,),
+    )
+    connection.execute(
+        "UPDATE recruitment_manual_selection SET status='stale',"
+        "status_detail='account_changed',updated_at=? WHERE status='queued'",
+        (now,),
+    )
+
+
 def set_account_binding(account_uid, channel_id, *, bound_at=None):
     """Associate future recruitment observations with a user-selected saved account."""
     account_uid = _identifier(account_uid, "公招绑定账号标识")
@@ -259,6 +274,7 @@ def set_account_binding(account_uid, channel_id, *, bound_at=None):
             channel_id,
         ):
             return previous
+        _retire_requests(connection)
         result = {
             "account_uid": account_uid,
             "channel_id": channel_id,
@@ -279,7 +295,11 @@ def set_account_binding(account_uid, channel_id, *, bound_at=None):
 def clear_account_binding():
     """Stop assigning an account to new observations without rewriting past events."""
     with record._conn() as connection:
-        connection.execute("DELETE FROM recruitment_account_binding WHERE id=1")
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute(
+            "DELETE FROM recruitment_account_binding WHERE id=1"
+        ).rowcount:
+            _retire_requests(connection)
         connection.commit()
 
 

@@ -97,4 +97,20 @@ describe('公招标签组合计算', () => {
     expect(availableSlot.guaranteedStars).toBe(6)
     expect(availableSlot.badge).toBe('6★ 必得')
   })
+
+  it('仅在时长和已选标签都匹配时显示保底', () => {
+    for (const [tag, duration_minutes] of [
+      ['支援机械', 540],
+      ['高级资深干员', 230],
+      ['特种干员', null]
+    ]) {
+      expect(analyzeSlotPool({ tags: [tag], selected_tags: [tag], duration_minutes })).toBeNull()
+    }
+    expect(
+      analyzeSlotPool({ selected_tags: ['特种干员'], duration_minutes: 230 }).guaranteedStars
+    ).toBe(1)
+    expect(analyzeSlotPool({ selected_tags: ['新手'], duration_minutes: 60 }).guaranteedStars).toBe(
+      2
+    )
+  })
 })

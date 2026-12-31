@@ -388,8 +388,7 @@ def test_obtained_result_is_reported_once_and_run_keeps_summary_private(
     solver.scene.return_value = Scene.RECRUIT_MAIN
     solver.check_current_focus = Mock()
     solver.add_recruit_param = Mock()
-    solver.run_actions = Mock()
-    solver._load_manual_entries = Mock()
+    solver._prepare_actions = Mock()
     solver._observe_refresh_stock = Mock()
     notify = Mock()
     template = Mock()

@@ -14,6 +14,16 @@ function create(axios) {
 }
 
 describe('按公招位提交操作', () => {
+  it('提交计算器带回的特种干员短时招募', () => {
+    expect(actionRequest(base, 'hire', { tags: ['特种干员'], minutes: 230 })).toEqual({
+      slot: 1,
+      version: 'snapshot',
+      action: 'hire',
+      tags: ['特种干员'],
+      minutes: 230
+    })
+  })
+
   it('排队时不显示执行动效，按实际许可消耗切换招募、加急和收取提示', () => {
     const action = { action: 'hire', tags: ['输出'], minutes: 540, rush: true, status: 'queued' }
     expect(commandFor(action).activity).toBeUndefined()

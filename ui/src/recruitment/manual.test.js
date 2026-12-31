@@ -85,6 +85,23 @@ describe('公招手动选择', () => {
     expect(page.data.value.items).toHaveLength(0)
   })
 
+  it('提交同一标签的支援机械选法时保留时长', async () => {
+    const chosen = item({
+      status: 'queued',
+      tags: ['爆发'],
+      selected_tags: ['爆发'],
+      duration_minutes: 230
+    })
+    const client = { post: vi.fn().mockResolvedValue({ data: { item: chosen, scheduled: true } }) }
+    const page = createRecruitmentManual(client)
+    await page.choose(7, ['爆发'], 230)
+    expect(client.post).toHaveBeenCalledWith(
+      expect.stringContaining('/recruitment/manual'),
+      { id: 7, tags: ['爆发'], minutes: 230 },
+      { timeout: 15000 }
+    )
+  })
+
   it('提交失败保留原记录并给出可重试提示', async () => {
     const client = {
       get: vi.fn().mockResolvedValue({ data: { generated_at: 1793100000, items: [item()] } }),

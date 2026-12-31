@@ -255,13 +255,10 @@ export function analyzeSlotPool(slotRow, poolRoster = {}) {
 
   if (selected && selected.length > 0) {
     const combos = calculateRecruitCombinations(selected, poolRoster)
-    const preferredMode = duration !== null && duration <= 230 ? '3h50' : '9h'
     const exactKey = [...selected].sort().join('+')
-    const exact =
-      combos.find((c) => c.mode === preferredMode && [...c.tags].sort().join('+') === exactKey) ||
-      combos.find((c) => [...c.tags].sort().join('+') === exactKey) ||
-      combos.find((c) => c.mode === preferredMode) ||
-      combos[0]
+    const exact = combos.find(
+      (c) => c.durationMinutes === duration && [...c.tags].sort().join('+') === exactKey
+    )
     if (exact) {
       const focusCandidates = exact.candidates.filter((c) => c.stars === exact.guaranteedStars)
       return {
@@ -278,6 +275,7 @@ export function analyzeSlotPool(slotRow, poolRoster = {}) {
         hasUnowned: exact.minUnownedCount > 0
       }
     }
+    return null
   }
 
   // 空数组表示未选标签，和没有记录选项的情况分开处理。

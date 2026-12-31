@@ -90,7 +90,7 @@ def test_check_blocks_only_its_slot_until_withdrawn(web, data):
     assert web.post(url, headers=headers, json=check).status_code == 409
     hire = request(1, "hire", tags=[])
     assert web.post(url, headers=headers, json=hire).status_code == 409
-    recruitment._schedule_recruit.assert_called_once_with(targeted=True)
+    recruitment._schedule_recruit.assert_called_once_with()
     other = web.post(url, headers=headers, json=request(2, "check"))
     assert other.status_code == 200
     remaining = web.delete(f"{url}/{entry['id']}", headers=headers).json["actions"]
@@ -191,7 +191,7 @@ def test_reserve_append_and_undo(web, data):
     payload = request(1, "hire", tags=["近战位"])
     result = web.post(url, headers=headers, json=payload)
     assert result.status_code == 200
-    recruitment._schedule_recruit.assert_called_once_with(targeted=True)
+    recruitment._schedule_recruit.assert_called_once_with()
     assert result.json["stock"]["hire"]["count"] == 2
     action = result.json["actions"][0]["id"]
     assert web.post(url, headers=headers, json=payload).status_code == 409
@@ -206,6 +206,101 @@ def test_reserve_append_and_undo(web, data):
     )
     assert web.delete(delete + "?rush=1", headers=headers).status_code == 409
     assert web.delete(delete, headers=headers).json["stock"]["hire"]["count"] == 3
+
+
+def test_hire_preserves_calculator_duration_through_execution(web, data):
+    data.observe_tags(
+        1,
+        {
+            tag: (500 + i * 100, 540)
+            for i, tag in enumerate(
+                ["特种干员", "近战位", "治疗", "输出", "高级资深干员"]
+            )
+        },
+    )
+    headers = {"token": "recruit-test"}
+    url = "/recruitment/actions"
+    for tags, minutes in [
+        (["特种干员"], 60),
+        (["高级资深干员"], 230),
+        ([], 230),
+        (["特种干员"], True),
+        (["输出"], 230),
+    ]:
+        assert (
+            web.post(
+                url,
+                headers=headers,
+                json=request(1, "hire", tags=tags, minutes=minutes),
+            ).status_code
+            == 400
+        )
+    response = web.post(
+        url, headers=headers, json=request(1, "hire", tags=["特种干员"], minutes=230)
+    )
+    assert response.status_code == 200
+    item = actions.claim(response.json["actions"][0]["id"])
+    assert item["minutes"] == 230
+    solver = Mock(recruit_index=1, ticket_number=3, tags={}, agent_choose={})
+    solver.scene.return_value = executor.Scene.RECRUIT_TAGS
+
+    def start():
+        choice = solver.agent_choose[1]
+        assert choice["minutes"] == 230 and choice["level"] == 1
+        assert "THRM-EX" in {agent["name"] for agent in choice["result"]}
+        choice["choosed"] = True
+        item["attempted"] = True
+
+    solver._transition.side_effect = start
+    executor._hire(solver, item, {})
+    solver._transition.assert_called_once()
+
+
+def test_unbinding_does_not_reactivate_old_commands(data):
+    from arknights_mower.tests.recruitment_manual_tests import bind_account
+    from arknights_mower.utils import recruitment_manual as manual
+    from arknights_mower.utils import recruitment_snapshot
+
+    item = _pending_choice()
+    manual.choose(item["id"], ["输出"])
+    actions.submit(request(3, "collect"))
+    (action_id,) = actions.waiting()
+    bind_account()
+    recruitment_snapshot.clear_account_binding()
+    assert actions.claim(action_id) is None
+    assert manual.get_queued_for_slot(1) is None
+    assert actions.snapshot()["actions"] == []
+
+
+@pytest.mark.parametrize("recognized", [True, False])
+def test_unconfirmed_rush_dismisses_unknown_dialog_once(data, monkeypatch, recognized):
+    actions.submit(request(2, "rush"))
+    solver = Mock()
+    solver.scene.side_effect = [
+        executor.Scene.RECRUIT_MAIN,
+        executor.Scene.UNKNOWN,
+        executor.Scene.RECRUIT_MAIN,
+    ]
+    solver.segments = {2: [(970, 270)]}
+    solver._observe_recruiting_slot.return_value = 60
+    monkeypatch.setattr(
+        executor, "_locate", lambda _, name: name == "recruit/job_requirements"
+    )
+    monkeypatch.setattr(executor, "rush_button", lambda *_: (5, 5))
+    monkeypatch.setattr(
+        executor, "confirm_rush", lambda *_: (6, 6) if recognized else None
+    )
+    if recognized:
+        monkeypatch.setattr(
+            actions,
+            "check_running",
+            Mock(side_effect=[None, None, None, actions.Conflict("操作已变化")]),
+        )
+    executor.run_actions(solver)
+    solver.tap.assert_called_once_with((5, 5))
+    solver.back.assert_called_once_with()
+    assert actions.snapshot()["errors"]
+    assert actions.snapshot()["stock"]["rush"]["count"] == 1
 
 
 def test_claim_only_once_and_reconcile_partial_success(data):

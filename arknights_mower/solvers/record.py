@@ -110,7 +110,8 @@ _DB_TABLE_STMTS = (
     "id INTEGER PRIMARY KEY AUTOINCREMENT, account_uid TEXT, channel_id TEXT,"
     "binding_id TEXT, observed_at REAL NOT NULL, source TEXT NOT NULL,"
     "available INTEGER NOT NULL, remaining_seconds INTEGER, progress_percent INTEGER,"
-    "operators_json TEXT, staffing_changed INTEGER NOT NULL, event_cursor INTEGER NOT NULL)",
+    "operators_json TEXT, staffing_changed INTEGER NOT NULL, event_cursor INTEGER NOT NULL,"
+    "capacity INTEGER NOT NULL DEFAULT 3)",
     "CREATE INDEX IF NOT EXISTS recruitment_refresh_observation_account "
     "ON recruitment_refresh_observation(account_uid,channel_id,id)",
     "CREATE TABLE IF NOT EXISTS recruitment_potential_snapshot ("
@@ -174,6 +175,16 @@ def _ensure_tables(conn):
         conn.execute("DROP TRIGGER IF EXISTS inventory_observed")
         for stmt in _DB_TABLE_STMTS:
             conn.execute(stmt)
+        if not any(
+            row[1] == "capacity"
+            for row in conn.execute(
+                "PRAGMA table_info(recruitment_refresh_observation)"
+            )
+        ):
+            # 旧版只接受分母为 3 的读数。
+            conn.execute(
+                "ALTER TABLE recruitment_refresh_observation ADD COLUMN capacity INTEGER NOT NULL DEFAULT 3"
+            )
         pending_columns = {
             row[1]
             for row in conn.execute("PRAGMA table_info(workshop_inventory_pending)")

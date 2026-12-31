@@ -8,7 +8,7 @@ from arknights_mower.utils.recruitment_snapshot import get_account_binding
 
 _COLUMNS = (
     "id,account_uid,channel_id,binding_id,observed_at,source,available,"
-    "remaining_seconds,progress_percent,operators_json,staffing_changed,event_cursor"
+    "remaining_seconds,progress_percent,operators_json,staffing_changed,event_cursor,capacity"
 )
 
 
@@ -18,12 +18,14 @@ def save_refresh_observation(
     remaining_seconds,
     observed_at,
     source,
+    capacity=3,
     progress_percent=None,
     operators=None,
     staffing_changed=False,
 ):
     """Save screen readings with the account binding and consumed-refresh cursor."""
-    raw._integer(available, 0, 3, "可用刷新次数")
+    raw._integer(capacity, 1, 3, "刷新次数上限")
+    raw._integer(available, 0, capacity, "可用刷新次数")
     observed_at = raw._timestamp(observed_at, "刷新次数观察时间")
     if source not in {"office", "recruit"}:
         raise ValueError("刷新次数记录来源无效")
@@ -53,7 +55,7 @@ def save_refresh_observation(
         saved = connection.execute(
             "INSERT INTO recruitment_refresh_observation "
             "(account_uid,channel_id,binding_id,observed_at,source,available,remaining_seconds,"
-            "progress_percent,operators_json,staffing_changed,event_cursor) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "progress_percent,operators_json,staffing_changed,event_cursor,capacity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 binding["account_uid"] if binding else None,
                 binding["channel_id"] if binding else None,
@@ -68,6 +70,7 @@ def save_refresh_observation(
                 else None,
                 int(staffing_changed),
                 cursor,
+                capacity,
             ),
         )
         connection.commit()
@@ -99,7 +102,7 @@ def _cycle(observation):
         observation["remaining_seconds"],
     )
     if (
-        observation["available"] < 3
+        observation["available"] < observation["capacity"]
         and progress is not None
         and progress < 100
         and remaining
@@ -133,8 +136,9 @@ def _estimate_interval(previous, current, spends, period, start, end):
     at = previous["observed_at"]
     stop = current["observed_at"]
     available = previous["available"]
+    capacity = previous["capacity"]
     remaining = previous["remaining_seconds"]
-    next_at = at + remaining if available < 3 and remaining is not None else None
+    next_at = at + remaining if available < capacity and remaining is not None else None
     full_seconds = 0
     complete = True
 
@@ -143,8 +147,8 @@ def _estimate_interval(previous, current, spends, period, start, end):
         while next_at is not None and next_at <= until:
             at = max(at, next_at)
             available += 1
-            next_at = at + period if available < 3 and period else None
-        if available == 3:
+            next_at = at + period if available < capacity and period else None
+        if available == capacity:
             full_seconds += max(0, min(until, end) - max(at, start))
         elif next_at is None:
             complete = False
@@ -156,7 +160,7 @@ def _estimate_interval(previous, current, spends, period, start, end):
         advance(used_at)
         if available == 0:
             return None
-        if available == 3:
+        if available == capacity:
             next_at = used_at + period if period else None
         available -= 1
     advance(stop)
@@ -164,7 +168,7 @@ def _estimate_interval(previous, current, spends, period, start, end):
         return None
     # A later countdown or integer progress reading can reveal a changed rate.
     if (
-        available < 3
+        available < capacity
         and next_at is not None
         and current["remaining_seconds"] is not None
     ):
@@ -249,6 +253,9 @@ def query_refresh_statistics(start=None, end=None):
             )
             if same_binding:
                 same_binding = _same_recorded_account(connection, previous, current)
+            capacity_changed = (
+                same_binding and previous["capacity"] != current["capacity"]
+            )
             staffing_changed = current["staffing_changed"] or (
                 operators is not None
                 and current["operators"] is not None
@@ -260,6 +267,8 @@ def query_refresh_statistics(start=None, end=None):
                 and fresh_period is not None
                 and abs(period - fresh_period) > max(120, period * 0.05)
             )
+            # 上限改变时可以核算净恢复次数，但无法确定何时达到上限。
+            reset_estimate = staffing_changed or rate_changed or capacity_changed
             model_disagrees = False
             if same_binding and previous["observed_at"] <= at:
                 spend_count = sum(1 for _ in _spends(connection, previous, current))
@@ -270,7 +279,7 @@ def query_refresh_statistics(start=None, end=None):
                     ) + recovered
                     coverage["recovery_intervals"] += 1
                 estimate = None
-                if recovered >= 0 and not staffing_changed and not rate_changed:
+                if recovered >= 0 and not reset_estimate:
                     estimate = _estimate_interval(
                         previous,
                         current,
@@ -280,7 +289,7 @@ def query_refresh_statistics(start=None, end=None):
                         high,
                     )
                     missing_timer = (
-                        previous["available"] < 3
+                        previous["available"] < previous["capacity"]
                         and previous["remaining_seconds"] is None
                     )
                     model_disagrees = estimate is None and not missing_timer
@@ -298,7 +307,7 @@ def query_refresh_statistics(start=None, end=None):
                             ) + estimate / period
                     else:
                         coverage["unestimated_intervals"] += 1
-            if not same_binding or staffing_changed or rate_changed:
+            if not same_binding or reset_estimate:
                 period, operators, office = None, None, None
             elif model_disagrees:
                 period = None
@@ -328,9 +337,9 @@ def query_refresh_statistics(start=None, end=None):
                             "source",
                         )
                     },
-                    "capacity": 3,
+                    "capacity": current["capacity"],
                     "next_refresh_at": at + current["remaining_seconds"]
-                    if current["available"] < 3
+                    if current["available"] < current["capacity"]
                     and current["remaining_seconds"] is not None
                     else None,
                     "estimated_cycle_seconds": period,

@@ -300,6 +300,7 @@ onMounted(focus)
         @click="confirm"
       >
         {{ saving ? '提交中' : warned ? '仍要招募' : '确认招募' }}
+        <span v-if="!saving && valid">{{ result?.durationLabel ?? '09:00' }}</span>
       </button>
       <template v-else>
         <button

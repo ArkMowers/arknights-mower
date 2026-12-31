@@ -202,13 +202,42 @@ describe('公招位', () => {
       roster: { char_103_angel: { owned: true, potential: 6 }, char_017_huang: { owned: false } }
     }
     const html = clean(await renderToString(createSSRApp(RecruitQuickChoice, props)))
-    expect(html).toMatch(/class="submit"[^>]*>\s*确认招募\s*<\/button>/)
+    expect(html).toMatch(/class="submit"[^>]*>\s*确认招募\s*<span>09:00<\/span>/)
     expect(html).toContain('aria-label="6星"')
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(3)
     expect(html).toContain('alt="满潜"')
     expect(html).toContain('aria-label="未持有"')
     expect(html).not.toContain('9h')
     expect(html).toContain('下一页可能获得的干员')
+  })
+
+  it('计算器带回待处理公招位的支援机械组合时，确认时长与提交时长一致', async () => {
+    const pending = {
+      slot: 1,
+      id: 7,
+      status: 'awaiting_choice',
+      tags: ['爆发', '狙击干员', '特种干员', '远程位', '输出'],
+      combinations: [{ tags: ['爆发'], stars: 4 }]
+    }
+    const choices = []
+    const app = createSSRApp(
+      {
+        ...RecruitCommandBar,
+        setup(props, context) {
+          const board = RecruitCommandBar.setup(props, context)
+          const row = board.rows.value[0]
+          const choice = { key: row.key, slot: 1, tags: ['爆发'], minutes: 230 }
+          board.resumeChoice(choice)
+          board.confirm(row, choice)
+          return board
+        }
+      },
+      { overview: { slots: [] }, manualItems: [pending], onChoose: (data) => choices.push(data) }
+    )
+    const html = clean(await renderToString(app))
+    expect(html).toContain('THRM-EX')
+    expect(html).toMatch(/确认招募\s*<span>03:50<\/span>/)
+    expect(choices).toEqual([{ id: 7, tags: ['爆发'], minutes: 230 }])
   })
 
   it('等待执行时保留已选标签和潜能，并提供追加加急与取消招募的独立入口', async () => {

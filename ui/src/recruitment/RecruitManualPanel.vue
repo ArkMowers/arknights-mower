@@ -281,7 +281,7 @@ function executeNow(item) {
       ? item.selected_tags.slice(0, 3)
       : selectedOf(item).slice(0, 3)
   if (!tags.length) return
-  emit('choose', { id: item.id, tags: [...tags] })
+  emit('choose', { id: item.id, tags: [...tags], minutes: item.duration_minutes })
 }
 
 function cancel(item) {

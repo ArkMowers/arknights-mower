@@ -1,6 +1,7 @@
 """只处理用户指定的公招位。每次消耗前核对当前画面，提交后不重发。"""
 
 import re
+import sqlite3
 from time import monotonic, time
 
 import cv2
@@ -152,6 +153,7 @@ def _rush(solver, item):
         raise Conflict("未识别到立即招募按钮")
     actions.check_running(item)
     solver.tap(button)
+    item["rush_dialog_open"] = True
     confirm = None
     for _ in range(4):
         confirm = confirm_rush(solver)
@@ -161,6 +163,7 @@ def _rush(solver, item):
     if not confirm:
         raise Conflict("未识别到加急许可确认框，未确认加急")
     actions.check_running(item)
+    item.pop("rush_dialog_open")
     solver.tap(confirm)
     for _ in range(12):
         if solver.scene() == Scene.RECRUIT_MAIN and (
@@ -229,9 +232,8 @@ def _hire(solver, item, tags):
         choice = solver.agent_choose.get(slot)
         if not choice or choice["tags"] != item["tags"]:
             raise Conflict("所选组合已变化")
-        choice["minutes"] = entry["duration_minutes"]
     else:
-        choice = actions.hire_choice(item["tags"])
+        choice = actions.hire_choice(item["tags"], item["minutes"])
     solver.tags[slot] = tags
     choice["action"] = item
     solver.agent_choose[slot] = choice
@@ -345,8 +347,17 @@ def _execute(solver, item):
 
 def run_actions(solver):
     touched = set()
-    for action_id in actions.waiting():
-        item = actions.claim(action_id)
+    try:
+        pending = actions.waiting()
+    except (OSError, sqlite3.Error) as exc:
+        logger.warning("公招操作队列暂不可用，跳过本次操作：%s", exc)
+        return touched
+    for action_id in pending:
+        try:
+            item = actions.claim(action_id)
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("公招操作读取失败，跳过其余操作：%s", exc)
+            break
         if not item:
             continue
         touched.add(item["slot"])
@@ -363,13 +374,17 @@ def run_actions(solver):
             error = "公招操作未确认，请核对游戏画面"
             logger.exception("公招位 %s 操作失败", item["slot"])
         finally:
-            actions.finish(item, error, skipped=skipped)
+            try:
+                actions.finish(item, error, skipped=skipped)
+            except (OSError, sqlite3.Error) as exc:
+                logger.warning("公招位 %s 操作结果保存失败：%s", item["slot"], exc)
         if error:
             logger.warning("公招位 %s：%s", item["slot"], error)
-            if solver.scene() in (
+            scene = solver.scene()
+            if scene in (
                 Scene.RECRUIT_TAGS,
                 Scene.DOUBLE_CONFIRM,
                 Scene.REFRESH_TAGS,
-            ):
+            ) or (item.get("rush_dialog_open") and scene == Scene.UNKNOWN):
                 solver.back()
     return touched

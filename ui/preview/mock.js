@@ -17,6 +17,7 @@ import {
 } from './recruitment.js'
 import { emptyStatistics } from '../src/recruitment/statistics'
 import { bestCombinationForTags } from '../src/recruitment/manual'
+import { calculateRecruitCombinations } from '../src/recruitment/calculator'
 import { DEFAULT_BASELINE_CONFIG, DEFAULT_VIEW_PREFS } from '../src/utils/depot_inventory.js'
 import { ORDER_PRICES, ORDER_TYPES } from '../src/utils/baseReport.js'
 import { isValidRunningLogLayout } from '../src/utils/logLayoutConfig.js'
@@ -1234,7 +1235,11 @@ export function createPreviewAdapter(data, requests = []) {
             status: 'queued',
             ...(body.action === 'check'
               ? {}
-              : { minutes: body.tags?.includes('支援机械') ? 230 : 540 })
+              : {
+                  minutes:
+                    body.minutes ??
+                    (body.tags?.includes('支援机械') ? 230 : body.tags?.includes('新手') ? 60 : 540)
+                })
           })
       } else if (method === 'DELETE') {
         const i = actions.findIndex((a) => a.id === Number(path.split('/').at(-1)))
@@ -1287,7 +1292,7 @@ export function createPreviewAdapter(data, requests = []) {
         !body ||
         typeof body !== 'object' ||
         Array.isArray(body) ||
-        Object.keys(body).sort().join(',') !== 'id,tags'
+        !['id,tags', 'id,minutes,tags'].includes(Object.keys(body).sort().join(','))
       ) {
         fail(config, '请提供手动选择的 id 与 tags')
       }
@@ -1308,13 +1313,21 @@ export function createPreviewAdapter(data, requests = []) {
       const key = [...tags].sort().join('|')
       const combination = bestCombinationForTags(item.combinations, tags)?.combo
       if (!combination) fail(config, '所选 tag 组合没有保底干员')
+      const defaultMinutes = combination.stars === 1 ? 230 : 540
+      const minutes = body.minutes ?? defaultMinutes
+      const timed = calculateRecruitCombinations(tags).find(
+        (combo) => combo.durationMinutes === minutes && combo.tags.length === tags.length
+      )
+      if (minutes !== defaultMinutes && !timed) fail(config, '所选时长与标签不匹配')
       // 重复提交相同选择保持幂等，不更新时间。
       const unchanged =
-        item.status === 'queued' && [...(item.selected_tags || [])].sort().join('|') === key
+        item.status === 'queued' &&
+        item.duration_minutes === minutes &&
+        [...(item.selected_tags || [])].sort().join('|') === key
       if (!unchanged) {
         item.selected_tags = [...tags]
-        item.expected_star = combination.stars
-        item.duration_minutes = combination.stars === 1 ? 230 : 540
+        item.expected_star = minutes === defaultMinutes ? combination.stars : timed.guaranteedStars
+        item.duration_minutes = minutes
         item.status = 'queued'
         item.updated_at = Date.now() / 1000
       }

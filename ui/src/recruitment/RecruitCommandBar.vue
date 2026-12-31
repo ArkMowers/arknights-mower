@@ -341,7 +341,7 @@ function confirm(row, choice) {
     )
       return
     drafts[row.pending.id] = choice.tags
-    emit('choose', { id: row.pending.id, tags: [...choice.tags] })
+    emit('choose', { id: row.pending.id, tags: [...choice.tags], minutes: choice.minutes })
     return
   }
   preview(row, 'hire', choice)

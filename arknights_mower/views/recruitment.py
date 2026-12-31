@@ -265,10 +265,10 @@ def _query_manual():
     return {"generated_at": time(), "items": list_active()}
 
 
-def _choose_manual(entry_id, tags):
+def _choose_manual(entry_id, tags, minutes):
     from arknights_mower.utils.recruitment_manual import choose
 
-    return choose(entry_id, tags)
+    return choose(entry_id, tags, minutes=minutes)
 
 
 def _cancel_manual(entry_id):
@@ -277,8 +277,8 @@ def _cancel_manual(entry_id):
     return cancel(entry_id)
 
 
-def _schedule_recruit(*, targeted=False):
-    """Mower 运行时补一条立即执行的公招任务；已有待执行公招任务时不重复。"""
+def _schedule_recruit():
+    """只调度已提交的栏位操作，复用到期且可派发的同类任务。"""
     try:
         from arknights_mower.__main__ import base_scheduler
         from arknights_mower.utils import config
@@ -301,7 +301,7 @@ def _schedule_recruit(*, targeted=False):
         if any(
             getattr(task, "type", None) == TaskTypes.RECRUIT
             and task is not getattr(base_scheduler, "task", None)
-            and (getattr(task, "meta_data", "") == "recruit_actions") == targeted
+            and getattr(task, "meta_data", "") == "recruit_actions"
             and not getattr(task, "execution_failure", None)
             and not getattr(task, "retains_execution", False)
             and due(task)
@@ -312,7 +312,7 @@ def _schedule_recruit(*, targeted=False):
             SchedulerTask(
                 task_type=TaskTypes.RECRUIT,
                 time=now,
-                meta_data="recruit_actions" if targeted else "",
+                meta_data="recruit_actions",
             )
         )
         config.wake_scheduler.set()
@@ -348,7 +348,7 @@ def submit_action():
         return {"error": str(exc)}, 409
     except (OSError, sqlite3.Error):
         return {"error": "公招操作保存失败"}, 500
-    _schedule_recruit(targeted=True)
+    _schedule_recruit()
     return read_actions()
 
 
@@ -383,8 +383,16 @@ def choose_manual_selection():
     from arknights_mower.utils import recruitment_manual
 
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {"id", "tags"}:
+    if not isinstance(data, dict) or set(data) not in (
+        {"id", "tags"},
+        {"id", "tags", "minutes"},
+    ):
         return {"error": "手动处理请求格式无效"}, 400
+    minutes = data.get("minutes")
+    if "minutes" in data and (
+        type(minutes) is not int or minutes not in (60, 230, 540)
+    ):
+        return {"error": "招募时长无效"}, 400
     entry_id = data["id"]
     if type(entry_id) is not int or entry_id < 1:
         return {"error": "公招手动处理编号无效"}, 400
@@ -399,7 +407,7 @@ def choose_manual_selection():
     ):
         return {"error": "请选择 1 至 3 个互不重复的 tag"}, 400
     try:
-        item = _choose_manual(entry_id, tags)
+        item = _choose_manual(entry_id, tags, minutes)
     except recruitment_manual.ManualSelectionNotFound:
         return {"error": "公招手动处理记录不存在或不属于当前账号"}, 404
     except recruitment_manual.ManualSelectionConflict:

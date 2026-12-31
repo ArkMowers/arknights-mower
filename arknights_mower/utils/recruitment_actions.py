@@ -100,7 +100,7 @@ def snapshot():
         key = _binding_id(binding)
         active, entries = _active(db, key), _manual(db, key)
         latest = db.execute(
-            "SELECT observed_at,available,remaining_seconds,progress_percent,source FROM recruitment_refresh_observation WHERE binding_id IS ? ORDER BY id DESC LIMIT 1",
+            "SELECT observed_at,available,remaining_seconds,progress_percent,source,capacity FROM recruitment_refresh_observation WHERE binding_id IS ? ORDER BY id DESC LIMIT 1",
             (key,),
         ).fetchone()
         office = (
@@ -112,6 +112,7 @@ def snapshot():
                         "remaining_seconds",
                         "progress_percent",
                         "source",
+                        "capacity",
                     ),
                     latest,
                 )
@@ -137,24 +138,18 @@ def snapshot():
         )
 
 
-def hire_choice(tags):
-    from arknights_mower.data import recruit_agent
-
-    minutes = 230 if "支援机械" in tags else 60 if "新手" in tags else 540
-    pool = [
-        dict(id=key, name=op["name"], star=op["stars"])
-        for key, op in recruit_agent.items()
-        if set(tags).issubset(op["tags"])
-        and (op["stars"] != 6 or "高级资深干员" in tags)
-        and (minutes < 460 or op["stars"] >= 3)
-    ]
-    if not pool:
-        raise ValueError("这组标签没有匹配的干员")
+def hire_choice(tags, minutes=None):
+    if minutes is None:
+        minutes = 230 if "支援机械" in tags else 60 if "新手" in tags else 540
+    combination = manual.timed_combination(tags, minutes)
     return dict(
         tags=tags,
         minutes=minutes,
-        level=min(op["star"] for op in pool),
-        result=pool,
+        level=combination["stars"],
+        result=[
+            dict(id=op["char_id"], name=op["name"], star=op["stars"])
+            for op in combination["candidates"]
+        ],
         choosed=False,
     )
 
@@ -171,6 +166,10 @@ def _validate(data):
     fields = {"slot", "action", "version"}
     if data["action"] == "hire":
         fields.add("tags")
+        if "minutes" in data:
+            fields.add("minutes")
+            if type(data["minutes"]) is not int:
+                raise ValueError("招募时长无效")
         tags = data.get("tags")
         if (
             not isinstance(tags, list)
@@ -265,7 +264,10 @@ def submit(data):
                     if not set(data["tags"]) <= set(original):
                         raise ValueError("所选标签不属于当前公招位")
                     params.update(
-                        tags=data["tags"], minutes=hire_choice(data["tags"])["minutes"]
+                        tags=data["tags"],
+                        minutes=hire_choice(data["tags"], data.get("minutes"))[
+                            "minutes"
+                        ],
                     )
             else:
                 finish = current["observed_finish_at"] or current["expected_finish_at"]
@@ -310,7 +312,7 @@ def restore_pending(scheduler):
             ("上次执行中断，请核对公招位", time()),
         )
         db.commit()
-    if waiting() and not any(
+    if (waiting() or manual.get_queued_for_slots()) and not any(
         task.type == TaskTypes.RECRUIT
         and getattr(task, "meta_data", "") == "recruit_actions"
         and not getattr(task, "retains_execution", False)

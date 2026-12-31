@@ -102,6 +102,38 @@ def _combinations(value, tags):
     return entries
 
 
+def timed_combination(tags, minutes):
+    """按计算器的时长核对候选。同一组标签可能同时有九小时和支援机械选法。"""
+    from arknights_mower.data import recruit_agent
+
+    selected = set(tags)
+    pool = [
+        {"char_id": key, "name": op["name"], "stars": op["stars"]}
+        for key, op in recruit_agent.items()
+        if selected.issubset(op["tags"])
+        and (op["stars"] != 6 or "高级资深干员" in selected)
+    ]
+    if type(minutes) is not int:
+        raise ValueError("招募时长无效")
+    if minutes == 540 and not selected.intersection(("支援机械", "新手")):
+        pool = [op for op in pool if op["stars"] >= 3]
+    elif minutes == 60 and "新手" in selected:
+        pool = [op for op in pool if op["stars"] == 2]
+    elif minutes == 230 and not selected.intersection(
+        ("高级资深干员", "资深干员", "新手")
+    ):
+        stars = {op["stars"] for op in pool}
+        if 1 not in stars or (
+            "支援机械" not in selected and stars.intersection((2, 3))
+        ):
+            raise ValueError("该组合不支持支援机械招募")
+    else:
+        raise ValueError("所选时长与标签不匹配")
+    if not pool:
+        raise ValueError("这组标签没有匹配的干员")
+    return dict(tags=tags, stars=min(op["stars"] for op in pool), candidates=pool)
+
+
 def combination_for_tags(combinations, tags):
     """返回精确匹配的组合；否则返回所选 tag 中保底星级最高的子集组合。"""
     selected = set(tags)
@@ -121,6 +153,16 @@ def combination_for_tags(combinations, tags):
         ):
             best = item
     return best
+
+
+def selected_combination(combinations, tags, minutes):
+    combination = combination_for_tags(combinations, tags)
+    if combination is None:
+        raise ValueError("所选 tag 无法计算保底")
+    default = 230 if combination["stars"] == 1 else 540
+    if minutes is None or (type(minutes) is int and minutes == default):
+        return combination, default
+    return timed_combination(tags, minutes), minutes
 
 
 def _json(value):
@@ -321,7 +363,7 @@ def _check_slot_action(connection, raw):
         raise ManualSelectionConflict("该公招位正在处理其他操作")
 
 
-def choose(entry_id, tags, *, clock=time):
+def choose(entry_id, tags, *, minutes=None, clock=time):
     """把用户的 tag 选择写入待执行记录；无独立组合时按可算的最高保底执行。"""
     entry_id = _integer(entry_id, 1, 2**63 - 1, "公招手动处理编号")
     tags = _tags(tags, "已选公招 tag", 3)
@@ -341,9 +383,9 @@ def choose(entry_id, tags, *, clock=time):
             raise ValueError("所选 tag 不属于本次稀有 tag")
         combinations = json.loads(raw["combinations_json"])
         # 双稀有等合法多 tag 选择可能没有独立组合，按可计算的最高保底执行。
-        combination = combination_for_tags(combinations, tags)
-        if combination is None:
-            raise ValueError("所选 tag 无法计算保底")
+        combination, duration_minutes = selected_combination(
+            combinations, tags, minutes
+        )
         current = (
             json.loads(raw["selected_tags_json"])
             if raw["selected_tags_json"] is not None
@@ -353,6 +395,7 @@ def choose(entry_id, tags, *, clock=time):
             raw["status"] == "queued"
             and current is not None
             and set(current) == set(tags)
+            and raw["duration_minutes"] == duration_minutes
         ):
             connection.execute(
                 "UPDATE recruitment_manual_selection SET status_detail = NULL,"
@@ -362,7 +405,6 @@ def choose(entry_id, tags, *, clock=time):
             raw = _raw(connection, entry_id)
             connection.commit()
             return _decode(raw)
-        duration_minutes = 230 if combination["stars"] == 1 else 540
         connection.execute(
             "UPDATE recruitment_manual_selection SET selected_tags_json = ?,"
             "duration_minutes = ?, expected_star = ?, status = 'queued',"

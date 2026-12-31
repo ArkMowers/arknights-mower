@@ -1,12 +1,14 @@
 """Offline solver behaviour for user-selected rare recruitment tags."""
 
 import sqlite3
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from arknights_mower.solvers import record, recruit
+from arknights_mower.utils import recruitment_actions as actions
 from arknights_mower.utils import recruitment_manual as manual
 from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.recruitment_record import RecruitmentRecorder, query_events
@@ -44,7 +46,14 @@ def make_solver(run_id="manual-one", now=1793102400.0):
     solver.get_ticket_number = Mock(return_value=5)
     solver.get_recruit_time = Mock(side_effect=lambda mode: 9 if mode == "hour" else 0)
     solver.wait_for_scene_stable = Mock(return_value=True)
-    solver.tag_not_choosed = Mock(return_value=False)
+    for index, (x, y) in enumerate(tag_positions().values()):
+        recog._img[y, x, 0] = index
+    solver.tag_not_choosed = Mock(
+        side_effect=lambda image: (
+            TAG_NAMES[image[0, 0, 0]]
+            not in solver.agent_choose[solver.recruit_index]["tags"]
+        )
+    )
     return solver
 
 
@@ -162,6 +171,100 @@ def test_queued_selection_is_applied_and_marked(income_db, monkeypatch):
     assert started[0]["payload"]["duration_minutes"] == 540
 
 
+def test_restart_only_schedules_submitted_manual_choices(income_db):
+    entry = queued_entry(slot=3)
+    scheduler = SimpleNamespace(tasks=[])
+    actions.restore_pending(scheduler)
+    actions.restore_pending(scheduler)
+    assert [task.meta_data for task in scheduler.tasks] == ["recruit_actions"]
+    manual.cancel(entry["id"])
+    solver = make_solver()
+    solver.scene_graph_navigation = Mock()
+    solver.run_actions()
+    solver.scene_graph_navigation.assert_not_called()
+    solver.tap.assert_not_called()
+    solver.tap_element.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["available", "completed", "cancelled", "changed"])
+def test_targeted_task_never_automates_other_slots(income_db, state):
+    entry = queued_entry(slot=3)
+    solver = make_solver()
+    solver.scene_graph_navigation = Mock()
+    solver.check_current_focus = Mock()
+    solver.recog.update = Mock()
+    solver._observe_refresh_stock = Mock()
+    solver.scene = Mock(return_value=Scene.RECRUIT_MAIN)
+    solver.recruit_tags = Mock(side_effect=AssertionError("不应执行自动招募"))
+    positions = tag_positions()
+    if state == "changed":
+        positions["防护"] = positions.pop("爆发")
+    solver.get_recruit_tag = Mock(return_value=positions)
+    button = "recruit/recruit_done" if state == "completed" else "recruit/begin_recruit"
+
+    def locate(name, **kwargs):
+        assert solver.recruit_index == 3
+        if name == "recruit/job_requirements" and solver.tap_element.called:
+            return (10, 10)
+        if name == button:
+            return (20, 20)
+
+    solver.find = Mock(side_effect=locate)
+
+    def enter(pos):
+        if state == "cancelled":
+            manual.cancel(entry["id"])
+        solver.scene.return_value = Scene.RECRUIT_TAGS
+
+    def leave(*args):
+        assert solver._slot_log_parent["slot"] == 3
+        solver.scene.return_value = Scene.RECRUIT_MAIN
+
+    solver.tap.side_effect = enter
+    solver.tap_element.side_effect = leave
+    solver.back.side_effect = leave
+    solver.run_actions()
+    assert solver._slot_log_parent is None
+    solver.recruit_tags.assert_not_called()
+    if state == "available":
+        solver.tap_element.assert_called_once_with("recruit/start_recruit")
+        assert stored(entry["id"])["status"] == "applied"
+    else:
+        solver.tap_element.assert_not_called()
+        assert stored(entry["id"])["status"] == (
+            "cancelled" if state == "cancelled" else "stale"
+        )
+        if state == "completed":
+            solver.tap.assert_not_called()
+        else:
+            solver.back.assert_called_once_with()
+
+
+def test_manual_choice_changes_duration_without_changing_tags(income_db):
+    entry = dual_choice_entry()
+    chosen = manual.choose(entry["id"], ["爆发"], minutes=230)
+    assert chosen["duration_minutes"] == 230
+    assert chosen["expected_star"] == 1
+    solver = make_solver()
+    solver.get_recruit_time = Mock(side_effect=lambda mode: 3 if mode == "hour" else 50)
+    prepare_tag_page(solver)
+    solver.transition()
+    solver.tap_element.assert_called_once_with("recruit/start_recruit")
+    assert events("start_requested")[0]["payload"]["duration_minutes"] == 230
+    assert "THRM-EX" in [op["name"] for op in solver.agent_choose[1]["result"]]
+
+
+def test_manual_choice_rejects_unexpected_selected_tag(income_db):
+    entry = queued_entry()
+    solver = make_solver()
+    prepare_tag_page(solver)
+    solver.tag_not_choosed = Mock(return_value=False)
+    solver.transition()
+    solver.back.assert_called_once_with()
+    solver.tap_element.assert_not_called()
+    assert stored(entry["id"])["status"] == "queued"
+
+
 def test_changed_tag_group_marks_selection_stale(income_db):
     entry = queued_entry()
     solver = make_solver()
@@ -230,7 +333,7 @@ def test_awaiting_choice_with_changed_tags_becomes_stale(income_db):
 
 
 def test_manual_three_star_choice_is_not_refreshed(income_db, monkeypatch):
-    monkeypatch.setattr(recruit.config.conf, "recruitment_permit", 0)
+    monkeypatch.setattr(recruit.config.conf, "recruitment_permit", 30)
     entry = queued_entry(
         stars=3,
         selected=("爆发",),
@@ -312,9 +415,30 @@ def test_unstable_start_scene_keeps_selection_queued(income_db, monkeypatch):
     solver.wait_for_scene_stable = Mock(return_value=True)
     solver.transition()
 
+    solver.tap_element.assert_called_once_with("recruit/start_recruit")
     assert stored(entry["id"])["status"] == "applied"
     assert solver.recruit_index == 2
     assert len(events("start_requested")) == 1
+
+
+def test_unconfirmed_manual_start_does_not_reopen_available_slot(income_db):
+    entry = queued_entry()
+    solver = make_solver()
+    prepare_tag_page(solver)
+    solver.wait_for_scene_stable = Mock(return_value=False)
+    solver.transition()
+    solver.scene.return_value = Scene.RECRUIT_MAIN
+    solver._observe_refresh_stock = Mock()
+    solver.find = Mock(
+        side_effect=lambda name, **_: (
+            (20, 20) if name == "recruit/begin_recruit" else None
+        )
+    )
+    solver.transition()
+    solver.tap.assert_not_called()
+    solver.tap_element.assert_called_once_with("recruit/start_recruit")
+    assert stored(entry["id"])["status"] == "queued"
+    assert solver.recruit_index == 2
 
 
 def test_start_confirmation_marks_applied_once(income_db, monkeypatch):
@@ -536,6 +660,37 @@ def test_changed_selection_before_start_skips_start(income_db, monkeypatch):
     queued = manual.get_queued_for_slot(1)
     assert queued["id"] == entry["id"]
     assert queued["selected_tags"] == ["生存"]
+
+
+@pytest.mark.parametrize("tags, minutes", [(["生存"], 540), (["爆发"], 230)])
+def test_reselection_after_first_tap_never_combines_two_choices(
+    income_db, tags, minutes
+):
+    entry = dual_choice_entry()
+    solver = make_solver()
+    prepare_tag_page(solver)
+    solver.tag_not_choosed = Mock(return_value=True)
+    solver.transition()
+    solver.tap.assert_called_once_with(tag_positions()["爆发"])
+    manual.choose(entry["id"], tags, minutes=minutes)
+    solver.tag_not_choosed.return_value = False
+    solver.transition()
+    solver.back.assert_called_once_with()
+    solver.tap_element.assert_not_called()
+    assert events("start_requested") == []
+    assert manual.get_queued_for_slot(1)["selected_tags"] == tags
+    assert manual.get_queued_for_slot(1)["duration_minutes"] == minutes
+
+
+def test_queue_read_failure_preserves_regular_recruitment(monkeypatch):
+    solver = make_solver()
+    monkeypatch.setattr(
+        record, "_conn", Mock(side_effect=sqlite3.OperationalError("locked"))
+    )
+    solver.check_current_focus = Mock()
+    solver.transition = Mock(return_value=True)
+    assert solver.run() == ({}, {})
+    solver.transition.assert_called_once_with()
 
 
 def test_cancelled_during_time_adjustment_abandons_choice_on_retry(income_db):

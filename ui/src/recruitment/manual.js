@@ -199,13 +199,13 @@ export function createRecruitmentManual(axios) {
     }
   }
 
-  function choose(id, tags) {
+  function choose(id, tags, minutes) {
     return mutate(
       id,
       () =>
         axios.post(
           `${import.meta.env.VITE_HTTP_URL}/recruitment/manual`,
-          { id, tags },
+          minutes == null ? { id, tags } : { id, tags, minutes },
           { timeout: 15000 }
         ),
       '未能提交这组标签，请重试。'

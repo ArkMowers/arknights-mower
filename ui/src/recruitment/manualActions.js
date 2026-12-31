@@ -74,12 +74,12 @@ export function createManualActions(manual, overview, loadStatistics) {
     }
   }
 
-  async function applyManual({ id, tags }) {
+  async function applyManual({ id, tags, minutes }) {
     const target = manual.data.value.items.find((item) => item.id === id)
     if (!target || manual.saving.value || forSlot(target.slot)?.scheduled) return
     const { slot } = target
     const version = revision
-    const result = await manual.choose(id, tags)
+    const result = await manual.choose(id, tags, minutes)
     if (version !== revision) return
     if (!result) {
       feedback[slot] = { id, slot, tone: 'error', action: 'choose', text: manual.actionError.value }

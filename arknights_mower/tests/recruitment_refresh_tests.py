@@ -65,6 +65,39 @@ def test_empty_refresh_history_has_unknown_recovery_and_current(income_db):
     assert result["coverage"]["observations"] == 0
 
 
+def test_counter_capacity_survives_snapshot_and_limits_recovery(income_db):
+    from arknights_mower.utils.recruitment_actions import snapshot
+
+    observe(1000, 0, 50, progress=50, capacity=1)
+    observe(1100, 1, capacity=1)
+    assert snapshot()["office"]["capacity"] == 1
+    result = query_refresh_statistics()
+    assert result["latest"]["capacity"] == 1
+    assert result["estimated_full_seconds"] == 50
+    assert result["estimated_missed_refreshes"] == 0.5
+    observe(1200, 1, 30, capacity=2)
+    changed = query_refresh_statistics()
+    assert changed["estimated_full_seconds"] == 50
+    assert changed["latest"]["estimated_cycle_seconds"] is None
+    assert changed["coverage"]["unestimated_intervals"] == 1
+    assert changed["coverage"]["recovery_intervals"] == 2
+    with pytest.raises(ValueError):
+        observe(1300, 2, capacity=1)
+
+
+def test_legacy_observation_keeps_original_capacity(income_db, monkeypatch):
+    observe(1000, 3)
+    with record._conn() as connection:
+        connection.execute(
+            "ALTER TABLE recruitment_refresh_observation DROP COLUMN capacity"
+        )
+        connection.commit()
+    monkeypatch.setattr(record, "_tables_created", False)
+    assert query_refresh_statistics()["latest"]["capacity"] == 3
+    observe(1100, 2, capacity=2)
+    assert query_refresh_statistics()["latest"]["capacity"] == 2
+
+
 def test_real_office_values_persist_and_recruit_observation_retains_office_context(
     income_db,
 ):
