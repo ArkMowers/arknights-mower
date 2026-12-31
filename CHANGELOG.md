@@ -2,6 +2,8 @@
 
 ## 4.1.6-alpha.18 - 2026-12-31
 
+> **已安装首发版 4.1.6-alpha.18 的用户请手动更新。** 本次重发修复了桌面独立包启动任务时报错 `No module named 'numpy.core.numeric'` 的问题。自动更新不会重复安装同一版本。请重新下载对应平台的完整包。Windows 独立包用户可在「软件更新」中打开「从本地安装包更新」，选择新下载的 ZIP 文件，再点「安装并重启」。
+
 ### New
 
 - 新增公招统计页面，可查看公招位和人力办公室状态、对比标签趋势、计算招募组合，并让 Mower 检查公招位、刷新标签、招募、加急或收取干员。 [(#2465)](https://github.com/ArkMowers/arknights-mower/pull/2465) @NiceAfternoon
@@ -16,6 +18,13 @@
 
 ### Bug Fixes
 
+- 修复导入档案后无法切换到手动操作的问题 [(#2485)](https://github.com/ArkMowers/arknights-mower/pull/2485) @NiceAfternoon
+- 修复贸易站订单页刚打开时因房间图标遮挡而无法确认订单类型的问题。 [(#2478)](https://github.com/ArkMowers/arknights-mower/pull/2478) @NiceAfternoon
+- 修复共享 OCR 退出时，新请求可能连上已经停止服务的端口或无法启动新服务的问题。 [(#2476)](https://github.com/ArkMowers/arknights-mower/pull/2476) @NiceAfternoon
+- 修复运行日志页已显示任务运行却无法立即停止，以及停止后因启动响应迟到又显示运行中的问题。 [(#2477)](https://github.com/ArkMowers/arknights-mower/pull/2477) @NiceAfternoon
+- 修复运行日志页在启动请求被拒或连接中断时仍显示运行中、缺少错误提示的问题。 [(#2469)](https://github.com/ArkMowers/arknights-mower/pull/2469) @CarrotLouis
+- 修复 Windows 共享 OCR 退出时遇到文件占用，可能导致软件更新长时间等待或超时的问题。 [(#2467)](https://github.com/ArkMowers/arknights-mower/pull/2467) @CarrotLouis
+- 修复桌面独立包加载图像识别模型时缺少 NumPy 模块的问题 [(#2475)](https://github.com/ArkMowers/arknights-mower/pull/2475) @NiceAfternoon
 - 修复 macOS 和 Linux 上 ADB 路径包含空格时 MAA 测试连接和正式任务失败的问题，补充识别 MuMuPlayer Pro 内置的 ADB 路径。 [(#2463)](https://github.com/ArkMowers/arknights-mower/pull/2463) @ALEXsun0
 - 修复活动签到因截图压缩、局部反光或翻页后进度变化而漏查奖励、尝试点击未解锁卡片的问题。 [(#2462)](https://github.com/ArkMowers/arknights-mower/pull/2462) @NiceAfternoon
 - 修复跨年活动签到领取后无法确认进度和蓝色日数漏识别的问题 [(#2461)](https://github.com/ArkMowers/arknights-mower/pull/2461) @NiceAfternoon
