@@ -1,5 +1,6 @@
 """Offline task restart through the authenticated plan application route."""
 
+from datetime import date
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -43,6 +44,11 @@ def application(monkeypatch, tmp_path):
         "operators": {"阿米娅": SimpleNamespace(mood=13, current_room="central")},
         "dorm": [{"name": "能天使", "position": ("dormitory_1", 2)}],
         "tasks": [SchedulerTask(task_type=TaskTypes.SHIFT_OFF)],
+        "party_time": None,
+        "daily_visit_friend": date.min,
+        "daily_report": date.min,
+        "daily_skland": date.min,
+        "daily_mail": date.min,
         "task_count": 7,
     }
     snapshot = Mock(return_value=saved)

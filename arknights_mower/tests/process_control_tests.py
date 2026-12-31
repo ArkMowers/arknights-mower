@@ -98,7 +98,7 @@ class ProcessControlTests(unittest.TestCase):
             headers = {"token": getattr(server.app, "token", "")}
             response = server.app.test_client().get("/start/0", headers=headers)
             self.assertEqual(response.get_data(as_text=True), "true")
-            load.assert_called_once_with()
+            load.assert_called_once_with(strict=True)
             self.assertEqual(thread.call_args.kwargs["args"], (saved_state,))
             self.assertEqual(
                 [task.type for task in saved_state["tasks"]],
@@ -127,7 +127,7 @@ class ProcessControlTests(unittest.TestCase):
             (state,) = thread.call_args.kwargs["args"]
             self.assertEqual(state["tasks"], [])
             self.assertEqual(state["operators"], {"operator": "saved-mood"})
-            self.assertEqual(thread.call_args.kwargs.get("kwargs", {}), {})
+            self.assertEqual(thread.call_args.kwargs["kwargs"], {"start_type": "1"})
 
     def test_route_requires_token_and_intent_header(self):
         app = Flask(__name__)

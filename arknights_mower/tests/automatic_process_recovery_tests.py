@@ -443,7 +443,7 @@ def test_failed_ordinary_automatic_thread_start_does_not_create_recovery(
     worker.start.side_effect = OSError("temporary thread limit")
     monkeypatch.setattr(offline.server, "Thread", Mock(return_value=worker))
     monkeypatch.setattr(offline.server, "get_path", lambda value: tmp_path)
-    monkeypatch.setattr(offline.server, "load_state", lambda: {})
+    monkeypatch.setattr(offline.server, "load_state", Mock(return_value=None))
     monkeypatch.setattr(offline.server.resource_update, "running", lambda: False)
     intent = Mock()
     monkeypatch.setattr(instance_supervisor, "task_intent", intent)
