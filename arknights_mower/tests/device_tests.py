@@ -719,7 +719,9 @@ def test_mumu_launcher_short_name_is_accepted(mumu_desktop, app):
         "unknown",
     ],
 )
-def test_mumu_conflicting_fullscreen_window_blocks_restore(mumu_desktop, change):
+def test_mumu_conflicting_fullscreen_window_blocks_restore(
+    mumu_desktop, change, caplog
+):
     device, state = mumu_desktop
     game = f"{device.game_package}/{config.APP_ACTIVITY_NAME}"
     state.processes = f"u0_a40 333 1 S {device.game_package}\n".encode()
@@ -756,9 +758,12 @@ def test_mumu_conflicting_fullscreen_window_blocks_restore(mumu_desktop, change)
 
     device.client.run.side_effect = respond
     error = "前台信息已变化" if change == "during_ps" else "窗口获得焦点超时"
+    caplog.set_level("DEBUG", logger="arknights_mower.utils.log")
     with pytest.raises(DeviceRecoveryError, match=error):
         device.check_current_focus()
     assert state.starts == []
+    (diagnostic,) = [m for m in caplog.messages if "ADB 焦点异常（RESTORE）" in m]
+    assert "mTopFullscreenOpaqueWindowState=" in diagnostic
     assert any(
         c.args[0].startswith("ps -A") for c in device.client.run.call_args_list
     ) is (change == "during_ps")

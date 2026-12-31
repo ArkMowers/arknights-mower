@@ -52,6 +52,13 @@ class FakeADBServer:
             def recv_all(self):
                 return b""
 
+            def sendall(self, data):
+                assert self.command.startswith("exec:while read ")
+                self.reply = b"mCurrentFocus=null\nmower-focus:" + data
+
+            def recv(self, size):
+                return self.reply
+
             def close(self):
                 self.closed = True
 
@@ -106,6 +113,14 @@ class ADBInputDeliveryTests(unittest.TestCase):
                             operation(device)
                         self.assertIs(repeated.exception, failure)
                         self.assertEqual(server.sent.count(f"exec:{command}"), 1)
+                        self.assertTrue(
+                            all(
+                                stream.closed
+                                for stream in server.sockets
+                                if not stream.command.startswith("exec:while read ")
+                            )
+                        )
+                        client.close()
                         self.assertTrue(all(stream.closed for stream in server.sockets))
 
     def test_unknown_and_mutating_services_do_not_retry_after_ack_timeout(self):

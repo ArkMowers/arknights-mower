@@ -174,14 +174,13 @@ class Session:
         self.sock.send(b"SEND" + struct.pack("<I", len(request)) + request)
         buf = bytearray(65536 + 8)
         buf[0:4] = b"DATA"
-        idx = 0
-        while idx < len(target):
-            content = target[idx : idx + 65536]
-            content_len = len(content)
-            idx += content_len
-            buf[4:8] = struct.pack("<I", content_len)
-            buf[8 : 8 + content_len] = content
-            self.sock.sendall(bytes(buf[0 : 8 + content_len]))
+        packet = memoryview(buf)
+        source = memoryview(target)
+        for offset in range(0, len(source), 65536):
+            content = source[offset : offset + 65536]
+            struct.pack_into("<I", buf, 4, len(content))
+            packet[8 : 8 + len(content)] = content
+            self.sock.sendall(packet[: 8 + len(content)])
         if mtime is None:
             mtime = int(time.time())
         self.sock.send(b"DONE" + struct.pack("<I", mtime))

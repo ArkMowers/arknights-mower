@@ -5,6 +5,10 @@ import socket
 from threading import Lock
 
 from arknights_mower.utils.device.io_budget import io_timeout
+from arknights_mower.utils.device.manager_io import (
+    MAX_COMMAND_OUTPUT,
+    CommandOutputLimit,
+)
 from arknights_mower.utils.log import logger
 
 
@@ -59,36 +63,33 @@ class Socket:
                 sock.close()
 
     def recv_all(self, chunklen: int = 65536) -> bytes:
-        data = []
-        buf = bytearray(chunklen)
-        view = memoryview(buf)
-        pos = 0
-        while True:
-            if pos >= chunklen:
-                data.append(buf)
-                buf = bytearray(chunklen)
-                view = memoryview(buf)
-                pos = 0
-            rcvlen = self.recv_into(view, len(view))
-            if rcvlen == 0:
-                break
-            view = view[rcvlen:]
-            pos += rcvlen
-        data.append(buf[:pos])
-        return b"".join(data)
+        # 短命令通常一次读完，收到第二段才分配拼接缓冲区。
+        block = min(chunklen, 4096)
+        first = self.recv(min(block, MAX_COMMAND_OUTPUT))
+        if not first:
+            return first
+        data = None
+        size = len(first)
+        while chunk := self.recv(
+            min(block if size < block else chunklen, MAX_COMMAND_OUTPUT + 1 - size)
+        ):
+            size += len(chunk)
+            if size > MAX_COMMAND_OUTPUT:
+                raise CommandOutputLimit("ADB 命令响应超过字节上限")
+            if data is None:
+                data = bytearray(first)
+            data.extend(chunk)
+        return first if data is None else bytes(data)
 
-    def recv_exactly(self, len: int) -> bytes:
-        buf = bytearray(len)
-        view = memoryview(buf)
+    def recv_exactly(self, size: int) -> bytes:
+        buf = bytearray(size)
         pos = 0
-        while pos < len:
-            rcvlen = self.recv_into(view, len - pos)
-            if rcvlen == 0:
-                break
-            view = view[rcvlen:]
-            pos += rcvlen
-        if pos != len:
-            raise ConnectionError("recv_exactly %d bytes failed" % len)
+        while pos < size:
+            target = memoryview(buf)[pos:] if pos else buf
+            received = self.recv_into(target, size - pos)
+            if not received:
+                raise ConnectionError("recv_exactly %d bytes failed" % size)
+            pos += received
         return bytes(buf)
 
     def recv_response(self) -> bytes:
@@ -104,9 +105,15 @@ class Socket:
         if result != b"OKAY":
             raise ConnectionError(self.recv_response())
 
+    def _connection(self) -> socket.socket:
+        sock = self.sock
+        if sock is None:
+            raise ConnectionError("ADB 连接已关闭")
+        sock.settimeout(io_timeout(self.timeout))
+        return sock
+
     def recv(self, len: int) -> bytes:
-        self.sock.settimeout(io_timeout(self.timeout))
-        data = self.sock.recv(len)
+        data = self._connection().recv(len)
         io_timeout(self.timeout)
         return data
 
@@ -114,19 +121,18 @@ class Socket:
         """send data to server"""
         return self.sendall(data)
 
-    def sendall(self, data: bytes) -> Socket:
+    def sendall(self, data: bytes | memoryview) -> Socket:
         """send data to server"""
         try:
-            self.sock.settimeout(io_timeout(self.timeout))
+            sock = self._connection()
         except Exception as exc:
             exc.input_not_sent = True
             raise
-        self.sock.sendall(data)
+        sock.sendall(data)
         io_timeout(self.timeout)
         return self
 
     def recv_into(self, buffer, nbytes: int) -> int:
-        self.sock.settimeout(io_timeout(self.timeout))
-        received = self.sock.recv_into(buffer, nbytes)
+        received = self._connection().recv_into(buffer, nbytes)
         io_timeout(self.timeout)
         return received

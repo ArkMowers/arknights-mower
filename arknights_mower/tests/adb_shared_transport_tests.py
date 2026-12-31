@@ -4,6 +4,7 @@ import io
 import os
 import shlex
 import socket
+import struct
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -28,6 +29,7 @@ from arknights_mower.utils.device.adb_client import socket as adb_socket
 from arknights_mower.utils.device.adb_client.server import SharedADBError
 from arknights_mower.utils.device.ldplayer_endpoint import LDPlayerEndpointResolver
 from arknights_mower.utils.device.maatouch import session as maatouch
+from arknights_mower.utils.device.manager_io import CommandOutputLimit
 from arknights_mower.utils.device.session_io import ProductionSessionADB
 from arknights_mower.utils.device.touch_backend import TouchFailure
 
@@ -87,6 +89,46 @@ def test_socket_session_retry_uses_fixed_shared_endpoint(monkeypatch):
     finally:
         connection.close()
     replacement.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("size", [0, 1, 4096, 65536, 65537, 131072, 131073])
+def test_direct_reply_survives_fragmentation_and_obeys_limit(monkeypatch, size):
+    payload = bytes(range(256)) * 513
+    source = io.BytesIO(payload[:size])
+    raw = Mock()
+    raw.recv.side_effect = lambda count: source.read(min(1009, count))
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **kw: raw)
+    monkeypatch.setattr(adb_socket, "MAX_COMMAND_OUTPUT", 131072)
+    with adb_socket.Socket(SHARED_ADDRESS, 5) as stream:
+        if size > 131072:
+            with pytest.raises(CommandOutputLimit):
+                stream.recv_all()
+        else:
+            output = stream.recv_all()
+            assert type(output) is bytes and output == payload[:size]
+    raw.close.assert_called_once()
+
+
+@pytest.mark.parametrize("size", [0, 1, 65535, 65536, 65537, 131075])
+def test_push_sends_exact_sync_packets_including_the_last_block(monkeypatch, size):
+    content = bytes(range(251)) * 523
+    packets = []
+    transport = Mock()
+    transport.send.side_effect = lambda data: packets.append(bytes(data)) or transport
+    transport.sendall.side_effect = lambda data: packets.append(bytes(data))
+    transport.recv_exactly.return_value = b"OKAY\x00\x00\x00\x00"
+    monkeypatch.setattr(session, "Socket", lambda *args: transport)
+    with session.Session() as handle:
+        handle.push("/tmp/test", content[:size], mtime=42)
+    assert packets[0] == b"0005sync:"
+    assert packets[1] == b"SEND\x0f\x00\x00\x00/tmp/test,33261"
+    assert packets[-1] == b"DONE\x2a\x00\x00\x00"
+    blocks = packets[2:-1]
+    assert len(blocks) == (size + 65535) // 65536
+    for block in blocks:
+        assert block[:4] == b"DATA"
+        assert struct.unpack_from("<I", block, 4)[0] == len(block) - 8 <= 65536
+    assert b"".join(block[8:] for block in blocks) == content[:size]
 
 
 def test_raw_capture_socket_uses_shared_server_and_pinned_target(monkeypatch):
