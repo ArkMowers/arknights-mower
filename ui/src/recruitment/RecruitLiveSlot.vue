@@ -74,7 +74,7 @@ const partial = computed(
 )
 const tags = computed(() =>
   predicting.value
-    ? props.row.selected
+    ? selected.value
     : props.row.canStart || partial.value || refreshing.value
       ? props.row.tags
       : null

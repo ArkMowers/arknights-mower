@@ -47,7 +47,7 @@ onBeforeUnmount(() => {
 
 const board = computed(() =>
   currentSlots(props, props.manualItems).map(
-    ({ slot, source: row, snapshot, pending, tags, selected, minutes }) => {
+    ({ slot, source: row, snapshot, pending, tags, selected, minutes, forecast }) => {
       const rawState = Object.hasOwn(slotStates, row.state) ? row.state : 'unknown'
       const state = slotStates[rawState]
       const queued = pending?.status === 'queued'
@@ -58,7 +58,7 @@ const board = computed(() =>
       const durationText =
         Number.isInteger(minutes) && minutes > 0 ? formatSlotDuration(minutes) : ''
       const poolAnalysis =
-        queued || (rawState === 'locked' && !pending)
+        queued || forecast || (rawState === 'locked' && !pending)
           ? null
           : analyzeSlotPool(snapshot, props.poolRoster)
 
@@ -71,7 +71,7 @@ const board = computed(() =>
         bookmark: pending ? (queued ? '等待执行' : '选择标签') : '',
         durationText,
         tags,
-        selectedTags: selected ?? [],
+        displayTags: selected ?? forecast?.selected_tags ?? [],
         lastResult,
         source: row,
         poolAnalysis
@@ -88,7 +88,7 @@ function slotTags(row) {
     row.queued ||
     (!row.bookmark && (row.rawState === 'recruiting' || row.rawState === 'completed'))
   ) {
-    return row.selectedTags.map((name) => ({ name, pick: true, rare: isRareTag(name) }))
+    return row.displayTags.map((name) => ({ name, pick: true, rare: isRareTag(name) }))
   }
   if (row.rawState === 'locked' && !row.bookmark) return []
   // 有最佳组合时，组合外的标签用浅色字；没有可计算的组合时全部标签正常显示。

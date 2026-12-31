@@ -2,6 +2,7 @@
 
 import re
 import sqlite3
+from datetime import timedelta
 from time import monotonic, time
 
 import cv2
@@ -258,16 +259,22 @@ def _hire(solver, item, tags):
 def _check_slot(solver, item):
     """核对指定公招位。仅在收取请求看到完成按钮时收取，空位只读取标签。"""
     slot = item["slot"]
-    missing_timer = False
     tags = None
     if _locate(solver, "recruit/job_requirements"):
-        missing_timer = solver._observe_recruiting_slot() is None
+        remaining = solver._observe_recruiting_slot()
+        result = (
+            f"正在招募，剩余 {timedelta(seconds=remaining)}"
+            if remaining is not None
+            else None
+        )
     elif _locate(solver, "recruit/recruit_lock"):
         solver._record("observe_slot", slot, "locked")
+        result = "未解锁"
     elif done := _locate(solver, "recruit/recruit_done"):
         if item["action"] == "collect":
             return _collect(solver, item, done)
         solver._record("observe_slot", slot, "completed")
+        result = "招募完成，等待收取"
     elif button := _locate(solver, "recruit/begin_recruit"):
         solver.ticket_number = solver.get_ticket_number()
         solver._record(
@@ -287,6 +294,7 @@ def _check_slot(solver, item):
                 "recognition_failed", slot, "tags", "tag_region_selected_or_unreadable"
             )
             raise
+        result = "空闲，标签为" + "、".join(tags)
     else:
         raise Conflict("未能识别公招位状态")
     # 只有确认公招位已不空闲，或完整读到了另一组标签，才移除旧的待选记录。
@@ -295,7 +303,7 @@ def _check_slot(solver, item):
             recruitment_manual.mark_stale(item["entry_id"], "slot_state_changed")
         elif set(tags) != set(item["original"]):
             recruitment_manual.mark_stale(item["entry_id"], "tag_group_changed")
-    if missing_timer:
+    if result is None:
         raise Conflict("未能识别剩余时间")
     if tags is not None:
         solver.back()
@@ -304,6 +312,9 @@ def _check_slot(solver, item):
     if item["action"] == "collect":
         # 只更新观察结果。上次的收取请求不能留给下一轮招募。
         return "skipped"
+    logger.info(
+        "手动检查%s号公招位：%s", slot, result, extra={"log_group": "recruitment"}
+    )
 
 
 def _execute(solver, item):

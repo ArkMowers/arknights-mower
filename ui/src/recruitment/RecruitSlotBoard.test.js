@@ -3,6 +3,7 @@ import { renderToString } from 'vue/server-renderer'
 import { describe, expect, it } from 'vitest'
 import RecruitCommandBar from './RecruitCommandBar.vue'
 import RecruitQuickChoice from './RecruitQuickChoice.vue'
+import { currentSlots, liveState } from './liveSlots'
 import RecruitSlotBoard, { slotTiming } from './RecruitSlotBoard.vue'
 
 const render = (props = {}) =>
@@ -310,6 +311,34 @@ describe('公招位', () => {
       await renderToString(createSSRApp(RecruitCommandBar, { overview: { slots: boardRows() } }))
     )
     expect(html).toMatch(/<span class="live__state"[^>]*>招募完成<\/span>/)
+  })
+
+  it('跨次运行的倒计时匹配时，公招位和详情直接显示头像预测所用的标签', async () => {
+    const now = Date.now() / 1000
+    const overview = {
+      slots: [
+        slotRow({
+          state: 'recruiting',
+          observed_finish_at: now + 13726,
+          link_status: 'recovered_unverified',
+          forecast: { selected_tags: ['生存', '远程位'], duration_minutes: 540 }
+        })
+      ]
+    }
+    const row = liveState(currentSlots(overview, [])[0], null, now)
+    expect(row.selected).toBeNull()
+    expect(row.canStart).toBe(false)
+    const card = clean(await renderToString(createSSRApp(RecruitCommandBar, { overview })))
+    const detail = clean(await renderToString(createSSRApp(RecruitQuickChoice, { row })))
+    for (const html of [card, detail]) {
+      expect(html).toMatch(/>生存<.*>远程位</)
+      expect(html).toContain('杰西卡')
+      expect(html).not.toMatch(/上次选择|>候选<|确认招募/)
+    }
+    expect(detail).toContain('月禾')
+    const [summary] = slotRows(clean(await render(overview)))
+    expect(summary).toMatch(/生存.*远程位/)
+    expect(summary).not.toMatch(/上次选择|保底|导入公招计算/)
   })
 
   it('按公招位顺序列出状态、标签、保底和候选头像', async () => {

@@ -58,7 +58,7 @@ const valid = computed(() =>
     ? !!bestCombinationForTags(pending.value.combinations, chosen.value) && !!result.value
     : !chosen.value.length || !!result.value
 )
-const readTags = computed(() => (props.row.preview?.refresh ? tags.value : props.row.selected))
+const readTags = computed(() => (props.row.preview?.refresh ? tags.value : props.row.forecastTags))
 const operators = computed(() => {
   if (!editing.value) {
     if (

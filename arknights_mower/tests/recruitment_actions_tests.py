@@ -115,10 +115,11 @@ def test_check_blocks_only_its_slot_until_withdrawn(web, data):
     ],
 )
 def test_check_only_reads_requested_slot(
-    income_db, monkeypatch, slot, tickets, readable
+    income_db, monkeypatch, caplog, slot, tickets, readable
 ):
     from arknights_mower.solvers import recruit
 
+    caplog.set_level("INFO", logger=executor.logger.name)
     recorder = RecruitmentRecorder()
     solver = Mock()
     solver.scene.side_effect = lambda: (
@@ -172,6 +173,24 @@ def test_check_only_reads_requested_slot(
     if slot == 1:
         assert bool(after["slots"][0]["tags"]) == bool(tickets and readable)
     assert bool(after["errors"]) == (not readable or not tickets)
+    checks = [
+        record
+        for record in caplog.records
+        if record.levelname == "INFO" and record.getMessage().startswith("手动检查")
+    ]
+    if readable and tickets:
+        results = [
+            "空闲，标签为近战位、远程位、医疗干员、输出、生存",
+            "正在招募，剩余 0:58:20",
+            "招募完成，等待收取",
+            "未解锁",
+        ]
+        assert [record.getMessage() for record in checks] == [
+            f"手动检查{slot}号公招位：{results[slot - 1]}"
+        ]
+        assert checks[0].log_group == "recruitment"
+    else:
+        assert not checks
     solver._observe_refresh_stock.assert_called_once()
     if slot == 1 and tickets:
         solver.tap.assert_called_once_with((100, 100))
@@ -573,6 +592,7 @@ def test_check_reconciles_unsubmitted_manual_choice(data, monkeypatch, observed,
         manual.choose(item["id"], ["输出"])
     solver = Mock()
     solver.scene.return_value = executor.Scene.RECRUIT_MAIN
+    solver._observe_recruiting_slot.return_value = 13726
     solver.get_ticket_number.return_value = 3
     solver._tag_observations = None
     solver._record.side_effect = lambda method, *args, **kwargs: getattr(data, method)(

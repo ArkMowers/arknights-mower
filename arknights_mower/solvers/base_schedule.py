@@ -28678,6 +28678,7 @@ class BaseSchedulerSolver(
         ] is None or datetime.now() > self.last_execution["recruit"] + timedelta(
             hours=config.conf.recruit_gap
         ):
+            logger.info("开始定时公开招募", extra={"log_group": "recruitment"})
             RecruitSolver(self.device, self.recog).run()
 
             self.last_execution["recruit"] = datetime.now()

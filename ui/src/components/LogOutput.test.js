@@ -3218,6 +3218,29 @@ describe('running log output', () => {
     expect(page.rows()[3].props['data-log-source']).toBe(lines[3].text)
   })
 
+  it('精简日志分别展示手动检查、定时公招和跳过三星招募的依据', () => {
+    const messages = [
+      '手动检查1号公招位：正在招募，剩余 3:48:46',
+      '开始定时公开招募',
+      '2号招募位：识别标签：治疗',
+      '2号招募位：招募券34张，低于三星招募阈值40张，本次跳过'
+    ]
+    const lines = messages.map((message, index) => ({
+      id: index + 1,
+      text: `15:09:0${index} INFO ${message}`,
+      group: 'recruitment'
+    }))
+    const page = mount({ lines, concise: true })
+    expect(
+      page
+        .rows()
+        .filter((row) => !hasClass(row, 'log-line--source-only'))
+        .map(visibleText)
+    ).toEqual([expect.stringContaining(messages[0]), expect.stringContaining(messages[1])])
+    const summary = page.all().find((entry) => hasClass(entry, 'log-recruit-slot'))
+    expect(visibleText(summary)).toContain('2号公招位 · 招募券34张，低于三星阈值40张，跳过')
+  })
+
   it('summarizes explicit recruitment slots and folds only their routine observations', async () => {
     const parent = { type: 'recruitment-slot', id: 'slot-1', slot: 1 }
     const lines = [
@@ -3237,7 +3260,7 @@ describe('running log output', () => {
     const folded = () => page.rows().map((row) => Boolean(hasClass(row, 'log-line--source-only')))
 
     expect(visibleText(summary())).toContain('1号公招位 · 获得 克洛丝')
-    expect(visibleText(summary())).toContain(' · 招募券不足，跳过')
+    expect(visibleText(summary())).toContain(' · 招募券30张，低于三星阈值40张，跳过')
     expect(visibleText(summary())).not.toContain('芬')
     expect(folded()).toEqual([false, true, true, true, true, false, false, true, false])
     expect(page.rows().map((row) => row.props['data-log-source'])).toEqual(
@@ -3272,7 +3295,7 @@ describe('running log output', () => {
     const summaries = page.all().filter((entry) => hasClass(entry, 'log-recruit-slot'))
     expect(summaries.map(headingText)).toEqual(['1号公招位', '1号公招位', '2号公招位'])
     expect(summaries.map(visibleText)).toEqual([
-      expect.stringContaining('获得 克洛丝 · 招募券不足，跳过'),
+      expect.stringContaining('获得 克洛丝 · 招募券30张，低于三星阈值40张，跳过'),
       expect.stringContaining('获得 米格鲁 · 已开始招募'),
       expect.stringContaining('获得 芬')
     ])

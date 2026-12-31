@@ -22,6 +22,10 @@ export function currentSlots(overview, manualItems) {
       ? snapshot.selected_tags.filter((t) => typeof t === 'string' && t).slice(0, 3)
       : null
     const status = pending?.status ?? (source.collected ? 'available' : source.state)
+    const forecast =
+      status === 'recruiting' && source.link_status === 'recovered_unverified' && !selected
+        ? source.forecast
+        : null
     // 相同公招位在换标签、开始招募或切换账号后不能沿用上一次的操作。
     const key = JSON.stringify([
       slot,
@@ -42,6 +46,7 @@ export function currentSlots(overview, manualItems) {
       snapshot,
       tags,
       selected,
+      forecast,
       pending,
       minutes: snapshot.duration_minutes,
       // 直接招募和刷新都要核对一整组标签。手动选择使用已保存的组合。
@@ -81,10 +86,6 @@ export function liveState(row, preview, now, failure) {
       (row.status === 'recruiting' && timing.progress === null))
   const selected = preview?.hire?.tags ?? row.selected
   const minutes = preview?.hire?.minutes ?? row.minutes
-  const forecast =
-    row.status === 'recruiting' && row.source.link_status === 'recovered_unverified' && !selected
-      ? row.source.forecast
-      : null
   return {
     ...row,
     timing,
@@ -104,8 +105,8 @@ export function liveState(row, preview, now, failure) {
     preview,
     selected,
     minutes,
-    forecastTags: selected ?? forecast?.selected_tags ?? null,
-    forecastMinutes: minutes ?? forecast?.duration_minutes
+    forecastTags: selected ?? row.forecast?.selected_tags ?? null,
+    forecastMinutes: minutes ?? row.forecast?.duration_minutes
   }
 }
 

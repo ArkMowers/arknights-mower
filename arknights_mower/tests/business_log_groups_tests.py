@@ -87,6 +87,9 @@ def test_recruit_forecast_keeps_the_interval_and_execution_record(
     assert solver.last_execution["recruit"] == NOW
     assert solver.tasks == pending
     assert pending[0].time == deadline
+    starts = matching(caplog, "开始定时公开招募")
+    assert len(starts) == 1
+    assert live(starts[0])["group"] == "recruitment"
     records = matching(caplog, "下一次公开招募执行时间在3.0小时之后")
     assert len(records) == 1
     assert live(records[0])["group"] == "recruitment"
