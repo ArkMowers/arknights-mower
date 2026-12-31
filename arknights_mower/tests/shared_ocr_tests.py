@@ -1185,10 +1185,16 @@ def test_endpoint_reader_does_not_mask_coordinator_failure(tmp_path, monkeypatch
     endpoint.write_text("{}", encoding="utf-8")
     with endpoint.open("rb") as reader:
 
-        def fail_generation(*args):
-            # Release the real read handle when cleanup retries the first unlink.
+        def fail_generation(listener, *args):
+            def release_reader(_):
+                reader.close()
+                assert listener.fileno() == -1
+                with pytest.raises(RuntimeError):
+                    with runtime.supervision_lock(tmp_path / "service", timeout=0):
+                        pytest.fail("another service can replace the endpoint")
+
             clock = SimpleNamespace(
-                monotonic=time.monotonic, sleep=lambda _: reader.close(), time=time.time
+                monotonic=time.monotonic, sleep=release_reader, time=time.time
             )
             monkeypatch.setattr(runtime, "time", clock)
             raise RuntimeError("worker startup failed")
@@ -1198,6 +1204,28 @@ def test_endpoint_reader_does_not_mask_coordinator_failure(tmp_path, monkeypatch
             ocr_service.serve(tmp_path, state_directory=state)
         assert reader.closed
     assert not endpoint.exists()
+    assert not list((state / "instances").glob("*.json"))
+
+
+def test_registration_cleanup_allows_the_next_service_to_start(tmp_path, monkeypatch):
+    state = tmp_path / "updates"
+    endpoint = endpoint_path(tmp_path)
+    unlink = runtime.unlink_with_retry
+
+    def publish_endpoint(*args):
+        runtime.write_json(endpoint, {"token": "old"})
+
+    def cleanup(path):
+        if path.parent == state / "instances":
+            assert not endpoint.exists()
+            with runtime.supervision_lock(tmp_path / "service", timeout=0):
+                runtime.write_json(endpoint, {"token": "new"})
+        unlink(path)
+
+    monkeypatch.setattr(ocr_service, "_generation", publish_endpoint)
+    monkeypatch.setattr(runtime, "unlink_with_retry", cleanup)
+    ocr_service.serve(tmp_path, state_directory=state)
+    assert read_endpoint(tmp_path) == {"token": "new"}
     assert not list((state / "instances").glob("*.json"))
 
 
@@ -1216,6 +1244,29 @@ def test_coordinator_failure_logs_traceback_and_exits_without_gui_exception(
     assert exited.value.code == 1
     assert "Traceback" in messages[0]
     assert "PermissionError: registration still locked" in messages[0]
+
+
+@pytest.mark.parametrize("stderr_available", [True, False])
+def test_coordinator_exits_even_if_logging_fails(monkeypatch, stderr_available):
+    from io import StringIO
+
+    def fail(directory):
+        raise PermissionError("registration still locked")
+
+    def fail_log(message):
+        raise RuntimeError("cannot start log listener")
+
+    stream = StringIO()
+    if not stderr_available:
+        stream.close()
+    monkeypatch.setattr(ocr_service.sys, "stderr", stream)
+    monkeypatch.setattr(ocr_service, "serve", fail)
+    monkeypatch.setattr(ocr_service, "_log", fail_log)
+    with pytest.raises(SystemExit) as exited:
+        ocr_service.main()
+    assert exited.value.code == 1
+    if stderr_available:
+        assert "PermissionError: registration still locked" in stream.getvalue()
 
 
 def test_startup_failure_writes_reason_to_service_log(tmp_path, monkeypatch):

@@ -8,6 +8,7 @@ import secrets
 import socket
 import sys
 import traceback
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
@@ -386,7 +387,10 @@ def serve(
     prepare_directory(directory)
     if registration_timeout is None:
         registration_timeout = _registration_timeout()
-    with runtime.supervision_lock(directory / "service", timeout=0):
+    with (
+        ExitStack() as cleanup,
+        runtime.supervision_lock(directory / "service", timeout=0),
+    ):
         state = (
             Path(state_directory)
             if state_directory is not None
@@ -395,31 +399,29 @@ def serve(
         registration = _register(
             "ocr-service", state, directory / "model", registration_timeout
         )
-        try:
-            _coordinate(directory, registration, idle_timeout, factory, max_requests)
-        finally:
-            registration.close()
+        # 每个协调进程有独立的登记 ID，释放服务锁后再清理，避免阻塞下次启动。
+        cleanup.callback(registration.close)
+        _coordinate(directory, registration, idle_timeout, factory, max_requests)
 
 
 def _coordinate(directory, registration, idle_timeout, factory, max_requests):
     endpoint = directory / "endpoint.json"
-    with socket.socket() as listener:
+    with ExitStack() as cleanup, socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(BACKLOG)
         token = secrets.token_hex(32)
-        try:
-            _generation(
-                listener,
-                token,
-                directory,
-                endpoint,
-                registration,
-                idle_timeout,
-                factory,
-                max_requests,
-            )
-        finally:
-            runtime.unlink_with_retry(endpoint)
+        # 先关闭监听，避免客户端在重试删除端点时连上已停止服务的端口。
+        cleanup.callback(runtime.unlink_with_retry, endpoint)
+        _generation(
+            listener,
+            token,
+            directory,
+            endpoint,
+            registration,
+            idle_timeout,
+            factory,
+            max_requests,
+        )
 
 
 def _send_control(control, message):
@@ -655,9 +657,14 @@ def main():
     mp.freeze_support()
     try:
         serve(sys.argv[-1])
-    except Exception:
+    except Exception as exc:
         # 桌面包的未处理异常会等待用户关闭弹窗，导致更新一直等不到进程退出。
-        _log("共享 OCR 协调进程异常退出：" + traceback.format_exc())
+        try:
+            _log("共享 OCR 协调进程异常退出：" + traceback.format_exc())
+        except Exception:
+            # 日志线程启动失败时，仍可直接写入启动器重定向的服务日志。
+            with suppress(Exception):
+                traceback.print_exception(exc)
         raise SystemExit(1) from None
 
 
