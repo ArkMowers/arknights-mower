@@ -241,7 +241,9 @@ def test_update_route_checkpoints_retained_tasks_and_keeps_mode_on_failure(
     configure_simulate(offline, monkeypatch, observed_scheduler)
     if checkpoint_failure:
         monkeypatch.setattr(offline.record, "save_current_state", lambda: False)
-        with pytest.raises(RuntimeError, match="更新重规划后的状态暂未保存"):
+        with pytest.raises(
+            crash_recovery.SnapshotRestoreError, match="更新重规划后的状态暂未保存"
+        ):
             offline.main.simulate(saved)
         assert crash_recovery.pending_start_type() == "3"
         assert [

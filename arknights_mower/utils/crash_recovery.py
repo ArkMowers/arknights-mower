@@ -18,6 +18,10 @@ WORKER_RECOVERY_LIMIT = 3
 WORKER_FAILURE_WINDOW = timedelta(minutes=15)
 
 
+class SnapshotRestoreError(RuntimeError):
+    """启动时未能完整恢复缓存，重新读档前不能派发任务。"""
+
+
 def notice_path():
     directory = os.environ.get("MOWER_SUPERVISOR_DIRECTORY")
     return Path(directory) / "recovery.json" if directory else None
@@ -281,7 +285,7 @@ def checkpoint_reset(scheduler):
             runtime.write_json(path, raw, sync=True)
 
 
-def checkpoint_start(scheduler):
+def checkpoint_start(scheduler, *, observed=False):
     if pending_start_type() == "2":
         return checkpoint_reset(scheduler)
     if pending_start_type() not in ("1", "3"):
@@ -290,13 +294,13 @@ def checkpoint_start(scheduler):
 
     scheduler._state_restore_complete = True
     try:
-        if not save_current_state():
+        if not observed and not save_current_state():
             message = (
                 "更新重规划后的状态暂未保存，保留重要任务和所选启动方式等待重试"
                 if pending_start_type() == "3"
                 else "清空任务后的状态暂未保存，保留所选启动方式等待重试"
             )
-            raise RuntimeError(message)
+            raise SnapshotRestoreError(message)
         with _lock:
             path = notice_path()
             raw = runtime.read_json(path) if path is not None else None

@@ -2644,21 +2644,66 @@ def _valid_preparation_serial(serial):
     )
 
 
-def _run_mower_worker(saved_state, preparation_serial=None):
-    """Recover failed workers through the existing saved-task boundary."""
+def _run_with_snapshot_recovery(saved_state, start_type, preparation_serial):
+    """用同一工作线程接续已受理的启动。None 表示读取失败，空字典表示首次启动。"""
     from arknights_mower.__main__ import main
+    from arknights_mower.utils import crash_recovery
+    from arknights_mower.utils.csleep import MowerExit
+    from arknights_mower.utils.email import send_message
+
+    attempts = 0
+    while True:
+        if saved_state is not None:
+            try:
+                if preparation_serial is None:
+                    return main(saved_state)
+                return main(saved_state, preparation_serial=preparation_serial)
+            except crash_recovery.SnapshotRestoreError:
+                # main 已释放设备会话，一次性准备授权不能跨会话重用。
+                preparation_serial = None
+                saved_state = None
+                logger.exception("未能完整恢复运行缓存，将重新读取原存档")
+
+        if config.stop_mower.is_set() or shutdown.closing or crash_recovery.cancelled():
+            raise MowerExit
+        if attempts == 0:
+            try:
+                send_message(
+                    "未能完整读取或恢复运行缓存，正在后台自动重试。"
+                    "请检查数据库占用、文件权限和备份。点击停止可取消重试。"
+                    "仅在确认放弃待办时选择「缓存清零重启」。",
+                    subject="Mower 启动等待运行缓存恢复",
+                    level="ERROR",
+                )
+            except Exception:
+                logger.exception("发送启动重试通知失败")
+        delays = crash_recovery.RETRY_DELAYS
+        delay = delays[min(attempts, len(delays) - 1)]
+        attempts += 1
+        logger.warning("等待运行缓存恢复，%g 秒后自动重试启动", delay)
+        if (
+            config.stop_mower.wait(delay)
+            or shutdown.closing
+            or crash_recovery.cancelled()
+        ):
+            raise MowerExit
+        saved_state = _read_start_state(start_type)
+        if config.stop_mower.is_set() or shutdown.closing or crash_recovery.cancelled():
+            raise MowerExit
+        if saved_state is not None:
+            logger.info("运行缓存已可读取，按原启动方式继续")
+
+
+def _run_mower_worker(saved_state, preparation_serial=None, *, start_type="0"):
+    """Recover failed workers through the existing saved-task boundary."""
     from arknights_mower.utils import crash_recovery
     from arknights_mower.utils.csleep import MowerExit
     from arknights_mower.utils.news_checker import MaintenanceInfo
 
     try:
-        if preparation_serial is None:
-            result = main(saved_state)
-        else:
-            result = main(
-                saved_state,
-                preparation_serial=preparation_serial,
-            )
+        result = _run_with_snapshot_recovery(
+            saved_state, start_type, preparation_serial
+        )
         if isinstance(result, MaintenanceInfo):
             # main has already saved the queue and closed the device session.
             # Serialize this handoff with explicit stop/cancel and timer changes.
@@ -2731,7 +2776,7 @@ def _run_mower_worker(saved_state, preparation_serial=None):
             logger.exception("发送工作线程故障通知失败")
     finally:
         round_stop.cancel()
-        if saved_state.get("_process_crash_recovery"):
+        if saved_state and saved_state.get("_process_crash_recovery"):
             from arknights_mower.utils import crash_recovery
 
             crash_recovery.failed()
@@ -2740,7 +2785,6 @@ def _run_mower_worker(saved_state, preparation_serial=None):
 def _start_mower(
     start_type, preparation_serial=None, *, recovery_state=None, automatic=False
 ):
-    global mower_thread
     from arknights_mower.utils import crash_recovery
     from arknights_mower.utils.instance_supervisor import task_intent
 
@@ -2799,62 +2843,81 @@ def _start_mower(
         config.keep_game_on_stop.clear()
         config.stop_mower.clear()
         round_stop.cancel()
-        if recovery_state is not None:
-            saved_state = recovery_state
-        elif start_type == "2":
-            saved_state = {}
-        else:
-            try:
-                saved_state = load_state(strict=True) or {}
-            except Exception as exc:
-                config.stop_mower.set()
-                if crash_recovery.is_memory_error(exc):
-                    raise
-                logger.exception(
-                    "无法完整读取运行缓存，本次未启动。请检查数据库占用和文件权限后重试。"
-                    "如需放弃待办并重新读取心情和位置，请选择「缓存清零重启」。",
-                    extra={"archive_screenshots": False},
-                )
-                return False
+        saved_state = _read_start_state(start_type, recovery_state)
+        return _launch_mower_worker(
+            saved_state,
+            start_type,
+            preparation_serial,
+            automatic,
+            recovery_state is not None,
+        )
+
+
+def _read_start_state(start_type, recovery_state=None):
+    """首次读取和重试都从原存档按同一启动方式准备任务。"""
+    from arknights_mower.utils import crash_recovery
+
+    try:
+        saved_state = (
+            recovery_state
+            if recovery_state is not None
+            else ({} if start_type == "2" else (load_state(strict=True) or {}))
+        )
         if start_type == "1" and saved_state:
             saved_state["tasks"] = []
         elif start_type == "3":
             from arknights_mower.utils.scheduler_task import replan_update_tasks
 
             saved_state = replan_update_tasks(saved_state)
-        mower_thread = Thread(
-            target=_run_mower_worker,
-            args=(saved_state,),
-            kwargs={"preparation_serial": preparation_serial}
-            if preparation_serial is not None
-            else {},
-            daemon=True,
-        )
-        # /task 路由（views/task.py）独立判定「mower 正在运行」，须与本模块同步
-        set_mower_thread(mower_thread)
-        log_stream.clear()
-        try:
-            if not automatic:
-                crash_recovery.request_resume(start_type)
-            task_intent(True, automatic=automatic)
-            if recovery_state is not None and not crash_recovery.status().get(
-                "automatic"
-            ):
-                raise RuntimeError("用户已停止任务，取消自动启动")
-            mower_thread.start()
-        except BaseException:
-            mower_thread = None
-            set_mower_thread(None)
-            config.stop_mower.set()
-            try:
-                wanted = automatic and crash_recovery.status().get("automatic", False)
-                task_intent(wanted, automatic=wanted)
-            except Exception:
-                logger.exception("记录任务停止意图失败，工作线程未启动")
+        return saved_state
+    except Exception as exc:
+        if recovery_state is not None or crash_recovery.is_memory_error(exc):
             raise
-        _cancel_scheduled_start()
+        logger.exception("运行缓存暂时无法读取，交由工作线程自动重试")
+        return None
 
-        return True
+
+def _launch_mower_worker(
+    saved_state, start_type, preparation_serial, automatic, recovering
+):
+    global mower_thread
+    from arknights_mower.utils import crash_recovery
+    from arknights_mower.utils.instance_supervisor import task_intent
+
+    worker_options = {}
+    if start_type in ("1", "3"):
+        worker_options["start_type"] = start_type
+    if preparation_serial is not None:
+        worker_options["preparation_serial"] = preparation_serial
+    mower_thread = Thread(
+        target=_run_mower_worker,
+        args=(saved_state,),
+        kwargs=worker_options,
+        daemon=True,
+    )
+    # /task 路由（views/task.py）独立判定「mower 正在运行」，须与本模块同步
+    set_mower_thread(mower_thread)
+    log_stream.clear()
+    try:
+        if not automatic:
+            crash_recovery.request_resume(start_type)
+        task_intent(True, automatic=automatic)
+        if recovering and not crash_recovery.status().get("automatic"):
+            raise RuntimeError("用户已停止任务，取消自动启动")
+        mower_thread.start()
+    except BaseException:
+        mower_thread = None
+        set_mower_thread(None)
+        config.stop_mower.set()
+        try:
+            wanted = automatic and crash_recovery.status().get("automatic", False)
+            task_intent(wanted, automatic=wanted)
+        except Exception:
+            logger.exception("记录任务停止意图失败，工作线程未启动")
+        raise
+    _cancel_scheduled_start()
+
+    return True
 
 
 @app.route("/crash-recovery/status")

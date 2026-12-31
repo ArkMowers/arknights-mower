@@ -631,7 +631,7 @@ def ordinary_start(offline, notice, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("mode", ["0", "1", "3"])
-def test_locked_snapshot_rejects_start_until_readable(
+def test_locked_snapshot_resumes_selected_mode_without_another_start(
     offline, observed_scheduler, ordinary_start, monkeypatch, mode
 ):
     solver = observed_scheduler
@@ -651,21 +651,29 @@ def test_locked_snapshot_rejects_start_until_readable(
             with offline.server.app.test_request_context(
                 headers={"token": "crash-test"}
             ):
-                assert offline.server.start(mode, automatic=automatic) == "false"
+                assert offline.server.start(mode, automatic=automatic) == "true"
         connection.rollback()
         assert (
             connection.execute("SELECT state FROM saved_state").fetchone()[0]
             == original
         )
-    assert "运行缓存" in log.exception.call_args.args[0]
-    ordinary_start.assert_not_called()
-    assert offline.server.mower_thread is None
-    assert config.stop_mower.is_set()
+    ordinary_start.return_value.start.assert_called_once()
+    ordinary_start.return_value.is_alive.return_value = True
+    assert not offline.server._start_mower(mode)
     if automatic:
         assert crash_recovery.pending_start_type() == "3"
-    assert offline.server._start_mower("0" if automatic else mode)
+    run = Mock()
+    monkeypatch.setattr(offline.main, "main", run)
+    notify = Mock()
+    monkeypatch.setattr("arknights_mower.utils.email.send_message", notify)
+    monkeypatch.setattr(config.stop_mower, "wait", Mock(return_value=False))
+    launch = ordinary_start.call_args.kwargs
+    launch["target"](*launch["args"], **launch.get("kwargs", {}))
+    run.assert_called_once()
+    notify.assert_called_once()
+    config.stop_mower.wait.assert_called_once_with(crash_recovery.RETRY_DELAYS[0])
     assert not config.stop_mower.is_set()
-    saved = ordinary_start.call_args.kwargs["args"][0]
+    saved = run.call_args.args[0]
     assert saved["task_count"] == solver.task_count
     if mode == "1":
         assert saved["tasks"] == []
@@ -679,19 +687,159 @@ def test_locked_snapshot_rejects_start_until_readable(
 @pytest.mark.parametrize(
     "blob", [b"broken", pickle.dumps({}), pickle.dumps({"tasks": []})]
 )
-def test_invalid_ordinary_snapshot_allows_explicit_reset(offline, ordinary_start, blob):
+def test_invalid_ordinary_snapshot_retries_until_stop_and_allows_reset(
+    offline, ordinary_start, blob, monkeypatch
+):
     with offline.record._conn() as connection:
         connection.execute("INSERT INTO saved_state VALUES ('now', ?)", (blob,))
         connection.commit()
     client = offline.server.app.test_client()
     headers = {"token": "crash-test"}
-    assert client.get("/start/0", headers=headers).data == b"false"
-    ordinary_start.assert_not_called()
+    assert client.get("/start/0", headers=headers).data == b"true"
+    run, notify = Mock(), Mock(side_effect=OSError("mail offline"))
+    monkeypatch.setattr(offline.main, "main", run)
+    monkeypatch.setattr("arknights_mower.utils.email.send_message", notify)
+    delays = []
+
+    def wait(delay):
+        delays.append(delay)
+        if len(delays) == 6:
+            offline.server._request_mower_stop()
+        return config.stop_mower.is_set()
+
+    monkeypatch.setattr(config.stop_mower, "wait", wait)
+    launch = ordinary_start.call_args.kwargs
+    launch["target"](*launch["args"], **launch.get("kwargs", {}))
+    assert delays == [2, 5, 15, 60, 300, 300]
+    notify.assert_called_once()
+    run.assert_not_called()
+    assert config.stop_mower.is_set()
     assert client.get("/start/2", headers=headers).data == b"true"
     assert ordinary_start.call_args.kwargs["args"] == ({},)
     with offline.record._conn() as connection:
         assert connection.execute("SELECT state FROM saved_state").fetchone()[0] == blob
     offline.io.assert_not_called()
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_single_http_start_owns_one_cancellable_worker_during_sqlite_lock(
+    offline, ordinary_start, observed_scheduler, monkeypatch, stop
+):
+    observed_scheduler.tasks = list(pending_tasks())
+    assert offline.record.save_current_state()
+    monkeypatch.setattr(offline.main, "base_scheduler", None)
+    monkeypatch.setattr(offline.server, "Thread", Thread)
+    monkeypatch.setattr(offline.main, "main", Mock())
+    monkeypatch.setattr("arknights_mower.utils.email.send_message", Mock())
+    monkeypatch.setattr(
+        offline.server, "_cancel_scheduled_start", Mock(return_value=True)
+    )
+    monkeypatch.setattr(offline.server, "_notify_update_host_of_stop", Mock())
+    monkeypatch.setattr(runtime, "record_task_stop", Mock())
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0))
+    waiting, release = Event(), Event()
+    wait_for_stop = config.stop_mower.wait
+
+    def wait(delay):
+        waiting.set()
+        return wait_for_stop(5) if stop else not release.wait(5)
+
+    monkeypatch.setattr(config.stop_mower, "wait", wait)
+    client = offline.server.app.test_client()
+    auth = {"token": "crash-test"}
+    with offline.record._conn() as db:
+        db.execute("BEGIN EXCLUSIVE")
+        assert client.get("/start/0", headers=auth).data == b"true"
+        worker = offline.server.mower_thread
+        try:
+            assert waiting.wait(5)
+            assert client.get("/status", headers=auth).json["status"] == "starting"
+            assert client.get("/start/0", headers=auth).data == b"false"
+            assert offline.server.mower_thread is worker
+            if stop:
+                assert client.get("/stop", headers=auth).status_code == 200
+                assert not worker.is_alive()
+        finally:
+            db.rollback()
+            release.set()
+            worker.join(5)
+    assert not worker.is_alive()
+    if stop:
+        offline.main.main.assert_not_called()
+    else:
+        offline.main.main.assert_called_once()
+        assert offline.main.main.call_args.args[0]["tasks"][0].run_order_original_roster
+    assert len(offline.record.load_state(strict=True)["tasks"]) == 2
+    offline.io.assert_not_called()
+
+
+@pytest.mark.parametrize("supervised", [False, True])
+def test_restore_failure_reloads_original_state_without_restarting_game(
+    offline, ordinary_start, monkeypatch, supervised
+):
+    if not supervised:
+        monkeypatch.delenv("MOWER_SUPERVISOR_DIRECTORY", raising=False)
+    scheduled, future = pending_tasks()
+    original = {"tasks": [scheduled, future]}
+    blob = pickle.dumps(original)
+    read = Mock(side_effect=lambda **kwargs: pickle.loads(blob))
+    monkeypatch.setattr(offline.server, "load_state", read)
+    wait = Mock(return_value=False)
+    monkeypatch.setattr(config.stop_mower, "wait", wait)
+    notify, restart = Mock(), Mock()
+    monkeypatch.setattr("arknights_mower.utils.email.send_message", notify)
+    monkeypatch.setattr(crash_recovery, "worker_failed", restart)
+    monkeypatch.setattr(offline.server, "_valid_preparation_serial", lambda _: True)
+    attempts = []
+
+    def start(saved, *, preparation_serial=None):
+        attempts.append((saved, preparation_serial))
+        if len(attempts) <= 4:
+            saved["tasks"].clear()
+            raise crash_recovery.SnapshotRestoreError("尚未完整恢复")
+
+    monkeypatch.setattr(offline.main, "main", start)
+    assert offline.server._start_mower("0", preparation_serial="offline")
+    launch = ordinary_start.call_args.kwargs
+    launch["target"](*launch["args"], **launch.get("kwargs", {}))
+    assert [serial for _, serial in attempts] == ["offline", None, None, None, None]
+    assert [call.args[0] for call in wait.call_args_list] == [2, 5, 15, 60]
+    restored = attempts[-1][0]["tasks"]
+    assert restored[0].run_order_original_roster == scheduled.run_order_original_roster
+    assert restored[1].time == future.time
+    assert read.call_count == 5
+    assert all(call.kwargs == {"strict": True} for call in read.call_args_list)
+    notify.assert_called_once()
+    restart.assert_not_called()
+    assert not config.stop_mower.is_set()
+
+
+@pytest.mark.parametrize("action", ["stop", "shutdown"])
+def test_stop_during_successful_snapshot_retry_prevents_start(
+    offline, ordinary_start, monkeypatch, action
+):
+    calls = []
+
+    def read(*, strict):
+        assert strict
+        calls.append("read")
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("locked")
+        if action == "stop":
+            offline.server._request_mower_stop()
+        else:
+            offline.server.shutdown.closing = True
+        return {"tasks": list(pending_tasks())}
+
+    monkeypatch.setattr(offline.server, "load_state", read)
+    monkeypatch.setattr(config.stop_mower, "wait", Mock(return_value=False))
+    monkeypatch.setattr(offline.main, "main", Mock())
+    monkeypatch.setattr("arknights_mower.utils.email.send_message", Mock())
+    assert offline.server._start_mower("0")
+    launch = ordinary_start.call_args.kwargs
+    launch["target"](*launch["args"], **launch.get("kwargs", {}))
+    assert calls == ["read", "read"]
+    offline.main.main.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["0", "1", "3"])
@@ -701,7 +849,7 @@ def test_partial_ordinary_restore_never_checkpoints_or_dispatches(
     solver = observed_scheduler
     solver.tasks = list(pending_tasks())
     saved = offline.record.current_state()
-    saved["operators"] = {"夕": SimpleNamespace(group="", mood=20)}
+    saved["maa_daily_completed"] = None
     assert offline.record.save_state_to_db(saved)
     with offline.record._conn() as connection:
         original = connection.execute("SELECT state FROM saved_state").fetchone()[0]
@@ -711,7 +859,7 @@ def test_partial_ordinary_restore_never_checkpoints_or_dispatches(
     solver.tasks = []
     boundary = Mock(side_effect=MowerExit)
     monkeypatch.setattr(offline.main, "refresh_resource_at_boundary", boundary)
-    with pytest.raises(AttributeError, match="time_stamp"):
+    with pytest.raises(crash_recovery.SnapshotRestoreError):
         offline.main.simulate(prepared)
     boundary.assert_not_called()
     assert not solver._state_restore_complete
@@ -780,7 +928,9 @@ def test_queue_reset_start_keeps_mode_until_its_first_checkpoint(
     configure_simulate(offline, monkeypatch, observed_scheduler)
     if checkpoint_failure:
         monkeypatch.setattr(offline.record, "save_current_state", lambda: False)
-        with pytest.raises(RuntimeError, match="清空任务后的状态暂未保存"):
+        with pytest.raises(
+            crash_recovery.SnapshotRestoreError, match="清空任务后的状态暂未保存"
+        ):
             offline.main.simulate(saved)
         assert crash_recovery.pending_start_type() == "1"
         with offline.record._conn() as connection:

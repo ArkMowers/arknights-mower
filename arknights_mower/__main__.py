@@ -692,11 +692,26 @@ def _recover_startup_scene(scheduler, recovery):
     return False
 
 
+def _missing_operator_observation(operator):
+    # 空闲干员可以没有观测时间。current_index 属性在旧缓存缺字段时会返回 -1。
+    return (
+        getattr(operator, "mood", None) is None
+        or not hasattr(operator, "time_stamp")
+        or getattr(operator, "depletion_rate", None) is None
+        or getattr(operator, "current_room", None) is None
+        or getattr(operator, "current_index", None) is None
+        or (isinstance(operator, Operator) and "current_index" not in vars(operator))
+    )
+
+
 def simulate(saved):
     """
     具体调用方法可见各个函数的参数说明
     """
+    from arknights_mower.utils import crash_recovery
+
     logger.info("已载入全局配置空间")
+    process_recovery = bool(saved and saved.get("_process_crash_recovery"))
     tasks = (
         [
             task
@@ -720,9 +735,9 @@ def simulate(saved):
             if saved and saved.get("_restart_game"):
                 base_scheduler.restart_game()
                 saved["_restart_game"] = False
-            elif not (
-                saved and saved.get("_process_crash_recovery")
-            ) and not _recover_startup_scene(base_scheduler, startup_scene_recovery):
+            elif not process_recovery and not _recover_startup_scene(
+                base_scheduler, startup_scene_recovery
+            ):
                 return
             base_scheduler._process_recovery_occurred_at = (
                 saved.get("_process_crash_occurred_at") if saved else None
@@ -731,7 +746,7 @@ def simulate(saved):
             # 首轮任务开始前必须暂缓副表判断，避免把“未知”误判成“不在工作”。
             base_scheduler.defer_backup_plan_until_mood_read = (
                 not saved
-                or bool(saved.get("_process_crash_recovery"))
+                or process_recovery
                 or bool(saved.get("initial_mood_pending", False))
                 or config.conf.automatic_rescue_enable
                 or config.conf.test_mood_calculation
@@ -805,30 +820,27 @@ def simulate(saved):
     _apply_version_update_resting_threshold(
         NewsChecker.get_major_maintenance(), base_scheduler
     )
+    reobserve_operators = False
     if saved and not saved.get("_process_crash_no_snapshot"):
         try:
             for k, v in saved["operators"].items():
                 if k not in base_scheduler.op_data.operators:
                     base_scheduler.op_data.add(Operator(k, ""))
-                    # 只复制心情数据
                 base_scheduler.op_data.select_group_binding(k, v.group)
-                base_scheduler.op_data.operators[k].mood = v.mood
-                base_scheduler.op_data.operators[k].time_stamp = v.time_stamp
-                base_scheduler.op_data.operators[k].depletion_rate = v.depletion_rate
-                base_scheduler.op_data.operators[k].current_room = v.current_room
-                base_scheduler.op_data.operators[k].current_index = v.current_index
-                base_scheduler.op_data.operators[k].dorm_position_version = getattr(
-                    v, "dorm_position_version", 0
-                )
-                base_scheduler.op_data.operators[k].dorm_recovery_room = getattr(
-                    v, "dorm_recovery_room", ""
-                )
-                base_scheduler.op_data.operators[k].dorm_recovery_index = getattr(
-                    v, "dorm_recovery_index", -1
-                )
-                base_scheduler.op_data.operators[k].resting_from_train = getattr(
-                    v, "resting_from_train", False
-                )
+                operator = base_scheduler.op_data.operators[k]
+                if not process_recovery and _missing_operator_observation(v):
+                    reobserve_operators = True
+                    base_scheduler.defer_backup_plan_until_mood_read = True
+                else:
+                    operator.mood = v.mood
+                    operator.time_stamp = v.time_stamp
+                    operator.depletion_rate = v.depletion_rate
+                    operator.current_room = v.current_room
+                    operator.current_index = v.current_index
+                operator.dorm_position_version = getattr(v, "dorm_position_version", 0)
+                operator.dorm_recovery_room = getattr(v, "dorm_recovery_room", "")
+                operator.dorm_recovery_index = getattr(v, "dorm_recovery_index", -1)
+                operator.resting_from_train = getattr(v, "resting_from_train", False)
                 for attr, default in (
                     ("mood_is_prediction", False),
                     ("rest_mood_release_limit", None),
@@ -843,14 +855,8 @@ def simulate(saved):
                     ("dorm_roommate_roster", ()),
                     ("dorm_recipient_roster", getattr(v, "dorm_recovery_roster", ())),
                 ):
-                    setattr(
-                        base_scheduler.op_data.operators[k],
-                        attr,
-                        copy.deepcopy(getattr(v, attr, default)),
-                    )
-                base_scheduler.op_data.operators[k].dorm_recovery_fixed = getattr(
-                    v, "dorm_recovery_fixed", ()
-                )
+                    setattr(operator, attr, copy.deepcopy(getattr(v, attr, default)))
+                operator.dorm_recovery_fixed = getattr(v, "dorm_recovery_fixed", ())
             if saved.get("calculated_mood") is not None:
                 from arknights_mower.utils.calculated_mood import CalculatedMood
 
@@ -957,21 +963,18 @@ def simulate(saved):
                 "daily_event_sign_in_attempt"
             )
             base_scheduler.task_count = saved["task_count"]
-            if len(base_scheduler.op_data.backup_plans) > 0 and not saved.get(
-                "_process_crash_recovery"
-            ):
-                # 启动的时候按照条件触发副表
-                base_scheduler.backup_plan_solver()
-        except MowerExit:
+        except (MowerExit, *RECOVERABLE_DEVICE_ERRORS):
             raise
         except Exception as ex:
-            if not is_memory_error(ex) and not saved.get("_process_crash_recovery"):
-                logger.error(
-                    "未能完整恢复运行缓存，已保留原缓存。请检查错误后重试，"
-                    "如需放弃待办并重新读取心情和位置，请选择「缓存清零重启」。",
-                    extra={"archive_screenshots": False},
-                )
-            raise
+            if is_memory_error(ex) or process_recovery:
+                raise
+            raise crash_recovery.SnapshotRestoreError("未能完整恢复运行缓存") from ex
+        if (
+            not reobserve_operators
+            and not process_recovery
+            and base_scheduler.op_data.backup_plans
+        ):
+            base_scheduler.backup_plan_solver()
     from arknights_mower.solvers.emergency import RESUME_META
     from arknights_mower.solvers.skland import enabled_sign_in_accounts
     from arknights_mower.utils.emergency_recovery import ORDINARY_SHIFTS
@@ -1005,13 +1008,13 @@ def simulate(saved):
         base_scheduler.tasks.insert(0, SchedulerTask(time=datetime.now()))
     while True:
         try:
-            if saved and saved.get("_process_crash_recovery"):
-                from arknights_mower.utils.crash_recovery import reconcile_scheduler
-
-                reconcile_scheduler(base_scheduler)
+            if process_recovery:
+                crash_recovery.reconcile_scheduler(base_scheduler)
+            elif reobserve_operators:
+                logger.warning("缓存中的干员观测不完整，保留待办并重新读取驻员和心情")
+                crash_recovery.observe_scheduler(base_scheduler)
+                crash_recovery.checkpoint_start(base_scheduler, observed=True)
             else:
-                from arknights_mower.utils import crash_recovery
-
                 crash_recovery.checkpoint_start(base_scheduler)
             break
         except RECOVERABLE_DEVICE_ERRORS as exc:
@@ -1022,6 +1025,12 @@ def simulate(saved):
                 return
         except MowerExit:
             return
+        except Exception as exc:
+            if not reobserve_operators or is_memory_error(exc):
+                raise
+            raise crash_recovery.SnapshotRestoreError(
+                "未能重新读取并保存驻员和心情"
+            ) from exc
     base_scheduler._state_restore_complete = True
     from arknights_mower.utils.recruitment_actions import restore_pending
 
