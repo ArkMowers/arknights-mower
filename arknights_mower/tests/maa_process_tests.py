@@ -333,8 +333,11 @@ def test_worker_can_launch_helper_while_monitoring_parent(
     installation, monkeypatch, windowed
 ):
     if windowed:
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        if not pythonw.is_file():
+            pytest.skip("windowed worker requires pythonw.exe")
         command = processes.worker_command()
-        command[0] = str(Path(sys.executable).with_name("pythonw.exe"))
+        command[0] = str(pythonw)
         monkeypatch.setattr(processes, "worker_command", lambda: command)
     sdk = installation / "Python/asst/asst.py"
     with sdk.open("a", encoding="utf-8") as source:

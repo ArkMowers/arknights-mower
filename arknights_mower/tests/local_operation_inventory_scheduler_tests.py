@@ -9,6 +9,7 @@ import pytest
 from arknights_mower.solvers import base_schedule, local_operation_execution
 from arknights_mower.solvers.base_scheduler import local_operation as local_scheduler
 from arknights_mower.solvers.base_scheduler import stage_planning
+from arknights_mower.solvers.cultivate_depot import cultivate
 from arknights_mower.solvers.local_operation import FOLLOWUP_TASK_META
 from arknights_mower.utils import maa_stage_inventory
 
@@ -96,7 +97,7 @@ def test_local_plan_reselects_after_drops_and_continues_daily_tasks(
     )
     monkeypatch.setattr(local_operation_execution, "PlayerInfoClient", player)
     refresh = MagicMock()
-    monkeypatch.setattr(base_schedule, "cultivateDepotSolver", refresh)
+    monkeypatch.setattr(cultivate, "start", refresh)
     mission = MagicMock()
     monkeypatch.setattr(local_operation_execution, "MissionSolver", mission)
     scheduler.mower_stage_ap_cost = MagicMock(

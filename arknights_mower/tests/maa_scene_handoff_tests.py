@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import arknights_mower.solvers.base_schedule as base_schedule
-from arknights_mower.solvers.base_scheduler import maa_execution
+from arknights_mower.solvers.base_scheduler import maa_execution, maa_session
 from arknights_mower.utils import solver as solver_module
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
@@ -25,6 +25,8 @@ def recog(monkeypatch):
         "conf",
         Conf(maa_rg_enable=1, maa_rg_theme="BlackFlow", run_order_delay=5),
     )
+    monkeypatch.setitem(maa_session.stage_drop, "details", [])
+    monkeypatch.setitem(maa_session.stage_drop, "summary", {})
     return Recognizer(MagicMock())
 
 
@@ -90,7 +92,9 @@ def test_blackflow_starts_without_closing_game_and_returns_fresh_state(
     maa = MagicMock()
     solver.MAA = maa
     monkeypatch.setattr(recog, "save_screencap", MagicMock())
-    monkeypatch.setattr(maa_execution, "send_message", MagicMock())
+    notify = MagicMock()
+    monkeypatch.setattr(maa_execution, "send_message", notify)
+    monkeypatch.setattr(maa_session, "send_message", notify)
     logger = MagicMock()
     monkeypatch.setattr(maa_execution, "logger", logger)
     solver.append_maa_task = MagicMock()
@@ -208,6 +212,7 @@ def daily_handoff(recog, monkeypatch):
     notify = MagicMock()
     monkeypatch.setattr(base_schedule, "send_message", notify)
     monkeypatch.setattr(maa_execution, "send_message", notify)
+    monkeypatch.setattr(maa_session, "send_message", notify)
     monkeypatch.setattr(base_schedule, "task_template", MagicMock())
     monkeypatch.setattr(base_schedule, "protect_priority_tasks", MagicMock())
     logger = MagicMock()

@@ -321,13 +321,13 @@ def run(monkeypatch, tmp_path):
     scheduler.last_execution = {"maa": None}
     scheduler.credit_fight = None
     for name in (
-        "initialize_maa",
         "back_to_index",
         "_idle_sleep",
         "maybe_switch_expired_activity_plan",
         "rest_until_next_task",
     ):
         setattr(scheduler, name, Mock())
+    scheduler.initialize_maa = Mock(side_effect=active.set)
     return SimpleNamespace(scheduler=scheduler, native=native)
 
 
@@ -354,6 +354,7 @@ def test_rejected_start_clears_queue_without_recording_success(run):
     run.native.stop.assert_called_once()
     assert run.scheduler.last_execution["maa"] is None
     assert run.scheduler.MAA is None
+    assert not maa_execution.battle_inventory_active.is_set()
     assert any(
         "任务启动失败" in str(call)
         for call in maa_execution.send_message.call_args_list

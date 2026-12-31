@@ -9,6 +9,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule, record
 from arknights_mower.solvers.base_scheduler import maa_session
+from arknights_mower.solvers.cultivate_depot import cultivate
 from arknights_mower.utils import maa_inventory
 from arknights_mower.utils.maa_inventory import MaaDropInventory
 from arknights_mower.utils.maa_stage_inventory import (
@@ -67,7 +68,7 @@ def test_callback_updates_chips_and_lmd_once_without_cloud(inventory, monkeypatc
     solver = object.__new__(base_schedule.BaseSchedulerSolver)
     solver.maa_callback = None
     cloud = MagicMock(side_effect=AssertionError("Unexpected Skland refresh"))
-    monkeypatch.setattr(base_schedule, "cultivateDepotSolver", cloud)
+    monkeypatch.setattr(cultivate, "start", cloud)
     payload = json.dumps(drops()).encode()
     solver.on_maa_callback(20003, payload, None)
     solver.on_maa_callback(20003, payload, None)
