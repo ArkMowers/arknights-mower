@@ -12,15 +12,17 @@ aiosignal==1.4.0
     # via aiohttp
 annotated-types==0.7.0
     # via pydantic
-anyio==4.9.0
+anyio==4.17.0
     # via
     #   httpx
+    #   httpx2
+    #   langsmith
     #   openai
 attrs==26.1.0
     # via aiohttp
-base45==0.4.4
+base45==0.4.5
     # via -r requirements.in
-beautifulsoup4==4.12.3
+beautifulsoup4==4.15.0
     # via -r requirements.in
 blinker==1.9.0
     # via flask
@@ -31,8 +33,10 @@ certifi==2026.11.20
     #   -r requirements.in
     #   httpcore
     #   httpx
+    #   langchain-core
+    #   langchain-openai
     #   requests
-cffi==1.17.1
+cffi==2.1.1
     # via
     #   clr-loader
     #   cryptography
@@ -48,16 +52,16 @@ colorama==0.4.6
     #   colorlog
     #   qrcode
     #   tqdm
-colorlog==6.8.2
+colorlog==6.12.0
     # via
     #   -r requirements.in
     #   rapidocr
-cryptography==43.0.1
+cryptography==51.0.1
     # via -r requirements.in
 ddddocr==1.5.6
     # via -r requirements.in
 distro==1.9.0
-    # via openai
+    # via langsmith
 evalidate==2.0.2
     # via -r requirements.in
 flask==3.1.3
@@ -65,7 +69,7 @@ flask==3.1.3
     #   -r requirements.in
     #   flask-cors
     #   flask-sock
-flask-cors==6.0.5
+flask-cors==6.1.0
     # via -r requirements.in
 flask-sock==0.7.0
     # via -r requirements.in
@@ -78,18 +82,26 @@ frozenlist==1.8.0
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   wsproto
 httpcore==1.0.9
     # via httpx
+httpcore2==2.18.4
+    # via httpx2
 httpx[socks]==0.28.1
+    # via
+    #   -r requirements.in
+    #   langchain-core
+httpx2[socks]==2.18.4
     # via
     #   -r requirements.in
     #   langsmith
     #   openai
-idna==3.7
+idna==3.22
     # via
     #   anyio
     #   httpx
+    #   httpx2
     #   requests
     #   yarl
 itsdangerous==2.2.0
@@ -98,27 +110,33 @@ jinja2==3.1.6
     # via
     #   -r requirements.in
     #   flask
-jiter==0.10.0
+jiter==0.21.0
     # via openai
 jsonpatch==1.33
     # via langchain-core
 jsonpickle==3.0.4
     # via -r requirements.in
 jsonpointer==3.0.0
-    # via jsonpatch
-langchain-core==0.3.66
+    # via
+    #   jsonpatch
+    #   langchain-core
+langchain-core==1.9.8
     # via
     #   -r requirements.in
     #   langchain-openai
-langchain-openai==0.3.24
+langchain-openai==1.8.11
     # via -r requirements.in
-langsmith==0.4.4
+langchain-protocol==0.0.22
+    # via langchain-core
+langsmith==0.18.4
     # via langchain-core
 markupsafe==2.1.5
     # via
     #   flask
     #   jinja2
     #   werkzeug
+meteorjson==3.13.0
+    # via langsmith
 mouseinfo==0.1.3
     # via pyautogui
 multidict==6.9.1
@@ -139,17 +157,17 @@ onnxruntime==1.32.0
     # via
     #   -r requirements.in
     #   ddddocr
-openai==1.93.0
-    # via langchain-openai
+openai==3.77.0
+    # via
+    #   -r requirements.in
+    #   langchain-openai
 opencv-python-headless==4.11.0.86
     # via
     #   -r requirements.in
     #   ddddocr
     #   rapidocr
 orjson==3.13.0
-    # via
-    #   -r requirements.in
-    #   langsmith
+    # via -r requirements.in
 packaging==24.1
     # via
     #   langchain-core
@@ -205,7 +223,7 @@ pytweening==1.2.0
     # via pyautogui
 pywebview==6.2.1
     # via -r requirements.in
-pyyaml==6.0.1
+pyyaml==6.0.5
     # via
     #   -r requirements.in
     #   langchain-core
@@ -217,7 +235,7 @@ qrcode==7.4.2
     # via -r requirements.in
 quickjs-ng==0.17.0.2
     # via -r requirements.in
-rapidocr==3.10.0
+rapidocr==3.10.1
     # via -r requirements.in
 regex==2024.11.6
     # via tiktoken
@@ -244,10 +262,12 @@ six==1.16.0
     #   rapidocr
 sniffio==1.3.1
     # via
-    #   anyio
+    #   langsmith
     #   openai
 socksio==1.0.0
-    # via httpx
+    # via
+    #   httpx
+    #   httpx2
 soupsieve==2.5
     # via beautifulsoup4
 tenacity==9.1.2
@@ -255,15 +275,21 @@ tenacity==9.1.2
 tiktoken==0.9.0
     # via langchain-openai
 tqdm==4.67.1
+    # via rapidocr
+truststore==0.10.5
     # via
-    #   openai
-    #   rapidocr
+    #   httpcore2
+    #   httpx2
 typing-extensions==4.16.0
     # via
     #   aiohttp
     #   aiosignal
     #   anyio
+    #   beautifulsoup4
+    #   httpx2
     #   langchain-core
+    #   langchain-protocol
+    #   langsmith
     #   openai
     #   pydantic
     #   pydantic-core
@@ -278,6 +304,12 @@ tzlocal==5.4.5
     # via -r requirements.in
 urllib3==2.8.0
     # via requests
+uuid-utils==1.3.0
+    # via
+    #   langchain-core
+    #   langsmith
+websockets==17.4
+    # via langsmith
 werkzeug==3.1.9
     # via
     #   -r requirements.in
@@ -285,6 +317,8 @@ werkzeug==3.1.9
     #   flask-cors
 wsproto==1.2.0
     # via simple-websocket
+xxhash==4.1.0
+    # via langsmith
 yamlcore==0.0.2
     # via -r requirements.in
 yarl==1.25.1

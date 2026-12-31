@@ -1,6 +1,6 @@
 # 源码部署的 OCR 依赖迁移
 
-本文用于把已有源码环境迁移到 `rapidocr==3.10.0`、PP-OCRv6 tiny 和 `opencv-python-headless`。首次部署直接按 [README 的源码部署步骤](../../README.md#源码部署)安装即可。
+本文用于把已有源码环境迁移到 `rapidocr==3.10.1`、PP-OCRv6 tiny 和 `opencv-python-headless`。首次部署直接按 [README 的源码部署步骤](../../README.md#源码部署)安装即可。
 
 源码更新在需要改变依赖时，会为项目内自有且已有 pip 的普通虚拟环境保留副本并重建，不会保留原虚拟环境中的旧包；继承系统包的环境仍须完成下文检查。外部、共享或其他原地安装的环境只安装目标依赖，不自动移除旧发行包。`rapidocr-onnxruntime` 的依赖声明仍要求完整版 OpenCV；各 OpenCV 发行包又共用 `cv2`，直接叠加新包可能留下依赖冲突或混合文件。更新器使用发起更新时复制的旧版程序，目标提交中的改动不能替换正在执行的更新器。安装与恢复边界见 [Arknights Mower 软件更新子系统说明](../subsystems/software-update.md#source-dependency-environments)。
 

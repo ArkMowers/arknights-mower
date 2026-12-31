@@ -94,7 +94,7 @@ def compaction_prompt(earlier, budget):
     allowance = min(12000, (COMPACT_INPUT_LIMIT - 4000) // max(1, len(earlier)))
     records = []
     for message in earlier:
-        text = message.text()
+        text = message.text
         if isinstance(message, AIMessage) and message.tool_calls:
             text += "\n" + json.dumps(message.tool_calls, ensure_ascii=False)
         omitted = len(text) > allowance

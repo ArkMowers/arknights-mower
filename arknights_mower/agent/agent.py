@@ -5,6 +5,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 import httpx
+import httpx2
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 from openai import APIConnectionError, APITimeoutError, BadRequestError, NotFoundError
@@ -256,7 +257,7 @@ class _ResponsesOpenAI(ChatOpenAI):
             reply = ChatOpenAI.invoke(chat, *args, **kwargs)
             self.use_responses_api = False
         if not kwargs.get("tools") and isinstance(reply.content, list):
-            return reply.model_copy(update={"content": reply.text()})
+            return reply.model_copy(update={"content": reply.text})
         return reply
 
 
@@ -296,7 +297,7 @@ def _run_manual_tool_loop(messages, api_key, execution=None):
                     ToolMessage(content=result, tool_call_id=tool_id)
                 )
             continue
-        content = response.text()
+        content = response.text
         if content:
             yield content
         return
@@ -656,9 +657,14 @@ def _controlled_model_stream(model, messages):
         for chunk in stream:
             emitted = True
             yield chunk
-    except (APITimeoutError, httpx.TimeoutException, TimeoutError) as exc:
+    except (
+        APITimeoutError,
+        httpx.TimeoutException,
+        httpx2.TimeoutException,
+        TimeoutError,
+    ) as exc:
         raise ModelCallError("model_timeout", "请检查模型服务状态后继续。") from exc
-    except (APIConnectionError, httpx.TransportError) as exc:
+    except (APIConnectionError, httpx.TransportError, httpx2.TransportError) as exc:
         raise ModelCallError(
             "model_connection", "请检查模型服务地址与网络后继续。"
         ) from exc
@@ -783,9 +789,9 @@ def _run_controlled_chat(user_input, context, api_key, execution):
                     limit=compact_reply_limit,
                     visible=False,
                 )
-                if getattr(reduced, "tool_calls", None) or not reduced.text().strip():
+                if getattr(reduced, "tool_calls", None) or not reduced.text.strip():
                     raise ValueError("上下文压缩未返回有效摘要，请核对执行记录后继续")
-                replacement = compacted_messages(prefix, reduced.text(), tail)
+                replacement = compacted_messages(prefix, reduced.text, tail)
                 if messages_tokens(replacement) >= messages_tokens(messages):
                     raise ValueError("上下文压缩未减少内容，请核对执行记录后继续")
                 messages = replacement
@@ -821,7 +827,7 @@ def _run_controlled_chat(user_input, context, api_key, execution):
             )
         calls = getattr(response, "tool_calls", None) or []
         if not calls:
-            yield response.text()
+            yield response.text
             return
         if summary:
             raise ValueError("摘要草稿不能调用工具")
@@ -864,7 +870,7 @@ def _collect_controlled_response(model, messages, execution, *, limit, visible=T
             if execution:
                 execution.check()
             streamed_size += (
-                len(chunk.text())
+                len(chunk.text)
                 + sum(
                     len(call.get("args") or "") + len(call.get("name") or "")
                     for call in getattr(chunk, "tool_call_chunks", [])
@@ -880,7 +886,7 @@ def _collect_controlled_response(model, messages, execution, *, limit, visible=T
             if streamed_size > 128000:
                 raise ValueError("模型输出内容超过本轮上限，未执行后续操作")
             response = chunk if response is None else response + chunk
-            text = chunk.text()
+            text = chunk.text
             text_size += len(text)
             if text_size > limit:
                 if visible and execution:

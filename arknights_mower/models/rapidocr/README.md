@@ -1,6 +1,6 @@
 # RapidOCR 模型
 
-Mower 使用 RapidOCR 3.10.0 和以下 PP-OCRv6 tiny ONNX 模型。文件直接取自 RapidAI 的版本化模型仓库，未修改模型权重或元数据；识别字典包含在识别模型的 ONNX 元数据中。
+Mower 使用 RapidOCR 3.10.1 和以下 PP-OCRv6 tiny ONNX 模型。文件直接取自 RapidAI 的版本化模型仓库，未修改模型权重或元数据；识别字典包含在识别模型的 ONNX 元数据中。
 
 | 文件 | 字节数 | SHA-256 | 下载来源 |
 | --- | --- | --- | --- |

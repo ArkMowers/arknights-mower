@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import httpx
+import httpx2
 import pytest
 
 from arknights_mower.agent import agent
@@ -104,9 +104,9 @@ def test_model_worker_closes_client_and_disables_retries(monkeypatch, outcome):
     def handle(request):
         calls.append(request)
         if outcome == "network_error":
-            raise httpx.ReadTimeout("fixture timeout", request=request)
+            raise httpx2.ReadTimeout("fixture timeout", request=request)
         content = "x" * 5000 if outcome == "oversized" else '{"indices":[1,0]}'
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "id": "chatcmpl-fixture",
@@ -123,7 +123,7 @@ def test_model_worker_closes_client_and_disables_retries(monkeypatch, outcome):
             },
         )
 
-    client = httpx.Client(transport=httpx.MockTransport(handle))
+    client = httpx2.Client(transport=httpx2.MockTransport(handle))
     model_class = agent.ChatOpenAI
 
     def model_factory(**kwargs):

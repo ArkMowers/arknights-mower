@@ -24,6 +24,7 @@ class ServerRequirementsTests(unittest.TestCase):
         )
         self.assertTrue(any(line.startswith("requests[socks]") for line in filtered))
         self.assertTrue(any(line.startswith("httpx[socks]") for line in filtered))
+        self.assertTrue(any(line.startswith("httpx2[socks]") for line in filtered))
 
     def test_does_not_replace_an_opencv_distribution(self):
         source = ["OpenCV-Python==4.11.0.86 # preserved input\n"]
