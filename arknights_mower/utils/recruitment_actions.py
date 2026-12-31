@@ -6,6 +6,7 @@ from time import time
 from arknights_mower.solvers import record
 from arknights_mower.utils import recruitment_manual as manual
 from arknights_mower.utils.recruitment_record import current_slots
+from arknights_mower.utils.recruitment_refresh import refresh_spent_after
 
 _ACTIVE = "status IN ('queued','running')"
 _FIELDS = (
@@ -100,7 +101,8 @@ def snapshot():
         key = _binding_id(binding)
         active, entries = _active(db, key), _manual(db, key)
         latest = db.execute(
-            "SELECT observed_at,available,remaining_seconds,progress_percent,source,capacity FROM recruitment_refresh_observation WHERE binding_id IS ? ORDER BY id DESC LIMIT 1",
+            "SELECT observed_at,available,remaining_seconds,progress_percent,source,capacity,event_cursor "
+            "FROM recruitment_refresh_observation WHERE binding_id IS ? ORDER BY id DESC LIMIT 1",
             (key,),
         ).fetchone()
         office = (
@@ -114,10 +116,10 @@ def snapshot():
                         "source",
                         "capacity",
                     ),
-                    latest,
+                    latest[:-1],
                 )
             )
-            if latest
+            if latest and not refresh_spent_after(db, key, latest[-1])
             else None
         )
         errors = [

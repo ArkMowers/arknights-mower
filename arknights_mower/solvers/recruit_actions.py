@@ -94,7 +94,6 @@ def _collect(solver, item, button):
     actions.check_running(item)
     solver._record("observe_slot", slot, "completed")
     solver._record("request_collection", slot)
-    solver._collecting_action_slot = slot
     solver.tap(button)
     for _ in range(20):
         scene = solver.scene()
@@ -106,7 +105,6 @@ def _collect(solver, item, button):
         elif scene == Scene.RECRUIT_MAIN and (
             empty := _locate(solver, "recruit/begin_recruit")
         ):
-            solver._collecting_action_slot = None
             solver._record("observe_slot", slot, "available")
             _read_after_collection(solver, item, empty)
             return
@@ -213,6 +211,11 @@ def _refresh(solver, item):
         recruitment_manual.mark_stale(item["entry_id"], "tag_group_changed")
     solver.sleep(0.6)
     _tags(solver)
+    _return_after_refresh(solver)
+
+
+def _return_after_refresh(solver):
+    """刷新次数与新标签分开核对，标签未读全时仍需更新次数。"""
     solver.back()
     if solver.wait_for_scene_stable(Scene.RECRUIT_MAIN):
         solver._observe_refresh_stock()
@@ -323,7 +326,6 @@ def _execute(solver, item):
     solver.scene_graph_navigation(Scene.RECRUIT_MAIN)
     if solver.scene() != Scene.RECRUIT_MAIN:
         raise Conflict("未进入公开招募")
-    solver._collecting_action_slot = None
     actions.check_running(item)
     stock = solver._observe_refresh_stock()
     if item["action"] == "check":
@@ -395,7 +397,9 @@ def run_actions(solver):
         if error:
             logger.warning("公招位 %s：%s", item["slot"], error)
             scene = solver.scene()
-            if scene in (
+            if item["action"] == "refresh" and scene == Scene.RECRUIT_TAGS:
+                _return_after_refresh(solver)
+            elif scene in (
                 Scene.RECRUIT_TAGS,
                 Scene.DOUBLE_CONFIRM,
                 Scene.REFRESH_TAGS,

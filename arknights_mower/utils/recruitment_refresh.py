@@ -111,6 +111,19 @@ def _cycle(observation):
     return None
 
 
+def refresh_spent_after(connection, binding_id, event_cursor):
+    """确认消耗后，先前读到的次数不能继续作为当前可用次数。"""
+    return (
+        connection.execute(
+            "SELECT 1 FROM recruitment_event WHERE kind='refresh_confirmed' "
+            "AND link_status='same_run' AND id>? "
+            "AND json_extract(payload_json,'$.account_binding_id') IS ? LIMIT 1",
+            (event_cursor, binding_id),
+        ).fetchone()
+        is not None
+    )
+
+
 def _spends(connection, previous, current):
     return _rows(
         connection,
@@ -225,6 +238,7 @@ def query_refresh_statistics(start=None, end=None):
         period = None
         operators = None
         office = None
+        latest_cursor = None
         for row in _rows(
             connection,
             f"SELECT {_COLUMNS} FROM recruitment_refresh_observation ORDER BY id",
@@ -326,6 +340,7 @@ def query_refresh_statistics(start=None, end=None):
                     )
                 }
             if current["binding_id"] == binding_id:
+                latest_cursor = current["event_cursor"]
                 result["latest"] = {
                     **{
                         key: current[key]
@@ -347,4 +362,8 @@ def query_refresh_statistics(start=None, end=None):
                     "office_observation": office,
                 }
             previous = None if clock_reversed else current
+        if result["latest"] and refresh_spent_after(
+            connection, binding_id, latest_cursor
+        ):
+            result["latest"] = None
     return result

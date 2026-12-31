@@ -417,6 +417,103 @@ def test_failed_collection_never_moves_result_page_to_first_slot(
     assert actions.snapshot()["errors"][0]["slot"] == 3
 
 
+@pytest.mark.parametrize("action", ["check", "refresh", "collect"])
+@pytest.mark.parametrize("returned", [False, True])
+def test_regular_scan_requires_main_after_targeted_tags(
+    income_db, monkeypatch, action, returned
+):
+    recorder = RecruitmentRecorder()
+    tags = tag_positions()
+    if action == "collect":
+        recorder.observe_slot(3, "completed")
+    else:
+        recorder.observe_tags(3, tags)
+    actions.submit(
+        dict(action=action, slot=3, version=actions.snapshot()["slots"][2]["version"])
+    )
+    solver = make_solver()
+    solver.check_current_focus = Mock()
+    solver.recog.update = Mock()
+    solver.scene_graph_navigation = Mock()
+    solver._observe_refresh_stock = Mock(return_value={"available": 1})
+    solver.scene = Mock(return_value=Scene.RECRUIT_MAIN)
+    solver.get_recruit_tag = Mock(return_value=tags)
+    solver.wait_for_scene_stable.side_effect = lambda target: solver.scene() == target
+    solver._read_result = Mock(
+        return_value=(("米格鲁", "char_122_beagle", 0.91), False)
+    )
+    monkeypatch.setattr(recruit, "send_message", Mock())
+    monkeypatch.setattr(recruit, "_unowned_recruit_names", Mock(return_value=set()))
+
+    def locate(name, **kwargs):
+        if solver.recruit_index == 1 and name == "recruit/recruit_lock":
+            return (10, 10)
+        if solver.recruit_index == 3:
+            if name == "recruit/recruit_done" and action == "collect":
+                return (5, 5)
+            if name == "recruit/begin_recruit" or name == "recruit/refresh_comfirm":
+                return (6, 6)
+            if name == "recruit/refresh":
+                return (7, 7)
+
+    def tap(pos):
+        solver.scene.return_value = {
+            (5, 5): Scene.RECRUIT_AGENT,
+            (500, 500): Scene.RECRUIT_MAIN,
+            (6, 6): Scene.RECRUIT_TAGS,
+            (7, 7): Scene.REFRESH_TAGS,
+        }[pos]
+
+    solver.find = Mock(side_effect=locate)
+    solver.tap.side_effect = tap
+    if returned:
+        solver.back.side_effect = lambda: setattr(
+            solver.scene, "return_value", Scene.RECRUIT_MAIN
+        )
+    solver.recruit_tags = Mock(side_effect=AssertionError("不应自动处理 3 号位的标签"))
+    solver.run()
+    assert bool(events("slot_observed", slot=1)) == returned
+    assert not events("tags_observed", slot=1)
+    assert not events("start_requested")
+    solver.tap_element.assert_not_called()
+    assert len(events("result_observed", slot=3)) == (action == "collect")
+    assert len(events("refresh_confirmed", slot=3)) == (action == "refresh")
+    assert not actions.snapshot()["actions"]
+
+
+@pytest.mark.parametrize("scene", [Scene.RECRUIT_TAGS, Scene.REFRESH_TAGS])
+@pytest.mark.parametrize("returned", [True, False])
+def test_new_run_leaves_inherited_tags_before_scanning(income_db, scene, returned):
+    solver = make_solver()
+    solver.check_current_focus = Mock()
+    solver.recog.update = Mock()
+    solver._observe_refresh_stock = Mock()
+    solver.scene = Mock(return_value=scene)
+    solver.find = Mock(
+        side_effect=lambda name, **_: (
+            (10, 10) if name == "recruit/recruit_lock" else None
+        )
+    )
+    solver.get_recruit_tag = Mock(side_effect=AssertionError("没有定位公招位"))
+    solver.tap_element.side_effect = AssertionError("不应确认刷新")
+
+    def back():
+        if solver.scene() == Scene.REFRESH_TAGS:
+            solver.scene.return_value = Scene.RECRUIT_TAGS
+        elif returned:
+            solver.scene.return_value = Scene.RECRUIT_MAIN
+
+    solver.back.side_effect = back
+    solver.wait_for_scene_stable.side_effect = lambda target: solver.scene() == target
+    assert solver.run() == ({}, {})
+    assert bool(events("slot_observed", slot=1)) == returned
+    assert solver.back.call_count == (2 if scene == Scene.REFRESH_TAGS else 1)
+    assert not events("tags_observed")
+    assert not events("result_observed")
+    assert not events("start_requested")
+    solver.tap.assert_not_called()
+
+
 def test_unreadable_result_records_failure_without_invented_operator(income_db):
     solver = make_solver(result_state="animation")
     solver.scene = Mock(return_value=Scene.RECRUIT_AGENT)

@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from arknights_mower.solvers import record
+from arknights_mower.utils import recruitment_actions
 from arknights_mower.utils.recruitment_refresh import (
     query_refresh_statistics,
     save_refresh_observation,
@@ -114,6 +115,29 @@ def test_real_office_values_persist_and_recruit_observation_retains_office_conte
     assert current["operators"] == ["梓兰"]
     assert current["office_observation"]["progress_percent"] == 44
     assert current["office_observation"]["observed_at"] == 1000
+
+
+def test_current_counter_requires_a_read_after_a_confirmed_use(income_db):
+    def check_counter(expected):
+        for reading in (
+            recruitment_actions.snapshot()["office"],
+            query_refresh_statistics()["latest"],
+        ):
+            assert (reading["available"] if reading else None) == expected
+
+    bind("one", "one-a")
+    observe(1000, 1, 300)
+    bind("two", "two-a")
+    spend(1100)
+    bind("one", "one-a")
+    check_counter(1)
+    spend(1150, confirmed=False)
+    check_counter(1)
+    spend(1200, slot=3)
+    check_counter(None)
+    observe(1200, 0, 100)
+    check_counter(0)
+    assert query_refresh_statistics()["spent_count"] == 1
 
 
 def test_balance_counts_recovery_even_when_refresh_was_used_between_visits(income_db):

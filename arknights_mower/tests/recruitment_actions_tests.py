@@ -10,6 +10,7 @@ from flask import Flask
 from arknights_mower.solvers import record
 from arknights_mower.solvers import recruit_actions as executor
 from arknights_mower.utils import recruitment_actions as actions
+from arknights_mower.utils import recruitment_refresh as refresh
 from arknights_mower.utils.recruitment_record import RecruitmentRecorder, query_events
 from arknights_mower.views import recruitment
 
@@ -378,8 +379,10 @@ def test_automatic_hire_uses_only_confirmed_starts_and_does_not_charge_twice(dat
     assert actions.snapshot()["stock"]["hire"]["count"] == 2
 
 
-@pytest.mark.parametrize("readable", [True, False])
-def test_refresh_identifies_new_tags_once_and_only_after_confirmation(data, readable):
+@pytest.mark.parametrize("readable,remaining", [(True, 0), (False, 0), (False, None)])
+def test_refresh_identifies_new_tags_once_and_only_after_confirmation(
+    data, readable, remaining
+):
     actions.submit(request(1, "refresh"))
     solver = Mock()
     solver._record = Mock(
@@ -392,7 +395,26 @@ def test_refresh_identifies_new_tags_once_and_only_after_confirmation(data, read
     solver.find_scope = {"recruit/begin_recruit": [(25, 25), (40, 40)]}
     solver.segments = {1: [(25, 270)]}
     solver.get_ticket_number.return_value = 3
-    solver._observe_refresh_stock.return_value = {"available": 1}
+
+    def read_stock():
+        assert solver.scene() == executor.Scene.RECRUIT_MAIN
+        available = remaining if solver.back.called else 1
+        if available is not None:
+            refresh.save_refresh_observation(
+                source="recruit",
+                observed_at=time(),
+                available=available,
+                remaining_seconds=300,
+            )
+            return {"available": available}
+
+    solver._observe_refresh_stock.side_effect = read_stock
+    solver.tap.side_effect = lambda *_: setattr(
+        solver.scene, "return_value", executor.Scene.RECRUIT_TAGS
+    )
+    solver.back.side_effect = lambda: setattr(
+        solver.scene, "return_value", executor.Scene.RECRUIT_MAIN
+    )
     before = actions.snapshot()["slots"][0]
     tags = {tag["tag"]: (tag["x"], tag["y"]) for tag in before["tags"]}
     after = {**tags}
@@ -401,7 +423,17 @@ def test_refresh_identifies_new_tags_once_and_only_after_confirmation(data, read
     solver.wait_for_scene_stable.return_value = True
     assert executor.run_actions(solver) == {1}
     assert solver.tap.call_count == 3
-    latest = actions.snapshot()["slots"][0]
+    solver.back.assert_called_once_with()
+    assert solver._observe_refresh_stock.call_count == 2
+    snapshot = actions.snapshot()
+    statistics = refresh.query_refresh_statistics()
+    assert statistics["spent_count"] == 1
+    for current in (snapshot["office"], statistics["latest"]):
+        if remaining is None:
+            assert current is None
+        else:
+            assert current["available"] == remaining
+    latest = snapshot["slots"][0]
     assert latest["version"] != before["version"]
     if not readable:
         assert actions.snapshot()["errors"][0]["action"] == "refresh"

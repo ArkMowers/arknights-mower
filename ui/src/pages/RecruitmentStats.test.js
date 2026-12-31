@@ -396,6 +396,22 @@ async function renderWithWindow(search, options = {}) {
 }
 
 describe('公招统计页面', () => {
+  it('刷新后未读到次数时不沿用旧统计，读到零次后显示零次', async () => {
+    const { page, html } = await render({
+      act(page) {
+        expect(page.liveOffice.value.latest.available).toBe(2)
+        page.slotActions.state.value = { office: null }
+      }
+    })
+    expect(page.liveOffice.value.latest).toBeNull()
+    expect(page.liveOffice.value.recovered_count).toBe(14)
+    expect(html).toContain('未读取')
+    page.slotActions.state.value = {
+      office: { observed_at: 1793244500, available: 0, capacity: 3 }
+    }
+    expect(page.liveOffice.value.latest.available).toBe(0)
+  })
+
   it('高资提示与标签共用六星色，同组的资深干员保留五星色', async () => {
     const { html } = await render({ manual: () => manualData([manualItem()]) })
     expect(html).toMatch(/发现<strong[^>]*var\(--rc-star-6\)[^>]*>「高级资深干员」/)

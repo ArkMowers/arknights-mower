@@ -142,6 +142,8 @@ const slotActions = createRecruitActions(axios, overview, manualState, (checked)
 const liveOffice = computed(() => {
   const office = stats.value.office
   const latest = slotActions.state.value.office
+  // 操作快照明确返回空值时，统计里的旧次数已经失效。
+  if (latest === null) return { ...office, latest: null }
   if (!latest || latest.observed_at <= (office?.latest?.observed_at ?? 0)) return office
   return {
     ...office,

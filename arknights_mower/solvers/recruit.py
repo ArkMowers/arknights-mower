@@ -94,6 +94,7 @@ def _unowned_recruit_names() -> set[str]:
 
 class RecruitSolver(SceneGraphSolver):
     _manual_only = False
+    _awaiting_recruit_main = False
 
     def __init__(self, device: Device = None, recog: Recognizer = None) -> None:
         super().__init__(device, recog)
@@ -128,7 +129,6 @@ class RecruitSolver(SceneGraphSolver):
         self.ticket_number = None
         self._tag_observations = None
         self._refresh_requested_slot = None
-        self._collecting_action_slot = None
         self._tag_group_ids = {}
         self._manual_entries = {}
         self._manual_start_requested = set()
@@ -162,11 +162,10 @@ class RecruitSolver(SceneGraphSolver):
         from arknights_mower.solvers.recruit_actions import run_actions
 
         self._action_slots = run_actions(self)
-        # 收取结果尚未离开画面时，不能把该页交给从 1 号位开始的普通公招。
-        if self._collecting_action_slot is not None:
-            if self.scene() != Scene.RECRUIT_MAIN:
-                return False
-            self._collecting_action_slot = None
+        # 定向操作留下的标签页、确认框或结果页仍属于原公招位。
+        if self._action_slots and self.scene() != Scene.RECRUIT_MAIN:
+            logger.warning("公招位操作后未回到公招主界面，结束本轮公招")
+            return False
         self.recruit_index = 1
         self._load_manual_entries()
         return True
@@ -192,6 +191,7 @@ class RecruitSolver(SceneGraphSolver):
                 self._manual_only = False
 
     def _run_slots(self):
+        self._awaiting_recruit_main = True
         unfinished = "failed"
         try:
             super().run()
@@ -650,6 +650,7 @@ class RecruitSolver(SceneGraphSolver):
 
     def _transition(self) -> bool:
         if (scene := self.scene()) == Scene.RECRUIT_MAIN:
+            self._awaiting_recruit_main = False
             self._observe_refresh_stock()
             while self.recruit_index in getattr(self, "_action_slots", ()):
                 self.recruit_index += 1
@@ -766,6 +767,17 @@ class RecruitSolver(SceneGraphSolver):
             else:
                 self.sleep()
 
+        elif self._awaiting_recruit_main and scene in (
+            Scene.RECRUIT_TAGS,
+            Scene.REFRESH_TAGS,
+        ):
+            # 上轮遗留的标签无法归属到当前公招位，先退出再从主界面定位。
+            self.back()
+            if scene == Scene.REFRESH_TAGS and self.scene() == Scene.RECRUIT_TAGS:
+                self.back()
+            if not self.wait_for_scene_stable(Scene.RECRUIT_MAIN):
+                logger.warning("未能从上轮标签页返回公招主界面，结束本轮公招")
+                return True
         elif scene == Scene.RECRUIT_TAGS:
             if self.recruit_index in self._manual_started_set():
                 # 点击后仍看到标签页时只核对结果，不重复点击。
