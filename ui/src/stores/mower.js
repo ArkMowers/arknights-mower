@@ -35,6 +35,16 @@ function boundLegacyLogLines(lines) {
   return lines.slice(first)
 }
 
+// 离线预览使用 running，实例在正常运行时返回 working 或 sleeping。
+const WORKER_STATUSES = new Set([
+  'stopped',
+  'starting',
+  'working',
+  'sleeping',
+  'recovering',
+  'running'
+])
+
 export const useMowerStore = defineStore('mower', () => {
   const log_lines = ref([])
   let nextLogId = 0
@@ -78,6 +88,7 @@ export const useMowerStore = defineStore('mower', () => {
   const updates_enabled = ref(null)
   const deployment = ref(null)
   const plan_condition = ref([])
+  const pending_start = ref(null)
   const waiting = ref(false)
   // 运行日志页分别等待首次运行状态和本次日志连接的历史记录。
   const status_ready = ref(false)
@@ -236,6 +247,11 @@ export const useMowerStore = defineStore('mower', () => {
     statusRequest = axios
       .get(`${import.meta.env.VITE_HTTP_URL}/status`, { timeout: 10000 })
       .then((response) => {
+        if (!WORKER_STATUSES.has(response.data?.status)) {
+          // 首次加载需要确认进程是否已接管自动启动，后续轮询保留上次有效状态。
+          if (!status_ready.value) throw new Error('无法识别运行状态，请重新加载。')
+          return
+        }
         const clock = response.data.host_clock
         host_clock.value =
           Number.isInteger(clock?.weekday) &&
@@ -348,6 +364,8 @@ export const useMowerStore = defineStore('mower', () => {
     running,
     (active) => {
       runningRevision += 1
+      // 轮询先确认启动时立即允许停止，旧启动响应不能覆盖之后的操作。
+      pending_start.value = null
       if (active) void get_tasks()
       else {
         stop_after_round.value = false
@@ -383,6 +401,7 @@ export const useMowerStore = defineStore('mower', () => {
     updates_enabled,
     deployment,
     plan_condition,
+    pending_start,
     waiting,
     status_ready,
     log_history_ready,

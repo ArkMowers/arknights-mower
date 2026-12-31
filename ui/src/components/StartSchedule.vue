@@ -115,6 +115,7 @@ async function cancel() {
 }
 
 function select(key) {
+  if (busy.value || props.waiting) return
   if (key === 'custom') return openModal()
   else if (key === 'cancel') cancel()
   else if (key === 'start') props.start('2')
@@ -126,6 +127,7 @@ function select(key) {
   <n-config-provider :theme-overrides="{ Button: halloweenButtonTheme }" class="start-schedule">
     <drop-down
       :select="select"
+      :disabled="waiting || busy"
       :options="scheduled_start_at ? scheduledOptions : startOptions"
       type="primary"
       :up="true"
@@ -135,8 +137,8 @@ function select(key) {
       <n-button
         v-if="scheduled_start_at"
         type="primary"
-        :loading="busy"
-        :disabled="busy"
+        :loading="waiting || busy"
+        :disabled="waiting || busy"
         :theme-overrides="halloweenButtonTheme"
         @click="openModal"
       >
