@@ -156,10 +156,16 @@ jobs:
         run: npm ci
       - name: Verify shared mood calculation bundle
         run: node ../scripts/build_mood_runtime.mjs --check
+      - name: Install the income engine target
+        working-directory: native/riic
+        run: rustup target add wasm32-unknown-unknown
+      - name: Cache income engine dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native/riic
       - name: Check the income engine
         working-directory: native/riic
         run: |
-          rustup target add wasm32-unknown-unknown
           cargo fmt --check
           cargo test --locked --lib
       - name: Run frontend regressions
