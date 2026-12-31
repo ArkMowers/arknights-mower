@@ -34,7 +34,8 @@ export default defineConfig(
       'manager/**/*.{vue,js,jsx,cjs,mjs}',
       'test/**/*.js',
       'preview/main.js',
-      'preview/mock.js'
+      'preview/mock.js',
+      'preview/mumuAds.js'
     ],
     languageOptions: { globals: globals.browser }
   },
