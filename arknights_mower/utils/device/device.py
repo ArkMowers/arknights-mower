@@ -988,18 +988,19 @@ class Device:
                 if top is not None:
                     reason = "重复的置顶显示屏字段"
                 top = line.partition("=")[2]
-            elif line.startswith("mCurrentFocus=") and line != "mCurrentFocus=null":
+            elif line.startswith("mCurrentFocus="):
                 windows.append((display, line))
         if top is not None and display is not None:
             windows = [entry for entry in windows if entry[0] == top]
+        if not windows:
+            reason = reason or "未找到当前显示屏的焦点字段"
+        windows = [entry for entry in windows if entry[1] != "mCurrentFocus=null"]
         if len(windows) > 1:
             reason = "存在多个焦点窗口"
         elif windows:
             line = windows[0][1]
             if not line.startswith("mCurrentFocus=Window{") or not line.endswith("}"):
                 reason = "无法解析窗口记录"
-        elif "mCurrentFocus=null" not in output:
-            reason = reason or "未找到当前显示屏的焦点字段"
         self._focus_diagnostics.record(query, reason, output)
         if reason is not None or not windows:
             return ""

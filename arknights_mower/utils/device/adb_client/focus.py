@@ -54,7 +54,7 @@ class FocusQuery(StrEnum):
 
 
 _MAX_REPLY = 64 * 1024
-_MARKER = b"mower-focus:"
+_MARKER = re.compile(rb"^mower-focus:", re.MULTILINE)
 _LOG_LIMIT = 512
 
 
@@ -119,12 +119,11 @@ def _read_focus(stream: Socket) -> bytes:
         if not chunk:
             raise ConnectionError("ADB 焦点响应中断")
         reply.extend(chunk)
-        if reply.endswith(b"\n"):
-            body, marker, received = reply.partition(_MARKER)
-            if marker:
-                if received != tag or (body and not body.endswith(b"\n")):
-                    raise ConnectionError("ADB 焦点响应标记不匹配")
-                return bytes(body)
+        # 窗口标题也可能含有标记文本。只认行首，并拒绝旧标记后拼接的新响应。
+        if reply.endswith(b"\n") and (marker := _MARKER.search(reply)):
+            if reply[marker.end() :] != tag:
+                raise ConnectionError("ADB 焦点响应标记不匹配")
+            return bytes(memoryview(reply)[: marker.start()])
     raise ConnectionError("ADB 焦点响应超过字节上限")
 
 

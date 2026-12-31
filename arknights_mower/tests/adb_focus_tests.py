@@ -417,13 +417,40 @@ def test_only_one_identified_top_display_can_confirm_a_window(adb, duplicate):
     assert adb.device.current_focus() == ("" if duplicate else "game/Main")
 
 
-@pytest.mark.parametrize("failure", ["eof", "stale", "oversize"])
+def test_null_on_other_display_cannot_suppress_a_missing_top_focus(adb, caplog):
+    caplog.set_level(logging.DEBUG, logger="arknights_mower.utils.log")
+    adb.device._profile.preset_id = "windows.mumu12"
+    adb.replies = [b""] * 3
+    missing = (
+        b"Display: mDisplayId=0\nmCurrentFocus=null\n"
+        b"Display: mDisplayId=3\nmTopFocusedDisplayId=3\n"
+    )
+    adb.once = [missing, missing + b"mCurrentFocus=null\n", missing]
+    for _ in range(3):
+        assert adb.device.current_focus() == ""
+    reports = [m for m in focus_issues(caplog) if "TOP_WINDOW" in m]
+    assert len(reports) == 2
+    assert all("未找到当前显示屏的焦点字段" in m for m in reports)
+
+
+@pytest.mark.parametrize("fragment", [1, 4096])
+def test_marker_text_in_a_title_does_not_disable_stream(adb, fragment):
+    adb.fragment = fragment
+    adb.replies = [GAME.replace(b"game/Main", b"mower-focus:menu"), DIALOG]
+    adb.once = [DIALOG]
+    assert adb.device.current_focus() == "mower-focus:menu"
+    assert adb.device.current_focus() == "android/Dialog"
+    assert len(adb.sockets) == 1 and len(adb.tags) == 2
+
+
+@pytest.mark.parametrize("failure", ["eof", "stale", "two_tags", "oversize"])
 def test_incomplete_or_mismatched_response_is_discarded_before_fallback(adb, failure):
     adb.replies = [
         GAME,
         lambda tag: {
             "eof": GAME,
             "stale": GAME + b"mower-focus:" + adb.tags[0],
+            "two_tags": GAME + b"mower-focus:" + adb.tags[0] + b"mower-focus:" + tag,
             "oversize": GAME + b"x" * 65536 + b"\nmower-focus:" + tag,
         }[failure],
     ]
