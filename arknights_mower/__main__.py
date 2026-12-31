@@ -962,10 +962,16 @@ def simulate(saved):
             ):
                 # 启动的时候按照条件触发副表
                 base_scheduler.backup_plan_solver()
+        except MowerExit:
+            raise
         except Exception as ex:
-            if is_memory_error(ex) or saved.get("_process_crash_recovery"):
-                raise
-            logger.exception(ex)
+            if not is_memory_error(ex) and not saved.get("_process_crash_recovery"):
+                logger.error(
+                    "未能完整恢复运行缓存，已保留原缓存。请检查错误后重试，"
+                    "如需放弃待办并重新读取心情和位置，请选择「缓存清零重启」。",
+                    extra={"archive_screenshots": False},
+                )
+            raise
     from arknights_mower.solvers.emergency import RESUME_META
     from arknights_mower.solvers.skland import enabled_sign_in_accounts
     from arknights_mower.utils.emergency_recovery import ORDINARY_SHIFTS

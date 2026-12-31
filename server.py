@@ -2799,12 +2799,23 @@ def _start_mower(
         config.keep_game_on_stop.clear()
         config.stop_mower.clear()
         round_stop.cancel()
-        # Reset starts must not deserialize a snapshot from an older version.
-        saved_state = (
-            recovery_state
-            if recovery_state is not None
-            else ({} if start_type == "2" else (load_state() or {}))
-        )
+        if recovery_state is not None:
+            saved_state = recovery_state
+        elif start_type == "2":
+            saved_state = {}
+        else:
+            try:
+                saved_state = load_state(strict=True) or {}
+            except Exception as exc:
+                config.stop_mower.set()
+                if crash_recovery.is_memory_error(exc):
+                    raise
+                logger.exception(
+                    "无法完整读取运行缓存，本次未启动。请检查数据库占用和文件权限后重试。"
+                    "如需放弃待办并重新读取心情和位置，请选择「缓存清零重启」。",
+                    extra={"archive_screenshots": False},
+                )
+                return False
         if start_type == "1" and saved_state:
             saved_state["tasks"] = []
         elif start_type == "3":

@@ -3,10 +3,12 @@
 import importlib
 import pickle
 import socket
+import sqlite3
 import subprocess
 import sys
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from threading import Event, RLock, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -614,22 +616,122 @@ def test_start_modes_require_token_before_starting(
     offline.io.assert_not_called()
 
 
-@pytest.mark.parametrize("start_type", ["0", "1", "2", "3"])
-def test_start_without_snapshot_keeps_fresh_initialization(
-    offline, notice, observed_scheduler, monkeypatch, tmp_path, start_type
-):
+@pytest.fixture
+def ordinary_start(offline, notice, monkeypatch, tmp_path):
     runtime.write_json(notice, {"active": False, "phase": "resolved"})
-    assert offline.record.load_state() is None
     worker = Mock()
     worker.is_alive.return_value = False
     create = Mock(return_value=worker)
     monkeypatch.setattr(offline.server, "Thread", create)
+    monkeypatch.setattr(offline.server, "set_mower_thread", Mock())
     monkeypatch.setattr(offline.server, "get_path", lambda value: tmp_path)
     monkeypatch.setattr(offline.server.resource_update, "running", lambda: False)
     monkeypatch.setattr(supervisor, "task_intent", Mock())
+    return create
+
+
+@pytest.mark.parametrize("mode", ["0", "1", "3"])
+def test_locked_snapshot_rejects_start_until_readable(
+    offline, observed_scheduler, ordinary_start, monkeypatch, mode
+):
+    solver = observed_scheduler
+    solver.tasks = list(pending_tasks())
+    assert offline.record.save_current_state()
+    monkeypatch.setattr(offline.main, "base_scheduler", None)
+    automatic = mode == "3"
+    if automatic:
+        crash_recovery.initialize_intent(True, startup=True, start_type=mode)
+    log = Mock()
+    monkeypatch.setattr(offline.server, "logger", log)
+    with offline.record._conn() as connection:
+        original = connection.execute("SELECT state FROM saved_state").fetchone()[0]
+        connection.execute("BEGIN EXCLUSIVE")
+        with monkeypatch.context() as locked:
+            locked.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0))
+            with offline.server.app.test_request_context(
+                headers={"token": "crash-test"}
+            ):
+                assert offline.server.start(mode, automatic=automatic) == "false"
+        connection.rollback()
+        assert (
+            connection.execute("SELECT state FROM saved_state").fetchone()[0]
+            == original
+        )
+    assert "运行缓存" in log.exception.call_args.args[0]
+    ordinary_start.assert_not_called()
+    assert offline.server.mower_thread is None
+    assert config.stop_mower.is_set()
+    if automatic:
+        assert crash_recovery.pending_start_type() == "3"
+    assert offline.server._start_mower("0" if automatic else mode)
+    assert not config.stop_mower.is_set()
+    saved = ordinary_start.call_args.kwargs["args"][0]
+    assert saved["task_count"] == solver.task_count
+    if mode == "1":
+        assert saved["tasks"] == []
+    else:
+        assert saved["tasks"][0].run_order_original_roster == {"room_1_1": ["鸿雪"]}
+        assert saved["tasks"][1].time == solver.tasks[1].time
+        assert len(saved["tasks"]) == (3 if automatic else 2)
+    offline.io.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "blob", [b"broken", pickle.dumps({}), pickle.dumps({"tasks": []})]
+)
+def test_invalid_ordinary_snapshot_allows_explicit_reset(offline, ordinary_start, blob):
+    with offline.record._conn() as connection:
+        connection.execute("INSERT INTO saved_state VALUES ('now', ?)", (blob,))
+        connection.commit()
+    client = offline.server.app.test_client()
+    headers = {"token": "crash-test"}
+    assert client.get("/start/0", headers=headers).data == b"false"
+    ordinary_start.assert_not_called()
+    assert client.get("/start/2", headers=headers).data == b"true"
+    assert ordinary_start.call_args.kwargs["args"] == ({},)
+    with offline.record._conn() as connection:
+        assert connection.execute("SELECT state FROM saved_state").fetchone()[0] == blob
+    offline.io.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["0", "1", "3"])
+def test_partial_ordinary_restore_never_checkpoints_or_dispatches(
+    offline, observed_scheduler, ordinary_start, monkeypatch, mode
+):
+    solver = observed_scheduler
+    solver.tasks = list(pending_tasks())
+    saved = offline.record.current_state()
+    saved["operators"] = {"夕": SimpleNamespace(group="", mood=20)}
+    assert offline.record.save_state_to_db(saved)
+    with offline.record._conn() as connection:
+        original = connection.execute("SELECT state FROM saved_state").fetchone()[0]
+    assert offline.server._start_mower(mode)
+    prepared = ordinary_start.call_args.kwargs["args"][0]
+    configure_simulate(offline, monkeypatch, solver)
+    solver.tasks = []
+    boundary = Mock(side_effect=MowerExit)
+    monkeypatch.setattr(offline.main, "refresh_resource_at_boundary", boundary)
+    with pytest.raises(AttributeError, match="time_stamp"):
+        offline.main.simulate(prepared)
+    boundary.assert_not_called()
+    assert not solver._state_restore_complete
+    assert crash_recovery.pending_start_type() == (None if mode == "0" else mode)
+    with offline.record._conn() as connection:
+        assert (
+            connection.execute("SELECT state FROM saved_state").fetchone()[0]
+            == original
+        )
+    offline.io.assert_not_called()
+
+
+@pytest.mark.parametrize("start_type", ["0", "1", "2", "3"])
+def test_start_without_snapshot_keeps_fresh_initialization(
+    offline, ordinary_start, observed_scheduler, monkeypatch, start_type
+):
+    assert offline.record.load_state() is None
 
     assert offline.server._start_mower(start_type)
-    saved = create.call_args.kwargs["args"][0]
+    saved = ordinary_start.call_args.kwargs["args"][0]
     assert saved == {}
     if start_type == "2":
         offline.io.assert_not_called()

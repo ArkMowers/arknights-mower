@@ -98,7 +98,7 @@ class ProcessControlTests(unittest.TestCase):
             headers = {"token": getattr(server.app, "token", "")}
             response = server.app.test_client().get("/start/0", headers=headers)
             self.assertEqual(response.get_data(as_text=True), "true")
-            load.assert_called_once_with()
+            load.assert_called_once_with(strict=True)
             self.assertEqual(thread.call_args.kwargs["args"], (saved_state,))
             self.assertEqual(
                 [task.type for task in saved_state["tasks"]],
