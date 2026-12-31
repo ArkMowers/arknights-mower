@@ -314,3 +314,48 @@ def test_first_direct_read_only_recovers_order_page_entry(
         solver.get_agent_from_room.assert_not_called()
     assert task.time == case.time
     case.scheduler.io.assert_not_called()
+
+
+@pytest.mark.parametrize("navigation_failure", ["refresh"], indirect=True)
+@pytest.mark.parametrize("change", ["cleared", "removed", "replaced"])
+def test_direct_refresh_discarded_during_read_cannot_retain_failure(
+    navigation_failure, change
+):
+    case = navigation_failure
+    solver = case.solver
+    task = SchedulerTask(case.time, task_type=TaskTypes.REFRESH_TIME, meta_data=ROOM)
+    solver.tasks, solver.task = [task, case.order], task
+
+    def entry_failed(room, **kwargs):
+        assert room == ROOM
+        if change == "cleared":
+            task.meta_data = ""
+        elif change == "removed":
+            solver.tasks.remove(task)
+        else:
+            solver.tasks[0] = copy.deepcopy(task)
+        raise case.scheduler.module.RecognizeError("未成功进入订单或制造详情界面")
+
+    solver._read_run_order_time.side_effect = entry_failed
+    assert solver.transition() is None
+    assert not getattr(task, "execution_failure", None)
+    assert all(not getattr(t, "execution_failure", None) for t in solver.tasks)
+    assert solver.error
+    assert not solver._observe_failed_arrangement_confirmation()
+    solver.get_agent_from_room.assert_not_called()
+    case.save.assert_not_called()
+    case.scheduler.io.assert_not_called()
+
+
+@pytest.mark.parametrize("navigation_failure", ["refresh"], indirect=True)
+def test_empty_refresh_cannot_open_an_order_page(navigation_failure):
+    case = navigation_failure
+    solver = case.solver
+    task = SchedulerTask(case.time, task_type=TaskTypes.REFRESH_TIME)
+    solver.tasks, solver.task = [task, case.order], task
+    solver._read_run_order_time.reset_mock()
+    assert solver.transition() is None
+    solver._read_run_order_time.assert_not_called()
+    assert solver.tasks == [case.order]
+    assert not getattr(task, "execution_failure", None)
+    case.scheduler.io.assert_not_called()
