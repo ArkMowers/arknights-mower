@@ -3,6 +3,11 @@
 import re
 from dataclasses import dataclass
 
+from arknights_mower.utils.device.adb_client.focus import (
+    FocusDiagnostics,
+    FocusQuery,
+    focus_excerpt,
+)
 from arknights_mower.utils.device.io_budget import budget_sleep
 from arknights_mower.utils.device.mumu_popup import is_mumu_launcher
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
@@ -21,39 +26,51 @@ def _expand_component(component: str) -> str:
     return f"{package}/{activity}"
 
 
-def mumu_game_has_input_focus(run, game: str) -> bool:
+def mumu_game_has_input_focus(
+    run, game: str, diagnostics: FocusDiagnostics | None = None
+) -> bool:
     """仅在默认屏的应用和窗口都能确认游戏时跳过完整窗口树查询。"""
-    output = run(
-        "dumpsys input | sed -n '/^  FocusedDisplayId:/,/^  FocusRequests:/p' | head -n 7"
-    )
+    output = run(FocusQuery.INPUT)
     budget_sleep(0)
-    lines = [
-        line.strip() for line in output.decode("utf-8", errors="replace").splitlines()
-    ]
+    diagnostics = diagnostics or FocusDiagnostics()
+    try:
+        text = diagnostics.decode(FocusQuery.INPUT, output)
+    except UnicodeDecodeError:
+        return False
+    lines = [line.strip() for line in text.splitlines()]
     if (
         len(lines) != 6
-        or lines[0] != "FocusedDisplayId: 0"
+        or not lines[0].startswith("FocusedDisplayId: ")
         or lines[1] != "FocusedApplications:"
         or lines[3] != "FocusedWindows:"
         or lines[5] != "FocusRequests:"
     ):
+        diagnostics.record(FocusQuery.INPUT, "输入焦点字段缺失或数量异常", output)
         return False
-    component = re.escape(game)
-    return bool(
-        re.fullmatch(
-            rf"displayId=0, name='ActivityRecord\{{\w+ u0 {component} t\d+\}}', dispatchingTimeout=\d+ms",
-            lines[2],
-        )
-        and re.fullmatch(rf"displayId=0, name='[0-9a-fA-F]+ {component}'", lines[4])
+    app = re.fullmatch(
+        r"displayId=(\d+), name='ActivityRecord\{\w+ u(\d+) (\S+) t\d+\}', dispatchingTimeout=\d+ms",
+        lines[2],
     )
+    window = re.fullmatch(r"displayId=(\d+), name='[0-9a-fA-F]+ (.+)'", lines[4])
+    display = lines[0].removeprefix("FocusedDisplayId: ")
+    if not app or not window:
+        diagnostics.record(FocusQuery.INPUT, "无法解析焦点应用或窗口", output)
+        return False
+    if display != app[1] or display != window[1]:
+        reason = "焦点显示屏不一致"
+    elif app[3] != window[2]:
+        reason = "焦点应用与窗口不一致"
+    elif app[3] == game and app[2] != "0":
+        reason = "游戏焦点不属于主用户"
+    else:
+        reason = None
+    diagnostics.record(FocusQuery.INPUT, reason, output)
+    return reason is None and display == "0" and app[3] == game
 
 
-def read_mumu_window(run) -> str:
-    output = run(
-        "dumpsys window | grep -E "
-        "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId=|mFocusedApp="
-        "|mTopFullscreenOpaque(OrDimming)?WindowState='"
-    ).decode("utf-8")
+def read_mumu_window(run, diagnostics: FocusDiagnostics | None = None) -> str:
+    diagnostics = diagnostics or FocusDiagnostics()
+    output = diagnostics.decode(FocusQuery.RESTORE, run(FocusQuery.RESTORE))
     budget_sleep(0)
     return output
 
@@ -128,10 +145,14 @@ def can_restore_mumu_game(
         return False
 
     if candidate is None:
-        candidate = mumu_restore_candidate(read_mumu_window(run), game)
-    if candidate is None:
-        logger.debug("MuMu 无法确认单屏无焦点窗口所属的应用")
-        return False
+        window = read_mumu_window(run)
+        candidate = mumu_restore_candidate(window, game)
+        if candidate is None:
+            logger.debug(
+                "ADB 焦点异常（RESTORE）：启动前无法确认单屏无焦点窗口所属的应用，响应=%s",
+                focus_excerpt(window),
+            )
+            return False
     focused, fullscreen = candidate
     if active == (focused or fullscreen) or (
         launcher and not focused and not fullscreen
@@ -161,23 +182,40 @@ class MuMuApp:
     def user(self):
         return android_user(self.index)
 
-    def focus(self, run) -> str:
+    def focus(self, run, diagnostics: FocusDiagnostics | None = None) -> str:
         # 其他分身置顶时，本屏的 mCurrentFocus 为空，mFocusedApp 仍能标识用户和应用。
-        output = run("dumpsys window | grep -E 'Display: mDisplayId=|mFocusedApp='")
+        diagnostics = diagnostics or FocusDiagnostics()
+        output = diagnostics.decode(FocusQuery.APP, run(FocusQuery.APP))
         display = None
-        for line in output.decode("utf-8").splitlines():
-            if screen := re.match(r"\s*Display: mDisplayId=(\d+)\b", line):
+        component = ""
+        reason = "缺少显示屏或焦点应用字段"
+        for line in output.splitlines():
+            line = line.strip()
+            if screen := re.match(r"Display: mDisplayId=(\d+)\b", line):
                 display = int(screen[1])
-            elif app := re.match(
-                r"\s*mFocusedApp=ActivityRecord\{\S+ u(\d+) (\S+)", line
-            ):
-                if int(app[1]) == self.user and app[2].startswith(self.package + "/"):
-                    if not display:
-                        raise DeviceRecoveryError(
-                            "未找到独立游戏显示屏，请开启 MuMu 后台保活并重启实例。"
-                        )
-                    return app[2]
-        return ""
+            if not line.startswith("mFocusedApp="):
+                continue
+            # 每个显示屏仅使用一次。找到目标后仍需排除后续冲突记录。
+            screen_id, display = display, None
+            reason = None
+            if screen_id is not None and line == "mFocusedApp=null":
+                continue
+            app = re.fullmatch(
+                r"mFocusedApp=ActivityRecord\{\S+ u(\d+) ([^\s}]+)(?: [^}]*)?\}", line
+            )
+            if screen_id is None or not app:
+                diagnostics.record(FocusQuery.APP, "焦点应用与显示屏无法配对", output)
+                raise DeviceRecoveryError("无法确认 MuMu 焦点应用所属的显示屏。")
+            if int(app[1]) != self.user or not app[2].startswith(self.package + "/"):
+                continue
+            if not screen_id or component:
+                diagnostics.record(FocusQuery.APP, "游戏没有唯一的独立显示屏", output)
+                raise DeviceRecoveryError(
+                    "未找到唯一的独立游戏显示屏，请开启 MuMu 后台保活并重启实例。"
+                )
+            component = app[2]
+        diagnostics.record(FocusQuery.APP, reason, output)
+        return component
 
     def launch(self, run, activity):
         installed = run(f"pm list packages --user {self.user} {self.package}")

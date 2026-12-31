@@ -209,7 +209,7 @@ def _adb_output(serial, command, limit, remaining, *, on_request=None):
             if not data:
                 if not output and command == SCREENCAP_COMMAND:
                     raise ConnectionAbortedError("ADB 在返回截图数据前关闭了连接")
-                return bytes(output)
+                return output if command == SCREENCAP_COMMAND else bytes(output)
             output.extend(data)
             if len(output) > limit:
                 if command == SCREENCAP_COMMAND:

@@ -29,20 +29,22 @@ class Clock:
 
 class DeviceIOBudgetTests(unittest.TestCase):
     def test_fragmented_reads_recalculate_the_remaining_deadline(self):
-        for method in (
-            lambda stream: stream.recv_exactly(3),
-            lambda stream: stream.recv_all(),
+        for method, receive in (
+            (lambda stream: stream.recv_exactly(3), "recv_into"),
+            (lambda stream: stream.recv_all(), "recv"),
         ):
             with self.subTest(method=method):
                 clock = Clock()
                 raw = MagicMock()
 
-                def fragment(buffer, size):
+                def fragment(buffer, size=None):
                     clock.now += 0.6
+                    if size is None:
+                        return b"*"
                     buffer[0] = 42
                     return 1
 
-                raw.recv_into.side_effect = fragment
+                getattr(raw, receive).side_effect = fragment
                 with (
                     patch(
                         "arknights_mower.utils.device.adb_client.socket.socket.create_connection",
@@ -53,7 +55,7 @@ class DeviceIOBudgetTests(unittest.TestCase):
                 ):
                     stream = Socket(("127.0.0.1", 5037), 5)
                     method(stream)
-                self.assertEqual(raw.recv_into.call_count, 2)
+                self.assertEqual(getattr(raw, receive).call_count, 2)
                 self.assertEqual(raw.settimeout.call_args_list[0].args, (1,))
                 self.assertAlmostEqual(raw.settimeout.call_args_list[1].args[0], 0.4)
                 stream.close()

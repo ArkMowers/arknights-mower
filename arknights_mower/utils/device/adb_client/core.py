@@ -9,6 +9,7 @@ from weakref import WeakSet
 from arknights_mower import __system__
 from arknights_mower.utils import config
 from arknights_mower.utils.config.device_profile import LEGACY_NAMES
+from arknights_mower.utils.device.adb_client.focus import FocusQuery, FocusStream
 from arknights_mower.utils.device.adb_client.server import (
     guard_adb,
     run_adb,
@@ -94,6 +95,7 @@ class Client:
         self._interrupted = False
         self._sessions = WeakSet()
         self._streams = WeakSet()
+        self._focus = FocusStream()
         self.__init_adb()
         self.__init_device(wait_for_device=wait_for_device)
 
@@ -222,6 +224,10 @@ class Client:
     def reconnect(self, *, wait_for_device: bool = True) -> None:
         """单次重连并确认目标上线；保留启动等待和 MuMu 端口重新发现。"""
         self._check_open()
+        # 先让旧请求失效，避免关闭套接字唤醒的读线程再次查询。
+        previous = self._focus
+        self._focus = FocusStream()
+        previous.close()
         self.__init_device(wait_for_device=wait_for_device)
 
     def _check_open(self):
@@ -259,8 +265,10 @@ class Client:
     def session(self) -> Session:
         """get a session between adb client and adb server"""
         self._check_open()
-        if not self.check_server_alive():
-            raise ConnectionError("ADB server is not working")
+        # host:transport 已在本连接上确认服务和目标。CLI 仍单独验证版本。
+        serial = self.device_id
+        if not serial or not serial.strip():
+            raise ConnectionError("ADB 未指定目标设备")
         session = Session()
         with self._resource_lock:
             if self._closed or self._interrupted:
@@ -268,7 +276,7 @@ class Client:
                 raise ConnectionError("ADB 会话已关闭")
             self._sessions.add(session)
         try:
-            return session.device(self.device_id)
+            return session.device(serial)
         except BaseException:
             session.close()
             raise
@@ -315,21 +323,29 @@ class Client:
                 errors[0].add_note(str(error))
             raise errors[0]
 
-    def run(self, cmd: str) -> Optional[bytes]:
+    def run(self, cmd: str) -> bytes:
         """run adb exec command"""
-        logger.debug(f"command: {cmd}")
+        if isinstance(cmd, FocusQuery):
+            # MuMu 的复核需要完整窗口信息，保留原有的输入焦点连接。
+            if cmd in (FocusQuery.TOP_WINDOW, FocusQuery.RESTORE):
+                return self._run_once(cmd.value)
+            return self._focus.run(self, cmd)
+        logger.debug("command: %s", cmd)
+        resp = self._run_once(cmd)
+        if len(resp) <= 256:
+            logger.debug("response: %r", resp)
+        return resp
+
+    def _run_once(self, cmd: str) -> bytes:
         try:
             session = self.session()
         except Exception as exc:
             exc.input_not_sent = True
             raise
         try:
-            resp = session.exec(cmd)
+            return session.exec(cmd)
         finally:
             session.close()
-        if len(resp) <= 256:
-            logger.debug(f"response: {repr(resp)}")
-        return resp
 
     def cmd(self, cmd: str | list[str], decode: bool = False) -> Union[bytes, str]:
         """run adb command with adb_bin"""

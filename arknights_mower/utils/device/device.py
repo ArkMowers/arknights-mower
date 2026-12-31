@@ -9,6 +9,7 @@ import time
 import weakref
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
+from functools import cached_property
 from math import isfinite
 from threading import Event, Lock, RLock
 from typing import NamedTuple, Optional
@@ -21,6 +22,7 @@ from arknights_mower.utils.config.conf import DEFAULT_LAUNCH_COMMAND
 from arknights_mower.utils.config.device_profile import capture_compatibility_error
 from arknights_mower.utils.csleep import MowerExit, cancellation_scope, csleep
 from arknights_mower.utils.device.adb_client.core import Client as ADBClient
+from arknights_mower.utils.device.adb_client.focus import FocusDiagnostics, FocusQuery
 from arknights_mower.utils.device.adb_client.server import guard_adb
 from arknights_mower.utils.device.capture_time import CaptureRequest, with_capture_time
 from arknights_mower.utils.device.droidcast import DroidCastSession
@@ -72,6 +74,7 @@ from arknights_mower.utils.log import (
     logger,
     save_screenshot_frame,
 )
+from arknights_mower.utils.operation_timing import timed_step
 
 
 class _PreparedTouch(NamedTuple):
@@ -416,6 +419,7 @@ class Device:
                     self.client = ADBClient(self.device_id, self.connect, **options)
                 else:
                     self.client.reconnect(wait_for_device=wait_for_device)
+                self._focus_diagnostics = FocusDiagnostics()
                 self.device_id = self.client.device_id
                 if not self.check_resolution():
                     raise MowerExit
@@ -952,35 +956,53 @@ class Device:
             self._mumu_frame = request
         return None, img, gray
 
+    @cached_property
+    def _focus_diagnostics(self) -> FocusDiagnostics:
+        return FocusDiagnostics()
+
+    @timed_step("adb_focus")
     def current_focus(self) -> str:
         """按指定的分身或当前获得焦点的显示屏读取窗口。"""
+        diagnostics = self._focus_diagnostics
         if app := MuMuApp.selected(self.profile):
-            return app.focus(self.run)
-        command = "dumpsys window | grep mCurrentFocus"
+            return diagnostics.result("MuMu 应用", app.focus(self.run, diagnostics))
         if self.profile.preset_id == "windows.mumu12":
             game = f"{self.game_package}/{config.APP_ACTIVITY_NAME}"
-            if mumu_game_has_input_focus(self.run, game):
-                return game
-            command = (
-                "dumpsys window | grep -E "
-                "'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId='"
-            )
-        return self._window_focus(self.run(command).decode("utf8"))
+            if mumu_game_has_input_focus(self.run, game, diagnostics):
+                return diagnostics.result("输入焦点", game)
+            command, source = FocusQuery.TOP_WINDOW, "置顶显示屏"
+        else:
+            command, source = FocusQuery.WINDOW, "当前窗口"
+        output = diagnostics.decode(command, self.run(command))
+        return diagnostics.result(source, self._window_focus(output, command))
 
-    def _window_focus(self, output: str) -> str:
+    def _window_focus(self, output: str, query: FocusQuery = FocusQuery.WINDOW) -> str:
         display = top = None
         windows = []
+        reason = None
         for line in output.splitlines():
             line = line.strip()
             if line.startswith("Display: mDisplayId="):
                 display = line.partition("=")[2].partition(" ")[0]
             elif line.startswith("mTopFocusedDisplayId="):
+                if top is not None:
+                    reason = "重复的置顶显示屏字段"
                 top = line.partition("=")[2]
-            elif line.startswith("mCurrentFocus=") and line != "mCurrentFocus=null":
+            elif line.startswith("mCurrentFocus="):
                 windows.append((display, line))
         if top is not None and display is not None:
             windows = [entry for entry in windows if entry[0] == top]
-        if len(windows) != 1:
+        if not windows:
+            reason = reason or "未找到当前显示屏的焦点字段"
+        windows = [entry for entry in windows if entry[1] != "mCurrentFocus=null"]
+        if len(windows) > 1:
+            reason = "存在多个焦点窗口"
+        elif windows:
+            line = windows[0][1]
+            if not line.startswith("mCurrentFocus=Window{") or not line.endswith("}"):
+                reason = "无法解析窗口记录"
+        self._focus_diagnostics.record(query, reason, output)
+        if reason is not None or not windows:
             return ""
         focus = windows[0][1].removesuffix("}")
         for marker in ("Application Not Responding: ", "Application Error: "):
@@ -1650,6 +1672,10 @@ class Device:
                 if can_restore_mumu_game(self.run, game, candidate=candidate):
                     logger.info("MuMu 窗口持续无焦点，尝试通过 ADB 恢复游戏前台")
                     return True
+            elif "mCurrentFocus=null" in window:
+                self._focus_diagnostics.record(
+                    FocusQuery.RESTORE, "无法确认焦点应用与全屏窗口", window
+                )
             logger.warning("MuMu 窗口持续无焦点，无法确认前台应用，继续等待窗口恢复")
             return False
 
@@ -1664,8 +1690,10 @@ class Device:
             with device_io_budget(remaining):
                 while True:
                     if probe_mumu and remaining() <= 15:
-                        window = read_mumu_window(self.run)
-                        focus = self._window_focus(window)
+                        window = read_mumu_window(self.run, self._focus_diagnostics)
+                        focus = self._focus_diagnostics.result(
+                            "无焦点复核", self._window_focus(window, FocusQuery.RESTORE)
+                        )
                         if not focus and can_restore(window):
                             return ""
                     else:
