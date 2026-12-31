@@ -346,6 +346,195 @@ def test_started_shop_continuation_keeps_time_during_new_flow_exclusion(
     scheduler._clue_flow_resume_time.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "credit",
+        "renewed",
+        "same",
+        "clock",
+        "incomplete",
+        "dismissed",
+        "other_slot",
+        "debit",
+        "short",
+        "unread",
+        "sold_elsewhere",
+        "previous_day",
+        "unread_name",
+    ],
+)
+def test_periodic_shop_rechecks_unconfirmed_purchase_against_current_stock(
+    dispatch, monkeypatch, change
+):
+    scheduler, _, state, clock = dispatch
+    at = clock.now()
+    task = SchedulerTask(time=at, task_type=TaskTypes.CLUE)
+    catalog = [{"name": "赤金", "price": 100, "discount": 50} for _ in range(10)]
+    catalog[4] = {"name": "酮凝集", "price": 120, "discount": 50}
+    reward = {
+        "kind": "purchase",
+        "dismissed": change == "dismissed",
+        "slot": 4,
+        "before_balance": 254,
+        "price": 120,
+        "game_day": "2026-10-30",
+        "catalog": catalog,
+    }
+    error = CreditShopIncomplete(
+        "信用商店物资领取尚未确认完成", reward, {"scene": Scene.UNKNOWN}
+    )
+    error.continuation = {"stage": 2, "settlement_checked": True, "on_demand": True}
+    scheduler._retain_credit_shop_failure(task, error)
+    restored = pickle.loads(pickle.dumps(task))
+    scheduler.tasks = [restored]
+    run = MagicMock(return_value=True)
+    monkeypatch.setattr(CreditShop, "run", run)
+    monkeypatch.setattr(clue_credit, "CreditShop", CreditShop)
+    scheduler._visit_clue_message_board = MagicMock()
+    scheduler.scene = MagicMock(return_value=Scene.SHOP_CREDIT)
+    observation = {
+        "scene": Scene.SHOP_CREDIT,
+        "game_day": "2026-10-30",
+        "balance": 254,
+        "products": [dict(product) for product in catalog],
+        "collectable": False,
+    }
+    monkeypatch.setattr(CreditShop, "_shop_observation", lambda _: observation)
+
+    for _ in range(2):
+        assert scheduler._resume_queued_clue_shop()
+        assert scheduler.tasks[0] is restored and restored.time == at
+        assert restored.execution_failure
+    run.assert_not_called()
+    independent = SchedulerTask(time=clock.now(), task_type=TaskTypes.NOT_SPECIFIC)
+    scheduler.tasks.append(independent)
+    scheduler.task = independent
+    scheduler.infra_main()
+    assert scheduler.tasks == [restored]
+
+    state.now += timedelta(hours=2)
+    if change in ("clock", "renewed", "sold_elsewhere", "unread_name"):
+        observation["game_day"] = "2026-10-31"
+    if change == "renewed":
+        observation["products"][4]["name"] = "龙门币"
+    elif change == "previous_day":
+        observation["game_day"] = "2026-10-29"
+        observation["products"][4]["name"] = "龙门币"
+    elif change == "sold_elsewhere":
+        observation["products"][3] = None
+    elif change == "unread_name":
+        observation["products"][3]["name"] = None
+    elif change == "debit":
+        observation["balance"] = 134
+    elif change == "unread":
+        observation["balance"] = None
+    elif change in ("credit", "incomplete", "dismissed", "other_slot", "short"):
+        observation["balance"] = 274
+        if change == "incomplete":
+            observation["products"] = None
+        if change == "short":
+            observation["products"].pop()
+        if change == "other_slot":
+            observation["products"][2]["name"] = "糖"
+
+    # 普通派发检查不能代替下一次购物机会。
+    scheduler._resume_failed_tasks()
+    assert restored.execution_failure
+    scheduler.task = SchedulerTask(time=clock.now(), task_type=TaskTypes.CLUE_PARTY)
+    assert scheduler._resume_queued_clue_shop()
+    assert restored.execution_failure
+    run.assert_not_called()
+    scheduler.task = None
+    assert scheduler._resume_queued_clue_shop()
+    if change in ("credit", "renewed"):
+        run.assert_called_once_with(on_demand=True)
+        assert scheduler.tasks == []
+        assert not scheduler._resume_queued_clue_shop()
+    else:
+        run.assert_not_called()
+        assert scheduler.tasks[0] is restored
+        assert restored.credit_shop_continuation["reward"] == reward
+        assert restored.execution_failure
+    assert restored.time == at
+    scheduler._visit_clue_message_board.assert_not_called()
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_hourly_shop_reselects_from_current_balance_and_policy(
+    dispatch, monkeypatch, readable
+):
+    scheduler, shop, state, clock = dispatch
+    scheduler.recog = shop_frame("shop_ready_20261031_071521.jpg")
+    scheduler.scene = scheduler.recog.get_scene
+    stock = CreditShop(scheduler.device, scheduler.recog)._shop_observation()
+    assert stock["balance"] == 632
+    state.products = stock["products"]
+    sugar, rock = state.products[0], state.products[3]
+    assert sugar["name"] == "糖" and rock["name"] == "固源岩"
+    reward = {
+        "kind": "purchase",
+        "dismissed": False,
+        "slot": 0,
+        "before_balance": 612,
+        "price": sugar["price"],
+        "game_day": stock["game_day"],
+        "catalog": CreditShop._catalog(state.products),
+    }
+    error = CreditShopIncomplete("购物结果未确认", reward, {"scene": Scene.UNKNOWN})
+    error.continuation = {"stage": 2, "settlement_checked": True, "on_demand": True}
+    at = clock.now() - timedelta(hours=2)
+    task = SchedulerTask(time=at, task_type=TaskTypes.CLUE)
+    scheduler._retain_credit_shop_failure(task, error)
+    scheduler.tasks = [task]
+    scheduler.enable_party = False
+    scheduler.op_data = SimpleNamespace(run_order_rooms={})
+    scheduler.todo_task = False
+    scheduler.drone_room = scheduler.drone_time = None
+    scheduler.reload_time = clock.now()
+    scheduler.no_pending_task = MagicMock(return_value=True)
+    config.conf.clue_credit_on_demand = True
+    config.conf.credit_shop_by_value = True
+    config.conf.maa_mall_buy = "固源岩"
+    monkeypatch.setattr(
+        "arknights_mower.solvers.shop.price_catalog",
+        lambda: {"items": {"30022": {"value": 100}}},
+    )
+    shop.tap = MagicMock(wraps=shop.tap)
+    shop.tap_element = MagicMock(wraps=shop.tap_element)
+    shop.sleep = MagicMock(side_effect=AssertionError("不能再次等待旧交易"))
+    if readable:
+        state.daily = rock["price"]
+    else:
+        shop.credit_remain = lambda: None
+
+    scheduler.infra_main()
+
+    assert task.time == at and state.visits == []
+    if readable:
+        assert scheduler.tasks == []
+        assert state.purchased == ["固源岩"] and state.balance == 0
+        assert shop.tap.call_args_list == [
+            call((1, 1), interval=0),
+            call((960, 960)),
+            call(rock["touch"]),
+            call((960, 960)),
+        ]
+        shop.tap_element.assert_called_once_with("shop_cart", interval=0)
+        assert shop.credit_deficit > 0
+    else:
+        shop.tap.assert_not_called()
+        shop.tap_element.assert_not_called()
+        assert scheduler.tasks == [task] and task.execution_failure
+        assert task.credit_shop_pending["reward"] is None
+        assert task.credit_shop_continuation == {
+            "stage": 2,
+            "settlement_checked": True,
+            "on_demand": True,
+            "reward": None,
+        }
+
+
 @pytest.mark.parametrize("kind", [TaskTypes.CREDIT_SHOP, TaskTypes.DAILY])
 def test_manual_dispatch_does_not_consume_unfinished_shopping_step(
     dispatch, monkeypatch, kind

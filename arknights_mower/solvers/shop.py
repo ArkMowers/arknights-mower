@@ -130,7 +130,45 @@ class CreditShop(SceneGraphSolver):
         )
 
     @classmethod
-    def can_resume(cls, recog, pending):
+    def _can_reselect_purchase(cls, observation, reward):
+        """后续巡检可重新选购的证据，不用于判断上次购买是否成功。"""
+        products = observation.get("products") or ()
+        catalog = reward.get("catalog") or ()
+        slot = reward.get("slot")
+        day = observation.get("game_day")
+        previous_day = reward.get("game_day")
+        if (
+            reward["kind"] != "purchase"
+            or reward["dismissed"]
+            or observation["scene"] != Scene.SHOP_CREDIT
+            or observation["balance"] is None
+            or not day
+            or not previous_day
+            or len(catalog) != len(card_list)
+            or len(products) != len(card_list)
+            or slot is None
+            or not 0 <= slot < len(catalog)
+            or catalog[slot] is None
+            or products[slot] is None
+        ):
+            return False
+        if any(item is not None and not item["name"] for item in products):
+            return False
+        current = cls._catalog(products)
+        if day > previous_day:
+            # 仅有其他商品售罄不能证明货架已换新。
+            return any(
+                new is not None and new != old for new, old in zip(current, catalog)
+            )
+        return (
+            day == previous_day
+            and current == catalog
+            and reward.get("before_balance") is not None
+            and observation["balance"] > reward["before_balance"]
+        )
+
+    @classmethod
+    def can_resume(cls, recog, pending, *, periodic_continuation=None):
         reader = object.__new__(cls)
         reader.recog = recog
         observation = reader._shop_observation()
@@ -142,6 +180,12 @@ class CreditShop(SceneGraphSolver):
                 return True
             if reader._reward_complete(observation, reward):
                 reward["dismissed"] = True
+                return True
+            if periodic_continuation is not None and cls._can_reselect_purchase(
+                observation, reward
+            ):
+                pending["reward"] = periodic_continuation["reward"] = None
+                logger.info("上次购买结果仍未确认，本轮按当前商品和余额重新选购")
                 return True
             return False
         return (

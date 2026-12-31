@@ -15184,7 +15184,13 @@ class BaseSchedulerSolver(
                 Scene.MATERIEL,
             ):
                 self.scene_graph_navigation(Scene.SHOP_CREDIT)
-            if not CreditShop.can_resume(self.recog, pending):
+            if not CreditShop.can_resume(
+                self.recog,
+                pending,
+                periodic_continuation=(
+                    task.credit_shop_continuation if self.task is None else None
+                ),
+            ):
                 return True
             task.__dict__.pop("execution_failure", None)
         elif getattr(task, "execution_failure", None):
