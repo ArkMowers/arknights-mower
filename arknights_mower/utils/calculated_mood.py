@@ -84,7 +84,6 @@ def _finish_mood_timing(timing, *, failed=False):
     timing["calls"] = timing["evaluations"] = 0
     timing["reported_warnings"].clear()
     timing["parent"] = None
-    timing["last_work"] = None
 
 
 def finish_mood_calculation():
@@ -113,7 +112,6 @@ def log_mood_calculation(label):
                 "calls": 0,
                 "evaluations": 0,
                 "reported_warnings": set(),
-                "last_work": None,
                 "measuring": False,
             }
             _runtime.timing = timing
@@ -148,14 +146,13 @@ def measure_mood_calculation(work):
                         timing, "started", "正在推算干员工作或休息时的心情变化"
                     )
                 with log_parent_context(timing["parent"]):
-                    if work != timing["last_work"]:
-                        timing["last_work"] = work
+                    if work not in elapsed:
                         logger.info(
                             "%s%s",
                             work,
                             "（推算从已有心情读数开始）" if first else "",
                         )
-                    elapsed.setdefault(work, 0.0)
+                        elapsed[work] = 0.0
                     timing["calls"] += 1
                     started = perf_counter()
                     try:
