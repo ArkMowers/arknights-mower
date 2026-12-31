@@ -25,7 +25,7 @@ export function orderCollectionCompleted(start, next) {
 const RECRUIT_SLOT = /^([1-4])号(?:招募|公招)位[：:]/u
 const RECRUIT_ACTION =
   /^(?:准备领取干员|检查招募标签|招募获得[：:]|识别标签[：:]|发现稀有标签[：:]|开始招募(?:[，,]|$)|招募券\d+张[，,]|保留标签[，,])/u
-const RECRUIT_TICKET_SKIP = /^招募券\d+张[，,]低于三星招募阈值\d+张[，,]本次跳过$/u
+const RECRUIT_TICKET_SKIP = /^招募券(\d+)张[，,]低于三星招募阈值(\d+)张[，,]本次跳过$/u
 const RECRUIT_TERMINAL_PHASES = ['completed', 'failed', 'stopped']
 
 function recruitmentSlotRef(value) {
@@ -93,7 +93,8 @@ export function recruitmentSlotDetails(rows, rowDates) {
     }
     const result = /^招募获得[：:]([^\r\n]+)$/u.exec(body)
     if (result) group.operator = result[1].trim()
-    if (RECRUIT_TICKET_SKIP.test(body)) group.decision = '招募券不足，跳过'
+    const tickets = RECRUIT_TICKET_SKIP.exec(body)
+    if (tickets) group.decision = `招募券${tickets[1]}张，低于三星阈值${tickets[2]}张，跳过`
     else if (/^开始招募(?:[，,]|$)/u.test(body)) group.decision = '已开始招募'
     else if (/^保留标签[，,]等待手动选择$/u.test(body)) group.decision = body
   }

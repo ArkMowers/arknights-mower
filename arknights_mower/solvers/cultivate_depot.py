@@ -149,6 +149,17 @@ class cultivate:
 
                 # Manual refresh and warehouse tasks share this atomic cache write.
                 atomic_write(self.record_path, dump)
+                from arknights_mower.utils.recruitment_snapshot import (
+                    save_potential_snapshot,
+                )
+
+                try:
+                    save_potential_snapshot(resp, binding=i, observed_at=observed_at)
+                except Exception as exc:
+                    logger.warning(
+                        "森空岛潜能快照保存失败，保留本次同步结果：%s",
+                        type(exc).__name__,
+                    )
                 try:
                     save_statistics(
                         resp,

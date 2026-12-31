@@ -25,7 +25,7 @@ const fiveStar = computed({
 })
 const permitHint = computed(() => {
   const permit = Number(recruitment_permit.value)
-  return Number.isFinite(permit) ? `公招券多于 ${permit} 张时才招募三星` : ''
+  return Number.isFinite(permit) ? `招聘许可少于 ${permit} 张时跳过三星招募` : ''
 })
 </script>
 

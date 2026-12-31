@@ -87,6 +87,66 @@ _DB_TABLE_STMTS = (
     "CREATE TABLE IF NOT EXISTS workshop_inventory_pending ("
     "item_name TEXT PRIMARY KEY, baseline INTEGER NOT NULL, directions INTEGER NOT NULL DEFAULT 3)",
     "CREATE TABLE IF NOT EXISTS log (time INTEGER,task TEXT,level TEXT,message TEXT)",
+    "CREATE TABLE IF NOT EXISTS recruitment_event ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE,"
+    "schema_version INTEGER NOT NULL, kind TEXT NOT NULL, slot INTEGER NOT NULL,"
+    "run_id TEXT NOT NULL, tag_group_id TEXT, recruitment_id TEXT,"
+    "occurred_at REAL NOT NULL, payload_json TEXT NOT NULL,"
+    "source TEXT NOT NULL, link_status TEXT NOT NULL, app_version TEXT,"
+    "resource_version TEXT, data_fingerprint TEXT, account_uid TEXT, server TEXT)",
+    "CREATE INDEX IF NOT EXISTS recruitment_event_slot_id "
+    "ON recruitment_event(slot, id)",
+    "CREATE INDEX IF NOT EXISTS recruitment_event_kind_id "
+    "ON recruitment_event(kind, id)",
+    "CREATE INDEX IF NOT EXISTS recruitment_event_time "
+    "ON recruitment_event(occurred_at)",
+    "CREATE INDEX IF NOT EXISTS recruitment_event_group_kind "
+    "ON recruitment_event(tag_group_id, kind, id)",
+    "CREATE INDEX IF NOT EXISTS recruitment_event_recruitment_kind "
+    "ON recruitment_event(recruitment_id, kind, id)",
+    "CREATE TABLE IF NOT EXISTS recruitment_slot_state ("
+    "slot INTEGER PRIMARY KEY, state_json TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS recruitment_refresh_observation ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, account_uid TEXT, channel_id TEXT,"
+    "binding_id TEXT, observed_at REAL NOT NULL, source TEXT NOT NULL,"
+    "available INTEGER NOT NULL, remaining_seconds INTEGER, progress_percent INTEGER,"
+    "operators_json TEXT, staffing_changed INTEGER NOT NULL, event_cursor INTEGER NOT NULL,"
+    "capacity INTEGER NOT NULL DEFAULT 3)",
+    "CREATE INDEX IF NOT EXISTS recruitment_refresh_observation_account "
+    "ON recruitment_refresh_observation(account_uid,channel_id,id)",
+    "CREATE TABLE IF NOT EXISTS recruitment_potential_snapshot ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, snapshot_id TEXT NOT NULL UNIQUE,"
+    "schema_version INTEGER NOT NULL, account_uid TEXT NOT NULL, channel_id TEXT NOT NULL,"
+    "source TEXT NOT NULL, source_at REAL, observed_at REAL NOT NULL, recorded_at REAL NOT NULL,"
+    "content_hash TEXT NOT NULL, roster_json TEXT NOT NULL, items_json TEXT)",
+    "CREATE INDEX IF NOT EXISTS recruitment_potential_snapshot_account_observed "
+    "ON recruitment_potential_snapshot(account_uid, channel_id, observed_at, id)",
+    "CREATE INDEX IF NOT EXISTS recruitment_potential_snapshot_account_source "
+    "ON recruitment_potential_snapshot(account_uid, channel_id, source_at, id)",
+    "CREATE TABLE IF NOT EXISTS recruitment_account_binding ("
+    "id INTEGER PRIMARY KEY CHECK(id=1), account_uid TEXT NOT NULL, channel_id TEXT NOT NULL,"
+    "bound_at REAL NOT NULL, binding_id TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS recruitment_action ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, binding_id TEXT, slot INTEGER NOT NULL,"
+    "action TEXT NOT NULL, params TEXT NOT NULL, rush INTEGER NOT NULL DEFAULT 0,"
+    "status TEXT NOT NULL, updated_at REAL NOT NULL, error TEXT,"
+    "hire_at REAL, rush_at REAL, refresh_at REAL)",
+    "CREATE INDEX IF NOT EXISTS recruitment_action_binding "
+    "ON recruitment_action(binding_id,status,slot)",
+    "CREATE TABLE IF NOT EXISTS recruitment_manual_selection ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, slot INTEGER NOT NULL,"
+    "tag_group_id TEXT NOT NULL, reason TEXT NOT NULL, expected_star INTEGER,"
+    "tags_json TEXT NOT NULL, combinations_json TEXT NOT NULL,"
+    "recommended_json TEXT, selected_tags_json TEXT, duration_minutes INTEGER,"
+    "status TEXT NOT NULL, status_detail TEXT, account_uid TEXT, server TEXT,"
+    "account_binding_id TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL,"
+    "applied_at REAL)",
+    "CREATE INDEX IF NOT EXISTS recruitment_manual_selection_slot_status "
+    "ON recruitment_manual_selection(slot, status)",
+    "CREATE INDEX IF NOT EXISTS recruitment_manual_selection_status_id "
+    "ON recruitment_manual_selection(status, id)",
+    "CREATE INDEX IF NOT EXISTS recruitment_manual_selection_group "
+    "ON recruitment_manual_selection(tag_group_id)",
     "CREATE TABLE IF NOT EXISTS operation_history ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT,"
     "stage_id TEXT,"
@@ -115,6 +175,16 @@ def _ensure_tables(conn):
         conn.execute("DROP TRIGGER IF EXISTS inventory_observed")
         for stmt in _DB_TABLE_STMTS:
             conn.execute(stmt)
+        if not any(
+            row[1] == "capacity"
+            for row in conn.execute(
+                "PRAGMA table_info(recruitment_refresh_observation)"
+            )
+        ):
+            # 旧版只接受分母为 3 的读数。
+            conn.execute(
+                "ALTER TABLE recruitment_refresh_observation ADD COLUMN capacity INTEGER NOT NULL DEFAULT 3"
+            )
         pending_columns = {
             row[1]
             for row in conn.execute("PRAGMA table_info(workshop_inventory_pending)")

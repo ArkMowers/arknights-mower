@@ -29,6 +29,7 @@ def robot_solver(tmp_path, monkeypatch):
     solver.recruit_index = 1
     solver.agent_choose = {}
     solver.back = Mock()
+    solver._record_start_if_visible = Mock(return_value=True)
 
     def save_roster(potential=0):
         characters = [
@@ -318,6 +319,7 @@ def test_transition_selects_tags_sets_350_and_ignores_permit_floor(
     solver.find.assert_not_called()
     assert solver.recruit_index == 2
     if tickets:
+        solver._record_start_if_visible.assert_called_once_with()
         assert solver.agent_choose[1]["choosed"] is True
         assert solver.ticket_number == tickets - 1
         assert solver.tap_element.call_args.args == ("recruit/start_recruit",)
@@ -328,6 +330,7 @@ def test_transition_selects_tags_sets_350_and_ignores_permit_floor(
             assert solver.tap_element.call_args_list[0].args[1] == 0.2
         solver.back.assert_not_called()
     else:
+        solver._record_start_if_visible.assert_not_called()
         solver.tap_element.assert_not_called()
         solver.back.assert_called_once_with()
 
@@ -380,6 +383,7 @@ def test_nine_hour_recruitment_clears_minutes_before_setting_hours(robot_solver)
     for _ in range(3):
         solver.transition()
 
+    solver._record_start_if_visible.assert_called_once_with()
     assert solver.agent_choose[1]["choosed"] is True
     assert solver.tap_element.call_args_list[0].args == ("one_hour", 0.5, 0.8, 0.1)
     assert solver.tap_element.call_args.args == ("recruit/start_recruit",)

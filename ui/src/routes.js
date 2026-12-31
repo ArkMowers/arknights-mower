@@ -146,6 +146,12 @@ export const routes = [
             name: 'trading_analysis'
           },
           {
+            path: 'recruitment',
+            component: () => import('@/pages/RecruitmentStats.vue'),
+            meta: { title: '公招统计' },
+            name: 'recruitment'
+          },
+          {
             path: 'recycling',
             component: () => import('@/pages/RecyclingStats.vue'),
             meta: { title: '回收站材料统计' },

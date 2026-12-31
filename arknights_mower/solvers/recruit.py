@@ -1,20 +1,25 @@
+import hashlib
+import json
 import lzma
 import pickle
+from datetime import datetime
 from itertools import combinations
 from uuid import uuid4
 
 import cv2
 import numpy as np
 
+from arknights_mower import __version__
 from arknights_mower.data import (
     agent_profession,
     agent_with_tags,
     recruit_agent,
 )
 from arknights_mower.models import noto_sans, riic_base_digits
-from arknights_mower.utils import config
+from arknights_mower.utils import config, recruitment_manual
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.email import recruit_rarity, recruit_template, send_message
 from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.image import cmatch, cropimg, loadres, thres2
@@ -24,6 +29,10 @@ from arknights_mower.utils.mastery_recommendation import (
     get_cultivate_snapshot,
 )
 from arknights_mower.utils.recognize import Recognizer, Scene
+from arknights_mower.utils.recruitment_record import RecruitmentRecorder
+from arknights_mower.utils.recruitment_refresh_reader import (
+    read_recruit_slot_remaining,
+)
 from arknights_mower.utils.resource_pkg import (
     register_resource_reload,
     resource_pkg_path,
@@ -84,6 +93,9 @@ def _unowned_recruit_names() -> set[str]:
 
 
 class RecruitSolver(SceneGraphSolver):
+    _manual_only = False
+    _awaiting_recruit_main = False
+
     def __init__(self, device: Device = None, recog: Recognizer = None) -> None:
         super().__init__(device, recog)
         self.find_scope = {
@@ -115,12 +127,71 @@ class RecruitSolver(SceneGraphSolver):
         self.result_agent = {}
         self.tags = {}
         self.ticket_number = None
+        self._tag_observations = None
+        self._refresh_requested_slot = None
+        self._tag_group_ids = {}
+        self._manual_entries = {}
+        self._manual_start_requested = set()
+        resource_version = None
+        try:
+            version_info = json.loads(
+                resource_pkg_path("arknights_mower/data/version.json").read_text(
+                    "utf-8"
+                )
+            )
+            if isinstance(version_info, dict) and isinstance(
+                version_info.get("res_version"), str
+            ):
+                resource_version = version_info["res_version"]
+        except (OSError, ValueError):
+            logger.warning("公招记录未能读取资源版本")
+        self._recorder = RecruitmentRecorder(
+            app_version=__version__,
+            resource_version=resource_version,
+            data_fingerprint=hashlib.sha256(
+                json.dumps(recruit_agent, ensure_ascii=False, sort_keys=True).encode(
+                    "utf-8"
+                )
+            ).hexdigest(),
+        )
 
         self.normal = loadres("recruit/choose_template/normal")
         self.rare = loadres("recruit/choose_template/rare")
 
-    def run(self):
-        self.add_recruit_param()
+    def _prepare_actions(self):
+        from arknights_mower.solvers.recruit_actions import run_actions
+
+        self._action_slots = run_actions(self)
+        # 定向操作留下的标签页、确认框或结果页仍属于原公招位。
+        if self._action_slots and self.scene() != Scene.RECRUIT_MAIN:
+            logger.warning("公招位操作后未回到公招主界面，结束本轮公招")
+            return False
+        self.recruit_index = 1
+        self._load_manual_entries()
+        return True
+
+    def run_actions(self):
+        """只处理明确提交的操作和手动选择。撤回后不启动普通公招。"""
+        if not self._prepare_actions():
+            return
+        queued = {
+            slot
+            for slot, entry in self._manual_entries.items()
+            if entry["status"] == "queued" and slot not in self._action_slots
+        }
+        if not queued:
+            return
+        self._action_slots = set(self.segments) - queued
+        self.scene_graph_navigation(Scene.RECRUIT_MAIN)
+        if self.scene() == Scene.RECRUIT_MAIN:
+            self._manual_only = True
+            try:
+                self._run_slots()
+            finally:
+                self._manual_only = False
+
+    def _run_slots(self):
+        self._awaiting_recruit_main = True
         unfinished = "failed"
         try:
             super().run()
@@ -128,7 +199,14 @@ class RecruitSolver(SceneGraphSolver):
             unfinished = "stopped"
             raise
         finally:
+            for slot in tuple(self._manual_started_set()):
+                self._release_manual_start(slot)
             self._finish_slot_log(unfinished)
+
+    def run(self):
+        self.add_recruit_param()
+        if self._prepare_actions():
+            self._run_slots()
         logger.debug("本轮公招领取结果：%s", self.result_agent)
         recruit_results = {}
         if self.agent_choose:
@@ -161,7 +239,13 @@ class RecruitSolver(SceneGraphSolver):
         tags = (
             "选择标签：" + "、".join(choice["tags"]) if choice["tags"] else "不选标签"
         )
-        duration = "3小时50分" if choice["level"] == 1 else "9小时"
+        duration = (
+            "1小时"
+            if choice.get("minutes") == 60
+            else "3小时50分"
+            if choice["level"] == 1
+            else "9小时"
+        )
         extra = (
             {
                 "log_recruitment": {
@@ -178,6 +262,341 @@ class RecruitSolver(SceneGraphSolver):
             extra=extra,
         )
 
+    def _record(self, method, *args, **kwargs):
+        recorder = getattr(self, "_recorder", None)
+        if recorder is not None:
+            return getattr(recorder, method)(*args, **kwargs)
+
+    def _observe_recruiting_slot(self):
+        slot = self.recruit_index
+        frame = getattr(self.recog, "_img", None)
+        captured_at = getattr(self.recog, "capture_started_at", None)
+        try:
+            remaining = read_recruit_slot_remaining(frame, self.segments[slot][0])
+        except MowerExit:
+            raise
+        except Exception:
+            remaining = None
+        if remaining is None:
+            logger.warning("%s号招募位：剩余时间识别失败，继续公招", slot)
+            self._record("observe_slot", slot, "recruiting")
+            return None
+
+        self._record(
+            "observe_slot",
+            slot,
+            "recruiting",
+            remaining_seconds=remaining,
+            countdown_observed_at=captured_at.timestamp()
+            if isinstance(captured_at, datetime)
+            else None,
+        )
+        return remaining
+
+    def _record_start_if_visible(self):
+        try:
+            scope = [
+                va(self.segments[self.recruit_index][0], point)
+                for point in self.find_scope["recruit/job_requirements"]
+            ]
+            recruiting = self.find("recruit/job_requirements", scope=scope)
+        except (MowerExit, DeviceRecoveryError):
+            raise
+        except Exception:
+            self._record(
+                "recognition_failed",
+                self.recruit_index,
+                "start_confirmation",
+                "slot_not_recognized",
+            )
+            return False
+        if recruiting:
+            self._observe_recruiting_slot()
+            return True
+        return False
+
+    def _observe_start_result(self, action=None):
+        if not self.wait_for_scene_stable(Scene.RECRUIT_MAIN):
+            logger.debug(
+                "公招开始后尚未回到主界面，保留当前招募位 %s", self.recruit_index
+            )
+            return False
+        confirmed = self._record_start_if_visible()
+        if not confirmed and self.scene() == Scene.RECRUIT_MAIN:
+            for _ in range(3):
+                self.sleep(0.4)
+                if (
+                    self.scene() == Scene.RECRUIT_MAIN
+                    and self._record_start_if_visible()
+                ):
+                    confirmed = True
+                    break
+        if confirmed:
+            self._manual_applied(self.recruit_index)
+            self._confirm_recruitment()
+            self.ticket_number -= 1
+        if confirmed or not action:
+            self._awaiting_recruit_main = True
+            self.recruit_index += 1
+        return True
+
+    def _observe_refresh_stock(self):
+        """顺路读取公招主界面的刷新次数，不改变公招操作。"""
+        try:
+            from arknights_mower.utils.recruitment_refresh import (
+                save_refresh_observation,
+            )
+            from arknights_mower.utils.recruitment_refresh_reader import (
+                read_recruit_refresh,
+            )
+
+            observation = read_recruit_refresh(self)
+            if observation is not None:
+                save_refresh_observation(**observation)
+                return observation
+        except (MowerExit, DeviceRecoveryError):
+            raise
+        except Exception as exc:
+            logger.warning("公招刷新次数记录失败，继续原有公招：%s", exc)
+
+    def _load_manual_entries(self):
+        """缓存当前账号绑定的手动选择；读取失败只告警，不影响原有流程。"""
+        self._manual_entries = {}
+        self._manual_start_requested = set()
+        self._tag_group_ids = {}
+        try:
+            entries = recruitment_manual.list_active()
+        except Exception as exc:
+            logger.warning("公招手动选择读取失败，按原有策略继续：%s", exc)
+            return
+        for entry in entries:
+            self._manual_entries.setdefault(entry["slot"], entry)
+        if self._manual_entries:
+            logger.info(
+                "公招手动选择待处理：%s",
+                {slot: entry["status"] for slot, entry in self._manual_entries.items()},
+            )
+
+    def _manual_entries_map(self):
+        entries = getattr(self, "_manual_entries", None)
+        if entries is None:
+            entries = {}
+            self._manual_entries = entries
+        return entries
+
+    def _manual_started_set(self):
+        started = getattr(self, "_manual_start_requested", None)
+        if started is None:
+            started = set()
+            self._manual_start_requested = started
+        return started
+
+    def _manual_call(self, method, *args, **kwargs):
+        """执行手动选择状态更新；任何失败都不能改变游戏操作。"""
+        try:
+            return getattr(recruitment_manual, method)(*args, **kwargs)
+        except Exception as exc:
+            logger.warning("公招手动选择状态更新失败，游戏操作继续：%s", exc)
+            return None
+
+    def _read_queued_entry(self, slot):
+        """重新读取该位待执行选择；返回 (记录, 是否读取成功)。"""
+        try:
+            return recruitment_manual.get_queued_for_slot(slot), True
+        except Exception as exc:
+            logger.warning("公招手动选择读取失败，按原有策略继续：%s", exc)
+            return None, False
+
+    def _forget_manual_choice(self, slot):
+        """丢弃该位的内存手动选择与已预置的自动选择。"""
+        self._manual_entries_map().pop(slot, None)
+        self._manual_started_set().discard(slot)
+        choice = self.agent_choose.get(slot)
+        if choice is not None and choice.get("manual_entry_id") is not None:
+            del self.agent_choose[slot]
+
+    def _manual_choice_valid_for_start(self, slot):
+        """开始招募前，确认用户提交的标签仍在等待执行，且与本次选择一致。"""
+        choice = self.agent_choose.get(slot) or {}
+        if choice.get("manual_entry_id") is None:
+            return True
+        latest, _ = self._read_queued_entry(slot)
+        if latest is None:
+            logger.warning("%s 号位的手动选择已取消或暂不可用，本次跳过", slot)
+            self._forget_manual_choice(slot)
+            return False
+        self._manual_entries_map()[slot] = latest
+        latest_selected = list(latest.get("selected_tags") or ())
+        if (
+            latest["id"] != choice["manual_entry_id"]
+            or latest["duration_minutes"] != choice["minutes"]
+            or set(latest_selected) != set(choice["tags"])
+        ):
+            logger.warning("%s 号位的手动选择已更改，本次跳过", slot)
+            self._forget_manual_choice(slot)
+            return False
+        return True
+
+    def _manual_stale(self, entry, detail):
+        slot = entry["slot"]
+        self._manual_entries_map().pop(slot, None)
+        choice = self.agent_choose.get(slot)
+        if choice and choice.get("manual_entry_id") == entry["id"]:
+            del self.agent_choose[slot]
+        self._manual_call("mark_stale", entry["id"], detail)
+        logger.info("公招位 %s 手动选择失效：%s", slot, detail)
+
+    def _mark_manual_slot_state(self, slot, state):
+        """按当前观察到的栏位状态结束无法再执行的手动选择。"""
+        started = self._manual_started_set()
+        if state == "recruiting" and slot in started:
+            started.discard(slot)
+            self._manual_applied(slot)
+            return
+        started.discard(slot)
+        entry = self._manual_entries_map().get(slot)
+        if entry is not None:
+            self._manual_stale(entry, "slot_state_changed")
+
+    def _apply_manual_choice(self, tags):
+        """观察到 tag 后按用户已提交的组合预置 agent_choose。"""
+        slot = self.recruit_index
+        entry = self._manual_entries_map().get(slot)
+        if entry is None:
+            return
+        if entry.get("status") != "queued":
+            if set(tags) != set(entry.get("tags") or ()):
+                self._manual_stale(entry, "tag_group_changed")
+            return
+        # 用户可能在运行中取消或改选，执行前必须重新读取存储。
+        latest, _ = self._read_queued_entry(slot)
+        if latest is None:
+            self._forget_manual_choice(slot)
+            logger.info("公招位 %s 手动选择已取消或暂不可用，按原有策略继续", slot)
+            return
+        entry = latest
+        self._manual_entries_map()[slot] = entry
+        if set(tags) != set(entry.get("tags") or ()):
+            self._manual_stale(entry, "tag_group_changed")
+            return
+        selected = [tag for tag in (entry.get("selected_tags") or ()) if tag in tags]
+        if not selected:
+            return
+        # 双稀有 tag 可能没有独立组合，按可计算的最高保底组合执行。
+        try:
+            combination, minutes = recruitment_manual.selected_combination(
+                entry["combinations"], selected, entry["duration_minutes"]
+            )
+        except ValueError:
+            logger.warning("公招位 %s 手动选择的组合已失效，按原有策略继续", slot)
+            return
+        candidates = [
+            {
+                "id": item["char_id"],
+                "name": item["name"],
+                "star": item["stars"],
+            }
+            for item in combination.get("candidates") or ()
+            if isinstance(item.get("char_id"), str)
+            and item["char_id"]
+            and isinstance(item.get("name"), str)
+            and item["name"]
+        ]
+        if not candidates:
+            logger.warning("公招位 %s 手动选择缺少候选干员，按原有策略继续", slot)
+            return
+        self.agent_choose[slot] = {
+            "tags": list(selected),
+            "result": candidates,
+            "level": combination["stars"],
+            "choosed": False,
+            "manual_entry_id": entry["id"],
+            "minutes": minutes,
+        }
+        logger.info("%s 号位准备使用手动选择的标签 %s", slot, selected)
+
+    def _release_manual_start(self, slot):
+        if slot not in self._manual_started_set():
+            return
+        self._manual_started_set().discard(slot)
+        choice = self.agent_choose.get(slot)
+        if choice and not choice.get("action"):
+            self._manual_call("release_start", choice["manual_entry_id"])
+
+    def _manual_applied(self, slot):
+        choice = self.agent_choose.get(slot) or {}
+        entry_id = choice.get("manual_entry_id")
+        if entry_id is None:
+            return
+        self._manual_started_set().discard(slot)
+        self._manual_entries_map().pop(slot, None)
+        if self._manual_call("mark_applied", entry_id) is None and not choice.get(
+            "action"
+        ):
+            self._manual_call("release_start", entry_id)
+        logger.info("%s 号位已按所选标签开始招募", slot)
+
+    def _manual_no_permit(self, slot):
+        choice = self.agent_choose.get(slot) or {}
+        entry_id = choice.get("manual_entry_id")
+        if entry_id is None:
+            # 从主界面直接跳过该位时还没有预置选择，改用缓存的待执行记录。
+            entry = self._manual_entries_map().get(slot)
+            if entry is None or entry.get("status") != "queued":
+                return
+            entry_id = entry["id"]
+        self._manual_call("set_status_detail", entry_id, "no_permit")
+        logger.info("公招位 %s 暂无招募许可，手动选择继续等待执行", slot)
+
+    def _save_manual_pending(self, reason, tags, tem_res, recruit_cal_result, level):
+        """记录稀有 tag 的手动选择；返回新建/复用/保存失败三种结果。"""
+        tag_group_id = getattr(self, "_tag_group_ids", {}).get(self.recruit_index)
+        if not tag_group_id:
+            logger.warning(
+                "公招位 %s 缺少 tag 组编号，未保存手动选择", self.recruit_index
+            )
+            return None
+
+        def combinations_of(entries):
+            return [
+                {
+                    "tags": list(combination["tag"]),
+                    "stars": stars,
+                    "candidates": [
+                        {
+                            "char_id": agent["id"],
+                            "name": agent["name"],
+                            "stars": agent["star"],
+                        }
+                        for agent in combination["result"]
+                    ][:24],
+                }
+                for stars, entries_at_star in entries
+                for combination in entries_at_star
+            ][:25]
+
+        combinations = combinations_of(tem_res.items())
+        recommended = combinations_of([(level, [recruit_cal_result[-1]])])[0]
+        try:
+            _, created = recruitment_manual.save_pending(
+                self.recruit_index,
+                tag_group_id,
+                reason,
+                list(tags),
+                combinations,
+                recommended=recommended,
+                expected_star=level,
+            )
+        except Exception as exc:
+            logger.warning("公招手动选择保存失败，游戏操作继续：%s", exc)
+            return None
+        logger.info(
+            "公招位 %s 稀有 tag 已记录，等待用户在公招统计页面选择（%s）",
+            self.recruit_index,
+            reason,
+        )
+        return created
+
     def transition(self) -> bool:
         slot = self.recruit_index
         parent = getattr(self, "_slot_log_parent", None)
@@ -186,7 +605,11 @@ class RecruitSolver(SceneGraphSolver):
             parent = None
         with log_parent_context(parent):
             finished = self._transition()
-        if self.recruit_index != slot:
+        if self.recruit_index != slot or finished:
+            self._release_manual_start(slot)
+        # 主界面可能先跳过未提交的招募位，再为目标位开启检查。
+        active = getattr(self, "_slot_log_parent", None)
+        if active is not None and active["slot"] != self.recruit_index:
             self._finish_slot_log("completed")
         return finished
 
@@ -226,11 +649,32 @@ class RecruitSolver(SceneGraphSolver):
             extra={"log_event": {**parent, "phase": phase}, "log_parent": parent},
         )
 
+    def _skip_tag_page(self):
+        # 返回键可能未生效。重新看到主界面前，当前画面仍属于上一位。
+        self._awaiting_recruit_main = True
+        self.recruit_index += 1
+        self.back()
+
     def _transition(self) -> bool:
         if (scene := self.scene()) == Scene.RECRUIT_MAIN:
+            self._awaiting_recruit_main = True
+            self._observe_refresh_stock()
+            while self.recruit_index in getattr(self, "_action_slots", ()):
+                self.recruit_index += 1
             if self.recruit_index > 4:
                 logger.info("结束公招")
                 return True
+            if (
+                self._manual_only
+                and self.recruit_index not in self._manual_started_set()
+            ):
+                latest, _ = self._read_queued_entry(self.recruit_index)
+                if (
+                    not latest
+                    or latest["id"] != self._manual_entries[self.recruit_index]["id"]
+                ):
+                    self.recruit_index += 1
+                    return
             job_requirements_scope = [
                 va(
                     self.segments[self.recruit_index][0],
@@ -273,29 +717,56 @@ class RecruitSolver(SceneGraphSolver):
             ]
 
             if self.find("recruit/job_requirements", scope=job_requirements_scope):
+                self._observe_recruiting_slot()
+                self._mark_manual_slot_state(self.recruit_index, "recruiting")
                 if self.recruit_index in self.agent_choose.keys():
                     self._confirm_recruitment()
                 logger.debug("%s号招募位：正在招募", self.recruit_index)
                 self.recruit_index = self.recruit_index + 1
                 return
+            elif self.recruit_index in self._manual_started_set():
+                # 已发出开始指令，主界面尚未确认。本轮不再进入该位。
+                self.recruit_index += 1
+                return
             elif pos := self.find("recruit/recruit_lock", scope=recruit_lock_scope):
+                self._record("observe_slot", self.recruit_index, "locked")
+                self._mark_manual_slot_state(self.recruit_index, "locked")
                 logger.debug("%s号招募位：尚未解锁", self.recruit_index)
                 self._finish_slot_log("completed")
+                if self._manual_only:
+                    self.recruit_index += 1
+                    return
                 return True
             elif pos := self.find("recruit/recruit_done", scope=recruit_done_scope):
+                self._record("observe_slot", self.recruit_index, "completed")
+                self._mark_manual_slot_state(self.recruit_index, "completed")
+                if self._manual_only:
+                    self.recruit_index += 1
+                    return
+                self._record("request_collection", self.recruit_index)
                 logger.debug("%s号招募位：招募完成，领取干员", self.recruit_index)
                 with log_parent_context(self._begin_slot_log("准备领取干员")):
+                    self._awaiting_recruit_main = False
                     self.tap(pos)
                 return
             elif pos := self.find("recruit/begin_recruit", scope=begin_recruit_scope):
                 self.ticket_number = self.get_ticket_number()
+                self._record(
+                    "observe_slot",
+                    self.recruit_index,
+                    "available",
+                    permit_count=self.ticket_number,
+                )
                 if self.ticket_number == 0:
+                    self._record("record_decision", self.recruit_index, "no_permit")
+                    self._manual_no_permit(self.recruit_index)
                     logger.debug(
                         "%s号招募位：招募券0张，跳过空闲栏位", self.recruit_index
                     )
                     self.recruit_index = self.recruit_index + 1
                     return
                 with log_parent_context(self._begin_slot_log("检查招募标签")):
+                    self._awaiting_recruit_main = False
                     self.tap(pos)
                     if not self.wait_for_scene_stable(Scene.RECRUIT_TAGS):
                         logger.debug(
@@ -305,15 +776,57 @@ class RecruitSolver(SceneGraphSolver):
             else:
                 self.sleep()
 
+        elif self._awaiting_recruit_main and scene in (
+            Scene.RECRUIT_TAGS,
+            Scene.REFRESH_TAGS,
+        ):
+            # 遗留的标签无法归属到当前公招位，先退出再从主界面定位。
+            self.back()
+            if scene == Scene.REFRESH_TAGS and self.scene() == Scene.RECRUIT_TAGS:
+                self.back()
+            if not self.wait_for_scene_stable(Scene.RECRUIT_MAIN):
+                logger.warning("未能从标签页返回公招主界面，结束本轮公招")
+                return True
+        elif self._awaiting_recruit_main and scene in (Scene.RECRUIT_AGENT, Scene.SKIP):
+            logger.warning("无法确认收取结果所属的公招位，保留当前画面并结束本轮公招")
+            return True
         elif scene == Scene.RECRUIT_TAGS:
+            if self.recruit_index in self._manual_started_set():
+                # 点击后仍看到标签页时只核对结果，不重复点击。
+                if (
+                    not self._observe_start_result()
+                    and self.scene() == Scene.RECRUIT_TAGS
+                ):
+                    self._skip_tag_page()
+                return
             self.ticket_number = self.get_ticket_number()
 
             if self.recruit_index not in self.tags.keys() or self.refresh:
+                self._tag_observations = None
                 tmp_tags = self.get_recruit_tag()
                 if tmp_tags is False:
-                    self.back()
+                    self._record(
+                        "recognition_failed",
+                        self.recruit_index,
+                        "tags",
+                        "tag_region_selected_or_unreadable",
+                    )
+                    if self._manual_only:
+                        self._skip_tag_page()
+                    else:
+                        self.back()
                     return
                 self.tags[self.recruit_index] = tmp_tags
+                tag_group_id = self._record(
+                    "observe_tags",
+                    self.recruit_index,
+                    self._tag_observations
+                    if self._tag_observations is not None
+                    else tmp_tags,
+                    permit_count=self.ticket_number,
+                )
+                if tag_group_id:
+                    self._tag_group_ids[self.recruit_index] = tag_group_id
                 self.refresh = False
                 logger.debug(
                     "%s号招募位：标签坐标：%s",
@@ -332,9 +845,26 @@ class RecruitSolver(SceneGraphSolver):
                     },
                 )
 
-            if self.recruit_index in self.agent_choose.keys():
-                if self.agent_choose[self.recruit_index]["level"] == 3:
+            choice = self.agent_choose.get(self.recruit_index, {})
+            action = choice.get("action")
+            if choice.get("manual_entry_id") is not None:
+                if not self._manual_choice_valid_for_start(self.recruit_index):
+                    self._skip_tag_page()
+                    return
+            elif not action:
+                self._apply_manual_choice(self.tags[self.recruit_index])
+            choice = self.agent_choose.get(self.recruit_index, {})
+            manual = choice.get("manual_entry_id") is not None
+            if self._manual_only and not manual:
+                self._skip_tag_page()
+                return
+
+            if choice:
+                # 手动选择的三星组合不能被自动刷新掉。
+                if choice["level"] == 3 and not action and not manual:
                     if pos := self.find("recruit/refresh"):
+                        self._record("request_refresh", self.recruit_index)
+                        self._refresh_requested_slot = self.recruit_index
                         self.tap(pos)
                         del self.tags[self.recruit_index]
                         del self.agent_choose[self.recruit_index]
@@ -357,34 +887,33 @@ class RecruitSolver(SceneGraphSolver):
                     return
 
                 if self.ticket_number == 0:
-                    self.recruit_index = self.recruit_index + 1
-                    self.back()
+                    self._record("record_decision", self.recruit_index, "no_permit")
+                    self._manual_no_permit(self.recruit_index)
+                    self._skip_tag_page()
                     return
 
-                # 默认三星招募时长是9：00
-                recruit_time_choose = 540
-                recruit_result_level = self.agent_choose[self.recruit_index]["level"]
-                # 默认一星招募时长是3：50
-                if recruit_result_level == 1:
-                    recruit_time_choose = 230
+                recruit_result_level = choice["level"]
+                recruit_time_choose = choice.get(
+                    "minutes", 230 if recruit_result_level == 1 else 540
+                )
 
                 if (
                     self.ticket_number < config.conf.recruitment_permit
+                    and not action
+                    and not manual
                     and recruit_result_level == 3
                 ):
+                    self._record(
+                        "record_decision", self.recruit_index, "permit_reserved"
+                    )
                     logger.info(
                         f"{self.recruit_index}号招募位：招募券{self.ticket_number}张，"
                         f"低于三星招募阈值{config.conf.recruitment_permit}张，本次跳过"
                     )
-                    self.recruit_index = self.recruit_index + 1
-                    self.back()
+                    self._skip_tag_page()
                     return
 
-                recruit_time = [9, 0]
-                if recruit_time_choose == 230:
-                    recruit_time = [3, 50]
-                elif recruit_time_choose == 460:
-                    recruit_time = [7, 40]
+                recruit_time = divmod(recruit_time_choose, 60)
 
                 now_time = [
                     self.get_recruit_time("hour"),
@@ -403,28 +932,74 @@ class RecruitSolver(SceneGraphSolver):
                     self.choose_time(now_time[0], recruit_time[0], mode="hour")
                     return
 
-                # # start recruit
-                self.tap_element("recruit/start_recruit")
-                if self.wait_for_scene_stable(Scene.RECRUIT_MAIN):
-                    self._confirm_recruitment()
-                    self.ticket_number = self.ticket_number - 1
-                    self.recruit_index = self.recruit_index + 1
-                else:
-                    logger.debug(
-                        f"[start recruit] scene not stable, retry current index={self.recruit_index}"
+                if action:
+                    from arknights_mower.utils.recruitment_actions import (
+                        Conflict,
+                        check_running,
                     )
+
+                if action or manual:
+                    for tag, pos in tags.items():
+                        h, w, _ = tag_template[tag].shape
+                        image = cropimg(self.recog.img, [pos, va(pos, (w, h))])
+                        if self.tag_not_choosed(image) == (tag in choose):
+                            if action:
+                                raise Conflict("所选标签与画面不符，已停止招募")
+                            logger.warning(
+                                "%s 号位所选标签与画面不符，本次跳过",
+                                self.recruit_index,
+                            )
+                            self._forget_manual_choice(self.recruit_index)
+                            self._skip_tag_page()
+                            return
+                if action:
+                    # 追加加急的手动选择已由操作队列认领。
+                    check_running(action)
+                elif manual and not self._manual_call(
+                    "claim_start",
+                    choice["manual_entry_id"],
+                    self.recruit_index,
+                    choose,
+                    recruit_time_choose,
+                ):
+                    logger.warning(
+                        "%s 号位手动选择已变化或暂不可用，本次跳过", self.recruit_index
+                    )
+                    self._forget_manual_choice(self.recruit_index)
+                    self._skip_tag_page()
+                    return
+                if manual:
+                    self._manual_started_set().add(self.recruit_index)
+                self._record(
+                    "request_start",
+                    self.recruit_index,
+                    selected_tags=list(choose),
+                    duration_minutes=now_time[0] * 60 + now_time[1],
+                    expected_star=recruit_result_level,
+                    candidates=self.agent_choose[self.recruit_index]["result"],
+                    permit_count=self.ticket_number,
+                    automatic=not action and not manual,
+                )
+                if action:
+                    action["attempted"] = True
+                self.tap_element("recruit/start_recruit")
+                self._observe_start_result(action)
                 return
             else:
                 self.recruit_tags(self.tags[self.recruit_index])
+        elif self._manual_only and scene not in self.waiting_scene:
+            return True
         elif scene == Scene.REFRESH_TAGS:
             self.tap_element("recruit/refresh_comfirm")
             self.sleep(1.0)
             # 等待返回 RECRUIT_MAIN 场景
             for _ in range(5):  # 最多尝试5次
                 if (scene := self.scene()) == Scene.RECRUIT_TAGS:
+                    self._record_refresh_return()
                     self.back()
                     self.sleep(1.0)
                 elif scene == Scene.RECRUIT_MAIN:
+                    self._record_refresh_return()
                     logger.debug(f"[refresh confirm] back to RECRUIT_MAIN: {scene}")
                     break
                 elif scene in self.waiting_scene:
@@ -442,6 +1017,12 @@ class RecruitSolver(SceneGraphSolver):
         else:
             self.scene_graph_navigation(Scene.RECRUIT_MAIN)
 
+    def _record_refresh_return(self):
+        slot = getattr(self, "_refresh_requested_slot", None)
+        if slot is not None:
+            self._record("confirm_refresh", slot)
+            self._refresh_requested_slot = None
+
     def recruit_result(self):
         if self.recruit_index in self.result_agent:
             self.tap((950, 150))
@@ -449,30 +1030,51 @@ class RecruitSolver(SceneGraphSolver):
 
         attempt = 1
         remaining_early_reads = 3
-        name, retry_soon = self._read_result_name()
+        result, retry_soon = self._read_result()
         for _ in range(4):
-            if name is not None:
+            if result is not None:
                 break
             interval = 1
             if retry_soon and remaining_early_reads:
                 # 半秒补读之间仍保留每秒一次的常规识别。
                 self.sleep(0.5)
-                name, _ = self._read_result_name()
+                result, _ = self._read_result()
                 attempt += 1
-                if name is not None:
+                if result is not None:
                     break
                 remaining_early_reads -= 1
                 interval = 0.5
             self.sleep(interval)
-            name, retry_soon = self._read_result_name()
+            result, retry_soon = self._read_result()
             attempt += 1
 
-        if name is None:
-            logger.warning(f"连续{attempt}次未能确认公招干员的职业和姓名，结束本次公招")
+        if result is None:
+            logger.warning(
+                "连续%s次未能确认公招干员的职业和姓名，结束本次公招",
+                attempt,
+                extra={"archive_screenshots": True},
+            )
+            self._record(
+                "recognition_failed",
+                self.recruit_index,
+                "result",
+                "result_not_recognized",
+            )
             self._finish_slot_log("failed")
             self.recog.update()
             return True
 
+        name, char_id, score = result
+        operator = recruit_agent[char_id]
+        self._record(
+            "observe_result",
+            self.recruit_index,
+            char_id=char_id,
+            name=name,
+            stars=operator["stars"],
+            score=score,
+            operator_tags=operator.get("tags"),
+        )
         self.result_agent[self.recruit_index] = name
         logger.info(
             f"{self.recruit_index}号招募位：招募获得：{name}",
@@ -480,7 +1082,7 @@ class RecruitSolver(SceneGraphSolver):
         )
         self.tap((500, 500))
 
-    def _read_result_name(self) -> tuple[str | None, bool]:
+    def _read_result(self) -> tuple[tuple[str, str, float] | None, bool]:
         icons = [
             (resource, pos) for resource in job_list if (pos := self.find(resource))
         ]
@@ -510,7 +1112,7 @@ class RecruitSolver(SceneGraphSolver):
         width = max((res.shape[1] for res in recruit_res_template.values()), default=0)
         if width > img.shape[1]:
             return None, False
-        scores = {}
+        candidates = {}
         for operator_id, res in recruit_res_template.items():
             name = recruit_agent.get(operator_id, {}).get("name")
             if not name or res.shape[0] > img.shape[0]:
@@ -525,20 +1127,31 @@ class RecruitSolver(SceneGraphSolver):
             template = np.pad(res, ((0, 0), (0, width - res.shape[1])))
             result = cv2.matchTemplate(img, template, cv2.TM_CCORR_NORMED)
             score = cv2.minMaxLoc(result)[1]
-            scores[name] = max(score, scores.get(name, 0))
-        ranked = sorted(scores, key=scores.get, reverse=True)
+            if name not in candidates or score > candidates[name][0]:
+                candidates[name] = (score, operator_id)
+        ranked = sorted(candidates, key=lambda name: candidates[name][0], reverse=True)
         if not ranked:
             return None, False
+        logger.debug(
+            "%s号招募位：开包姓名匹配，职业 %s 得分 %.3f，姓名候选 %s",
+            self.recruit_index,
+            profession,
+            icon_score,
+            [
+                (candidate, round(candidates[candidate][0], 4))
+                for candidate in ranked[:2]
+            ],
+        )
         name = ranked[0]
-        score = scores[name]
-        if len(ranked) > 1 and score - scores[ranked[1]] < 0.03:
+        score, operator_id = candidates[name]
+        if len(ranked) > 1 and score - candidates[ranked[1]][0] < 0.03:
             return None, False
         winner_profession = agent_profession.get(name)
         if winner_profession in result_professions and winner_profession != profession:
             return None, False
         if score < 0.65:
             return None, score > 0.5
-        return name, False
+        return (name, operator_id, score), False
 
     def recruit_tags(self, tags):
         tem_res = self.recruit_cal(sorted(tags))
@@ -573,6 +1186,21 @@ class RecruitSolver(SceneGraphSolver):
             recruit_cal_result = [tem_res[recruit_result_level][-1]]
         else:
             recruit_cal_result = tem_res[recruit_result_level]
+        self._record(
+            "record_decision",
+            self.recruit_index,
+            "calculated",
+            expected_star=recruit_result_level,
+            combinations=[
+                {
+                    "tags": list(combination["tag"]),
+                    "stars": stars,
+                    "char_ids": [item["id"] for item in combination["result"]],
+                }
+                for stars, combinations_at_star in tem_res.items()
+                for combination in combinations_at_star
+            ],
+        )
         logger.debug(
             "%s号招募位：候选等级%s星，等价折叠后有%d组标签",
             self.recruit_index,
@@ -601,47 +1229,60 @@ class RecruitSolver(SceneGraphSolver):
                     }
                 },
             )
-            send_message(
-                recruit_rarity.render(
-                    recruit_results=recruit_cal_result,
-                    unowned_names=_unowned_recruit_names(),
-                    title_text="稀有tag通知",
-                ),
-                "公招出现稀有标签",
-                "WARNING",
-                body_is_html=True,
-            )
+            manual_reason = None
             if recruit_result_level == 6 or (
                 recruit_result_level == 1 and robot_choice is None
             ):
+                manual_reason = "manual_rare_tag"
                 logger.debug(
                     "%s号招募位：按当前设置保留%s星标签",
                     self.recruit_index,
                     recruit_result_level,
                 )
+            elif (
+                recruit_result_level == 5
+                and config.conf.recruit_auto_5 == 2
+                and (not config.conf.recruit_auto_only5 or len(recruit_cal_result) > 1)
+            ):
+                manual_reason = "manual_five_star"
+                logger.debug(
+                    "%s号招募位：五星手动策略，唯一组合自动选择=%s，等价折叠后组合数=%d",
+                    self.recruit_index,
+                    config.conf.recruit_auto_only5,
+                    len(recruit_cal_result),
+                )
+            notify = True
+            if manual_reason is not None:
+                created = self._save_manual_pending(
+                    manual_reason,
+                    tags,
+                    tem_res,
+                    recruit_cal_result,
+                    recruit_result_level,
+                )
+                # 保存失败时保留原有通知；复用已有记录时不重复发送。
+                notify = True if created is None else created
+            if notify:
+                send_message(
+                    recruit_rarity.render(
+                        recruit_results=recruit_cal_result,
+                        unowned_names=_unowned_recruit_names(),
+                        title_text="稀有tag通知",
+                    ),
+                    "公招出现稀有标签",
+                    "WARNING",
+                    body_is_html=True,
+                )
+            if manual_reason is not None:
+                self._record(
+                    "record_decision",
+                    self.recruit_index,
+                    manual_reason,
+                    expected_star=recruit_result_level,
+                )
                 logger.info(f"{self.recruit_index}号招募位：保留标签，等待手动选择")
-                self.recruit_index = self.recruit_index + 1
-                self.back()
+                self._skip_tag_page()
                 return
-            elif recruit_result_level == 5:
-                if config.conf.recruit_auto_5 == 2:
-                    if (
-                        not config.conf.recruit_auto_only5
-                        or len(recruit_cal_result) > 1
-                    ):
-                        logger.debug(
-                            "%s号招募位：五星手动策略，唯一组合自动选择=%s，"
-                            "等价折叠后组合数=%d",
-                            self.recruit_index,
-                            config.conf.recruit_auto_only5,
-                            len(recruit_cal_result),
-                        )
-                        logger.info(
-                            f"{self.recruit_index}号招募位：保留标签，等待手动选择"
-                        )
-                        self.recruit_index = self.recruit_index + 1
-                        self.back()
-                        return
 
         if recruit_result_level != 3:
             self.agent_choose[self.recruit_index] = {
@@ -802,6 +1443,7 @@ class RecruitSolver(SceneGraphSolver):
         return result
 
     def get_recruit_tag(self) -> dict | bool:
+        self._tag_observations = None
         up = 520
         down = 740
         left = 530
@@ -810,6 +1452,7 @@ class RecruitSolver(SceneGraphSolver):
         img = self.recog.img[up:down, left:right]
         tags_img = self.split_tags(img)
         tags = {}
+        observations = []
         h, w, _ = img.shape
 
         for index, value in enumerate(tags_img):
@@ -833,6 +1476,15 @@ class RecruitSolver(SceneGraphSolver):
                 int(up + int(index / 3) * int(h / 2) + 30),
             )
             tags[tag_res["tag"]] = tag_pos
+            observations.append(
+                {
+                    "tag": tag_res["tag"],
+                    "x": tag_pos[0],
+                    "y": tag_pos[1],
+                    "score": float(tag_res["val"]),
+                }
+            )
+        self._tag_observations = observations
         return tags
 
     def split_tags(self, img):

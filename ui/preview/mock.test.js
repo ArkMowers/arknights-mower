@@ -314,6 +314,29 @@ describe('offline preview', () => {
     expect(createPreviewConfiguration({}).waiting_scene.LOADING).toEqual([2, 30])
   })
 
+  it.each([
+    [{}, 9, 1],
+    [{ recruit_gap: false, recruit_auto_5: 'hand' }, 9, 1],
+    [{ recruit_gap: -1, recruit_auto_5: 0 }, 9, 1],
+    [{ recruit_gap: Number.POSITIVE_INFINITY, recruit_auto_5: Number.NaN }, 9, 1],
+    [{ recruit_gap: null, recruit_auto_5: '2' }, 9, 1],
+    [{ recruit_gap: 0, recruit_auto_5: 1 }, 0, 1],
+    [{ recruit_gap: 3.5, recruit_auto_5: 2 }, 3.5, 2]
+  ])('serves valid recruitment settings for preview input %j', async (settings, gap, autoFive) => {
+    const initial = { ...settings, recruit_enable: false, recruit_auto_only5: true }
+    const original = structuredClone(initial)
+    const client = axios.create({
+      adapter: createPreviewAdapter(createPreviewData(createPreviewConfiguration(initial)))
+    })
+    expect((await client.get('/conf')).data).toMatchObject({
+      recruit_gap: gap,
+      recruit_auto_5: autoFive,
+      recruit_enable: false,
+      recruit_auto_only5: true
+    })
+    expect(initial).toEqual(original)
+  })
+
   it('merges appearance edits independently without changing business configuration', async () => {
     const data = createPreviewData({ theme: 'light' })
     const originalConfig = structuredClone(data.config)

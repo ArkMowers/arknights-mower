@@ -368,7 +368,7 @@ describe('daily task editors', () => {
 describe('periodic task editors', () => {
   it('names the recruitment threshold in its description and shows manual-only options', async () => {
     let html = await render(RecruitTask, { recruitment_permit: 12, recruit_auto_5: 1 })
-    expect(html).toContain('公招券多于 12 张时才招募三星')
+    expect(html).toContain('招聘许可少于 12 张时跳过三星招募')
     expect(html).not.toContain('组合唯一时自动选择')
     html = await render(RecruitTask, { recruitment_permit: 12, recruit_auto_5: 2 })
     expect(html).toContain('组合唯一时自动选择')

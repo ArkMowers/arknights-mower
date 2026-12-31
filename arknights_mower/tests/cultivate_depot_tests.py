@@ -561,7 +561,7 @@ def test_successful_refresh_passes_exact_snapshot_to_optional_sync_once(
     sent = hook.call_args.args[0]
     assert sent["_mower_player"] == player
     assert "cred" not in sent["_mower_player"]
-    assert json.loads(syncer.record_path.read_text()) == sent
+    assert json.loads(syncer.record_path.read_text(encoding="utf-8")) == sent
     assert syncer.yituliu_sync_result == outcome
 
 
@@ -1135,3 +1135,134 @@ def test_forced_refresh_retains_maa_growth_receipt_until_cloud_catches_up(
         snapshot["data"]["items"][0]["count"] = 8
         assert syncer.start(force_inventory=True)
     assert record.get_inventory_counts()["技巧概要·卷3"] == 8
+
+
+def potential_binding(uid):
+    return {
+        "uid": uid,
+        "channelMasterId": "1",
+        "channelName": "官服",
+        "nickName": "测试账号",
+        "gameId": 1,
+        "isOfficial": True,
+        "cred": "private-binding-credential",
+    }
+
+
+def potential_response(timestamp, rank):
+    return {
+        "code": 0,
+        "timestamp": timestamp,
+        "data": {
+            "characters": [{"id": "char_121_lava", "potentialRank": rank}],
+            "building": {"hire": {"level": 3}},
+        },
+    }
+
+
+def test_fresh_sync_saves_each_matching_binding_before_the_cache_is_replaced(
+    syncer, monkeypatch
+):
+    from arknights_mower.utils import recruitment_snapshot as snapshots
+    from arknights_mower.utils import yituliu_sync
+
+    first, second = potential_binding("account-a"), potential_binding("account-b")
+    excluded = {**potential_binding("other-channel"), "isOfficial": False}
+    monkeypatch.setattr(module, "get_binding_list", lambda _: [first, excluded, second])
+    monkeypatch.setattr(module, "time", lambda: 1000)
+    monkeypatch.setattr(snapshots, "time", lambda: 1001)
+    monkeypatch.setattr(yituliu_sync, "sync_after_cultivate", MagicMock())
+    response_a, response_b = potential_response(900, 0), potential_response(901, 5)
+
+    with patch.object(module, "request_with_retry") as get:
+        get.side_effect = [
+            SimpleNamespace(json=lambda: response_a),
+            SimpleNamespace(json=lambda: response_b),
+        ]
+        assert syncer.start() is True
+
+    assert get.call_count == 2
+    accounts = snapshots.list_snapshot_accounts()
+    assert {row["account_uid"] for row in accounts} == {"account-a", "account-b"}
+    first_row = snapshots.query_potential_snapshots("account-a", "1")["snapshots"][0]
+    second_row = snapshots.query_potential_snapshots("account-b", "1")["snapshots"][0]
+    assert first_row["roster"] == {"char_121_lava": 0}
+    assert second_row["roster"] == {"char_121_lava": 5}
+    assert first_row["source_at"] == 900 and second_row["source_at"] == 901
+    assert first_row["observed_at"] == second_row["observed_at"] == 1000
+    assert first_row["recorded_at"] == second_row["recorded_at"] == 1001
+    assert "private-binding-credential" not in json.dumps([first_row, second_row])
+    saved = json.loads(syncer.record_path.read_text())
+    assert saved["_mower_player"]["uid"] == "account-b"
+    assert saved["data"]["characters"][0]["potentialRank"] == 5
+
+
+@pytest.mark.parametrize(
+    "failure", ["remote_code", "empty_roster", "request", "cache_write"]
+)
+def test_unsuccessful_sync_does_not_append_a_potential_snapshot(
+    syncer, monkeypatch, failure
+):
+    from arknights_mower.utils import recruitment_snapshot as snapshots
+
+    writer = MagicMock()
+    monkeypatch.setattr(snapshots, "save_potential_snapshot", writer)
+    monkeypatch.setattr(
+        module, "get_binding_list", lambda _: [potential_binding("account-a")]
+    )
+    syncer.record_path.write_text('{"previous": true}')
+    response = potential_response(900, 0)
+    if failure == "remote_code":
+        response = {"code": 10001, "message": "登录已失效"}
+    elif failure == "empty_roster":
+        response["data"]["characters"] = []
+    elif failure == "cache_write":
+        monkeypatch.setattr(
+            module, "atomic_write", MagicMock(side_effect=OSError("cache unavailable"))
+        )
+    with patch.object(module, "request_with_retry") as get:
+        get.return_value.json.return_value = response
+        if failure == "request":
+            get.side_effect = RuntimeError("request failed")
+        with pytest.raises((ValueError, OSError, RuntimeError)):
+            syncer.start()
+
+    writer.assert_not_called()
+    assert json.loads(syncer.record_path.read_text()) == {"previous": True}
+
+
+def test_snapshot_write_failure_preserves_fresh_cache_and_sync_success(
+    syncer, monkeypatch
+):
+    import sqlite3
+
+    from arknights_mower.utils import recruitment_snapshot as snapshots
+    from arknights_mower.utils import yituliu_sync
+
+    monkeypatch.setattr(
+        module, "get_binding_list", lambda _: [potential_binding("account-a")]
+    )
+    writer = MagicMock(side_effect=sqlite3.OperationalError("private snapshot path"))
+    monkeypatch.setattr(snapshots, "save_potential_snapshot", writer)
+    upload = MagicMock(return_value={"success": True})
+    monkeypatch.setattr(yituliu_sync, "sync_after_cultivate", upload)
+    response = potential_response(900, 2)
+
+    with (
+        patch.object(module, "request_with_retry") as get,
+        patch.object(module.logger, "warning") as warning,
+    ):
+        get.return_value.json.return_value = response
+        assert syncer.start() is True
+
+    writer.assert_called_once()
+    upload.assert_called_once()
+    assert (
+        json.loads(syncer.record_path.read_text())["data"]["characters"][0][
+            "potentialRank"
+        ]
+        == 2
+    )
+    assert syncer.yituliu_sync_result == {"success": True}
+    assert "OperationalError" in str(warning.call_args)
+    assert "private snapshot path" not in str(warning.call_args)
