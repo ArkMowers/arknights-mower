@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, call
 import pytest
 
 from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_scheduler import maa_execution
 from arknights_mower.tests import maa_copilot_tests as helpers
 from arknights_mower.utils.scene import Scene
 
@@ -27,7 +28,7 @@ def test_large_task_enters_terminal_before_maa_submission(scheduler, kind, manua
     order.attach_mock(scheduler.back_to_index, "home")
     order.attach_mock(scheduler.scene_graph_navigation, "navigate")
     if kind == "copilot":
-        navigator = base_schedule.NavigationSolver.return_value
+        navigator = maa_execution.NavigationSolver.return_value
         navigator.confirm_selected_stage.return_value = True
         order.attach_mock(navigator.run, "map")
         order.attach_mock(navigator.confirm_selected_stage, "detail")

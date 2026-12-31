@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
-import arknights_mower.solvers.base_schedule as base_schedule
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import maa_session
 from arknights_mower.utils import maa_report
 from arknights_mower.utils.maa_callback import MaaCallbackLog
 
@@ -328,7 +328,7 @@ class SchedulerReportWiringTests(unittest.TestCase):
         self.solver.maa_callback = MaaCallbackLog(clock=lambda: 0.0)
 
     def test_report_request_is_uploaded(self):
-        with patch.object(base_schedule, "upload_report") as upload:
+        with patch.object(maa_session, "upload_report") as upload:
             self.solver.on_maa_callback(30000, payload(**penguin_request()), None)
         upload.assert_called_once()
         self.assertEqual(upload.call_args.args[0]["subtask"], "ReportToPenguinStats")
@@ -336,7 +336,7 @@ class SchedulerReportWiringTests(unittest.TestCase):
     def test_other_messages_are_not_uploaded(self):
         for message in (20003, 10001, 0, 20001):
             with self.subTest(message=message):
-                with patch.object(base_schedule, "upload_report") as upload:
+                with patch.object(maa_session, "upload_report") as upload:
                     self.solver.on_maa_callback(
                         message, payload(taskchain="Fight"), None
                     )
@@ -345,7 +345,7 @@ class SchedulerReportWiringTests(unittest.TestCase):
     def test_report_request_still_produces_no_log_line(self):
         # 上报请求本身不产出进度行，也没有回落成异常。
         with (
-            patch.object(base_schedule, "upload_report"),
+            patch.object(maa_session, "upload_report"),
             self.assertNoLogs(LOG_NAME, level="INFO"),
             self.assertLogs(LOG_NAME, level="DEBUG"),
         ):
@@ -355,7 +355,7 @@ class SchedulerReportWiringTests(unittest.TestCase):
         """[INV-MAA-01]：上报抛错时回调只记一行，不得把异常抛回 MAA。"""
         with (
             patch.object(
-                base_schedule, "upload_report", side_effect=RuntimeError("no threads")
+                maa_session, "upload_report", side_effect=RuntimeError("no threads")
             ),
             self.assertLogs(LOG_NAME, level="WARNING") as captured,
         ):

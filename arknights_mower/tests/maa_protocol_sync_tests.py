@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_scheduler import maa_execution, maa_session
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.maa_callback import MaaCallbackLog
 from arknights_mower.utils.scheduler_task import SchedulerTask
@@ -39,7 +40,7 @@ def dispatch(monkeypatch, tmp_path):
     monkeypatch.setattr(
         solver, "scene", MagicMock(return_value=base_schedule.Scene.TERMINAL_MAIN)
     )
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
+    monkeypatch.setattr(maa_execution, "send_message", MagicMock())
 
     def run(kind="rogue", **kwargs):
         conf = Conf(maa_rg_enable=1, maa_long_task_type=kind, **kwargs)
@@ -332,7 +333,7 @@ def test_blackflow_callbacks_reach_scheduler_log(monkeypatch, status, level, tex
     solver = object.__new__(base_schedule.BaseSchedulerSolver)
     solver.maa_callback = MaaCallbackLog()
     logger = MagicMock()
-    monkeypatch.setattr(base_schedule, "logger", logger)
+    monkeypatch.setattr(maa_session, "logger", logger)
     solver.on_maa_callback(
         20003,
         json.dumps(

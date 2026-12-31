@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import stage_planning
 from arknights_mower.tests.log_display_payload_tests import record_with
 from arknights_mower.tests.raw_schedule_log_tests import base, capture
 from arknights_mower.utils import config, log, maa_stage_inventory
@@ -128,7 +129,7 @@ def test_activity_main_drop_is_not_inferred_from_the_ratio_binding(
     solver, rule, _ = choosing
     rule["members"][1]["stage"] = "TEST-ACT"
     monkeypatch.setattr(
-        base,
+        stage_planning,
         "stage_data_full",
         [
             {

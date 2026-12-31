@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule, record
+from arknights_mower.solvers.base_scheduler import maa_session
 from arknights_mower.utils import maa_inventory
 from arknights_mower.utils.maa_inventory import MaaDropInventory
 from arknights_mower.utils.maa_stage_inventory import (
@@ -20,7 +21,9 @@ from arknights_mower.utils.maa_stage_inventory import (
 def inventory(monkeypatch, tmp_path):
     active = Event()
     monkeypatch.setattr(record, "battle_inventory_active", active)
-    monkeypatch.setattr(base_schedule, "battle_inventory_active", active)
+    monkeypatch.setattr(maa_session, "battle_inventory_active", active)
+    monkeypatch.setitem(maa_session.stage_drop, "details", [])
+    monkeypatch.setitem(maa_session.stage_drop, "summary", [])
     monkeypatch.setattr(record, "_tables_created", False)
     monkeypatch.setattr(
         record,
@@ -63,7 +66,6 @@ def test_callback_updates_chips_and_lmd_once_without_cloud(inventory, monkeypatc
     inventory.save_inventory_counts({"先锋芯片组": 9, "龙门币": 1000})
     solver = object.__new__(base_schedule.BaseSchedulerSolver)
     solver.maa_callback = None
-    monkeypatch.setattr(base_schedule, "stage_drop", {"details": [], "summary": []})
     cloud = MagicMock(side_effect=AssertionError("Unexpected Skland refresh"))
     monkeypatch.setattr(base_schedule, "cultivateDepotSolver", cloud)
     payload = json.dumps(drops()).encode()
@@ -152,7 +154,6 @@ def test_callback_contains_inventory_failure_and_retries_receipt(
     inventory.save_inventory_counts({"先锋芯片组": 0, "龙门币": 0})
     solver = object.__new__(base_schedule.BaseSchedulerSolver)
     solver.maa_callback = None
-    monkeypatch.setattr(base_schedule, "stage_drop", {"details": [], "summary": []})
     apply = inventory.apply_workshop_inventory
     monkeypatch.setattr(
         maa_inventory,
@@ -234,7 +235,6 @@ def target_solver(monkeypatch, tasks):
     solver.maa_inventory_tasks = tasks
     solver.MAA = MagicMock()
     solver.MAA.set_task_params.return_value = True
-    monkeypatch.setattr(base_schedule, "stage_drop", {"details": [], "summary": []})
     return solver
 
 

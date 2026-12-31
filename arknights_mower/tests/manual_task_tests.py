@@ -257,7 +257,12 @@ def test_daily_preserves_finished_steps_when_next_task_becomes_due(manual, monke
     assert manual.solver.tasks == []
 
 
-def actual_maa(manual):
+def actual_maa(manual, monkeypatch):
+    from arknights_mower.solvers.base_scheduler import maa_execution, maa_session
+
+    mail = Mock()
+    monkeypatch.setattr(maa_execution, "send_message", mail)
+    monkeypatch.setattr(maa_session, "send_message", mail)
     solver = manual.solver
     solver.maa_plan_solver = manual.module.BaseSchedulerSolver.maa_plan_solver.__get__(
         solver
@@ -332,12 +337,11 @@ def test_legacy_manual_credit_choices_use_only_mower_without_enabling_automatic_
 def test_actual_long_selection_ignores_other_automatic_long_type(
     manual, monkeypatch, kind, expected
 ):
-    monkeypatch.setattr(manual.module, "send_message", Mock())
     monkeypatch.setattr(
         manual.module.config, "conf", Conf(maa_rg_enable=True, maa_long_task_type="sss")
     )
     task, _ = queue(manual, kind)
-    solver, engine = actual_maa(manual)
+    solver, engine = actual_maa(manual, monkeypatch)
     assert manual.manual.run_manual_task(solver, task)
     assert [item.args[0] for item in engine.append_task.call_args_list] == [expected]
     engine.close.assert_called_once()
@@ -347,9 +351,8 @@ def test_actual_long_selection_ignores_other_automatic_long_type(
 def test_actual_maa_yields_when_new_task_arrives_without_three_minute_sleep(
     manual, monkeypatch
 ):
-    monkeypatch.setattr(manual.module, "send_message", Mock())
     task, later = queue(manual, TaskTypes.STAGE_PLAN)
-    solver, engine = actual_maa(manual)
+    solver, engine = actual_maa(manual, monkeypatch)
     from arknights_mower.utils import maa_stage_inventory
 
     solver.maybe_switch_expired_activity_plan = Mock()
@@ -381,8 +384,6 @@ def test_manual_sss_uses_configured_queue_item(manual, monkeypatch, tmp_path):
     from arknights_mower.solvers import record
     from arknights_mower.utils import maa_copilot
 
-    monkeypatch.setattr(manual.module, "send_message", Mock())
-
     def get_path(value):
         return tmp_path / value.removeprefix("@app/")
 
@@ -399,7 +400,7 @@ def test_manual_sss_uses_configured_queue_item(manual, monkeypatch, tmp_path):
         Conf(sss={"scripts": [{"id": script["id"], "type": 2, "ec": 3, "times": 2}]}),
     )
     task, _ = queue(manual, TaskTypes.SSS)
-    solver, engine = actual_maa(manual)
+    solver, engine = actual_maa(manual, monkeypatch)
     solver.to_sss = Mock(return_value=False)
     assert manual.manual.run_manual_task(solver, task)
     solver.to_sss.assert_called_once_with(2, 3)
@@ -419,11 +420,12 @@ def test_manual_sss_uses_configured_queue_item(manual, monkeypatch, tmp_path):
     [(TaskTypes.RA, "ReclamationAlgorithm"), (TaskTypes.SECRET_FRONT, "SecretFront")],
 )
 def test_native_long_tasks_receive_next_queue_deadline(manual, monkeypatch, kind, name):
-    monkeypatch.setattr(manual.module, "send_message", Mock())
+    from arknights_mower.solvers.base_scheduler import maa_execution
+
     action = Mock()
-    monkeypatch.setattr(manual.module, name, action)
+    monkeypatch.setattr(maa_execution, name, action)
     task, later = queue(manual, kind)
-    solver, engine = actual_maa(manual)
+    solver, engine = actual_maa(manual, monkeypatch)
     assert manual.manual.run_manual_task(solver, task)
     action.return_value.run.assert_called_once_with(later.time - manual.clock.now())
     engine.append_task.assert_not_called()
@@ -431,7 +433,6 @@ def test_native_long_tasks_receive_next_queue_deadline(manual, monkeypatch, kind
 
 
 def test_daily_maa_does_not_start_enabled_automatic_long_task(manual, monkeypatch):
-    monkeypatch.setattr(manual.module, "send_message", Mock())
     monkeypatch.setattr(
         manual.module.config,
         "conf",
@@ -453,7 +454,7 @@ def test_daily_maa_does_not_start_enabled_automatic_long_task(manual, monkeypatc
 
     monkeypatch.setattr(mission, "MissionSolver", Mock())
     task, _ = queue(manual, TaskTypes.DAILY)
-    solver, engine = actual_maa(manual)
+    solver, engine = actual_maa(manual, monkeypatch)
     assert manual.manual.run_manual_task(solver, task)
     assert [item.args[0] for item in engine.append_task.call_args_list] == [
         "StartUp",

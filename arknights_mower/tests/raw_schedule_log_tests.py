@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import stage_planning
 from arknights_mower.tests import backup_refresh_continuity_tests as backups
 from arknights_mower.tests import dorm_admission_priority_tests as dorms
 from arknights_mower.tests import mastery_choose_train_tests as training
@@ -458,7 +459,7 @@ def test_stage_limit_log_distinguishes_limit_materials_and_main_activity_drops(
         ),
     )
     monkeypatch.setattr(
-        base,
+        stage_planning,
         "stage_data_full",
         [
             {

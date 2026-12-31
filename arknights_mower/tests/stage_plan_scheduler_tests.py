@@ -7,6 +7,7 @@ import pytest
 
 import arknights_mower.solvers.base_schedule as base_schedule
 from arknights_mower.solvers import local_operation_execution
+from arknights_mower.solvers.base_scheduler import maa_execution, maa_session
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
@@ -34,7 +35,14 @@ def scheduler(monkeypatch):
     instance.back_to_index = MagicMock()
     instance.initialize_maa = MagicMock()
     instance.rest_until_next_task = MagicMock()
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
+    send = MagicMock()
+    for module in (
+        base_schedule,
+        maa_execution,
+        maa_session,
+        local_operation_execution,
+    ):
+        monkeypatch.setattr(module, "send_message", send)
     monkeypatch.setattr(base_schedule.config, "stop_maa", threading.Event())
     monkeypatch.setattr(base_schedule.config, "stop_mower", threading.Event())
     return instance
@@ -449,9 +457,9 @@ def test_maa_plan_solver_skips_when_next_task_within_5_minutes(scheduler, monkey
 
 
 def test_mower_plan_solver_does_not_rest_until_next_task(scheduler, monkeypatch):
-    scheduler.tasks = [
-        SimpleNamespace(time=datetime.now() + timedelta(minutes=10), plan={})
-    ]
+    scheduler.local_operation_followup_time = None
+    scheduler.maybe_switch_expired_activity_plan = MagicMock(return_value=None)
+    scheduler.tasks[0].time = datetime.now() + timedelta(minutes=10)
     monkeypatch.setattr(
         scheduler,
         "run_local_operation_stage",
@@ -463,14 +471,20 @@ def test_mower_plan_solver_does_not_rest_until_next_task(scheduler, monkeypatch)
             }
         ),
     )
+    player = MagicMock()
+    player.return_value.get_first_available_snapshot.return_value = None
+    monkeypatch.setattr(local_operation_execution, "PlayerInfoClient", player)
     monkeypatch.setattr(local_operation_execution, "MissionSolver", MagicMock())
+    monkeypatch.setattr(local_operation_execution, "scheduling", MagicMock())
+    monkeypatch.setattr(local_operation_execution, "save_exception", MagicMock())
     scheduler.rest_until_next_task = MagicMock()
-    monkeypatch.setattr(
-        base_schedule.config,
-        "conf",
-        Conf(stage_plan_enable=True, stage_plan_runner="mower", maa_gap=4),
-    )
+    conf = Conf(stage_plan_enable=True, stage_plan_runner="mower", maa_gap=4)
+    for day in conf.maa_weekly_plan:
+        day.stage = ["1-7"]
+    monkeypatch.setattr(base_schedule.config, "conf", conf)
     scheduler.mower_plan_solver()
+    scheduler.run_local_operation_stage.assert_called_once()
+    local_operation_execution.save_exception.assert_not_called()
     scheduler.rest_until_next_task.assert_not_called()
 
 

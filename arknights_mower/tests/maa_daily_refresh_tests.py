@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import manual_tasks
+from arknights_mower.solvers.base_scheduler import maa_execution
 from arknights_mower.tests import scheduler_recovery_preservation_tests as recovery
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
@@ -39,6 +40,8 @@ def run(scheduler, monkeypatch):
         monkeypatch.setattr(module.config, "stop_maa", Event())
         monkeypatch.setattr(module, "send_message", MagicMock())
         monkeypatch.setattr(module, "save_exception", MagicMock())
+        monkeypatch.setattr(maa_execution, "send_message", module.send_message)
+        monkeypatch.setattr(maa_execution, "save_exception", module.save_exception)
         solver.MAA = MagicMock()
         solver.MAA.running.return_value = False
         solver.MAA.append_task.return_value = 1
@@ -172,7 +175,7 @@ def test_running_work_is_not_interrupted_by_refresh(
         return next(running)
 
     run.solver.MAA.running.side_effect = tick
-    monkeypatch.setattr(run.module, "csleep", lambda _: None)
+    monkeypatch.setattr(maa_execution, "csleep", lambda _: None)
     assert run.solver.maa_plan_solver(**kwargs)
     run.solver.MAA.start.assert_called_once()
     run.solver.maa_stop.assert_not_called()
@@ -192,7 +195,7 @@ def test_original_task_deadlines_still_interrupt_running_work(run, monkeypatch, 
 
     run.solver.tasks[-1].time = datetime(2026, 11, 7, 3, 55, 20)
     run.solver.MAA.running.side_effect = tick
-    monkeypatch.setattr(run.module, "csleep", lambda _: None)
+    monkeypatch.setattr(maa_execution, "csleep", lambda _: None)
     run.solver.maa_plan_solver(**kwargs)
     run.solver.maa_stop.assert_called_once()
     assert run.solver.last_execution["maa"] is None

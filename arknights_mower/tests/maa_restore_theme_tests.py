@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, call
 import pytest
 
 import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers.base_scheduler import maa_execution
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.recognize import Recognizer
@@ -197,7 +198,7 @@ def setup_plan(solver, monkeypatch):
         "maa_stop",
     ]:
         monkeypatch.setattr(solver, name, MagicMock())
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
+    monkeypatch.setattr(maa_execution, "send_message", MagicMock())
 
 
 @pytest.mark.parametrize("one_time", [False, True])
@@ -234,7 +235,7 @@ def test_no_theme_queue_when_daily_run_is_skipped_or_initialization_fails(
     else:
         solver.initialize_maa.side_effect = RuntimeError("connection failed")
         solver._idle_sleep = MagicMock()
-        monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
+        monkeypatch.setattr(maa_execution, "save_exception", MagicMock())
     solver.maa_plan_solver()
     solver.append_maa_theme_task.assert_not_called()
 
@@ -250,7 +251,7 @@ def test_long_task_never_restores_theme_after_stop_or_core_completion(
     maa.running.side_effect = [False] if ended_early else [True]
     solver.initialize_maa.side_effect = lambda: setattr(solver, "MAA", maa)
     monkeypatch.setattr(
-        base_schedule,
+        maa_execution,
         "csleep",
         lambda _: setattr(
             solver.tasks[0], "time", datetime.now() + timedelta(seconds=25)
@@ -279,7 +280,7 @@ def test_native_large_task_does_not_inherit_daily_theme_restore(
     maa = solver.MAA
     solver.initialize_maa.side_effect = lambda: setattr(solver, "MAA", maa)
     native = MagicMock()
-    monkeypatch.setattr(base_schedule, executor, MagicMock(return_value=native))
+    monkeypatch.setattr(maa_execution, executor, MagicMock(return_value=native))
     solver.task = SchedulerTask(time=datetime.now())
     solver.maa_plan_solver([], manual=True, long_task=kind)
     native.run.assert_called_once()

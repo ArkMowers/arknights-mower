@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule, manual_tasks
+from arknights_mower.solvers.base_scheduler import maa_execution
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.operators import Operators
 from arknights_mower.utils.plan import Plan, PlanConfig
@@ -145,8 +146,8 @@ def maa_solver(scheduler, monkeypatch):
         "rest_until_next_task",
     ):
         setattr(solver, name, MagicMock())
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
+    monkeypatch.setattr(maa_execution, "send_message", MagicMock())
+    monkeypatch.setattr(maa_execution, "save_exception", MagicMock())
     import threading
 
     monkeypatch.setattr(base_schedule.config, "stop_maa", threading.Event())
@@ -171,7 +172,7 @@ def test_running_maa_yields_to_new_deadline(
                 scheduler.fill.time = scheduler.now
                 solver.tasks.append(scheduler.fill)
 
-    monkeypatch.setattr(base_schedule, "csleep", tick)
+    monkeypatch.setattr(maa_execution, "csleep", tick)
     assert solver.maa_plan_solver([])
     assert len(ticks) == 2
     solver.maa_stop.assert_called_once()
@@ -237,7 +238,7 @@ def test_long_task_end_reschedules_only_overdue_ordinary_release(
         if outcome == "stop":
             base_schedule.config.stop_mower.set()
 
-    monkeypatch.setattr(base_schedule, "csleep", tick)
+    monkeypatch.setattr(maa_execution, "csleep", tick)
     if outcome == "stop" or outcome == "error" and manual:
         with pytest.raises(MowerExit if outcome == "stop" else RuntimeError):
             solver.maa_plan_solver([], manual=manual, long_task="rogue")
@@ -271,7 +272,7 @@ def test_native_long_task_resumes_release_at_return(
             raise RuntimeError("模拟大型任务执行失败")
 
     monkeypatch.setattr(
-        base_schedule, executor, MagicMock(return_value=SimpleNamespace(run=run))
+        maa_execution, executor, MagicMock(return_value=SimpleNamespace(run=run))
     )
     if failed:
         with pytest.raises(RuntimeError):
@@ -306,7 +307,7 @@ def test_automatic_dispatch_runs_the_window_type_instead_of_the_default(
     )
     monkeypatch.setattr(manual_tasks.config, "conf", conf)
     worker = MagicMock()
-    monkeypatch.setattr(base_schedule, "SecretFront", MagicMock(return_value=worker))
+    monkeypatch.setattr(maa_execution, "SecretFront", MagicMock(return_value=worker))
 
     assert maa_solver.maa_plan_solver([])
 
@@ -392,7 +393,7 @@ def test_running_maa_yields_at_end_of_extra_window(scheduler, maa_solver, monkey
         if maa_solver.MAA.start.called:
             scheduler.clock.current = scheduler.now + timedelta(minutes=15)
 
-    monkeypatch.setattr(base_schedule, "csleep", tick)
+    monkeypatch.setattr(maa_execution, "csleep", tick)
     assert maa_solver.maa_plan_solver([], outer_idle_loop=True)
     maa_solver.MAA.start.assert_called_once()
     maa_solver.maa_stop.assert_called_once()

@@ -7,6 +7,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule, local_operation_execution
+from arknights_mower.solvers.base_scheduler import local_operation as local_scheduler
+from arknights_mower.solvers.base_scheduler import stage_planning
+from arknights_mower.solvers.local_operation import FOLLOWUP_TASK_META
 from arknights_mower.utils import maa_stage_inventory
 
 
@@ -23,7 +26,7 @@ def scheduler(monkeypatch):
     solver.back_to_index = MagicMock()
     solver.maybe_switch_expired_activity_plan = MagicMock()
     solver.check_current_focus = MagicMock()
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 0)
+    monkeypatch.setattr(stage_planning, "get_server_weekday", lambda: 0)
     monkeypatch.setattr(local_operation_execution, "get_server_weekday", lambda: 0)
     monkeypatch.setattr(local_operation_execution, "scheduling", MagicMock())
     monkeypatch.setattr(local_operation_execution, "send_message", MagicMock())
@@ -48,8 +51,8 @@ def test_inventory_result_never_renavigates_same_stage(
         "stopped_by_deadline": False,
         stop_reason: True,
     }
-    monkeypatch.setattr(base_schedule, "NavigationSolver", navigation)
-    monkeypatch.setattr(base_schedule, "OperationSolver", operation)
+    monkeypatch.setattr(local_scheduler, "NavigationSolver", navigation)
+    monkeypatch.setattr(local_scheduler, "OperationSolver", operation)
 
     result = scheduler.run_local_operation_stage(
         "1-7", datetime.now() + timedelta(hours=1), 120, 6, 10, "threshold", 100
@@ -165,7 +168,7 @@ def test_empty_plan_clears_old_followup_and_continues_daily_tasks(
 ):
     followup = SimpleNamespace(
         time=datetime.now() + timedelta(minutes=1),
-        meta_data=base_schedule.FOLLOWUP_TASK_META,
+        meta_data=FOLLOWUP_TASK_META,
     )
     scheduler.tasks.append(followup)
     scheduler.local_operation_followup_time = followup.time
@@ -333,7 +336,7 @@ def test_fallback_respects_limits_after_plan_or_weekday_change(
     if change == "expiry":
         now = 201
     else:
-        monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 1)
+        monkeypatch.setattr(stage_planning, "get_server_weekday", lambda: 1)
     remaining = scheduler.mower_stage_plan(
         excluded_stages={"1-7"}, initial_plan=initial
     )

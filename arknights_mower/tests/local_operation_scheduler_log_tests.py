@@ -12,6 +12,8 @@ from arknights_mower.solvers import (
     local_operation,
     local_operation_execution,
 )
+from arknights_mower.solvers.base_scheduler import local_operation as local_scheduler
+from arknights_mower.solvers.base_scheduler import stage_planning
 
 LOGGER = "arknights_mower.utils.log"
 STAGE_COST = {"1-7": 6, "CE-6": 36}
@@ -74,7 +76,7 @@ def local(monkeypatch):
     solver.maybe_switch_expired_activity_plan = MagicMock()
     solver.check_current_focus = MagicMock()
     solver.mower_stage_ap_cost = MagicMock(side_effect=STAGE_COST.get)
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 0)
+    monkeypatch.setattr(stage_planning, "get_server_weekday", lambda: 0)
     monkeypatch.setattr(local_operation_execution, "get_server_weekday", lambda: 0)
     for name in (
         "scheduling",
@@ -94,10 +96,10 @@ def local(monkeypatch):
     monkeypatch.setattr(local_operation_execution, "PlayerInfoClient", player)
     navigation = MagicMock()
     navigation.return_value.run.return_value = True
-    monkeypatch.setattr(base_schedule, "NavigationSolver", navigation)
+    monkeypatch.setattr(local_scheduler, "NavigationSolver", navigation)
     operation = MagicMock()
     operation.return_value.run.side_effect = battles
-    monkeypatch.setattr(base_schedule, "OperationSolver", operation)
+    monkeypatch.setattr(local_scheduler, "OperationSolver", operation)
 
     def plan(*stages, ap=None, threshold=100):
         conf = SimpleNamespace(
@@ -193,7 +195,7 @@ def test_missing_sanity_reading(local, caplog):
     local.solver.tasks.append(
         SimpleNamespace(
             time=datetime.now() + timedelta(hours=3),
-            meta_data=base_schedule.FOLLOWUP_TASK_META,
+            meta_data=local_operation.FOLLOWUP_TASK_META,
         )
     )
     assert dispatch(local, caplog) == [
@@ -340,7 +342,7 @@ def test_followup_bookkeeping_stays_at_debug(local, caplog):
     local.solver.tasks.append(
         SimpleNamespace(
             time=datetime.now() + timedelta(hours=3),
-            meta_data=base_schedule.FOLLOWUP_TASK_META,
+            meta_data=local_operation.FOLLOWUP_TASK_META,
         )
     )
     with caplog.at_level(logging.DEBUG, logger=LOGGER):

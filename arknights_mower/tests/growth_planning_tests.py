@@ -252,6 +252,7 @@ def test_maa_and_local_use_confirmed_stock_to_advance_or_fall_back(
     from unittest.mock import MagicMock
 
     from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import maa_parameters, stage_planning
     from arknights_mower.utils import (
         maa_stage_inventory,
         mastery_db,
@@ -295,7 +296,8 @@ def test_maa_and_local_use_confirmed_stock_to_advance_or_fall_back(
     monkeypatch.setattr(weekly_plan_loader, "get_weekly_plan_manager", lambda: manager)
 
     def assert_fight(day, stages):
-        monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: day)
+        for module in (maa_parameters, stage_planning):
+            monkeypatch.setattr(module, "get_server_weekday", lambda: day)
         solver.MAA.append_task.reset_mock()
         solver.append_maa_task("Fight")
         assert [
