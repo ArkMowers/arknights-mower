@@ -121,8 +121,10 @@ def test_insufficient_beds_keeps_original_task_and_actual_state(solver):
     solver.task, solver.tasks = task, [task]
     before = fixtures.projection_source_state(data), task.time
     for _ in range(2):
-        with pytest.raises(GroupShiftBlocked):
+        with pytest.raises(GroupShiftBlocked) as blocked:
             solver._prepare_shift_backup(task)
+        assert "宿舍床位" in blocked.value.log_reason
+        assert "歌蕾蒂娅" in blocked.value.log_reason
         assert task.plan == {}
         assert solver.tasks == [task]
         assert (fixtures.projection_source_state(data), task.time) == before
