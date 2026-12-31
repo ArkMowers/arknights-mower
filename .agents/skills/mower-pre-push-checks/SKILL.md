@@ -30,7 +30,7 @@ Run commands from the repository root unless noted; use `python3` where `python`
 | :--- | :--- | :--- |
 | Python behavior | Focused files from the [test navigation](../../../arknights_mower/tests/README.md): `python -m pytest <files> -q` | `python-tests` shards chosen by [ci_test_scope.py](../../../scripts/ci_test_scope.py) |
 | Python formatting | `python -m ruff check <files>` and `python -m ruff format --check <files>` | `ruff` job on the whole tree with the latest Ruff |
-| `ui/` sources | From `ui/`: `npm test -- <test files>` chosen through the [frontend development guide](../../../ui/README.md#修改入口与定向验证), then `npx prettier --check <changed .js and .vue files>` | `prettier` job with `prettier@latest`; `frontend` job runs `npm test` and `npm run build` |
+| `ui/` sources | From `ui/`: `npm test -- <test files>` chosen through the [frontend development guide](../../../ui/README.md#修改入口与定向验证), then `npm run format:check` and `npm run lint:check` | `prettier` job runs Oxfmt, Oxlint and ESLint; `frontend` job runs `npm test` and `npm run build` |
 | Shared mood calculation | From `ui/`: `node ../scripts/build_mood_runtime.mjs --check` | `frontend` job |
 | Documents, records, skills, `AGENTS.md` | `python scripts/verify_governance.py --quick --base <base>`; a full run when the glossary or the checkers change | `docs-consistency` job, always in full |
 | Added, renamed or redescribed skill | `python scripts/verify_agent_instructions.py --write`, then the governance check | `docs-consistency` job |
@@ -38,7 +38,7 @@ Run commands from the repository root unless noted; use `python3` where `python`
 | Workflows under `.github/` | Read [the CI contract](../../../.github/AGENTS.md) for job names and triggers | `actionlint` job |
 | PR title or body | `python scripts/verify_pr_metadata.py --pr-json <draft.json>` | `docs-consistency` job on PR events |
 
-The local Prettier comes from `ui/package.json` and can differ from `prettier@latest` in CI; treat a local pass as strong but not identical evidence. Full platform matrices, Android packaging and recognition equivalence stay with CI; run them locally only on request or to diagnose a CI failure.
+Run `npm ci` in `ui/` after dependency changes to use the same locked tools as CI. Full platform matrices, Android packaging and recognition equivalence stay with CI; run them locally only on request or to diagnose a CI failure.
 
 ## 3. Run Once and Report
 

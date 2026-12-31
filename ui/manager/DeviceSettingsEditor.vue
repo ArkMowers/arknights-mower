@@ -785,9 +785,7 @@ onUnmounted(() => {
         :key="name"
         :title="name === '截图与触控' ? '更多截图与连接选项' : name"
       >
-        <template v-if="source" #actions
-          ><n-text depth="3">{{ source }}</n-text></template
-        >
+        <template v-if="source" #actions><n-text depth="3">{{ source }}</n-text></template>
         <SettingsRow
           v-for="field in items"
           :key="field.key"

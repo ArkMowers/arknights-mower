@@ -154,9 +154,7 @@ function metricDescription(metric) {
                       <strong>
                         <span class="oc-prefix">联络</span>用时
                         <b>{{ Math.floor(duration / 60) }}</b> 小时
-                        <span v-if="duration % 60"
-                          ><b>{{ duration % 60 }}</b> 分</span
-                        >
+                        <span v-if="duration % 60"><b>{{ duration % 60 }}</b> 分</span>
                       </strong>
                       <small v-if="savedTime"
                         ><span class="oc-prefix">每次</span>节省 {{ savedTime }}</small
@@ -195,14 +193,12 @@ function metricDescription(metric) {
                       <span class="oi-morale"
                         ><img :src="moodIcon" alt="心情" /><b>{{
                           person.mood.known ? person.mood.value.toFixed(1) : '—'
-                        }}</b
-                        >/ 24</span
+                        }}</b>/ 24</span
                       >
                     </div>
                     <div class="oi-pair oi-assignment">
-                      <span>{{ person.roomLabel }}</span><span>{{
-                        person.roleLabel.replace(/(主力|替班)干员$/, '$1')
-                      }}</span>
+                      <span>{{ person.roomLabel }}</span
+                      ><span>{{ person.roleLabel.replace(/(主力|替班)干员$/, '$1') }}</span>
                     </div>
                     <div class="oi-gauge" v-if="person.mood.known">
                       <i

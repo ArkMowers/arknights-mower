@@ -28,12 +28,8 @@ defineEmits(['open'])
         >已开始招募 <b>{{ countText(stats.opportunities.started_groups) }}</b> 组，其中
         <b>{{ countText(stats.opportunities.result_groups) }}</b> 组已有结果</span
       >
-      <span
-        >待手动选择 <b>{{ countText(stats.opportunities.manual_retained_groups) }}</b> 组</span
-      >
-      <span
-        >未确认 <b>{{ countText(stats.opportunities.unknown_groups) }}</b> 组</span
-      >
+      <span>待手动选择 <b>{{ countText(stats.opportunities.manual_retained_groups) }}</b> 组</span>
+      <span>未确认 <b>{{ countText(stats.opportunities.unknown_groups) }}</b> 组</span>
     </div>
     <div class="review__facts" v-else-if="stats.outcomes.drop_eligible_results">
       <span
@@ -43,9 +39,7 @@ defineEmits(['open'])
         }}</b>
         条</span
       >
-      <span
-        >不符 <b>{{ countText(stats.outcomes.suspected_drop_results) }}</b> 条</span
-      >
+      <span>不符 <b>{{ countText(stats.outcomes.suspected_drop_results) }}</b> 条</span>
     </div>
   </section>
 </template>

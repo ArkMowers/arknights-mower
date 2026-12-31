@@ -759,9 +759,7 @@
                 <span class="tier-group-heading">{{ group.name }}</span>
               </div>
               <div class="tier-group-meta-info">
-                <span
-                  >当前显示 <b>{{ group.shown }}</b> 项</span
-                >
+                <span>当前显示 <b>{{ group.shown }}</b> 项</span>
                 <span class="meta-dot">·</span>
                 <span>该类共 {{ group.total }} 种</span>
                 <template v-if="group.shown !== group.total">

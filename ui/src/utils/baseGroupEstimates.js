@@ -1226,7 +1226,7 @@ export function estimateGroup(group, selection, input = {}, items = [], { maximu
       const standards = standardSkills.length
       const base = standardSkills.reduce(
         (total, entry) =>
-          total + ({ '标准化·α': 15, '标准化·β': 25, '标准化·γ': 30 }[entry.skillname] || 0),
+          total + ({ 标准化·α: 15, 标准化·β: 25, 标准化·γ: 30 }[entry.skillname] || 0),
         0
       )
       const bonus =

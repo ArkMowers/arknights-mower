@@ -605,9 +605,8 @@ function fade(el, done) {
                 >
                   <span class="itemName" :class="{ gold: isRareTag(row.tag) }">{{ row.tag }}</span>
                   <span class="itemN">{{ row.n }}<span class="mobileStat"> 次</span></span>
-                  <span class="itemRate">{{ pct(row.n, samples) }}</span><span class="pickedN">{{
-                    row.selected_count ?? 0
-                  }}</span>
+                  <span class="itemRate">{{ pct(row.n, samples) }}</span
+                  ><span class="pickedN">{{ row.selected_count ?? 0 }}</span>
                   <span
                     class="spark"
                     aria-hidden="true"
@@ -668,7 +667,8 @@ function fade(el, done) {
                   :key="label"
                   :data-tip="hint"
                 >
-                  <span class="muted">{{ label }}</span><strong :class="{ lead: !i }"
+                  <span class="muted">{{ label }}</span
+                  ><strong :class="{ lead: !i }"
                     >{{ value }}<span class="unit" v-if="unit">{{ unit }}</span></strong
                   >
                 </div>
@@ -694,8 +694,8 @@ function fade(el, done) {
               </div>
               <div class="slotrows" :class="{ three: bars.length === 3 }">
                 <div v-for="bar in bars" :key="bar.label" class="meterrow">
-                  <span class="slabel">{{ bar.label }}</span><span class="track"
-                    ><i :style="{ width: (100 * bar.n) / maximum + '%' }" /></span
+                  <span class="slabel">{{ bar.label }}</span
+                  ><span class="track"><i :style="{ width: (100 * bar.n) / maximum + '%' }" /></span
                   ><b>{{ bar.n }}<small> 次</small></b>
                 </div>
               </div>
@@ -781,9 +781,8 @@ function fade(el, done) {
                           stroke-width="2.2"
                         /></svg
                     ></span>
-                    <span class="optionName">{{ row.tag }}</span><span class="tally">{{
-                      row.n
-                    }}</span>
+                    <span class="optionName">{{ row.tag }}</span
+                    ><span class="tally">{{ row.n }}</span>
                   </button>
                 </div>
               </section>

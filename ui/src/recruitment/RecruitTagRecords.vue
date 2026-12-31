@@ -112,8 +112,7 @@ watch(slice, async (rows) => {
     <div v-else-if="pending" role="status" class="rc-skeleton" aria-label="正在读取标签记录" />
     <template v-else-if="slice.length">
       <div v-for="item in slice" :key="item.tag_group_id" class="event">
-        <time
-          >{{ stamp(item.occurred_at)[0] }}<span>{{ stamp(item.occurred_at)[1] }}</span></time
+        <time>{{ stamp(item.occurred_at)[0] }}<span>{{ stamp(item.occurred_at)[1] }}</span></time
         ><span class="muted">{{ item.slot }} 号位</span>
         <span class="from" :data-tip="hints[sources[item.source] || sources.unknown]">{{
           sources[item.source] || sources.unknown

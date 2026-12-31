@@ -22,9 +22,7 @@
     <div class="survey__rows">
       <div v-for="dimension in surveyDimensions" :key="dimension.key" class="survey__row">
         <n-tooltip>
-          <template #trigger
-            ><span class="survey__label">{{ dimension.label }}</span></template
-          >
+          <template #trigger><span class="survey__label">{{ dimension.label }}</span></template>
           {{ dimension.detail }}；分母为样本中拥有该干员的人数。
         </n-tooltip>
         <div class="survey__rail" role="group" :aria-label="dimension.label + '阈值'">

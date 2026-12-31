@@ -195,9 +195,7 @@ onBeforeUnmount(() => {
     <span class="cloudStat"
       ><small>出现次数</small><strong>{{ active.n }}<em>次</em></strong></span
     >
-    <span class="cloudStat"
-      ><small>出现率</small><strong>{{ pct(active.n, total) }}</strong></span
-    >
+    <span class="cloudStat"><small>出现率</small><strong>{{ pct(active.n, total) }}</strong></span>
     <span class="cloudStat when"
       ><small>上次出现</small
       ><strong

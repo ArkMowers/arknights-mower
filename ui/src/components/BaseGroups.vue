@@ -252,9 +252,7 @@ function ownershipSummary(group) {
 <template>
   <div class="groups-page">
     <div class="groups-heading">
-      <h2>
-        基建干员推荐 <span>{{ visibleGroups.length }}</span>
-      </h2>
+      <h2>基建干员推荐 <span>{{ visibleGroups.length }}</span></h2>
     </div>
     <div class="recommendation-toolbar">
       <div class="recommendation-views" aria-label="推荐类型">

@@ -455,9 +455,7 @@ function skillStatusType(status) {
       </div>
 
       <footer v-if="!loading && !error" class="growth-dossier__foot">
-        <div class="growth-dossier__foot-text">
-          <b>{{ plannedCount }}</b> 项在此干员名下
-        </div>
+        <div class="growth-dossier__foot-text"><b>{{ plannedCount }}</b> 项在此干员名下</div>
         <n-button
           v-if="availableMastery"
           size="small"

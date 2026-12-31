@@ -145,8 +145,7 @@ function partial(section) {
                 :disabled="busy"
               >
                 <span class="profiles-option"
-                  ><span>{{ group.label }}</span
-                  ><small>{{ group.description }}</small></span
+                  ><span>{{ group.label }}</span><small>{{ group.description }}</small></span
                 >
               </n-checkbox>
             </div></n-checkbox-group

@@ -60,12 +60,8 @@ function resetLevel() {
 <template>
   <div class="facility-levels" :class="mode" data-no-update-drop>
     <div class="power-summary" v-if="mode === 'summary' && state.power" role="status">
-      <span
-        >发电 <b>{{ state.power.generation }}</b></span
-      >
-      <span
-        >耗电 <b>{{ state.power.consumption }}</b></span
-      >
+      <span>发电 <b>{{ state.power.generation }}</b></span>
+      <span>耗电 <b>{{ state.power.consumption }}</b></span>
       <n-tag :type="state.power.sufficient ? 'success' : 'error'" size="small">
         {{ state.power.sufficient ? '剩余' : '缺电' }} {{ Math.abs(state.power.margin) }}
       </n-tag>
