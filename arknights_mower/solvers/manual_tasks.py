@@ -224,7 +224,14 @@ def run_manual_task(scheduler, task):
         if manual_task_deadline(scheduler) - datetime.now() < timedelta(minutes=5):
             return _wait_for_tasks(scheduler, task)
         kind = task.manual_steps[0]
-        if kind == "maa_daily":
+        if (
+            task.type == TaskTypes.RECRUIT
+            and getattr(task, "meta_data", "") == "recruit_actions"
+        ):
+            from arknights_mower.solvers.recruit import RecruitSolver
+
+            RecruitSolver(scheduler.device, scheduler.recog).run_actions()
+        elif kind == "maa_daily":
             if scheduler.maa_plan_solver(manual=True) is False:
                 return _wait_for_tasks(scheduler, task)
         elif kind == "maa_event_shop":

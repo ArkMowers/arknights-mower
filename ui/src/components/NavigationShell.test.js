@@ -112,6 +112,7 @@ it.each([
       '/record/pie',
       '/record/report',
       '/record/depot',
+      '/record/recruitment',
       '/record/recycling',
       '/record/log-schedule',
       '/record/skland'
@@ -269,6 +270,7 @@ describe('[INV-UI-04] MobileTabBar', () => {
         '/record/pie',
         '/record/report',
         '/record/depot',
+        '/record/recruitment',
         '/record/recycling',
         '/record/log-schedule',
         '/record/skland'

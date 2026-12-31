@@ -11,6 +11,7 @@ import FlashOutline from '@vicons/ionicons5/es/FlashOutline'
 import HelpCircleOutline from '@vicons/ionicons5/es/HelpCircleOutline'
 import LibraryOutline from '@vicons/ionicons5/es/LibraryOutline'
 import MedkitOutline from '@vicons/ionicons5/es/MedkitOutline'
+import PeopleOutline from '@vicons/ionicons5/es/PeopleOutline'
 import PieChartOutline from '@vicons/ionicons5/es/PieChartOutline'
 import SchoolOutline from '@vicons/ionicons5/es/SchoolOutline'
 import SettingsOutline from '@vicons/ionicons5/es/SettingsOutline'
@@ -87,6 +88,12 @@ export const navigationSections = [
       { key: 'record-pie', label: '工休比报表', icon: PieChartOutline, to: '/record/pie' },
       { key: 'record-report', label: '基建报表', icon: BarChartOutline, to: '/record/report' },
       { key: 'record-depot', label: '仓库', icon: CubeOutline, to: '/record/depot' },
+      {
+        key: 'record-recruitment',
+        label: '公招统计',
+        icon: PeopleOutline,
+        to: '/record/recruitment'
+      },
       {
         key: 'record-recycling',
         label: '回收站材料统计',

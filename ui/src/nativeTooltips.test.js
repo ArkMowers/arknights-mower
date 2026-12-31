@@ -19,6 +19,7 @@ const headings = new Set([
   'FormLoadNotice',
   'MasteryMaterials',
   'NavigationOrderDialog',
+  'RecruitDrawer',
   'SettingsGroup',
   'StatusNotification',
   'TaskFields',

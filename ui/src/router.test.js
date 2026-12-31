@@ -31,7 +31,9 @@ describe('frontend navigation credentials', () => {
     ['/settings/updates', 'settings'],
     ['/tasks', 'tasks'],
     ['/tasks/stage-plan', 'tasks'],
-    ['/record/report', 'report']
+    ['/tasks/recruit', 'tasks'],
+    ['/record/report', 'report'],
+    ['/record/recruitment', 'recruitment']
   ])('keeps the session token when navigating to %s', async (path, name) => {
     await router.push('/?token=session-token')
     await router.push(path)
@@ -54,6 +56,19 @@ describe('frontend navigation credentials', () => {
     })
     await router.push('/task-settings?token=session-token')
     expect(router.currentRoute.value).toMatchObject({ path: '/tasks', name: 'tasks' })
+  })
+
+  it('redirects the former recruitment settings link to its current task', async () => {
+    await router.push('/?token=session-token')
+    await router.push('/task-settings?view=overview#task-recruit')
+
+    expect(router.currentRoute.value).toMatchObject({
+      path: '/tasks/recruit',
+      name: 'tasks',
+      params: { entry: 'recruit' },
+      query: { token: 'session-token', view: 'overview' },
+      hash: ''
+    })
   })
 
   it('redirects the old Mower settings address while retaining its session and target', async () => {

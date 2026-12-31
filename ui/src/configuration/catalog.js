@@ -768,6 +768,7 @@ const legacyAnchors = {
   'task-base': 'base',
   'task-daily': 'skland',
   'task-long': 'long',
+  'task-recruit': 'recruit',
   'task-event-shop': 'event-shop',
   'task-accounts': 'accounts',
   'task-maa': 'maa',

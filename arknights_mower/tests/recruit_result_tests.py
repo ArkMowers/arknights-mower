@@ -12,6 +12,11 @@ from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
 
 
+@pytest.fixture(autouse=True)
+def isolated_recruitment_recording(monkeypatch):
+    monkeypatch.setattr(recruit, "RecruitmentRecorder", Mock())
+
+
 def result_frame(name, left=750):
     path = Path(__file__).parent / f"fixtures/recruit_result_{name}.png"
     crop = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
@@ -276,7 +281,9 @@ def test_gallus_superscript_above_letters_can_be_hidden_at_crop_edge():
     solver.recog._gray = frame
     solver.find = profession_icon("GALLUS²")
 
-    assert solver._read_result_name() == ("GALLUS²", False)
+    result, retry_soon = solver._read_result()
+    assert result is not None and result[:2] == ("GALLUS²", "char_4227_gallus")
+    assert retry_soon is False
 
 
 def test_recorded_integer_slot_is_not_recognized_again():
@@ -461,7 +468,17 @@ def test_low_confidence_result_rechecks_at_half_second_intervals(
         assert records_at_tap == [expected]
         solver.tap.assert_called_once_with((500, 500))
     else:
-        assert f"连续{len(observations)}次未能确认公招干员" in caplog.text
+        failure = next(
+            record
+            for record in caplog.records
+            if f"连续{len(observations)}次未能确认公招干员" in record.getMessage()
+        )
+        assert failure.levelname == "WARNING"
+        assert failure.archive_screenshots is True
+        assert any(
+            "开包姓名匹配" in record.getMessage() and "炎熔" in record.getMessage()
+            for record in caplog.records
+        )
         assert solver.recruit_index == 1
         solver.tap.assert_not_called()
 

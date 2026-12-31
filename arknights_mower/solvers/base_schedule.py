@@ -6247,6 +6247,10 @@ class BaseSchedulerSolver(
                             self._startup_mood_observations[room] = (
                                 self._room_mood_signature(room)
                             )
+                        if room == "contact" and room not in (
+                            getattr(self.task, "plan", None) or {}
+                        ):
+                            self._observe_office_refresh()
                     if initial_calculation:
                         self._initial_mood_room_observations.update(
                             op.name
@@ -6412,6 +6416,33 @@ class BaseSchedulerSolver(
                 )
             )
         self._log_facility_observation(room, observation, "started", "正在读取干员心情")
+
+    def _observe_office_refresh(self, *, staffing_changed=False):
+        """驻员读取或换班结束后，从当前画面记录办公室刷新恢复信息。"""
+        try:
+            from arknights_mower.utils.recruitment_refresh import (
+                save_refresh_observation,
+            )
+            from arknights_mower.utils.recruitment_refresh_reader import (
+                read_office_refresh,
+            )
+
+            if self.detect_room() != "contact":
+                return
+            observation = read_office_refresh(self)
+            if observation is not None:
+                operators = self.op_data.get_current_room("contact", True)
+                save_refresh_observation(
+                    **observation,
+                    operators=[name for name in operators if name]
+                    if operators is not None
+                    else None,
+                    staffing_changed=staffing_changed,
+                )
+        except (MowerExit, DeviceRecoveryError):
+            raise
+        except Exception as exc:
+            logger.warning("办公室刷新记录保存失败，继续原有任务：%s", exc)
 
     def _log_facility_observation(self, room, observation, phase, detail, agents=()):
         label = observation["label"]
@@ -24443,6 +24474,7 @@ class BaseSchedulerSolver(
         check_recovery_on_retry = can_correct_recovery = False
         continued = None
         correction_observation = None
+        office_staffing_changed = False
         while not finished:
             confirmation_pending = False
             selection_attempted = False
@@ -24685,6 +24717,7 @@ class BaseSchedulerSolver(
                             room,
                             plan,
                             observed=observed,
+                            office_staffing_changed=office_staffing_changed,
                         )
                         if selection_was_attempted:
                             self.record_selection_success()
@@ -25308,6 +25341,8 @@ class BaseSchedulerSolver(
                             self._prepare_run_order_confirmation(room, plan[room])
                             if session := active_overview(self, room):
                                 session.pending_plan = None
+                            if room == "contact":
+                                office_staffing_changed = True
                             if isinstance(selection, _ArrangementFrame):
                                 clicked_at = self.tap_confirm(
                                     room, new_plan, selection_frame=selection
@@ -25398,6 +25433,7 @@ class BaseSchedulerSolver(
                     settle_entry=choose_error == 0 and not selection_attempted,
                     confirmed_without_selection=same and not selection_attempted,
                     observed=final_observation,
+                    office_staffing_changed=office_staffing_changed,
                 )
                 if selection_attempted or choose_error > 0:
                     self.record_selection_success()
@@ -25529,8 +25565,11 @@ class BaseSchedulerSolver(
         settle_entry=False,
         confirmed_without_selection=False,
         observed=None,
+        office_staffing_changed=False,
     ):
         # 收尾返回仍属本轮安排；超时交回房间恢复，实读复核后再提交完成。
+        if room == "contact":
+            self._observe_office_refresh(staffing_changed=office_staffing_changed)
         keep_workshop = room == "factory" and (
             getattr(self, "_workshop_room_handoff", False) is True
         )

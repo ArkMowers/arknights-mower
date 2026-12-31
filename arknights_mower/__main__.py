@@ -1,5 +1,6 @@
 import copy
 import os
+import sqlite3
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from threading import Event, Lock, Timer
@@ -1016,6 +1017,12 @@ def simulate(saved):
         except MowerExit:
             return
     base_scheduler._state_restore_complete = True
+    from arknights_mower.utils.recruitment_actions import restore_pending
+
+    try:
+        restore_pending(base_scheduler)
+    except (OSError, sqlite3.Error) as exc:
+        logger.warning("未能恢复排队中的公招操作：%s", exc)
     if saved:
         base_scheduler._resume_waiting_run_orders()
         base_scheduler._request_run_order_restoration_observations()

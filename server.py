@@ -86,6 +86,7 @@ from arknights_mower.views.instances import instances_bp, reject_instance_manage
 from arknights_mower.views.mastery import mastery_bp
 from arknights_mower.views.network import network_bp
 from arknights_mower.views.process_control import process_control_bp
+from arknights_mower.views.recruitment import recruitment_bp
 from arknights_mower.views.relay import relay_bp
 from arknights_mower.views.skland import skland_bp
 from arknights_mower.views.software_update import software_update_bp
@@ -5952,6 +5953,7 @@ app.register_blueprint(task_bp)
 app.register_blueprint(db_admin_bp)
 app.register_blueprint(software_update_bp)
 app.register_blueprint(network_bp)
+app.register_blueprint(recruitment_bp)
 app.register_blueprint(relay_bp)
 
 

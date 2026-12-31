@@ -1,0 +1,828 @@
+/* 公招各视图共用页面底色、分组、表格和状态颜色。 */
+.rc-page,
+.rc-drawer {
+  --rc-ink: #23312f;
+  --rc-muted: #5c706b;
+  --rc-faint: #788581;
+  --rc-page: #f3f7f5;
+  --rc-ease: cubic-bezier(0.22, 0.8, 0.28, 1);
+  --rc-panel: #fff;
+  --rc-panel-pad: 20px;
+  --rc-plot: #72c6a5;
+  --rc-gold: #de8b27;
+  --rc-warn-soft: #fff6e8;
+  --rc-shadow: 0 3px 12px rgb(33 67 57 / 9%);
+  --rc-surface: var(--mower-surface, #fff);
+  --rc-line: #e3ebe7;
+  --rc-fill: color-mix(in srgb, var(--rc-ink) 5%, var(--rc-surface));
+  --rc-fill-hover: color-mix(in srgb, var(--rc-ink) 10%, var(--rc-surface));
+  --rc-bar: #8da8a0;
+  --rc-accent: #149365;
+  --rc-accent-ink: #08774f;
+  --rc-accent-fill: #e0f4ec;
+  --rc-warn-ink: #92500c;
+  --rc-warn-fill: #fff2d9;
+  --rc-error-ink: #b52542;
+  --rc-error-fill: var(--mower-error-block, rgb(208 48 80 / 10%));
+  --rc-new: #cc3845;
+  --rc-mark-brightness: 1.26;
+  --rc-star-6: #bc570d;
+  --rc-star-5: #966b00;
+  --rc-star-4: #8155b1;
+  --rc-star-3: #246ea6;
+  --rc-star-2: #677421;
+  --rc-star-1: #657480;
+  --rc-radius: 15px;
+  --rc-radius-sm: 6px;
+  --rc-gap: 18px;
+  --rc-pad: 20px;
+  container: recruit-page / inline-size;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--rc-ink);
+  font-variant-numeric: tabular-nums;
+}
+/* 各公招子页共用外层滚动区，筛选结果不足一屏时也保留滚动条宽度。 */
+.n-layout-scroll-container:has(> .rc-page) {
+  scrollbar-gutter: stable;
+}
+
+.rc-page {
+  position: relative;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 24px clamp(16px, 2.4vw, 36px) 48px;
+  background: var(--rc-surface);
+}
+
+html[data-mower-theme='dark'] .rc-page,
+html[data-window-shell-theme='dark'] .rc-page {
+  background: var(--rc-page);
+}
+html[data-mower-theme='dark'] :is(.rc-page, .rc-drawer),
+html[data-window-shell-theme='dark'] :is(.rc-page, .rc-drawer) {
+  --rc-ink: #e5edeb;
+  --rc-muted: #a3b8b4;
+  --rc-faint: #8e9c9b;
+  --rc-page: #141819;
+  --rc-panel: #202628;
+  --rc-plot: #348a72;
+  --rc-gold: #ffb153;
+  --rc-warn-soft: #362f24;
+  --rc-shadow: 0 3px 12px rgb(0 0 0 / 24%);
+  --rc-surface: #202729;
+  --rc-line: #384445;
+  --rc-bar: #809f97;
+  --rc-accent: var(--mower-primary, #63e2b7);
+  --rc-accent-ink: #6ce1b2;
+  --rc-accent-fill: #1e4239;
+  --rc-warn-fill: #423523;
+  --rc-warn-ink: #f2c97d;
+  --rc-error-ink: #e88080;
+  --rc-new: #d94850;
+  --rc-mark-brightness: 1;
+  --rc-star-6: #ff9d45;
+  --rc-star-5: #f2cc4b;
+  --rc-star-4: #c79bf2;
+  --rc-star-3: #62b6f0;
+  --rc-star-2: #c4d45e;
+  --rc-star-1: #a9b0b8;
+}
+
+:is(.rc-page, .rc-drawer) *,
+:is(.rc-page, .rc-drawer) *::before,
+:is(.rc-page, .rc-drawer) *::after {
+  box-sizing: border-box;
+}
+
+.rc-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rc-gap);
+  width: 100%;
+  max-width: 1340px;
+  margin: 0 auto;
+}
+.rc-calculator-motion {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: clip;
+  z-index: 5;
+}
+.rc-moving-tag {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transform-origin: 0 0;
+  overflow: clip;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+/* 报告面板按统计主题排列，详细记录使用紧凑的行和分组。 */
+.rc-panel,
+.rc-group {
+  min-width: 0;
+  border: 1px solid var(--rc-line);
+  border-radius: var(--rc-radius);
+  background: var(--rc-panel);
+  box-shadow: var(--rc-shadow);
+}
+.rc-panel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 60px;
+  padding: 14px var(--rc-panel-pad);
+}
+.rc-panel-head h2,
+.rc-group__title {
+  color: var(--rc-ink);
+  font-size: 17px;
+  font-weight: 680;
+  line-height: 24px;
+  margin: 0;
+}
+.rc-panel-head .rc-link:last-child {
+  margin-left: auto;
+}
+
+.rc-page .rc-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 14px;
+  min-height: 36px;
+  border: 0;
+  border-radius: var(--rc-radius-sm);
+  background: var(--rc-fill);
+  color: var(--rc-ink);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    transform 180ms var(--rc-ease),
+    color 160ms var(--rc-ease),
+    background-color 160ms var(--rc-ease);
+}
+.rc-icon-button .n-icon {
+  font-size: 17px;
+}
+.rc-page .rc-icon-button:hover {
+  background: var(--rc-accent-fill);
+  color: var(--rc-accent-ink);
+}
+.rc-page .rc-icon-button:active {
+  transform: scale(0.97);
+}
+.rc-page .rc-icon-button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.rc-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--rc-fill);
+}
+.rc-switch button {
+  min-height: 30px;
+  padding: 0 11px;
+  border: none;
+  border-radius: var(--rc-radius-sm);
+  background: transparent;
+  color: var(--rc-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 160ms,
+    background-color 160ms,
+    box-shadow 160ms;
+}
+.rc-switch button:hover {
+  color: var(--rc-ink);
+}
+.rc-switch button[aria-pressed='true'] {
+  color: var(--rc-accent-ink);
+  background: var(--rc-panel);
+  box-shadow: 0 1px 4px rgb(10 48 37 / 9%);
+}
+.rc-page .rc-switch button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* 分组内的标题、工具和内容共用外框。 */
+.rc-group {
+  overflow: clip;
+}
+.rc-surface {
+  min-width: 0;
+  border: 1px solid var(--rc-line);
+  border-radius: var(--rc-radius);
+  background: var(--rc-surface);
+  overflow: clip;
+}
+
+.rc-group > .rc-surface {
+  border: 0;
+  border-radius: 0;
+}
+
+.rc-group__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 60px;
+  padding: 12px var(--rc-pad);
+  border-bottom: 1px solid var(--rc-line);
+}
+
+.rc-group__meta {
+  color: var(--rc-muted);
+  font-size: 13px;
+}
+
+.rc-group__tools {
+  margin-left: auto;
+}
+.rc-group__tools:not(.rc-switch) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.rc-group__foot {
+  margin: 0;
+  padding: 10px var(--rc-pad);
+  color: var(--rc-muted);
+  font-size: 13px;
+}
+
+/* 行：上下排列，相邻两行之间一条细线。 */
+.rc-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rc-rows > * + * {
+  border-top: 1px solid var(--rc-line);
+}
+
+.rc-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px var(--rc-pad);
+}
+
+/* 表头行：次要文字色，不加底色。 */
+.rc-row--head {
+  min-height: 36px;
+  color: var(--rc-muted);
+  font-size: 13px;
+}
+
+/* 格：等宽多栏，每格画右边和下边的分隔线，落在表面外框上的部分被表面裁掉。 */
+.rc-cells {
+  display: grid;
+  grid-template-columns: repeat(var(--rc-cols, 4), minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rc-cells > * {
+  min-width: 0;
+  padding: 16px var(--rc-pad);
+  box-shadow:
+    1px 0 0 var(--rc-line),
+    0 1px 0 var(--rc-line);
+}
+
+@container recruit-page (max-width: 960px) {
+  .rc-cells {
+    --rc-cols: 2;
+  }
+}
+
+@container recruit-page (max-width: 560px) {
+  .rc-cells {
+    --rc-cols: 1;
+  }
+}
+
+/* 招募记录与账号信息在窄屏上按阅读顺序排列。 */
+.rc-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--rc-gap);
+}
+
+.rc-stack {
+  display: grid;
+  gap: var(--rc-gap);
+  min-width: 0;
+}
+
+@container recruit-page (max-width: 960px) {
+  .rc-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── 文字 ───────────────────────────────────────────── */
+
+.rc-label {
+  margin: 0;
+  color: var(--rc-muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+/* 关键数字：每格至多一个；单位用正文字号的次要色。 */
+.rc-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  margin: 4px 0 0;
+  font-size: 24px;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+  line-height: 32px;
+  white-space: nowrap;
+}
+
+.rc-figure small {
+  color: var(--rc-muted);
+  font-size: 13px;
+  letter-spacing: normal;
+  font-weight: 400;
+}
+
+.rc-note {
+  margin: 0;
+  color: var(--rc-muted);
+  font-size: 13px;
+}
+
+.rc-strong {
+  font-weight: 600;
+}
+
+.rc-muted {
+  color: var(--rc-muted);
+}
+
+.rc-tone-accent {
+  color: var(--rc-accent-ink);
+}
+
+.rc-tone-warn {
+  color: var(--rc-warn-ink);
+}
+
+.rc-tone-error {
+  color: var(--rc-error-ink);
+}
+
+.rc-tone-faint {
+  color: var(--rc-faint);
+}
+
+.rc-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--rc-accent-ink);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: none;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rc-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rc-link:focus-visible,
+:is(.rc-page, .rc-drawer) button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--rc-accent) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* 浅色底的琥珀色和绿色按钮：字用加深的同色，浅色主题下也读得清。 */
+.rc-page .n-button.n-button--warning-type.n-button--secondary {
+  --n-text-color: var(--rc-warn-ink) !important;
+  --n-text-color-hover: var(--rc-warn-ink) !important;
+  --n-text-color-pressed: var(--rc-warn-ink) !important;
+  --n-text-color-focus: var(--rc-warn-ink) !important;
+}
+
+.rc-page .n-button.n-button--primary-type.n-button--secondary {
+  --n-text-color: var(--rc-accent-ink) !important;
+  --n-text-color-hover: var(--rc-accent-ink) !important;
+  --n-text-color-pressed: var(--rc-accent-ink) !important;
+  --n-text-color-focus: var(--rc-accent-ink) !important;
+}
+
+/* ── 标签：与游戏里的公招标签一样是一块浅灰底的字 ─────────── */
+
+.rc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rc-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--rc-fill);
+  color: var(--rc-ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* 稀有标签加粗；高级资深干员和资深干员的星级色由 rareTagStyle 设置。 */
+.rc-chip.is-rare {
+  background: color-mix(in srgb, currentColor 10%, var(--rc-panel));
+  font-weight: 600;
+}
+
+.rc-chip.is-on,
+button.rc-chip[aria-pressed='true'] {
+  background: var(--rc-accent-ink);
+  color: var(--rc-panel) !important;
+  font-weight: 600;
+}
+
+/* 未进入组合的标签用浅色字。 */
+.rc-chip.is-dim {
+  color: var(--rc-faint);
+}
+
+button.rc-chip {
+  height: 32px;
+  padding-inline: 12px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease-out,
+    box-shadow 140ms ease-out;
+}
+
+.rc-chip.is-rare.is-on,
+button.rc-chip.is-rare[aria-pressed='true'] {
+  background: var(--rc-star-6);
+}
+button.rc-chip:focus-visible {
+  outline-offset: -3px;
+  outline-color: currentColor;
+}
+
+button.rc-chip:hover:not(:disabled, [aria-pressed='true']) {
+  background: var(--rc-fill-hover);
+}
+
+button.rc-chip:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+/* ── 头像、NEW、进度条 ────────────────────────────────── */
+
+.rc-avatar {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: var(--rc-radius-sm);
+  background: var(--rc-fill);
+  color: var(--rc-muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.rc-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rc-avatar.rc-art {
+  width: var(--art-size, 70px);
+  height: var(--art-size, 70px);
+  background: transparent;
+  border-radius: 0;
+  font-size: 20px;
+}
+.rc-art img {
+  mask-image: linear-gradient(black 80%, transparent);
+}
+
+.rc-avatar--sm {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+}
+
+.rc-portrait {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  --potential-size: 20px;
+}
+.rc-portrait > .potential {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+}
+.rc-portrait > .rc-new {
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  font-size: 9px;
+  height: 13px;
+  padding: 0 3px;
+}
+
+/* 未持有的干员：红色 NEW，与游戏里新干员的角标一致。 */
+.rc-new {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--rc-new);
+  color: #fff;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+/* 进度条：底槽浅灰；进度和完成用绿色，星级占比用星级色，其余数量用中性灰。 */
+.rc-bar {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--rc-fill);
+}
+
+.rc-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--rc-bar);
+}
+
+.rc-bar.is-accent > i {
+  background: var(--rc-accent);
+}
+
+/* 分段条：次数、潜能这类整数，每一段一个单位。 */
+.rc-segments {
+  display: inline-grid;
+  flex: none;
+  grid-auto-columns: var(--rc-segment, 28px);
+  grid-auto-flow: column;
+  gap: 3px;
+}
+
+.rc-segments > i {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--rc-fill);
+}
+
+.rc-segments > i.is-on {
+  background: var(--rc-accent);
+}
+
+.rc-segments > i.is-part {
+  background: linear-gradient(
+    to right,
+    var(--rc-accent) var(--rc-part, 0%),
+    var(--rc-fill) var(--rc-part, 0%)
+  );
+}
+
+/* ── 空态、报错条、骨架屏、读屏文字 ───────────────────────── */
+
+.rc-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 32px 16px;
+  color: var(--rc-muted);
+  text-align: center;
+}
+
+.rc-empty p {
+  margin: 0;
+  text-wrap: balance;
+}
+
+.rc-empty strong {
+  color: var(--rc-ink);
+  font-weight: 600;
+}
+
+.rc-error-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--rc-radius);
+  corner-shape: var(--mower-corner-shape, round);
+  background: var(--rc-error-fill);
+  color: var(--rc-error-ink);
+  font-size: 13px;
+}
+
+.rc-error-strip .rc-link {
+  margin-left: auto;
+}
+
+.rc-skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--rc-radius);
+  corner-shape: var(--mower-corner-shape, round);
+  background: var(--rc-fill);
+}
+
+.rc-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--rc-ink) 6%, transparent) 50%,
+    transparent 100%
+  );
+  animation: rc-shimmer 1.5s infinite;
+}
+
+.rc-date-option {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 218px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.rc-date-rare {
+  font-size: 12px;
+  color: var(--mower-warning, #b96a18);
+}
+.rc-date-count {
+  margin-left: auto;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.rc-reveal {
+  animation: rc-reveal 200ms var(--rc-ease) both;
+}
+@keyframes rc-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes rc-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.rc-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@container recruit-page (max-width: 900px) {
+  .rc-inner {
+    --rc-pad: 14px;
+    --rc-panel-pad: 17px;
+    --rc-gap: 14px;
+  }
+}
+
+@container recruit-page (max-width: 500px) {
+  .rc-panel-head {
+    gap: 5px 8px;
+    min-height: 50px;
+  }
+  .rc-panel-head h2 {
+    font-size: 16px;
+  }
+
+  .rc-group__head {
+    min-height: 46px;
+    gap: 6px 8px;
+  }
+
+  .rc-group__title {
+    font-size: 15px;
+  }
+
+  .rc-group__meta {
+    font-size: 12px;
+  }
+
+  .rc-inner {
+    --rc-pad: 12px;
+    --rc-panel-pad: 15px;
+    --rc-gap: 12px;
+  }
+
+  .rc-figure {
+    font-size: 21px;
+    line-height: 28px;
+  }
+}
+
+@media (max-width: 640px) {
+  .rc-page {
+    padding: 14px 12px 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recruit-drawer,
+  :is(.rc-page, .rc-drawer) *,
+  :is(.rc-page, .rc-drawer) *::before,
+  :is(.rc-page, .rc-drawer) *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

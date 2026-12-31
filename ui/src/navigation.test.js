@@ -154,6 +154,7 @@ describe('[INV-UI-04] Single Navigation Definition', () => {
       '/record/pie',
       '/record/report',
       '/record/depot',
+      '/record/recruitment',
       '/record/recycling',
       '/record/log-schedule',
       '/record/skland'
@@ -167,6 +168,7 @@ describe('[INV-UI-04] Single Navigation Definition', () => {
       '/record/pie',
       '/record/report',
       '/record/depot',
+      '/record/recruitment',
       '/record/recycling',
       '/record/log-schedule',
       '/record/skland'
