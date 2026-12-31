@@ -11,7 +11,8 @@ import os
 import shutil
 import tempfile
 
-if not os.environ.get("MOWER_DATA_DIR"):
+# xdist workers inherit the controller's environment before loading conftest.py.
+if os.environ.get("PYTEST_XDIST_WORKER") or not os.environ.get("MOWER_DATA_DIR"):
     _scratch = tempfile.mkdtemp(prefix="mower-tests-")
     os.environ["MOWER_DATA_DIR"] = _scratch
     atexit.register(shutil.rmtree, _scratch, ignore_errors=True)
