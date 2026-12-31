@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import staffing_confirmation
 from arknights_mower.tests import dorm_recovery_tests
 from arknights_mower.tests.mass_mood_recovery_tests import solver as solver
 from arknights_mower.tests.room_scroll_recovery_tests import (
@@ -831,7 +832,7 @@ def confirm_solver(solver, monkeypatch, task_type=None):
     solver.back = MagicMock()
     solver.find = MagicMock(return_value=None)
     monkeypatch.setattr(
-        base_schedule, "save_current_state", MagicMock(return_value=True)
+        staffing_confirmation, "save_current_state", MagicMock(return_value=True)
     )
     return op, base_schedule
 
@@ -873,12 +874,14 @@ def test_real_confirmation_storage_failure_prevents_first_physical_tap(
     solver, monkeypatch
 ):
     op, base = confirm_solver(solver, monkeypatch)
-    monkeypatch.setattr(base, "save_current_state", lambda: False)
+    save = MagicMock(return_value=False)
+    monkeypatch.setattr(staffing_confirmation, "save_current_state", save)
     solver.find = lambda template, **kwargs: (
         (100, 200) if template == "confirm_blue" else None
     )
     with pytest.raises(base.RecognizeError, match="无法保存"):
         solver.tap_confirm(op.room)
+    save.assert_called_once_with()
     solver.tap.assert_not_called()
     assert not solver.task.mood_physical_started
     assert not solver.task.execution_retained

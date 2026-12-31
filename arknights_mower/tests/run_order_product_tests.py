@@ -11,6 +11,11 @@ import pytest
 
 from arknights_mower.solvers import base_schedule, mastery_reader
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import (
+    facility_observation,
+    order_execution,
+    room_observation,
+)
 from arknights_mower.tests.product_recognition_tests import FIXTURES, card
 from arknights_mower.tests.room_occupancy_tests import atlas as atlas
 from arknights_mower.tests.room_occupancy_tests import frame as frame
@@ -19,6 +24,7 @@ from arknights_mower.utils import (
     mastery_recommendation,  # noqa: E402
     scheduler_task,
 )
+from arknights_mower.utils.device.touch_backend import TouchFailure
 from arknights_mower.utils.image import bytes2img
 from arknights_mower.utils.logic_expression import LogicExpression
 from arknights_mower.utils.operators import Operators
@@ -921,7 +927,7 @@ def test_order_exit_reconciles_uncertain_back_before_next_key(
     confirmed_back = solver.back
     solver.device = MagicMock()
     solver.recog.update = MagicMock()
-    monkeypatch.setattr(base_schedule, "csleep", MagicMock())
+    monkeypatch.setattr(order_execution, "csleep", MagicMock())
     pressed = []
 
     def uncertain_back(interval):
@@ -930,7 +936,7 @@ def test_order_exit_reconciles_uncertain_back_before_next_key(
         if len(pressed) == 1:
             cause = ConnectionError("返回键发送后断线")
             cause.cleanup_failed = cleanup_failed
-            raise base_schedule.TouchFailure(
+            raise TouchFailure(
                 SimpleNamespace(touch_backend="adb"),
                 "windows",
                 cause,
@@ -940,7 +946,7 @@ def test_order_exit_reconciles_uncertain_back_before_next_key(
 
     solver.back = uncertain_back
     if cleanup_failed:
-        with pytest.raises(base_schedule.TouchFailure):
+        with pytest.raises(TouchFailure):
             solver.get_run_order_time(room)
         assert pressed == [Scene.ORDER_LIST]
         solver.device.reconnect.assert_not_called()
@@ -1157,7 +1163,8 @@ def test_confirmed_pause_checks_staff_before_retrying_order_type(
     solver.op_data.update_facility_state(room, "trade", "orundum")
     monkeypatch.setattr(product_recognition, "trade_order_is_paused", lambda _: True)
     occupancy = None if capacity is None else (int(staffed), capacity)
-    monkeypatch.setattr(base_schedule, "read_room_occupancy", lambda _: occupancy)
+    for module in (facility_observation, room_observation):
+        monkeypatch.setattr(module, "read_room_occupancy", lambda _: occupancy)
     solver._work_room_panel = MagicMock(return_value="open")
     solver.detect_room_type = MagicMock(return_value="贸易站")
     solver._can_refresh_idle_dorm_search = MagicMock(return_value=False)

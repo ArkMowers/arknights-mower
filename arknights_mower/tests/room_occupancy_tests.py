@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from arknights_mower.solvers import base_schedule
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import room_observation
 from arknights_mower.utils import product_recognition, selection_order
 from arknights_mower.utils.image import loadres
 from arknights_mower.utils.recognize import RecognizeError, Recognizer
@@ -691,10 +691,12 @@ def test_training_room_keeps_its_two_slot_reader(room_reader, monkeypatch):
         {"agent": n, "mood": 18, "sample_mood": 18, "update_time": False} for n in names
     ]
     training = Mock(return_value=observation)
-    monkeypatch.setattr(BaseSchedulerSolver, "_observe_training_room", training)
+    monkeypatch.setattr(
+        room_observation.RoomObservationMixin, "_observe_training_room", training
+    )
     forbidden = Mock(side_effect=AssertionError("训练室应使用专用读法"))
-    monkeypatch.setattr(base_schedule, "room_occupancy", forbidden)
-    monkeypatch.setattr(base_schedule, "read_room_occupancy", forbidden)
+    monkeypatch.setattr(room_observation, "room_occupancy", forbidden)
+    monkeypatch.setattr(room_observation, "read_room_occupancy", forbidden)
     result = s.get_agent_from_room("train")
     assert tuple(row["agent"] for row in result) == names
     training.assert_called_once()

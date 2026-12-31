@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_scheduler import room_observation
 from arknights_mower.tests.multi_group_shift_tests import A
 from arknights_mower.tests.multi_group_shift_tests import solver as solver
 from arknights_mower.utils import config, crash_recovery
@@ -35,7 +36,7 @@ def recycling(solver, monkeypatch):
     solver.sleep = MagicMock()
     solver._can_refresh_idle_dorm_search = lambda: False
     solver.back = MagicMock()
-    monkeypatch.setattr(base_schedule, "save_agent_action", lambda *a, **kw: None)
+    monkeypatch.setattr(room_observation, "save_agent_action", lambda *a, **kw: None)
     return solver
 
 

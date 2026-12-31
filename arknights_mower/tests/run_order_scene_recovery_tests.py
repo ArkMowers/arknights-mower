@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import staffing_confirmation
 from arknights_mower.utils import solver as solver_utils
 from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.scheduler_task import TaskTypes
@@ -330,7 +331,9 @@ def test_selection_wait_reenters_and_reselects_with_original_confirmation_time(
     solver.turn_on_room_detail = Mock()
     solver._open_room_selection = Mock(side_effect=open_selection)
     solver.choose_agent = Mock()
-    monkeypatch.setattr(base, "run_order_buffer_seconds", lambda *args: 30)
+    monkeypatch.setattr(
+        staffing_confirmation, "run_order_buffer_seconds", lambda *args: 30
+    )
 
     solver._wait_for_run_order_selection(ROOM, 9)
 
@@ -364,7 +367,9 @@ def test_selection_wait_rechecks_tentative_roster_after_network(
     solver.waiting_solver = Mock(side_effect=resume_after_connection)
     solver.wait_for_arranged_agents = Mock(return_value=["但书"] if retained else None)
     solver.choose_agent = Mock()
-    monkeypatch.setattr(base, "run_order_buffer_seconds", lambda *args: 30)
+    monkeypatch.setattr(
+        staffing_confirmation, "run_order_buffer_seconds", lambda *args: 30
+    )
 
     solver._wait_for_run_order_selection(ROOM, 10)
 
@@ -388,7 +393,9 @@ def test_selection_wait_resumes_after_each_interruption(
     solver, state = trade
     selection = Scene.INFRA_ARRANGE_ORDER
     state.scene = selection
-    monkeypatch.setattr(base, "run_order_buffer_seconds", lambda *args: 8)
+    monkeypatch.setattr(
+        staffing_confirmation, "run_order_buffer_seconds", lambda *args: 8
+    )
     monkeypatch.setattr(
         base.config,
         "conf",
@@ -430,7 +437,9 @@ def test_selection_wait_resumes_after_each_interruption(
 def test_selection_wait_stops_if_page_stays_unusable(trade, monkeypatch, blocked):
     solver, state = trade
     state.scene = Scene.INFRA_ARRANGE_ORDER
-    monkeypatch.setattr(base, "run_order_buffer_seconds", lambda *args: 8)
+    monkeypatch.setattr(
+        staffing_confirmation, "run_order_buffer_seconds", lambda *args: 8
+    )
     find = solver.find
     solver.find = lambda name: (
         (name != "confirm_blue") if name == blocked else find(name)

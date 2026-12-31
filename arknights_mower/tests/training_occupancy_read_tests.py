@@ -10,6 +10,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import mastery_reader, record
+from arknights_mower.solvers.base_scheduler import room_observation
 from arknights_mower.tests import shift_backup_convergence_tests as backup
 from arknights_mower.utils import config, mastery_db, resting_priority
 from arknights_mower.utils.dorm_candidates import dorm_candidates
@@ -32,7 +33,7 @@ def test_training_room_reads_the_transition_and_both_settled_captures(
     del solver.find
     monkeypatch.setattr(Operators, "current_room_changed_callback", None)
     monkeypatch.setattr(record, "save_agent_action", MagicMock())
-    monkeypatch.setattr(base, "save_agent_action", MagicMock())
+    monkeypatch.setattr(room_observation, "save_agent_action", MagicMock())
 
     for frame, trainee in (("transition", ""), ("settled", "余"), ("pre_reopen", "余")):
         image = fixtures / f"training_trainee_{frame}_20261123.jpg"
@@ -72,7 +73,7 @@ def training_reader(solver, monkeypatch):
     monkeypatch.setattr(resting_priority, "agent_list", list(data.operators))
     history = MagicMock()
     monkeypatch.setattr(record, "save_agent_action", history)
-    monkeypatch.setattr(base, "save_agent_action", history)
+    monkeypatch.setattr(room_observation, "save_agent_action", history)
     data.add = MagicMock(wraps=data.add)
     data.update_detail = MagicMock(wraps=data.update_detail)
     data.refresh_idle_dorm_search = MagicMock(wraps=data.refresh_idle_dorm_search)

@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from arknights_mower.solvers.base_scheduler import staffing_confirmation
 from arknights_mower.tests import exhaust_replacement_tests, recall_full_recovery_tests
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
@@ -58,7 +59,7 @@ def confirmation(recall, monkeypatch):
     solver.tap, solver.sleep, solver.back = Mock(), Mock(), Mock()
     solver.back_to_infrastructure = Mock()
     save = Mock(return_value=True)
-    monkeypatch.setattr(base, "save_current_state", save)
+    monkeypatch.setattr(staffing_confirmation, "save_current_state", save)
     page = {"button": True}
 
     def find(template, **kwargs):

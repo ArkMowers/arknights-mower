@@ -10,6 +10,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_scheduler import (
+    order_execution,
+    staffing_confirmation,
+)
 from arknights_mower.tests.mass_mood_recovery_tests import NOW
 from arknights_mower.tests.run_order_restoration_tests import (
     ORIGINAL,
@@ -29,6 +33,11 @@ from arknights_mower.utils.run_order_network import (
     begin_run_order_network,
     bind_run_order_network,
 )
+
+
+def _patch_checkpoint(monkeypatch, save):
+    for module in (base_schedule, staffing_confirmation):
+        monkeypatch.setattr(module, "save_current_state", save)
 
 
 @pytest.fixture
@@ -72,9 +81,8 @@ def confirmation(solver, monkeypatch):
     )
     monkeypatch.setattr(run_order_network, "datetime", Clock)
     monkeypatch.setattr(scheduler_task, "datetime", Clock)
-    monkeypatch.setattr(
-        base_schedule,
-        "save_current_state",
+    _patch_checkpoint(
+        monkeypatch,
         MagicMock(
             side_effect=lambda: (
                 state.saved_states.append(
@@ -204,6 +212,7 @@ def timed_selection(confirmation, monkeypatch):
     ui.apply_after = 0
     monkeypatch.setattr(config, "screenshot_avg", 500)
     monkeypatch.setattr(base_schedule, "csleep", ui.solver.sleep)
+    monkeypatch.setattr(order_execution, "csleep", ui.solver.sleep)
     run_order_network.finish_run_order_network(ui.task, ui.solver.recog)
     config.conf.run_order_delay = 1
     config.conf.run_order_grandet_mode.buffer_time = 8
@@ -885,9 +894,7 @@ def test_failed_submission_checkpoint_prevents_the_actual_click(
     confirmation, monkeypatch
 ):
     ui = confirmation
-    monkeypatch.setattr(
-        base_schedule, "save_current_state", MagicMock(return_value=False)
-    )
+    _patch_checkpoint(monkeypatch, MagicMock(return_value=False))
 
     with pytest.raises(RecognizeError, match="无法保存干员确认提交状态"):
         ui.solver.agent_arrange(ui.task.plan)
@@ -902,9 +909,8 @@ def test_raising_submission_checkpoint_prevents_the_actual_click(
     confirmation, monkeypatch
 ):
     ui = confirmation
-    monkeypatch.setattr(
-        base_schedule,
-        "save_current_state",
+    _patch_checkpoint(
+        monkeypatch,
         MagicMock(side_effect=OSError("存档写入失败")),
     )
 
@@ -921,9 +927,8 @@ def test_failed_deadline_checkpoint_keeps_the_submitted_responsibility(
     confirmation, monkeypatch
 ):
     ui = confirmation
-    monkeypatch.setattr(
-        base_schedule,
-        "save_current_state",
+    _patch_checkpoint(
+        monkeypatch,
         lambda: ui.task.run_order_confirmation_pending["expires_at"] is None,
     )
 
@@ -942,9 +947,8 @@ def test_failed_deadline_checkpoint_cannot_be_bypassed_on_reentry(
 ):
     ui = confirmation
     ui.apply_after = 100
-    monkeypatch.setattr(
-        base_schedule,
-        "save_current_state",
+    _patch_checkpoint(
+        monkeypatch,
         lambda: ui.task.run_order_confirmation_pending["expires_at"] is None,
     )
     with pytest.raises(RecognizeError, match="无法保存干员确认观察期限"):
@@ -952,9 +956,7 @@ def test_failed_deadline_checkpoint_cannot_be_bypassed_on_reentry(
     pending = copy.deepcopy(ui.task.run_order_confirmation_pending)
     original_time = ui.task.time
     before = ui.clock.seconds
-    monkeypatch.setattr(
-        base_schedule, "save_current_state", MagicMock(return_value=True)
-    )
+    _patch_checkpoint(monkeypatch, MagicMock(return_value=True))
 
     with pytest.raises(RecognizeError):
         ui.solver.agent_arrange(ui.task.plan)
@@ -1285,9 +1287,8 @@ def test_restart_before_confirmation_rechecks_the_order(
     task.run_order_original_roster = {ROOM: ORIGINAL.copy()}
     s._prepare_run_order_confirmation(ROOM, task.plan[ROOM])
     snapshots = []
-    monkeypatch.setattr(
-        base_schedule,
-        "save_current_state",
+    _patch_checkpoint(
+        monkeypatch,
         lambda: snapshots.append(pickle.dumps(task)),
     )
     ui.cancel_at = 2
@@ -1339,9 +1340,8 @@ def test_first_submission_removes_saved_wait(timed_selection, monkeypatch, adapt
             "allowance": 2,
         }
     snapshots = []
-    monkeypatch.setattr(
-        base_schedule,
-        "save_current_state",
+    _patch_checkpoint(
+        monkeypatch,
         lambda: snapshots.append(pickle.dumps(task)),
     )
     s.tap_confirm(ROOM, {ROOM: ORIGINAL.copy()})
@@ -1360,9 +1360,7 @@ def test_unbound_wait_cannot_submit_until_cleared_on_disk(timed_selection, monke
     ui = timed_selection
     ui.task.run_order_restore_pending = True
     ui.task.run_order_original_roster = {ROOM: ORIGINAL.copy()}
-    monkeypatch.setattr(
-        base_schedule, "save_current_state", MagicMock(side_effect=[True, False])
-    )
+    _patch_checkpoint(monkeypatch, MagicMock(side_effect=[True, False]))
     with pytest.raises(RecognizeError, match="无法保存跑单确认提交状态"):
         ui.solver.tap_confirm(ROOM, {ROOM: ORIGINAL.copy()})
     assert not ui.clicks

@@ -4,7 +4,7 @@
 
 | 修改对象 | 源码入口 | 规则说明或验证入口 |
 | :--- | :--- | :--- |
-| 排班计划、执行顺序、状态提交与恢复 | [BaseSchedulerSolver](base_schedule.py) | [基建调度规范](../../docs/subsystems/base-scheduler.md)、[调度回归](../tests/base_scheduler_tests.py) |
+| 排班计划、执行顺序、状态提交与恢复 | [BaseSchedulerSolver](base_schedule.py)、[调度模块](base_scheduler/) | [按操作查找源码和测试](../../docs/subsystems/base-scheduler.md#start-with-the-affected-operation)、[调度回归](../tests/base_scheduler_tests.py) |
 | 基建页面上的干员选择与房间操作 | [BaseMixin](base_mixin.py) 及其实际 solver 调用者 | [调度回归](../tests/base_scheduler_tests.py)；按修改方法选择测试 |
 | 专精状态读取与支持干员操作 | [mastery.py](mastery.py)、[mastery_reader.py](mastery_reader.py)、[mastery_support_runtime.py](mastery_support_runtime.py) | [基建调度规范](../../docs/subsystems/base-scheduler.md)、[测试导航](../tests/README.md) |
 | 自动作战 | [OperationSolver](operation.py) | [本地作战规范](../../docs/subsystems/local-operation.md) |

@@ -10,6 +10,7 @@ import pytest
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import record
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import room_observation
 from arknights_mower.utils import config
 from arknights_mower.utils.operators import Operator, Operators
 from arknights_mower.utils.scene import Scene
@@ -451,7 +452,7 @@ def test_fiammetta_swap_writes_both_operators_one_second_apart(
         solver.read_accurate_mood = MagicMock(side_effect=moods)
     solver.read_operator_time = MagicMock(return_value=datetime.now())
     save_history = MagicMock(wraps=record.save_agent_action)
-    monkeypatch.setattr(base, "save_agent_action", save_history)
+    monkeypatch.setattr(room_observation, "save_agent_action", save_history)
 
     result = solver.get_agent_from_room(
         "dormitory_1",

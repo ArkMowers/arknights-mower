@@ -16,7 +16,7 @@ from arknights_mower.solvers.base_schedule import (
     BaseSchedulerSolver,
     _add_group_to_fix_plan,
 )
-from arknights_mower.solvers.base_scheduler import dorm_release
+from arknights_mower.solvers.base_scheduler import dorm_release, staffing_confirmation
 from arknights_mower.utils.config.device_profile import DeviceProfile
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.device.session import (
@@ -3521,9 +3521,10 @@ class TestRunOrderCountdownTiming(unittest.TestCase):
 
     def make_order_with_retained_selection(self, submitted_agent="但书"):
         solver, room, _ = self.make_solver()
-        self.enterContext(
-            patch.object(base_schedule, "save_current_state", return_value=True)
-        )
+        for module in (base_schedule, staffing_confirmation):
+            self.enterContext(
+                patch.object(module, "save_current_state", return_value=True)
+            )
         solver.task.time -= timedelta(minutes=5)
         state = {"page": "selection", "physical": "旧干员"}
         observations = []
