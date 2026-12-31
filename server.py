@@ -2837,7 +2837,8 @@ def _start_mower(
             else ({} if start_type == "2" else (load_state() or {}))
         )
         if start_type == "1" and saved_state:
-            saved_state["tasks"] = []
+            # 等待区的换班也预约干员和床位，条件解除后会重新进入派发队列。
+            saved_state = dict(saved_state, tasks=[], waiting_group_shifts=[])
         elif start_type == "3":
             from arknights_mower.utils.scheduler_task import replan_update_tasks
 

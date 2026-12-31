@@ -661,6 +661,14 @@ def test_queue_reset_start_keeps_mode_until_its_first_checkpoint(
 ):
     runtime.write_json(notice, {"active": False, "phase": "resolved"})
     observed_scheduler.tasks = list(pending_tasks())
+    old_return = SchedulerTask(
+        datetime.now() - timedelta(minutes=8),
+        {"central": ["夕"], "contact": ["絮雨"]},
+        TaskTypes.SHIFT_ON,
+    )
+    observed_scheduler.tasks.append(old_return)
+    observed_scheduler._suspend_group_shift(old_return, {"旧组"})
+    assert "夕" in observed_scheduler._waiting_shift_reservations()[0]
     assert offline.record.save_current_state()
     with offline.record._conn() as connection:
         original = connection.execute("SELECT state FROM saved_state").fetchone()[0]
@@ -690,7 +698,13 @@ def test_queue_reset_start_keeps_mode_until_its_first_checkpoint(
 
         def dispatch():
             assert crash_recovery.pending_start_type() is None
-            assert offline.record.load_state(strict=True)["tasks"] == []
+            checkpoint = offline.record.load_state(strict=True)
+            assert checkpoint["tasks"] == []
+            assert checkpoint["waiting_group_shifts"] == []
+            # 旧组已经不在当前排班中，等待条件解除也不能重新派发旧回班。
+            observed_scheduler._resume_waiting_group_shifts()
+            assert observed_scheduler.find_next_task() is None
+            assert observed_scheduler._waiting_shift_reservations() == (set(), set())
             raise MowerExit
 
         monkeypatch.setattr(offline.main, "refresh_resource_at_boundary", dispatch)
@@ -1304,7 +1318,7 @@ def test_initial_reset_failure_cannot_reload_previous_urgent_handoff(
 
 @pytest.mark.parametrize(
     "mode,failure",
-    [("0", None), ("2", None), ("2", "observation"), ("2", "checkpoint")],
+    [("0", None), ("1", None), ("2", None), ("2", "observation"), ("2", "checkpoint")],
 )
 def test_start_entry_resets_or_restores_urgent_handoff_and_protection(
     offline, notice, observed_scheduler, monkeypatch, tmp_path, mode, failure
@@ -1406,6 +1420,11 @@ def test_start_entry_resets_or_restores_urgent_handoff_and_protection(
         crash_recovery.activate("later unrelated worker failure")
         assert not crash_recovery.status()["active"]
         assert crash_recovery.pending_start_type() is None
+    elif mode == "1":
+        assert not fresh.tasks and not fresh.waiting_group_shifts
+        assert pending_urgent_reservations(fresh.tasks) == (set(), set())
+        assert fresh.op_data.urgent_recovery_supporters == {"夕": ["絮雨"]}
+        assert not reads
     else:
         assert fresh.op_data.urgent_recovery_supporters == {"夕": ["絮雨"]}
         assert len(fresh.waiting_group_shifts) == 1
