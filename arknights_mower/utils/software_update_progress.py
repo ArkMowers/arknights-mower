@@ -260,7 +260,7 @@ class ProgressServers:
                 try:
                     self._start_server(address, port, handler)
                 except OSError as exc:
-                    print(f"更新进度端口 {port} 无法接管：{exc}", flush=True)
+                    print(f"更新进度服务无法接管 {address}:{port}：{exc}", flush=True)
 
     def _start_server(self, host, port, handler):
         server = ThreadingHTTPServer((host, port), handler)
