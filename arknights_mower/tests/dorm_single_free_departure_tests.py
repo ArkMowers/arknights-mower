@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import shift_cycle
 from arknights_mower.tests import dorm_release_tests
 from arknights_mower.tests.resting_priority_tests import set_tier
 from arknights_mower.utils.operators import Dormitory
@@ -159,7 +160,7 @@ def solver(residents, monkeypatch):
     instance._prepare_shift_backup = MagicMock()
     instance.resting = MagicMock(return_value={})
     instance.agent_get_mood = MagicMock(return_value={})
-    monkeypatch.setattr(base, "plan_dorm_fill", lambda *args, **kwargs: None)
+    monkeypatch.setattr(shift_cycle, "plan_dorm_fill", lambda *args, **kwargs: None)
     return instance
 
 

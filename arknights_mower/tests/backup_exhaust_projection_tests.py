@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import shift_cycle
 from arknights_mower.tests import backup_rest_schedule_tests as backup
 from arknights_mower.utils.logic_expression import LogicExpression
 from arknights_mower.utils.operators import Operators
@@ -75,7 +76,7 @@ def test_main_plan_projection_ignores_old_backup_exhaust_deadline(
     observations = []
     fill_observations = []
     resting = backup.base.BaseSchedulerSolver.resting
-    fill = backup.base.plan_dorm_fill
+    fill = shift_cycle.plan_dorm_fill
 
     def observe(trial, **kwargs):
         if trial.op_data.plan_condition == [False]:
@@ -92,7 +93,7 @@ def test_main_plan_projection_ignores_old_backup_exhaust_deadline(
         return fill(data, tasks, **kwargs)
 
     monkeypatch.setattr(backup.base.BaseSchedulerSolver, "resting", observe)
-    monkeypatch.setattr(backup.base, "plan_dorm_fill", observe_fill)
+    monkeypatch.setattr(shift_cycle, "plan_dorm_fill", observe_fill)
     for _ in range(2):
         solver._prepare_shift_cycle(task)
 

@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import dorm_release
 from arknights_mower.utils import config, operators, resting_correction, scheduler_task
 from arknights_mower.utils.plan import Plan, PlanConfig, Room
 from arknights_mower.utils.scheduler_task import TaskTypes
@@ -131,7 +132,7 @@ def test_normal_planning_rebuilds_only_one_return_at_effective_limit(
     solver._scan_card_moods = MagicMock()
     solver._fill_empty_dorms = MagicMock()
     solver.backup_plan_solver = MagicMock()
-    monkeypatch.setattr(base, "try_reorder", lambda *args, **kwargs: None)
+    monkeypatch.setattr(dorm_release, "try_reorder", lambda *args, **kwargs: None)
     monkeypatch.setattr(base, "try_workshop_tasks", lambda *args: None)
     monkeypatch.setattr(base, "try_add_release_dorm", lambda *args, **kwargs: None)
     for _ in range(3):

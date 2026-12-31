@@ -233,6 +233,8 @@ def should_archive_record(record: logging.LogRecord) -> bool:
     if record.levelno < logging.ERROR:
         return False
     source = record.pathname.replace("\\", "/").partition("arknights_mower/")[2]
+    if source.startswith("solvers/base_scheduler/"):
+        return True
     if source.startswith("solvers/"):
         return source.removeprefix("solvers/") in _VISUAL_SOLVER_FILES
     return source in _VISUAL_ERROR_FILES

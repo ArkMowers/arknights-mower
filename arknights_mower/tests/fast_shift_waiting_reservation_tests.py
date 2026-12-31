@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import shift_cycle
 from arknights_mower.tests import legacy_backup_dorm_migration_tests as migration
 from arknights_mower.tests.dorm_group_tests import apply_plan
 from arknights_mower.utils.operators import Operator
@@ -66,14 +66,14 @@ def test_migration_keeps_waiting_bed_through_fast_cycle_and_both_admissions(
     assert find_next_task(scheduler.tasks, datetime.now(), op_data=data) is task
     scheduler.task = task
     allocations = []
-    allocate = base.prioritize_new_dorm_recovery
+    allocate = shift_cycle.prioritize_new_dorm_recovery
 
     def observe_allocation(*args, **kwargs):
         if inspect.currentframe().f_back.f_code.co_name == "_prepare_shift_cycle":
             allocations.append(dict(args[0].reserved_product_beds))
         return allocate(*args, **kwargs)
 
-    monkeypatch.setattr(base, "prioritize_new_dorm_recovery", observe_allocation)
+    monkeypatch.setattr(shift_cycle, "prioritize_new_dorm_recovery", observe_allocation)
 
     scheduler._prepare_group_shift(task)
     scheduler._prepare_shift_cycle(task)

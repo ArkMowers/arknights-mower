@@ -10,6 +10,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule, record
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import dorm_release
 from arknights_mower.tests import dorm_release_tests, group_resting_capacity_tests
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
@@ -556,7 +557,7 @@ def test_real_primary_planning_observes_cards_before_candidate_selection(
     events = []
     solver._scan_card_moods = MagicMock(side_effect=lambda: events.append("scan"))
     solver.resting = MagicMock(side_effect=lambda: events.append("primary") or {})
-    monkeypatch.setattr(base_schedule, "try_reorder", lambda *args, **kwargs: {})
+    monkeypatch.setattr(dorm_release, "try_reorder", lambda *args, **kwargs: {})
     assert solver._plan_primary_recovery(scan_moods=scan_moods)
     assert events == (["scan", "primary"] if scan_moods else ["primary"])
 
@@ -579,7 +580,7 @@ def test_cached_recovery_candidate_avoids_physical_scan(solver, monkeypatch, cac
     solver.defer_backup_plan_until_mood_read = False
     solver.find_next_task = MagicMock(return_value=None)
     solver.resting = MagicMock(return_value={})
-    monkeypatch.setattr(base_schedule, "try_reorder", lambda *args, **kwargs: {})
+    monkeypatch.setattr(dorm_release, "try_reorder", lambda *args, **kwargs: {})
     now = datetime.now()
     op = data.operators["红"]
     if cache == "measured":
@@ -621,7 +622,7 @@ def test_ineligible_low_cache_does_not_suppress_scan(solver, monkeypatch, unavai
     solver.defer_backup_plan_until_mood_read = False
     solver.find_next_task = MagicMock(return_value=None)
     solver.resting = MagicMock(return_value={})
-    monkeypatch.setattr(base_schedule, "try_reorder", lambda *args, **kwargs: {})
+    monkeypatch.setattr(dorm_release, "try_reorder", lambda *args, **kwargs: {})
     data.dorm_mood_estimates["红"] = (6, datetime.now())
     op = data.operators["红"]
     if unavailable == "working":
@@ -653,7 +654,7 @@ def test_scan_opens_when_last_cached_candidate_becomes_reserved(solver, monkeypa
     solver.defer_backup_plan_until_mood_read = False
     solver.find_next_task = MagicMock(return_value=None)
     solver.resting = MagicMock(return_value={})
-    monkeypatch.setattr(base_schedule, "try_reorder", lambda *args, **kwargs: {})
+    monkeypatch.setattr(dorm_release, "try_reorder", lambda *args, **kwargs: {})
     data.dorm_mood_estimates["红"] = (6, datetime.now())
     assert solver._plan_primary_recovery()
     solver.enter_room.assert_not_called()
@@ -703,7 +704,7 @@ def test_normal_planning_replenishes_missing_calculated_baseline(solver, monkeyp
     model = calculated_missing(solver, monkeypatch)
     solver.find_next_task = MagicMock(return_value=None)
     solver.resting = MagicMock(return_value={})
-    monkeypatch.setattr(base_schedule, "try_reorder", lambda *args, **kwargs: {})
+    monkeypatch.setattr(dorm_release, "try_reorder", lambda *args, **kwargs: {})
 
     assert solver._plan_primary_recovery() is True
 

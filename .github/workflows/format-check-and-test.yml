@@ -49,6 +49,7 @@ jobs:
               # Furniture safety and native OCR run on all three desktop platforms.
               - 'arknights_mower/{solvers,utils,tests}/furniture*.py'
               - 'arknights_mower/solvers/base_schedule.py'
+              - 'arknights_mower/solvers/base_scheduler/**'
               - 'arknights_mower/utils/{screenshot,workshop_ui,rapidocr,scheduler_task}.py'
               - 'arknights_mower/utils/{ocr_shared,ocr_service}.py'
               - 'arknights_mower/utils/calculated_mood.py'

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import backup_transition, shift_cycle
 from arknights_mower.tests import shift_backup_convergence_tests as backup
 from arknights_mower.tests.mood_calculation_projection_consumers_tests import enable
 from arknights_mower.utils import calculated_mood, dorm_candidates, operators
@@ -48,7 +49,7 @@ def test_convergence_queries_share_clock_without_freezing_live_reads(
     original_value = calculated_mood.CalculatedMood.value
     original_swap = Operators.swap_plan
     original_transition = base.BaseSchedulerSolver._backup_transition_plan
-    original_prioritize = base.prioritize_new_dorm_recovery
+    original_prioritize = shift_cycle.prioritize_new_dorm_recovery
     snapshots = []
     deadline_queries = []
     value_queries = []
@@ -112,7 +113,8 @@ def test_convergence_queries_share_clock_without_freezing_live_reads(
     monkeypatch.setattr(Operators, "evaluate_backup_selection", select)
     monkeypatch.setattr(Operators, "swap_plan", swap)
     monkeypatch.setattr(base.BaseSchedulerSolver, "_backup_transition_plan", transition)
-    monkeypatch.setattr(base, "prioritize_new_dorm_recovery", prioritize)
+    for module in (backup_transition, shift_cycle):
+        monkeypatch.setattr(module, "prioritize_new_dorm_recovery", prioritize)
     task = backup.downshift(solver)
     getattr(solver, entry)(task)
 

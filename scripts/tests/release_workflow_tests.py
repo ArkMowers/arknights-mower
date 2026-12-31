@@ -917,6 +917,16 @@ if __name__ == "__main__":
 
 
 class UpdateCompatibilityScopeTests(unittest.TestCase):
+    def test_scheduler_entry_and_modules_trigger_compatibility_checks(self):
+        workflow = load_workflow(
+            REPO_ROOT / ".github/workflows/format-check-and-test.yml"
+        )
+        steps = workflow["jobs"]["changes"]["steps"]
+        scope = next(step for step in steps if step.get("id") == "filter")
+        paths = yaml.safe_load(scope["with"]["filters"])["update"]
+        self.assertIn("arknights_mower/solvers/base_schedule.py", paths)
+        self.assertIn("arknights_mower/solvers/base_scheduler/**", paths)
+
     def test_macos_check_keeps_its_name_and_uses_the_release_arm64_runner(self):
         desktop = load_workflow(
             REPO_ROOT / ".github/workflows/format-check-and-test.yml"

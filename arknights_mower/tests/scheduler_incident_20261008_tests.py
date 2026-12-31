@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import dorm_release
 from arknights_mower.utils import config, operators, scheduler_task
 from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.scheduler_task import (
@@ -104,7 +105,7 @@ def repeated_exhaust(clock, monkeypatch, *, retain_deadline=False):
         plan.update(deepcopy(arrangement))
 
     solver.get_resting_plan = MagicMock(side_effect=get_resting_plan)
-    monkeypatch.setattr(base, "try_reorder", lambda data, plan, **kwargs: {})
+    monkeypatch.setattr(dorm_release, "try_reorder", lambda data, plan, **kwargs: {})
     order = SchedulerTask(
         time=clock.now() + timedelta(minutes=2),
         task_type=TaskTypes.RUN_ORDER,

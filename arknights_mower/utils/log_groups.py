@@ -26,6 +26,7 @@ BUSINESS_GROUP_OWNERS = {
 LOG_GROUP_PREFIXES: tuple[tuple[str, str], ...] = (
     # 基建排班：排班求解、调度任务与心情计算
     ("solvers/base_schedule.py", "base-scheduler"),
+    ("solvers/base_scheduler/", "base-scheduler"),
     ("solvers/emergency.py", "base-scheduler"),
     ("solvers/base_mixin.py", "base-scheduler"),
     ("utils/scheduler_task.py", "base-scheduler"),

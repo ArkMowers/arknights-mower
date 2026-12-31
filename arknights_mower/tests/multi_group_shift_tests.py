@@ -15,6 +15,7 @@ from arknights_mower.utils.config.plan import PlanModel
 from arknights_mower.utils.operators import Operators
 from arknights_mower.utils.plan import Plan, PlanConfig, Room
 from arknights_mower.utils.scheduler_task import (
+    dorm_rebalance_signature,
     generate_plan_by_drom,
     plan_metadata,
     try_reorder,
@@ -719,7 +720,7 @@ def test_backup_column_edit_preserves_only_valid_active_cover(solver, edit):
     assert shift_off(s, "乙")[0]
     previous_plan = deepcopy(s.op_data.plan)
     previous_dorms = deepcopy(s.op_data.all_dorms())
-    previous_layout = base_schedule.dorm_rebalance_signature(s.op_data)
+    previous_layout = dorm_rebalance_signature(s.op_data)
     backup_room = deepcopy(previous_plan["contact"])
     if edit == "inactive":
         backup_room[0].replacement = ["砾"]

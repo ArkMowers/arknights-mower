@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import backup_transition
 from arknights_mower.utils import config, operators, scheduler_task
 from arknights_mower.utils.logic_expression import LogicExpression
 from arknights_mower.utils.plan import (
@@ -636,7 +637,7 @@ def test_completed_arrangement_rebuilds_from_observed_beds(
 def test_unrelated_experimental_backup_switch_skips_dorm_reorder(solver, monkeypatch):
     reset_default_plan(solver)
     reorder = MagicMock(return_value={"dormitory_1": ["Current"] * 5})
-    monkeypatch.setattr(base, "rebalance_plan_swap_dorms", reorder)
+    monkeypatch.setattr(backup_transition, "rebalance_plan_swap_dorms", reorder)
 
     assert solver.backup_plan_solver() is False
 
@@ -671,7 +672,7 @@ def test_unified_backup_bed_change_still_reorders(solver, monkeypatch):
             "dormitory_1": ["夜莺", "Current", "Current", "Current", "Current"]
         }
     )
-    monkeypatch.setattr(base, "rebalance_plan_swap_dorms", reorder)
+    monkeypatch.setattr(backup_transition, "rebalance_plan_swap_dorms", reorder)
 
     assert solver.backup_plan_solver() is True
 
@@ -686,10 +687,12 @@ def test_backup_reorder_wakes_planning_even_with_existing_return(solver, monkeyp
     reset_default_plan(solver)
     solver.plan_metadata()
     monkeypatch.setattr(
-        base, "dorm_rebalance_signature", lambda data: tuple(data.plan_condition)
+        backup_transition,
+        "dorm_rebalance_signature",
+        lambda data: tuple(data.plan_condition),
     )
     monkeypatch.setattr(
-        base,
+        backup_transition,
         "rebalance_plan_swap_dorms",
         MagicMock(
             return_value={
@@ -736,10 +739,12 @@ def test_backup_reorder_preserves_and_consumes_invalidated_order_read(
 
     solver.op_data.backup_plans[0].config.dorm_order = ["dormitory_1"]
     monkeypatch.setattr(
-        base, "dorm_rebalance_signature", lambda data: tuple(data.plan_condition)
+        backup_transition,
+        "dorm_rebalance_signature",
+        lambda data: tuple(data.plan_condition),
     )
     monkeypatch.setattr(
-        base,
+        backup_transition,
         "rebalance_plan_swap_dorms",
         MagicMock(
             return_value={
