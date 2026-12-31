@@ -1157,6 +1157,7 @@ class GroupShiftBlocked(ProductSwitchDeferred):
         predecessors=(),
         recovery_names=(),
         recovery_reason="离岗成员的恢复床位",
+        log_reason=None,
     ):
         self.groups = set(groups)
         self.predecessors = tuple(predecessors)
@@ -1170,7 +1171,9 @@ class GroupShiftBlocked(ProductSwitchDeferred):
             if groups
             else "替班可用"
         )
-        super().__init__(f"绑组依赖未解除，挂起换班，等待{waiting}")
+        super().__init__(
+            f"绑组依赖未解除，挂起换班，等待{waiting}", log_reason=log_reason
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -3028,7 +3031,7 @@ class BaseSchedulerSolver(
         ]
         if not members:
             return False
-        for task in self.tasks:
+        for task in [*self.tasks, *getattr(self, "waiting_group_shifts", ())]:
             if task.type != TaskTypes.SHIFT_OFF:
                 continue
             resting = {
@@ -5651,7 +5654,12 @@ class BaseSchedulerSolver(
                     predecessors=e.predecessors,
                     recovery_names=e.recovery_names,
                 )
-                logger.debug(str(e))
+                if e.log_reason:
+                    logger.info(
+                        "挂起原定于 %s 的换班，%s", self.task.time, e.log_reason
+                    )
+                else:
+                    logger.debug(str(e))
                 # Suspended arrangements must not occupy the dispatch queue or
                 # prevent the returning groups from receiving their tasks.
                 self.plan_metadata()
@@ -13405,7 +13413,8 @@ class BaseSchedulerSolver(
             if transition is None:
                 if simulation._backup_departure_waiting_names:
                     raise GroupShiftBlocked(
-                        recovery_names=simulation._backup_departure_waiting_names
+                        recovery_names=simulation._backup_departure_waiting_names,
+                        log_reason="，".join(failure_reasons),
                     )
                 raise ProductSwitchDeferred(
                     "副表换班暂缓："

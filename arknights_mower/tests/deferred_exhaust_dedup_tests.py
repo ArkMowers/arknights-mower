@@ -105,15 +105,41 @@ def test_complete_pending_shift_prevents_regeneration_and_room_read(solver):
     solver.enter_room.assert_not_called()
 
 
-def test_pending_shift_of_one_operator_does_not_block_independent_operator(solver):
+def test_suspended_departure_owns_the_request_until_it_is_removed(solver):
     pending = pending_shift(solver)
+    pending.time = datetime(2026, 10, 8, 9, 30)
+    solver._suspend_group_shift(pending, {"深海"})
+    solver.op_data.group_is_resting = MagicMock(return_value=True)
+    for _ in range(2):
+        solver._resume_waiting_group_shifts()
+        assert generated_deadlines(solver) == []
+        assert solver.waiting_group_shifts == [pending]
+    solver.enter_room.assert_not_called()
+
+    solver.op_data.group_is_resting.return_value = False
+    solver._resume_waiting_group_shifts()
+    assert not solver.waiting_group_shifts
+    assert solver.tasks == [pending] and solver.tasks[0] is pending
+    assert pending.time == datetime(2026, 10, 8, 9, 30)
+    assert generated_deadlines(solver) == []
+    solver.tasks.remove(pending)
+    assert len(generated_deadlines(solver)) == 1
+
+
+@pytest.mark.parametrize("waiting", [False, True])
+def test_pending_shift_of_one_operator_does_not_block_independent_operator(
+    solver, waiting
+):
+    pending = pending_shift(solver)
+    if waiting:
+        solver._suspend_group_shift(pending, {"深海"})
     solver.op_data.exhaust_agent.append("幽灵鲨")
 
     deadlines = generated_deadlines(solver)
 
     assert len(deadlines) == 1
     assert deadlines[0].meta_data == "幽灵鲨"
-    assert pending in solver.tasks
+    assert pending in (solver.waiting_group_shifts if waiting else solver.tasks)
 
 
 @pytest.mark.parametrize(
@@ -149,9 +175,12 @@ def test_working_names_and_placeholders_do_not_prove_recovery(solver, plan):
     assert len(generated_deadlines(solver)) == 1
 
 
-def test_partial_recovery_group_does_not_suppress_deadline(solver):
+@pytest.mark.parametrize("waiting", [False, True])
+def test_partial_recovery_group_does_not_suppress_deadline(solver, waiting):
     bind_group(solver, "歌蕾蒂娅", "幽灵鲨")
-    pending_shift(solver)
+    pending = pending_shift(solver)
+    if waiting:
+        solver._suspend_group_shift(pending, {"其他组"})
 
     assert len(generated_deadlines(solver)) == 1
 
