@@ -325,6 +325,7 @@ class DesktopStartupTests(unittest.TestCase):
             server.resource_update.running.return_value = existing_install
             server.stop.return_value = "true"
             registration = Mock(record={})
+            server.registration = registration
             registration.shutdown_requested.return_value = False
             registration.software_update_shutdown_job.return_value = None
             registration.take_commands.side_effect = (
@@ -1092,6 +1093,78 @@ class DesktopStartupTests(unittest.TestCase):
                     server.http_start.assert_called_once_with(
                         server.app, "0.0.0.0" if token else "127.0.0.1", expected_port
                     )
+
+    def test_desktop_binding_and_credentials_are_independent(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "config").mkdir()
+            binding = root / "config/web-bind.txt"
+            for token, address, expected in (
+                ("", None, ["127.0.0.1"]),
+                ("secret", None, ["0.0.0.0"]),
+                ("", "0.0.0.0", ["127.0.0.1"]),
+                ("", "192.0.2.9", ["127.0.0.1"]),
+                ("secret", "", ["127.0.0.1"]),
+                ("secret", "bad-address", ["127.0.0.1"]),
+                ("secret", "127.0.0.1", ["127.0.0.1"]),
+                ("secret", "0.0.0.0", ["0.0.0.0"]),
+                ("secret", "192.0.2.9", ["127.0.0.1", "192.0.2.9"]),
+            ):
+                if address is None:
+                    binding.unlink(missing_ok=True)
+                else:
+                    binding.write_text(f" {address}\n", encoding="utf-8-sig")
+                with (
+                    self.subTest(token=token, address=address),
+                    patch.object(path, "_data_dir", root),
+                ):
+                    _, server = self.launch(
+                        automatic=False, managed=False, restart=True, token=token
+                    )
+                    self.assertEqual(
+                        [call.args for call in server.http_start.call_args_list],
+                        [(server.app, host, 58100) for host in expected],
+                    )
+                    self.assertEqual(
+                        server.registration.record["listen_host"], expected[-1]
+                    )
+                    self.assertTrue(server.app.token)
+                    if token:
+                        self.assertEqual(server.app.token, token)
+                    self.assertIs(
+                        server.app.config["WEBVIEW_LOCAL_ONLY_NO_TOKEN"], not token
+                    )
+                    self.assertEqual(
+                        server.browser_open.call_args.args[0],
+                        f"http://127.0.0.1:58100?token={server.app.token}",
+                    )
+
+    def test_unavailable_extra_address_keeps_only_the_running_loopback_listener(self):
+        def disconnect_adapter(stack, task_server, server, config, events):
+            server.http_start.side_effect = [None, SystemExit(1)]
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(path, "_data_dir", Path(directory)),
+            patch.object(log.logger, "warning") as warning,
+        ):
+            binding = Path(directory) / "config/web-bind.txt"
+            binding.parent.mkdir()
+            binding.write_text("192.0.2.9", encoding="utf-8")
+            _, server = self.launch(
+                automatic=False, token="secret", configure_startup=disconnect_adapter
+            )
+            self.assertEqual(
+                [call.args[1:] for call in server.http_start.call_args_list],
+                [("127.0.0.1", 58100), ("192.0.2.9", 58100)],
+            )
+            self.assertEqual(server.registration.record["listen_host"], "127.0.0.1")
+            self.assertTrue(server.registration.record["ready"])
+            self.assertFalse(server.app.config["WEBVIEW_LOCAL_ONLY_NO_TOKEN"])
+            self.assertTrue(
+                any("仅允许本机直连" in call.args[0] for call in warning.call_args_list)
+            )
+            self.assertEqual(binding.read_text(encoding="utf-8"), "192.0.2.9")
 
     def test_resource_install_finishes_before_the_single_process_start(self):
         for result in ({"ok": True}, {"ok": False}):

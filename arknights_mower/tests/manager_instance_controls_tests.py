@@ -1472,6 +1472,46 @@ def test_busy_update_blocks_bulk_start_and_all_config_changes(manager, monkeypat
     controls.subprocess.Popen.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "token, address, expected",
+    [
+        ("secret", None, ["0.0.0.0"]),
+        ("secret", "127.0.0.1", ["127.0.0.1"]),
+        ("secret", "192.0.2.9", ["127.0.0.1", "192.0.2.9"]),
+        ("secret", "0.0.0.0", ["0.0.0.0"]),
+        ("", "0.0.0.0", ["127.0.0.1"]),
+    ],
+)
+def test_manager_probes_only_instance_listeners(
+    manager, monkeypatch, token, address, expected
+):
+    manager.update_settings(0, {"token": token, "port": 58001})
+    if address is not None:
+        binding = Path(manager.instances[0]["path"]) / "config/web-bind.txt"
+        binding.write_text(address, encoding="utf-8")
+    probe = Mock()
+    probe.__enter__ = Mock(return_value=probe)
+    probe.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(controls.socket, "socket", Mock(return_value=probe))
+    assert manager.get_instances()[0]["can_start"]
+    assert [call.args[0] for call in probe.bind.call_args_list] == [
+        (host, 58001) for host in expected
+    ]
+    if len(expected) == 2:
+        probe.bind.side_effect = [None, OSError("unavailable")]
+        assert not manager.start(0)["ok"]
+        controls.subprocess.Popen.assert_not_called()
+
+
+def test_invalid_listener_blocks_manager_launch_even_on_random_port(manager):
+    manager.update_settings(0, {"token": "secret", "port": None})
+    binding = Path(manager.instances[0]["path"]) / "config/web-bind.txt"
+    binding.write_text("localhost", encoding="utf-8")
+    result = manager.start(0)
+    assert not result["ok"] and "web-bind.txt" in result["message"]
+    controls.subprocess.Popen.assert_not_called()
+
+
 def test_busy_port_blocks_individual_and_bulk_start(manager, monkeypatch):
     manager.update_settings(0, {"token": "", "port": 58001})
     probe = Mock()

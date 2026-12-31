@@ -6,11 +6,51 @@ import json
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import pytest
 import yaml
 
 from arknights_mower.tests import device_settings_route_tests as settings_routes
-from arknights_mower.utils import config
+from arknights_mower.utils import config, network
 from webview_ui import desktop_port
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        b"localhost",
+        b"::",
+        b"0",
+        b"0.0.0.00",
+        b"0.0.0.1",
+        b"255.255.255.255",
+        b"224.1.2.3",
+        b"192.0.2.1:58000",
+        b"127.0.0.1\n0.0.0.0",
+        b"\xff",
+        b"0.0.0.0" + b" " * 70,
+    ],
+)
+def test_invalid_local_binding_cannot_expand_access(tmp_path, value):
+    (tmp_path / "web-bind.txt").write_bytes(value)
+    with pytest.raises(ValueError, match="web-bind.txt"):
+        network.desktop_listen_hosts(tmp_path, "secret")
+    assert network.desktop_listen_hosts(tmp_path, "") == ("127.0.0.1",)
+
+
+def test_existing_override_that_cannot_be_read_never_defaults_to_all_interfaces(
+    tmp_path,
+):
+    source = tmp_path / "web-bind.txt"
+    source.mkdir()
+    with pytest.raises(ValueError, match="web-bind.txt"):
+        network.desktop_listen_hosts(tmp_path, "secret")
+    source.rmdir()
+    source.write_text("127.0.0.1", encoding="utf-8")
+    with (
+        patch.object(type(source), "open", side_effect=FileNotFoundError),
+        pytest.raises(ValueError, match="web-bind.txt"),
+    ):
+        network.desktop_listen_hosts(tmp_path, "secret")
 
 
 class StandaloneWebAccessTests(unittest.TestCase):
@@ -27,7 +67,7 @@ class StandaloneWebAccessTests(unittest.TestCase):
             json={"webview": {"port": 58123, "token": "synthetic-next-token"}},
         )
         self.assertEqual(response.status_code, 200, response.json)
-        saved = yaml.safe_load(self.path.read_text())["webview"]
+        saved = yaml.safe_load(self.path.read_text(encoding="utf-8"))["webview"]
         self.assertEqual(saved["port"], 58123)
         self.assertEqual(saved["token"], "synthetic-next-token")
         self.assertEqual(desktop_port(config.conf.webview, False), 58123)
@@ -77,6 +117,30 @@ class StandaloneWebAccessTests(unittest.TestCase):
             ).status_code,
             200,
         )
+
+    def test_remote_webview_changes_cannot_override_local_binding(self):
+        binding = self.path.with_name("web-bind.txt")
+        binding.write_text("127.0.0.1", encoding="utf-8")
+        for relay in (False, True):
+            with self.subTest(relay=relay):
+                response = self.client.patch(
+                    "/conf",
+                    headers=self.headers,
+                    environ_overrides={"mower.relay": relay},
+                    json={"webview": {"token": "updated", "listen_host": "0.0.0.0"}},
+                )
+                self.assertEqual(response.status_code, 200, response.json)
+                self.assertNotIn(
+                    "listen_host",
+                    yaml.safe_load(self.path.read_text(encoding="utf-8"))["webview"],
+                )
+                self.assertEqual(
+                    network.desktop_listen_hosts(
+                        self.path.parent, config.conf.webview.token
+                    ),
+                    ("127.0.0.1",),
+                )
+                self.assertEqual(binding.read_text(encoding="utf-8"), "127.0.0.1")
 
     def test_relay_maintenance_follows_actual_launch_mode(self):
         remote = {"headers": self.headers, "environ_overrides": {"mower.relay": True}}
@@ -170,5 +234,9 @@ class StandaloneWebAccessTests(unittest.TestCase):
                 )
         self.assertEqual(config.conf.webview.port, 58111)
         self.assertEqual(config.conf.webview.token, "new-local")
+        self.assertEqual(
+            network.desktop_listen_hosts(self.path.parent, config.conf.webview.token),
+            ("0.0.0.0",),
+        )
         self.assertFalse(client.token_ready)
         self.assertEqual(self.server.app.token, "device-token")

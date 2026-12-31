@@ -564,6 +564,36 @@ class ProgressTests(unittest.TestCase):
         servers.start()
         self.assertFalse(servers.servers)
 
+    def test_progress_reuses_only_registered_addresses_and_closes_both_listeners(self):
+        records = [
+            {
+                "kind": "instance",
+                "port": 58000,
+                "token_hash": "hash",
+                "listen_host": host,
+            }
+            for host in (None, 0, "", "localhost", "224.0.0.1", "192.0.2.9", "0.0.0.0")
+        ]
+        servers = ProgressServers(self.state, records)
+        listeners = [Mock(), Mock()]
+        with (
+            patch(
+                "arknights_mower.utils.software_update_progress.ThreadingHTTPServer",
+                side_effect=listeners,
+            ) as bind,
+            patch("threading.Thread"),
+        ):
+            servers.start()
+            servers.close()
+        self.assertEqual(
+            [call.args[0] for call in bind.call_args_list],
+            [("127.0.0.1", 58000), ("192.0.2.9", 58000)],
+        )
+        self.assertIs(bind.call_args_list[0].args[1], bind.call_args_list[1].args[1])
+        for listener in listeners:
+            listener.shutdown.assert_called_once()
+            listener.server_close.assert_called_once()
+
     def test_flask_progress_shell_is_public_but_cancel_requires_auth_and_header(self):
         app = Flask(__name__)
         app.token = "fixture"

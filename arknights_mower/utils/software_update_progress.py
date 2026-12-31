@@ -246,26 +246,33 @@ class ProgressServers:
                 record.get("kind") != "instance"
                 or not port
                 or not token_hash
-                or host not in ("127.0.0.1", "0.0.0.0")
                 or port in seen
             ):
                 continue
-            seen.add(port)
             try:
-                allowed = (
-                    not record.get("managed") or record.get("updates_enabled") is True
-                )
-                server = ThreadingHTTPServer(
-                    (host, port), self.handler(token_hash, allowed)
-                )
-            except OSError as exc:
-                print(f"更新进度端口 {port} 无法接管：{exc}", flush=True)
+                hosts = runtime.web_listen_hosts(host)
+            except ValueError:
                 continue
+            seen.add(port)
+            allowed = not record.get("managed") or record.get("updates_enabled") is True
+            handler = self.handler(token_hash, allowed)
+            for address in hosts:
+                try:
+                    self._start_server(address, port, handler)
+                except OSError as exc:
+                    print(f"更新进度端口 {port} 无法接管：{exc}", flush=True)
+
+    def _start_server(self, host, port, handler):
+        server = ThreadingHTTPServer((host, port), handler)
+        try:
             thread = threading.Thread(
                 target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True
             )
             thread.start()
-            self.servers.append((server, thread))
+        except BaseException:
+            server.server_close()
+            raise
+        self.servers.append((server, thread))
 
     def close(self):
         for server, thread in self.servers:

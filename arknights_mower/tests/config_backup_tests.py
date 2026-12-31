@@ -924,6 +924,24 @@ def test_preserves_access_gui_and_state(storage, local_exists, in_archive):
             assert path.read_bytes() == b"local bytes"
 
 
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("replace_tmp", [True, False])
+def test_web_binding_stays_local_across_backup_and_profile_restores(
+    storage, existing, replace_tmp
+):
+    binding = storage("@app/config/web-bind.txt")
+    if existing:
+        binding.write_text("127.0.0.1", encoding="utf-8")
+    assert "web-bind.txt" not in backup.read_archive(backup.export_archive())
+    backup.import_configuration(
+        incoming(**{"web-bind.txt": "0.0.0.0"}), replace_tmp=replace_tmp
+    )
+    if existing:
+        assert binding.read_text(encoding="utf-8") == "127.0.0.1"
+    else:
+        assert not binding.exists()
+
+
 @pytest.mark.parametrize("name", ["gui-watermark.key", "Gui-Watermark.Key"])
 def test_watermark_key_is_not_exported(storage, name):
     storage(f"@app/config/{name}").write_bytes(b"local watermark signing key")

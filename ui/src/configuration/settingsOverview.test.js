@@ -45,6 +45,12 @@ function config(overrides = {}) {
 }
 
 describe('settings overview', () => {
+  it('网络摘要只显示已保存的 Token 状态和端口', () => {
+    const current = config({ webview: { token: 'synthetic-token', port: 58001 } })
+    expect(sectionSummary('network', current, direct).lines).toEqual(['已设置 Token · 端口 58001'])
+    expect(sectionSummary('network', config(), direct).lines).toEqual(['未设置 Token'])
+  })
+
   it('describes a ready instance in plain words', () => {
     const current = config({ start_automatically: true, close_simulator_when_idle: true })
     expect(sectionSummary('device', current, direct)).toEqual({

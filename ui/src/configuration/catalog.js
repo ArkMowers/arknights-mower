@@ -532,7 +532,8 @@ const sectionDefinitions = [
         id: 'access',
         title: '访问端口与 Token',
         rows: ['端口', 'Token'],
-        keywords: '访问 端口 Token 远程连接 网页访问 本机访问',
+        keywords:
+          '访问 端口 Token 远程连接 网页访问 本机访问 监听地址 局域网 直连 VPN IPv4 web-bind.txt',
         when: ({ webAccessEditable }) => webAccessEditable
       },
       {

@@ -3,9 +3,10 @@
 ## 1. Scope
 
 The configuration ZIP contains the current instance's `config/` originals except
-`state.json` and the local `gui.yml.lock` and `recycling_report/submission.lock`
-files, together with the persistent data files listed in `TMP_DATA_FILES`
-in [config_backup.py](../../arknights_mower/utils/config_backup.py).
+the files in `EXPORT_EXCLUDED_FILES`, together with the persistent data files
+listed in `TMP_DATA_FILES` in [config_backup.py](../../arknights_mower/utils/config_backup.py).
+The [desktop listener file](web-access.md#desktop-web-listeners) stays local.
+Backup and profile operations omit it from exports and cannot create, replace or remove it during import.
 SQLite snapshots contain committed database tables, including data in WAL files.
 Resource overlays, downloaded updates, logs and unrelated tmp files stay outside
 the archive. No configuration model or domain term changes.
