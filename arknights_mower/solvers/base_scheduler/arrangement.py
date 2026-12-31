@@ -83,6 +83,16 @@ class ProductSwitchDeferred(Exception):
         self.log_reason = log_reason
 
 
+class ProductSwitchFailed(RuntimeError):
+    def __init__(self, message, rooms):
+        super().__init__(message)
+        self.rooms = tuple(rooms)
+
+
+class ProductSwitchPriorityDeferred(Exception):
+    """整批操作尚未开始，等待已有关键任务完成后重新准入。"""
+
+
 class GroupShiftBlocked(ProductSwitchDeferred):
     def __init__(
         self,
@@ -108,3 +118,29 @@ class GroupShiftBlocked(ProductSwitchDeferred):
         super().__init__(
             f"绑组依赖未解除，挂起换班，等待{waiting}", log_reason=log_reason
         )
+
+
+class RunOrderMissed(Exception):
+    """本次跑单已错过倒计时窗口，交回调度重新读单规划。"""
+
+    def __init__(self, room):
+        super().__init__("检测到漏单！")
+        self.room = room
+
+
+class RoomArrangementDeferred(RuntimeError):
+    """房间重试暂未成功，保留剩余任务并把调度权交回队列。"""
+
+    def __init__(self, room, error, *, submitted_training_slot=None):
+        super().__init__(str(error))
+        self.room = room
+        self.submitted_training_slot = submitted_training_slot
+        self.training_selection_wait = None
+
+
+class RescueReleasePaddingUnavailable(RoomArrangementDeferred):
+    """救急清退缺少菲亚梅塔前的补位干员。"""
+
+
+class MoodArrangementChanged(RuntimeError):
+    """首次提交前的普通换班条件变化，取消暂选后重新规划。"""

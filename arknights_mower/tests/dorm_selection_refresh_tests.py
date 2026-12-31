@@ -7,6 +7,7 @@ import pytest
 
 from arknights_mower.solvers import base_mixin
 from arknights_mower.solvers.base_mixin import AgentSelectionPageChanged
+from arknights_mower.solvers.base_scheduler import dorm_selection, operator_selection
 from arknights_mower.tests import dorm_empty_release_tests
 from arknights_mower.utils import resting_priority
 from arknights_mower.utils.operators import Dormitory, Operator
@@ -320,7 +321,6 @@ def test_page_exit_preserves_original_task_identity_and_named_plan(solver, monke
 def test_recovery_preparation_observes_candidates_with_tier_appropriate_confirmation(
     solver, monkeypatch, previous_mood, priority_target, station
 ):
-    from arknights_mower.solvers import base_schedule
 
     instance, selected = solver
     cached_idle(instance, monkeypatch)
@@ -358,7 +358,9 @@ def test_recovery_preparation_observes_candidates_with_tier_appropriate_confirma
         assert station == "全部", "单回补位复核前须解除未进驻筛选"
         return 0
 
-    monkeypatch.setattr(base_schedule, "station_filter_on_entry", lambda *_: station)
+    monkeypatch.setattr(
+        operator_selection, "station_filter_on_entry", lambda *_: station
+    )
     instance.agent_station_filter = MagicMock(side_effect=set_filter)
     instance.swipe_left.side_effect = reset_list
 
@@ -404,7 +406,6 @@ def test_planned_trade_operator_replaced_when_selection_card_crosses_entry_limit
 
 
 def test_first_page_does_not_unreserve_live_task(solver, monkeypatch):
-    from arknights_mower.solvers import base_schedule
 
     instance, _ = solver
     instance.op_data.operators["红"].mood = 8
@@ -414,13 +415,13 @@ def test_first_page_does_not_unreserve_live_task(solver, monkeypatch):
     row = instance.task.plan[ROOM]
     assert row[4] == "红"
     instance.tasks = [instance.task]
-    reserve = base_schedule.dorm_task_reservations
+    reserve = dorm_selection.dorm_task_reservations
 
     def check_plan(*args, **kwargs):
         assert instance.task.plan[ROOM][4] == "红"
         return reserve(*args, **kwargs)
 
-    monkeypatch.setattr(base_schedule, "dorm_task_reservations", check_plan)
+    monkeypatch.setattr(dorm_selection, "dorm_task_reservations", check_plan)
     first_page(instance, monkeypatch, {"红": 7})
     review = instance.refresh_dorm_selection_candidates(row, ROOM)
     assert review is not None

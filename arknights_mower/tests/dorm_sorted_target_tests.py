@@ -279,7 +279,7 @@ def test_dorm_sort_falls_back_to_its_target_profession(
         dorm.task = SimpleNamespace(emergency_staffing=True, plan={})
     if setup == "uncertain_border":
         monkeypatch.setattr(
-            "arknights_mower.solvers.base_schedule.agent_card_selected",
+            "arknights_mower.solvers.base_scheduler.operator_selection.agent_card_selected",
             lambda *args: None,
         )
     with pytest.raises(ProfessionSearch):

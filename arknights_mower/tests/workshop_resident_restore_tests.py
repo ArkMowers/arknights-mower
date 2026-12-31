@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from arknights_mower.solvers import record
-from arknights_mower.solvers.base_scheduler import room_observation
+from arknights_mower.solvers.base_scheduler import room_arrangement, room_observation
 from arknights_mower.tests import base_scheduler_tests
 from arknights_mower.tests.workshop_batch_tests import batch as batch
 from arknights_mower.utils import config
@@ -24,8 +24,9 @@ BaseSchedulerSolver = base_scheduler_tests.BaseSchedulerSolver
 @pytest.mark.parametrize("resident", ["特克诺", ""])
 @pytest.mark.parametrize("card_only", [False, True])
 def test_batch_reads_actual_resident_before_selection_and_restores_positions(
-    batch, factory_plan, cached, resident, card_only
+    batch, factory_plan, cached, resident, card_only, monkeypatch
 ):
+    monkeypatch.setattr(room_arrangement, "save_exception", batch.errors)
     solver = batch.solver
     if factory_plan is None:
         del solver.op_data.plan["factory"]

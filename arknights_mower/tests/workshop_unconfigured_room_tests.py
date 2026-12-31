@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from arknights_mower.solvers.base_scheduler import room_arrangement
 from arknights_mower.tests import base_scheduler_tests
 from arknights_mower.utils.operators import Operators
 from arknights_mower.utils.scene import Scene
@@ -161,7 +162,7 @@ def test_actual_workshop_arrangement_confirms_staff_without_plan_entry(
 
     solver.op_data.update_detail.side_effect = update_detail
     errors = MagicMock()
-    monkeypatch.setattr(base_scheduler_tests.base_schedule, "save_exception", errors)
+    monkeypatch.setattr(room_arrangement, "save_exception", errors)
     plan = {"factory": ["九色鹿"]}
 
     assert BaseSchedulerSolver.agent_arrange_room(solver, {}, "factory", plan) == {}

@@ -12,6 +12,7 @@ import pytest
 from arknights_mower.data import agent_list
 from arknights_mower.solvers import base_schedule
 from arknights_mower.solvers.base_schedule import ProductSwitchDeferred
+from arknights_mower.solvers.base_scheduler import group_shift
 from arknights_mower.tests.multi_group_shift_tests import SHARED, A, B, shift_off
 from arknights_mower.tests.multi_group_shift_tests import solver as solver
 from arknights_mower.utils.plan import Room
@@ -26,7 +27,8 @@ from arknights_mower.utils.scheduler_task import (
 @pytest.fixture(autouse=True)
 def save_conflict_state(monkeypatch):
     save = MagicMock(return_value=True)
-    monkeypatch.setattr(base_schedule, "save_current_state", save)
+    for module in (base_schedule, group_shift):
+        monkeypatch.setattr(module, "save_current_state", save)
     return save
 
 

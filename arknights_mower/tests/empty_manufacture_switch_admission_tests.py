@@ -21,6 +21,7 @@ def base_schedule(monkeypatch, offline_maintenance):
     monkeypatch.setattr(requests.sessions.Session, "request", forbidden_io)
     from arknights_mower.solvers import base_schedule as base
     from arknights_mower.utils import config, operators, scheduler_task
+    from arknights_mower.utils.manufacture_product import product_task_meta
     from arknights_mower.utils.plan import Plan, PlanConfig, Room
 
     monkeypatch.setattr(base.Device, "create", forbidden_io)
@@ -83,7 +84,7 @@ def base_schedule(monkeypatch, offline_maintenance):
         switch = scheduler_task.SchedulerTask(
             time=Clock.now() - timedelta(minutes=overdue_minutes),
             task_type=scheduler_task.TaskTypes.SWITCH_PRODUCT,
-            meta_data=base.product_task_meta(room, TARGET),
+            meta_data=product_task_meta(room, TARGET),
         )
         solver.tasks.append(switch)
         return switch

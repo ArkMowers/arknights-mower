@@ -7,6 +7,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule, mastery_reader
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import group_shift
 from arknights_mower.tests import base_scheduler_tests
 from arknights_mower.tests.multi_group_shift_tests import A
 from arknights_mower.tests.multi_group_shift_tests import solver as solver
@@ -535,7 +536,8 @@ def test_restored_dorm_targets_keep_training_protection(
     names = task.plan[room]
     names[0] = ""
     names[target_slot[1]] = "Current"
-    monkeypatch.setattr(base_schedule, "save_current_state", lambda: True)
+    for module in (base_schedule, group_shift):
+        monkeypatch.setattr(module, "save_current_state", lambda: True)
 
     if entry == "prepare":
         s.prepare_dorm_selection(names, room)

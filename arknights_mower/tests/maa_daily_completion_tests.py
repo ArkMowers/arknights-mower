@@ -7,6 +7,7 @@ import pytest
 
 from arknights_mower import __main__ as mower
 from arknights_mower.solvers import base_schedule, record
+from arknights_mower.solvers.base_scheduler import maa_tasks
 from arknights_mower.utils.config.conf import Conf
 
 TICKETS = {
@@ -185,7 +186,7 @@ def test_native_visit_completion_also_suppresses_maa_visit(scheduler):
 
 def test_cross_reset_completion_belongs_to_submission_day(scheduler, monkeypatch):
     now = datetime(2026, 10, 27, 23, 59)
-    monkeypatch.setattr(base_schedule, "get_server_time", lambda: now)
+    monkeypatch.setattr(maa_tasks, "get_server_time", lambda: now)
     append(scheduler, "Award")
     now += timedelta(minutes=2)
     callback(scheduler, 10002, taskchain="Award", taskid=1)
@@ -295,11 +296,11 @@ def test_exchange_alone_submits_only_selected_item_and_waits_for_store(
     assert set(scheduler.maa_daily_completed) == {key}
     day = scheduler.maa_daily_completed[key]
     monkeypatch.setattr(
-        base_schedule, "get_server_time", lambda: datetime(day.year, day.month, 1)
+        maa_tasks, "get_server_time", lambda: datetime(day.year, day.month, 1)
     )
     assert not append(scheduler, "Award")[key]
     monkeypatch.setattr(
-        base_schedule,
+        maa_tasks,
         "get_server_time",
         lambda: datetime(day.year, day.month, 1) + timedelta(days=32),
     )

@@ -10,6 +10,7 @@ import pytest
 
 from arknights_mower import __main__ as mower
 from arknights_mower.solvers import base_schedule, record
+from arknights_mower.solvers.base_scheduler import group_shift
 from arknights_mower.tests.dorm_group_tests import (
     apply_plan,
     configure_explicit_free_bed,
@@ -258,7 +259,7 @@ def test_save_failure_keeps_running_and_reports_non_durable_task(
     save = MagicMock(return_value=failure)
     if isinstance(failure, Exception):
         save.side_effect = failure
-    monkeypatch.setattr(base_schedule, "save_current_state", save)
+    monkeypatch.setattr(group_shift, "save_current_state", save)
     error = MagicMock()
     monkeypatch.setattr(base_schedule.logger, "warning", error)
     agents = ["Free"]

@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_scheduler import operator_selection
 from arknights_mower.tests.agent_page_observation_tests import page
 from arknights_mower.tests.choose_agent_filter_tests import selection_solver
 from arknights_mower.utils import config
@@ -89,12 +89,12 @@ def test_one_observed_skill_swipe_precedes_branch(monkeypatch, mode, case):
     solver.find.side_effect = lambda resource: (
         ((1609, 990), (1710, 1050)) if resource == "confirm_blue" else None
     )
-    monkeypatch.setattr(base_schedule, "agent_branch", {target: "伏击客"})
+    monkeypatch.setattr(operator_selection, "agent_branch", {target: "伏击客"})
     monkeypatch.setattr(
-        base_schedule, "branch_filter_state", lambda *_: (False, branch)
+        operator_selection, "branch_filter_state", lambda *_: (False, branch)
     )
     monkeypatch.setattr(
-        base_schedule,
+        operator_selection,
         "selection_title_matches",
         lambda _, title: (
             title
@@ -102,7 +102,7 @@ def test_one_observed_skill_swipe_precedes_branch(monkeypatch, mode, case):
         ),
     )
     monkeypatch.setattr(
-        base_schedule,
+        operator_selection,
         "agent_card_selected",
         lambda _, scope: (
             (None if case == "unclear" else True)
@@ -175,7 +175,7 @@ def test_one_observed_skill_swipe_precedes_branch(monkeypatch, mode, case):
     solver.profession_filter.side_effect = set_profession
     solver.scan_agent.side_effect = scan
     solver.swipe_agent_page.side_effect = swipe
-    monkeypatch.setattr(base_schedule, "select_visible_branch", narrow)
+    monkeypatch.setattr(operator_selection, "select_visible_branch", narrow)
     solver.choose_agent([target], "room_3_1", fresh_room_entry=True)
     assert actions == ["分支", "滑动", target]
     selected.clear()
@@ -208,15 +208,17 @@ def test_observed_prefix_order_and_bounded_batch_history(monkeypatch):
     )
     solver.read_screen = MagicMock(return_value="进驻状态")
     monkeypatch.setattr(
-        base_schedule,
+        operator_selection,
         "selection_title_matches",
         lambda _, label: label == "manufacture",
     )
-    monkeypatch.setattr(base_schedule, "branch_filter_state", lambda *_: (False, False))
+    monkeypatch.setattr(
+        operator_selection, "branch_filter_state", lambda *_: (False, False)
+    )
     pinned = {"芬", "杜林"}
     rows = page(("芬", "杜林", "食铁兽", "槐琥", "砾", "杏仁"))
     monkeypatch.setattr(
-        base_schedule,
+        operator_selection,
         "agent_card_selected",
         lambda _, scope: scope in (rows[0][1], rows[1][1]),
     )
@@ -232,7 +234,7 @@ def test_observed_prefix_order_and_bounded_batch_history(monkeypatch):
     assert not solver._skill_profession_page(
         "dormitory_4", "SPECIAL", ("技能", False), pinned, rows, first=True
     )
-    monkeypatch.setattr(base_schedule, "agent_card_selected", lambda *_: False)
+    monkeypatch.setattr(operator_selection, "agent_card_selected", lambda *_: False)
     after = page(("砾", "杏仁", "温蒂", "贝娜", "阿斯卡纶", "艾拉"))
     solver._remember_skill_successor(prefix, "room_3_1", after)
     pairs = solver._profession_search_pages
@@ -241,11 +243,11 @@ def test_observed_prefix_order_and_bounded_batch_history(monkeypatch):
     for index in range(24):
         img[35, 1600 + index] = 255
         monkeypatch.setattr(
-            base_schedule,
+            operator_selection,
             "agent_card_selected",
             lambda _, scope: scope in (rows[0][1], rows[1][1]),
         )
         snapshot = capture([n for n, _ in rows])
-        monkeypatch.setattr(base_schedule, "agent_card_selected", lambda *_: False)
+        monkeypatch.setattr(operator_selection, "agent_card_selected", lambda *_: False)
         solver._remember_skill_successor(snapshot, "room_3_1", after)
     assert len(pairs) == 24 and key not in pairs
