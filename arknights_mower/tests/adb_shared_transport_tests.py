@@ -499,6 +499,7 @@ def test_maa_connect_preserves_shared_compatibility(
     platform, selected_adb, failure, monkeypatch, tmp_path
 ):
     from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import maa_session
     from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
     from arknights_mower.utils import maa_runtime
 
@@ -535,7 +536,7 @@ def test_maa_connect_preserves_shared_compatibility(
     )
     monkeypatch.setattr(config, "conf", configuration)
     monkeypatch.setattr(
-        base_schedule,
+        maa_session,
         "resolve_config_path",
         lambda path: str(tmp_path) if path == configuration.maa_path else adb_path,
     )
@@ -556,7 +557,7 @@ def test_maa_connect_preserves_shared_compatibility(
             delattr(asst_utils.InstanceOptionType, "adblite_enabled")
         if failure in {"missing-kill", "missing-both"}:
             delattr(asst_utils.InstanceOptionType, "kill_on_adb_exit")
-    monkeypatch.setattr(base_schedule, "guard_adb", guard)
+    monkeypatch.setattr(maa_session, "guard_adb", guard)
     order = Mock()
     order.attach_mock(guard, "guard")
     order.attach_mock(assistant.connect, "connect")
@@ -722,6 +723,7 @@ def test_maa_guard_failure_returns_to_device_recovery_without_discarding_tasks(
     monkeypatch,
 ):
     from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import maa_execution
     from arknights_mower.utils.config.conf import Conf
 
     configuration = Conf()
@@ -742,7 +744,7 @@ def test_maa_guard_failure_returns_to_device_recovery_without_discarding_tasks(
     idle = Mock()
     solver._idle_sleep = idle
     notify = Mock()
-    monkeypatch.setattr(base_schedule, "send_message", notify)
+    monkeypatch.setattr(maa_execution, "send_message", notify)
     with pytest.raises(SharedADBError, match="guard refused"):
         solver.maa_plan_solver(tasks=["StartUp"], one_time=True)
     assert solver.tasks == [task]

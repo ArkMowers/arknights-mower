@@ -177,6 +177,7 @@ def test_completed_run_order_with_due_release_gets_successor_before_maa(pending_
 
 
 def test_maa_stops_for_newly_read_order(pending_orders, monkeypatch):
+    from arknights_mower.solvers.base_scheduler import maa_execution
     from arknights_mower.tests import long_task_dorm_tests
 
     ui = pending_orders
@@ -193,7 +194,7 @@ def test_maa_stops_for_newly_read_order(pending_orders, monkeypatch):
         ui.clock.current = order_time - timedelta(seconds=25)
 
     solver.maa_plan_solver.side_effect = start_maa
-    monkeypatch.setattr(ui.base, "csleep", tick)
+    monkeypatch.setattr(maa_execution, "csleep", tick)
 
     assert ui.manual.run_long_task_if_dorm_pending(solver)
 

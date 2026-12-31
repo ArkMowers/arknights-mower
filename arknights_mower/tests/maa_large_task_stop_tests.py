@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, call
 import pytest
 
 from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_scheduler import maa_execution
 from arknights_mower.utils import maa_control
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit, csleep
@@ -76,13 +77,13 @@ def test_mower_stop_cancels_large_task_and_hands_off_only_after_cleanup(
             sss=True,
         )
         conf.sss = Conf(sss={"scripts": [{"id": script["id"]}]}).sss
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
+    monkeypatch.setattr(maa_execution, "send_message", MagicMock())
 
     def stop(_):
         base_schedule.config.stop_mower.set()
         csleep(0)
 
-    monkeypatch.setattr(base_schedule, "csleep", stop)
+    monkeypatch.setattr(maa_execution, "csleep", stop)
     solver.maa_stop.return_value = True
     solver.release_maa.return_value = True
     if failure == "stop":

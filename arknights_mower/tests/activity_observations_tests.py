@@ -119,11 +119,12 @@ def test_locked_annihilation_notification_is_not_repeated_after_resume(
 ):
     from arknights_mower import __main__ as mower
     from arknights_mower.solvers import base_schedule, record
+    from arknights_mower.solvers.base_scheduler import local_operation
 
     mail = MagicMock()
-    monkeypatch.setattr(base_schedule, "send_message", mail)
+    monkeypatch.setattr(local_operation, "send_message", mail)
     game_time = datetime(2026, 11, 2, 9)
-    monkeypatch.setattr(base_schedule, "get_server_time", lambda: game_time)
+    monkeypatch.setattr(local_operation, "get_server_time", lambda: game_time)
     maa_scheduler.annihilation_lock_mail_day = None
     maa_scheduler.report_annihilation_agency_locked()
     saved = record.load_state(strict=True)
@@ -146,9 +147,9 @@ def test_locked_annihilation_notification_is_not_repeated_after_resume(
 def test_maa_observations_require_accepted_fight_task_and_end_on_release(
     maa_scheduler, monkeypatch
 ):
-    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import maa_parameters
 
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 0)
+    monkeypatch.setattr(maa_parameters, "get_server_weekday", lambda: 0)
     monkeypatch.setattr(
         maa_scheduler, "maybe_switch_expired_activity_plan", lambda: None
     )
@@ -291,11 +292,12 @@ def test_registered_maa_callback_cannot_apply_old_run_to_reused_task_id(
     from threading import Event
 
     from arknights_mower.solvers import base_schedule, record
+    from arknights_mower.solvers.base_scheduler import maa_session
     from arknights_mower.utils.maa_backup import maa_in_use
 
     callbacks = []
     inventory_active = Event()
-    monkeypatch.setattr(base_schedule, "battle_inventory_active", inventory_active)
+    monkeypatch.setattr(maa_session, "battle_inventory_active", inventory_active)
     monkeypatch.setattr(record, "battle_inventory_active", inventory_active)
     monkeypatch.setattr(base_schedule.config, "stop_maa", Event())
 

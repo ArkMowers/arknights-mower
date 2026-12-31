@@ -13,7 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from arknights_mower.solvers import base_schedule
-from arknights_mower.solvers.base_scheduler import maa_tasks
+from arknights_mower.solvers.base_scheduler import maa_execution, maa_tasks
 from arknights_mower.utils import maa_copilot as library
 from arknights_mower.utils.config.conf import Conf, CopilotConf
 from arknights_mower.utils.maa_callback import MaaCallbackLog
@@ -560,8 +560,8 @@ def scheduler(monkeypatch, files, tmp_path):
             else base_schedule.Scene.TERMINAL_MAIN
         )
     )
-    monkeypatch.setattr(base_schedule, "NavigationSolver", MagicMock())
-    base_schedule.NavigationSolver.return_value.run.return_value = True
+    monkeypatch.setattr(maa_execution, "NavigationSolver", MagicMock())
+    maa_execution.NavigationSolver.return_value.run.return_value = True
     solver.tasks = [SchedulerTask(time=datetime.now() + timedelta(hours=2))]
     solver.last_execution = {"maa": None}
     solver.emergency_state = None
@@ -576,8 +576,8 @@ def scheduler(monkeypatch, files, tmp_path):
         "_idle_sleep",
     ):
         monkeypatch.setattr(solver, method, MagicMock())
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
+    monkeypatch.setattr(maa_execution, "send_message", MagicMock())
+    monkeypatch.setattr(maa_execution, "save_exception", MagicMock())
     save = MagicMock()
     monkeypatch.setattr(base_schedule, "save_current_state", save)
     monkeypatch.setattr(maa_tasks, "save_current_state", save)
@@ -708,7 +708,7 @@ def test_resume_skips_completed_item_and_whole_run_waits_for_manual_restart(
     assert first != second
     assert [
         call.args[0]
-        for call in base_schedule.NavigationSolver.return_value.run.call_args_list
+        for call in maa_execution.NavigationSolver.return_value.run.call_args_list
     ] == ["1-7", "CE-6"]
     assert [call.args[1]["copilot_list"][0]["nav_name_override"] for call in calls] == [
         "1-7",
@@ -723,7 +723,7 @@ def test_resume_skips_completed_item_and_whole_run_waits_for_manual_restart(
     scheduler.MAA.running.side_effect = finish_remaining
     scheduler.maa_plan_solver()
     assert scheduler.MAA.append_task.call_count == 3
-    base_schedule.NavigationSolver.return_value.run.assert_called_with("CE-6")
+    maa_execution.NavigationSolver.return_value.run.assert_called_with("CE-6")
     assert (
         scheduler.MAA.append_task.call_args.args[1]["copilot_list"][0]["filename"]
         == second
@@ -942,7 +942,7 @@ def test_progress_write_failure_does_not_skip_maa_error_cleanup(scheduler, monke
     assert scheduler.maa_copilot_progress["failed"] is True
     scheduler.MAA.stop.assert_called_once()
     assert scheduler.release_maa.called
-    base_schedule.save_exception.assert_called_once_with(failure)
+    maa_execution.save_exception.assert_called_once_with(failure)
     scheduler.maa_plan_solver()
     assert scheduler.MAA.append_task.call_count == 1
 
@@ -1008,7 +1008,7 @@ def test_scheduled_preemption_stops_without_theme_restoration_or_lost_task(
     original = scheduler.tasks[0]
     scheduler.MAA.running.return_value = True
     monkeypatch.setattr(
-        base_schedule,
+        maa_execution,
         "csleep",
         lambda _: setattr(original, "time", datetime.now() + timedelta(seconds=25)),
     )
@@ -1097,7 +1097,7 @@ def test_mower_stop_closes_game_and_keeps_completed_queue_items(scheduler, monke
         base_schedule.config.stop_mower.set()
         raise base_schedule.MowerExit
 
-    monkeypatch.setattr(base_schedule, "csleep", stop)
+    monkeypatch.setattr(maa_execution, "csleep", stop)
     with pytest.raises(base_schedule.MowerExit):
         scheduler.maa_plan_solver()
     assert scheduler.maa_copilot_progress["next"] == 1
@@ -1149,9 +1149,9 @@ def test_copilot_dispatch_uses_map_code_for_internal_stage_id(
     scheduler.MAA.start.side_effect = lambda: emit(scheduler, 10002, 1)
 
     scheduler.maa_plan_solver([])
-    base_schedule.NavigationSolver.return_value.run.assert_called_once()
+    maa_execution.NavigationSolver.return_value.run.assert_called_once()
     assert (
-        base_schedule.NavigationSolver.return_value.run.call_args.args[0] == "OS-EX-8"
+        maa_execution.NavigationSolver.return_value.run.call_args.args[0] == "OS-EX-8"
     )
     entry = scheduler.MAA.append_task.call_args.args[1]["copilot_list"][0]
     assert (entry["nav_name_override"], entry["is_raid"]) == ("OS-EX-8", True)
@@ -1186,7 +1186,7 @@ def test_unknown_internal_navigation_target_requires_stage_override(files):
 
 @pytest.mark.parametrize("failure", ["route", "missing_detail"])
 def test_copilot_does_not_start_without_confirmed_stage_detail(scheduler, failure):
-    navigator = base_schedule.NavigationSolver.return_value
+    navigator = maa_execution.NavigationSolver.return_value
     if failure == "route":
         navigator.run.return_value = False
     else:

@@ -531,10 +531,28 @@ class MaaProcess:
                 self._finalize()
 
 
+def _isolate_worker_stdin():
+    """让父进程监视线程独占管道，避免桥接子进程在启动时阻塞。"""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    with open(os.devnull, "rb", buffering=0) as empty_input:
+        os.dup2(empty_input.fileno(), 0)
+    # 窗口程序的 dup2 只更新 C 运行库，子进程还会读取 Windows 标准句柄。
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.SetStdHandle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+    kernel.SetStdHandle.restype = wintypes.BOOL
+    if not kernel.SetStdHandle(-10, msvcrt.get_osfhandle(0)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def worker_main():
     """Serve only the MAA instance API; never initialize a GUI or device session."""
     parent_input = os.fdopen(os.dup(0), "rb", buffering=0)
     startup = json.loads(parent_input.readline(16384))
+    if os.name == "nt":
+        _isolate_worker_stdin()
     with socket.create_connection(
         ("127.0.0.1", startup["port"]), COMMAND_TIMEOUT
     ) as channel:

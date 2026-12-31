@@ -9,6 +9,11 @@ from unittest.mock import MagicMock, patch
 import arknights_mower.solvers.base_schedule as base_schedule
 from arknights_mower.solvers import local_operation_execution
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import (
+    maa_execution,
+    maa_parameters,
+    maa_session,
+)
 from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
 from arknights_mower.utils.config.device_profile import DeviceProfile
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
@@ -47,8 +52,8 @@ class TestSchedulerTerminalDeviceFailures(unittest.TestCase):
         )
         with (
             patch.object(base_schedule.config, "conf", conf),
-            patch.object(base_schedule, "send_message") as notify,
-            patch.object(base_schedule, "save_exception") as archive,
+            patch.object(maa_execution, "send_message") as notify,
+            patch.object(maa_execution, "save_exception") as archive,
         ):
             with self.assertRaises(ConnectionError) as raised:
                 solver.maa_plan_solver()
@@ -100,8 +105,8 @@ class TestSchedulerTerminalDeviceFailures(unittest.TestCase):
                 )
                 with (
                     patch.object(base_schedule.config, "conf", conf),
-                    patch.object(base_schedule, "send_message") as notify,
-                    patch.object(base_schedule, "save_exception") as archive,
+                    patch.object(maa_execution, "send_message") as notify,
+                    patch.object(maa_execution, "save_exception") as archive,
                 ):
                     with self.assertRaises(type(failure)) as raised:
                         solver.maa_plan_solver()
@@ -143,8 +148,12 @@ class MaaErrorNoExitTests(unittest.TestCase):
             patch.object(BaseSchedulerSolver, "_idle_sleep")
         )
         self.unexpected_error = self.enterContext(
-            patch.object(base_schedule, "save_exception")
+            patch.object(maa_execution, "save_exception")
         )
+        self.enterContext(
+            patch.object(maa_session, "save_exception", self.unexpected_error)
+        )
+        self.enterContext(patch.object(maa_session, "battle_inventory_active"))
         self.addCleanup(self.unexpected_idle.assert_not_called)
         self.addCleanup(self.unexpected_error.assert_not_called)
 
@@ -175,7 +184,7 @@ class MaaErrorNoExitTests(unittest.TestCase):
                 # 先载入工作进程模块，再保存模块快照，避免后续用例使用旧模块引用。
                 with (
                     patch.object(base_schedule.config, "conf", conf),
-                    patch.dict(base_schedule.os.environ, {"MOWER_ANDROID": "0"}),
+                    patch.dict(maa_session.os.environ, {"MOWER_ANDROID": "0"}),
                     patch.object(sys, "path", list(sys.path)),
                     patch(
                         "arknights_mower.utils.maa_process.MaaProcess", fake_sdk_worker
@@ -191,8 +200,8 @@ class MaaErrorNoExitTests(unittest.TestCase):
                             ),
                         },
                     ),
-                    patch.object(base_schedule.requests, "get", return_value=response),
-                    patch.object(base_schedule, "guard_adb") as guard,
+                    patch.object(maa_session.requests, "get", return_value=response),
+                    patch.object(maa_session, "guard_adb") as guard,
                     patch(
                         "arknights_mower.utils.maa_runtime.read_installed_version",
                         return_value="v6.19.0-beta.1",
@@ -220,8 +229,8 @@ class MaaErrorNoExitTests(unittest.TestCase):
                 solver, "initialize_maa", side_effect=RuntimeError("MAA 连接失败")
             ),
             patch.object(solver, "rest_until_next_task") as rest,
-            patch.object(base_schedule, "send_message") as send_message,
-            patch.object(base_schedule, "save_exception"),
+            patch.object(maa_execution, "send_message") as send_message,
+            patch.object(maa_execution, "save_exception"),
         ):
             solver.maa_plan_solver()
 
@@ -249,8 +258,8 @@ class MaaErrorNoExitTests(unittest.TestCase):
                 solver, "append_maa_task", side_effect=RuntimeError("任务下发失败")
             ),
             patch.object(solver, "rest_until_next_task") as rest,
-            patch.object(base_schedule, "send_message") as send_message,
-            patch.object(base_schedule, "save_exception"),
+            patch.object(maa_execution, "send_message") as send_message,
+            patch.object(maa_execution, "save_exception"),
         ):
             solver.maa_plan_solver()
 
@@ -280,8 +289,8 @@ class MaaErrorNoExitTests(unittest.TestCase):
                 solver, "initialize_maa", side_effect=RuntimeError("MAA 连接失败")
             ),
             patch.object(solver, "rest_until_next_task", side_effect=_capture),
-            patch.object(base_schedule, "send_message"),
-            patch.object(base_schedule, "save_exception"),
+            patch.object(maa_execution, "send_message"),
+            patch.object(maa_execution, "save_exception"),
         ):
             solver.maa_plan_solver()
 
@@ -343,9 +352,9 @@ class MaaErrorNoExitTests(unittest.TestCase):
             patch.object(solver, "initialize_maa", side_effect=_init_maa) as init_maa,
             patch.object(solver, "append_maa_task"),
             patch.object(solver, "rest_until_next_task") as rest,
-            patch.object(base_schedule, "get_server_weekday", return_value=1),
-            patch.object(base_schedule, "send_message") as send_message,
-            patch.object(base_schedule, "logger") as logger,
+            patch.object(maa_parameters, "get_server_weekday", return_value=1),
+            patch.object(maa_execution, "send_message") as send_message,
+            patch.object(maa_execution, "logger") as logger,
         ):
             solver.maa_plan_solver()
 
@@ -402,8 +411,8 @@ class MaaErrorNoExitTests(unittest.TestCase):
             patch.object(solver, "append_maa_task"),
             patch.object(solver, "sleep"),
             patch.object(solver, "rest_until_next_task") as rest,
-            patch.object(base_schedule, "get_server_weekday", return_value=1),
-            patch.object(base_schedule, "send_message"),
+            patch.object(maa_parameters, "get_server_weekday", return_value=1),
+            patch.object(maa_execution, "send_message"),
         ):
             solver.maa_plan_solver()
 

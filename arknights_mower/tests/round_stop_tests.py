@@ -11,6 +11,7 @@ import pytest
 from arknights_mower import __main__ as main
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import record
+from arknights_mower.solvers.base_scheduler import maa_execution
 from arknights_mower.tests import idle_scene_watchdog_tests as idle_tests
 from arknights_mower.utils import (
     config,
@@ -275,7 +276,8 @@ def test_maa_failure_finishes_requested_round_before_sleep(
     failure = RuntimeError("模拟 MAA 初始化失败")
     solver.initialize_maa = Mock(side_effect=failure)
     archive = Mock()
-    monkeypatch.setattr(base, "save_exception", archive)
+    monkeypatch.setattr(maa_execution, "save_exception", archive)
+    monkeypatch.setattr(maa_execution, "send_message", base.send_message)
     tasks = [(task, task.time) for task in solver.tasks]
     round_stop.request_stop()
 

@@ -9,6 +9,11 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers.base_scheduler import (
+    maa_execution,
+    maa_parameters,
+    maa_session,
+)
 from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
 from arknights_mower.utils import maa_backup
 from arknights_mower.utils.config.conf import Conf
@@ -50,15 +55,15 @@ def desktop(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(base_schedule.config, "conf", conf)
     monkeypatch.setattr(base_schedule.config, "stop_maa", threading.Event())
-    monkeypatch.setattr(base_schedule, "battle_inventory_active", threading.Event())
-    monkeypatch.setattr(base_schedule, "guard_adb", Mock())
-    monkeypatch.setattr(base_schedule, "save_exception", Mock())
+    monkeypatch.setattr(maa_session, "battle_inventory_active", threading.Event())
+    monkeypatch.setattr(maa_session, "guard_adb", Mock())
+    monkeypatch.setattr(maa_session, "save_exception", Mock())
     log = Mock()
-    monkeypatch.setattr(base_schedule, "logger", log)
+    monkeypatch.setattr(maa_session, "logger", log)
     response = MagicMock()
     response.__enter__.return_value = response
     response.content = b'{"YW-8": {"algorithm": "JustReturn"}}'
-    monkeypatch.setattr(base_schedule.requests, "get", Mock(return_value=response))
+    monkeypatch.setattr(maa_session.requests, "get", Mock(return_value=response))
     resource = tmp_path / "resource"
     resource.mkdir()
     (resource / "tasks").mkdir()
@@ -154,7 +159,7 @@ def test_task_preserves_adb_path_as_one_executable(desktop):
     adb = "/Applications/玩家's MuMu Pro.app/tools/adb"
     desktop.scheduler.device.client.adb_bin = adb
     desktop.scheduler.initialize_maa()
-    base_schedule.guard_adb.assert_called_once_with(adb, timeout=10)
+    maa_session.guard_adb.assert_called_once_with(adb, timeout=10)
     command, serial, preset = desktop.native.connect.call_args.args
     if sys.platform == "win32":
         assert command == adb
@@ -239,7 +244,7 @@ def android(desktop, monkeypatch):
 
 def test_android_downloads_and_loads_navigation_before_connect(android):
     events = []
-    base_schedule.requests.get.side_effect = lambda *a, **kw: (
+    maa_session.requests.get.side_effect = lambda *a, **kw: (
         events.append("download") or android.response
     )
     android.bridge.call.side_effect = lambda *a, **kw: events.append("load") or True
@@ -285,9 +290,14 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(base_schedule.config, "conf", conf)
     monkeypatch.setattr(base_schedule.config, "stop_maa", threading.Event())
     monkeypatch.setattr(base_schedule.config, "stop_mower", threading.Event())
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 5)
-    monkeypatch.setattr(base_schedule, "save_exception", Mock())
-    monkeypatch.setattr(base_schedule, "send_message", Mock())
+    monkeypatch.setattr(maa_parameters, "get_server_weekday", lambda: 5)
+    monkeypatch.setattr(maa_execution, "save_exception", Mock())
+    active = threading.Event()
+    monkeypatch.setattr(maa_execution, "battle_inventory_active", active)
+    monkeypatch.setattr(maa_session, "battle_inventory_active", active)
+    notify = Mock()
+    monkeypatch.setattr(maa_execution, "send_message", notify)
+    monkeypatch.setattr(maa_session, "send_message", notify)
     from arknights_mower.utils import maa_stage_inventory
 
     monkeypatch.setattr(
@@ -311,13 +321,13 @@ def run(monkeypatch, tmp_path):
     scheduler.last_execution = {"maa": None}
     scheduler.credit_fight = None
     for name in (
-        "initialize_maa",
         "back_to_index",
         "_idle_sleep",
         "maybe_switch_expired_activity_plan",
         "rest_until_next_task",
     ):
         setattr(scheduler, name, Mock())
+    scheduler.initialize_maa = Mock(side_effect=active.set)
     return SimpleNamespace(scheduler=scheduler, native=native)
 
 
@@ -328,11 +338,11 @@ def test_rejected_stage_clears_partial_queue_without_recording_success(run):
     assert run.scheduler.stages == ["Annihilation"]
     assert run.scheduler.last_execution["maa"] is None
     assert run.scheduler.MAA is None
-    assert not base_schedule.battle_inventory_active.is_set()
+    assert not maa_execution.battle_inventory_active.is_set()
     run.scheduler.device.exit.assert_not_called()
     assert any(
         "YW-8" in str(call) and "任务提交失败" in str(call)
-        for call in base_schedule.send_message.call_args_list
+        for call in maa_execution.send_message.call_args_list
     )
 
 
@@ -344,9 +354,10 @@ def test_rejected_start_clears_queue_without_recording_success(run):
     run.native.stop.assert_called_once()
     assert run.scheduler.last_execution["maa"] is None
     assert run.scheduler.MAA is None
+    assert not maa_execution.battle_inventory_active.is_set()
     assert any(
         "任务启动失败" in str(call)
-        for call in base_schedule.send_message.call_args_list
+        for call in maa_execution.send_message.call_args_list
     )
 
 
@@ -355,7 +366,7 @@ def test_stop_failure_preserves_original_stage_diagnostic(run):
     run.scheduler.maa_plan_solver()
     assert any(
         "YW-8" in str(call) and "任务提交失败" in str(call)
-        for call in base_schedule.send_message.call_args_list
+        for call in maa_execution.send_message.call_args_list
     )
     assert run.scheduler.last_execution["maa"] is None
 

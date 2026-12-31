@@ -315,7 +315,9 @@ FAQ_LIST = [
             "ui/src/components/MaaWeekly.vue",
             "ui/src/components/LongTasks.vue",
             "arknights_mower/utils/config/conf.py",
-            "arknights_mower/solvers/base_schedule.py",
+            "arknights_mower/solvers/base_scheduler/stage_planning.py",
+            "arknights_mower/solvers/base_scheduler/local_operation.py",
+            "arknights_mower/solvers/base_scheduler/maa_execution.py",
         ],
     },
     {

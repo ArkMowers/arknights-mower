@@ -12,6 +12,8 @@ from arknights_mower.solvers import (
     local_operation,
     local_operation_execution,
 )
+from arknights_mower.solvers.base_scheduler import local_operation as local_scheduler
+from arknights_mower.solvers.base_scheduler import stage_planning
 from arknights_mower.utils import maa_stage_inventory
 
 
@@ -51,7 +53,7 @@ def local(monkeypatch, request):
     solver.check_current_focus = MagicMock()
     solver.mower_stage_ap_cost = MagicMock(return_value=25)
     solver.report_annihilation_agency_locked = MagicMock()
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 0)
+    monkeypatch.setattr(stage_planning, "get_server_weekday", lambda: 0)
     monkeypatch.setattr(local_operation_execution, "get_server_weekday", lambda: 0)
     for name in (
         "scheduling",
@@ -61,7 +63,7 @@ def local(monkeypatch, request):
     ):
         monkeypatch.setattr(local_operation_execution, name, MagicMock())
     monkeypatch.setattr(
-        base_schedule, "send_message", local_operation_execution.send_message
+        local_scheduler, "send_message", local_operation_execution.send_message
     )
     monkeypatch.setattr(base_schedule, "cultivateDepotSolver", MagicMock())
     monkeypatch.setattr(
@@ -74,10 +76,10 @@ def local(monkeypatch, request):
     monkeypatch.setattr(local_operation_execution, "PlayerInfoClient", player)
     navigation = MagicMock()
     navigation.return_value.run.return_value = True
-    monkeypatch.setattr(base_schedule, "NavigationSolver", navigation)
+    monkeypatch.setattr(local_scheduler, "NavigationSolver", navigation)
     operation = MagicMock()
     operation.return_value.run.side_effect = partial(operation_result, request.param)
-    monkeypatch.setattr(base_schedule, "OperationSolver", operation)
+    monkeypatch.setattr(local_scheduler, "OperationSolver", operation)
 
     def plan(*stages):
         conf = SimpleNamespace(
@@ -103,7 +105,7 @@ def local(monkeypatch, request):
 def next_dispatch(solver):
     # The follow-up or the dispatch interval has elapsed since the last local run.
     solver.tasks = [
-        t for t in solver.tasks if t.meta_data != base_schedule.FOLLOWUP_TASK_META
+        t for t in solver.tasks if t.meta_data != local_operation.FOLLOWUP_TASK_META
     ]
     solver.local_operation_followup_time = None
     solver.last_execution["maa"] -= timedelta(hours=4, minutes=1)
@@ -148,7 +150,7 @@ def test_only_prebattle_annihilation_skip_allows_capped_stages(
         "load_inventory_snapshot",
         lambda: ({"31093": 251, "31013": 259}, None),
     )
-    run = base_schedule.OperationSolver.return_value.run
+    run = local_scheduler.OperationSolver.return_value.run
     if played:
 
         def after_battle(**kwargs):
@@ -179,7 +181,7 @@ def test_skipped_annihilation_does_not_extend_fallback_to_new_stages(
     monkeypatch.setattr(
         maa_stage_inventory, "load_inventory_snapshot", lambda: ({"31093": 251}, None)
     )
-    run = base_schedule.OperationSolver.return_value.run
+    run = local_scheduler.OperationSolver.return_value.run
     skipped = run.side_effect
 
     def edit_plan(**kwargs):
@@ -236,7 +238,7 @@ def test_failed_reminder_snapshot_propagates_memory_error(local, monkeypatch):
     del solver.report_annihilation_agency_locked
     solver.annihilation_lock_mail_day = None
     save = MagicMock(side_effect=MemoryError("snapshot allocation failed"))
-    monkeypatch.setattr(base_schedule, "save_current_state", save)
+    monkeypatch.setattr(local_scheduler, "save_current_state", save)
 
     with pytest.raises(MemoryError, match="snapshot allocation failed"):
         solver.mower_plan_solver()
@@ -253,11 +255,11 @@ def test_locked_proxy_command_mails_once_per_game_day(monkeypatch):
     mail = MagicMock()
     log = MagicMock()
     save = MagicMock()
-    monkeypatch.setattr(base_schedule, "send_message", mail)
-    monkeypatch.setattr(base_schedule, "logger", log)
-    monkeypatch.setattr(base_schedule, "save_current_state", save)
+    monkeypatch.setattr(local_scheduler, "send_message", mail)
+    monkeypatch.setattr(local_scheduler, "logger", log)
+    monkeypatch.setattr(local_scheduler, "save_current_state", save)
     day = datetime(2026, 11, 2, 9)
-    monkeypatch.setattr(base_schedule, "get_server_time", lambda: day)
+    monkeypatch.setattr(local_scheduler, "get_server_time", lambda: day)
 
     solver.report_annihilation_agency_locked()
     solver.report_annihilation_agency_locked()
@@ -279,7 +281,7 @@ def test_locked_proxy_command_mails_once_per_game_day(monkeypatch):
     }
 
     next_day = day + timedelta(days=1)
-    monkeypatch.setattr(base_schedule, "get_server_time", lambda: next_day)
+    monkeypatch.setattr(local_scheduler, "get_server_time", lambda: next_day)
     save.side_effect = OSError("snapshot unavailable")
     solver.report_annihilation_agency_locked()
     solver.report_annihilation_agency_locked()
@@ -311,11 +313,11 @@ def test_locked_proxy_mail_uses_current_device_screenshot_only_once(
     monkeypatch.setattr(email, "_notification_screenshot", read_screenshot)
     monkeypatch.setattr(email, "Email", transport)
     monkeypatch.setattr(email, "Thread", thread)
-    monkeypatch.setattr(base_schedule, "send_message", email.send_message)
-    monkeypatch.setattr(base_schedule, "logger", MagicMock())
-    monkeypatch.setattr(base_schedule, "save_current_state", save)
+    monkeypatch.setattr(local_scheduler, "send_message", email.send_message)
+    monkeypatch.setattr(local_scheduler, "logger", MagicMock())
+    monkeypatch.setattr(local_scheduler, "save_current_state", save)
     monkeypatch.setattr(
-        base_schedule, "get_server_time", lambda: datetime(2026, 11, 7, 12)
+        local_scheduler, "get_server_time", lambda: datetime(2026, 11, 7, 12)
     )
 
     solver.report_annihilation_agency_locked()

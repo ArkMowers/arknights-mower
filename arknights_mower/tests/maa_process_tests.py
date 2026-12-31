@@ -328,6 +328,38 @@ def test_launcher_dispatches_worker_before_gui_initialization(
     instance.close()
 
 
+@pytest.mark.parametrize("windowed", [False, True] if os.name == "nt" else [False])
+def test_worker_can_launch_helper_while_monitoring_parent(
+    installation, monkeypatch, windowed
+):
+    if windowed:
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        if not pythonw.is_file():
+            pytest.skip("windowed worker requires pythonw.exe")
+        command = processes.worker_command()
+        command[0] = str(pythonw)
+        monkeypatch.setattr(processes, "worker_command", lambda: command)
+    sdk = installation / "Python/asst/asst.py"
+    with sdk.open("a", encoding="utf-8") as source:
+        source.write(
+            """
+import subprocess
+import sys
+
+def connect(self, *args):
+    command = [sys.executable, "-IS", "-c", "print('ready')"]
+    return subprocess.check_output(command, timeout=10).strip() == b"ready"
+
+Asst.connect = connect
+"""
+        )
+    instance = runtime.load_maa_process(installation, None)
+    try:
+        assert instance.connect("adb", "serial", "General")
+    finally:
+        instance.close()
+
+
 def test_parent_pipe_eof_exits_worker_and_releases_installation(installation):
     instance = runtime.load_maa_process(installation, None)
     child = instance._asst._process

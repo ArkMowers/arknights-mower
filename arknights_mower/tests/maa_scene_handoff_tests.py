@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers.base_scheduler import maa_execution, maa_session
 from arknights_mower.utils import solver as solver_module
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
@@ -24,6 +25,8 @@ def recog(monkeypatch):
         "conf",
         Conf(maa_rg_enable=1, maa_rg_theme="BlackFlow", run_order_delay=5),
     )
+    monkeypatch.setitem(maa_session.stage_drop, "details", [])
+    monkeypatch.setitem(maa_session.stage_drop, "summary", {})
     return Recognizer(MagicMock())
 
 
@@ -89,9 +92,11 @@ def test_blackflow_starts_without_closing_game_and_returns_fresh_state(
     maa = MagicMock()
     solver.MAA = maa
     monkeypatch.setattr(recog, "save_screencap", MagicMock())
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
+    notify = MagicMock()
+    monkeypatch.setattr(maa_execution, "send_message", notify)
+    monkeypatch.setattr(maa_session, "send_message", notify)
     logger = MagicMock()
-    monkeypatch.setattr(base_schedule, "logger", logger)
+    monkeypatch.setattr(maa_execution, "logger", logger)
     solver.append_maa_task = MagicMock()
     solver.sleep = MagicMock()
 
@@ -124,10 +129,10 @@ def test_blackflow_starts_without_closing_game_and_returns_fresh_state(
             else:
                 base_schedule.config.stop_maa.set()
 
-        monkeypatch.setattr(base_schedule, "csleep", tick)
+        monkeypatch.setattr(maa_execution, "csleep", tick)
     else:
         maa.running.side_effect = daily_results + [True, False]
-        monkeypatch.setattr(base_schedule, "csleep", lambda _: stale_home(recog))
+        monkeypatch.setattr(maa_execution, "csleep", lambda _: stale_home(recog))
 
     def idle():
         assert recog.last_scene is None
@@ -139,7 +144,7 @@ def test_blackflow_starts_without_closing_game_and_returns_fresh_state(
     logger.exception.assert_not_called()
     assert not any(
         call.kwargs.get("level") == "ERROR"
-        for call in base_schedule.send_message.call_args_list
+        for call in maa_execution.send_message.call_args_list
     )
     solver.device.exit.assert_not_called()
     solver.rest_until_next_task.assert_called_once()
@@ -204,11 +209,15 @@ def daily_handoff(recog, monkeypatch):
 
     solver._idle_sleep = MagicMock(side_effect=idle)
     monkeypatch.setattr(recog, "save_screencap", MagicMock())
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
+    notify = MagicMock()
+    monkeypatch.setattr(base_schedule, "send_message", notify)
+    monkeypatch.setattr(maa_execution, "send_message", notify)
+    monkeypatch.setattr(maa_session, "send_message", notify)
     monkeypatch.setattr(base_schedule, "task_template", MagicMock())
     monkeypatch.setattr(base_schedule, "protect_priority_tasks", MagicMock())
     logger = MagicMock()
     monkeypatch.setattr(base_schedule, "logger", logger)
+    monkeypatch.setattr(maa_execution, "logger", logger)
     restart = MagicMock(side_effect=lambda **kwargs: record("close_simulator") or True)
     monkeypatch.setattr(base_schedule, "restart_simulator", restart)
     return SimpleNamespace(
@@ -251,12 +260,12 @@ def test_failed_daily_run_follows_idle_settings(
     }[phase]
     target.side_effect = fail
     archive = MagicMock()
-    monkeypatch.setattr(base_schedule, "save_exception", archive)
+    monkeypatch.setattr(maa_execution, "save_exception", archive)
 
     assert solver.maa_plan_solver(tasks=["Fight"])
 
     archive.assert_called_once_with(failure)
-    base_schedule.send_message.assert_any_call(
+    maa_execution.send_message.assert_any_call(
         str(failure), "MAA 调用出错", level="ERROR"
     )
     daily_handoff.engine.close.assert_called_once()
@@ -291,7 +300,7 @@ def test_failed_manual_run_returns_error_without_idle_actions(
     configure_idle_action("close")
     failure = RuntimeError("模拟手动 MAA 初始化失败")
     solver.initialize_maa.side_effect = failure
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
+    monkeypatch.setattr(maa_execution, "save_exception", MagicMock())
 
     with pytest.raises(RuntimeError) as raised:
         solver.maa_plan_solver(tasks=["Fight"], manual=True)
@@ -316,7 +325,7 @@ def test_device_failure_or_stop_skips_automatic_idle(
     failure = failure_type()
     solver.initialize_maa.side_effect = failure
     archive = MagicMock()
-    monkeypatch.setattr(base_schedule, "save_exception", archive)
+    monkeypatch.setattr(maa_execution, "save_exception", archive)
 
     with pytest.raises(failure_type) as raised:
         solver.maa_plan_solver(tasks=["Fight"])
@@ -338,7 +347,7 @@ def test_wake_failure_after_maa_error_propagates_without_second_error_report(
     wake_failure = ConnectionError("模拟空闲唤醒失败")
     solver._idle_sleep.side_effect = wake_failure
     archive = MagicMock()
-    monkeypatch.setattr(base_schedule, "save_exception", archive)
+    monkeypatch.setattr(maa_execution, "save_exception", archive)
 
     with pytest.raises(ConnectionError) as raised:
         solver.maa_plan_solver(tasks=["Fight"])
@@ -347,7 +356,7 @@ def test_wake_failure_after_maa_error_propagates_without_second_error_report(
     archive.assert_called_once_with(failure)
     errors = [
         call
-        for call in base_schedule.send_message.call_args_list
+        for call in maa_execution.send_message.call_args_list
         if call.kwargs.get("level") == "ERROR"
     ]
     assert len(errors) == 1

@@ -6,6 +6,13 @@ from unittest.mock import MagicMock, patch
 
 import arknights_mower.solvers.base_schedule as base_schedule
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import (
+    maa_execution,
+    maa_parameters,
+    maa_session,
+    stage_planning,
+)
+from arknights_mower.solvers.cultivate_depot import cultivate
 from arknights_mower.utils.scheduler_task import SchedulerTask
 
 
@@ -91,11 +98,11 @@ class MaaFightMedicineExpireDaysTests(unittest.TestCase):
                 base_schedule.config, "conf", _conf(enabled=False, **overrides)
             ),
             patch.object(
-                base_schedule,
+                maa_parameters,
                 "get_server_weekday",
                 return_value=weekday,
             ),
-            patch.object(base_schedule, "cultivateDepotSolver"),
+            patch.object(cultivate, "start"),
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                 return_value=({}, None),
@@ -158,8 +165,8 @@ class MaaFightYituliuTests(unittest.TestCase):
             patch.object(
                 base_schedule.config, "conf", _conf(enabled=False, **overrides)
             ),
-            patch.object(base_schedule, "get_server_weekday", return_value=0),
-            patch.object(base_schedule, "cultivateDepotSolver"),
+            patch.object(maa_parameters, "get_server_weekday", return_value=0),
+            patch.object(cultivate, "start"),
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                 return_value=({}, None),
@@ -201,8 +208,8 @@ class MaaFightPenguinTests(unittest.TestCase):
             patch.object(
                 base_schedule.config, "conf", _conf(enabled=False, **overrides)
             ),
-            patch.object(base_schedule, "get_server_weekday", return_value=0),
-            patch.object(base_schedule, "cultivateDepotSolver"),
+            patch.object(maa_parameters, "get_server_weekday", return_value=0),
+            patch.object(cultivate, "start"),
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                 return_value=({}, None),
@@ -316,7 +323,7 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
         with (
             patch.object(solver, "maybe_switch_expired_activity_plan"),
             patch.object(base_schedule.config, "conf", conf),
-            patch.object(base_schedule, "get_server_weekday", return_value=0),
+            patch.object(maa_parameters, "get_server_weekday", return_value=0),
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                 return_value=({"2004": 0}, None),
@@ -358,7 +365,7 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
                 self.subTest(version=version),
                 patch.object(solver, "maybe_switch_expired_activity_plan"),
                 patch.object(base_schedule.config, "conf", conf),
-                patch.object(base_schedule, "get_server_weekday", return_value=0),
+                patch.object(maa_parameters, "get_server_weekday", return_value=0),
                 patch(
                     "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                     return_value=({}, None),
@@ -393,9 +400,9 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
         with (
             patch.object(solver, "maybe_switch_expired_activity_plan"),
             patch.object(base_schedule.config, "conf", conf),
-            patch.object(base_schedule, "get_server_weekday", return_value=0),
-            patch.object(base_schedule, "_maa_client_type", return_value="Bilibili"),
-            patch.object(base_schedule, "cultivateDepotSolver") as refresh,
+            patch.object(maa_parameters, "get_server_weekday", return_value=0),
+            patch.object(maa_parameters, "_maa_client_type", return_value="Bilibili"),
+            patch.object(cultivate, "start") as refresh,
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                 return_value=({"3212": 2}, None),
@@ -432,7 +439,7 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
         with (
             patch.object(solver, "maybe_switch_expired_activity_plan"),
             patch.object(base_schedule.config, "conf", conf),
-            patch.object(base_schedule, "get_server_weekday", return_value=0),
+            patch.object(maa_parameters, "get_server_weekday", return_value=0),
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                 return_value=({"30012": 11, "4001": 5}, None),
@@ -459,7 +466,7 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
         conf.maa_stage_limit_rules = []
         with (
             patch.object(base_schedule.config, "conf", conf),
-            patch.object(base_schedule, "cultivateDepotSolver") as refresh_solver,
+            patch.object(cultivate, "start") as refresh_solver,
         ):
             stages = solver.apply_maa_stage_inventory_rules(
                 ["1-7", "Annihilation"]
@@ -488,10 +495,9 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
                 with (
                     patch.object(solver, "maybe_switch_expired_activity_plan"),
                     patch.object(base_schedule.config, "conf", conf),
-                    patch.object(base_schedule, "get_server_weekday", return_value=0),
-                    patch.object(
-                        base_schedule, "cultivateDepotSolver"
-                    ) as refresh_solver,
+                    patch.object(maa_parameters, "get_server_weekday", return_value=0),
+                    patch.object(stage_planning, "get_server_weekday", return_value=0),
+                    patch.object(cultivate, "start") as refresh_solver,
                     patch(
                         "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                         return_value=(inventory, "2026-10-06 12:00:00"),
@@ -518,8 +524,8 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
         with (
             patch.object(solver, "maybe_switch_expired_activity_plan") as auto_switch,
             patch.object(base_schedule.config, "conf", _conf()),
-            patch.object(base_schedule, "get_server_weekday", return_value=0),
-            patch.object(base_schedule, "cultivateDepotSolver") as refresh_solver,
+            patch.object(maa_parameters, "get_server_weekday", return_value=0),
+            patch.object(cultivate, "start") as refresh_solver,
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                 return_value=({"30012": 10, "4001": 0}, "2026-09-04 12:00:00"),
@@ -542,8 +548,8 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
         with (
             patch.object(solver, "maybe_switch_expired_activity_plan") as auto_switch,
             patch.object(base_schedule.config, "conf", _conf()),
-            patch.object(base_schedule, "get_server_weekday", return_value=0),
-            patch.object(base_schedule, "cultivateDepotSolver"),
+            patch.object(stage_planning, "get_server_weekday", return_value=0),
+            patch.object(cultivate, "start"),
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                 return_value=({"30012": 10, "4001": 0}, "2026-09-04 12:00:00"),
@@ -560,7 +566,7 @@ class MaaStageInventorySchedulerTests(unittest.TestCase):
 
         with (
             patch.object(base_schedule.config, "conf", _conf(enabled=False)),
-            patch.object(base_schedule, "cultivateDepotSolver") as refresh_solver,
+            patch.object(cultivate, "start") as refresh_solver,
         ):
             stages = solver.apply_maa_stage_inventory_rules(["1-7", "CE-6"]).stages
 
@@ -585,8 +591,8 @@ class MaaClientTypeTests(unittest.TestCase):
                 "conf",
                 _conf(enabled=False, package_type=package_type),
             ),
-            patch.object(base_schedule, "get_server_weekday", return_value=0),
-            patch.object(base_schedule, "cultivateDepotSolver"),
+            patch.object(maa_parameters, "get_server_weekday", return_value=0),
+            patch.object(cultivate, "start"),
             patch(
                 "arknights_mower.utils.maa_stage_inventory.load_inventory_snapshot",
                 return_value=({}, None),
@@ -802,7 +808,8 @@ class MaaRoguelikeTests(unittest.TestCase):
             self.assertIsNone(solver.MAA)
 
         with (
-            patch.object(base_schedule, "battle_inventory_active", active),
+            patch.object(maa_execution, "battle_inventory_active", active),
+            patch.object(maa_session, "battle_inventory_active", active),
             patch.object(record, "battle_inventory_active", active),
             patch.object(base_schedule.config, "conf", _rg_conf()),
             patch.object(solver, "back_to_index"),
@@ -815,9 +822,9 @@ class MaaRoguelikeTests(unittest.TestCase):
             patch.object(
                 solver, "rest_until_next_task", side_effect=rest_after_release
             ) as idle,
-            patch.object(base_schedule, "get_server_weekday", return_value=1),
-            patch.object(base_schedule, "send_message"),
-            patch.object(base_schedule, "save_exception"),
+            patch.object(maa_parameters, "get_server_weekday", return_value=1),
+            patch.object(maa_execution, "send_message"),
+            patch.object(maa_execution, "save_exception"),
         ):
             solver.maa_plan_solver()
         maa.start.assert_called_once_with()
@@ -849,8 +856,8 @@ class MaaRoguelikeTests(unittest.TestCase):
             patch.object(solver, "append_maa_task"),
             patch.object(solver, "rest_until_next_task"),
             patch.object(solver, "maa_stop"),
-            patch.object(base_schedule, "get_server_weekday", return_value=1),
-            patch.object(base_schedule, "send_message"),
+            patch.object(maa_parameters, "get_server_weekday", return_value=1),
+            patch.object(maa_execution, "send_message"),
         ):
             solver.maa_plan_solver()
         return mock_maa.append_task.call_args

@@ -345,6 +345,7 @@ def test_selected_connection_test_uses_private_overlay(
 @pytest.mark.parametrize("index", [None, 0, 2])
 def test_scheduler_worker_loads_and_uses_preset(tmp_path, sessions, monkeypatch, index):
     from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import maa_session
     from arknights_mower.tests.maa_process_tests import SDK
     from arknights_mower.utils import maa_runtime
 
@@ -391,8 +392,8 @@ Asst.connect = connect
     monkeypatch.setattr(
         maa_runtime, "read_installed_version", lambda *a, **kw: "v1.test"
     )
-    monkeypatch.setattr(base_schedule, "guard_adb", Mock())
-    monkeypatch.setattr(base_schedule, "battle_inventory_active", Event())
+    monkeypatch.setattr(maa_session, "guard_adb", Mock())
+    monkeypatch.setattr(maa_session, "battle_inventory_active", Event())
     solver = base_schedule.BaseSchedulerSolver.__new__(
         base_schedule.BaseSchedulerSolver
     )

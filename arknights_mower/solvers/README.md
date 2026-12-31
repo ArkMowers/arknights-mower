@@ -10,6 +10,8 @@
 | 跨房间换人和跑单原班恢复 | [批量换人](base_scheduler/staffing_batch.py)、[房间顺序](base_scheduler/room_route.py) | [跑单原班恢复](../tests/run_order_restoration_tests.py) |
 | 干员筛选、宿舍选人和单间换人 | [干员选择](base_scheduler/operator_selection.py)、[宿舍选择](base_scheduler/dorm_selection.py)、[单间执行](base_scheduler/room_arrangement.py)、[BaseMixin](base_mixin.py) | [换人操作和验证入口](../../docs/subsystems/base-scheduler.md#start-with-the-affected-operation) |
 | 制造站和贸易站切换产物 | [切换规划](base_scheduler/product_planning.py)、[切换执行](base_scheduler/product_execution.py) | [切换批次回归](../tests/product_switch_batch_tests.py) |
+| MAA 实例、回调和任务执行 | [实例与回调](base_scheduler/maa_session.py)、[任务参数](base_scheduler/maa_parameters.py)、[执行流程](base_scheduler/maa_execution.py) | [回调与掉落](../tests/maa_callback_tests.py)、[启动前检查](../tests/maa_large_task_start_guard_tests.py) |
+| MAA 与本地作战的选关规则 | [关卡规划](base_scheduler/stage_planning.py)、[本地作战](base_scheduler/local_operation.py) | [库存选关](../tests/maa_stage_inventory_scheduler_tests.py)、[本地作战计划](../tests/local_operation_inventory_scheduler_tests.py) |
 | MAA 任务进度、活动商店和刷新窗口 | [MAA 任务](base_scheduler/maa_tasks.py) | [日常进度回归](../tests/maa_daily_completion_tests.py)、[刷新窗口回归](../tests/maa_daily_refresh_tests.py) |
 | 专精状态读取与支持干员操作 | [mastery.py](mastery.py)、[mastery_reader.py](mastery_reader.py)、[mastery_support_runtime.py](mastery_support_runtime.py) | [基建调度规范](../../docs/subsystems/base-scheduler.md)、[测试导航](../tests/README.md) |
 | 自动作战 | [OperationSolver](operation.py) | [本地作战规范](../../docs/subsystems/local-operation.md) |

@@ -11,6 +11,7 @@ import pytest
 
 import arknights_mower.solvers.base_schedule as base_schedule
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import maa_session
 from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
 from arknights_mower.utils.maa_callback import (
     BLACKFLOW_CALLBACKS,
@@ -148,7 +149,7 @@ def test_blackflow_progress_is_logged_by_scheduler(
     solver = object.__new__(BaseSchedulerSolver)
     solver.maa_callback = MaaCallbackLog()
     logger = MagicMock()
-    monkeypatch.setattr(base_schedule, "logger", logger)
+    monkeypatch.setattr(maa_session, "logger", logger)
     solver.on_maa_callback(
         20003, payload(taskchain="Roguelike", what=what, details=inner), None
     )
@@ -215,7 +216,7 @@ def test_blackflow_boss_pause_callback_has_a_readable_handoff(monkeypatch):
     solver = object.__new__(BaseSchedulerSolver)
     solver.maa_callback = MaaCallbackLog()
     logger = MagicMock()
-    monkeypatch.setattr(base_schedule, "logger", logger)
+    monkeypatch.setattr(maa_session, "logger", logger)
     solver.on_maa_callback(
         20003,
         payload(
@@ -907,15 +908,11 @@ class MaaSchedulerLoggingTests(unittest.TestCase):
         self.clock = FakeClock()
         self.solver = BaseSchedulerSolver.__new__(BaseSchedulerSolver)
         self.solver.maa_callback = MaaCallbackLog(clock=self.clock)
-        self.original_stage_drop = getattr(base_schedule, "stage_drop", None)
-        base_schedule.stage_drop = {"details": [], "summary": {}}
-        self.addCleanup(self._restore_stage_drop)
-
-    def _restore_stage_drop(self):
-        if self.original_stage_drop is None:
-            del base_schedule.stage_drop
-        else:
-            base_schedule.stage_drop = self.original_stage_drop
+        self.enterContext(patch.object(maa_session, "battle_inventory_active"))
+        self.addCleanup(
+            base_schedule.stage_drop.update, base_schedule.stage_drop.copy()
+        )
+        base_schedule.reset_stage_drop()
 
     def test_on_maa_callback_keeps_accumulating_stage_drops(self):
         drops = [{"itemName": "源岩", "quantity": 1}]
@@ -1050,9 +1047,12 @@ class MaaSchedulerLoggingTests(unittest.TestCase):
         self.assertEqual(base_schedule.stage_drop["details"], [drops])
 
     def test_reset_stage_drop_clears_both_buckets(self):
+        original = base_schedule.stage_drop
         base_schedule.stage_drop["details"].append([{"itemName": "源岩"}])
         base_schedule.stage_drop["summary"] = [{"itemName": "源岩"}]
         base_schedule.reset_stage_drop()
+        self.assertIs(base_schedule.stage_drop, original)
+        self.assertIs(maa_session.stage_drop, original)
         self.assertEqual(base_schedule.stage_drop, {"details": [], "summary": {}})
 
     def test_on_maa_callback_is_inert_without_a_callback_log(self):
@@ -1123,11 +1123,11 @@ class MaaInitializeCallbackTests(unittest.TestCase):
             )
             with (
                 patch.object(base_schedule.config, "conf", conf),
-                patch.dict(base_schedule.os.environ, {"MOWER_ANDROID": "0"}),
+                patch.dict(maa_session.os.environ, {"MOWER_ANDROID": "0"}),
                 patch.object(sys, "path", list(sys.path)),
-                patch.object(base_schedule.requests, "get", return_value=response),
+                patch.object(maa_session.requests, "get", return_value=response),
                 # initialize_maa 在连接前会确认共享 ADB 服务；本用例只验证回调装配。
-                patch.object(base_schedule, "guard_adb"),
+                patch.object(maa_session, "guard_adb"),
                 patch("arknights_mower.utils.maa_process.MaaProcess", fake_sdk_worker),
                 patch(
                     "arknights_mower.utils.maa_runtime.read_installed_version",

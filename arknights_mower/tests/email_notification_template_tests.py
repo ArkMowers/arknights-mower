@@ -514,11 +514,12 @@ def test_maa_stop_sends_the_real_drop_table_through_the_shared_template(
     monkeypatch, notification
 ):
     from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import maa_session
 
-    monkeypatch.setattr(base_schedule, "send_message", email.send_message)
-    monkeypatch.setattr(base_schedule, "battle_inventory_active", MagicMock())
+    monkeypatch.setattr(maa_session, "send_message", email.send_message)
+    monkeypatch.setattr(maa_session, "battle_inventory_active", MagicMock())
     monkeypatch.setattr(
-        base_schedule,
+        maa_session,
         "stage_drop",
         {
             "details": [[{"itemName": "源岩", "quantity": 2}]],

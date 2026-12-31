@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from arknights_mower.solvers import base_schedule, record
+from arknights_mower.solvers.base_scheduler import maa_execution
 from arknights_mower.utils import maa_copilot as library
 from arknights_mower.utils import maa_sss
 from arknights_mower.utils.config.conf import Conf
@@ -238,8 +239,8 @@ def scheduler(monkeypatch, storage):
         "to_sss",
     ):
         monkeypatch.setattr(solver, method, MagicMock(return_value=None))
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
+    monkeypatch.setattr(maa_execution, "send_message", MagicMock())
+    monkeypatch.setattr(maa_execution, "save_exception", MagicMock())
     monkeypatch.setattr(base_schedule.config, "stop_maa", threading.Event())
     monkeypatch.setattr(base_schedule.config, "stop_mower", threading.Event())
     return solver
@@ -343,7 +344,7 @@ def test_stop_immediately_releases_maa_and_closes_game_without_losing_rounds(
     scheduler.device = MagicMock()
     scheduler.MAA.running.side_effect = lambda: True
     monkeypatch.setattr(
-        base_schedule, "csleep", lambda _: base_schedule.config.stop_mower.set()
+        maa_execution, "csleep", lambda _: base_schedule.config.stop_mower.set()
     )
     with pytest.raises(base_schedule.MowerExit):
         scheduler.maa_plan_solver([])

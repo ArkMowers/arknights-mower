@@ -22,18 +22,29 @@ class Clock(datetime):
 
 @pytest.fixture
 def base(monkeypatch, caplog):
+    from arknights_mower.solvers.base_scheduler import (
+        local_operation,
+        maa_execution,
+        maa_session,
+    )
+
     module = importlib.import_module("arknights_mower.solvers.base_schedule")
     monkeypatch.setattr(module, "datetime", Clock)
-    monkeypatch.setattr(module, "send_message", Mock())
-    monkeypatch.setattr(module, "save_exception", Mock())
+    notify, failure, active = Mock(), Mock(), Event()
+    for target in (module, maa_execution, maa_session):
+        monkeypatch.setattr(target, "send_message", notify)
+        monkeypatch.setattr(target, "save_exception", failure)
+        monkeypatch.setattr(target, "battle_inventory_active", active)
+    monkeypatch.setattr(local_operation, "send_message", notify)
     monkeypatch.setattr(module, "save_log", Mock())
-    monkeypatch.setattr(module, "save_current_state", Mock())
+    save = Mock()
+    monkeypatch.setattr(module, "save_current_state", save)
+    monkeypatch.setattr(local_operation, "save_current_state", save)
     monkeypatch.setattr(
         importlib.import_module("arknights_mower.utils.depot"),
         "restore_cached_inventory",
         Mock(),
     )
-    monkeypatch.setattr(module, "battle_inventory_active", Event())
     monkeypatch.setattr(module.logger, "handlers", [caplog.handler])
     monkeypatch.setattr(module.logger, "propagate", False)
     caplog.set_level(logging.INFO, logger=module.logger.name)

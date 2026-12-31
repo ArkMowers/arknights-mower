@@ -10,6 +10,7 @@ import pytest
 from arknights_mower.agent import agent
 from arknights_mower.agent import navigation_process as worker
 from arknights_mower.solvers import base_schedule, manual_tasks
+from arknights_mower.solvers.base_scheduler import maa_execution
 from arknights_mower.solvers.navigation import NavigationSolver
 from arknights_mower.tests import maa_copilot_tests as helpers
 from arknights_mower.utils import config, path
@@ -72,7 +73,7 @@ def test_copilot_model_wait_consumes_navigation_budget(
     pending = scheduler.tasks[0]
     nav = object.__new__(NavigationSolver)
     nav.name, nav.stage_meta = "1-7", {}
-    base_schedule.NavigationSolver.return_value.run.side_effect = lambda _: bool(
+    maa_execution.NavigationSolver.return_value.run.side_effect = lambda _: bool(
         nav.rank_activity_candidates(CANDIDATES)
     )
 
@@ -162,7 +163,7 @@ def test_stop_during_model_wait_cancels_request_and_preserves_task(
     state.tick = lambda: getattr(base_schedule.config, stop).set()
     nav = object.__new__(NavigationSolver)
     nav.name, nav.stage_meta = "1-7", {}
-    base_schedule.NavigationSolver.return_value.run.side_effect = lambda _: bool(
+    maa_execution.NavigationSolver.return_value.run.side_effect = lambda _: bool(
         nav.rank_activity_candidates(CANDIDATES)
     )
     pending = scheduler.tasks[0]

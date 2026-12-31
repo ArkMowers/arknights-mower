@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule, manual_tasks
+from arknights_mower.solvers.base_scheduler import maa_execution
 from arknights_mower.tests import maa_copilot_tests as helpers
 from arknights_mower.utils import maa_control
 from arknights_mower.utils.csleep import MowerExit
@@ -19,7 +20,7 @@ def test_stop_maa_cancels_only_the_current_dispatch(scheduler, monkeypatch, phas
     conf = base_schedule.config.conf
     conf.maa_long_task_type = "rogue"
     monkeypatch.setattr(
-        base_schedule,
+        maa_execution,
         "long_task_schedule",
         lambda *_: ("rogue", datetime.now() + timedelta(hours=1), None),
     )
@@ -31,7 +32,7 @@ def test_stop_maa_cancels_only_the_current_dispatch(scheduler, monkeypatch, phas
         scheduler.initialize_maa.side_effect = stop
     else:
         scheduler.MAA.running.return_value = True
-        monkeypatch.setattr(base_schedule, "csleep", stop)
+        monkeypatch.setattr(maa_execution, "csleep", stop)
 
     assert scheduler.maa_plan_solver([], outer_idle_loop=True)
     assert scheduler.MAA.start.call_count == (phase == "running")
@@ -96,7 +97,7 @@ def test_large_task_rechecks_stop_and_deadline_before_start(
     target = {
         "home": scheduler.back_to_index,
         "terminal": scheduler.scene_graph_navigation,
-        "map": base_schedule.NavigationSolver.return_value.run,
+        "map": maa_execution.NavigationSolver.return_value.run,
         "append": scheduler.MAA.append_task,
     }[phase]
     target.side_effect = interrupt
@@ -179,7 +180,7 @@ def test_large_task_does_not_restore_theme_even_when_enabled(
     def tick(_):
         scheduler.tasks[0].time = datetime.now() + timedelta(seconds=25)
 
-    monkeypatch.setattr(base_schedule, "csleep", tick)
+    monkeypatch.setattr(maa_execution, "csleep", tick)
     scheduler.maa_plan_solver([])
     scheduler.MAA.start.assert_called_once()
     scheduler.append_maa_theme_task.assert_not_called()

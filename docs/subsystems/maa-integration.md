@@ -143,8 +143,10 @@ Failure modes: an exception raised inside the C callback is reported by ctypes a
 
 - Callback translation: [`maa_callback.py`](../../arknights_mower/utils/maa_callback.py).
 - Delegated upload: [`maa_report.py`](../../arknights_mower/utils/maa_report.py).
-- Scheduler consumption: [`BaseSchedulerSolver`](../../arknights_mower/solvers/base_schedule.py).
-- Regression coverage: `arknights_mower/tests/maa_callback_tests.py`, `arknights_mower/tests/maa_report_tests.py`.
+- [`MaaSessionMixin`](../../arknights_mower/solvers/base_scheduler/maa_session.py) owns the MAA handle, consumes callbacks and keeps the drop summary used by `maa_stop`. [Callback tests](../../arknights_mower/tests/maa_callback_tests.py) and [report tests](../../arknights_mower/tests/maa_report_tests.py) check these paths.
+- [`MaaParametersMixin`](../../arknights_mower/solvers/base_scheduler/maa_parameters.py) builds task parameters. [`MaaExecutionMixin`](../../arknights_mower/solvers/base_scheduler/maa_execution.py) checks deadlines, runs the queue and releases temporary files and claims. [Start checks](../../arknights_mower/tests/maa_large_task_start_guard_tests.py) and [Copilot tests](../../arknights_mower/tests/maa_copilot_tests.py) cover interruption and cleanup.
+- [`MaaTasksMixin`](../../arknights_mower/solvers/base_scheduler/maa_tasks.py) records progress and applies the daily refresh window. [Daily refresh tests](../../arknights_mower/tests/maa_daily_refresh_tests.py) cover admission and resumption.
+- [`StagePlanningMixin`](../../arknights_mower/solvers/base_scheduler/stage_planning.py) supplies inventory and weekly plan rules to MAA and [local operations](../../arknights_mower/solvers/base_scheduler/local_operation.py). [Growth planning tests](../../arknights_mower/tests/growth_planning_tests.py) check both callers.
 - Decision records: [MAA Callback Logging](../../.agents/notes/implemented/feature/2026-09-30-maa-callback-logging.md), [Delegated Battle Report Upload](../../.agents/notes/implemented/feature/2026-10-01-maa-report-upload.md).
 - Interface evidence: [MAA callback protocol](https://docs.maa.plus/zh-cn/protocol/callback-schema.html), [MAA desktop client callback handler](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/dev-v2/src/MaaWpfGui/Main/AsstProxy.cs).
 

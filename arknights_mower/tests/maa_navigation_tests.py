@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import arknights_mower.solvers.base_schedule as base_schedule
+from arknights_mower.solvers.base_scheduler import maa_parameters, maa_session
 from arknights_mower.tests.maa_process_helpers import fake_sdk_worker
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.maa_storage import storage_root
@@ -32,11 +33,11 @@ def runtime(tmp_path, monkeypatch):
     response = MagicMock()
     response.__enter__.return_value.content = json.dumps(payload).encode()
     get = MagicMock(return_value=response)
-    monkeypatch.setattr(base_schedule.requests, "get", get)
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
-    monkeypatch.setattr(base_schedule, "send_message", MagicMock())
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 0)
-    monkeypatch.setattr(base_schedule, "battle_inventory_active", threading.Event())
+    monkeypatch.setattr(maa_session.requests, "get", get)
+    monkeypatch.setattr(maa_session, "save_exception", MagicMock())
+    monkeypatch.setattr(maa_session, "send_message", MagicMock())
+    monkeypatch.setattr(maa_parameters, "get_server_weekday", lambda: 0)
+    monkeypatch.setattr(maa_session, "battle_inventory_active", threading.Event())
     monkeypatch.setattr(base_schedule.config, "stop_maa", threading.Event())
     monkeypatch.setenv("MOWER_ANDROID", "0")
     monkeypatch.setattr(sys, "path", list(sys.path))
@@ -99,7 +100,7 @@ def runtime(tmp_path, monkeypatch):
         SimpleNamespace(InstanceOptionType=SimpleNamespace(touch_type=2), Message=int),
     )
     guard = MagicMock()
-    monkeypatch.setattr(base_schedule, "guard_adb", guard)
+    monkeypatch.setattr(maa_session, "guard_adb", guard)
     solver = object.__new__(base_schedule.BaseSchedulerSolver)
     solver.MAA = None
     solver.device = SimpleNamespace(
