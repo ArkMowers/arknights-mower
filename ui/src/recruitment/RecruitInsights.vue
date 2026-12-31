@@ -57,8 +57,7 @@ const scopeNote = computed(() =>
 const compared = ref(['近战位', '远程位'])
 const selectedTag = ref(null)
 let listScroll = 0
-const visited = ref(null),
-  center = ref(null)
+const visited = ref(null)
 const mode = ref('trend'),
   category = ref('all'),
   rank = ref(0)
@@ -498,10 +497,8 @@ function fade(el, done) {
                 :rows="rows"
                 :total="samples"
                 :compared="compared"
-                :center="center"
                 :visited="visited"
                 :initial="visited"
-                @center="center = $event"
                 @open="drill"
                 @highlight="focusTag = $event"
               />

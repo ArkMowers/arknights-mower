@@ -230,7 +230,7 @@ async function cross(key, event) {
           <slot v-if="single" name="earlier" />
         </article>
       </div>
-      <div v-if="pages.length > 1" class="rh-rail">
+      <div v-if="!single && pages.length > 1" class="rh-rail">
         <button
           v-for="(page, i) in pages"
           :key="page.key"

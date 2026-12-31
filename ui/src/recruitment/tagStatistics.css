@@ -1560,7 +1560,7 @@
   opacity: 0.07;
   inset: -6% -5px;
 }
-.rc-insights .cloudField :is(.cell, .word) .itemName {
+.rc-insights .cloudField .word .itemName {
   scale: 1;
   transition:
     scale 0.21s cubic-bezier(0.18, 0.85, 0.25, 1),
@@ -1568,12 +1568,7 @@
     opacity 0.21s,
     transform 0.25s cubic-bezier(0.18, 0.85, 0.25, 1);
 }
-.rc-insights .cloudField .cell .itemName {
-  transition:
-    scale 0.17s ease-out,
-    color 0.16s;
-}
-.rc-insights .cloudField:not(.panning) :is(.word, .cell):active .itemName {
+.rc-insights .cloudField .word:active .itemName {
   scale: 0.935;
   transition: scale 0.105s ease-out;
 }
@@ -1604,7 +1599,7 @@
   margin-left: 4px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .rc-insights .cloudField :is(.cell, .word) .itemName {
+  .rc-insights .cloudField .word .itemName {
     transition: none !important;
     scale: 1 !important;
   }
@@ -2318,10 +2313,6 @@
     min-height: 44px;
   }
 }
-[data-variant='窄屏拖动'] .rc-insights {
-  max-width: 390px;
-  margin: auto;
-}
 .rc-insights .sheet {
   --stage: 794px;
 }
@@ -2376,64 +2367,6 @@
 .rc-insights .hub .multi.dense .series.strong .trace {
   opacity: 1;
   stroke-width: 2.6;
-}
-.rc-insights .hub .cloudField.lens {
-  position: relative;
-  isolation: isolate;
-  contain: layout paint;
-  margin: 4px 4px 5px;
-  overflow: hidden;
-  touch-action: pan-y pinch-zoom;
-  cursor: grab;
-  user-select: none;
-  -webkit-user-select: none;
-}
-.rc-insights .lens .cell {
-  position: absolute;
-  inset: 0 auto auto 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transform-origin: 0 0;
-  touch-action: pinch-zoom;
-  -webkit-tap-highlight-color: transparent;
-  letter-spacing: -0.02em;
-  font-size: 32px;
-  line-height: 1.06;
-  user-select: none;
-  -webkit-user-drag: none;
-}
-.rc-insights .lens .cell .itemName {
-  color: var(--word);
-  display: block;
-  white-space: nowrap;
-  transform-origin: 50% 50%;
-  pointer-events: none;
-  flex: none;
-  transition: color 0.18s;
-  position: relative;
-  isolation: isolate;
-}
-.rc-insights .lens .cell .itemName::before {
-  content: '';
-  z-index: -1;
-  position: absolute;
-  border-radius: 10px;
-  background: currentColor;
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-.rc-insights .hub .lens.panning,
-.rc-insights .hub .lens.panning .cell {
-  cursor: grabbing;
-}
-.rc-insights .lens .cell:focus-visible {
-  outline-offset: -1px;
-}
-@media (hover: hover) {
-  .rc-insights .lens:not(.panning) .cell:hover .itemName {
-    color: var(--green);
-  }
 }
 @container (max-width:720px) {
   .rc-insights .sheet {

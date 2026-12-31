@@ -101,12 +101,9 @@ export function useTagMotion(view) {
   const box = (el) => el?.getBoundingClientRect()
   function moveLabel(from, el, forward) {
     const to = box(el)
-    if (!from?.rect.width || !to?.width || from.text !== el.textContent || from.occluded)
-      return false
+    if (!from?.rect.width || !to?.width || from.text !== el.textContent) return false
     const stack = el.closest('.sheet'),
       bounds = box(stack)
-    const dest = el.closest('.cell')
-    if (dest && Number(getComputedStyle(dest).opacity) < 0.25) return false
     const wrapper = document.createElement('div')
     const name = document.createElement('span')
     wrapper.className = 'labelFlight'
@@ -312,7 +309,6 @@ export function useTagMotion(view) {
             ?.querySelector('.itemName')
         : el.querySelector('.currentTag')
     const label = old && (forward ? findLabel(original) : view.value.querySelector('.currentTag'))
-    const cell = label?.closest('.cell')
     const style = label && getComputedStyle(label)
     const from = label
       ? {
@@ -320,8 +316,7 @@ export function useTagMotion(view) {
           rect: box(label),
           text: label.textContent,
           color: style.color,
-          weight: style.fontWeight,
-          occluded: cell && Number(getComputedStyle(cell).opacity) < 0.25
+          weight: style.fontWeight
         }
       : null
     change()

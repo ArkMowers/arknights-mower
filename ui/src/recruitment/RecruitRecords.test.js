@@ -200,7 +200,7 @@ describe('招募记录', () => {
     expect(html.match(/class="rh-step\b/g)).toHaveLength(5)
   })
 
-  it('默认仅展示重要事件，招募结果带干员头像，首屏展示前 20 条并可继续加载', async () => {
+  it('默认展示最近三天的重要事件，招募结果带干员头像，可继续加载', async () => {
     const { html } = await renderRecords()
     expect(html).toContain('aria-label="记录时间"')
     const filters = html.split('aria-label="按记录类型筛选"')[1].split('</div>')[0]
@@ -223,7 +223,7 @@ describe('招募记录', () => {
     expect(html).not.toContain('无法确定是哪次招募')
     expect(html).not.toContain('未关联到开始记录')
     expect(html).not.toContain('公招位空闲')
-    expect(html).toContain('已显示 20 / 50 条')
+    expect(html).toContain('已显示 25 / 50 条')
     expect(html).toContain('加载更早的记录')
     expect(html).not.toMatch(/undefined|NaN/)
   })
@@ -328,12 +328,42 @@ describe('招募记录', () => {
     expect(new Set(days).size).toBe(days.length)
   })
 
+  it('总览记录不足三天时仅补读一页，限制首屏条数并保留更早记录', async () => {
+    const now = 1793244453
+    const rows = Array.from({ length: 150 }, (_, i) =>
+      event(150 - i, { occurred_at: now - i * 600, payload: { name: '炎熔' } })
+    )
+    const client = {
+      get: vi
+        .fn()
+        .mockResolvedValue({ data: { events: rows.slice(50).reverse(), has_more: false } })
+    }
+    const { html } = await renderRecords({
+      properties: sampleProperties({
+        overview: { generated_at: now, recent_events: rows.slice(0, 50) }
+      }),
+      client,
+      before: async (instance) => {
+        await instance.fillRecent()
+        await instance.fillRecent()
+      }
+    })
+    expect(client.get).toHaveBeenCalledTimes(1)
+    expect(client.get).toHaveBeenCalledWith(expect.stringContaining('/recruitment/events'), {
+      params: { before_id: 101, limit: 200 },
+      timeout: 15000
+    })
+    expect(html).toContain('已显示 80 / 150 条')
+    expect(html).toContain('加载更早的记录')
+  })
+
   it('加载更早的记录先展开本地缓存再请求翻页，请求失败时保留已有记录并提供重试', async () => {
     const client = { get: vi.fn().mockResolvedValue({ data: olderPage() }) }
     let loaded
     const { html } = await renderRecords({
       client,
       before: async (instance) => {
+        await instance.fillRecent()
         await instance.loadMore()
         expect(client.get).not.toHaveBeenCalled()
         await instance.loadMore()
@@ -342,7 +372,7 @@ describe('招募记录', () => {
     })
     expect(client.get).toHaveBeenCalledTimes(1)
     expect(client.get).toHaveBeenCalledWith(expect.stringContaining('/recruitment/events'), {
-      params: { before_id: 1001, limit: 50 },
+      params: { before_id: 1001, limit: 200 },
       timeout: 15000
     })
     expect(loaded.allEvents.value).toHaveLength(53 + 48)

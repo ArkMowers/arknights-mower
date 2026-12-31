@@ -532,7 +532,7 @@ function action() {
   --number-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 3%, var(--rc-panel));
 }
-.live-slot.forecast:not(.ready, .waiting) {
+.live-slot.forecast:not(.ready, .waiting, :has(.target)) {
   background: radial-gradient(
     ellipse 64% 95% at 85% 62%,
     color-mix(in srgb, var(--forecast-color) 16%, var(--rc-panel)),

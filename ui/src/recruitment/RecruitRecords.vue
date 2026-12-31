@@ -1,11 +1,23 @@
 <script setup>
-import { computed, inject, onMounted, onUnmounted, onDeactivated, ref, watch, nextTick } from 'vue'
-import { createRecruitmentEvents, mergeEvents } from './events'
+import {
+  computed,
+  inject,
+  onMounted,
+  onUnmounted,
+  onActivated,
+  onDeactivated,
+  ref,
+  watch,
+  nextTick
+} from 'vue'
+import { createRecruitmentEvents, EVENT_PAGE_SIZE, mergeEvents } from './events'
 import { recordItems, recordVisits } from './recordTimeline'
 import RecruitRecordDeck from './RecruitRecordDeck.vue'
 import './recruitRecords.css'
 
 const FIRST_PAGE = 20
+const MAX_INITIAL = 80
+const RECENT_SECONDS = 3 * 24 * 60 * 60
 const STEP = 30
 const props = defineProps({
   dark: Boolean,
@@ -20,12 +32,12 @@ const props = defineProps({
 const emit = defineEmits(['update:focus'])
 
 const axios = inject('axios', null)
-const events = axios ? createRecruitmentEvents(axios) : null
+const events = axios ? createRecruitmentEvents(axios, { limit: 200 }) : null
 // 相关记录会按类型和范围跳过其他事件，不能复用完整记录的翻页游标。
 const scoped = axios ? createRecruitmentEvents(axios, { limit: 200 }) : null
 const source = computed(() => (props.focus ? scoped : events))
 const filter = ref('important')
-const visibleLimit = ref(FIRST_PAGE)
+const visibleLimit = ref(null)
 
 const FILTERS = [
   { value: 'important', label: '重点' },
@@ -45,8 +57,18 @@ const historyBoundary = computed(() => (allEvents.value.length ? allEvents.value
 
 const single = ref(false)
 const displayItems = computed(() => recordItems(allEvents.value, filter.value, props.focus))
+const cutoff = computed(() => props.overview.generated_at - RECENT_SECONDS)
+const initialLimit = computed(() => {
+  if (props.focus || !props.overview.generated_at) return FIRST_PAGE
+  const recent = displayItems.value.filter((item) => item.row.occurred_at >= cutoff.value)
+  return Math.min(MAX_INITIAL, Math.max(FIRST_PAGE, recent.length))
+})
 const visits = computed(() =>
-  recordVisits(displayItems.value, visibleLimit.value, props.focus?.kind || filter.value)
+  recordVisits(
+    displayItems.value,
+    visibleLimit.value ?? initialLimit.value,
+    props.focus?.kind || filter.value
+  )
 )
 const shown = computed(() => visits.value.reduce((n, visit) => n + visit.entries.length, 0))
 const hiddenCount = computed(() => displayItems.value.length - shown.value)
@@ -62,7 +84,7 @@ const canLoadMore = computed(() => {
   if (hiddenCount.value > 0) return true
   if (!source.value || historyBoundary.value === null || source.value.olderExhausted.value)
     return false
-  return source.value.loaded.value || recentEvents.value.length >= 50
+  return source.value.loaded.value || recentEvents.value.length >= EVENT_PAGE_SIZE
 })
 
 const totalText = computed(() =>
@@ -92,25 +114,54 @@ watch(open, (visible) => {
   if (visible) document.addEventListener('pointerdown', outside)
   else document.removeEventListener('pointerdown', outside)
 })
+const active = ref(false)
+onActivated(() => {
+  active.value = true
+})
 onDeactivated(() => {
+  active.value = false
   open.value = false
 })
 function readFocused() {
   scoped?.reset()
   single.value = false
   open.value = false
-  visibleLimit.value = FIRST_PAGE
+  visibleLimit.value = null
   if (props.focus && canLoadMore.value && !hiddenCount.value) loadMore()
 }
-onMounted(readFocused)
+onMounted(() => {
+  readFocused()
+  active.value = true
+})
 watch(() => props.focus, readFocused)
+
+// 总览只带最近一页原始事件。仅补读一次，后续由用户按需加载。
+function fillRecent() {
+  if (!events || props.focus || !props.overview.generated_at || visibleLimit.value != null) return
+  if (
+    events.loading.value ||
+    events.loaded.value ||
+    events.olderExhausted.value ||
+    events.error.value
+  )
+    return
+  if (
+    recentEvents.value.length < EVENT_PAGE_SIZE ||
+    allEvents.value.at(-1)?.occurred_at <= cutoff.value
+  )
+    return
+  return events.loadOlder(historyBoundary.value)
+}
+watch([active, recentEvents, () => props.focus], () => {
+  if (active.value) fillRecent()
+})
 
 function selectFilter(value) {
   closeMenu()
   if (props.focus) emit('update:focus', null)
   else if (value === filter.value) return
   filter.value = value
-  visibleLimit.value = FIRST_PAGE
+  visibleLimit.value = null
 }
 
 async function loadMore() {
@@ -128,8 +179,11 @@ async function loadMore() {
     if (start != null) params.start = start
     if (end != null) params.end = end
   }
+  const nextLimit = shown.value + STEP
+  const selectedFilter = filter.value
   const loaded = await reader.loadOlder(historyBoundary.value, params)
-  if (loaded && source.value === reader) visibleLimit.value += STEP
+  if (loaded && source.value === reader && selectedFilter === filter.value)
+    visibleLimit.value = nextLimit
   return loaded
 }
 

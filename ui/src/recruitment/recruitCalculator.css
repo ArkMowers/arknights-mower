@@ -225,7 +225,9 @@
   display: grid;
   grid-template-columns: minmax(306px, 35%) minmax(0, 1fr);
   gap: 16px;
-  min-height: 606px;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
 }
 .rc-calculator .listPane {
   display: flex;
@@ -384,6 +386,7 @@
   flex-direction: column;
   gap: 15px;
   flex: 1;
+  min-height: 0;
 }
 .rc-calculator .word svg {
   width: 12px;
@@ -931,13 +934,13 @@
     transition-duration: 0s !important;
   }
 }
+.rc-calculator,
 .rc-calculator .screen {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   min-height: 0;
   overflow: clip;
-}
-.rc-calculator .split {
-  height: 690px;
-  flex: none;
 }
 .rc-calculator .selector,
 .rc-calculator .listPane {
@@ -952,6 +955,10 @@
 }
 .rc-calculator .selector .panelBody {
   min-height: 0;
+}
+.rc-calculator .selector .panelBody:not(.directory) {
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .rc-calculator .chooser > button[aria-pressed='true'],
 .rc-calculator .modes button[aria-pressed='true'] {
@@ -1248,28 +1255,15 @@
 }
 @container calcbox (max-width:719px) {
   .rc-calculator .split {
-    height: auto;
-    min-height: 0;
-    grid-template-rows: auto auto;
-  }
-  .rc-calculator .selector {
-    height: auto;
+    grid-template-rows: min(53%, 370px) minmax(0, 1fr);
   }
   .rc-calculator .selector .head {
     min-height: 50px;
-  }
-  .rc-calculator .selector .panelBody {
-    min-height: 0;
-  }
-  .rc-calculator .directory {
-    height: 333px;
   }
   .rc-calculator .directory .people {
     padding-inline: 2px;
   }
   .rc-calculator .listPane {
-    height: 645px;
-    min-height: 0;
     padding-bottom: 9px;
   }
   .rc-calculator .matchHead {
@@ -1279,11 +1273,9 @@
   .rc-calculator .matchHead .sub {
     display: block;
   }
-  .rc-calculator .selector .mainTags {
-    min-height: 162px;
-  }
   .rc-calculator .selector .tray {
-    min-height: 63px;
+    flex: none;
+    min-height: 29px;
     margin: 1px 10px 5px;
   }
   .rc-calculator .matchHead .tools {

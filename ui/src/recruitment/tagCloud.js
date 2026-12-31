@@ -1,8 +1,9 @@
 import { clamp } from './tagStatistics'
-export const frequency = (n, total) => Math.pow(Math.min(1, (n / Math.max(1, total)) * 1.85), 1.07)
+const frequency = (n, total) => Math.pow(Math.min(1, (n / Math.max(1, total)) * 1.85), 1.07)
 export function arrangeCloud(W, H, rows, total, coarse) {
   const wide = W / H > 1.15
   const area = Math.sqrt(W * H)
+  const touchSize = coarse ? Math.min(44, (area * 0.55) / Math.sqrt(Math.max(1, rows.length))) : 0
   const low = clamp(area * 0.026, 14, 17)
   const high = Math.min(W * 0.156, area * 0.126, 82)
   const gapX = clamp(W * 0.018, 9, 20),
@@ -35,8 +36,8 @@ export function arrangeCloud(W, H, rows, total, coarse) {
   function pack(scale, spacer) {
     const all = fixed.map((word) => {
       const font = Math.round(10 * (low + (high - low) * word.score * scale)) / 10
-      const w = Math.max(coarse ? 44 : 0, Math.ceil(word.tag.length * font + gapX * spacer))
-      const h = Math.max(coarse ? 44 : 0, Math.ceil(font * 1.145 + gapY * spacer))
+      const w = Math.max(touchSize, Math.ceil(word.tag.length * font + gapX * spacer))
+      const h = Math.max(touchSize, Math.ceil(font * 1.145 + gapY * spacer))
       return { ...word, font, w, h }
     })
     all.sort((a, b) => (a.index < 4 || b.index < 4 ? a.index - b.index : b.w * b.h - a.w * a.h))
@@ -79,41 +80,4 @@ export function arrangeCloud(W, H, rows, total, coarse) {
     if (result) return result
   }
   return []
-}
-export const wrap = (n, p) => n - Math.floor(n / p + 0.5) * p
-export function textPositions(rows, total) {
-  const boxes = []
-  const plan = [
-    [0, 4, 26, 8, 10],
-    [1, 5, 24, 14],
-    [2, 7, 25, 6],
-    [3, 9, 20, 18],
-    [11, 12, 23, 15],
-    [19, 28, 13, 27],
-    [16, 22, 21, 17]
-  ]
-  for (let i = 29; i < rows.length; i++) plan[i % 7].push(i)
-  const strips = plan.map((r) => r.filter((i) => i < rows.length))
-  for (const row of strips) {
-    while (row.length < Math.floor(rows.length / 7)) {
-      const other = strips.reduce((a, b) => (a.length >= b.length ? a : b))
-      row.push(other.pop())
-    }
-  }
-  strips.forEach((r, j) => {
-    if (!r.length) return
-    const y = [0, -1, 1, -2, 2, -3, 3][j]
-    const weight = r.map((i) => {
-      const n = rows[i].tag.length
-      return n * (0.4 + 0.6 * frequency(rows[i].n, total)) + 0.5
-    })
-    const sum = weight.reduce((a, b) => a + b, 0)
-    let pos = [0, -0.45, 0.57, 0.17, -0.31, 0.53, -0.2][j] - (2 * weight[0]) / sum
-    r.forEach((i, k) => {
-      const w = (4 * weight[k]) / sum
-      boxes[i] = { x: pos + w / 2, y, w }
-      pos += w
-    })
-  })
-  return boxes
 }

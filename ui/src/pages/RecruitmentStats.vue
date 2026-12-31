@@ -499,7 +499,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="rc-page">
+  <div class="rc-page" :class="{ 'rc-fitted': view === 'records' || view === 'calculator' }">
     <div ref="inner" class="rc-inner">
       <header
         v-if="view !== 'insights'"

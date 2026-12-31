@@ -37,7 +37,7 @@ export function attachPages(main, pages, key, select, position) {
     marks = [...deck.querySelectorAll('.rh-rail button')]
   const rail = deck.querySelector('.rh-rail')
   const count = Math.min(5, items.length)
-  let first = 0
+  let first = Math.min(position?.first ?? 0, items.length - count)
   const edges = rail
     ? [-2, -1, count, count + 1].map((y) => {
         const edge = document.createElement('i')
@@ -71,11 +71,9 @@ export function attachPages(main, pages, key, select, position) {
     current = i
     select(pages[i].key)
     const previous = first
-    if (i < first || i >= first + count)
-      first = Math.min(items.length - count, Math.floor(i / count) * count)
+    // 选中项越过可见边缘时只滚动超出的距离。
+    first = Math.max(i - count + 1, Math.min(first, i))
     if (rail) {
-      rail.classList.toggle('paged', previous !== first)
-      rail.style.setProperty('--from', previous < first ? '-13px' : '13px')
       rail.style.setProperty('--tick', i - first)
       for (const { edge, y } of edges) edge.classList.toggle('empty', !items[first + y])
     }
@@ -85,6 +83,15 @@ export function attachPages(main, pages, key, select, position) {
       if (marks[j]) {
         marks[j].hidden = j < first || j >= first + count
         marks[j].setAttribute('aria-current', String(j === i))
+        if (notify && !reduced.matches && previous !== first && !marks[j].hidden && j !== i) {
+          marks[j].animate(
+            [
+              { transform: `translateY(${Math.sign(first - previous) * 18}px)`, opacity: 0.4 },
+              { transform: 'none', opacity: 1 }
+            ],
+            { duration: glide, easing: 'ease-out' }
+          )
+        }
       }
     })
     for (const tab of tabs) {
@@ -180,69 +187,75 @@ export function attachPages(main, pages, key, select, position) {
   const offset = position?.key === pages[current].key ? position.offset : 0
   scroller.scrollTop = items[current].offsetTop + offset
   if (position && main.querySelector('aside')) main.querySelector('aside').scrollTop = position.side
-  scroller.addEventListener('scroll', track, { passive: true, signal })
-  deck.addEventListener(
-    'pointermove',
-    (e) =>
-      deck.classList.toggle(
-        'near',
-        e.pointerType !== 'touch' && deck.getBoundingClientRect().right - e.clientX < 56
-      ),
-    { signal }
-  )
-  deck.addEventListener('pointerleave', () => deck.classList.remove('near'), { signal })
-  deck.addEventListener(
-    'wheel',
-    (e) => {
-      if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
-      const step =
-        e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? scroller.clientHeight : 1)
-      const gap = e.timeStamp - last,
-        dir = Math.sign(step)
-      const notch = Math.abs(step) >= 40 && gap > 36 && Math.abs(step) >= Math.abs(prevStep) * 0.95
-      if (
-        gap > 108 ||
-        dir !== Math.sign(prevStep) ||
-        notch ||
-        (e.timeStamp - lastFlip > 165 && Math.abs(step) > Math.abs(prevStep) + 4)
-      ) {
-        delta = 0
-        locked = false
-      }
-      last = e.timeStamp
-      prevStep = step
-      if (locked) {
-        e.preventDefault()
-        return
-      }
-      const item = items[current]
-      const within = scroller.scrollTop - item.offsetTop
-      const room = dir === 1 ? item.offsetHeight - scroller.clientHeight - within : within
-      if (room > (dir === 1 ? 14 : 1)) {
-        if (Math.abs(step) >= room) {
-          e.preventDefault()
-          scroller.scrollTop += dir * room
-          delta = step
-          locked = true
-          lastFlip = e.timeStamp
+  if (rail) {
+    scroller.addEventListener('scroll', track, { passive: true, signal })
+    deck.addEventListener(
+      'pointermove',
+      (e) =>
+        deck.classList.toggle(
+          'near',
+          e.pointerType !== 'touch' && deck.getBoundingClientRect().right - e.clientX < 56
+        ),
+      { signal }
+    )
+    deck.addEventListener('pointerleave', () => deck.classList.remove('near'), { signal })
+    deck.addEventListener(
+      'wheel',
+      (e) => {
+        if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+        const step =
+          e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? scroller.clientHeight : 1)
+        const gap = e.timeStamp - last,
+          dir = Math.sign(step)
+        const notch =
+          Math.abs(step) >= 40 && gap > 36 && Math.abs(step) >= Math.abs(prevStep) * 0.95
+        if (
+          gap > 108 ||
+          dir !== Math.sign(prevStep) ||
+          notch ||
+          (e.timeStamp - lastFlip > 165 && Math.abs(step) > Math.abs(prevStep) + 4)
+        ) {
+          delta = 0
+          locked = false
         }
-        return
-      }
-      if (!items[current + dir]) return
-      e.preventDefault()
-      delta += step
-      if (Math.abs(delta) < 6) return
-      locked = true
-      lastFlip = e.timeStamp
-      go(current + dir, dir === -1)
-    },
-    { passive: false, signal }
-  )
+        last = e.timeStamp
+        prevStep = step
+        if (locked) {
+          e.preventDefault()
+          return
+        }
+        const item = items[current]
+        const onRail = rail?.contains(e.target)
+        if (onRail) e.preventDefault()
+        const within = scroller.scrollTop - item.offsetTop
+        const room = dir === 1 ? item.offsetHeight - scroller.clientHeight - within : within
+        if (!onRail && room > (dir === 1 ? 14 : 1)) {
+          if (Math.abs(step) >= room) {
+            e.preventDefault()
+            scroller.scrollTop += dir * room
+            delta = step
+            locked = true
+            lastFlip = e.timeStamp
+          }
+          return
+        }
+        if (!items[current + dir]) return
+        e.preventDefault()
+        delta += step
+        if (Math.abs(delta) < 6) return
+        locked = true
+        lastFlip = e.timeStamp
+        go(current + dir, !onRail && dir === -1)
+      },
+      { passive: false, signal }
+    )
+  }
   return {
     go,
     position() {
       return {
         key: pages[current].key,
+        first,
         offset: Math.max(0, scroller.scrollTop - items[current].offsetTop),
         side: main.querySelector('aside')?.scrollTop || 0
       }

@@ -106,6 +106,19 @@ html[data-window-shell-theme='dark'] :is(.rc-page, .rc-drawer) {
   max-width: 1340px;
   margin: 0 auto;
 }
+
+.rc-page.rc-fitted {
+  padding-bottom: clamp(12px, 2.4vh, 24px);
+}
+
+.rc-page.rc-fitted,
+.rc-fitted .rc-inner {
+  height: 100%;
+}
+
+.rc-fitted .report-heading {
+  flex: none;
+}
 .rc-calculator-motion {
   position: absolute;
   inset: 0;

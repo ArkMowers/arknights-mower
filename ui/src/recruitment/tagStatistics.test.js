@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { tagDays, readings, tagRows, tagGroups } from './tagStatistics'
 import { axesFor, tracePath, columns } from './tagPlot'
-import { arrangeCloud, textPositions } from './tagCloud'
+import { arrangeCloud } from './tagCloud'
 import { KNOWN_TAGS } from './tags'
 
 describe('公招标签趋势', () => {
@@ -70,12 +70,14 @@ describe('公招标签趋势', () => {
       ['词缀', 16]
     ])
     expect(tagRows({ tags: [] }).every((row) => row.n === 0)).toBe(true)
-    expect(textPositions(rows, 100)).toHaveLength(rows.length)
     for (const [w, h] of [
+      [268, 358],
+      [330, 360],
+      [514, 360],
       [690, 320],
       [1100, 350]
     ]) {
-      const boxes = arrangeCloud(w, h, rows, 90, false)
+      const boxes = arrangeCloud(w, h, rows, 90, w < 600)
       expect(boxes).toHaveLength(29)
       expect(boxes.find((b) => b.n === 29).font).toBeGreaterThan(boxes.find((b) => b.n === 1).font)
       for (const [i, b] of boxes.entries()) {
