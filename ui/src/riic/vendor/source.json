@@ -526,8 +526,8 @@
       "reason": "Import this scheduler module or focused regression from calculator 32b9f0473b55f85a2f6b3e178a8c1993fefba67a for backup shift intent and recovery continuity. Verify explicit backup staffing preserves required departure during correction and complete shift projection; ordinary staffing still permits group recall, and repeated previews preserve actual occupancy and task deadlines. Verify required departures survive complete-cycle correction, task coalescing and changes to effective explicit staffing. Verify an effective explicit backup working assignment can still supersede an ordinary departure request."
     },
     "scheduler/mowerGroupTransitionLifecycle.spec.ts": {
-      "sha256": "1a57c6e836e6844c532e050f8d5a3086a2c2ea4b68a8cb41e8501356c884f68a",
-      "reason": "Import this scheduler module or focused regression from calculator 32b9f0473b55f85a2f6b3e178a8c1993fefba67a for backup shift intent and recovery continuity. Verify a real simultaneous shared-cover conflict retains its original plan and receives the resource-wait category."
+      "sha256": "df7553ebc5a93f75a513d06bced1d9b260ea241a4416c554f4f159be40db9e0e",
+      "reason": "Import this scheduler module or focused regression from calculator 32b9f0473b55f85a2f6b3e178a8c1993fefba67a for backup shift intent and recovery continuity. Verify a real simultaneous shared-cover conflict retains its original plan and receives the resource-wait category. Check the retained preview failure independently of whether the TypeScript transform emits uninitialized fields."
     },
     "scheduler/mowerPreviewRecoveryWait.spec.ts": {
       "sha256": "c87cbcce3640b12b3bfaf6f643a951b73c58a62e4c6a3f59073d9f085dd4457b",
