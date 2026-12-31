@@ -362,6 +362,8 @@ def test_started_shop_continuation_keeps_time_during_new_flow_exclusion(
         "sold_elsewhere",
         "previous_day",
         "unread_name",
+        "recovered_name",
+        "recovered_name_and_renewal",
     ],
 )
 def test_periodic_shop_rechecks_unconfirmed_purchase_against_current_stock(
@@ -372,6 +374,9 @@ def test_periodic_shop_rechecks_unconfirmed_purchase_against_current_stock(
     task = SchedulerTask(time=at, task_type=TaskTypes.CLUE)
     catalog = [{"name": "赤金", "price": 100, "discount": 50} for _ in range(10)]
     catalog[4] = {"name": "酮凝集", "price": 120, "discount": 50}
+    if change in ("recovered_name", "recovered_name_and_renewal"):
+        # 旧版本可能保留价格可读、商品名称缺失的货架。
+        catalog[3]["name"] = None
     reward = {
         "kind": "purchase",
         "dismissed": change == "dismissed",
@@ -416,7 +421,10 @@ def test_periodic_shop_rechecks_unconfirmed_purchase_against_current_stock(
     state.now += timedelta(hours=2)
     if change in ("clock", "renewed", "sold_elsewhere", "unread_name"):
         observation["game_day"] = "2026-10-31"
-    if change == "renewed":
+    if change in ("recovered_name", "recovered_name_and_renewal"):
+        observation["game_day"] = "2026-10-31"
+        observation["products"][3]["name"] = "赤金"
+    if change in ("renewed", "recovered_name_and_renewal"):
         observation["products"][4]["name"] = "龙门币"
     elif change == "previous_day":
         observation["game_day"] = "2026-10-29"
@@ -447,7 +455,7 @@ def test_periodic_shop_rechecks_unconfirmed_purchase_against_current_stock(
     run.assert_not_called()
     scheduler.task = None
     assert scheduler._resume_queued_clue_shop()
-    if change in ("credit", "renewed"):
+    if change in ("credit", "renewed", "recovered_name_and_renewal"):
         run.assert_called_once_with(on_demand=True)
         assert scheduler.tasks == []
         assert not scheduler._resume_queued_clue_shop()

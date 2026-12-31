@@ -156,9 +156,10 @@ class CreditShop(SceneGraphSolver):
             return False
         current = cls._catalog(products)
         if day > previous_day:
-            # 仅有其他商品售罄不能证明货架已换新。
+            # 其他商品售罄或补全旧记录中缺失的名称都不能证明货架已换新。
             return any(
-                new is not None and new != old for new, old in zip(current, catalog)
+                new is not None and (old is None or (old.get("name") and new != old))
+                for new, old in zip(current, catalog)
             )
         return (
             day == previous_day
@@ -384,6 +385,8 @@ class CreditShop(SceneGraphSolver):
                 if min_val < score:
                     score = min_val
                     item_name = name
+            if item_name is None:
+                return False
             if item_name == "技巧概要":
                 volume = self.number(sa(((252, 14), (270, 40)), pos))
                 if volume not in (1, 2):

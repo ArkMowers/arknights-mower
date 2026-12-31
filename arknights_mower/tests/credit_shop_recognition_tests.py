@@ -234,6 +234,26 @@ def test_ready_shop_frame_keeps_full_prices_and_can_purchase(shopping):
     shopping.tap.assert_called_once_with(((25, 222), (377, 576)))
 
 
+@pytest.mark.parametrize("by_value,on_demand", POLICIES)
+def test_unreadable_name_does_not_bypass_the_blacklist(shopping, by_value, on_demand):
+    image = cv2.imread(
+        str(FIXTURES / "shop_ready_20261031_071521.jpg"), cv2.IMREAD_GRAYSCALE
+    )
+    shopping.recog.gray = image
+    assert shopping.product_info()
+    assert shopping.products[0]["name"] == "糖"
+    config.conf.maa_mall_blacklist = "糖"
+    config.conf.credit_shop_by_value = by_value
+    shopping.on_demand = on_demand
+    image[233:267, 85:345] = 0
+
+    with pytest.raises(CreditShopIncomplete):
+        shopping.transition()
+
+    assert shopping.products == []
+    assert_no_purchase_or_recovery(shopping)
+
+
 def skill_book_card(solver, monkeypatch):
     image = np.full((1080, 1920), 255, dtype=np.uint8)
     image[252, 55] = 0
