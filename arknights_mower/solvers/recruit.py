@@ -828,6 +828,7 @@ class RecruitSolver(SceneGraphSolver):
             if self.recruit_index not in self.tags.keys() or self.refresh:
                 self._tag_observations = None
                 tmp_tags = self.get_recruit_tag()
+                self.refresh = False
                 if not tmp_tags or len(tmp_tags) != 5:
                     self._record(
                         "recognition_failed",
@@ -852,7 +853,6 @@ class RecruitSolver(SceneGraphSolver):
                 )
                 if tag_group_id:
                     self._tag_group_ids[self.recruit_index] = tag_group_id
-                self.refresh = False
                 logger.debug(
                     "%s号招募位：标签坐标：%s",
                     self.recruit_index,
