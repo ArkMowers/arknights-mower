@@ -22,6 +22,15 @@ const render = (props = {}) =>
 
 const clean = (html) => html.replace(/ data-v-\w+/g, '')
 
+it('手动招募已点击时只提供更新状态', async () => {
+  const html = await render({
+    items: [sampleItem({ status: 'queued', status_detail: 'starting', selected_tags: ['输出'] })]
+  })
+  expect(html).toContain('更新状态')
+  expect(html).not.toContain('请求立即招募')
+  expect(html).not.toContain('取消招募请求')
+})
+
 function candidate(index, stars = 6) {
   return { char_id: 'char_' + index, name: '候选' + index, stars }
 }

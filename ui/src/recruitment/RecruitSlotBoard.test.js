@@ -240,6 +240,29 @@ describe('公招位', () => {
     expect(choices).toEqual([{ id: 7, tags: ['爆发'], minutes: 230 }])
   })
 
+  it('等待游戏确认手动招募时收起撤回和追加加急入口', async () => {
+    const html = clean(
+      await renderToString(
+        createSSRApp(RecruitCommandBar, {
+          overview: { slots: [] },
+          manualItems: [
+            {
+              id: 7,
+              slot: 2,
+              status: 'queued',
+              status_detail: 'starting',
+              selected_tags: ['爆发'],
+              duration_minutes: 230
+            }
+          ]
+        })
+      )
+    )
+    expect(html).toContain('Mower 执行中')
+    expect(html).not.toContain('取消招募请求')
+    expect(html).not.toContain('追加加急许可')
+  })
+
   it('等待执行时保留已选标签和潜能，并提供追加加急与取消招募的独立入口', async () => {
     const html = clean(
       await renderToString(

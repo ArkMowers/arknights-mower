@@ -211,6 +211,8 @@ def submit(data):
         active, entries = _active(db, key), _manual(db, key)
         parent = next((a for a in active if a["slot"] == slot), None)
         entry = next((x for x in entries if x["slot"] == slot), None)
+        if entry and entry["status_detail"] == "starting":
+            raise Conflict("正在确认招募是否开始，请更新公招位后重试")
         if _stock(db, key, active, entries).get(action, {}).get("count") == 0:
             raise Conflict("许可不足，请核对仓库库存")
         if parent or "parent_id" in data:
@@ -310,6 +312,12 @@ def restore_pending(scheduler):
         db.execute(
             "UPDATE recruitment_action SET status='failed',error=?,updated_at=? WHERE status='running'",
             ("上次执行中断，请核对公招位", time()),
+        )
+        # 上次进程已退出。手动选择仍需按原规则核对空位和全部标签。
+        db.execute(
+            "UPDATE recruitment_manual_selection SET status_detail=NULL,updated_at=? "
+            "WHERE status='queued' AND status_detail='starting'",
+            (time(),),
         )
         db.commit()
     if (waiting() or manual.get_queued_for_slots()) and not any(

@@ -184,11 +184,13 @@ export function createRecruitmentManual(axios) {
       if (!disposed && operation === sequence) {
         const status = cause?.response?.status
         actionError.value =
-          status === 404 || status === 409
-            ? '这组标签已失效，请重新读取公招数据。'
-            : status === 400
-              ? '无法提交这组标签，请重新选择。'
-              : failure
+          status === 409
+            ? '该请求正在执行或已结束，请重新读取公招数据。'
+            : status === 404
+              ? '这组标签已失效，请重新读取公招数据。'
+              : status === 400
+                ? '无法提交这组标签，请重新选择。'
+                : failure
       }
       return null
     } finally {

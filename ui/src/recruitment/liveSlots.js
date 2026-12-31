@@ -54,6 +54,7 @@ export function currentSlots(overview, manualItems) {
 export function liveState(row, preview, now, failure) {
   const timing = slotTiming(row.source, now)
   const queued = row.status === 'queued' || !!preview?.hire
+  const executing = !!preview?.running || row.pending?.status_detail === 'starting'
   const expired = row.status === 'recruiting' && timing.remaining === 0 && !preview?.rush
   const running = row.status === 'recruiting' && timing.remaining > 0
   const unresolved = failure && !(row.source.observed_at > failure.updated_at)
@@ -91,6 +92,7 @@ export function liveState(row, preview, now, failure) {
     status: unconfirmed ? 'unknown' : estimated ? 'completed' : row.status,
     issue,
     queued,
+    executing,
     canStart,
     rare:
       canStart || (needsCheck && row.status === 'available')
@@ -98,7 +100,7 @@ export function liveState(row, preview, now, failure) {
         : undefined,
     needsCheck,
     canCheck: !preview && !queued,
-    canRush: (queued || running) && !preview?.rush && !preview?.running && !preview?.check,
+    canRush: (queued || running) && !preview?.rush && !executing && !preview?.check,
     preview,
     selected,
     minutes,

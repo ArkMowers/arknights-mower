@@ -30,7 +30,7 @@ class ManualSelectionNotFound(LookupError):
 
 
 class ManualSelectionConflict(Exception):
-    """手动处理记录已经结束，不能再执行该操作。"""
+    """手动处理记录正在执行或已结束，不能再执行该操作。"""
 
 
 def _tag(value, label):
@@ -355,12 +355,52 @@ def get_queued_for_slot(slot):
 
 
 def _check_slot_action(connection, raw):
-    if connection.execute(
-        "SELECT 1 FROM recruitment_action WHERE slot=? AND binding_id IS ? "
-        "AND status IN ('queued','running')",
-        (raw["slot"], raw["account_binding_id"]),
-    ).fetchone():
+    if (
+        raw["status_detail"] == "starting"
+        or connection.execute(
+            "SELECT 1 FROM recruitment_action WHERE slot=? AND binding_id IS ? "
+            "AND status IN ('queued','running')",
+            (raw["slot"], raw["account_binding_id"]),
+        ).fetchone()
+    ):
         raise ManualSelectionConflict("该公招位正在处理其他操作")
+
+
+def claim_start(entry_id, slot, tags, minutes):
+    """画面核对完毕后原子认领本次选法，提交事务后才能点击。"""
+    with record._conn() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        raw = _raw(connection, entry_id)
+        if (
+            not raw
+            or raw["slot"] != slot
+            or raw["status"] != "queued"
+            or not _binding_matches(raw, _read_binding(connection))
+            or raw["duration_minutes"] != minutes
+            or set(json.loads(raw["selected_tags_json"])) != set(tags)
+        ):
+            return False
+        try:
+            _check_slot_action(connection, raw)
+        except ManualSelectionConflict:
+            return False
+        connection.execute(
+            "UPDATE recruitment_manual_selection SET status_detail='starting',updated_at=? WHERE id=?",
+            (time(), entry_id),
+        )
+        connection.commit()
+        return True
+
+
+def release_start(entry_id):
+    """未确认开始时保留排队选择，允许用户重新选择或撤回。"""
+    with record._conn() as connection:
+        connection.execute(
+            "UPDATE recruitment_manual_selection SET status_detail=NULL,updated_at=? "
+            "WHERE id=? AND status='queued' AND status_detail='starting'",
+            (time(), entry_id),
+        )
+        connection.commit()
 
 
 def choose(entry_id, tags, *, minutes=None, clock=time):

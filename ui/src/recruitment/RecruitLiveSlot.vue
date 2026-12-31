@@ -139,7 +139,7 @@ const stateKey = computed(() => {
 })
 const caption = computed(() => {
   const row = props.row
-  if (row.preview?.running) return 'Mower 执行中'
+  if (row.executing) return 'Mower 执行中'
   if (row.preview || row.queued) return '等待 Mower 执行'
   if (row.estimated) return shortTime(row.timing.finish)
   if (running.value) {
@@ -352,7 +352,7 @@ function action() {
                 <img :src="itemIconUrl('加急许可')" alt="" draggable="false" />
               </button>
               <button
-                v-if="waiting && !row.preview?.running"
+                v-if="waiting && !row.executing"
                 type="button"
                 class="undo"
                 :aria-label="undoLabel"

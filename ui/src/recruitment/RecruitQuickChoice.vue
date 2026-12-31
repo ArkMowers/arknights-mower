@@ -79,7 +79,7 @@ const operators = computed(() => {
 const status = computed(() => {
   const { status, preview, timing, queued } = props.row
   if (preview?.activity) return [preview.activity.detail, preview.activity.title]
-  const progress = preview?.running ? 'Mower 执行中' : '等待 Mower 执行'
+  const progress = props.row.executing ? 'Mower 执行中' : '等待 Mower 执行'
   if (preview?.check) return [progress, '检查公招位']
   if (preview?.refresh) return [progress, '刷新标签']
   if (preview?.rush) return [progress, '立即完成']
@@ -97,7 +97,7 @@ const status = computed(() => {
 })
 const detailAction = computed(() => {
   const { preview, status } = props.row
-  if (preview?.running) return null
+  if (props.row.executing) return null
   if (preview?.check) return { name: '撤回检查', event: 'undo' }
   if (preview)
     return {

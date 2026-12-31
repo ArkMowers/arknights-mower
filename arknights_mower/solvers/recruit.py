@@ -128,6 +128,7 @@ class RecruitSolver(SceneGraphSolver):
         self.ticket_number = None
         self._tag_observations = None
         self._refresh_requested_slot = None
+        self._collecting_action_slot = None
         self._tag_group_ids = {}
         self._manual_entries = {}
         self._manual_start_requested = set()
@@ -161,12 +162,19 @@ class RecruitSolver(SceneGraphSolver):
         from arknights_mower.solvers.recruit_actions import run_actions
 
         self._action_slots = run_actions(self)
+        # 收取结果尚未离开画面时，不能把该页交给从 1 号位开始的普通公招。
+        if self._collecting_action_slot is not None:
+            if self.scene() != Scene.RECRUIT_MAIN:
+                return False
+            self._collecting_action_slot = None
         self.recruit_index = 1
         self._load_manual_entries()
+        return True
 
     def run_actions(self):
         """只处理明确提交的操作和手动选择。撤回后不启动普通公招。"""
-        self._prepare_actions()
+        if not self._prepare_actions():
+            return
         queued = {
             slot
             for slot, entry in self._manual_entries.items()
@@ -191,12 +199,14 @@ class RecruitSolver(SceneGraphSolver):
             unfinished = "stopped"
             raise
         finally:
+            for slot in tuple(self._manual_started_set()):
+                self._release_manual_start(slot)
             self._finish_slot_log(unfinished)
 
     def run(self):
         self.add_recruit_param()
-        self._prepare_actions()
-        self._run_slots()
+        if self._prepare_actions():
+            self._run_slots()
         logger.debug("本轮公招领取结果：%s", self.result_agent)
         recruit_results = {}
         if self.agent_choose:
@@ -504,6 +514,14 @@ class RecruitSolver(SceneGraphSolver):
         }
         logger.info("%s 号位准备使用手动选择的标签 %s", slot, selected)
 
+    def _release_manual_start(self, slot):
+        if slot not in self._manual_started_set():
+            return
+        self._manual_started_set().discard(slot)
+        choice = self.agent_choose.get(slot)
+        if choice and not choice.get("action"):
+            self._manual_call("release_start", choice["manual_entry_id"])
+
     def _manual_applied(self, slot):
         choice = self.agent_choose.get(slot) or {}
         entry_id = choice.get("manual_entry_id")
@@ -511,7 +529,10 @@ class RecruitSolver(SceneGraphSolver):
             return
         self._manual_started_set().discard(slot)
         self._manual_entries_map().pop(slot, None)
-        self._manual_call("mark_applied", entry_id)
+        if self._manual_call("mark_applied", entry_id) is None and not choice.get(
+            "action"
+        ):
+            self._manual_call("release_start", entry_id)
         logger.info("%s 号位已按所选标签开始招募", slot)
 
     def _manual_no_permit(self, slot):
@@ -583,6 +604,8 @@ class RecruitSolver(SceneGraphSolver):
             parent = None
         with log_parent_context(parent):
             finished = self._transition()
+        if self.recruit_index != slot or finished:
+            self._release_manual_start(slot)
         # 主界面可能先跳过未提交的招募位，再为目标位开启检查。
         active = getattr(self, "_slot_log_parent", None)
         if active is not None and active["slot"] != self.recruit_index:
@@ -889,18 +912,12 @@ class RecruitSolver(SceneGraphSolver):
                     self.choose_time(now_time[0], recruit_time[0], mode="hour")
                     return
 
-                if not self._manual_choice_valid_for_start(self.recruit_index):
-                    self.recruit_index = self.recruit_index + 1
-                    self.back()
-                    return
-
                 if action:
                     from arknights_mower.utils.recruitment_actions import (
                         Conflict,
                         check_running,
                     )
 
-                    check_running(action)
                 if action or manual:
                     for tag, pos in tags.items():
                         h, w, _ = tag_template[tag].shape
@@ -916,6 +933,25 @@ class RecruitSolver(SceneGraphSolver):
                             self.recruit_index += 1
                             self.back()
                             return
+                if action:
+                    # 追加加急的手动选择已由操作队列认领。
+                    check_running(action)
+                elif manual and not self._manual_call(
+                    "claim_start",
+                    choice["manual_entry_id"],
+                    self.recruit_index,
+                    choose,
+                    recruit_time_choose,
+                ):
+                    logger.warning(
+                        "%s 号位手动选择已变化或暂不可用，本次跳过", self.recruit_index
+                    )
+                    self._forget_manual_choice(self.recruit_index)
+                    self.recruit_index += 1
+                    self.back()
+                    return
+                if manual:
+                    self._manual_started_set().add(self.recruit_index)
                 self._record(
                     "request_start",
                     self.recruit_index,
@@ -926,8 +962,6 @@ class RecruitSolver(SceneGraphSolver):
                     permit_count=self.ticket_number,
                     automatic=not action and not manual,
                 )
-                if manual:
-                    self._manual_started_set().add(self.recruit_index)
                 if action:
                     action["attempted"] = True
                 self.tap_element("recruit/start_recruit")

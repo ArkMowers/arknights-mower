@@ -411,7 +411,7 @@ def choose_manual_selection():
     except recruitment_manual.ManualSelectionNotFound:
         return {"error": "公招手动处理记录不存在或不属于当前账号"}, 404
     except recruitment_manual.ManualSelectionConflict:
-        return {"error": "该公招手动处理已经结束，请刷新后重试"}, 409
+        return {"error": "该公招请求正在执行或已结束，无法改选，请更新公招位"}, 409
     except ValueError as exc:
         return {"error": str(exc)}, 400
     except (OSError, sqlite3.Error):
@@ -431,7 +431,7 @@ def cancel_manual_selection(entry_id):
     except recruitment_manual.ManualSelectionNotFound:
         return {"error": "公招手动处理记录不存在或不属于当前账号"}, 404
     except recruitment_manual.ManualSelectionConflict:
-        return {"error": "该公招手动处理已经结束，无法忽略"}, 409
+        return {"error": "该公招请求正在执行或已结束，无法撤回，请更新公招位"}, 409
     except ValueError as exc:
         return {"error": str(exc)}, 400
     except (OSError, sqlite3.Error):

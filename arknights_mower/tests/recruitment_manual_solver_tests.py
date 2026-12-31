@@ -6,12 +6,14 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from flask import Flask
 
 from arknights_mower.solvers import record, recruit
 from arknights_mower.utils import recruitment_actions as actions
 from arknights_mower.utils import recruitment_manual as manual
 from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.recruitment_record import RecruitmentRecorder, query_events
+from arknights_mower.views import recruitment
 
 TAG_NAMES = ["近卫干员", "医疗干员", "爆发", "生存", "元素"]
 
@@ -608,6 +610,127 @@ def test_changed_selection_before_tag_page_uses_latest(income_db, monkeypatch):
     assert started[0]["payload"]["selected_tags"] == ["生存"]
     assert started[0]["payload"]["expected_star"] == 4
     assert stored(entry["id"])["status"] == "applied"
+
+
+@pytest.mark.parametrize("edit", ["cancel", "tags", "minutes"])
+def test_edit_during_final_screen_check_prevents_manual_start(income_db, edit):
+    entry = dual_choice_entry()
+    solver = make_solver()
+    prepare_tag_page(solver)
+    original = solver.tag_not_choosed.side_effect
+
+    def compare(image):
+        if TAG_NAMES[image[0, 0, 0]] == "元素":
+            if edit == "cancel":
+                manual.cancel(entry["id"])
+            elif edit == "tags":
+                manual.choose(entry["id"], ["生存"])
+            else:
+                manual.choose(entry["id"], ["爆发"], minutes=230)
+        return original(image)
+
+    solver.tag_not_choosed.side_effect = compare
+    solver.transition()
+    solver.tap_element.assert_not_called()
+    solver.back.assert_called_once_with()
+    assert events("start_requested") == []
+    assert stored(entry["id"])["status"] == (
+        "cancelled" if edit == "cancel" else "queued"
+    )
+
+
+def test_manual_start_blocks_changes_until_confirmation(income_db, monkeypatch):
+    entry = dual_choice_entry()
+    with record._conn() as db:
+        db.execute("INSERT INTO inventory VALUES ('招聘许可',3)")
+        db.commit()
+    app = Flask(__name__)
+    app.token = "start-test"
+    app.register_blueprint(recruitment.recruitment_bp)
+    web = app.test_client()
+    headers = {"token": app.token}
+    schedule = Mock(return_value=True)
+    monkeypatch.setattr(recruitment, "_schedule_recruit", schedule)
+    solver = make_solver()
+    prepare_tag_page(solver)
+    changes = []
+
+    def attempt_edit(*_):
+        changes.append(
+            web.delete(
+                f"/recruitment/manual/{entry['id']}", headers=headers
+            ).status_code
+        )
+        changes.append(
+            web.post(
+                "/recruitment/manual",
+                headers=headers,
+                json={"id": entry["id"], "tags": ["生存"]},
+            ).status_code
+        )
+        return True
+
+    solver.tap_element.side_effect = attempt_edit
+    solver.wait_for_scene_stable.side_effect = attempt_edit
+    solver.transition()
+    assert changes == [409, 409, 409, 409]
+    schedule.assert_not_called()
+    solver.tap_element.assert_called_once_with("recruit/start_recruit")
+    assert stored(entry["id"])["status"] == "applied"
+    assert events("start_requested")[0]["payload"]["selected_tags"] == ["爆发"]
+    assert len(events("start_confirmed")) == 1
+    assert actions.snapshot()["stock"]["hire"]["count"] == 2
+
+
+def test_unstable_start_reserves_until_next_observation(income_db):
+    entry = queued_entry()
+    solver = make_solver()
+    prepare_tag_page(solver)
+    solver.wait_for_scene_stable.return_value = False
+    solver.transition()
+    with pytest.raises(manual.ManualSelectionConflict):
+        manual.cancel(entry["id"])
+    solver.scene.return_value = Scene.RECRUIT_MAIN
+    solver._observe_refresh_stock = Mock()
+    solver.find = Mock(return_value=None)
+    solver.transition()
+    assert manual.cancel(entry["id"])["status"] == "cancelled"
+    solver.tap_element.assert_called_once()
+
+
+def test_interrupted_start_releases_claim_and_rechecks_slot_after_restart(income_db):
+    entry = queued_entry()
+    solver = make_solver()
+    prepare_tag_page(solver)
+    solver.wait_for_scene_stable.return_value = False
+    solver.transition()
+    assert manual.get_queued_for_slot(1)["status_detail"] == "starting"
+    actions.restore_pending(SimpleNamespace(tasks=[]))
+    assert manual.get_queued_for_slot(1)["status_detail"] is None
+    later = make_solver(run_id="resumed")
+    later.scene = Mock(return_value=Scene.RECRUIT_MAIN)
+    later.scene_graph_navigation = Mock()
+    later.check_current_focus = Mock()
+    later.recog.update = Mock()
+    later._observe_refresh_stock = Mock()
+    later._observe_recruiting_slot = Mock()
+    later.run_actions()
+    later.tap.assert_not_called()
+    later.tap_element.assert_not_called()
+    assert stored(entry["id"])["status"] == "stale"
+
+
+def test_start_claim_failure_never_clicks(income_db, monkeypatch):
+    entry = queued_entry()
+    solver = make_solver()
+    prepare_tag_page(solver)
+    monkeypatch.setattr(
+        manual, "claim_start", Mock(side_effect=sqlite3.OperationalError("locked"))
+    )
+    solver.transition()
+    solver.tap_element.assert_not_called()
+    assert not events("start_requested")
+    assert manual.cancel(entry["id"])["status"] == "cancelled"
 
 
 def test_cancelled_before_start_does_not_consume_permit(income_db, monkeypatch):

@@ -259,7 +259,7 @@ const checkStatus = computed(() =>
   checking.value ? notice.value.text : activeError.value || notice.value?.text
 )
 function canUse(row, action) {
-  if (props.loading || props.submitting || row.preview?.running || !action) return false
+  if (props.loading || props.submitting || row.executing || !action) return false
   if (action === 'check') return row.canCheck && !props.saving
   if (row.preview?.check) return false
   if (action === 'collect') return row.status === 'completed' && !row.preview
@@ -322,7 +322,7 @@ function decide(accept) {
   })
 }
 function preview(row, action, choice) {
-  if (props.submitting || row.preview?.running) return
+  if (props.submitting || row.executing) return
   if (action === 'undo' ? !row.preview : !canUse(row, action)) return
   if (previewTransition(row, action, choice) === row.preview) return
   emit('command', { row, action, choice })

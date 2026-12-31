@@ -341,7 +341,10 @@ function chainTags(item) {
 }
 
 function requested(item) {
-  return props.feedback?.scheduled && props.feedback?.id === item.id
+  return (
+    item.status_detail === 'starting' ||
+    (props.feedback?.scheduled && props.feedback?.id === item.id)
+  )
 }
 
 function compactState(item) {
@@ -619,6 +622,7 @@ defineExpose({
               请求立即招募
             </n-button>
             <n-button
+              v-if="item.status_detail !== 'starting'"
               size="small"
               :type="skipConfirm[item.id] ? 'error' : 'default'"
               :secondary="Boolean(skipConfirm[item.id])"

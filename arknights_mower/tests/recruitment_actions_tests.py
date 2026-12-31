@@ -359,7 +359,8 @@ def test_automatic_hire_uses_only_confirmed_starts_and_does_not_charge_twice(dat
     assert actions.snapshot()["stock"]["hire"]["count"] == 2
 
 
-def test_refresh_identifies_new_tags_once_and_only_after_confirmation(data):
+@pytest.mark.parametrize("readable", [True, False])
+def test_refresh_identifies_new_tags_once_and_only_after_confirmation(data, readable):
     actions.submit(request(1, "refresh"))
     solver = Mock()
     solver._record = Mock(
@@ -377,12 +378,25 @@ def test_refresh_identifies_new_tags_once_and_only_after_confirmation(data):
     tags = {tag["tag"]: (tag["x"], tag["y"]) for tag in before["tags"]}
     after = {**tags}
     after["辅助干员"] = after.pop("输出")
-    solver.get_recruit_tag.side_effect = [tags, after]
+    solver.get_recruit_tag.side_effect = [tags, after if readable else False]
     solver.wait_for_scene_stable.return_value = True
     assert executor.run_actions(solver) == {1}
     assert solver.tap.call_count == 3
-    assert not actions.snapshot()["errors"]
     latest = actions.snapshot()["slots"][0]
+    assert latest["version"] != before["version"]
+    if not readable:
+        assert actions.snapshot()["errors"][0]["action"] == "refresh"
+        assert latest["state"] == "available"
+        assert latest["tag_group_id"] is None and latest["tags"] is None
+        with pytest.raises(actions.Conflict):
+            actions.submit(request(1, "hire", tags=["输出"]))
+        with pytest.raises(actions.Conflict):
+            actions.submit(request(1, "refresh"))
+        actions.submit(request(1, "check"))
+        assert actions.snapshot()["actions"][0]["action"] == "check"
+        assert len(query_events(kind="refresh_confirmed")["events"]) == 1
+        return
+    assert not actions.snapshot()["errors"]
     assert latest["tag_group_id"] != before["tag_group_id"]
     assert {t["tag"] for t in latest["tags"]} == set(after)
     assert actions.snapshot()["stock"]["hire"]["count"] == 3

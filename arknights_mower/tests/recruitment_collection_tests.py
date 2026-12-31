@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from arknights_mower.solvers import record, recruit
+from arknights_mower.utils import recruitment_actions as actions
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
 from arknights_mower.utils.recruitment_record import RecruitmentRecorder, query_events
@@ -371,6 +372,49 @@ def test_result_is_saved_before_dismissal_and_reobserved_after_restart(income_db
         == events("result_observed")[0]["event_id"]
     )
     assert recovered[0]["link_status"] == "recovered_unverified"
+
+
+def test_failed_collection_never_moves_result_page_to_first_slot(
+    income_db, monkeypatch
+):
+    recorder = RecruitmentRecorder()
+    recorder.observe_slot(3, "completed")
+    actions.submit(
+        dict(
+            action="collect", slot=3, version=actions.snapshot()["slots"][2]["version"]
+        )
+    )
+    solver = make_solver()
+    solver.check_current_focus = Mock()
+    solver.recog.update = Mock()
+    solver.scene_graph_navigation = Mock()
+    solver._observe_refresh_stock = Mock()
+    solver.scene = Mock(return_value=Scene.RECRUIT_MAIN)
+    monkeypatch.setattr(recruit, "send_message", Mock())
+    monkeypatch.setattr(recruit, "_unowned_recruit_names", Mock(return_value=set()))
+
+    def locate(name, **kwargs):
+        if name == "recruit/recruit_done" and solver.recruit_index == 3:
+            return (5, 5)
+        if name == "recruit/recruit_lock":
+            return (10, 10)
+
+    def tap(pos):
+        solver.scene.return_value = (
+            Scene.RECRUIT_AGENT if pos == (5, 5) else Scene.RECRUIT_MAIN
+        )
+
+    solver.tap.side_effect = tap
+    solver.find = Mock(side_effect=locate)
+    solver._read_result = Mock(
+        side_effect=[(None, False)] * 5 + [(("米格鲁", "char_122_beagle", 0.91), False)]
+    )
+    assert solver.run() == ({}, {})
+    solver.tap.assert_called_once_with((5, 5))
+    assert [e["slot"] for e in events("collection_requested")] == [3]
+    assert [e["slot"] for e in events("recognition_failed")] == [3]
+    assert events("result_observed") == []
+    assert actions.snapshot()["errors"][0]["slot"] == 3
 
 
 def test_unreadable_result_records_failure_without_invented_operator(income_db):

@@ -22,7 +22,7 @@ The user chooses one to three tags in the recruitment page and submits them thro
 
 When the full selection has no exact stored combination, Mower uses the highest guarantee among matching subsets and keeps all selected tags for the game action. This covers selecting Top Operator together with Senior Operator. A calculator choice includes its duration. If the same tags also allow a support robot, the selected duration determines which candidates and minimum rarity apply.
 
-Mower schedules a due `recruit_actions` task for the submitted slots or reuses a dispatchable task of that kind. Startup restores queued requests. A withdrawal leaves unrelated slots untouched. Before starting, the solver checks the queued row, duration and selected tags against the prepared choice and verifies the screen. It never waits for user input. The queue records user requests. The existing append-only events record observed starts and results.
+Mower schedules a due `recruit_actions` task for the submitted slots or reuses a dispatchable task of that kind. Startup restores queued requests. A withdrawal leaves unrelated slots untouched. After verifying the screen, the solver checks and claims the queued choice in one transaction. A withdrawal or edit that commits first prevents the click. Once claimed, the choice stays fixed until the solver finishes checking the start. This keeps the recorded tags and permit count consistent with the game action. It never waits for user input. The queue records user requests. The existing append-only events record observed starts and results.
 
 ## Alternatives considered
 

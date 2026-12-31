@@ -190,6 +190,7 @@ def _slot_overview(connection, slot, checkpoint, binding=None):
         (
             "slot_observed",
             "tags_observed",
+            "refresh_confirmed",
             "start_confirmed",
             "start_observed",
             "result_observed",
@@ -232,6 +233,7 @@ def _slot_overview(connection, slot, checkpoint, binding=None):
         return snapshot
     state = {
         "tags_observed": "available",
+        "refresh_confirmed": "available",
         "start_confirmed": "recruiting",
         "start_observed": "recruiting",
         "result_observed": "completed",
