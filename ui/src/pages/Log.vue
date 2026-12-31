@@ -1082,14 +1082,46 @@ onUnmounted(() => {
   screenshotPreview.stop()
 })
 
-function start(value) {
-  running.value = true
-  clear_legacy_logs()
-  if (value == undefined) {
-    value = '0'
+async function start_refusal_message() {
+  if (mower_store.updates_enabled === true) {
+    const update = await axios
+      .get(`${import.meta.env.VITE_HTTP_URL}/software-update/status`, { timeout: 3000 })
+      .catch(() => null)
+    if (update?.data?.status === 'running') {
+      return '未接受启动请求。Mower 正在更新，请在更新完成并重新连接后检查运行状态。'
+    }
   }
-  axios.get(`${import.meta.env.VITE_HTTP_URL}/start/${value}`)
-  get_tasks()
+  return '未接受启动请求，请检查运行状态后重试。'
+}
+
+async function start(value = '0') {
+  if (waiting.value || running.value) return
+  waiting.value = true
+  try {
+    const { data } = await axios.get(`${import.meta.env.VITE_HTTP_URL}/start/${value}`, {
+      timeout: 30000
+    })
+    if (data === true || data === 'true') {
+      // 状态轮询可能先确认启动，此时保留已经收到的新日志。
+      if (!running.value) {
+        clear_legacy_logs()
+        running.value = true
+        get_tasks()
+      }
+      return
+    }
+    db_message.error(
+      data === false || data === 'false'
+        ? await start_refusal_message()
+        : '无法确认启动结果，请检查运行状态。'
+    )
+  } catch {
+    db_message.error('无法确认启动结果，请检查连接和运行状态。')
+  } finally {
+    waiting.value = false
+  }
+  // 请求可能已生效但响应丢失。只读取状态，避免重复启动。
+  void get_running().catch(() => {})
 }
 
 async function stop() {

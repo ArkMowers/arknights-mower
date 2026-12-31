@@ -130,7 +130,7 @@ describe('log page', () => {
       },
       clear_legacy_logs: vi.fn(),
       get_tasks: vi.fn(),
-      get_running: vi.fn(),
+      get_running: vi.fn().mockResolvedValue(),
       set_stop_after_round: vi.fn(),
       cancel_maintenance_pause: vi.fn(),
       start_task_polling: vi.fn(),
@@ -192,7 +192,8 @@ describe('log page', () => {
     // 运行状态的轮询，以及运行状态和日志历史都未读到时加载中的等待上限。
     expect(vi.getTimerCount()).toBe(2)
 
-    component.start()
+    state.client.get.mockResolvedValueOnce({ data: true })
+    await component.start()
     expect(state.mower.clear_legacy_logs).toHaveBeenCalledOnce()
     expect(state.mower.get_tasks).toHaveBeenCalledOnce()
     onUnmounted.mock.lastCall[0]()
@@ -557,6 +558,76 @@ describe('log page', () => {
     }
   )
 
+  it('waits for Start confirmation and preserves logs when an update is running', async () => {
+    const { refs } = state.mower
+    state.mower.updates_enabled = true
+    const pending = Promise.withResolvers()
+    state.client.get
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ data: { status: 'running' } })
+      .mockResolvedValueOnce({ data: 'true' })
+    const component = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
+    const first = component.start('2')
+    expect(refs.waiting.value).toBe(true)
+    expect(refs.running.value).toBe(false)
+    expect(state.mower.clear_legacy_logs).not.toHaveBeenCalled()
+    await component.start()
+    expect(state.client.get).toHaveBeenCalledTimes(1)
+    expect(callsTo('/start/2')).toHaveLength(1)
+    pending.resolve({ data: 'false' })
+    await first
+    expect(callsTo('/software-update/status')).toHaveLength(1)
+    expect(state.error).toHaveBeenCalledWith(expect.stringContaining('正在更新'))
+    expect(refs.waiting.value).toBe(false)
+    expect(refs.running.value).toBe(false)
+    expect(state.mower.clear_legacy_logs).not.toHaveBeenCalled()
+    expect(state.mower.get_tasks).not.toHaveBeenCalled()
+    await component.start()
+    expect(callsTo('/start/0')).toHaveLength(1)
+    expect(refs.running.value).toBe(true)
+    expect(refs.waiting.value).toBe(false)
+    expect(state.mower.clear_legacy_logs).toHaveBeenCalledOnce()
+    expect(state.mower.get_tasks).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    [false, false, '未接受'],
+    [false, true, '未接受'],
+    ['<html>', true, '无法确认'],
+    [new Error('offline'), true, '无法确认']
+  ])(
+    'keeps the stopped state after Start returns %s with updates enabled %s',
+    async (data, enabled, reason) => {
+      state.mower.updates_enabled = enabled
+      if (data instanceof Error) state.client.get.mockRejectedValueOnce(data)
+      else state.client.get.mockResolvedValueOnce({ data })
+      state.client.get.mockRejectedValueOnce(new Error('status unavailable'))
+      const component = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
+      await component.start('1')
+      expect(callsTo('/start/1')).toHaveLength(1)
+      expect(callsTo('/software-update/status')).toHaveLength(data === false && enabled ? 1 : 0)
+      expect(state.mower.refs.running.value).toBe(false)
+      expect(state.mower.refs.waiting.value).toBe(false)
+      expect(state.mower.clear_legacy_logs).not.toHaveBeenCalled()
+      expect(state.mower.get_tasks).not.toHaveBeenCalled()
+      expect(state.error).toHaveBeenCalledWith(expect.stringContaining(reason))
+      expect(state.mower.get_running).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('does not erase logs received after polling confirmed Start first', async () => {
+    const pending = Promise.withResolvers()
+    state.client.get.mockReturnValueOnce(pending.promise)
+    const component = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
+    const start = component.start()
+    state.mower.refs.running.value = true
+    pending.resolve({ data: true })
+    await start
+    expect(state.mower.clear_legacy_logs).not.toHaveBeenCalled()
+    expect(state.mower.refs.waiting.value).toBe(false)
+    expect(state.mower.refs.running.value).toBe(true)
+  })
+
   it('releases the stop button after a failed request and accepts a subsequent confirmation', async () => {
     const { refs } = state.mower
     refs.running.value = true
@@ -585,7 +656,10 @@ describe('log page', () => {
         status = 'stopped'
         return { data: true }
       }
-      if (url.endsWith('/start/0')) status = 'working'
+      if (url.endsWith('/start/0')) {
+        status = 'working'
+        return { data: true }
+      }
       return { data: url.endsWith('/task') ? [{ time: 'current', plan: {} }] : {} }
     })
     const component = await mountWithStore()
