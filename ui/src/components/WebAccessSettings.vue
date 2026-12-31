@@ -46,7 +46,7 @@ async function save() {
   <SettingsGroup
     anchor="access"
     title="访问端口与 Token"
-    description="设置访问 Token 后，其他设备可远程访问 Mower。"
+    description="桌面版设置 Token 后默认监听所有 IPv4 地址。只需本机直连或使用中转时，可在实例目录的 config/web-bind.txt 中写入 127.0.0.1，重启后生效。也可填写本机的局域网或 VPN 地址。"
   >
     <SettingsNote v-if="isRelayPage()">
       端口在下次启动时生效。修改 Token 会断开中转，请在本机重启实例后用新 Token 登录。清空 Token

@@ -26,6 +26,7 @@ from .device_compatibility import omit_empty_mumu_binding_fields
 from .manager_tools import ManagerTools, maintenance_lease
 from .mower_relay import settings as relay_settings
 from .mower_relay.protocol import public_origin, valid_subdomain
+from .network import desktop_listen_hosts
 from .path import get_path
 from .resource_update_job import ResourceUpdateJob
 
@@ -300,7 +301,8 @@ class InstanceController(ManagerTools):
         if self._matching(instance, records):
             raise ValueError("实例正在运行或启动中，不能重复启动")
         self._check_maintenance_start(instance)
-        _, raw, settings = read_webview(instance["path"])
+        destination, raw, settings = read_webview(instance["path"])
+        hosts = desktop_listen_hosts(destination.parent, settings["token"])
         if profile := _stored_mumu_app(raw):
             document = manager_common.read_document(self._common_path)
             values = manager_common.instance_values(
@@ -310,13 +312,18 @@ class InstanceController(ManagerTools):
         if port := settings["port"]:
             if any(r.get("port") == port for r in records):
                 raise ValueError(f"端口 {port} 已被其他实例使用")
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-                if sys.platform == "win32":
-                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                try:
-                    probe.bind(("0.0.0.0" if settings["token"] else "127.0.0.1", port))
-                except OSError as error:
-                    raise ValueError(f"端口 {port} 已被占用或不可用") from error
+            for host in hosts:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                    if sys.platform == "win32":
+                        probe.setsockopt(
+                            socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1
+                        )
+                    try:
+                        probe.bind((host, port))
+                    except OSError as error:
+                        raise ValueError(
+                            f"{host} 的端口 {port} 已被占用或不可用"
+                        ) from error
         return settings
 
     def get_instances(self):

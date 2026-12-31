@@ -873,7 +873,7 @@ def start_http_server(app, host, port):
         if worker.is_alive():
             raise TimeoutError("HTTP 服务线程未在退出预算内结束")
 
-    shutdown.own("HTTP server", close, Phase.SERVER)
+    shutdown.own(f"HTTP server {host}:{port}", close, Phase.SERVER)
 
 
 def _run_desktop():
@@ -934,7 +934,7 @@ def _run_desktop():
         check_generation,
         current_generation,
     )
-    from arknights_mower.utils.network import is_port_in_use
+    from arknights_mower.utils.network import desktop_listen_hosts, is_port_in_use
 
     with backup_lock:
         conf = config.conf
@@ -993,7 +993,12 @@ def _run_desktop():
 
     token = conf.webview.token
     runtime_token = token or secrets.token_urlsafe(32)
-    host = "0.0.0.0" if token else "127.0.0.1"
+    try:
+        hosts = desktop_listen_hosts(path.get_path("@app/config"), token)
+    except ValueError as error:
+        logger.warning("%s 本次仅允许本机直连。", error)
+        hosts = ("127.0.0.1",)
+    host = hosts[-1]
     restart_port = os.environ.get("MOWER_RESTART_PORT", "")
     port = desktop_port(
         conf.webview, managed, restart_port, os.environ.pop("MOWER_MANAGER_PORT", None)
@@ -1004,7 +1009,6 @@ def _run_desktop():
 
     registration.record.update(
         port=port,
-        listen_host=host,
         token_hash=sha256(runtime_token.encode()).hexdigest(),
         updates_enabled=config.updates_enabled,
     )
@@ -1067,7 +1071,20 @@ def _run_desktop():
         )
         if explicitly_stopped or restored:
             resume = False
-    start_http_server(server.app, host, port)
+    start_http_server(server.app, hosts[0], port)
+    if len(hosts) == 2:
+        try:
+            start_http_server(server.app, host, port)
+        except (OSError, SystemExit):
+            # Werkzeug exits on bind errors. A disconnected adapter must not
+            # trigger repeated supervisor restarts of a working local instance.
+            logger.warning(
+                "无法监听 %s:%s，本次仅允许本机直连。请检查网卡地址和端口后重启实例。",
+                host,
+                port,
+            )
+            host = hosts[0]
+    registration.record["listen_host"] = host
     instance_path = path.get_path("@app", space=path.global_space).resolve()
     identity = sha256(
         (

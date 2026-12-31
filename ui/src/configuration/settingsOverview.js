@@ -207,8 +207,8 @@ function accountSummary(config, context) {
 
 function networkSummary(config, context) {
   const access = text(config.webview?.token)
-    ? `允许远程访问 · 端口 ${config.webview?.port || '自动分配'}`
-    : '仅允许本机访问'
+    ? `已设置 Token · 端口 ${config.webview?.port || '自动分配'}`
+    : '未设置 Token'
   if (!context.extraVisible && !context.webAccessEditable)
     return { tone: 'managed', lines: ['由多开管理器统一管理'] }
   return { tone: 'ok', lines: [access, context.relay ? '当前页面通过中转打开' : ''] }

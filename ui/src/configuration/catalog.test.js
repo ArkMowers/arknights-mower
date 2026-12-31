@@ -279,6 +279,13 @@ describe('configuration catalog', () => {
     )
   })
 
+  it('搜索监听地址能找到桌面实例的直连说明', () => {
+    expect(searchConfiguration('监听地址', direct)).toContainEqual(
+      expect.objectContaining({ title: '访问端口与 Token', to: '/settings/network#access' })
+    )
+    expect(searchConfiguration('监听地址', android)).toEqual([])
+  })
+
   it('checks availability for the current instance even after a matching row was found', () => {
     const query = '恢复当前配置'
     const rows = searchConfiguration(query, direct)

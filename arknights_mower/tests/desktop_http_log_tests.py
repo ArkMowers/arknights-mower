@@ -3,6 +3,7 @@
 import logging
 import socket
 from http.client import HTTPConnection
+from unittest.mock import Mock
 from urllib.parse import quote
 
 import pytest
@@ -11,6 +12,23 @@ from werkzeug import serving
 
 import webview_ui
 from arknights_mower.utils import instance_supervisor, lifecycle, log
+
+
+def test_desktop_shutdown_releases_each_listener_on_the_same_port(monkeypatch):
+    shutdown = lifecycle.Shutdown()
+    monkeypatch.setattr(lifecycle, "shutdown", shutdown)
+    listeners = [Mock(), Mock()]
+    monkeypatch.setattr(serving, "make_server", Mock(side_effect=listeners))
+    app = Flask(__name__)
+    try:
+        for address in ("127.0.0.1", "192.0.2.9"):
+            webview_ui.start_http_server(app, address, 58000)
+    finally:
+        shutdown.close()
+    assert not shutdown.errors
+    for listener in listeners:
+        listener.shutdown.assert_called_once()
+        listener.server_close.assert_called_once()
 
 
 @pytest.mark.parametrize(

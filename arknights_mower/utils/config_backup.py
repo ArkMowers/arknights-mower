@@ -27,6 +27,7 @@ from arknights_mower.utils.config.plan import (
     migrate_legacy_dorm_order,
     parse_plan_document,
 )
+from arknights_mower.utils.network import WEB_BIND_FILE
 from arknights_mower.utils.path import get_path, temporary_root
 from arknights_mower.utils.workshop_config import workshop_lock
 
@@ -36,6 +37,7 @@ MAX_ARCHIVE_ENTRIES = 1024
 _CHUNK_SIZE = 64 * 1024
 backup_lock = RLock()
 IMPORT_PRESERVED_FILES = {
+    WEB_BIND_FILE,
     "manager-common.json",
     "network.json",
     "gui.yml",
@@ -68,6 +70,7 @@ class BackupSizeError(ValueError):
 
 
 EXPORT_EXCLUDED_FILES = {
+    WEB_BIND_FILE,
     "manager-common.json",
     "state.json",
     "gui.yml.lock",

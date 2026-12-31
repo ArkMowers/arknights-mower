@@ -7,6 +7,7 @@ verifies registered PIDs. State lives in the shared data tmp tree.
 import atexit
 import errno
 import hashlib
+import ipaddress
 import json
 import mmap
 import ntpath
@@ -560,6 +561,24 @@ def manager_maintenance_lock(directory=None):
                 "多开管理器正在维护 MAA 或更新资源，请完成后再更新 Mower"
             ) from exc
         yield
+
+
+def web_listen_hosts(host: str) -> tuple[str, ...]:
+    """Expand a registered IPv4 address for desktop and detached update servers."""
+    if host in ("127.0.0.1", "0.0.0.0"):
+        return (host,)
+    if not isinstance(host, str):
+        raise ValueError("监听地址必须是 IPv4 地址")
+    address = ipaddress.IPv4Address(host)
+    if (
+        str(address) != host
+        or host.startswith("0.")
+        or address.is_multicast
+        or address.is_reserved
+    ):
+        raise ValueError("请填写本机的 IPv4 地址")
+    # The window, browser launcher and supervisor always connect over loopback.
+    return ("127.0.0.1", host)
 
 
 def registration_key(record):

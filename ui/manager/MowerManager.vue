@@ -1569,10 +1569,11 @@ function addInstance() {
           /></n-form-item>
           <template v-else>
             <div class="settings-shell settings-stack">
-              <SettingsGroup title="访问设置">
-                <SettingsRow
-                  label="Token"
-                  :description="draft.token ? '设置后允许远程连接，请妥善保管。' : ''"
+              <SettingsGroup
+                title="访问设置"
+                description="设置 Token 后默认监听所有 IPv4 地址。可在实例保存目录的 config/web-bind.txt 中填写 127.0.0.1 限制为本机直连，或填写本机的局域网或 VPN 地址。下次启动实例时生效。"
+              >
+                <SettingsRow label="Token" description="用于验证访问身份，请妥善保管。"
                   ><n-input
                     v-model:value="draft.token"
                     :input-props="{ 'aria-label': 'Token' }"
