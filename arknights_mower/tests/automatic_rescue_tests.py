@@ -2356,13 +2356,13 @@ def test_startup_observation_is_consumed_by_single_dispatch_path(solver, monkeyp
 
 
 def test_normal_planner_hands_rescue_all_planning_ownership(solver, monkeypatch):
-    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import rest_planning
 
     make_episode(solver)
     solver._emergency_tick = MagicMock()
     solver.agent_get_mood = MagicMock()
     workshop = MagicMock()
-    monkeypatch.setattr(base_schedule, "try_workshop_tasks", workshop)
+    monkeypatch.setattr(rest_planning, "try_workshop_tasks", workshop)
     solver.plan_solver()
     solver._emergency_tick.assert_called_once()
     workshop.assert_not_called()

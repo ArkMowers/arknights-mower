@@ -18,7 +18,18 @@ ROOM = "dormitory_1"
 solver = dorm_group_tests.solver
 
 
-def test_initial_charge_restoration_reenters_normal_planning(solver, monkeypatch):
+@pytest.fixture
+def save_roster(monkeypatch):
+    from arknights_mower.solvers.base_scheduler import staffing_batch
+
+    save = MagicMock(return_value=True)
+    monkeypatch.setattr(staffing_batch, "save_current_state", save)
+    return save
+
+
+def test_initial_charge_restoration_reenters_normal_planning(
+    solver, monkeypatch, save_roster
+):
     from arknights_mower.solvers import base_schedule
     from arknights_mower.utils import scheduler_task
 
@@ -35,7 +46,6 @@ def test_initial_charge_restoration_reenters_normal_planning(solver, monkeypatch
         scheduler_task.NewsChecker, "get_update_time", lambda: (None, None)
     )
     monkeypatch.setattr(base_schedule, "save_log", MagicMock())
-    monkeypatch.setattr(base_schedule, "save_current_state", MagicMock())
     solver.find_next_task = MethodType(
         base_schedule.BaseSchedulerSolver.find_next_task, solver
     )
@@ -89,6 +99,7 @@ def test_initial_charge_restoration_reenters_normal_planning(solver, monkeypatch
             Clock.current = datetime(2026, 10, 6, 19, 53, 2, 589686)
         solver.task = None
         solver.infra_main()
+    save_roster.assert_called_once_with()
     assert solver.agent_arrange_room.call_count == 2
     assert future in solver.tasks
     assert not any(getattr(task, "initial_fia", False) for task in solver.tasks)
@@ -576,7 +587,7 @@ def test_initial_fia_respects_due_critical_tasks(solver, monkeypatch, kind):
     assert tasks[0] is critical
 
 
-def test_initial_fia_restoration_retains_startup_priority(solver, monkeypatch):
+def test_initial_fia_restoration_retains_startup_priority(solver, save_roster):
     from arknights_mower.utils.scheduler_task import protect_priority_tasks
 
     now = datetime.now()
@@ -594,12 +605,10 @@ def test_initial_fia_restoration_retains_startup_priority(solver, monkeypatch):
     original = {ROOM: ["塑心", "冰酿", "泥岩", "菲亚梅塔", "年"]}
     solver._refresh_fia_candidate_moods = MagicMock()
     solver._fia_targets_all_full = MagicMock(return_value=False)
-    monkeypatch.setattr(
-        "arknights_mower.solvers.base_schedule.save_current_state", MagicMock()
-    )
     solver.agent_arrange_room = MagicMock(side_effect=[original, False])
     solver.skip = MagicMock()
     assert solver.agent_arrange(charge.plan) is False
+    save_roster.assert_called_once_with()
     assert charge.initial_fia and charge.retains_execution
     assert charge.plan == original
     assert not charge.meta_data
