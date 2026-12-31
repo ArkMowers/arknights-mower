@@ -13,6 +13,13 @@ from arknights_mower.solvers import recruit
 from arknights_mower.utils.recognize import Recognizer, Scene
 
 LOGGER = "arknights_mower.utils.log"
+TAG_POSITIONS = {
+    "治疗": (560, 550),
+    "费用回复": (816, 550),
+    "输出": (1072, 550),
+    "远程位": (560, 660),
+    "近战位": (816, 660),
+}
 
 
 def recruit_records(caplog, minimum=logging.INFO):
@@ -87,16 +94,18 @@ def show_recruiting_slot(solver):
 
 
 def test_recognized_tags_hide_coordinates_without_changing_selection(solver, caplog):
-    tags = {"治疗": (560, 550), "费用回复": (816, 550)}
+    tags = TAG_POSITIONS.copy()
     solver.get_recruit_tag = Mock(return_value=tags)
     solver.recruit_tags = Mock()
 
     solver.transition()
 
-    assert user_lines(caplog) == ["1号招募位：识别标签：治疗、费用回复"]
+    assert user_lines(caplog) == [
+        "1号招募位：识别标签：治疗、费用回复、输出、远程位、近战位"
+    ]
     assert recruit_records(caplog)[0].log_recruitment == {
         "event": "tags",
-        "tags": ["治疗", "费用回复"],
+        "tags": list(tags),
         "rarity": None,
     }
     assert any(str(tags) in message for message in debug_lines(caplog))
@@ -237,7 +246,7 @@ def test_recognized_slot_scopes_scenes_before_the_result_and_across_same_slot_ac
     frame = np.zeros((1080, 1920), dtype=np.uint8)
     frame[730:860, 750:1920] = crop
     solver._observe_refresh_stock = Mock()
-    solver.get_recruit_tag = Mock(return_value={"治疗": (560, 550)})
+    solver.get_recruit_tag = Mock(return_value=TAG_POSITIONS.copy())
     solver.recruit_tags = Mock()
 
     def run_transition(scene, message, button=None):
@@ -287,7 +296,7 @@ def test_recognized_slot_scopes_scenes_before_the_result_and_across_same_slot_ac
         "2号招募位：招募获得：炎熔",
         "领取后检查原槽位",
         "挑选2号位标签",
-        "2号招募位：识别标签：治疗",
+        "2号招募位：识别标签：治疗、费用回复、输出、远程位、近战位",
         "2号招募位：开始招募，选择标签：治疗，时长：9小时",
     ):
         assert records[message].log_parent == second.log_parent

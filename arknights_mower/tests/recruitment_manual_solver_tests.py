@@ -173,6 +173,115 @@ def test_queued_selection_is_applied_and_marked(income_db, monkeypatch):
     assert started[0]["payload"]["duration_minutes"] == 540
 
 
+def tag_frame(solver, names):
+    # 使用实际模板和选中状态判断，只替换设备画面。
+    del solver.tag_not_choosed
+    for name, (x, y) in zip(names, tag_positions().values()):
+        template = recruit.tag_template[name]
+        h, w = template.shape[:2]
+        solver.recog._img[y : y + h, x : x + w] = template
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing", "duplicate", "black", "blank", "selected"]
+)
+def test_unreadable_tags_keep_rare_choice_and_scan_next_slot(income_db, damage):
+    names = ["高级资深干员", "近战位", "输出", "先锋干员", "费用回复"]
+    entry = queued_entry(tags=names, selected=(names[0],))
+    solver = make_solver()
+    tag_frame(solver, names)
+    assert list(solver.get_recruit_tag()) == names
+    if damage == "missing":
+        solver.get_recruit_tag = Mock(
+            return_value=dict(zip(names[1:], tag_positions().values()))
+        )
+    elif damage == "selected":
+        solver.tag_not_choosed = Mock(return_value=False)
+    else:
+        solver.recog._img[550:620, 560:775] = {
+            "duplicate": recruit.tag_template["近战位"],
+            "black": 0,
+            "blank": recruit.tag_template[names[0]][0, 0],
+        }[damage]
+    solver.check_current_focus = Mock()
+    solver.recog.update = Mock()
+    solver._observe_refresh_stock = Mock()
+    solver.scene = Mock(return_value=Scene.RECRUIT_MAIN)
+
+    def locate(name, **kwargs):
+        if solver.recruit_index == 2 and name == "recruit/recruit_lock":
+            return (10, 10)
+        if name == "recruit/begin_recruit":
+            return (20, 20)
+        if name == "recruit/refresh":
+            return (30, 30)
+
+    def enter(pos):
+        assert pos == (20, 20) and solver.tap.call_count == 1
+        solver.scene.return_value = Scene.RECRUIT_TAGS
+
+    solver.find.side_effect = locate
+    solver.tap.side_effect = enter
+    solver.back.side_effect = lambda: setattr(
+        solver.scene, "return_value", Scene.RECRUIT_MAIN
+    )
+    assert solver.run() == ({}, {})
+    assert manual.get_queued_for_slot(1) == entry
+    assert [event["slot"] for event in events("recognition_failed")] == [1]
+    assert [event["slot"] for event in events("slot_observed")] == [1, 2]
+    for kind in ("tags_observed", "refresh_requested", "start_requested"):
+        assert not events(kind)
+    solver.tap_element.assert_not_called()
+    solver.back.assert_called_once()
+
+
+@pytest.mark.parametrize("action", ["hire", "refresh"])
+def test_targeted_action_requires_readable_text_even_when_five_tags_match(
+    income_db, action, monkeypatch
+):
+    monkeypatch.setattr(
+        recruit,
+        "tag_template",
+        {"新手": recruit.tag_template["新手"], **recruit.tag_template},
+    )
+    names = ["新手", "近战位", "输出", "先锋干员", "费用回复"]
+    solver = make_solver()
+    tag_frame(solver, names)
+    solver._recorder.observe_tags(1, dict(zip(names, tag_positions().values())))
+    slot = actions.snapshot()["slots"][0]
+    params = {"tags": []} if action == "hire" else {}
+    actions.submit(dict(slot=1, action=action, version=slot["version"], **params))
+    # 纯黑格对所有模板都得零分，不能使用模型中的第一个标签。
+    solver.recog._img[550:620, 560:775] = 0
+    solver.scene_graph_navigation = Mock()
+    solver._observe_refresh_stock = Mock(return_value={"available": 1})
+    solver.scene = Mock(
+        side_effect=lambda: (
+            Scene.RECRUIT_TAGS
+            if solver.tap.called and not solver.back.called
+            else Scene.RECRUIT_MAIN
+        )
+    )
+    solver.find.side_effect = lambda name, **_: (20, 20)
+    solver.run_actions()
+    assert not events("refresh_requested")
+    assert not events("start_requested")
+    assert [event["slot"] for event in events("recognition_failed")] == [1]
+    assert actions.snapshot()["errors"][0]["slot"] == 1
+    solver.tap.assert_called_once_with((20, 20))
+    solver.tap_element.assert_not_called()
+
+
+def test_tied_tag_templates_do_not_depend_on_model_order(monkeypatch):
+    solver = make_solver()
+    tag_frame(solver, TAG_NAMES)
+    monkeypatch.setitem(
+        recruit.tag_template, "新手", recruit.tag_template[TAG_NAMES[0]]
+    )
+    assert solver.get_recruit_tag() is False
+    assert solver._tag_observations is None
+
+
 def test_restart_only_schedules_submitted_manual_choices(income_db):
     entry = queued_entry(slot=3)
     scheduler = SimpleNamespace(tasks=[])

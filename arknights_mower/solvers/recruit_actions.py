@@ -131,9 +131,6 @@ def _read_after_collection(solver, item, empty):
         tags = _tags(solver)
         logger.info("%s号招募位：收取后识别标签：%s", slot, "、".join(tags))
     except Conflict:
-        solver._record(
-            "recognition_failed", slot, "tags", "tag_region_selected_or_unreadable"
-        )
         logger.warning("%s号招募位：已收取，未识别到完整标签", slot)
     solver.back()
     solver.wait_for_scene_stable(Scene.RECRUIT_MAIN)
@@ -180,6 +177,12 @@ def _rush(solver, item):
 def _tags(solver):
     tags = solver.get_recruit_tag()
     if not tags or len(tags) != 5:
+        solver._record(
+            "recognition_failed",
+            solver.recruit_index,
+            "tags",
+            "tag_region_selected_or_unreadable",
+        )
         raise Conflict("未能识别全部标签")
     solver._record(
         "observe_tags",
@@ -291,13 +294,7 @@ def _check_slot(solver, item):
         if not solver.wait_for_scene_stable(Scene.RECRUIT_TAGS):
             raise Conflict("未能打开标签")
         actions.check_running(item)
-        try:
-            tags = _tags(solver)
-        except Conflict:
-            solver._record(
-                "recognition_failed", slot, "tags", "tag_region_selected_or_unreadable"
-            )
-            raise
+        tags = _tags(solver)
         result = "空闲，标签为" + "、".join(tags)
     else:
         raise Conflict("未能识别公招位状态")

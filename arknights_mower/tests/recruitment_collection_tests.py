@@ -126,6 +126,22 @@ def test_real_tag_regions_keep_order_scores_and_slot(income_db, slot):
     assert [(tag["x"], tag["y"]) for tag in tags] == list(tag_positions().values())
 
 
+@pytest.mark.parametrize("background", [0, 49, 255])
+def test_blank_tag_with_button_edges_cannot_match_text(background):
+    solver = make_solver()
+    image = cv2.imread(
+        str(Path(__file__).parent / "fixtures/recruit_tags_20260926.png")
+    )
+    region = solver.recog._img[520:740, 530:1300]
+    region[:] = image
+    # 只遮住第一个按钮，保留边框、阴影和其他四个标签。
+    region[20:90, 33:250] = background
+    assert solver.get_recruit_tag() is False
+    assert solver._tag_observations is None
+    region[:] = image
+    assert list(solver.get_recruit_tag()) == TAG_NAMES
+
+
 def test_confirmed_refresh_preserves_identical_new_tag_group(income_db):
     solver = make_solver()
     solver.scene = Mock(return_value=Scene.RECRUIT_TAGS)
