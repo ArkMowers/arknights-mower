@@ -21,6 +21,12 @@ Time adjustment uses the real increase or decrease controls according to the num
 
 - <a id="manual-selection-authority"></a>**Manual Selection Authority**: Manual five-star recruitment never queues automatic selection unless the unique-choice exception is enabled and exactly one calculated choice remains.
 
+### Reading tags before selection or refresh
+
+Before acting on a tag group, ordinary scans, queued manual choices and slot actions require five distinct, unselected tags. Each region must have a unique highest template score that is finite and positive. The winning label must also score higher than a solid-color template at the same position and size. A blank button can otherwise match the template background.
+
+An unreadable group records a recognition failure. It leaves the pending choice intact and cannot trigger a refresh or start. A scan skips that slot for the rest of the run and returns to the main screen before checking the next slot. A targeted operation that needs the unreadable tags reports failure. An already confirmed collection or refresh is never repeated to obtain another reading.
+
 ### Result recognition before dismissal
 
 The token icon identifies `RECRUIT_AGENT` while the entrance animation can still obscure the profession or name. [`RecruitSolver.recruit_result`](../../arknights_mower/solvers/recruit.py) requires exactly one matching profession icon in the current frame. An icon correlation of at least 0.9 narrows the name search to that profession and operators whose profession is missing or unknown in the active resources. A weaker icon match locates the name but requires comparison with the entire recruitment pool. If the winning name has a known profession that disagrees with the icon, the handler reads the next observation. All name templates use the same padded width so that a short name's score accounts for any lettering to its right. The best name must score at least 0.65 and lead any other name by at least 0.03.
@@ -142,7 +148,7 @@ A single solver run can collect the previous recruitment and start another recru
 
 Only screens reached by the existing recruitment policy contribute observations. A slot skipped before its tag page is opened has no observed tag group; missing observations are not zero occurrences. A manual-handling decision records what Mower left for the user, not what the user subsequently selected.
 
-Tag and result matching currently choose the highest template score without a calibrated acceptance threshold. The records preserve those scores and recognition failures for later assessment. They do not claim complete coverage, exact tag-drop probabilities, actual certificate rewards, or recruitment-slot utilization. Actual completion times, expedited recruitment and unobserved manual operations remain unknown unless separately observed.
+The [tag checks](#reading-tags-before-selection-or-refresh) reject missing and duplicate tags, blank text and tied matches. The records preserve scores and recognition failures for later assessment. Scores have no calibrated probability of a correct match. The records do not establish complete coverage, exact tag-drop probabilities, actual certificate rewards, or recruitment-slot utilization. Actual completion times, expedited recruitment and unobserved manual operations remain unknown unless separately observed.
 
 ### Raw Record Query
 
@@ -373,6 +379,8 @@ Potential changes compare consecutive same-account snapshots using source time, 
 Observed potential changes do not establish which acquisition method caused them. The public-recruitment contribution is an estimate capped by both the observed increase and eligible recruitment results inside that snapshot interval. A slot filter narrows those result counts and estimates, while account-wide observed changes remain independent of slots. Results without a later comparable snapshot remain visible without inventing an increase. Queries stream history, return at most the latest 50 result details and bound per-operator collections to 2000; truncation is explicit.
 
 ## 7. Verification
+
+[Manual-selection solver tests](../../arknights_mower/tests/recruitment_manual_solver_tests.py) replay generated tag templates with blank, duplicate and tied matches. They check that the solver preserves a queued rare choice, continues to the next slot, and sends no start or refresh command for an unreadable group. [Collection tests](../../arknights_mower/tests/recruitment_collection_tests.py) verify tag order and scores on a saved game screenshot.
 
 [Refresh-reader tests](../../arknights_mower/tests/recruitment_refresh_reader_tests.py) run the local OCR models against three supplied October 31, 2026 screenshots: the recruitment main page, the office and the office with resident details open. They cover zero, full counters, partial readings and cancellation. [Refresh-navigation tests](../../arknights_mower/tests/recruitment_refresh_navigation_tests.py) exercise the production screenshot-to-database path and the order of staffing, resident readback and observation, with extra input and external I/O forbidden. [Refresh-statistics tests](../../arknights_mower/tests/recruitment_refresh_tests.py) cover confirmed consumption, recovery, full-capacity estimates, date clipping, account changes, clock rollback, missing timers and changed recovery rates. [Base-staffing backend tests](../../arknights_mower/tests/recruitment_base_tests.py), [RIIC staffing engine tests](../../ui/src/recruitment/baseStaffing.test.js) and [base-staffing component tests](../../ui/src/recruitment/RecruitBaseStaffing.test.js) cover live, saved, observed and plan fallback staffing, projected morale and depletion rates, charge segments, the next-charge countdown, effect totals, full-refresh pause behavior, the vacant office, greyed-out effects that do not apply, Dormitory rotation operators, Skland `pool_roster` attachment and token enforcement before storage access. These checks use isolated storage and local screenshots.
 

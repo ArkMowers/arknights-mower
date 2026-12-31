@@ -92,6 +92,30 @@ def _unowned_recruit_names() -> set[str]:
     }
 
 
+def _match_tag(image):
+    """标签须唯一胜出，且在相同位置比空白按钮更匹配。"""
+    best = 0.0
+    winner = None
+    for name, template in tag_template.items():
+        scores = cv2.matchTemplate(image, template, cv2.TM_CCORR_NORMED)
+        _, score, _, pos = cv2.minMaxLoc(scores)
+        if score > best:
+            best, winner = score, (name, template, pos)
+        elif score == best:
+            winner = None
+    if winner is None or not np.isfinite(best):
+        return None
+
+    # 归一化相关匹配会给空白底色正分。用相同范围的纯色模板排除这类匹配。
+    name, template, (left, top) = winner
+    h, w = template.shape[:2]
+    region = image[top : top + h, left : left + w]
+    blank = cv2.matchTemplate(region, np.ones_like(template), cv2.TM_CCORR_NORMED)[0, 0]
+    if not best > blank:
+        return None
+    return name, best
+
+
 class RecruitSolver(SceneGraphSolver):
     _manual_only = False
     _awaiting_recruit_main = False
@@ -804,17 +828,19 @@ class RecruitSolver(SceneGraphSolver):
             if self.recruit_index not in self.tags.keys() or self.refresh:
                 self._tag_observations = None
                 tmp_tags = self.get_recruit_tag()
-                if tmp_tags is False:
+                self.refresh = False
+                if not tmp_tags or len(tmp_tags) != 5:
                     self._record(
                         "recognition_failed",
                         self.recruit_index,
                         "tags",
                         "tag_region_selected_or_unreadable",
                     )
-                    if self._manual_only:
-                        self._skip_tag_page()
-                    else:
-                        self.back()
+                    logger.warning(
+                        "%s号招募位：未能识别全部标签，本轮跳过", self.recruit_index
+                    )
+                    self._finish_slot_log("failed")
+                    self._skip_tag_page()
                     return
                 self.tags[self.recruit_index] = tmp_tags
                 tag_group_id = self._record(
@@ -827,7 +853,6 @@ class RecruitSolver(SceneGraphSolver):
                 )
                 if tag_group_id:
                     self._tag_group_ids[self.recruit_index] = tag_group_id
-                self.refresh = False
                 logger.debug(
                     "%s号招募位：标签坐标：%s",
                     self.recruit_index,
@@ -1449,8 +1474,13 @@ class RecruitSolver(SceneGraphSolver):
         left = 530
         right = 1300
 
-        img = self.recog.img[up:down, left:right]
+        frame = self.recog.img
+        if getattr(frame, "shape", None) != (1080, 1920, 3):
+            return False
+        img = frame[up:down, left:right]
         tags_img = self.split_tags(img)
+        if len(tags_img) != 5:
+            return False
         tags = {}
         observations = []
         h, w, _ = img.shape
@@ -1458,30 +1488,23 @@ class RecruitSolver(SceneGraphSolver):
         for index, value in enumerate(tags_img):
             if self.tag_not_choosed(value) is False:
                 return False
-            max_v = -1
-            tag_res = None
-            for key in tag_template:
-                res = cv2.matchTemplate(
-                    value,
-                    tag_template[key],
-                    cv2.TM_CCORR_NORMED,
-                )
-
-                _, max_val, _, _ = cv2.minMaxLoc(res)
-                if max_val > max_v:
-                    tag_res = {"tag": key, "val": max_val}
-                    max_v = max_val
+            match = _match_tag(value)
+            if match is None:
+                return False
+            name, score = match
+            if name in tags:
+                return False
             tag_pos = (
                 int(left + (index % 3) * int(w / 3) + 30),
                 int(up + int(index / 3) * int(h / 2) + 30),
             )
-            tags[tag_res["tag"]] = tag_pos
+            tags[name] = tag_pos
             observations.append(
                 {
-                    "tag": tag_res["tag"],
+                    "tag": name,
                     "x": tag_pos[0],
                     "y": tag_pos[1],
-                    "score": float(tag_res["val"]),
+                    "score": score,
                 }
             )
         self._tag_observations = observations

@@ -126,6 +126,22 @@ def test_real_tag_regions_keep_order_scores_and_slot(income_db, slot):
     assert [(tag["x"], tag["y"]) for tag in tags] == list(tag_positions().values())
 
 
+@pytest.mark.parametrize("background", [0, 49, 255])
+def test_blank_tag_with_button_edges_cannot_match_text(background):
+    solver = make_solver()
+    image = cv2.imread(
+        str(Path(__file__).parent / "fixtures/recruit_tags_20260926.png")
+    )
+    region = solver.recog._img[520:740, 530:1300]
+    region[:] = image
+    # 只遮住第一个按钮，保留边框、阴影和其他四个标签。
+    region[20:90, 33:250] = background
+    assert solver.get_recruit_tag() is False
+    assert solver._tag_observations is None
+    region[:] = image
+    assert list(solver.get_recruit_tag()) == TAG_NAMES
+
+
 def test_confirmed_refresh_preserves_identical_new_tag_group(income_db):
     solver = make_solver()
     solver.scene = Mock(return_value=Scene.RECRUIT_TAGS)
@@ -157,6 +173,47 @@ def test_confirmed_refresh_preserves_identical_new_tag_group(income_db):
         groups[1]["payload"]["refresh_event_id"]
         == events("refresh_confirmed")[0]["event_id"]
     )
+
+
+def test_failed_tag_read_after_refresh_ends_at_that_slot(income_db):
+    solver = make_solver()
+    solver._observe_refresh_stock = Mock()
+    solver.tags[1] = tag_positions()
+    solver.agent_choose[1] = {"level": 3}
+    solver.find = Mock(
+        side_effect=lambda name, **_: (
+            (10, 20) if name in ("recruit/refresh", "recruit/begin_recruit") else None
+        )
+    )
+    solver.scene = Mock(
+        side_effect=[
+            Scene.RECRUIT_TAGS,
+            Scene.REFRESH_TAGS,
+            Scene.RECRUIT_MAIN,
+            Scene.RECRUIT_MAIN,
+            Scene.RECRUIT_TAGS,
+            Scene.RECRUIT_MAIN,
+            Scene.RECRUIT_TAGS,
+        ]
+    )
+    solver.get_recruit_tag = Mock(side_effect=[False, tag_positions()])
+    solver.recruit_tags = Mock()
+
+    solver.transition()  # 请求刷新
+    solver.transition()  # 确认并回到主界面
+    solver.transition()  # 重新打开第一位
+    solver.transition()  # 标签不完整
+    assert solver.recruit_index == 2
+    assert solver.refresh is False
+    solver.back.assert_called_once()
+    solver.transition()
+    solver.transition()
+
+    assert [event["slot"] for event in events("refresh_confirmed")] == [1]
+    assert [event["slot"] for event in events("recognition_failed")] == [1]
+    assert [event["slot"] for event in events("tags_observed")] == [2]
+    assert events("tags_observed")[0]["payload"]["source"] == "first_seen"
+    solver.recruit_tags.assert_called_once_with(tag_positions())
 
 
 @pytest.mark.parametrize("visible", [False, True])
