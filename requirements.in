@@ -1,6 +1,6 @@
 ﻿# 图像处理
-opencv-python-headless==4.11.0.86
-numpy==1.26.4
+opencv-python-headless==5.1.0.95
+numpy==2.6.0
 pillow==13.0.0
 
 # OCR
@@ -38,7 +38,7 @@ colorlog==6.12.0
 evalidate==2.0.2
 
 # 任务列表
-jsonpickle==3.0.4
+jsonpickle==5.0.0
 
 # 时区
 tzlocal==5.4.5

@@ -114,7 +114,7 @@ jiter==0.21.0
     # via openai
 jsonpatch==1.33
     # via langchain-core
-jsonpickle==3.0.4
+jsonpickle==5.0.0
     # via -r requirements.in
 jsonpointer==3.0.0
     # via
@@ -143,7 +143,7 @@ multidict==6.9.1
     # via
     #   aiohttp
     #   yarl
-numpy==1.26.4
+numpy==2.6.0
     # via
     #   -r requirements.in
     #   ddddocr
@@ -161,7 +161,7 @@ openai==3.77.0
     # via
     #   -r requirements.in
     #   langchain-openai
-opencv-python-headless==4.11.0.86
+opencv-python-headless==5.1.0.95
     # via
     #   -r requirements.in
     #   ddddocr
