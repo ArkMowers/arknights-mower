@@ -23,6 +23,7 @@ if str(SPEC_DIR) not in sys.path:
     sys.path.insert(0, str(SPEC_DIR))
 
 from build_assets import (
+    MODEL_HIDDEN_IMPORTS,
     build_maa_bridge,
     desktop_archives,
     get_pyinstaller_common_datas,
@@ -38,6 +39,7 @@ block_cipher = None
 site_packages = Path(rapidocr.__file__).resolve().parent.parent
 
 MACOS_HIDDEN_IMPORTS = [
+    *MODEL_HIDDEN_IMPORTS,
     "rapidocr.main",
     "quickjs",
     "_quickjs",

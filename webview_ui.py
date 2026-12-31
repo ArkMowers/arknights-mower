@@ -7,6 +7,21 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+if __name__ == "__main__" and sys.argv[1:] == ["--check-recognition-models"]:
+    # Exercise both NumPy pickle formats before opening a window or a device.
+    try:
+        from arknights_mower.models import navigation
+        from arknights_mower.utils.matcher import SVC_MODEL
+        from arknights_mower.utils.vision_np import linear_svc_predict
+
+        linear_svc_predict((1.0,) * 4, SVC_MODEL["w"], SVC_MODEL["b"])
+        if not navigation:
+            sys.exit("Empty navigation model")
+    except Exception as exc:
+        # An uncaught exception opens a blocking dialog in windowed builds.
+        sys.exit(f"Recognition model check failed: {exc}")
+    sys.exit(0)
+
 if __name__ == "__main__" and sys.argv[1:2] == ["--repair-permissions"]:
     from arknights_mower.utils.windows_permissions import main as repair_permissions
 

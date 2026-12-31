@@ -10,6 +10,7 @@ if str(SPEC_DIR) not in sys.path:
     sys.path.insert(0, str(SPEC_DIR))
 
 from build_assets import (
+    MODEL_HIDDEN_IMPORTS,
     build_maa_bridge,
     desktop_archives,
     get_pyinstaller_common_datas,
@@ -85,6 +86,7 @@ mower_a = Analysis(
     + adb_datas,
     # Pillow's native ImageTk extension imports the Tk library finder at runtime.
     hiddenimports=PYWEBVIEW_GTK_HIDDENIMPORTS
+    + MODEL_HIDDEN_IMPORTS
     + ["PIL._tkinter_finder", "rapidocr.main", "quickjs", "_quickjs"],
     hooksconfig={},
     runtime_hooks=[],

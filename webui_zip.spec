@@ -11,6 +11,7 @@ if str(SPEC_DIR) not in sys.path:
     sys.path.insert(0, str(SPEC_DIR))
 
 from build_assets import (
+    MODEL_HIDDEN_IMPORTS,
     build_maa_bridge,
     desktop_archives,
     get_pyinstaller_common_datas,
@@ -39,6 +40,7 @@ mower_a = Analysis(
     ]
     + get_rapidocr_datas(),
     hiddenimports=[
+        *MODEL_HIDDEN_IMPORTS,
         "rapidocr.main",
         "quickjs",
         "_quickjs",

@@ -129,6 +129,9 @@ class RapidOCRAssetsTests(unittest.TestCase):
                 with (
                     patch.dict(sys.modules, modules),
                     patch.object(build_assets, "ensure_frontend_built"),
+                    patch.object(
+                        build_assets, "build_maa_bridge", return_value="mower-bridge"
+                    ),
                     patch.object(linux_adb, "linux_adb_assets", return_value=([], [])),
                     patch.object(
                         macos_adb, "prepare_macos_adb", return_value=self.root
@@ -158,6 +161,8 @@ class RapidOCRAssetsTests(unittest.TestCase):
                     any("small.onnx" in name for name in onnx_destinations)
                 )
                 self.assertIn("rapidocr.main", captured["hiddenimports"])
+                self.assertIn("numpy.core.multiarray", captured["hiddenimports"])
+                self.assertIn("numpy.core.numeric", captured["hiddenimports"])
 
 
 if __name__ == "__main__":
