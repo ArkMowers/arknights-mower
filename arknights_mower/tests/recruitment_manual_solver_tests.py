@@ -242,6 +242,59 @@ def test_targeted_task_never_automates_other_slots(income_db, state):
             solver.back.assert_called_once_with()
 
 
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("returned", [False, True])
+def test_manual_choices_require_main_between_slots(income_db, cancelled, returned):
+    first = queued_entry(slot=2)
+    second = queued_entry(slot=3, group="h" * 32)
+    solver = make_solver()
+    solver.scene_graph_navigation = Mock()
+    solver.check_current_focus = Mock()
+    solver.recog.update = Mock()
+    solver._observe_refresh_stock = Mock()
+    solver.scene = Mock(return_value=Scene.RECRUIT_MAIN)
+    solver.wait_for_scene_stable.side_effect = lambda target: solver.scene() == target
+    opened = []
+    started = []
+
+    def locate(name, **kwargs):
+        if name == "recruit/begin_recruit":
+            return (solver.recruit_index, 10)
+        if name == "recruit/job_requirements" and started:
+            return (10, 10)
+
+    def enter(pos):
+        opened.append(pos[0])
+        if pos[0] == 2 and cancelled:
+            manual.cancel(first["id"])
+        solver.scene.return_value = Scene.RECRUIT_TAGS
+
+    def back():
+        # 第一次返回没有生效。两位的标签相同，不能靠比对标签区分。
+        if returned and solver.back.call_count > 1:
+            solver.scene.return_value = Scene.RECRUIT_MAIN
+
+    def start(name):
+        started.append(opened[-1])
+        solver.scene.return_value = Scene.RECRUIT_MAIN
+
+    solver.find.side_effect = locate
+    solver.tap.side_effect = enter
+    solver.back.side_effect = back
+    solver.tap_element.side_effect = start
+    solver.get_recruit_tag = Mock(
+        side_effect=[tag_positions() if cancelled else False, tag_positions()]
+    )
+    solver.run_actions()
+
+    assert opened == ([2, 3] if returned else [2])
+    assert started == ([3] if returned else [])
+    assert stored(second["id"])["status"] == ("applied" if returned else "queued")
+    assert [e["slot"] for e in events("start_requested")] == ([3] if returned else [])
+    assert bool(events("tags_observed")) == (cancelled or returned)
+    assert {e["slot"] for e in events("tags_observed")} <= set(opened)
+
+
 def test_manual_choice_changes_duration_without_changing_tags(income_db):
     entry = dual_choice_entry()
     chosen = manual.choose(entry["id"], ["爆发"], minutes=230)

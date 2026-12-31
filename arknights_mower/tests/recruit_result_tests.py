@@ -373,16 +373,25 @@ def test_name_matching_failure_does_not_dismiss(monkeypatch):
     solver.tap.assert_not_called()
 
 
+COLLECT_BUTTON = (440, 550)
+
+
 def prepare_run(monkeypatch, solver, scenes):
-    solver.scene = Mock(side_effect=scenes)
+    # 先从主界面点开 1 号位，随后按用例提供的帧识别结果。
+    solver.scene = Mock(side_effect=[Scene.RECRUIT_MAIN, *scenes])
+    solver._observe_refresh_stock = Mock()
     find = solver.find
-    solver.find = Mock(
-        side_effect=lambda name, *args, **kwargs: (
-            ((400, 120), (540, 220))
-            if name == "recruit/recruit_lock"
-            else find(name, *args, **kwargs)
-        )
-    )
+
+    def locate(name, *args, **kwargs):
+        if name == "recruit/recruit_lock":
+            return ((400, 120), (540, 220)) if solver.tap.called else None
+        if name == "recruit/recruit_done":
+            return COLLECT_BUTTON
+        if name == "recruit/job_requirements":
+            return None
+        return find(name, *args, **kwargs)
+
+    solver.find = Mock(side_effect=locate)
     solver.check_current_focus = Mock()
     solver.add_recruit_param = Mock()
     solver.recog.update = Mock()
@@ -417,8 +426,8 @@ def test_run_retries_animation_then_records_ready_frame(monkeypatch, ready_attem
 
     assert solver.run() == ({}, {1: "炎熔"})
 
-    assert observations == [(1, {}, 0)] * (ready_attempt - 1)
-    solver.tap.assert_called_once_with((500, 500))
+    assert observations == [(1, {}, 1)] * (ready_attempt - 1)
+    assert solver.tap.call_args_list == [call(COLLECT_BUTTON), call((500, 500))]
     notify.assert_called_once()
 
 
@@ -448,7 +457,7 @@ def test_low_confidence_result_rechecks_at_half_second_intervals(
 
     def check_pending(_):
         assert solver.result_agent == {2: "梅尔"}
-        solver.tap.assert_not_called()
+        solver.tap.assert_called_once_with(COLLECT_BUTTON)
 
     wait = Mock(side_effect=check_pending)
     monkeypatch.setattr(base_solver, "csleep", wait)
@@ -465,8 +474,8 @@ def test_low_confidence_result_rechecks_at_half_second_intervals(
     assert solver.run() == ({}, expected)
     assert wait.call_args_list == [call(interval) for interval in intervals]
     if recognized:
-        assert records_at_tap == [expected]
-        solver.tap.assert_called_once_with((500, 500))
+        assert records_at_tap == [{2: "梅尔"}, expected]
+        assert solver.tap.call_args_list == [call(COLLECT_BUTTON), call((500, 500))]
     else:
         failure = next(
             record
@@ -480,7 +489,7 @@ def test_low_confidence_result_rechecks_at_half_second_intervals(
             for record in caplog.records
         )
         assert solver.recruit_index == 1
-        solver.tap.assert_not_called()
+        solver.tap.assert_called_once_with(COLLECT_BUTTON)
 
 
 @pytest.mark.parametrize(("score", "wait_interval"), [(0.5, 1), (0.65, None)])
@@ -527,15 +536,15 @@ def test_run_stops_after_five_result_attempts_without_final_wait(monkeypatch):
 
     assert solver.run() == ({}, {})
 
-    solver.scene.assert_called_once()
+    assert solver.scene.call_count == 2
     assert (
         sum(args[0] == recruit.job_list[0] for args, _ in solver.find.call_args_list)
         == 5
     )
     assert wait.call_args_list == [call(1)] * 4
-    assert solver.recog.update.call_count == 5
+    assert solver.recog.update.call_count == 6
     assert solver.recruit_index == 1
-    solver.tap.assert_not_called()
+    solver.tap.assert_called_once_with(COLLECT_BUTTON)
     notify.assert_not_called()
 
 
@@ -556,9 +565,9 @@ def test_failure_during_result_wait_propagates_without_dismissal(
 
     assert caught.value is error
     wait.assert_called_once_with(interval)
-    solver.recog.update.assert_not_called()
+    solver.recog.update.assert_called_once()
     assert solver.result_agent == {}
-    solver.tap.assert_not_called()
+    solver.tap.assert_called_once_with(COLLECT_BUTTON)
     notify.assert_not_called()
 
 
@@ -571,21 +580,22 @@ def test_exhausted_result_attempts_preserve_previous_records(monkeypatch):
     assert solver.run() == ({}, {2: "炎熔"})
 
     assert solver.recruit_index == 1
-    solver.tap.assert_not_called()
+    solver.tap.assert_called_once_with(COLLECT_BUTTON)
     notify.assert_called_once()
 
 
 def test_other_recognition_failures_keep_shared_retry_behavior(monkeypatch):
     solver = make_solver()
     notify = prepare_run(monkeypatch, solver, [Scene.RECRUIT_AGENT] * 5)
-    solver.find = Mock(side_effect=RecognizeError("截图识别失败"))
+    solver._read_result = Mock(side_effect=RecognizeError("截图识别失败"))
     wait = Mock()
     monkeypatch.setattr(base_solver, "csleep", wait)
 
     assert solver.run() == ({}, {})
 
-    assert solver.scene.call_count == 5
+    assert solver.scene.call_count == 6
+    assert solver._read_result.call_count == 5
     assert wait.call_args_list == [call(3)] * 5
     assert solver.result_agent == {}
-    solver.tap.assert_not_called()
+    solver.tap.assert_called_once_with(COLLECT_BUTTON)
     notify.assert_not_called()

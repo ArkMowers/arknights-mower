@@ -374,8 +374,9 @@ def test_result_is_saved_before_dismissal_and_reobserved_after_restart(income_db
     assert recovered[0]["link_status"] == "recovered_unverified"
 
 
+@pytest.mark.parametrize("leftover", [Scene.RECRUIT_AGENT, Scene.SKIP])
 def test_failed_collection_never_moves_result_page_to_first_slot(
-    income_db, monkeypatch
+    income_db, monkeypatch, leftover
 ):
     recorder = RecruitmentRecorder()
     recorder.observe_slot(3, "completed")
@@ -400,9 +401,7 @@ def test_failed_collection_never_moves_result_page_to_first_slot(
             return (10, 10)
 
     def tap(pos):
-        solver.scene.return_value = (
-            Scene.RECRUIT_AGENT if pos == (5, 5) else Scene.RECRUIT_MAIN
-        )
+        solver.scene.return_value = leftover if pos == (5, 5) else Scene.RECRUIT_MAIN
 
     solver.tap.side_effect = tap
     solver.find = Mock(side_effect=locate)
@@ -412,9 +411,55 @@ def test_failed_collection_never_moves_result_page_to_first_slot(
     assert solver.run() == ({}, {})
     solver.tap.assert_called_once_with((5, 5))
     assert [e["slot"] for e in events("collection_requested")] == [3]
-    assert [e["slot"] for e in events("recognition_failed")] == [3]
+    if leftover == Scene.RECRUIT_AGENT:
+        assert [e["slot"] for e in events("recognition_failed")] == [3]
     assert events("result_observed") == []
     assert actions.snapshot()["errors"][0]["slot"] == 3
+    assert solver.scene() == leftover
+
+    later = make_solver(run_id="two")
+    later.check_current_focus = Mock()
+    later.recog.update = Mock()
+    later.scene = Mock(side_effect=[leftover])
+    later._read_result = Mock(return_value=(("米格鲁", "char_122_beagle", 0.91), False))
+    assert later.run() == ({}, {})
+    later._read_result.assert_not_called()
+    later.tap_element.assert_not_called()
+    later.tap.assert_not_called()
+    assert not events("result_observed")
+    assert not events("recognition_failed", slot=1)
+
+
+def test_regular_collection_after_skip_keeps_opened_slot(income_db, monkeypatch):
+    solver = make_solver()
+    solver.check_current_focus = Mock()
+    solver.recog.update = Mock()
+    solver._observe_refresh_stock = Mock()
+    solver.scene = Mock(
+        side_effect=[
+            Scene.RECRUIT_MAIN,
+            Scene.SKIP,
+            Scene.RECRUIT_AGENT,
+            Scene.RECRUIT_MAIN,
+        ]
+    )
+    monkeypatch.setattr(recruit, "send_message", Mock())
+    monkeypatch.setattr(recruit, "_unowned_recruit_names", Mock(return_value=set()))
+
+    def locate(name, **kwargs):
+        if name == "recruit/recruit_done" and not solver.tap.called:
+            return (5, 5)
+        if name == "recruit/recruit_lock" and solver.tap.called:
+            return (10, 10)
+
+    solver.find = Mock(side_effect=locate)
+    solver._read_result = Mock(
+        side_effect=[(None, False), (("米格鲁", "char_122_beagle", 0.91), False)]
+    )
+    assert solver.run() == ({}, {1: "米格鲁"})
+    solver.tap_element.assert_called_once_with("skip")
+    assert [e["slot"] for e in events("collection_requested")] == [1]
+    assert [e["slot"] for e in events("result_observed")] == [1]
 
 
 @pytest.mark.parametrize("action", ["check", "refresh", "collect"])

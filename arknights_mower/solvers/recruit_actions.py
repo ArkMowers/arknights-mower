@@ -241,6 +241,7 @@ def _hire(solver, item, tags):
     else:
         choice = actions.hire_choice(item["tags"], item["minutes"])
     solver.tags[slot] = tags
+    solver._awaiting_recruit_main = False
     choice["action"] = item
     solver.agent_choose[slot] = choice
     # 复用原有标签、时长与开始招募识别。离开标签页或发出开始操作即停止循环。
