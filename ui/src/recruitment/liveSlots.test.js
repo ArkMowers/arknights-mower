@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { comboKey } from './format'
 import {
+  canSubmitManualChoice,
   currentSlots,
   forecastOperators,
   liveState,
@@ -14,6 +15,14 @@ function row(source, manualItems = []) {
   return currentSlots({ slots: [{ slot: 1, ...source }] }, manualItems)[0]
 }
 describe('当前公招', () => {
+  it('一小时手动招募要求新手与其余标签共同匹配二星干员', () => {
+    const saved = [{ tags: ['治疗'], stars: 3 }]
+    expect(canSubmitManualChoice(saved, ['新手', '狙击干员'], 60)).toBe(true)
+    expect(canSubmitManualChoice(saved, ['新手', '治疗'], 60)).toBe(false)
+    expect(canSubmitManualChoice(saved, ['治疗'], 60)).toBe(false)
+    expect(canSubmitManualChoice(saved, ['新手'], 540)).toBe(false)
+  })
+
   it('带回支援机械选法时保留 3 小时 50 分的名单，不影响其他组合', () => {
     const tags = ['特种干员', '输出', '近战位']
     const normal = slotChoices(tags, {})

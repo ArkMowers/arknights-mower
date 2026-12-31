@@ -212,34 +212,41 @@ describe('公招位', () => {
     expect(html).toContain('下一页可能获得的干员')
   })
 
-  it('计算器带回待处理公招位的支援机械组合时，确认时长与提交时长一致', async () => {
-    const pending = {
-      slot: 1,
-      id: 7,
-      status: 'awaiting_choice',
-      tags: ['爆发', '狙击干员', '特种干员', '远程位', '输出'],
-      combinations: [{ tags: ['爆发'], stars: 4 }]
+  it.each([
+    ['爆发', 230, '03:50', 'THRM-EX'],
+    ['新手', 60, '01:00', '巡林者']
+  ])(
+    '计算器带回待处理公招位的「%s」时，确认时长与提交时长一致',
+    async (tag, minutes, label, name) => {
+      const pending = {
+        slot: 1,
+        id: 7,
+        status: 'awaiting_choice',
+        tags: ['爆发', '狙击干员', '特种干员', '远程位', '新手'],
+        combinations: [{ tags: ['爆发'], stars: 4 }]
+      }
+      const choices = []
+      const app = createSSRApp(
+        {
+          ...RecruitCommandBar,
+          setup(props, context) {
+            const board = RecruitCommandBar.setup(props, context)
+            const row = board.rows.value[0]
+            const choice = { key: row.key, slot: 1, tags: [tag], minutes }
+            expect(board.canCarry(choice)).toBe(true)
+            board.resumeChoice(choice)
+            board.confirm(row, choice)
+            return board
+          }
+        },
+        { overview: { slots: [] }, manualItems: [pending], onChoose: (data) => choices.push(data) }
+      )
+      const html = clean(await renderToString(app))
+      expect(html).toContain(name)
+      expect(html).toContain(`class="submit">确认招募 <span>${label}</span>`)
+      expect(choices).toEqual([{ id: 7, tags: [tag], minutes }])
     }
-    const choices = []
-    const app = createSSRApp(
-      {
-        ...RecruitCommandBar,
-        setup(props, context) {
-          const board = RecruitCommandBar.setup(props, context)
-          const row = board.rows.value[0]
-          const choice = { key: row.key, slot: 1, tags: ['爆发'], minutes: 230 }
-          board.resumeChoice(choice)
-          board.confirm(row, choice)
-          return board
-        }
-      },
-      { overview: { slots: [] }, manualItems: [pending], onChoose: (data) => choices.push(data) }
-    )
-    const html = clean(await renderToString(app))
-    expect(html).toContain('THRM-EX')
-    expect(html).toMatch(/确认招募\s*<span>03:50<\/span>/)
-    expect(choices).toEqual([{ id: 7, tags: ['爆发'], minutes: 230 }])
-  })
+  )
 
   it('等待游戏确认手动招募时收起撤回和追加加急入口', async () => {
     const html = clean(

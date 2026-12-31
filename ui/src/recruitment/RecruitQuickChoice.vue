@@ -1,9 +1,9 @@
 <script setup>
 import { computed, ref, nextTick, onMounted, watch } from 'vue'
 import { comboKey, durationText, itemIconUrl, countdownText } from './format'
-import { bestCombinationForTags, toggleTagSelection } from './manual'
+import { toggleTagSelection } from './manual'
 import { isRareTag } from './tags'
-import { slotChoices, forecastOperators } from './liveSlots'
+import { canSubmitManualChoice, slotChoices, forecastOperators } from './liveSlots'
 import RecruitChoicePager from './RecruitChoicePager.vue'
 import RecruitStars from './RecruitStars.vue'
 import RecruitPotential from './RecruitPotential.vue'
@@ -55,7 +55,8 @@ const selected = computed(() => options.value.groups.find((g) => g.keys.includes
 const result = computed(() => options.value.byTags.get(key.value))
 const valid = computed(() =>
   pending.value
-    ? !!bestCombinationForTags(pending.value.combinations, chosen.value) && !!result.value
+    ? !!result.value &&
+      canSubmitManualChoice(pending.value.combinations, chosen.value, result.value.durationMinutes)
     : !chosen.value.length || !!result.value
 )
 const readTags = computed(() => (props.row.preview?.refresh ? tags.value : props.row.forecastTags))

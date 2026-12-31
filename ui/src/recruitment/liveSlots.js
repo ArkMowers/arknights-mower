@@ -1,5 +1,6 @@
 import { matchingPool, calculateRecruitCombinations, annotateCandidate } from './calculator'
 import { comboKey, clockTime, rareTagStyle } from './format'
+import { bestCombinationForTags } from './manual'
 import { isRareTag, RARE_TAGS } from './tags'
 import { slotTiming } from './slotTiming'
 
@@ -161,6 +162,13 @@ export function forecastOperators(selected, minutes, roster, events = []) {
     .filter((op) => op.stars >= min)
     .map((op) => annotateCandidate(op, roster))
     .sort((a, b) => a.stars - b.stars || (counts.get(b.charId) || 0) - (counts.get(a.charId) || 0))
+}
+
+export function canSubmitManualChoice(combinations, tags, minutes) {
+  // 自动公招保存的组合不含「新手」，一小时选法需要核对全部标签。
+  if (minutes === 60)
+    return tags.includes('新手') && matchingPool(tags).some((op) => op.stars === 2)
+  return !!bestCombinationForTags(combinations, tags)
 }
 
 export function slotChoices(tags, roster, initial, initialMinutes) {

@@ -9,8 +9,9 @@ import RecruitBaseStaffing from './RecruitBaseStaffing.vue'
 import ZoomCheck from '@vicons/tabler/es/ZoomCheck'
 import RecruitSettings from './RecruitSettings.vue'
 import RecruitLiveSlot from './RecruitLiveSlot.vue'
-import { bestCombinationForTags, manualDraftsKey } from './manual'
+import { manualDraftsKey } from './manual'
 import {
+  canSubmitManualChoice,
   currentSlots,
   liveState,
   nextNotice,
@@ -337,7 +338,7 @@ function confirm(row, choice) {
     if (
       props.saving ||
       row.pending.status !== 'awaiting_choice' ||
-      !bestCombinationForTags(row.pending.combinations, choice.tags)
+      !canSubmitManualChoice(row.pending.combinations, choice.tags, choice.minutes)
     )
       return
     drafts[row.pending.id] = choice.tags

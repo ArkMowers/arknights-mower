@@ -156,6 +156,9 @@ def combination_for_tags(combinations, tags):
 
 
 def selected_combination(combinations, tags, minutes):
+    # 自动公招计算时会移除「新手」，手动选择一小时时按全部标签核对二星干员。
+    if minutes == 60:
+        return timed_combination(tags, minutes), minutes
     combination = combination_for_tags(combinations, tags)
     if combination is None:
         raise ValueError("所选 tag 无法计算保底")

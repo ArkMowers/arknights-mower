@@ -309,6 +309,58 @@ def test_manual_choice_changes_duration_without_changing_tags(income_db):
     assert "THRM-EX" in [op["name"] for op in solver.agent_choose[1]["result"]]
 
 
+@pytest.mark.parametrize("selected", [["新手"], ["新手", "狙击干员"]])
+def test_manual_starter_choice_uses_one_hour_without_saved_combo(
+    income_db, monkeypatch, selected
+):
+    tags = ["新手", "支援机械", "治疗", "远程位", "狙击干员"]
+    item, _ = manual.save_pending(
+        1,
+        "g" * 32,
+        "manual_rare_tag",
+        tags,
+        [combination(["支援机械"], 1), combination(["治疗"], 3)],
+    )
+    app = Flask(__name__)
+    app.token = "manual-starter"
+    app.register_blueprint(recruitment.recruitment_bp)
+    web = app.test_client()
+    monkeypatch.setattr(recruitment, "_schedule_recruit", Mock(return_value=True))
+
+    def submit(choice, minutes):
+        return web.post(
+            "/recruitment/manual",
+            headers={"token": app.token},
+            json={"id": item["id"], "tags": choice, "minutes": minutes},
+        )
+
+    assert submit(["新手", "治疗"], 60).status_code == 400
+    assert submit(["治疗"], 60).status_code == 400
+    assert submit(["新手"], 540).status_code == 400
+    assert submit(["新手", "先锋干员"], 60).status_code == 400
+    assert stored(item["id"])["status"] == "awaiting_choice"
+    response = submit(selected, 60)
+    assert response.status_code == 200
+    assert response.json["item"]["expected_star"] == 2
+    assert manual.get_queued_for_slot(1)["duration_minutes"] == 60
+
+    solver = make_solver()
+    prepare_tag_page(solver, dict(zip(tags, tag_positions().values())))
+    solver.tag_not_choosed.side_effect = lambda image: (
+        tags[image[0, 0, 0]] not in selected
+    )
+    solver.get_recruit_time.side_effect = lambda mode: 1 if mode == "hour" else 0
+    solver.transition()
+    solver.tap_element.assert_called_once_with("recruit/start_recruit")
+    assert stored(item["id"])["status"] == "applied"
+    request = events("start_requested")[0]["payload"]
+    assert request["selected_tags"] == selected
+    assert request["duration_minutes"] == 60
+    assert request["expected_star"] == 2
+    if "狙击干员" in selected:
+        assert [op["name"] for op in request["candidates"]] == ["巡林者"]
+
+
 def test_manual_choice_rejects_unexpected_selected_tag(income_db):
     entry = queued_entry()
     solver = make_solver()
