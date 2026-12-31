@@ -41,7 +41,7 @@ def queue(manual, kind, minutes=60):
     return task, later
 
 
-@pytest.mark.parametrize("kind", list(MANUAL_TASK_TYPES))
+@pytest.mark.parametrize("kind", sorted(MANUAL_TASK_TYPES, key=lambda task: task.name))
 def test_task_route_accepts_each_type_clears_roster_and_wakes(
     manual, monkeypatch, kind
 ):

@@ -218,7 +218,7 @@ jobs:
       - run: |
           python3.12 -m venv venv
           ./venv/bin/pip install -r requirements.txt
-          ./venv/bin/pip install pytest setuptools wheel
+          ./venv/bin/pip install pytest pytest-xdist==3.9.0 setuptools wheel
           ./venv/bin/python -m pip check
           ./venv/bin/python scripts/prune_opencv.py
       - name: Compile all Python sources
@@ -244,6 +244,7 @@ jobs:
         env:
           BACKEND: ${{ needs.changes.outputs.backend }}
           NATIVE_UPDATE: ${{ needs.changes.outputs.update }}
+          PYTEST_WORKERS: ${{ needs.changes.outputs.backend == 'false' && '0' || '2' }}
         run: |
           mapfile -t tests < "${RUNNER_TEMP}/python-test-files.txt"
           readonly -a tests
@@ -253,6 +254,7 @@ jobs:
           status=0
           timeout --signal=TERM --kill-after=30s 20m \
             ./venv/bin/python3 -u -m pytest -q --durations=0 --durations-min=0.1 \
+            -n "$PYTEST_WORKERS" --dist loadfile --max-worker-restart=0 \
             --junitxml="${RUNNER_TEMP}/python-regressions.xml" \
             -o faulthandler_timeout=60 "${tests[@]}" \
             > "${RUNNER_TEMP}/python-regressions.log" 2>&1 || status=$?

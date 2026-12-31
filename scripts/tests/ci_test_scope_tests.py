@@ -412,6 +412,9 @@ def test_manifest_check_precedes_pytest_in_every_job(
     if job_name == "python-tests":
         assert step["env"]["BACKEND"] == "${{ needs.changes.outputs.backend }}"
         assert step["env"]["NATIVE_UPDATE"] == "${{ needs.changes.outputs.update }}"
+        assert step["env"]["PYTEST_WORKERS"] == (
+            "${{ needs.changes.outputs.backend == 'false' && '0' || '2' }}"
+        )
     command = step["run"].replace("\\\n", " ")
     lines = command.splitlines()
     assert lines[0] == f'mapfile -t tests < "${{RUNNER_TEMP}}/{filename}"'
@@ -472,6 +475,7 @@ def test_manifest_check_precedes_pytest_in_every_job(
         env=dict(
             os.environ,
             CHECK_PYTHON=Path(sys.executable).as_posix(),
+            PYTEST_WORKERS="2",
             RUNNER_TEMP=tmp_path.as_posix(),
             BACKEND="true",
             NATIVE_UPDATE="false",
@@ -490,6 +494,10 @@ def test_manifest_check_precedes_pytest_in_every_job(
         assert result.returncode == 23, result.stderr
         args = launch.read_bytes().decode().split("\0")
         assert args[5:7] == ["-m", "pytest"]
+        if job_name == "python-tests":
+            assert args[args.index("-n") + 1] == "2"
+            assert args[args.index("--dist") + 1] == "loadfile"
+            assert "--max-worker-restart=0" in args
         assert args[args.index("faulthandler_timeout=60") + 1 :] == [*files, ""]
 
 
