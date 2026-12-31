@@ -3028,7 +3028,7 @@ class BaseSchedulerSolver(
         ]
         if not members:
             return False
-        for task in self.tasks:
+        for task in [*self.tasks, *getattr(self, "waiting_group_shifts", ())]:
             if task.type != TaskTypes.SHIFT_OFF:
                 continue
             resting = {

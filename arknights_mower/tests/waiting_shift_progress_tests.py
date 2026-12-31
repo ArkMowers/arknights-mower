@@ -15,6 +15,45 @@ solver = recovery.solver
 pytestmark = pytest.mark.usefixtures("offline_maintenance")
 
 
+def test_restored_departure_keeps_its_beds_until_the_predecessor_finishes(
+    solver, monkeypatch
+):
+    solver.task = None
+    solver._plan_primary_recovery(scan_moods=False)
+    departure = next(task for task in solver.tasks if task.type == TaskTypes.SHIFT_OFF)
+    departure.time = datetime.now() - timedelta(hours=1)
+    before = departure.time, deepcopy(departure.plan)
+    predecessor = SchedulerTask(task_type=TaskTypes.SHIFT_ON)
+    predecessor.group_shift_expected = {("room_1_1", 0): "芬"}
+    solver.tasks.append(predecessor)
+    solver._suspend_group_shift(departure, (), predecessors=(predecessor,))
+    solver.tasks, solver.waiting_group_shifts = pickle.loads(
+        pickle.dumps((solver.tasks, solver.waiting_group_shifts))
+    )
+    departure = solver.waiting_group_shifts[0]
+    allocate = Mock(wraps=solver.get_resting_plan)
+    monkeypatch.setattr(solver, "get_resting_plan", allocate)
+    for _ in range(2):
+        solver._resume_waiting_group_shifts()
+        solver._plan_primary_recovery(scan_moods=False)
+        assert solver.waiting_group_shifts == [departure]
+        assert (departure.time, departure.plan) == before
+    allocate.assert_not_called()
+
+    solver.tasks.remove(departure.group_shift_predecessors[0])
+    solver._resume_waiting_group_shifts()
+    assert not solver.waiting_group_shifts
+    assert sum(task is departure for task in solver.tasks) == 1
+    assert departure.time == before[0]
+    recovery.prepare_dispatch(solver, monkeypatch)
+    solver.task = departure
+    solver.infra_main()
+    assert solver.op_data.group_is_resting("联动")
+    assert all(task is not departure for task in solver.tasks)
+    solver.agent_arrange.assert_called_once()
+    solver.enter_room.assert_not_called()
+
+
 @pytest.fixture
 def waiting_batch(resting):
     scheduler, _ = resting
