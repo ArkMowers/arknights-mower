@@ -945,7 +945,6 @@ def simulate(saved):
             if is_memory_error(ex) or saved.get("_process_crash_recovery"):
                 raise
             logger.exception(ex)
-    from arknights_mower.solvers.daily_tasks import dispatch_daily_tasks
     from arknights_mower.solvers.emergency import RESUME_META
     from arknights_mower.utils.emergency_recovery import ORDINARY_SHIFTS
     from arknights_mower.utils.scheduler_task import SchedulerTask
@@ -996,6 +995,7 @@ def simulate(saved):
         except MowerExit:
             return
     base_scheduler._state_restore_complete = True
+    from arknights_mower.solvers.daily_tasks import dispatch_daily_tasks
     from arknights_mower.utils.recruitment_actions import restore_pending
 
     try:
