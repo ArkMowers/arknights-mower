@@ -6,6 +6,9 @@ from pathlib import Path, PureWindowsPath
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
+# NumPy 1.x model pickles import these compatibility modules by name at load time.
+MODEL_HIDDEN_IMPORTS = ["numpy.core.multiarray", "numpy.core.numeric"]
+
 
 def _require_path(relative_path: str) -> str:
     path = PROJECT_ROOT / relative_path

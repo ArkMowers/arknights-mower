@@ -56,6 +56,30 @@ class CrossPlatformReleaseWorkflowTests(unittest.TestCase):
     def test_workflow_name_covers_release_types(self):
         self.assertEqual(self.workflow["name"], "Release & Prerelease")
 
+    def test_desktop_packages_load_recognition_models_before_upload(self):
+        for platform, step, launcher in (
+            ("windows", "Verify shared Windows project modules", "mower.exe"),
+            ("linux", "Smoke check package", "smoke/mower/mower"),
+            (
+                "macos",
+                "Smoke launch bundled entry points",
+                "mower.app/Contents/MacOS/mower",
+            ),
+        ):
+            with self.subTest(platform=platform):
+                job = self.jobs[f"build-{platform}"]
+                check = find_step(job, step)
+                self.assertLess(
+                    job["steps"].index(check),
+                    job["steps"].index(find_step(job, "Upload artifact")),
+                )
+                self.assertTrue(
+                    any(
+                        launcher in line and "--check-recognition-models" in line
+                        for line in check["run"].splitlines()
+                    )
+                )
+
     def test_android_packages_the_generated_release_changelog(self):
         job = self.jobs["build-android"]
         download = find_step(job, "Download release metadata")

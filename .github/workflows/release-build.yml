@@ -431,6 +431,7 @@ jobs:
         shell: bash
         env:
           PYTHONUTF8: "1"
+          MOWER_DATA_DIR: ${{ runner.temp }}/mower-smoke-data
         run: |
           python - <<'PY'
           import ctypes
@@ -461,6 +462,7 @@ jobs:
               if CArchiveReader(str(executable)).open_embedded_archive("PYZ.pyz").toc:
                   raise SystemExit(f"{name} embeds Python modules")
               subprocess.run([executable, "--repair-permissions", "--help"], check=True, timeout=60)
+          subprocess.run([root / "mower.exe", "--check-recognition-models"], check=True, timeout=60)
           PY
 
       - name: Verify asInvoker manifests
@@ -631,6 +633,8 @@ jobs:
           tar -czf "dist/arknights-mower_${version}_linux_${{ matrix.arch }}.tar.gz" -C dist mower
 
       - name: Smoke check package
+        env:
+          MOWER_DATA_DIR: ${{ runner.temp }}/mower-smoke-data
         run: |
           set -euo pipefail
           version="${{ needs.prepare.outputs.version }}"
@@ -641,6 +645,7 @@ jobs:
           # 主程序存在且带可执行权限
           test -x smoke/mower/mower
           test -s smoke/mower/_internal/mower.pyz
+          timeout 60s smoke/mower/mower --check-recognition-models
           # Help loads the manager's importer and exits before any Windows API call.
           timeout 60s smoke/mower/多开管理器 --repair-permissions --help >/dev/null
           test -x smoke/mower/_internal/platform-tools/adb
@@ -848,6 +853,7 @@ jobs:
                       process.wait(timeout=10)
 
           # 双击 .app 应直接进入单实例，多开管理器仍可单独启动。
+          subprocess.run(["dist/mower.app/Contents/MacOS/mower", "--check-recognition-models"], check=True, timeout=60)
           smoke("mower", 20)
           smoke("manager", 30, require_ready=True)
           PYEOF
