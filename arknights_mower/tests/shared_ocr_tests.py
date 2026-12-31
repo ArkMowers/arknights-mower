@@ -1176,6 +1176,23 @@ def test_connection_refusal_waits_for_live_service_within_budget(tmp_path, monke
             shutdown_service(tmp_path, tmp_path / "updates")
 
 
+def test_coordinator_failure_logs_traceback_and_exits_without_gui_exception(
+    monkeypatch,
+):
+    messages = []
+
+    def fail(directory):
+        raise PermissionError("registration still locked")
+
+    monkeypatch.setattr(ocr_service, "serve", fail)
+    monkeypatch.setattr(ocr_service, "_log", messages.append)
+    with pytest.raises(SystemExit) as exited:
+        ocr_service.main()
+    assert exited.value.code == 1
+    assert "Traceback" in messages[0]
+    assert "PermissionError: registration still locked" in messages[0]
+
+
 def test_startup_failure_writes_reason_to_service_log(tmp_path, monkeypatch):
     from arknights_mower.utils import path as mower_path
 
