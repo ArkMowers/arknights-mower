@@ -80,6 +80,7 @@ const {
   plan_condition,
   log_lines,
   task_list,
+  pending_start,
   waiting,
   stop_after_round,
   maintenance_pause,
@@ -1095,33 +1096,34 @@ async function start_refusal_message() {
 }
 
 async function start(value = '0') {
-  if (waiting.value || running.value) return
-  waiting.value = true
+  if (pending_start.value || waiting.value || running.value) return
+  const request = Symbol('start')
+  pending_start.value = request
+  let message
   try {
     const { data } = await axios.get(`${import.meta.env.VITE_HTTP_URL}/start/${value}`, {
       timeout: 30000
     })
-    if (data === true || data === 'true') {
-      // 状态轮询可能先确认启动，此时保留已经收到的新日志。
-      if (!running.value) {
-        clear_legacy_logs()
-        running.value = true
-        get_tasks()
-      }
-      return
+    if (pending_start.value !== request) return
+    if (data === false || data === 'false') {
+      message = await start_refusal_message()
+    } else if (data !== true && data !== 'true') {
+      message = '无法确认启动结果，请检查运行状态。'
     }
-    db_message.error(
-      data === false || data === 'false'
-        ? await start_refusal_message()
-        : '无法确认启动结果，请检查运行状态。'
-    )
   } catch {
-    db_message.error('无法确认启动结果，请检查连接和运行状态。')
-  } finally {
-    waiting.value = false
+    message = '无法确认启动结果，请检查连接和运行状态。'
   }
-  // 请求可能已生效但响应丢失。只读取状态，避免重复启动。
-  void get_running().catch(() => {})
+  if (pending_start.value !== request) return
+  pending_start.value = null
+  if (message) {
+    db_message.error(message)
+    // 请求可能已生效但响应丢失。只读取状态，避免重复启动。
+    void get_running().catch(() => {})
+  } else if (!running.value) {
+    clear_legacy_logs()
+    running.value = true
+    get_tasks()
+  }
 }
 
 async function stop() {
@@ -2069,7 +2071,7 @@ async function db_delete(keys) {
               glass-menu
               :start="start"
               :start-options="start_options"
-              :waiting="waiting"
+              :waiting="waiting || !!pending_start"
             />
           </div>
           <div class="task-action">

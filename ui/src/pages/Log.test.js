@@ -21,6 +21,7 @@ import { routeLocationKey, routerKey } from 'vue-router'
 
 import LogPage from './Log.vue'
 import LogDailyStatus from '@/components/LogDailyStatus.vue'
+import StartSchedule from '@/components/StartSchedule.vue'
 import { useLogBackgroundStore } from '@/stores/logBackground'
 import { useGuiStore } from '@/stores/gui'
 import { logViewMenuKey } from '@/stores/logWorkspace'
@@ -126,6 +127,7 @@ describe('log page', () => {
         plan_condition: ref([]),
         log_lines: ref([]),
         task_list: ref([]),
+        pending_start: ref(null),
         waiting: ref(false)
       },
       clear_legacy_logs: vi.fn(),
@@ -568,7 +570,7 @@ describe('log page', () => {
       .mockResolvedValueOnce({ data: 'true' })
     const component = scope.run(() => LogPage.setup({}, { expose: vi.fn() }))
     const first = component.start('2')
-    expect(refs.waiting.value).toBe(true)
+    expect(refs.pending_start.value).toBeTruthy()
     expect(refs.running.value).toBe(false)
     expect(state.mower.clear_legacy_logs).not.toHaveBeenCalled()
     await component.start()
@@ -578,16 +580,29 @@ describe('log page', () => {
     await first
     expect(callsTo('/software-update/status')).toHaveLength(1)
     expect(state.error).toHaveBeenCalledWith(expect.stringContaining('正在更新'))
-    expect(refs.waiting.value).toBe(false)
+    expect(refs.pending_start.value).toBeNull()
     expect(refs.running.value).toBe(false)
     expect(state.mower.clear_legacy_logs).not.toHaveBeenCalled()
     expect(state.mower.get_tasks).not.toHaveBeenCalled()
     await component.start()
     expect(callsTo('/start/0')).toHaveLength(1)
     expect(refs.running.value).toBe(true)
-    expect(refs.waiting.value).toBe(false)
+    expect(refs.pending_start.value).toBeNull()
     expect(state.mower.clear_legacy_logs).toHaveBeenCalledOnce()
     expect(state.mower.get_tasks).toHaveBeenCalledOnce()
+  })
+
+  it('blocks schedule changes from an open menu while manual Start is pending', () => {
+    state.mower.refs.scheduled_start_at = ref('2026-10-01T12:00:00')
+    const props = reactive({ start: vi.fn(), startOptions: [], waiting: true })
+    const schedule = scope.run(() => StartSchedule.setup(props, { expose: vi.fn() }))
+    schedule.select('cancel')
+    schedule.select('start')
+    expect(state.client.delete).not.toHaveBeenCalled()
+    expect(props.start).not.toHaveBeenCalled()
+    props.waiting = false
+    schedule.select('start')
+    expect(props.start).toHaveBeenCalledExactlyOnceWith('2')
   })
 
   it.each([
@@ -607,7 +622,7 @@ describe('log page', () => {
       expect(callsTo('/start/1')).toHaveLength(1)
       expect(callsTo('/software-update/status')).toHaveLength(data === false && enabled ? 1 : 0)
       expect(state.mower.refs.running.value).toBe(false)
-      expect(state.mower.refs.waiting.value).toBe(false)
+      expect(state.mower.refs.pending_start.value).toBeNull()
       expect(state.mower.clear_legacy_logs).not.toHaveBeenCalled()
       expect(state.mower.get_tasks).not.toHaveBeenCalled()
       expect(state.error).toHaveBeenCalledWith(expect.stringContaining(reason))
@@ -624,8 +639,101 @@ describe('log page', () => {
     pending.resolve({ data: true })
     await start
     expect(state.mower.clear_legacy_logs).not.toHaveBeenCalled()
-    expect(state.mower.refs.waiting.value).toBe(false)
+    expect(state.mower.refs.pending_start.value).toBeNull()
     expect(state.mower.refs.running.value).toBe(true)
+  })
+
+  it('allows Stop after polling confirms Start and ignores a late confirmation after Stop', async () => {
+    const pending = Promise.withResolvers()
+    let status = 'stopped'
+    state.client.get.mockImplementation(async (url) => {
+      if (url.endsWith('/status')) return { data: { status, plan_condition: [] } }
+      if (url.endsWith('/start/0')) return pending.promise
+      if (url.endsWith('/stop')) return { data: true }
+      return { data: [] }
+    })
+    const component = await mountWithStore()
+    state.mower.log_history_ready = true
+    expect(component.log_idle.value).toBe(true)
+    const start = component.start()
+    expect(component.log_idle.value).toBe(true)
+    status = 'starting'
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(state.mower.running).toBe(true)
+    await component.stop()
+    expect(callsTo('/stop')).toHaveLength(1)
+    expect(state.mower.running).toBe(false)
+    state.mower.log_lines = [{ text: '任务已停止' }]
+    pending.resolve({ data: true })
+    await start
+    expect(state.mower.running).toBe(false)
+    expect(state.mower.log).toBe('任务已停止')
+    expect(callsTo('/task')).toHaveLength(1)
+  })
+
+  it('ignores a late Start failure while Stop is pending', async () => {
+    const pending = Promise.withResolvers()
+    const stopping = Promise.withResolvers()
+    state.client.get.mockResolvedValue({ data: { status: 'stopped', plan_condition: [] } })
+    const component = await mountWithStore()
+    state.client.get.mockReturnValueOnce(pending.promise)
+    const start = component.start()
+    state.client.get.mockResolvedValueOnce({ data: { status: 'working', plan_condition: [] } })
+    state.client.get.mockResolvedValueOnce({ data: [] })
+    await state.mower.get_running()
+    state.client.get.mockReturnValueOnce(stopping.promise)
+    const stop = component.stop()
+    pending.reject(new Error('offline'))
+    await start
+    expect(state.error).not.toHaveBeenCalled()
+    expect(state.mower.waiting).toBe(true)
+    await component.stop()
+    expect(callsTo('/stop')).toHaveLength(1)
+    stopping.resolve({ data: true })
+    await stop
+    expect(state.mower.running).toBe(false)
+    expect(state.mower.waiting).toBe(false)
+  })
+
+  it('keeps the last worker state when Start and the status refresh both return HTML', async () => {
+    state.client.get.mockResolvedValue({ data: { status: 'stopped', plan_condition: [] } })
+    const component = await mountWithStore()
+    state.client.get.mockResolvedValue({ data: '<html>offline</html>' })
+    await component.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.error).toHaveBeenCalledWith(expect.stringContaining('无法确认'))
+    expect(callsTo('/start/0')).toHaveLength(1)
+    expect(callsTo('/status')).toHaveLength(2)
+    expect(state.mower.status).toBe('stopped')
+    expect(state.mower.running).toBe(false)
+    expect(callsTo('/task')).toHaveLength(0)
+  })
+
+  it('keeps a new Start pending when the previous update check finishes', async () => {
+    const update = Promise.withResolvers()
+    const next = Promise.withResolvers()
+    state.client.get.mockImplementation(async (url) => ({
+      data: url.endsWith('/status')
+        ? { status: 'stopped', plan_condition: [], updates_enabled: true }
+        : []
+    }))
+    const component = await mountWithStore()
+    state.client.get.mockResolvedValueOnce({ data: false }).mockReturnValueOnce(update.promise)
+    const first = component.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(callsTo('/software-update/status')).toHaveLength(1)
+    state.mower.running = true
+    state.mower.running = false
+    state.client.get.mockReturnValueOnce(next.promise)
+    const second = component.start()
+    update.resolve({ data: { status: 'running' } })
+    await first
+    expect(state.error).not.toHaveBeenCalled()
+    await component.start()
+    expect(callsTo('/start/0')).toHaveLength(2)
+    next.resolve({ data: true })
+    await second
+    expect(state.mower.running).toBe(true)
   })
 
   it('releases the stop button after a failed request and accepts a subsequent confirmation', async () => {

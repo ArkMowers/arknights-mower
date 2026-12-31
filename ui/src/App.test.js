@@ -1530,6 +1530,31 @@ describe('desktop page startup', () => {
     expect(state.mower.get_running).toHaveBeenCalledTimes(3)
   })
 
+  it.each([null, '<html>offline</html>', { status: 'unknown' }])(
+    'does not start tasks when the initial worker status is invalid (%j)',
+    async (data) => {
+      const { useMowerStore } = await vi.importActual('@/stores/mower')
+      setActivePinia(createPinia())
+      state.mower = useMowerStore()
+      state.mower.listen_ws = vi.fn()
+      const originalGet = state.client.get.getMockImplementation()
+      state.client.get.mockImplementation(async (url, options) =>
+        url.endsWith('/status') ? { data } : originalGet(url, options)
+      )
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const page = await mount()
+        expect(state.client.get.mock.calls.some(([url]) => url.endsWith('/start/0'))).toBe(false)
+        expect(state.loaded.value).toBe(false)
+        expect(page.startupError.value).toContain('无法识别运行状态')
+        expect(state.mower.status_ready).toBe(false)
+      } finally {
+        logged.mockRestore()
+        state.mower.$dispose()
+      }
+    }
+  )
+
   it('retains the page startup fallback for hosts without desktop startup ownership', async () => {
     state.mower.get_running.mockImplementation(async () => {})
     await mount()
