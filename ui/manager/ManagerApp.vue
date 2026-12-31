@@ -77,12 +77,6 @@ body,
 .manager-provider {
   height: 100%;
   min-height: 0;
-  font-family:
-    v-sans,
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
+  font-family: v-sans, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 </style>

@@ -110,15 +110,9 @@ function move(offset) {
       </header>
       <div class="day__totals rc-reveal" :key="day.date" role="status">
         <span class="rc-sr">{{ day.date }}</span>
-        <span
-          >获得 <b>{{ countText(day.results) }}</b> 名干员</span
-        >
-        <span
-          >开始招募 <b>{{ countText(day.starts) }}</b> 次</span
-        >
-        <span
-          >刷新 <b>{{ countText(day.refreshes) }}</b> 次</span
-        >
+        <span>获得 <b>{{ countText(day.results) }}</b> 名干员</span>
+        <span>开始招募 <b>{{ countText(day.starts) }}</b> 次</span>
+        <span>刷新 <b>{{ countText(day.refreshes) }}</b> 次</span>
         <span
           v-if="
             day.four_plus_groups != null &&

@@ -220,9 +220,7 @@ function action() {
     @pointerleave="resetHover"
   >
     <RecruitSlotMark :number="row.slot" :done="done" />
-    <span class="rc-sr"
-      ><strong class="live__name">{{ row.slot }} 号位</strong></span
-    >
+    <span class="rc-sr"><strong class="live__name">{{ row.slot }} 号位</strong></span>
     <button
       class="open-slot"
       type="button"

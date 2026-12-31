@@ -35,8 +35,8 @@ for distribution in metadata.distributions():
     name = re.sub(r"[-_.]+", "-", distribution.metadata.get("Name", "")).lower()
     if name in opencv_names:
         installed.append((name, distribution.version))
-assert installed == [("opencv-python-headless", "4.11.0.86")], installed
-assert cv2.__version__ == "4.11.0", cv2.__version__
+assert installed == [("opencv-python-headless", "5.1.0.95")], installed
+assert cv2.__version__ == "5.1.0", cv2.__version__
 assert platform.machine() == "aarch64", platform.machine()
 gray = numpy.zeros((32, 32), dtype=numpy.uint8)
 color = numpy.zeros((32, 32, 3), dtype=numpy.uint8)

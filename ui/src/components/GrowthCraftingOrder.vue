@@ -213,8 +213,7 @@
               />
               <div class="plan-row__text">
                 <span class="plan-row__name"
-                  ><b>{{ item.char_name }}</b
-                  ><em>{{ item.label }}</em></span
+                  ><b>{{ item.char_name }}</b><em>{{ item.label }}</em></span
                 >
                 <span class="plan-row__status is-failed">{{ item.reason }}</span>
               </div>

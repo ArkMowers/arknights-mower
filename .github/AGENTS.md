@@ -6,7 +6,7 @@ Local contract for GitHub Actions under `.github/`. [mower-pre-push-checks](../.
 
 | Workflow | Trigger | Jobs |
 | :--- | :--- | :--- |
-| [代码格式检查与测试](workflows/format-check-and-test.yml) | Pushes to `alpha` and `main`, pull requests, manual runs | `changes` selects the scope; `ruff`, `prettier`, `frontend`, `actionlint` and the sharded `python-tests`, with the aggregate `unittest` job requiring every shard; `recognition-equivalence` runs with the backend scope, and `update-compatibility` and `android-compatibility` run when updater paths change |
+| [代码格式检查与测试](workflows/format-check-and-test.yml) | Pushes to `alpha` and `main`, pull requests, manual runs | `changes` selects the scope; `ruff`, `prettier` (Oxfmt, Oxlint and ESLint), `frontend`, `actionlint` and the sharded `python-tests`, with the aggregate `unittest` job requiring every shard; `recognition-equivalence` runs with the backend scope, and `update-compatibility` and `android-compatibility` run when updater paths change |
 | [文档格式、相对链接与禁用词检查](workflows/docs-consistency.yml) | Pushes to `alpha` and `main`, pull request events including `edited`, manual runs with an optional comparison base | `verify` runs `python scripts/verify_governance.py --ci` on the pull request head |
 | [Test Docker Build and Runtime](workflows/docker-build-test.yml) | Pull requests into `alpha` that touch Docker inputs, manual runs | Builds and starts the Linux images |
 | [Build and Push Mower Docker Image](workflows/docker-build.yml) | Created releases, manual runs | Publishes the image |

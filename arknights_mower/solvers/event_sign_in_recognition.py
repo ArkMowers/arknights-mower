@@ -160,9 +160,10 @@ def _progress_row(image, *, enhance_white=False, denoise=False):
     )
     if lines is None:
         return None
+    # HoughLinesP 在 OpenCV 4 和 5 中分别返回 (N, 1, 4) 和 (N, 4)。
     horizontal = [
         (min(x0, x1) + origin[0], max(x0, x1) + origin[0], (y0 + y1) / 2 + origin[1])
-        for x0, y0, x1, y1 in lines[:, 0]
+        for x0, y0, x1, y1 in lines.reshape(-1, 4)
         if abs(y1 - y0) <= max(2, height * 0.003)
     ]
     rows = []

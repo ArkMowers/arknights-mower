@@ -679,12 +679,8 @@ function cancelCopyDialogLongPress() {
       :mask-closable="false"
     >
       <n-space vertical :size="12">
-        <div>
-          关卡：<b>{{ formatStageLabel(copyStageValue) }}</b>
-        </div>
-        <div>
-          来源日期：<b>{{ copySourceWeekday }}</b>
-        </div>
+        <div>关卡：<b>{{ formatStageLabel(copyStageValue) }}</b></div>
+        <div>来源日期：<b>{{ copySourceWeekday }}</b></div>
         <n-checkbox
           :checked="copyTargetDays.length === WEEKDAYS.length"
           :indeterminate="copyTargetDays.length > 0 && copyTargetDays.length < WEEKDAYS.length"

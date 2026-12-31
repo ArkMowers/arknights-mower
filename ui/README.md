@@ -171,11 +171,9 @@ npm test -- src/utils/deviceSettings.test.js src/components/DeviceSettings.test.
 npm run lint:check
 ```
 
-[ESLint 配置](eslint.config.js)检查 `.vue`、`.js`、`.jsx`、`.cjs` 和 `.mjs` 文件，使用 JavaScript recommended 与 Vue essential 规则。配置继续读取 [.gitignore](.gitignore) 中的忽略规则，并忽略隐藏文件和目录；浏览器源码与 Node 构建脚本分别使用对应的全局变量。
+[Oxlint](.oxlintrc.json) 检查独立的 JavaScript 和 TypeScript 文件。[ESLint](eslint.config.js) 检查 Vue 模板和组件脚本，保留 Vue essential 规则、TypeScript 解析器和未使用变量检查。两者共用图标导入规则，图标路径使用 `@vicons/<pkg>/es/<Icon>`。
 
-ESLint 使用 TypeScript 解析器检查 Vue 文件中的 TypeScript 脚本，并检查未使用的变量。独立 `.ts` 文件不在 ESLint 配置的检查范围内。
-
-需要自动修复时执行 `npm run lint`，完成后审阅文件差异并运行受影响组件或工具的定向测试。格式检查和整理继续使用 Prettier。
+执行 `npm run lint` 可自动修复部分问题。[Oxfmt](.oxfmtrc.json) 负责格式化，在 `ui/` 运行 `npm run format:check` 检查格式，运行 `npm run format` 整理代码。两条格式化命令和 Oxlint 都跳过按来源摘要维护的 `src/riic/vendor/`。修改后审阅差异并运行受影响组件或工具的定向测试。
 
 ## 构建与打包
 

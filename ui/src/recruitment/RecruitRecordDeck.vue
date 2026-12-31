@@ -212,9 +212,8 @@ async function cross(key, event) {
                 "
                 @click="cross(group.key, $event)"
               >
-                <b>{{ single ? group.time : group.key }}</b><template v-if="!single">
-                  号位</template
-                >
+                <b>{{ single ? group.time : group.key }}</b
+                ><template v-if="!single"> 号位</template>
               </button>
               <ol>
                 <RecruitRecordStep

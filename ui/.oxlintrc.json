@@ -1,0 +1,46 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "ignorePatterns": ["**/.*", "**/*.vue", "src/riic/vendor/"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "no-case-declarations": "error",
+    "no-empty": "error",
+    "no-fallthrough": "error",
+    "no-prototype-builtins": "error",
+    "no-redeclare": "error",
+    "no-regex-spaces": "error",
+    "no-undef": "error",
+    "no-useless-assignment": "error",
+    "preserve-caught-error": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["@vicons/*/*", "!@vicons/*/es"],
+            "message": "Import icons from @vicons/<pkg>/es/<Icon>: files outside es/ are CommonJS and the Vite 8 dev server renders them blank."
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/**", "manager/**", "test/**", "preview/main.js", "preview/mock.js", "preview/mumuAds.js"],
+      "env": { "browser": true }
+    },
+    {
+      "files": [
+        "changelog-module.test.js",
+        "copy.js",
+        "eslint.config.js",
+        "vite.config.js",
+        "scripts/**",
+        "preview/vite-plugin.js",
+        "preview/*.test.js"
+      ],
+      "env": { "node": true }
+    }
+  ]
+}

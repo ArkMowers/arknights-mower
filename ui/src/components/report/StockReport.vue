@@ -1834,15 +1834,9 @@ const orderOption = computed(() => {
               </header>
               <div class="chart-indicators">
                 <template v-if="isTrend">
-                  <span
-                    >MA5 <b class="is-yellow">{{ intradayStats.ma5Text }}</b></span
-                  >
-                  <span
-                    >起点 <b>{{ intradayStats.baseText }}</b></span
-                  >
-                  <span
-                    >选中 <b :class="displayQuote.tone">{{ intradayStats.latestText }}</b></span
-                  >
+                  <span>MA5 <b class="is-yellow">{{ intradayStats.ma5Text }}</b></span>
+                  <span>起点 <b>{{ intradayStats.baseText }}</b></span>
+                  <span>选中 <b :class="displayQuote.tone">{{ intradayStats.latestText }}</b></span>
                 </template>
                 <template v-else>
                   <span

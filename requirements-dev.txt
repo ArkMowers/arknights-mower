@@ -158,7 +158,7 @@ jsonpatch==1.33
     # via
     #   -r requirements.txt
     #   langchain-core
-jsonpickle==3.0.4
+jsonpickle==5.0.0
     # via -r requirements.txt
 jsonpointer==3.0.0
     # via
@@ -204,7 +204,7 @@ narwhals==2.31.0
     # via scikit-learn
 networkx==3.3
     # via scikit-image
-numpy==1.26.4
+numpy==2.6.0
     # via
     #   -r requirements.txt
     #   ddddocr
@@ -229,7 +229,7 @@ openai==3.77.0
     # via
     #   -r requirements.txt
     #   langchain-openai
-opencv-python-headless==4.11.0.86
+opencv-python-headless==5.1.0.95
     # via
     #   -r requirements.txt
     #   ddddocr
@@ -360,7 +360,7 @@ scikit-image==0.23.2
     # via -r requirements-dev.in
 scikit-learn==1.10.0
     # via -r requirements-dev.in
-scipy==1.13.0
+scipy==1.18.1
     # via
     #   -r requirements-dev.in
     #   scikit-image

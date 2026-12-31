@@ -186,9 +186,8 @@ function markBroken(key) {
       >
         <span class="refresh-icon" aria-hidden="true" />
         <span class="estimate" v-if="officeStatus.estimated" aria-hidden="true">≈</span>
-        <strong>{{ officeStatus.available ?? '—' }}</strong><small
-          >/{{ officeStatus.capacity }}</small
-        >
+        <strong>{{ officeStatus.available ?? '—' }}</strong
+        ><small>/{{ officeStatus.capacity }}</small>
       </button>
       <button
         type="button"

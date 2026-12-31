@@ -249,9 +249,7 @@ onMounted(focus)
     </template>
     <div v-else-if="warned" class="warning" role="alert">未选择「{{ rare }}」</div>
     <div v-else class="detail-summary">
-      <div>
-        <span>{{ status[0] }}</span><strong>{{ status[1] }}</strong>
-      </div>
+      <div><span>{{ status[0] }}</span><strong>{{ status[1] }}</strong></div>
       <div v-if="!unavailableSlot && readTags" v-tag-edges="readTags.join()" class="detail-tags">
         <span v-for="tag in readTags" :key="tag" :class="{ rare: isRareTag(tag) }">{{ tag }}</span>
         <template v-if="!readTags.length">未选标签</template>
@@ -276,9 +274,7 @@ onMounted(focus)
           <RecruitStars :stars="op.stars" />
         </div>
       </template>
-      <template #empty
-        ><span class="rc-note">{{ empty }}</span></template
-      >
+      <template #empty><span class="rc-note">{{ empty }}</span></template>
     </RecruitChoicePager>
     <div class="actions">
       <button

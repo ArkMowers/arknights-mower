@@ -124,8 +124,15 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - name: Prettier check
-        run: npx --yes prettier@latest --check "ui/**/*.js" "ui/**/*.vue"
+      - name: Install locked frontend checks
+        working-directory: ui
+        run: npm ci --ignore-scripts
+      - name: Oxfmt check
+        working-directory: ui
+        run: npm run format:check
+      - name: Oxlint and ESLint checks
+        working-directory: ui
+        run: npm run lint:check
 
   frontend:
     name: Frontend tests and build

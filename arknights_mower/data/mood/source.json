@@ -5,7 +5,7 @@
   "rules_sha256": "8506b228f43a6b1d15bdf8b3a687944a7c0e1358272a249812c5daa2786cc1e2",
   "files": {
     "arknights_mower/data/riic/operators.json": "9849aa263c7edc2fcf21389ec90c18ff76479c2752d44ded21389d051e1b2eef",
-    "ui/src/riic/runtimeMood.ts": "55eaa8c6264ede61ed4596808d01a6c1cbe57f09711c3d1d0261f65ed4ad672f",
+    "ui/src/riic/runtimeMood.ts": "3780d47892214ce70d1c0c87a3bc22cf7e09554a5d6dbecef34523a3af51b6e0",
     "ui/src/riic/vendor/data/riic-term-evidence.json": "2554416a3e3bfa10e48a338b33279e3cb5bfd2b72861de70eb10166bb8e4d2b5",
     "ui/src/riic/vendor/domain/defaults.ts": "7323b6604de2a5eccb263b721ffbff1985bb4e182f4ef1e115f0ff7ed30da4b6",
     "ui/src/riic/vendor/domain/droneCapacity.ts": "058e2288354c30583abef0085a4f8696ca3ab1eee0f2a5510e41497fc2329090",
