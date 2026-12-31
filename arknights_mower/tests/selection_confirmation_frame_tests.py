@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import cv2
 import pytest
 
+from arknights_mower.solvers.base_scheduler import staffing_confirmation
 from arknights_mower.tests.trade_restore_selection_tests import (
     ORIGINAL,
     ROOM,
@@ -224,7 +225,7 @@ def test_first_confirmation_rechecks_frame_after_saving(
 
     solver.find = locate
     persist = Mock(side_effect=save)
-    monkeypatch.setattr(schedule, "save_current_state", persist)
+    monkeypatch.setattr(staffing_confirmation, "save_current_state", persist)
     solver.tap_confirm(ROOM, {}, selection_frame=frame)
     persist.assert_called_once()
     assert solver.device.screencap.call_count == before + 1 + int(refresh)

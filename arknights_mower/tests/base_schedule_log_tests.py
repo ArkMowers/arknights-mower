@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import facility_observation
 from arknights_mower.tests import (
     backup_snapshot_tests,
     dorm_recovery_tests,
@@ -593,7 +594,9 @@ def test_mood_patrol_skips_order_type_for_empty_trade_room(
 @pytest.mark.parametrize("occupancy", [(1, 1), (2, 2), (1, 3), None])
 def test_verified_trade_capacity_controls_strategy_read(monkeypatch, occupancy):
     monkeypatch.setattr(config, "conf", config.Conf(product_switching={"enable": True}))
-    monkeypatch.setattr(base, "read_room_occupancy", lambda _: occupancy)
+    monkeypatch.setattr(
+        facility_observation, "read_room_occupancy", lambda _: occupancy
+    )
     room, plan = product_plan()
     solver = object.__new__(base.BaseSchedulerSolver)
     solver.task = None

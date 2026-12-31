@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from arknights_mower.solvers import record
+from arknights_mower.solvers.base_scheduler import room_observation
 from arknights_mower.tests import base_scheduler_tests
 from arknights_mower.tests.workshop_batch_tests import batch as batch
 from arknights_mower.utils import config
@@ -234,7 +235,7 @@ def test_crafting_restores_borrowed_operator_through_real_room_arrangement(
     solver.ensure_dorm_recovery_order = MagicMock(return_value=False)
     solver._can_refresh_idle_dorm_search = MagicMock(return_value=False)
     monkeypatch.setattr(record, "save_agent_action", MagicMock())
-    monkeypatch.setattr(base_scheduler_tests.base_schedule, "cropimg", lambda _, p: p)
+    monkeypatch.setattr(room_observation, "cropimg", lambda _, p: p)
     viewed_room = "factory"
     pending = []
     confirmations = []

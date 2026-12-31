@@ -497,7 +497,7 @@ def test_fiammetta_restore_uses_complete_plan_without_map_lookup(work_layout):
 
 @pytest.mark.parametrize("calculated", [False, True])
 def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch, calculated):
-    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import room_observation
     from arknights_mower.utils.operators import Operator
 
     config.conf.test_mood_calculation = calculated
@@ -514,7 +514,7 @@ def test_fiammetta_charge_and_restore_from_overview(staff, monkeypatch, calculat
     for i, name in enumerate(original):
         resident = s.op_data.operators[name]
         resident._current_room, resident.current_index = room, i
-    monkeypatch.setattr(base_schedule, "save_agent_action", Mock())
+    monkeypatch.setattr(room_observation, "save_agent_action", Mock())
     del s.get_agent_from_room
     s._overview.room = room
     show(s, frame("dorm"))
