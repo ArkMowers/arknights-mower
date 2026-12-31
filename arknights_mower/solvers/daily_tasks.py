@@ -19,7 +19,7 @@ from arknights_mower.utils.scheduler_task import (
 _DAILY_MARGIN = timedelta(minutes=9)
 
 
-def _next_dispatch_time(scheduler):
+def _next_dispatch_time(scheduler, now):
     """先应用关键任务避让，再从可派发任务中读取当前截止时间。"""
     if config.stop_mower.is_set():
         raise MowerExit
@@ -27,6 +27,7 @@ def _next_dispatch_time(scheduler):
         return None
     protect_priority_tasks(
         scheduler.tasks,
+        time_now=now(),
         op_data=scheduler.op_data,
         recog=staffing_recognizer(scheduler),
     )
@@ -72,7 +73,7 @@ def _run_daily_steps(scheduler, deadline, now, server_time):
     from arknights_mower.solvers.trust_rotation import run_trust_rotation
 
     def can_start():
-        next_time = _next_dispatch_time(scheduler)
+        next_time = _next_dispatch_time(scheduler, now)
         return next_time is not None and next_time - now() > _DAILY_MARGIN
 
     run_trust_rotation(scheduler.device, scheduler.recog, deadline)
@@ -122,6 +123,8 @@ def _run_daily_steps(scheduler, deadline, now, server_time):
     if not _depot_scan_due(now()) or not can_start():
         return
     scheduler.仓库扫描()
+    if config.stop_mower.is_set():
+        raise MowerExit
     if config.maintenance_recheck.is_set():
         return
 
@@ -135,6 +138,7 @@ def _run_daily_steps(scheduler, deadline, now, server_time):
         scheduler.run()
         scheduling(
             scheduler.tasks,
+            time_now=now(),
             op_data=scheduler.op_data,
             recog=staffing_recognizer(scheduler),
         )
@@ -142,7 +146,7 @@ def _run_daily_steps(scheduler, deadline, now, server_time):
 
 def dispatch_daily_tasks(scheduler, *, now, server_time):
     """按本地时间分配空档，按游戏日记录完成状态。返回下次派发时间和大型任务时段的观察时间。"""
-    deadline = _next_dispatch_time(scheduler)
+    deadline = _next_dispatch_time(scheduler, now)
     observed_at = now()
     if deadline is None or deadline - observed_at <= _DAILY_MARGIN:
         return deadline, observed_at
@@ -150,14 +154,14 @@ def dispatch_daily_tasks(scheduler, *, now, server_time):
     _run_daily_steps(scheduler, deadline, now, server_time)
 
     # 周计划自行核对复刻关卡的开放时间和普通刷关的五分钟余量。
-    deadline = _next_dispatch_time(scheduler)
+    deadline = _next_dispatch_time(scheduler, now)
     if (
         deadline is not None
         and config.conf.should_run_mower_stage_plan
         and deadline > now()
     ):
         scheduler.mower_plan_solver()
-        deadline = _next_dispatch_time(scheduler)
+        deadline = _next_dispatch_time(scheduler, now)
 
     observed_at = now()
     if (
@@ -166,5 +170,5 @@ def dispatch_daily_tasks(scheduler, *, now, server_time):
         and scheduler.has_maa_tasks()
     ):
         scheduler.maa_plan_solver(outer_idle_loop=True)
-        deadline = _next_dispatch_time(scheduler)
+        deadline = _next_dispatch_time(scheduler, now)
     return deadline, observed_at

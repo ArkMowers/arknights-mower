@@ -9,7 +9,7 @@ import pytest
 from flask import Flask
 
 from arknights_mower import __main__ as main
-from arknights_mower.solvers import base_schedule, trust_rotation
+from arknights_mower.solvers import base_schedule, daily_tasks, trust_rotation
 from arknights_mower.tests.event_sign_in_dispatch_tests import main_runtime
 from arknights_mower.utils import config, news_checker, scheduler_task
 from arknights_mower.utils.config.conf import Conf
@@ -187,6 +187,40 @@ def test_maintenance_timer_stops_dispatch_before_the_next_step(daily):
     worker.rest_until_next_task.assert_not_called()
     worker.run.assert_not_called()
     assert main.refresh_resource_at_boundary.call_count == 2
+
+
+def test_stop_after_depot_scan_leaves_due_upgrade_for_restart(daily, monkeypatch):
+    worker, clock = daily
+    config.conf.maa_depot_enable = True
+    monkeypatch.setattr(daily_tasks, "_depot_scan_due", lambda now: True)
+    due = SchedulerTask(clock.now(), task_type=TaskTypes.SKILL_UPGRADE)
+
+    def scan():
+        worker.tasks.append(due)
+        config.stop_mower.set()
+
+    worker.仓库扫描.side_effect = scan
+    main.simulate(None)
+
+    worker.仓库扫描.assert_called_once()
+    worker.run.assert_not_called()
+    worker.rest_until_next_task.assert_not_called()
+    assert any(task is due for task in worker.tasks)
+
+
+def test_daily_priority_checks_follow_the_dispatch_clock(daily, monkeypatch):
+    worker, clock = daily
+    protect = Mock(wraps=scheduler_task.protect_priority_tasks)
+    monkeypatch.setattr(daily_tasks, "protect_priority_tasks", protect)
+    observed = clock.now() + timedelta(minutes=2)
+    daily_tasks.dispatch_daily_tasks(
+        worker, now=lambda: observed, server_time=clock.now
+    )
+
+    assert protect.call_count > 1
+    assert all(
+        call.kwargs.get("time_now") == observed for call in protect.call_args_list
+    )
 
 
 def test_stage_plan_releases_a_prerequisite_before_maa(daily):
