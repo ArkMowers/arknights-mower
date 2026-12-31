@@ -15732,6 +15732,12 @@
       "quantity": 0,
       "canBeDestroy": false
     },
+    "furni_act80d4_balloons_01": {
+      "name": "“欢庆时分”气球",
+      "themeId": "",
+      "quantity": 0,
+      "canBeDestroy": false
+    },
     "furni_dropS001_theLittleMermaid_01": {
       "name": "饰牌《泡沫》",
       "themeId": "",
@@ -17630,6 +17636,18 @@
     },
     "furni_rogue6_blackTree_01": {
       "name": "“橙黄色的美梦”",
+      "themeId": "",
+      "quantity": 0,
+      "canBeDestroy": false
+    },
+    "furni_act80d4_rabbitsLight_01": {
+      "name": "兔兔投影灯",
+      "themeId": "",
+      "quantity": 0,
+      "canBeDestroy": false
+    },
+    "furni_act80d4_docCake_01": {
+      "name": "博士蛋糕（1103款）",
       "themeId": "",
       "quantity": 0,
       "canBeDestroy": false

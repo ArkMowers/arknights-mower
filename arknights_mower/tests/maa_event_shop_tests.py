@@ -1008,13 +1008,6 @@ def test_legacy_shop_is_classified_only_from_matching_selected_stage_data(
 def test_unrecorded_chapter_plan_does_not_start_shop(
     navigation, manager, scheduler, monkeypatch, code
 ):
-    from pathlib import Path
-
-    current = json.loads(
-        (Path(__file__).parents[1] / "data/event_shop.json").read_text("utf-8")
-    )[0]
-    current = {**current, "start_ts": 100, "end_ts": 200}
-    navigation.write_text(json.dumps([current]))
     monkeypatch.setattr(
         shop,
         "stage_data_full",
@@ -1022,7 +1015,7 @@ def test_unrecorded_chapter_plan_does_not_start_shop(
             {
                 "id": "TL-1",
                 "stageType": "ACTIVITY",
-                "zoneNameSecond": current["activity"],
+                "zoneNameSecond": ENTRY["activity"],
             }
         ],
     )
