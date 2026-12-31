@@ -7,8 +7,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from arknights_mower.solvers import base_mixin, base_schedule
+from arknights_mower.solvers import base_mixin
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import operator_selection
 from arknights_mower.tests.agent_page_observation_tests import (
     page,
 )
@@ -24,7 +25,7 @@ pytestmark = pytest.mark.usefixtures("low_frame_rate")
 @pytest.fixture(autouse=True)
 def empty_branch_data(monkeypatch):
     # 职业选择同样支持未提供分支的旧资源。
-    monkeypatch.setattr(base_schedule, "agent_branch", {})
+    monkeypatch.setattr(operator_selection, "agent_branch", {})
 
 
 class LivePageRecognizer:
@@ -242,7 +243,7 @@ def test_manufacturing_rank_search_recovers_by_visible_name(
         ),
     )
     monkeypatch.setattr(
-        base_schedule,
+        operator_selection,
         "agent_card_selected",
         lambda img, scope: (
             None
@@ -251,15 +252,15 @@ def test_manufacturing_rank_search_recovers_by_visible_name(
         ),
     )
     monkeypatch.setattr(
-        base_schedule,
+        operator_selection,
         "selection_title_matches",
         lambda _, label: label == "manufacture",
     )
     monkeypatch.setattr(
-        base_schedule, "branch_filter_state", lambda *args: (False, False)
+        operator_selection, "branch_filter_state", lambda *args: (False, False)
     )
-    monkeypatch.setattr(base_schedule, "agent_branch", {target: "扩散术师"})
-    monkeypatch.setattr(base_schedule, "select_visible_branch", select_branch)
+    monkeypatch.setattr(operator_selection, "agent_branch", {target: "扩散术师"})
+    monkeypatch.setattr(operator_selection, "select_visible_branch", select_branch)
     ranks = (
         None
         if case == "no_data"
@@ -854,7 +855,7 @@ def test_branch_selection_preserves_order_and_recovers_to_profession(
     )
     solver._profession_highlighted = MagicMock(return_value=True)
     branches = {"但书": "凝滞师", "真理": "凝滞师", "初雪": "削弱者"}
-    monkeypatch.setattr(base_schedule, "agent_branch", branches)
+    monkeypatch.setattr(operator_selection, "agent_branch", branches)
     multiple = room == "room_2_1" and branch_result == "found"
     wanted = ["但书", "初雪", "真理"] if multiple else ["但书"]
     active_filter = "ALL"
@@ -916,7 +917,7 @@ def test_branch_selection_preserves_order_and_recovers_to_profession(
     solver.scan_agent.side_effect = scan
     solver.swipe_agent_page.side_effect = swipe
     solver.profession_filter.side_effect = filter_profession
-    monkeypatch.setattr(base_schedule, "select_visible_branch", filter_branch)
+    monkeypatch.setattr(operator_selection, "select_visible_branch", filter_branch)
 
     solver.choose_agent(
         wanted.copy(),
@@ -962,7 +963,7 @@ def test_single_profession_page_in_previous_room_does_not_precede_branch(
 
     solver, selected = selection_solver(monkeypatch, residents=[])
     monkeypatch.setattr(config.conf, "performance_mode", mode)
-    monkeypatch.setattr(base_schedule, "agent_branch", {"多萝西": "陷阱师"})
+    monkeypatch.setattr(operator_selection, "agent_branch", {"多萝西": "陷阱师"})
     solver.op_data.profession_filter = {"推进之王"}
     solver.get_order.return_value = False, ("技能", False)
     solver.detect_arrange_order.return_value = "技能", False
@@ -1015,7 +1016,7 @@ def test_single_profession_page_in_previous_room_does_not_precede_branch(
     solver.profession_filter.side_effect = change
     solver.scan_agent.side_effect = scan
     solver.swipe_agent_page.side_effect = AssertionError("只读过一页，不能提前翻页")
-    monkeypatch.setattr(base_schedule, "select_visible_branch", narrow)
+    monkeypatch.setattr(operator_selection, "select_visible_branch", narrow)
     solver.choose_agent(["砾"], "room_2_2")
     assert selected == ["砾"]
     selected.clear()

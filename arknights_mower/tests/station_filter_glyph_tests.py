@@ -7,6 +7,7 @@ import pytest
 from PIL import Image
 
 from arknights_mower.solvers.base_mixin import BaseMixin
+from arknights_mower.solvers.base_scheduler import operator_selection
 from arknights_mower.utils import rapidocr, station_filter
 
 
@@ -299,10 +300,14 @@ def ranked_and_remembered(frame, read_screen, monkeypatch):
         return_value=(("confirm_blue", 1609, 990),)
     )
     solver._profession_search_pages = {}
-    monkeypatch.setattr(base_schedule, "agent_card_selected", lambda *_: False)
-    monkeypatch.setattr(base_schedule, "branch_filter_state", lambda *_: (False, False))
+    monkeypatch.setattr(operator_selection, "agent_card_selected", lambda *_: False)
     monkeypatch.setattr(
-        base_schedule, "selection_title_matches", lambda _, name: name == "manufacture"
+        operator_selection, "branch_filter_state", lambda *_: (False, False)
+    )
+    monkeypatch.setattr(
+        operator_selection,
+        "selection_title_matches",
+        lambda _, name: name == "manufacture",
     )
     monkeypatch.setattr(
         selection_skill_rank,

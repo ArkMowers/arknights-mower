@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_scheduler import maa_tasks
 from arknights_mower.solvers.event_shop import EventShopNavigation
 from arknights_mower.tests import maa_copilot_tests as helpers
 from arknights_mower.utils import maa_event_shop as shop
@@ -853,6 +854,7 @@ def test_shop_navigation_exits_recovery_when_its_task_ends(
     elapsed = 0.0
     sleeps = []
     monkeypatch.setattr(time, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(base_schedule, "monotonic", time.monotonic)
     monkeypatch.setattr(event_shop.rapidocr, "engine", MagicMock())
     monkeypatch.setattr(EventShopNavigation, "scene", lambda _: Scene.INDEX)
     monkeypatch.setattr(EventShopNavigation, "check_current_focus", MagicMock())
@@ -884,7 +886,7 @@ def test_shop_navigation_exits_recovery_when_its_task_ends(
     scheduler.device.reconnect.side_effect = reconnect
     monkeypatch.setattr(graph, "csleep", sleep)
     monkeypatch.setattr(recovery, "csleep", sleep)
-    monkeypatch.setattr(base_schedule, "logger", MagicMock())
+    monkeypatch.setattr(maa_tasks, "logger", MagicMock())
     budget = 20 if ending == "initial-wait" else 120
     scheduler.run_maa_event_shop(
         lambda: datetime.now() + timedelta(seconds=300 + budget)
@@ -899,7 +901,7 @@ def test_shop_navigation_exits_recovery_when_its_task_ends(
     scheduler.MAA.append_task.assert_not_called()
     scheduler.device.launch.assert_not_called()
     assert manager.get_active_plan_key() == "活动"
-    base_schedule.logger.warning.assert_called_once_with(
+    maa_tasks.logger.warning.assert_called_once_with(
         "活动商店导航超时或收到停止指令，跳过兑换",
         extra={"log_group": "maa-integration"},
     )

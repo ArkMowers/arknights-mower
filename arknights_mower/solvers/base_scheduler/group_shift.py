@@ -6,6 +6,7 @@ from arknights_mower.solvers.base_scheduler.arrangement import (
     _assigned_operator_names,
     _merge_shift_transition,
 )
+from arknights_mower.solvers.record import save_current_state
 from arknights_mower.utils.dorm_candidates import (
     dorm_task_reservations,
     retained_task_reservations,
@@ -883,6 +884,102 @@ class GroupShiftMixin:
             resolve_mastery_backup_tasks(
                 [*self.tasks, *self.waiting_group_shifts], completed
             )
+
+    def _pending_group_transitions(self):
+        """队列中已开始且仍待确认的换班保留已观测恢复上下文。"""
+        transitions = {}
+        for task in getattr(self, "tasks", ()):
+            if getattr(task, "group_shift_expected", {}):
+                transitions.update(
+                    self.op_data.arrangement_group_transitions(
+                        task.plan,
+                        group_transitions=getattr(task, "group_shift_transitions", {}),
+                    )
+                )
+        return transitions
+
+    def _execution_group_transitions(self, plan=None):
+        """执行与读房共用待确认状态，剩余明确安排优先覆盖。"""
+        task = getattr(self, "task", None)
+        return self.op_data.arrangement_group_transitions(
+            (getattr(task, "plan", {}) if plan is None else plan) or {},
+            group_transitions={
+                **self._pending_group_transitions(),
+                **getattr(task, "group_shift_transitions", {}),
+            },
+        )
+
+    def _check_group_shift_targets(self, agents, room, *, reason):
+        """原任务确认目标优先于执行期补位，返回是否需要重新选人。"""
+        # 训练室分别选择协助位和训练位，单次选人名单不代表整房安排。
+        if room == "train":
+            return False
+        task = getattr(self, "task", None)
+        expected = getattr(task, "group_shift_expected", {})
+        required = {
+            index: name
+            for (target_room, index), name in expected.items()
+            if target_room == room
+        }
+        if required:
+            targets = ["Current"] * (max(required) + 1)
+            for index, name in required.items():
+                targets[index] = name
+            protected_plan = {room: targets}
+            self._suppress_facility_arrangement(protected_plan)
+            required = {
+                index: name
+                for index, name in enumerate(protected_plan.get(room, ()))
+                if name != "Current"
+            }
+        conflicts = []
+        for index, name in required.items():
+            selected = agents[index] if index < len(agents) else ""
+            if selected == name:
+                continue
+            if selected == "Current":
+                actual = self.op_data.get_current_operator(room, index)
+                if actual is not None and actual.name == name:
+                    continue
+            conflicts.append({"index": index, "expected": name, "selected": selected})
+        duplicate_slots = [
+            index
+            for index, name in enumerate(agents)
+            if name in required.values() and required.get(index) != name
+        ]
+        if not conflicts and not duplicate_slots:
+            return False
+        row = task.plan.setdefault(room, list(agents))
+        for names in (agents, row):
+            for index, name in enumerate(names):
+                if name in required.values() and required.get(index) != name:
+                    names[index] = "Free"
+            for index, name in required.items():
+                names.extend(["Current"] * max(0, index + 1 - len(names)))
+                names[index] = name
+        differences = "；".join(
+            f"第{item['index'] + 1}位确认 {item['expected']}，选人 {item['selected'] or '空位'}"
+            for item in conflicts
+        )
+        try:
+            saved = save_current_state()
+            save_error = ""
+        except Exception as exc:
+            saved, save_error = False, f"（{exc}）"
+        preservation = (
+            "恢复后的任务已保存"
+            if saved
+            else f"运行状态保存失败{save_error}，任务仅保留在内存，重启可能无法恢复本次目标"
+        )
+        logger.warning(
+            f"换班确认目标冲突：任务={task.type.display_value}@{task.time.isoformat()}，"
+            f"房间={room}，目标差异={differences}，重复位置={duplicate_slots}，"
+            f"恢复名单={agents}，原因={reason}，"
+            f"待确认换班={getattr(task, 'group_shift_transitions', {})}；"
+            f"保留原任务目标，继续本次安排；{preservation}",
+            extra={"archive_screenshots": False},
+        )
+        return True
 
     def _complete_group_shift(self, task):
         """Confirm required targets; mastery-owned slots retain their protection."""

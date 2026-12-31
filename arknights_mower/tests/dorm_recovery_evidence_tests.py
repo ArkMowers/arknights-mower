@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import dorm_selection
 from arknights_mower.tests import (
     dorm_recovery_tests,
     scheduler_recovery_preservation_tests,
@@ -1139,10 +1140,8 @@ def test_unusable_bedside_template_uses_conventional_order(
 ):
     import numpy as np
 
-    from arknights_mower.solvers import base_schedule
-
     solver, final, _ = full_dorm_with_wrong_recipient
-    load = base_schedule.loadres
+    load = dorm_selection.loadres
 
     def load_icon(resource, gray=False):
         if resource != "dorm_remove_resident":
@@ -1153,7 +1152,7 @@ def test_unusable_bedside_template_uses_conventional_order(
             return np.zeros((47, 47), np.uint8)
         return None
 
-    monkeypatch.setattr(base_schedule, "loadres", load_icon)
+    monkeypatch.setattr(dorm_selection, "loadres", load_icon)
     arrange(solver)
     solver.tap.assert_not_called()
     assert solver.confirms == [final[:3] + ["", ""], final]

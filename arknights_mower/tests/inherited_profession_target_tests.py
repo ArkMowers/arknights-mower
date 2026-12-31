@@ -3,7 +3,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from arknights_mower.solvers import base_mixin, base_schedule
+from arknights_mower.solvers import base_mixin
+from arknights_mower.solvers.base_scheduler import operator_selection
 from arknights_mower.tests.agent_page_observation_tests import page
 from arknights_mower.tests.choose_agent_filter_tests import (
     selection_solver,
@@ -164,10 +165,10 @@ def test_required_profession_precedes_optional_sort(monkeypatch, mode, case):
     solver.wait_for_arranged_agents = MagicMock(return_value=plan)
     solver.reorder_selected_agents = MagicMock()
     monkeypatch.setattr(base_mixin, "operator_list", names)
-    monkeypatch.setattr(base_schedule, "agent_card_selected", border)
+    monkeypatch.setattr(operator_selection, "agent_card_selected", border)
     monkeypatch.setattr(base_mixin, "agent_card_selected", border)
     monkeypatch.setattr(
-        base_schedule,
+        operator_selection,
         "branch_filter_state",
         lambda *_: (False, case == "wrong_branch" and sort == inherited),
     )

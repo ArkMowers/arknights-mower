@@ -9,6 +9,7 @@ import pytest
 
 from arknights_mower.solvers import base_mixin, base_schedule
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import operator_selection
 from arknights_mower.utils.operators import Operators
 
 pytestmark = pytest.mark.usefixtures("low_frame_rate")
@@ -300,7 +301,7 @@ def test_power_single_slot_requires_title_in_the_blue_border_frame(
     before = solver.recog.img = object()
     after = object()
     title = MagicMock(side_effect=[True, title_in_verified_frame])
-    monkeypatch.setattr(base_schedule, "selection_shows_power_plant", title)
+    monkeypatch.setattr(operator_selection, "selection_shows_power_plant", title)
 
     def observe(agents, **kwargs):
         solver.recog.img = after
@@ -997,10 +998,10 @@ def test_resting_operator_uses_visible_card_or_small_branch(monkeypatch, visible
         mood=10, upper_limit=24, room="dormitory_2", is_resting=lambda: True
     )
     monkeypatch.setattr(
-        base_schedule, "agent_branch", {target: "轰击术师"} if not visible else {}
+        operator_selection, "agent_branch", {target: "轰击术师"} if not visible else {}
     )
     select_branch = MagicMock(return_value=True)
-    monkeypatch.setattr(base_schedule, "select_visible_branch", select_branch)
+    monkeypatch.setattr(operator_selection, "select_visible_branch", select_branch)
     if visible:
         solver.current_search_page = MagicMock(
             return_value=SimpleNamespace(page=[(target, ((610, 488), (810, 520)))])

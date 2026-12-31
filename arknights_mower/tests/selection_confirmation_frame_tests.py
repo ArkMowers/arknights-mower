@@ -7,7 +7,10 @@ from unittest.mock import Mock
 import cv2
 import pytest
 
-from arknights_mower.solvers.base_scheduler import staffing_confirmation
+from arknights_mower.solvers.base_scheduler import (
+    operator_selection,
+    staffing_confirmation,
+)
 from arknights_mower.tests.trade_restore_selection_tests import (
     ORIGINAL,
     ROOM,
@@ -118,7 +121,7 @@ def test_departing_worker_requires_current_numbered_entry_page(
     elif case == "run_order":
         solver.task.type = TaskTypes.RUN_ORDER
     elif case == "no_slot":
-        monkeypatch.setattr(schedule, "selection_slot", lambda *_: None)
+        monkeypatch.setattr(operator_selection, "selection_slot", lambda *_: None)
     elif case == "focus":
         solver.device.check_current_focus.side_effect = [True, False, False]
 

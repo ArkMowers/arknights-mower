@@ -13,6 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_scheduler import maa_tasks
 from arknights_mower.utils import maa_copilot as library
 from arknights_mower.utils.config.conf import Conf, CopilotConf
 from arknights_mower.utils.maa_callback import MaaCallbackLog
@@ -577,7 +578,9 @@ def scheduler(monkeypatch, files, tmp_path):
         monkeypatch.setattr(solver, method, MagicMock())
     monkeypatch.setattr(base_schedule, "send_message", MagicMock())
     monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
-    monkeypatch.setattr(base_schedule, "save_current_state", MagicMock())
+    save = MagicMock()
+    monkeypatch.setattr(base_schedule, "save_current_state", save)
+    monkeypatch.setattr(maa_tasks, "save_current_state", save)
     monkeypatch.setattr(base_schedule.config, "stop_maa", threading.Event())
     monkeypatch.setattr(base_schedule.config, "stop_mower", threading.Event())
     return solver
@@ -787,6 +790,7 @@ def test_progress_survives_real_startup_with_or_without_runtime_cache(
     queue_pair()
     scheduler.maa_plan_solver()
     monkeypatch.setattr(base_schedule, "save_current_state", record.save_current_state)
+    monkeypatch.setattr(maa_tasks, "save_current_state", record.save_current_state)
     scheduler.tasks = []
     scheduler.daily_visit_friend = date.min
     scheduler.daily_report = scheduler.daily_skland = scheduler.daily_mail = date.min
@@ -930,7 +934,7 @@ def test_progress_write_failure_does_not_skip_maa_error_cleanup(scheduler, monke
     failure = RuntimeError("MAA submission failed")
     scheduler.MAA.append_task.side_effect = failure
     monkeypatch.setattr(
-        base_schedule,
+        maa_tasks,
         "finish_copilot_item",
         MagicMock(side_effect=OSError("disk full")),
     )
@@ -949,7 +953,7 @@ def test_callback_progress_write_failure_is_logged_and_callback_remains_readable
     scheduler.maa_plan_solver()
     scheduler.maa_callback = MaaCallbackLog()
     monkeypatch.setattr(
-        base_schedule,
+        maa_tasks,
         "finish_copilot_item",
         MagicMock(side_effect=OSError("disk full")),
     )

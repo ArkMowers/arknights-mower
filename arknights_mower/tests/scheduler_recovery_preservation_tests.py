@@ -416,7 +416,9 @@ def test_real_worker_resumes_same_scheduler_and_replans_after_capture_refresh(
 def test_original_target_conflict_completes_without_delaying_queue(
     scheduler, monkeypatch, save_result
 ):
-    solver, module = scheduler.solver, scheduler.module
+    from arknights_mower.solvers.base_scheduler import group_shift
+
+    solver = scheduler.solver
     now = scheduler.clock.now()
     pending = SchedulerTask(now, {"dormitory_1": ["银灰"]}, TaskTypes.SHIFT_ON)
     pending.group_shift_expected = {("dormitory_1", 0): "银灰"}
@@ -441,7 +443,7 @@ def test_original_target_conflict_completes_without_delaying_queue(
             raise RuntimeError(str(save_result)) from None
         return save_result
 
-    monkeypatch.setattr(module, "save_current_state", save)
+    monkeypatch.setattr(group_shift, "save_current_state", save)
     actual = SimpleNamespace(name="能天使")
     solver.op_data.plan = {"dormitory_1": [SimpleNamespace(agent="")]}
     solver.op_data.get_current_operator = lambda room, index: actual
