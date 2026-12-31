@@ -52,6 +52,8 @@ def test_android_selection_uses_auto_without_platform_cap(monkeypatch):
     monkeypatch.setattr(config, "screenshot_count", 8)
     monkeypatch.setattr(config, "operation_feedback_avg", None)
     monkeypatch.setattr(config, "operation_feedback_count", 0)
+    monkeypatch.setattr(config, "operation_feedback_mode", None)
+    monkeypatch.setattr(config, "operation_feedback_cap", None)
     config.conf.low_frame_rate_mode = False
     solver = BaseMixin()
     assert solver.performance_profile.mode == "xhigh"
