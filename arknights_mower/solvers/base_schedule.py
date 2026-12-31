@@ -1000,6 +1000,7 @@ class RunOrderConfirmationUnresolved(RecognizeError):
         self.room = room
 
 
+ORDER_PAGE_ENTRY_FAILURE = "未成功进入订单或制造详情界面"
 ORDER_RETURN_LOGIN_SCENES = (
     Scene.LOGIN_START,
     Scene.LOGIN_MAIN,
@@ -1779,8 +1780,51 @@ class BaseSchedulerSolver(
             task, str(error), (), dependency=True, log_group="credit-shop"
         )
 
+    @staticmethod
+    def _order_navigation_failure_stage(task, failure):
+        """只识别单个贸易站的读单导航和选人入口失败，兼容已保存的失败原因。"""
+        rooms = failure.get("rooms", ())
+        if len(rooms) != 1 or failure.get("dependency"):
+            return
+        room = rooms[0]
+        reason = failure.get("reason")
+        if task.type == TaskTypes.REFRESH_TIME:
+            if (
+                task.meta_data == room
+                and not run_order_waits_for_staffing(task)
+                and reason
+                in (
+                    ORDER_PAGE_ENTRY_FAILURE,
+                    "读单后未确认退出原贸易站，保留订单刷新任务",
+                    "读单后未确认返回基建地图，保留订单刷新任务",
+                    "读单后返回基建时联网等待超时",
+                    "读单后返回键未生效，保留订单刷新任务",
+                )
+            ):
+                return "refresh"
+            return
+        if (
+            task.type != TaskTypes.RUN_ORDER
+            or room not in task.plan
+            or getattr(task, "run_order_confirmation_pending", None)
+            or getattr(task, "emergency_original_roster", None)
+            or reason
+            not in (
+                "未成功进入干员选择界面",
+                "跑单选人页反复联网，返回房间重试",
+                "跑单选人页联网等待超时，返回房间重试",
+                "跑单选人页场景仍未知，返回房间重试",
+                "跑单选人页确认按钮已消失，返回房间重试",
+            )
+        ):
+            return
+        if getattr(task, "run_order_restore_pending", False):
+            return "restore" if not task.meta_data else None
+        if task.meta_data == room:
+            return "insert"
+
     def _observe_failed_arrangement_confirmation(self):
-        """确认失败后只补一次完整实读，任务阶段仍由原执行流程处理。"""
+        """确认或跑单导航失败后只补一次完整实读，任务阶段仍由原执行流程处理。"""
 
         def failures_for(task):
             active = getattr(task, "execution_failure", None)
@@ -1789,7 +1833,7 @@ class BaseSchedulerSolver(
             return getattr(task, "arrangement_failures", {}).values()
 
         pending = [
-            (task, failure, training_slot)
+            (task, failure, training_slot, None)
             for task in self.tasks
             if (
                 task.type in ORDINARY_ARRANGEMENT_TYPES
@@ -1809,15 +1853,31 @@ class BaseSchedulerSolver(
                 or failure.get("reason", "").startswith("干员确认")
             )
         ]
-        if not pending or self.scene() != Scene.INFRA_MAIN:
+        for task in self.tasks:
+            if task.type not in (TaskTypes.RUN_ORDER, TaskTypes.REFRESH_TIME):
+                continue
+            failure = getattr(task, "execution_failure", None)
+            if failure and (
+                stage := self._order_navigation_failure_stage(task, failure)
+            ):
+                pending.append((task, failure, None, stage))
+        if (
+            not pending
+            or "_order_return_unresolved" in self.__dict__
+            or self.scene() != Scene.INFRA_MAIN
+        ):
             return False
-        for task, failure, training_slot in pending:
+        for task, failure, training_slot, stage in pending:
             recovery = getattr(task, "confirmation_recovery_rooms", {})
+            navigation = getattr(task, "order_navigation_observations", {})
             for room in failure.get("rooms", ()):
-                if room not in task.plan or recovery.get(room) == "consumed":
+                if stage:
+                    if navigation.get(room) == stage or room not in self.op_data.plan:
+                        continue
+                elif room not in task.plan or recovery.get(room) == "consumed":
                     continue
                 observation = SchedulerTask(
-                    task_type=task.type, task_plan={room: task.plan[room]}
+                    task_type=task.type, task_plan={room: task.plan.get(room, [])}
                 )
                 observation.arrangement_retry_room = room
                 budget = estimate_task_duration(observation, op_data=self.op_data)
@@ -1842,8 +1902,12 @@ class BaseSchedulerSolver(
                 ):
                     continue
                 # 旧存档按失败原因补齐；同一任务的同一房间不因重登重新获权。
-                recovery[room] = "consumed"
-                task.confirmation_recovery_rooms = recovery
+                if stage:
+                    navigation[room] = stage
+                    task.order_navigation_observations = navigation
+                else:
+                    recovery[room] = "consumed"
+                    task.confirmation_recovery_rooms = recovery
                 try:
                     saved = save_current_state()
                 except Exception as exc:
@@ -5745,6 +5809,13 @@ class BaseSchedulerSolver(
                                 else []
                             )
                             self._retain_failed_task(task, str(e), rooms)
+                        elif (
+                            task.type == TaskTypes.REFRESH_TIME
+                            and isinstance(e, RecognizeError)
+                            and str(e) == ORDER_PAGE_ENTRY_FAILURE
+                        ):
+                            # 独立刷新与换班收尾的读单使用相同的失败保留规则。
+                            self._retain_failed_task(task, str(e), [task.meta_data])
                         elif not task.plan:
                             self.error = True
                     self.skip()
@@ -14433,7 +14504,7 @@ class BaseSchedulerSolver(
             if deadline is not None
             else nullcontext()
         )
-        failure = "未成功进入订单或制造详情界面"
+        failure = ORDER_PAGE_ENTRY_FAILURE
         try:
             with observation:
                 pending = None
