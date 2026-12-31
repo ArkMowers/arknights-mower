@@ -26,6 +26,7 @@ from arknights_mower.utils.scheduler_task import (
 
 scheduler = recovery.scheduler
 backup_solver = backup_tests.solver
+MAINTENANCE_KINDS = sorted(MAINTENANCE_TASK_TYPES, key=lambda task: task.name)
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ def update_task(maintenance, kind=TaskTypes.FLASH_UPDATE, mode="prepare", minute
 
 @pytest.mark.parametrize(
     "kind,duration",
-    [(kind, duration) for kind in MAINTENANCE_TASK_TYPES for duration in (None, 25)]
+    [(kind, duration) for kind in MAINTENANCE_KINDS for duration in (None, 25)]
     + [(TaskTypes.SERVER_UPDATE, 0)],
 )
 @pytest.mark.parametrize("legacy_name", [False, True])
@@ -520,7 +521,7 @@ def test_server_update_supplies_existing_backup_threshold_without_flash_activati
 
 @pytest.mark.parametrize(
     "kind,duration",
-    [(kind, 35) for kind in MAINTENANCE_TASK_TYPES] + [(TaskTypes.SERVER_UPDATE, 0)],
+    [(kind, 35) for kind in MAINTENANCE_KINDS] + [(TaskTypes.SERVER_UPDATE, 0)],
 )
 def test_restored_update_preserves_duration_mode_and_original_timestamp(
     maintenance, kind, duration

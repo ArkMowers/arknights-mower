@@ -19,13 +19,13 @@ from arknights_mower.utils.scheduler_task import (
     TaskTypes,
 )
 
-CRITICAL_TYPES = {
+CRITICAL_TYPES = (
     TaskTypes.SKILL_UPGRADE,
     TaskTypes.SWAP_SUPPORT,
     TaskTypes.REFRESH_TIME,
     TaskTypes.SWITCH_PRODUCT,
     TaskTypes.FIAMMETTA,
-}
+)
 FUTURE_TYPES = (
     {
         TaskTypes.RUN_ORDER,

@@ -157,6 +157,7 @@ def test_explicit_auto_ignores_legacy_boolean_override(monkeypatch):
     monkeypatch.setattr(config, "operation_feedback_avg", 0)
     monkeypatch.setattr(config, "operation_feedback_count", 8)
     monkeypatch.setattr(config, "operation_feedback_mode", None)
+    monkeypatch.setattr(config, "operation_feedback_cap", None)
     assert BaseMixin().performance_profile.mode == "xhigh"
     monkeypatch.setattr(config, "operation_feedback_avg", 2)
     assert BaseMixin().performance_profile.mode == "high"
@@ -191,6 +192,7 @@ def test_selection_profile_snapshot_does_not_switch_mid_operation(monkeypatch):
     monkeypatch.setattr(config, "operation_feedback_avg", 0)
     monkeypatch.setattr(config, "operation_feedback_count", 4)
     monkeypatch.setattr(config, "operation_feedback_mode", None)
+    monkeypatch.setattr(config, "operation_feedback_cap", None)
     solver = BaseMixin()
 
     @fixed_selection_profile
@@ -284,6 +286,7 @@ def test_capture_metrics_do_not_change_auto_mode(monkeypatch):
     monkeypatch.setattr(config, "operation_feedback_avg", None)
     monkeypatch.setattr(config, "operation_feedback_count", 0)
     monkeypatch.setattr(config, "operation_feedback_mode", None)
+    monkeypatch.setattr(config, "operation_feedback_cap", None)
     monkeypatch.setattr(
         config, "screenshot_time", datetime.now() - timedelta(seconds=10)
     )
