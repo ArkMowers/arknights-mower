@@ -7,6 +7,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler.arrangement import _merge_dorm_arrangement
 from arknights_mower.utils import config
 from arknights_mower.utils.dorm_recovery import recovery_order_plan
 from arknights_mower.utils.operators import Operator, Operators
@@ -137,7 +138,7 @@ def test_working_primary_exchange_uses_complete_matching_without_duplicate_beds(
     data = solver.op_data
     plan, covers = {}, []
     assert solver.get_resting_plan(data.groups["公招"].copy(), covers, plan, 0)
-    base_schedule._merge_dorm_arrangement(plan, try_reorder(data, plan) or {})
+    _merge_dorm_arrangement(plan, try_reorder(data, plan) or {})
     expected = (
         {"contact": [RESIDENT, WORKER]}
         if same_room
@@ -184,7 +185,7 @@ def test_working_exchange_counts_only_unassigned_recovering_primaries(
     plan, covers = {}, []
     assert solver.get_resting_plan(data.groups["公招"].copy(), covers, plan, 0)
     assert {bed.name for bed in data.all_dorms() if bed.name} == {"陈"}
-    base_schedule._merge_dorm_arrangement(plan, try_reorder(data, plan) or {})
+    _merge_dorm_arrangement(plan, try_reorder(data, plan) or {})
     assert plan["contact"] == [RESIDENT]
     assert plan["meeting"] == [WORKER]
     assert plan["central"] == ["黑角"]
@@ -243,9 +244,7 @@ def test_complete_shift_uses_fixed_or_dynamic_bed(monkeypatch, reciprocal, index
     assert plan["contact"] == [RESIDENT]
     assert plan[ROOM][index] == (WORKER if reciprocal else "夜莺")
     if not reciprocal:
-        base_schedule._merge_dorm_arrangement(
-            plan, try_reorder(solver.op_data, plan) or {}
-        )
+        _merge_dorm_arrangement(plan, try_reorder(solver.op_data, plan) or {})
     projected = solver.op_data.project_arrangements([plan])
     _, bed = projected.get_dorm_by_name(WORKER)
     assert bed is not None
@@ -304,9 +303,7 @@ def resting_state(solver, reciprocal=False, index=0):
     plan, covers = {}, []
     solver.get_resting_plan(solver.op_data.groups["公招"].copy(), covers, plan, 0)
     if not reciprocal:
-        base_schedule._merge_dorm_arrangement(
-            plan, try_reorder(solver.op_data, plan) or {}
-        )
+        _merge_dorm_arrangement(plan, try_reorder(solver.op_data, plan) or {})
     solver.op_data = solver.op_data.project_arrangements([plan])
     _, bed = solver.op_data.get_dorm_by_name(WORKER)
     bed.time = datetime.now() + timedelta(hours=3)
@@ -749,7 +746,7 @@ def test_same_group_dorm_primaries_swap_without_recovery_bed_records(
     assert plan["contact"] == ["黑角"]
     assert plan[ROOM][0] == "蜜莓"
     assert plan[other[0]][other[1]] == RESIDENT
-    base_schedule._merge_dorm_arrangement(plan, try_reorder(data, plan) or {})
+    _merge_dorm_arrangement(plan, try_reorder(data, plan) or {})
     projected = data.project_arrangements([plan])
     for name, native, index in ((RESIDENT, ROOM, 0), ("蜜莓", *other)):
         op = projected.operators[name]

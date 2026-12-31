@@ -10,6 +10,7 @@ from unittest.mock import ANY, MagicMock, patch
 
 from arknights_mower.solvers import base_schedule, record
 from arknights_mower.solvers import mastery_reader as reader
+from arknights_mower.solvers.base_scheduler import mood_reading
 from arknights_mower.utils import mastery_db, mastery_support_data
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
@@ -527,6 +528,8 @@ class MasteryRestartTests(unittest.TestCase):
 
     def mood_solver(self, count=None):
         solver = MagicMock(_overview=None)
+        solver._scheduler_now = base_schedule.BaseSchedulerSolver._scheduler_now
+        solver._mastery_busy = base_schedule.BaseSchedulerSolver._mastery_busy
         solver._read_agent_mood = (
             base_schedule.BaseSchedulerSolver._read_agent_mood.__get__(solver)
         )
@@ -932,7 +935,7 @@ class MasteryRestartTests(unittest.TestCase):
                 return_value="测试干员 出现在非训练室排班（room_1_1），不能进行专精训练",
             ) as conflict,
             patch.object(base_schedule.config, "stop_mower", stop),
-            patch.object(base_schedule, "send_message") as notify,
+            patch.object(mood_reading, "send_message") as notify,
             patch.object(record, "save_current_state") as save,
         ):
             solver = self.mood_solver()
@@ -982,7 +985,7 @@ class MasteryRestartTests(unittest.TestCase):
                 return_value="测试干员 出现在非训练室排班（room_1_1）",
             ) as conflict,
             patch.object(base_schedule.config, "stop_mower", stop),
-            patch.object(base_schedule, "send_message"),
+            patch.object(mood_reading, "send_message"),
             patch.object(record, "save_current_state"),
         ):
             with self.assertRaises(MowerExit):

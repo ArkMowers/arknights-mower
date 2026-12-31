@@ -21,6 +21,7 @@ ROOM = "dormitory_1"
 @pytest.fixture
 def incident(monkeypatch, offline_maintenance):
     from arknights_mower.solvers import base_schedule, record
+    from arknights_mower.solvers.base_scheduler import staffing_batch
 
     monkeypatch.setattr(logger, "disabled", True)
     monkeypatch.setattr(config, "conf", config.Conf())
@@ -96,7 +97,7 @@ def incident(monkeypatch, offline_maintenance):
     solver.swipe_left = MagicMock(return_value=0)
     solver.scan_agent = MagicMock(return_value=([], []))
     monkeypatch.setattr(
-        base_schedule, "defer_dorm_before_priority_task", lambda *a: False
+        staffing_batch, "defer_dorm_before_priority_task", lambda *a: False
     )
     chosen = {}
     snapshots = []
@@ -488,7 +489,8 @@ def test_charge_temporary_roster_preserves_completed_resting_member(
         completed.time_stamp = None
 
     monkeypatch.setattr(
-        "arknights_mower.solvers.base_schedule.save_current_state", MagicMock()
+        "arknights_mower.solvers.base_scheduler.staffing_batch.save_current_state",
+        MagicMock(),
     )
     # 模拟恢复原班前的中断，复核临时离宿的同组干员。
     arrange = solver.agent_arrange_room
@@ -650,7 +652,8 @@ def test_charge_returns_office_before_restoring_dorm_in_same_dispatch(
         return True
 
     monkeypatch.setattr(
-        "arknights_mower.solvers.base_schedule.save_current_state", checkpoint
+        "arknights_mower.solvers.base_scheduler.staffing_batch.save_current_state",
+        checkpoint,
     )
     confirm = solver.tap_confirm.side_effect
 

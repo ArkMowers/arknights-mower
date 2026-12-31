@@ -286,7 +286,9 @@ def test_initial_correction_preserves_explicit_due_return(monkeypatch, explicit)
 
 
 def test_matching_startup_roster_still_rotates_before_idle_release(monkeypatch):
-    from arknights_mower.solvers.base_schedule import _arrangement_room_order
+    from arknights_mower.solvers.base_scheduler.room_route import (
+        _arrangement_room_order,
+    )
     from arknights_mower.tests import shift_backup_convergence_tests as backup
     from arknights_mower.utils.scheduler_task import protect_priority_tasks
 
@@ -360,6 +362,7 @@ def test_initial_return_keeps_available_base_tasks(
     monkeypatch, full, recovery_minutes, return_minutes, panel_open
 ):
     from arknights_mower.solvers import base_schedule as base
+    from arknights_mower.solvers.base_scheduler import rest_planning
     from arknights_mower.utils import config, operators, scheduler_task
     from arknights_mower.utils.plan import Plan, PlanConfig, Room
 
@@ -416,7 +419,9 @@ def test_initial_return_keeps_available_base_tasks(
     s.recog, s.sleep = MagicMock(), MagicMock()
     s.error = False
     monkeypatch.setattr(base, "recover_base_scene", MagicMock())
-    monkeypatch.setattr(base, "try_workshop_tasks", MagicMock())
+    workshop = MagicMock()
+    monkeypatch.setattr(base, "try_workshop_tasks", workshop)
+    monkeypatch.setattr(rest_planning, "try_workshop_tasks", workshop)
     monkeypatch.setattr(
         base.detector, "infra_notification", MagicMock(return_value=None)
     )

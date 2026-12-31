@@ -10,7 +10,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule, record
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
-from arknights_mower.solvers.base_scheduler import dorm_release
+from arknights_mower.solvers.base_scheduler import dorm_release, mood_reading
 from arknights_mower.tests import dorm_release_tests, group_resting_capacity_tests
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
@@ -24,11 +24,11 @@ ROOM = dorm_release_tests.ROOM
 @pytest.fixture
 def solver(op_data, monkeypatch):
     monkeypatch.setattr(record, "save_agent_action", MagicMock())
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
-    monkeypatch.setattr(base_schedule, "agent_card_selected", lambda img, scope: False)
+    monkeypatch.setattr(mood_reading, "save_exception", MagicMock())
+    monkeypatch.setattr(mood_reading, "agent_card_selected", lambda img, scope: False)
     monkeypatch.setattr(base_schedule, "monotonic", MagicMock(return_value=0))
     monkeypatch.setattr(
-        base_schedule, "estimate_agent_mood", lambda img, scope: img[scope]
+        mood_reading, "estimate_agent_mood", lambda img, scope: img[scope]
     )
     instance = object.__new__(BaseSchedulerSolver)
     instance.op_data = op_data
@@ -512,7 +512,7 @@ def test_unconfirmed_clear_never_infers_full_from_pinned_green(
     solver, monkeypatch, selected
 ):
     monkeypatch.setattr(
-        base_schedule, "agent_card_selected", lambda img, scope: selected
+        mood_reading, "agent_card_selected", lambda img, scope: selected
     )
     solver.wait_for_agent_page.return_value = [("空爆", 1), ("银灰", 0)]
     solver._read_initial_card_mood()

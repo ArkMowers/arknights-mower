@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import rest_planning
 from arknights_mower.utils import config
 from arknights_mower.utils.backup_group_tasks import filter_held_returns
 from arknights_mower.utils.operators import Operator, Operators
@@ -65,7 +66,7 @@ def test_planning_reads_only_the_unreserved_operator(solver, monkeypatch):
     failed = SchedulerTask(due, {}, TaskTypes.EXHAUST_OFF, "红豆")
     solver.tasks = [failed]
     solver._retain_failed_task(failed, "等待读数", ["contact"])
-    monkeypatch.setattr(base, "enter_staffing_room", Mock())
+    monkeypatch.setattr(rest_planning, "enter_staffing_room", Mock())
     solver.back = Mock()
     solver.get_agent_from_room = Mock(
         return_value=[{"agent": "红", "time": due + timedelta(minutes=10)}]
@@ -96,7 +97,7 @@ def test_group_planning_appends_operator_only_once(solver, monkeypatch, members)
     due = datetime.now() + timedelta(hours=2)
     pending = SchedulerTask(due, {}, TaskTypes.EXHAUST_OFF, "红豆")
     solver.tasks = [pending]
-    monkeypatch.setattr(base, "enter_staffing_room", Mock())
+    monkeypatch.setattr(rest_planning, "enter_staffing_room", Mock())
     solver.back = Mock()
     solver.get_agent_from_room = Mock(
         return_value=[{"agent": "红", "time": due + timedelta(minutes=5)}]
@@ -141,7 +142,7 @@ def test_retained_group_cannot_block_independent_exhaust(solver, monkeypatch, st
     if state == "replaced_during_read":
         previous = SchedulerTask(due, {}, TaskTypes.EXHAUST_OFF, "红豆")
         solver.tasks = [previous]
-    monkeypatch.setattr(base, "enter_staffing_room", Mock())
+    monkeypatch.setattr(rest_planning, "enter_staffing_room", Mock())
     solver.back = Mock()
     readings = {
         "central": [{"agent": "红", "time": now + timedelta(minutes=5)}],

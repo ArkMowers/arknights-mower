@@ -11,6 +11,10 @@ from unittest.mock import Mock
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler.room_route import (
+    _arrangement_room_order,
+    _needs_map_drag,
+)
 from arknights_mower.tests import run_order_staffing_admission_tests as admission
 
 staffed_order = admission.staffed_order
@@ -55,7 +59,7 @@ def test_stable_dependencies_do_not_mutate_plan(
             name: SimpleNamespace(current_room=room) for name, room in positions.items()
         }
     )
-    assert staffed_order.base._arrangement_room_order(plan, data) == expected
+    assert _arrangement_room_order(plan, data) == expected
     assert plan == original
 
 
@@ -100,13 +104,12 @@ def test_facility_map_route(staffed_order, case):
             for name, room in case.get("positions", {}).items()
         }
     )
-    assert staffed_order.base._arrangement_room_order(plan, data) == case["expected"]
+    assert _arrangement_room_order(plan, data) == case["expected"]
     assert plan == original
 
 
 @pytest.mark.parametrize("open_end", [False, True])
 def test_route_matches_exhaustive_search_from_every_endpoint(staffed_order, open_end):
-    base = staffed_order.base
     rooms = (
         "room_2_1",
         "factory",
@@ -125,11 +128,11 @@ def test_route_matches_exhaustive_search_from_every_endpoint(staffed_order, open
     )
 
     def drags(route):
-        return sum(base._needs_map_drag(a, b) for a, b in zip(route, route[1:]))
+        return sum(_needs_map_drag(a, b) for a, b in zip(route, route[1:]))
 
     for original in permutations(rooms):
         plan = {room: [room] for room in original}
-        stable = base._arrangement_room_order(plan, data, prefer_visible=False)
+        stable = _arrangement_room_order(plan, data, prefer_visible=False)
         possible = (
             [(stable[0], *tail) for tail in permutations(stable[1:])]
             if open_end
@@ -146,7 +149,7 @@ def test_route_matches_exhaustive_search_from_every_endpoint(staffed_order, open
                 for dest, source in positions.items()
             )
         ]
-        result = base._arrangement_room_order(plan, data, allow_open_end=open_end)
+        result = _arrangement_room_order(plan, data, allow_open_end=open_end)
         assert tuple(result) in legal
         assert drags(result) == min(map(drags, legal))
         if drags(result) == drags(stable):
@@ -223,7 +226,7 @@ def test_actual_departures_supply_the_room_deadline(staffed_order, case, fast_fi
             fast.depletion_rate = 0.5
             other.mood, other.workaholic = 0, True
     expected = [fast_room, slow_room] if fast_first else [slow_room, fast_room]
-    assert staffed_order.base._arrangement_room_order(plan, data, shift_off=True) == [
+    assert _arrangement_room_order(plan, data, shift_off=True) == [
         *expected,
         "dormitory_1",
     ]
@@ -233,7 +236,6 @@ def test_actual_departures_supply_the_room_deadline(staffed_order, case, fast_fi
 def test_generated_handoffs_match_all_feasible_routes(staffed_order, end):
     from arknights_mower.utils.operators import Operator
 
-    base = staffed_order.base
     now = staffed_order.clock.now()
     hours = {
         "room_1_1": 4,
@@ -329,7 +331,7 @@ def test_generated_handoffs_match_all_feasible_routes(staffed_order, end):
         if end == "dormitory":
             plan["dormitory_1"] = list(hours)[:3]
             plan["dormitory_2"] = list(hours)[3:]
-        route = base._arrangement_room_order(plan, data, allow_open_end=end == "open")
+        route = _arrangement_room_order(plan, data, allow_open_end=end == "open")
         work = [room for room in route if room in hours]
         budget = drag_count(work)
         legal = (
@@ -344,7 +346,7 @@ def test_generated_handoffs_match_all_feasible_routes(staffed_order, end):
             legal, key=lambda r: tuple((hours[room], work.index(room)) for room in r)
         )
         expected = next(r for r in ranked if no_extra_drags(work, r, original, dorms))
-        result = base._arrangement_room_order(
+        result = _arrangement_room_order(
             plan, data, allow_open_end=end == "open", shift_off=True
         )
         assert result == [*expected, *dorms]
@@ -355,9 +357,7 @@ def test_route_does_not_cross_a_room_that_resolves_its_occupants_at_execution(
     staffed_order, target
 ):
     plan = {"room_2_1": ["A"], "factory": [target], "room_2_2": ["B"], "contact": ["C"]}
-    assert staffed_order.base._arrangement_room_order(
-        plan, SimpleNamespace(operators={})
-    ) == list(plan)
+    assert _arrangement_room_order(plan, SimpleNamespace(operators={})) == list(plan)
 
 
 @pytest.fixture
@@ -797,7 +797,5 @@ def test_priority_visits_during_a_handoff_keep_the_original_drag_budget(
     assert solver.agent_arrange(task.plan) is not False
     expected = preferred if ordinary and preferred else rooms
     assert confirmed == [*expected, "dormitory_1"]
-    assert (
-        sum(ui.base._needs_map_drag(a, b) for a, b in zip(visits, visits[1:])) == drags
-    )
+    assert sum(_needs_map_drag(a, b) for a, b in zip(visits, visits[1:])) == drags
     assert task.time == start and task.plan == {}

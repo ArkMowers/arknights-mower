@@ -123,6 +123,8 @@ def ordinary_shift(staffed_order, monkeypatch):
 def test_departed_zero_mood_group_enters_reserved_beds_after_run_order(
     ordinary_shift, monkeypatch, kind, restart
 ):
+    from arknights_mower.utils.dorm_candidates import dorm_task_reservations
+
     ui = ordinary_shift
     s = ui.solver
     task = ui.task(
@@ -154,7 +156,7 @@ def test_departed_zero_mood_group_enters_reserved_beds_after_run_order(
     assert not s.op_data.group_is_resting("轮休")
     assert task.retains_execution and task.time == original_time
     remaining = deepcopy(task.plan)
-    reserved_names, reserved_slots = ui.base.dorm_task_reservations(s.op_data, s.tasks)
+    reserved_names, reserved_slots = dorm_task_reservations(s.op_data, s.tasks)
     assert reserved_names >= {"白面鸮", "讯使"}
     assert reserved_slots >= {("dormitory_1", 2), ("dormitory_1", 3)}
 
@@ -173,7 +175,7 @@ def test_departed_zero_mood_group_enters_reserved_beds_after_run_order(
         assert task.group_shift_transitions == transitions
         assert task.group_shift_expected == expected
         assert not s.op_data.group_is_resting("轮休")
-        assert ui.base.dorm_task_reservations(s.op_data, s.tasks) == (
+        assert dorm_task_reservations(s.op_data, s.tasks) == (
             reserved_names,
             reserved_slots,
         )

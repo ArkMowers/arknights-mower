@@ -40,8 +40,8 @@ SOURCE_ENTRIES = (
         ),
     ),
     (
-        "arknights_mower/solvers/base_schedule.py",
-        "实际调度的轮休规划、入宿安排和任务派发",
+        "arknights_mower/solvers/base_scheduler/rest_planning.py",
+        "实际调度的轮休规划、替班选择和入宿安排",
         ("def plan_solver(", "def get_resting_plan(", "def resting("),
     ),
     (

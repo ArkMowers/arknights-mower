@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from arknights_mower.solvers import emergency
+from arknights_mower.solvers.base_scheduler import staffing_batch
 from arknights_mower.tests.mass_mood_recovery_tests import COVERS, NOW, PRIMARY
 from arknights_mower.tests.mass_mood_recovery_tests import solver as solver
 from arknights_mower.utils import config, emergency_recovery
@@ -123,7 +124,7 @@ def pending_normal_order(solver, monkeypatch):
     setup_startup(solver)
     config.conf.automatic_rescue_enable = True
     monkeypatch.setattr(
-        base_schedule,
+        staffing_batch,
         "defer_dorm_before_priority_task",
         scheduler_task.defer_dorm_before_priority_task,
     )
@@ -1523,7 +1524,6 @@ def test_configured_trade_order_agent_remains_available_for_run_orders(solver, n
 
 
 def test_run_order_compensation_restores_actual_temporary_original(solver, monkeypatch):
-    from arknights_mower.solvers import base_schedule
 
     make_episode(solver)
     room = "room_1_1"
@@ -1543,7 +1543,7 @@ def test_run_order_compensation_restores_actual_temporary_original(solver, monke
     solver.skip = MagicMock()
     config.conf.run_order_grandet_mode.enable = False
     monkeypatch.setattr(
-        base_schedule, "defer_dorm_before_priority_task", lambda *a: False
+        staffing_batch, "defer_dorm_before_priority_task", lambda *a: False
     )
     solver.agent_arrange(order.plan)
     compensation = next(t for t in solver.tasks if t.type == TaskTypes.RUN_ORDER)
@@ -1556,7 +1556,6 @@ def test_run_order_compensation_restores_actual_temporary_original(solver, monke
 def test_flagged_temporary_staffing_can_arrange_while_regular_shift_is_frozen(
     solver, monkeypatch
 ):
-    from arknights_mower.solvers import base_schedule
 
     make_episode(solver)
     plan = {"room_1_1": [COVERS[0]]}
@@ -1566,7 +1565,7 @@ def test_flagged_temporary_staffing_can_arrange_while_regular_shift_is_frozen(
     solver._finish_idle_dorm_shift = MagicMock()
     solver.agent_arrange_room = MagicMock(return_value={})
     monkeypatch.setattr(
-        base_schedule, "defer_dorm_before_priority_task", lambda *a: False
+        staffing_batch, "defer_dorm_before_priority_task", lambda *a: False
     )
     solver.agent_arrange(plan)
     solver.agent_arrange_room.assert_called_once_with(
@@ -2357,13 +2356,13 @@ def test_startup_observation_is_consumed_by_single_dispatch_path(solver, monkeyp
 
 
 def test_normal_planner_hands_rescue_all_planning_ownership(solver, monkeypatch):
-    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import rest_planning
 
     make_episode(solver)
     solver._emergency_tick = MagicMock()
     solver.agent_get_mood = MagicMock()
     workshop = MagicMock()
-    monkeypatch.setattr(base_schedule, "try_workshop_tasks", workshop)
+    monkeypatch.setattr(rest_planning, "try_workshop_tasks", workshop)
     solver.plan_solver()
     solver._emergency_tick.assert_called_once()
     workshop.assert_not_called()

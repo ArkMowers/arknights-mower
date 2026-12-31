@@ -16,6 +16,7 @@ import requests
 
 @pytest.fixture
 def staffed_order(monkeypatch):
+    from arknights_mower.solvers.base_scheduler import room_route
     from arknights_mower.tests import run_order_product_tests as room_pages
     from arknights_mower.utils import operation_timing
 
@@ -31,7 +32,13 @@ def staffed_order(monkeypatch):
         def now(cls, tz=None):
             return cls.current
 
-    for module in (base, sys.modules[operators.__module__], scheduling, room_pages):
+    for module in (
+        base,
+        sys.modules[operators.__module__],
+        scheduling,
+        room_pages,
+        room_route,
+    ):
         monkeypatch.setattr(module, "datetime", Clock)
 
     def forbidden_io(*args, **kwargs):

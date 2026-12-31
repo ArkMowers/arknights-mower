@@ -1725,7 +1725,7 @@ def test_initial_cards_refine_only_observed_overview_residents(
     from types import SimpleNamespace
     from unittest.mock import call
 
-    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import mood_reading
 
     s = staff
     s.defer_backup_plan_until_mood_read = True
@@ -1758,9 +1758,9 @@ def test_initial_cards_refine_only_observed_overview_residents(
     s.wait_for_agent_page = Mock(
         return_value=[("黑角", 3), (names[2], 0), (names[3], 1), ("陈", 2)]
     )
-    monkeypatch.setattr(base_schedule, "agent_card_selected", lambda *_: False)
+    monkeypatch.setattr(mood_reading, "agent_card_selected", lambda *_: False)
     monkeypatch.setattr(
-        base_schedule, "estimate_agent_mood", lambda img, scope: img[scope]
+        mood_reading, "estimate_agent_mood", lambda img, scope: img[scope]
     )
 
     s._read_initial_card_mood()
@@ -1850,7 +1850,7 @@ def test_all_cards_require_idle_evidence_before_filling_beds(staff, card):
 
 @pytest.mark.parametrize("case", ["incomplete", "complete", "stationed", "idle_filter"])
 def test_first_green_card_preserves_occupancy(staff, monkeypatch, case):
-    from arknights_mower.solvers import base_schedule
+    from arknights_mower.solvers.base_scheduler import mood_reading
     from arknights_mower.utils.scheduler_task import try_add_release_dorm
 
     s = staff
@@ -1861,7 +1861,7 @@ def test_first_green_card_preserves_occupancy(staff, monkeypatch, case):
     if overview:
         s._initial_overview_moods = {}
     if case == "complete":
-        for room in base_schedule.base_room_list:
+        for room in mood_reading.base_room_list:
             if not room.startswith("gaming_"):
                 row = data.get_current_room(room, True) if room in data.plan else [""]
                 s._reconcile_room_observation(room, [{"agent": name} for name in row])
@@ -1874,15 +1874,15 @@ def test_first_green_card_preserves_occupancy(staff, monkeypatch, case):
     s.agent_station_filter = Mock(return_value="宿舍锁定")
     s.back_to_infrastructure = Mock()
     s.wait_for_agent_page = Mock(return_value=[("砾", None)])
-    monkeypatch.setattr(base_schedule, "agent_card_selected", lambda *_: False)
-    monkeypatch.setattr(base_schedule, "estimate_agent_mood", lambda *_: 24)
+    monkeypatch.setattr(mood_reading, "agent_card_selected", lambda *_: False)
+    monkeypatch.setattr(mood_reading, "estimate_agent_mood", lambda *_: 24)
 
     s._read_initial_card_mood()
 
     s.agent_station_filter.assert_any_call("全部" if overview else "未进驻")
     s.wait_for_agent_page.assert_called_once()
     tasks = []
-    reserved = set(base_schedule.agent_list) - {"陈"}
+    reserved = set(mood_reading.agent_list) - {"陈"}
     try_add_release_dorm({}, None, data, tasks, reserved_names=reserved)
     planned = {name for task in tasks for row in task.plan.values() for name in row}
     if case == "stationed":

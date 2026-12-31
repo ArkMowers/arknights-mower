@@ -17,7 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from arknights_mower.solvers.base_scheduler import staffing_confirmation
+from arknights_mower.solvers.base_scheduler import mood_reading, staffing_confirmation
 from arknights_mower.tests import dorm_recovery_tests
 from arknights_mower.tests.mass_mood_recovery_tests import solver as solver
 from arknights_mower.tests.room_scroll_recovery_tests import (
@@ -1360,8 +1360,10 @@ def test_initial_cards_seed_multiple_pages_without_overwriting_actual_room_mood(
     )
     solver.swipe_agent_page = MagicMock(return_value=(1, None))
     monkeypatch.setattr(base, "monotonic", lambda: 0)
-    monkeypatch.setattr(base, "agent_card_selected", lambda *args: False)
-    monkeypatch.setattr(base, "estimate_agent_mood", lambda img, scope: img[scope])
+    monkeypatch.setattr(mood_reading, "agent_card_selected", lambda *args: False)
+    monkeypatch.setattr(
+        mood_reading, "estimate_agent_mood", lambda img, scope: img[scope]
+    )
     solver._read_initial_card_mood()
     assert data.mood_model.moods["银灰"] == 3
     assert data.mood_model.moods["伊内丝"] == 7

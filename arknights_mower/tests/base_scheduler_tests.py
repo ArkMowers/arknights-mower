@@ -12,11 +12,15 @@ from arknights_mower.solvers.base_mixin import (
     AgentSelectionNotReady,
     BaseMixin,
 )
-from arknights_mower.solvers.base_schedule import (
-    BaseSchedulerSolver,
+from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+from arknights_mower.solvers.base_scheduler import (
+    dorm_release,
+    rest_planning,
+    staffing_confirmation,
+)
+from arknights_mower.solvers.base_scheduler.staffing_correction import (
     _add_group_to_fix_plan,
 )
-from arknights_mower.solvers.base_scheduler import dorm_release, staffing_confirmation
 from arknights_mower.utils.config.device_profile import DeviceProfile
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.device.session import (
@@ -2834,12 +2838,12 @@ class TestDormShiftOffMerge(unittest.TestCase):
         with (
             patch.object(dorm_release, "try_reorder", return_value=dorm_plan),
             patch.object(
-                base_schedule,
+                rest_planning,
                 "dorm_candidates",
                 return_value=SimpleNamespace(recovering=[], estimated_recovering=[]),
             ),
-            patch.object(base_schedule, "try_workshop_tasks"),
-            patch.object(base_schedule, "try_add_release_dorm"),
+            patch.object(rest_planning, "try_workshop_tasks"),
+            patch.object(rest_planning, "try_add_release_dorm"),
         ):
             solver.plan_solver()
 

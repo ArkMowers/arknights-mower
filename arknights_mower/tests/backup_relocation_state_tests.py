@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler.arrangement import _merge_dorm_arrangement
 from arknights_mower.tests import multi_group_shift_tests as shared
 from arknights_mower.utils import config
 from arknights_mower.utils.logic_expression import LogicExpression
@@ -89,9 +90,7 @@ def off(s, group):
     for name in s.op_data.groups[group]:
         s.op_data.operators[name].mood = 0
     assert s.get_resting_plan(s.op_data.groups[group], [], intent, 0)
-    shared.base_schedule._merge_dorm_arrangement(
-        intent, try_reorder(s.op_data, intent) or {}
-    )
+    _merge_dorm_arrangement(intent, try_reorder(s.op_data, intent) or {})
     return finish(s, SchedulerTask(task_type=TaskTypes.SHIFT_OFF, task_plan=intent))
 
 

@@ -10,6 +10,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule, emergency
 from arknights_mower.solvers.base_mixin import AgentSelectionNotReady
+from arknights_mower.solvers.base_scheduler import staffing_batch
 from arknights_mower.tests.emergency_group_return_tests import (
     group_return as recovery_fixture,  # noqa: F401
 )
@@ -71,7 +72,7 @@ def failed_rescue(scheduler, staffing, monkeypatch):
     solver.choose_agent = Mock(side_effect=AgentSelectionNotReady("旧蓝框尚未消失"))
     monkeypatch.setattr(base_schedule, "save_exception", Mock())
     monkeypatch.setattr(
-        base_schedule, "defer_dorm_before_priority_task", lambda *a: False
+        staffing_batch, "defer_dorm_before_priority_task", lambda *a: False
     )
     solver._emergency_schedule_staffing()
     task = next(task for task in solver.tasks if task.emergency_staffing)
