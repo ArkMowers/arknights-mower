@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from arknights_mower.solvers import base_schedule
 from arknights_mower.tests.workshop_deer_cycle_tests import deer as deer
 from arknights_mower.tests.workshop_deer_cycle_tests import game as game
 from arknights_mower.tests.workshop_deer_cycle_tests import inventory as inventory
@@ -139,9 +140,11 @@ def test_formula_open_preserves_cancellation_and_existing_budget(
             solver.generate_product("九色鹿")
         base.save_exception.assert_not_called()
     else:
-        now = base.datetime.now()
+        now = base_schedule.datetime.now()
         times = iter([now, now, now, now + timedelta(minutes=6)])
-        monkeypatch.setattr(base, "datetime", SimpleNamespace(now=lambda: next(times)))
+        monkeypatch.setattr(
+            base_schedule, "datetime", SimpleNamespace(now=lambda: next(times))
+        )
 
         assert solver.generate_product("九色鹿") is False
 

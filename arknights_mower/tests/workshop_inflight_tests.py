@@ -6,7 +6,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from arknights_mower.solvers.base_scheduler import infra_dispatch
+from arknights_mower.solvers.base_scheduler import (
+    infra_dispatch,
+    workshop_batch,
+    workshop_execution,
+)
+from arknights_mower.solvers.cultivate_depot import cultivate
 from arknights_mower.tests.workshop_automation_tests import manual_setting
 from arknights_mower.tests.workshop_plan_fixtures import next_skill as next_skill
 from arknights_mower.utils import config
@@ -116,8 +121,8 @@ def test_restore_during_real_crafting_never_submits_manual_recipe(
     solver.item_list = items
     solver.item_valid = valid
     monkeypatch.setattr(
-        base,
-        "cultivateDepotSolver",
+        cultivate,
+        "start",
         MagicMock(side_effect=AssertionError("Unexpected Skland refresh")),
     )
     stock = {"技巧概要·卷3": 0, "技巧概要·卷2": 100, "碳素组": 0, "碳": 100}
@@ -126,16 +131,17 @@ def test_restore_during_real_crafting_never_submits_manual_recipe(
         cancel("inventory")
         return dict(stock)
 
-    monkeypatch.setattr(base, "get_inventory_counts", cached_inventory)
+    errors = MagicMock()
+    for module in (workshop_batch, workshop_execution):
+        monkeypatch.setattr(module, "get_inventory_counts", cached_inventory)
+        monkeypatch.setattr(module, "save_exception", errors)
     monkeypatch.setattr(
-        base,
+        workshop_execution,
         "apply_workshop_inventory",
         lambda delta: stock.update(
             {name: stock.get(name, 0) + n for name, n in delta.items()}
         ),
     )
-    errors = MagicMock()
-    monkeypatch.setattr(base, "save_exception", errors)
     if entry == "direct":
         solver.generate_product("赫拉格")
     else:

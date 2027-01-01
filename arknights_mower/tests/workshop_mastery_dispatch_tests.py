@@ -9,6 +9,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import record
+from arknights_mower.solvers.base_scheduler import workshop_execution
 from arknights_mower.utils import (
     config,
     mastery_db,
@@ -18,6 +19,7 @@ from arknights_mower.utils import (
     workshop_mood,
 )
 from arknights_mower.utils.config.conf import RIICPart, WorkShopItem
+from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.scheduler_task import TaskTypes
 
 
@@ -121,9 +123,9 @@ def crafting(tmp_path, monkeypatch):
         return_value=[("技巧概要·卷3", ((10, 10), (20, 20)), True)]
     )
     errors = MagicMock()
-    monkeypatch.setattr(base, "save_exception", errors)
+    monkeypatch.setattr(workshop_execution, "save_exception", errors)
     notify = MagicMock()
-    monkeypatch.setattr(base, "send_message", notify)
+    monkeypatch.setattr(workshop_execution, "send_message", notify)
     update = MagicMock()
     monkeypatch.setattr(workshop_automation, "update_workshop_config", update)
 
@@ -233,6 +235,33 @@ def test_unconfirmed_batch_never_dispatches_or_retains_predicted_output(crafting
     assert record.get_inventory_counts(names, for_display=True) == before
     assert upgrades(crafting) == []
     crafting.notify.assert_called_once()
+
+
+@pytest.mark.parametrize("during_tap", [False, True])
+def test_stop_at_submission_only_invalidates_stock_after_tap(crafting, during_tap):
+    stock = {"技巧概要·卷3": 0, "技巧概要·卷2": 30, "固源岩": 8}
+    record.save_inventory_counts(stock)
+    produce = (1920 * 0.88, 1080 * 0.88)
+    stop = MowerExit()
+
+    def tap(pos, **kwargs):
+        if pos == produce:
+            raise stop
+
+    crafting.solver.tap.side_effect = tap
+    if not during_tap:
+        crafting.solver.item_valid.side_effect = stop
+    with pytest.raises(MowerExit) as raised:
+        crafting.run()
+
+    assert raised.value is stop
+    taps = [c for c in crafting.solver.tap.call_args_list if c.args[0] == produce]
+    assert len(taps) == int(during_tap)
+    assert record.get_inventory_counts() == ({"固源岩": 8} if during_tap else stock)
+    assert record.get_inventory_counts(list(stock), for_display=True) == stock
+    assert crafting.notify.call_count == int(during_tap)
+    assert upgrades(crafting) == []
+    crafting.errors.assert_not_called()
 
 
 def test_dispatch_failure_does_not_invalidate_confirmed_batch(crafting):

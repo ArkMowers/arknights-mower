@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import workshop_batch
 from arknights_mower.tests import dorm_empty_release_tests
 from arknights_mower.utils import config, workshop_automation
 from arknights_mower.utils.config.conf import RIICPart, WorkShopItem
@@ -59,7 +60,7 @@ def crafting(monkeypatch):
         workshop_automation, "workshop_task_snapshot", lambda _: snapshot
     )
     stock = {"固源岩组": 4, "提纯源岩": 5}
-    monkeypatch.setattr(base, "get_inventory_counts", lambda: stock)
+    monkeypatch.setattr(workshop_batch, "get_inventory_counts", lambda: stock)
     return instance, setting, stock, snapshot
 
 

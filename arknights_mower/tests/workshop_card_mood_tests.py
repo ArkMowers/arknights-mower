@@ -11,7 +11,11 @@ import numpy as np
 import pytest
 
 from arknights_mower.solvers import base_mixin, base_schedule, record
-from arknights_mower.solvers.base_scheduler import operator_selection, room_arrangement
+from arknights_mower.solvers.base_scheduler import (
+    operator_selection,
+    room_arrangement,
+    workshop_batch,
+)
 from arknights_mower.tests import initial_dorm_mood_tests
 from arknights_mower.tests.choose_agent_filter_tests import selection_solver
 from arknights_mower.utils import config, scheduler_task, workshop_automation
@@ -63,7 +67,7 @@ def case(request, monkeypatch):
     stock = {"技巧概要·卷3": 0, "技巧概要·卷2": 21}
     monkeypatch.setattr(record, "get_inventory_counts", lambda: stock)
     monkeypatch.setattr(scheduler_task, "get_inventory_counts", lambda: stock)
-    for module in (base_schedule, operator_selection):
+    for module in (workshop_batch, operator_selection):
         monkeypatch.setattr(module, "get_inventory_counts", lambda: stock)
     data = SimpleNamespace(
         operators={"赫拉格": Operator("赫拉格", "", mood=-1)},
@@ -235,7 +239,7 @@ def workshop_selection_solver(case, monkeypatch, slow, mood):
         "workshop_task_snapshot",
         lambda _: SimpleNamespace(settings=[case.setting]),
     )
-    for module in (base_schedule, operator_selection):
+    for module in (workshop_batch, operator_selection):
         monkeypatch.setattr(module, "get_inventory_counts", lambda: case.stock)
     instance.scan_agent = base_mixin.BaseMixin.scan_agent.__get__(instance)
     instance.recog.img = np.zeros((1080, 1920, 3), dtype=np.uint8)
@@ -558,7 +562,7 @@ def test_first_workshop_scans_later_unknown_worker_before_any_move_and_batches(
     ]
     monkeypatch.setattr(config.conf, "workshop_settings", settings)
     stock = {"技巧概要·卷3": 0, "技巧概要·卷2": 21}
-    for module in (base_schedule, operator_selection):
+    for module in (workshop_batch, operator_selection):
         monkeypatch.setattr(module, "get_inventory_counts", lambda: stock)
     monkeypatch.setattr(scheduler_task, "get_inventory_counts", lambda: stock)
     monkeypatch.setattr(

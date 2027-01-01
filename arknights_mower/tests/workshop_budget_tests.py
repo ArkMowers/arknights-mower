@@ -6,9 +6,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import workshop_execution
 from arknights_mower.tests.calculated_mood_tests import NOW, enable, sync_model
 from arknights_mower.tests.calculated_mood_tests import solver as solver
-from arknights_mower.tests.mass_mood_recovery_tests import base_schedule as base
 from arknights_mower.utils import config, workshop_automation, workshop_mood
 from arknights_mower.utils.config.conf import RIICPart, WorkShopItem
 from arknights_mower.utils.operators import Operator
@@ -50,7 +50,7 @@ def test_recipe_changes_share_budget_without_batch_room_readback(
         workshop_mood, "operator_mood_rules", lambda *a, **kw: ([], True)
     )
     stock = {"糖组": 0, "糖": 4, "技巧概要·卷3": 0, "技巧概要·卷2": 9}
-    monkeypatch.setattr(base, "get_inventory_counts", lambda: dict(stock))
+    monkeypatch.setattr(workshop_execution, "get_inventory_counts", lambda: dict(stock))
     deltas = []
 
     def apply(delta):
@@ -58,10 +58,10 @@ def test_recipe_changes_share_budget_without_batch_room_readback(
         for name, count in delta.items():
             stock[name] = stock.get(name, 0) + count
 
-    monkeypatch.setattr(base, "apply_workshop_inventory", apply)
-    monkeypatch.setattr(base, "save_current_state", lambda: True)
+    monkeypatch.setattr(workshop_execution, "apply_workshop_inventory", apply)
+    monkeypatch.setattr(workshop_execution, "save_current_state", lambda: True)
     errors = MagicMock()
-    monkeypatch.setattr(base, "save_exception", errors)
+    monkeypatch.setattr(workshop_execution, "save_exception", errors)
     solver.recog = MagicMock(w=1920, h=1080)
     solver.factory_scene = MagicMock(
         side_effect=[
