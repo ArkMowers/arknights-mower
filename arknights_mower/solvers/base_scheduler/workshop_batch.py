@@ -33,6 +33,9 @@ class WorkshopBatchMixin:
             while True:
                 try:
                     agent = self._craft_material(restore_plan)
+                    if agent is False:
+                        last_agent = None
+                        break
                     if agent is not None:
                         last_agent = agent
                         processed_agents.add(agent)
@@ -189,7 +192,7 @@ class WorkshopBatchMixin:
             self._workshop_selection_target = previous_selection_target
             self._workshop_room_handoff = previous_handoff
         if self.generate_product(task.meta_data, snapshot=snapshot) is False:
-            raise RuntimeError("加工执行失败，停止本轮连续换人")
+            return False
         deer_first = config.conf.workshop_auto_active and any(
             setting.operator == "九色鹿" for setting in snapshot.settings
         )

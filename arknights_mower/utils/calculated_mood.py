@@ -1049,6 +1049,12 @@ class CalculatedMood:
         self.revision += 1
         return True
 
+    def invalidate_prediction(self, name):
+        """局部事件处理失败时等待读回实值，避免重放已生效的扣减。"""
+        self.moods.pop(name, None)
+        self._discard_recovery_timer(name)
+        self.revision += 1
+
     def restore(self):
         current_hash = _rules_hash()
         if (

@@ -31,12 +31,13 @@ _DEER_PAGE_CHANGED = object()
 
 
 class _BatchResult(Enum):
-    """FINISH 结束加工并退回基建，ABORT 在因果读数异常时直接返回。"""
+    """FINISH 结束当前干员的加工，STOP 同时停止连续换人，ABORT 直接返回。"""
 
     CONFIRMED = auto()
     RESELECT = auto()
     RECHECK_SCENE = auto()
     FINISH = auto()
+    STOP = auto()
     ABORT = auto()
 
 
@@ -250,7 +251,7 @@ class WorkshopExecutionMixin:
                 return
             plan = self._prepare_workshop_plan(agent, snapshot)
             if plan is not None:
-                self._run_workshop(plan, snapshot)
+                return self._run_workshop(plan, snapshot)
         except MowerExit:
             raise
         except Exception as e:
@@ -332,6 +333,7 @@ class WorkshopExecutionMixin:
         current_material = None
         current_name = None
         phase = "enter"
+        stop_handoff = False
         deadline = self._scheduler_now() + timedelta(minutes=5)
 
         def can_scan():
@@ -391,7 +393,8 @@ class WorkshopExecutionMixin:
                         continue
                     if result is _BatchResult.ABORT:
                         return
-                    if result is _BatchResult.FINISH:
+                    if result in (_BatchResult.FINISH, _BatchResult.STOP):
+                        stop_handoff = result is _BatchResult.STOP
                         break
                     tab_queue = plan.available_queue()
                     reset_scan = True
@@ -459,6 +462,8 @@ class WorkshopExecutionMixin:
             self.recog.update()
         self.back()
         self.back_to_infrastructure()
+        if stop_handoff:
+            return False
 
     def _process_workshop_batch(self, plan, snapshot, current_name, current_material):
         from arknights_mower.utils.workshop_limits import (
@@ -558,30 +563,75 @@ class WorkshopExecutionMixin:
             output,
             costs,
         )
-        delta = self._submit_workshop_batch(snapshot, batch, produce_btn)
-        if delta is None:
-            return _BatchResult.FINISH
-        self._finish_workshop_batch(plan, batch, delta, is_crit)
-        return _BatchResult.CONFIRMED
+        delta, result = self._submit_workshop_batch(snapshot, batch, produce_btn)
+        if delta is not None:
+            self._finish_workshop_batch(plan, batch, delta, is_crit)
+        return result
+
+    def _warn_workshop_mood(self, agent, message):
+        # 连续存档故障只提示一次，整批心情保存成功后再允许同一提示。
+        if getattr(self, "_workshop_mood_warning", None) != message:
+            self._workshop_mood_warning = message
+            logger.warning(
+                f"[[operator:{agent}]]{message}",
+                extra={"log_room": "factory", "log_agents": [agent]},
+            )
+
+    @staticmethod
+    def _save_workshop_mood():
+        try:
+            return save_current_state() is not False
+        except MowerExit:
+            raise
+        except Exception:
+            logger.debug("加工心情存档异常", exc_info=True)
+            return False
+
+    def _confirm_workshop_mood(self, batch, event_id, changes):
+        model = self.op_data.mood_model
+        try:
+            model.event(event_id, changes)
+        except MowerExit:
+            raise
+        except Exception:
+            # 事件可能已经部分生效，不能重放心情扣减。
+            model.invalidate_prediction(batch.agent)
+            logger.debug("加工心情事件更新异常", exc_info=True)
+            self._warn_workshop_mood(
+                batch.agent, "加工已完成，心情更新失败，等待读取实际心情"
+            )
+            return False
+        if not self._save_workshop_mood():
+            self._warn_workshop_mood(
+                batch.agent, "加工已完成，心情存档失败，重启后将重新读取心情"
+            )
+            return False
+        self._workshop_mood_warning = None
+        return True
 
     def _submit_workshop_batch(self, snapshot, batch, produce_btn):
-        """锁内复核配置并提交，锁外确认产物。提交前配置失效时返回 None。"""
+        """锁内复核配置并提交，锁外确认产物。分别返回已确认的库存变化和后续动作。"""
         from arknights_mower.utils.workshop_config import workshop_lock
         from arknights_mower.utils.workshop_limits import batch_delta
 
         mood_event_id = str(uuid4())
         mood_delta = {batch.agent: -batch.count * batch.mood_per_craft}
+        model = None
         submission_attempted = False
+        product_seen = False
         try:
             # 只在提交时持有配置锁，松锁后再读取加工结果。
             with workshop_lock:
                 if not snapshot.is_current():
-                    return None
+                    return None, _BatchResult.FINISH
                 if getattr(self.op_data, "mood_calculation_enabled", False):
-                    self.op_data.mood_model.begin_event(mood_event_id, mood_delta)
-                    if save_current_state() is False:
-                        self.op_data.mood_model.pending_events.pop(mood_event_id, None)
-                        raise RuntimeError("加工前无法保存心情事件，取消本次提交")
+                    model = self.op_data.mood_model
+                    model.begin_event(mood_event_id, mood_delta)
+                    if not self._save_workshop_mood():
+                        self._warn_workshop_mood(
+                            batch.agent, "加工前无法保存心情，本次未提交"
+                        )
+                        return None, _BatchResult.STOP
                 submission_attempted = True
                 self.tap(produce_btn, interval=2)
             for _ in range(11):
@@ -590,29 +640,40 @@ class WorkshopExecutionMixin:
                 self.sleep()
             else:
                 raise ValueError("未确认加工完成")
+            product_seen = True
             self.recog.save_screencap("workshop")
             delta = batch_delta(
                 batch.name, batch.material, batch.count, operator=batch.agent
             )
             apply_workshop_inventory(delta)
-            if getattr(self.op_data, "mood_calculation_enabled", False):
-                self.op_data.mood_model.event(mood_event_id, mood_delta)
-                # 固定成本给出保守预测；条件减耗与返还留待正常读房校准。
-                save_current_state()
         except Exception:
             if submission_attempted:
+                if model is not None:
+                    model.invalidate_prediction(batch.agent)
                 uncertain = [batch.output, *batch.costs]
                 if batch.material.get("goldCost"):
                     uncertain.append("龙门币")
                 invalidate_workshop_inventory(uncertain, keep_last_confirmed=True)
+                reason = (
+                    "已完成，但库存同步失败" if product_seen else "后未能确认加工完成"
+                )
                 send_message(
-                    f"{batch.agent}加工{batch.name}后未能确认加工完成，"
-                    "已暂停相关材料的加工，请重新读取仓库。",
-                    subject="材料加工结果未确认",
+                    f"{batch.agent}加工{batch.name}{reason}，已暂停相关材料的加工，请重新读取仓库。",
+                    subject="加工库存同步失败"
+                    if product_seen
+                    else "材料加工结果未确认",
                     level="WARNING",
                 )
             raise
-        return delta
+        finally:
+            if model is not None and not submission_attempted:
+                model.pending_events.pop(mood_event_id, None)
+
+        # 库存已单独提交。心情更新失败不能撤销库存或重放加工。
+        mood_saved = model is None or self._confirm_workshop_mood(
+            batch, mood_event_id, mood_delta
+        )
+        return delta, _BatchResult.CONFIRMED if mood_saved else _BatchResult.STOP
 
     def _finish_workshop_batch(self, plan, batch, delta, is_crit):
         """确认库存后再派发专精，九色鹿的垫刀阶段沿用原配方计划。"""
