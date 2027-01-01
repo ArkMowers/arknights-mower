@@ -11,6 +11,7 @@ from arknights_mower.tests.replacement_check_tests import clock as clock
 from arknights_mower.tests.replacement_check_tests import (
     replacement_solver as replacement_solver,
 )
+from arknights_mower.utils import detector
 from arknights_mower.utils.news_checker import NewsChecker
 from arknights_mower.utils.replacement_check import sync_replacement_checks
 from arknights_mower.utils.scheduler_task import (
@@ -94,6 +95,47 @@ def dispatch_solver(replacement_solver):
     instance._resume_waiting_group_shifts = MagicMock()
     instance.error = False
     return instance
+
+
+@pytest.mark.parametrize("imminent", [False, True])
+def test_retained_check_allows_collection_after_planning(
+    dispatch_solver, clock, monkeypatch, imminent
+):
+    solver = dispatch_solver
+    solver.op_data.operators["薇薇安娜"].depletion_rate = 0
+    solver.reading.update(mood=23, time=None)
+    sync_replacement_checks(solver)
+    check = solver.task = solver.tasks[0]
+    original_time = check.time
+    next_task = SchedulerTask(
+        clock.now() + timedelta(seconds=30 if imminent else 900),
+        task_type=TaskTypes.CLUE_PARTY,
+    )
+    solver.tasks.append(next_task)
+    solver.planned = solver.todo_task = solver.collect_notification = False
+    solver.agent_get_mood = MagicMock(return_value=None)
+    solver.run_order_solver = MagicMock()
+    solver.plan_solver = MagicMock()
+    solver.recog = MagicMock()
+    solver._recycle_unavailable = True
+    monkeypatch.setattr(detector, "infra_notification", lambda image: (1909, 212))
+    solver.tap = MagicMock()
+
+    assert solver.infra_main() is None
+    assert check.execution_failure["dependency"]
+    assert solver.infra_main() is None
+    solver.tap.assert_not_called()
+    if imminent:
+        assert solver.infra_main() is True
+        solver.tap.assert_not_called()
+    else:
+        solver.run_order_solver.assert_called_once()
+        solver.plan_solver.assert_called_once()
+        solver.infra_main()
+        solver.tap.assert_called_once_with((1909, 212))
+    assert solver.find_next_task() is next_task
+    assert check in solver.tasks and check.time == original_time
+    assert check.execution_failure["dependency"]
 
 
 def test_metadata_planning_preserves_one_observed_replacement_deadline(

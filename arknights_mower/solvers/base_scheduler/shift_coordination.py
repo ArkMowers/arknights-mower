@@ -34,13 +34,6 @@ class ShiftCoordinationMixin:
             getattr(task, "coordination_request_names", ())
         )
 
-    def _skip_during_handoff_wait(self):
-        # 普通排班仍按下一项可派发任务的时间检查收取通知。救急期间由救急流程收取。
-        if self._emergency_active():
-            self.skip()
-        else:
-            self.skip(["planned", "todo_task"])
-
     def overtake_room(self):
         request_names = list(
             getattr(self.task, "coordination_request_names", ())
@@ -90,7 +83,7 @@ class ShiftCoordinationMixin:
             self._retain_failed_task(
                 self.task, "等待已排定的替班交接", list(support.plan), dependency=True
             )
-            self._skip_during_handoff_wait()
+            self._skip_routine_todos(skip_planning=True)
             return
         # 在candidate 中，计算出需要的high free 和 Low free 数量
         # 只计算无法直接接管的主力床位。低优、替班和临时休息干员会让床，
@@ -165,7 +158,7 @@ class ShiftCoordinationMixin:
                 if not any(queued is self.task for queued in self.tasks):
                     self.tasks.append(self.task)
                 self._retain_failed_task(self.task, msg, [])
-            self._skip_during_handoff_wait()
+            self._skip_routine_todos(skip_planning=True)
 
     def _coordination_admission_plan(self, data, candidates, *, request_names=None):
         request_names = list(candidates if request_names is None else request_names)

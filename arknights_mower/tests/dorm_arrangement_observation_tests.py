@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from arknights_mower.utils import config
+from arknights_mower.utils import config, detector
 from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.operators import Operator, Operators
@@ -598,10 +598,8 @@ def test_departure_below_mood_cap_preserves_only_measured_sample(incident, sampl
         assert dorm_candidate_mood(data, name) is None
 
 
-@pytest.mark.parametrize("interrupted", [False, True])
-def test_charge_returns_office_before_restoring_dorm_in_same_dispatch(
-    incident, monkeypatch, interrupted
-):
+@pytest.fixture
+def office_charge(incident, monkeypatch, interrupted):
     solver, physical, _ = incident
     data = solver.op_data
     target = "凯尔希·思衡托"
@@ -674,6 +672,16 @@ def test_charge_returns_office_before_restoring_dorm_in_same_dispatch(
         return arrange(restoration, room, plan, **kwargs)
 
     solver.agent_arrange_room = arrange_room
+    return solver, physical, original, saved
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_charge_returns_office_before_restoring_dorm_in_same_dispatch(
+    office_charge, interrupted
+):
+    solver, physical, original, saved = office_charge
+    charge, order = solver.tasks
+    target, now = charge.meta_data, charge.time
     result = solver.agent_arrange(charge.plan, get_time=True)
     assert len(saved) == 1
     assert not saved[0].meta_data and saved[0].retains_execution
@@ -683,7 +691,7 @@ def test_charge_returns_office_before_restoring_dorm_in_same_dispatch(
         assert result is False
         assert charge.plan == {ROOM: original[ROOM]}
         assert physical["contact"] == [target]
-        solver.agent_arrange_room = arrange
+        del solver.agent_arrange_room
         solver.agent_arrange(charge.plan, get_time=True)
     assert not charge.plan
     assert physical == original
@@ -693,3 +701,44 @@ def test_charge_returns_office_before_restoring_dorm_in_same_dispatch(
         ROOM,
     ]
     assert solver.tasks == [charge, order]
+
+
+@pytest.mark.parametrize(
+    ("interrupted", "scenario"),
+    [(False, "idle"), (False, "imminent"), (False, "rescue"), (True, "idle")],
+)
+def test_charge_allows_collection_only_after_restoration_before_idle(
+    office_charge, monkeypatch, interrupted, scenario
+):
+    solver, physical, original, _ = office_charge
+    charge, order = solver.tasks
+    solver.planned = solver.todo_task = solver.collect_notification = False
+    # 固定充能后的队列，避免为已回满的斯卡蒂追加到期清退。
+    solver.plan_metadata = MagicMock()
+    del solver.find_next_task
+    solver.error = False
+    solver._recycle_unavailable = True
+    solver.tap = MagicMock()
+    monkeypatch.setattr(detector, "infra_notification", lambda image: (1909, 212))
+    if scenario == "rescue":
+        solver.emergency_state = {"phase": "recovering"}
+        solver._emergency_tick = MagicMock()
+
+    solver.infra_main()
+    solver.tap.assert_not_called()
+    if interrupted:
+        assert charge in solver.tasks
+        assert charge.plan == {ROOM: original[ROOM]}
+    else:
+        assert physical == original
+        assert charge not in solver.tasks
+    if scenario == "rescue":
+        solver._emergency_tick.assert_called_once_with(completed_task=charge)
+    if scenario == "imminent":
+        order.time = datetime.now() + timedelta(seconds=30)
+    solver.infra_main()
+    assert solver.find_next_task() is (charge if interrupted else order)
+    if scenario == "idle" and not interrupted:
+        solver.tap.assert_called_once_with((1909, 212))
+    else:
+        solver.tap.assert_not_called()

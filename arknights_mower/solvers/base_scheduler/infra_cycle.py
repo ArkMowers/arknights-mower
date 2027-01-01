@@ -48,7 +48,7 @@ class InfraCycleMixin:
             return self._plan_infra_tasks()
         if not self.todo_task:
             return self._run_infra_todos()
-        if not self.collect_notification:
+        if not self.collect_notification and not self.error:
             return self._collect_infra_notification()
         return self.handle_error()
 
@@ -234,6 +234,15 @@ class InfraCycleMixin:
             else:
                 self.error = True
         self.planned = True
+
+    def _skip_routine_todos(self, *, skip_planning=False):
+        """跳过线索、无人机和补货。普通排班仍检查收取通知，救急由救急流程收取。"""
+        stages = ["todo_task"]
+        if skip_planning:
+            stages.append("planned")
+        if self._emergency_active():
+            stages.append("collect_notification")
+        self.skip(stages)
 
     def _run_infra_todos(self):
         if (

@@ -857,10 +857,18 @@ class StaffingBatchMixin:
             self.task.execution_retained = True
             if hasattr(self.task, "emergency_original_roster"):
                 self.task.emergency_original_roster = copy.deepcopy(new_plan)
-            self.skip()
             if save_current_state() is False:
                 logger.warning("充能后未能保存原班名单，继续恢复原班")
-            return self.agent_arrange(new_plan, get_time=get_time)
+            result = self.agent_arrange(new_plan, get_time=get_time)
+            if (
+                result is False
+                or self.task.plan
+                or getattr(self.task, "initial_fia", False)
+            ):
+                self.skip()
+            else:
+                self._skip_routine_todos(skip_planning=True)
+            return result
         if plan is self.task.plan and getattr(self.task, "arrangement_failures", None):
             self._resume_arrangement_rooms(self.task)
             if plan:
