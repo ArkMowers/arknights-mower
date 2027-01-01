@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.tests.observed_group_return_tests import solver as solver
+from arknights_mower.utils import detector
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 pytestmark = pytest.mark.usefixtures("offline_maintenance")
@@ -422,9 +423,7 @@ def test_initial_return_keeps_available_base_tasks(
     workshop = MagicMock()
     monkeypatch.setattr(base, "try_workshop_tasks", workshop)
     monkeypatch.setattr(rest_planning, "try_workshop_tasks", workshop)
-    monkeypatch.setattr(
-        base.detector, "infra_notification", MagicMock(return_value=None)
-    )
+    monkeypatch.setattr(detector, "infra_notification", MagicMock(return_value=None))
 
     if panel_open:
         s.last_execution = {"todo": None}
@@ -445,6 +444,6 @@ def test_initial_return_keeps_available_base_tasks(
     assert task.time == Clock.now() + timedelta(minutes=return_minutes)
     assert s.clue_new.call_count == int(return_minutes >= 3)
     assert s.drone.call_count == s.reload.call_count == int(return_minutes >= 2)
-    assert base.detector.infra_notification.called == (return_minutes >= 1)
+    assert detector.infra_notification.called == (return_minutes >= 1)
     if return_minutes >= 2:
         s.drone.assert_called_once_with(room, routine=True)

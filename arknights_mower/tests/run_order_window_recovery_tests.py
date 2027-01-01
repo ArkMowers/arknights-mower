@@ -7,9 +7,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import infra_dispatch
 from arknights_mower.tests.emergency_compensation_tests import selection_harness
 from arknights_mower.tests.run_order_planning_wakeup_tests import replay as replay
-from arknights_mower.utils import config
+from arknights_mower.utils import config, operation_timing
 from arknights_mower.utils.plan import Room
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
@@ -38,6 +39,46 @@ def window(replay, monkeypatch):
     task = SchedulerTask(clock.now(), {ROOM: ["但书"]}, TaskTypes.RUN_ORDER, ROOM)
     solver.tasks, solver.task = [task], task
     return solver, clock, task
+
+
+def test_return_to_index_before_order_preserves_dispatch_until_reentry(
+    window, monkeypatch
+):
+    solver, _, order = window
+    original_time = order.time
+    config.conf.run_order_delay = 3
+    config.conf.run_order_grandet_mode.back_to_index = True
+    monkeypatch.setitem(operation_timing._work_durations, ROOM, [])
+    solver.back_to_index = MagicMock()
+    solver.agent_arrange = MagicMock(wraps=solver.agent_arrange)
+    solver.get_order_remaining_time.side_effect = [30, 5]
+    solver._product_batch_active = True
+    solver._rescue_staffing_logs = {"previous": {"phase": "completed"}}
+
+    assert solver.infra_main() is None
+
+    solver.back_to_index.assert_called_once_with()
+    assert solver.refresh_connecting
+    assert solver.task is order
+    assert len(solver.tasks) == 1 and solver.tasks[0] is order
+    assert order.time == original_time and order.plan == {ROOM: ["但书"]}
+    assert solver._product_batch_active is False
+    assert solver._rescue_staffing_logs == {}
+    solver.agent_arrange.assert_not_called()
+    solver.get_order_remaining_time.assert_not_called()
+
+    solver.infra_main()
+
+    solver.back_to_index.assert_called_once_with()
+    assert not solver.refresh_connecting
+    assert solver.task is None and order not in solver.tasks
+    solver.agent_arrange.assert_called_once()
+    assert [c.args[0] for c in solver.choose_agent.call_args_list] == [
+        ["但书"],
+        ["鸿雪"],
+    ]
+    solver.accept_order.assert_called_once()
+    assert solver.op_data.get_current_room(ROOM, True) == ["鸿雪"]
 
 
 @pytest.mark.parametrize("remaining", [0, -1, 660, 900, 7155.5])
@@ -445,7 +486,9 @@ def test_grandet_only_visits_home_once_when_staffing_fits(
     order.time = clock.now() - timedelta(seconds=195 - remaining)
     solver.back_to_index = MagicMock()
     solver.get_order_remaining_time.side_effect = [remaining, 5]
-    monkeypatch.setattr(base, "estimate_work_minutes", lambda room: staffing / 60)
+    monkeypatch.setattr(
+        infra_dispatch, "estimate_work_minutes", lambda room: staffing / 60
+    )
     if visited:
         monkeypatch.setattr(
             base.SceneGraphSolver, "scene", lambda self: base.Scene.INDEX

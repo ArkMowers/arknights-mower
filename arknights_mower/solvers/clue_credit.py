@@ -10,6 +10,10 @@ from arknights_mower.utils.log import logger
 from arknights_mower.utils.scene import Scene
 
 
+class FriendClueReceiptIncomplete(Exception):
+    """接收好友线索时出错，原任务等待新的领取页或会客室观测。"""
+
+
 class ClueCreditMixin:
     @staticmethod
     def _clue_credit_enabled():

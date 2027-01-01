@@ -9,7 +9,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule
 from arknights_mower.tests import native_recovery_execution_tests as recovery
-from arknights_mower.utils import config
+from arknights_mower.utils import config, detector
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 solver = recovery.solver
@@ -44,7 +44,7 @@ def replenishment(resting, monkeypatch):
     scheduler.agent_arrange = Mock()
     scheduler._scan_card_moods = Mock()
     scheduler.collect_recycling = Mock(return_value=False)
-    monkeypatch.setattr(base_schedule.detector, "infra_notification", lambda img: None)
+    monkeypatch.setattr(detector, "infra_notification", lambda img: None)
     scheduler.recog.img = None
     scheduler.enable_party = False
     monkeypatch.setattr(config.conf, "maa_mall_enable", False)

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import infra_dispatch
 from arknights_mower.tests.workshop_automation_tests import manual_setting
 from arknights_mower.tests.workshop_plan_fixtures import next_skill as next_skill
 from arknights_mower.utils import config
@@ -198,7 +199,7 @@ def test_infra_main_dispatches_verified_release_task(monkeypatch):
     solver.transition = MagicMock()
 
     errors = MagicMock()
-    monkeypatch.setattr(base, "save_exception", errors)
+    monkeypatch.setattr(infra_dispatch, "save_exception", errors)
     solver.infra_main()
 
     errors.assert_not_called()

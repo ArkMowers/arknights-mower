@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from arknights_mower.solvers import emergency
-from arknights_mower.solvers.base_scheduler import staffing_batch
+from arknights_mower.solvers.base_scheduler import room_arrangement, staffing_batch
 from arknights_mower.tests.mass_mood_recovery_tests import COVERS, NOW, PRIMARY
 from arknights_mower.tests.mass_mood_recovery_tests import solver as solver
 from arknights_mower.utils import config, emergency_recovery
@@ -1628,9 +1628,11 @@ def test_rejected_staffing_candidate_retains_remaining_plan_after_bounded_retrie
     solver.back_to_infrastructure = MagicMock()
     solver._emergency_read_rooms = MagicMock()
     solver._emergency_save = MagicMock()
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
+    archive = MagicMock()
+    monkeypatch.setattr(room_arrangement, "save_exception", archive)
     with pytest.raises(base_schedule.RoomArrangementDeferred) as raised:
         solver.agent_arrange_room({}, "room_1_1", plan)
+    assert archive.call_count == solver.choose_agent.call_count
     assert raised.value.room == "room_1_1"
     assert (
         state["staffing_plan"]

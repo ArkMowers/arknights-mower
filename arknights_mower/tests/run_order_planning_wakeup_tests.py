@@ -12,7 +12,7 @@ import requests
 
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import record
-from arknights_mower.utils import config, operators, scheduler_task
+from arknights_mower.utils import config, detector, operators, scheduler_task
 from arknights_mower.utils.logic_expression import LogicExpression
 from arknights_mower.utils.plan import Plan, PlanConfig, Room
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
@@ -109,7 +109,7 @@ def replay(monkeypatch):
     instance.get_run_order_time = MagicMock(
         return_value=Clock.now() + timedelta(hours=1)
     )
-    monkeypatch.setattr(base.detector, "infra_notification", lambda image: None)
+    monkeypatch.setattr(detector, "infra_notification", lambda image: None)
     instance.sleep = MagicMock()
     instance._reach_run_order_trade_page = MagicMock()
     instance._wait_for_run_order_completion = MagicMock()

@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import jsonpickle
 import pytest
 
+from arknights_mower.solvers.base_scheduler import infra_dispatch
 from arknights_mower.tests.emergency_group_return_tests import (
     group_return as group_return,
 )
@@ -71,7 +72,7 @@ def test_failed_fill_survives_primary_preflight(
     solver.tasks.append(fill)
     solver.task = fill
     solver.agent_arrange = Mock(side_effect=RuntimeError("识别失败"))
-    monkeypatch.setattr(scheduler.module, "save_exception", Mock())
+    monkeypatch.setattr(infra_dispatch, "save_exception", Mock())
     solver.infra_main()
     assert fill.execution_failure
     if reopened:
