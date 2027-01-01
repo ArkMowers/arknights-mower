@@ -1531,7 +1531,7 @@ def _refresh_training_plan(solver, plan, room):
 
     _update_expiry(solver, plan, room)
     try:
-        if plan.get("swap_frozen") and room.slots_reliable:
+        if room.slots_reliable:
             from arknights_mower.solvers.mastery_support_state import (
                 record_route_work,
                 refresh_end,
@@ -1539,7 +1539,7 @@ def _refresh_training_plan(solver, plan, room):
             from arknights_mower.utils.mastery_support import stage_for
 
             level = room.panel.mastery_tier
-            if has_planned_supports(plan):
+            if has_planned_supports(plan) and plan.get("swap_frozen"):
                 route = stage_for(plan, level)
                 if route and route.get("working_operator") == room.support_slot:
                     refresh_end(plan, level, room.panel.countdown)
@@ -2256,6 +2256,15 @@ def _reconcile(
         get_material_waiting_plan,
         update_plan_status,
     )
+
+    if room.slots_reliable:
+        from arknights_mower.solvers.mastery_support_state import (
+            discard_interrupted_route_work,
+        )
+
+        discard_interrupted_route_work(
+            (room.support_slot, room.train_slot), active, scan_plan, *plans
+        )
 
     if room.amiya_form_waiting:
         logger.info("阿米娅升变技能尚未确认，本轮跳过训练室操作，下次进房继续检查")

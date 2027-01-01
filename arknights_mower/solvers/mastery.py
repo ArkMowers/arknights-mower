@@ -1000,11 +1000,18 @@ def _start_new_training(solver, plan, arrange_support=True, room=None, step_leve
                 )
                 if room is not None and (room_train_slot or room_slots_reliable):
                     trainer_slot, slot_reliable = room_train_slot, room_slots_reliable
+                    support_slot = getattr(room, "support_slot", None)
                 else:
                     # 兜底重读走同一道闸门（场景确认 + 读失败闸门），浮窗由
                     # reader 自己点关闭按钮关掉——不再有「裸读 get_agent_from_room」：
                     # 那既不看场景（非 205 的垃圾读也当依据），读后还会无条件多按一次 back。
-                    _, trainer_slot, _, slot_reliable = _read_slots_checked(solver)
+                    support_slot, trainer_slot, _, slot_reliable = _read_slots_checked(
+                        solver
+                    )
+                if slot_reliable and support_slot is not None:
+                    support_state.discard_interrupted_route_work(
+                        (support_slot, trainer_slot), plan
+                    )
                 char_name = _plan_char_label(plan)
                 if not (trainer_slot or slot_reliable):
                     # 读不到训练位 → 不换人（读失败不得当真空位做 mutation，稳为先）：
@@ -1558,7 +1565,7 @@ def _arrange_support(solver, plan, step_level=None) -> Optional[str]:
             place_support(solver, plan, step_level, support_name)
         else:
             slots = solver.choose_train([support_name, "Current"])
-            support_state.record_route_work(plan, step_level, slots)
+            support_state.record_route_work(plan, step_level, slots, arranged=True)
         logger.debug(f"[mastery] 协助位判定 id={plan['id']} 结果=ok")
         return None
     except (MowerExit, DeviceRecoveryError):
@@ -1926,7 +1933,7 @@ def run_swap_support(solver):
                     _schedule_collect_after_swap(solver, plan, tier=step_level)
                     solver.back()
                     return
-                support_state.record_route_work(plan, step_level, slots)
+                support_state.record_route_work(plan, step_level, slots, arranged=True)
                 logger.debug(f"[mastery] 协助位补位 id={plan['id']} 结果=ok")
                 # 补位消耗时间 → 重读倒计时（铁律 1 动作前先读房），排阈值时刻换人任务
                 scene, panel = _read_swap_panel(solver, plan)
@@ -1970,7 +1977,7 @@ def run_swap_support(solver):
                     "训练室协助位纠错未完成，保留换人任务"
                 ) from e
             else:
-                support_state.record_route_work(plan, step_level, slots)
+                support_state.record_route_work(plan, step_level, slots, arranged=True)
                 logger.debug(f"[mastery] 协助位补位/纠错 id={plan['id']} 结果=ok")
                 support_slot = operator
                 # 纠错消耗时间 → 重读倒计时（铁律 1 动作前先读房）
@@ -2073,7 +2080,7 @@ def _try_swap(solver, plan, swap_target, step_level=None) -> bool:
     if task is not None:
         task.mastery_collect_pending = True
         task.mastery_collect_level = step_level
-    support_state.record_route_work(plan, step_level, slots)
+    support_state.record_route_work(plan, step_level, slots, arranged=True)
     try:
         saved = update_plan_status(plan["id"], "training", swap_frozen=1)
     except (MowerExit, DeviceRecoveryError):

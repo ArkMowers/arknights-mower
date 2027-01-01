@@ -25,6 +25,7 @@ from arknights_mower.utils.mastery_support import (
 from arknights_mower.utils.mastery_support_types import DEFAULT_SWAP_BUFFER_MINUTES
 
 from .mastery_support_state import (
+    discard_interrupted_route_work,
     enqueue_support_swap,
     refresh_end,
     save_runtime,
@@ -166,6 +167,7 @@ def prepare_plan_supports(solver, plan, level):
         and basic_mastery_successor(plan, level)
     )
     occupants = _observed_support(solver)
+    discard_interrupted_route_work(occupants, plan)
     first, swap = (
         (_non_reducer(options, level), None)
         if exclude_reducer
@@ -202,6 +204,7 @@ def prepare_legacy_support_mood(solver, plan, level):
     from arknights_mower.utils import config
 
     occupants = _observed_support(solver)
+    discard_interrupted_route_work(occupants, plan)
     carry = _carried_halving(plan, level, occupants)
     options = None
     if config.conf.assistant_follows_schedule:
