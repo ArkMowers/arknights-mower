@@ -1,8 +1,10 @@
 """Automatic recovery retries preserve saved intent and honor cancellation."""
 
 import copy
+import logging
 import sqlite3
 import threading
+import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -31,6 +33,59 @@ from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 notice = _notice
 offline = _offline
 observed_scheduler = _observed_scheduler
+
+
+def test_archive_warning_does_not_block_start_or_hide_update_reason(
+    offline, notice, monkeypatch, tmp_path, caplog
+):
+    from arknights_mower.tests.screenshot_pipeline_tests import wait_until
+    from arknights_mower.utils import log
+    from arknights_mower.utils.screenshot import ScreenshotStore
+
+    server = offline.server
+    monkeypatch.setattr(log.logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(log.logger, "propagate", False)
+    caplog.set_level(logging.INFO, logger=log.logger.name)
+    runtime.write_json(notice, {"active": False, "phase": "resolved"})
+    worker = Mock()
+    monkeypatch.setattr(server, "Thread", Mock(return_value=worker))
+    monkeypatch.setattr(server, "get_path", lambda _: tmp_path)
+    monkeypatch.setattr(server, "_mumu_maintenance_active", lambda: False)
+    monkeypatch.setattr(server, "set_mower_thread", Mock())
+    monkeypatch.setattr(server, "_cancel_scheduled_start", Mock())
+    monkeypatch.setattr(instance_supervisor, "task_intent", Mock())
+    running = Mock(return_value=True)
+    monkeypatch.setattr(server.resource_update, "running", running)
+    client = server.app.test_client()
+    headers = {"token": server.app.token}
+    for request in (client.get, client.post):
+        for invalid in ({}, {"token": "invalid"}):
+            assert request("/start/2", headers=invalid).status_code == 403
+    running.assert_not_called()
+    assert client.post("/start/2", headers=headers, json={}).status_code == 400
+
+    store = ScreenshotStore(
+        tmp_path / "screenshot", lambda: 1, archive_limit_mb=lambda: 1
+    )
+    monkeypatch.setattr(log, "_store_instance", store)
+    store.start()
+    try:
+        store.mark_error(time.time_ns(), "测试归档")
+        store.submit(b"x" * (1024**2 + 1))
+        wait_until(lambda: "归档总容量" in caplog.text)
+        record = next(r for r in caplog.records if "归档总容量" in r.getMessage())
+        logging.Formatter("%(asctime)s").format(record)
+        assert "group" not in log._build_log_record(record, record.getMessage())
+        assert not log.should_archive_record(record)
+        assert client.get("/start/2", headers=headers).text == "false"
+        assert "Mower 资源正在更新" in caplog.text
+        worker.start.assert_not_called()
+        running.return_value = False
+        assert client.get("/start/2", headers=headers).text == "true"
+        worker.start.assert_called_once()
+        offline.io.assert_not_called()
+    finally:
+        store.close()
 
 
 def test_due_adjusted_dynamic_run_order_replans_without_repeating_acceleration(
