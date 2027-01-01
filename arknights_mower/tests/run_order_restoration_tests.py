@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule
-from arknights_mower.solvers.base_scheduler import room_arrangement, staffing_batch
+from arknights_mower.solvers.base_scheduler import staffing_batch
 from arknights_mower.tests.automatic_rescue_tests import offline as offline
 from arknights_mower.tests.emergency_compensation_tests import selection_harness
 from arknights_mower.tests.mass_mood_recovery_tests import COVERS, NOW, PRIMARY
@@ -753,9 +753,6 @@ def test_blocked_restoration_dispatches_source_room_release(
         MagicMock(return_value=(None, None)),
     )
     task, _ = prepare_order(solver, monkeypatch, buffer=0)
-    monkeypatch.setattr(
-        room_arrangement, "save_exception", base_schedule.save_exception
-    )
     solver.agent_arrange(task.plan)
     solver.op_data.plan[ROOM][1] = Room("图耶", "", [COVERS[1]])
     solver.op_data.global_plan["default_plan"].plan[ROOM] = copy.deepcopy(

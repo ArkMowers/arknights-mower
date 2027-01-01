@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import infra_dispatch
 from arknights_mower.tests import scheduler_recovery_preservation_tests as recovery
 from arknights_mower.utils.plan import Room
 from arknights_mower.utils.scheduler_task import (
@@ -95,7 +96,7 @@ def test_room_recognition_failure_keeps_independent_product_dispatchable(
     solver._change_trade_product = Mock(
         side_effect=lambda item: reject("trade_change", item["room"])
     )
-    monkeypatch.setattr(scheduler.module, "save_exception", Mock())
+    monkeypatch.setattr(infra_dispatch, "save_exception", Mock())
 
     solver.infra_main()
 

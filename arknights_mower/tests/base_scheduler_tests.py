@@ -15,6 +15,8 @@ from arknights_mower.solvers.base_mixin import (
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 from arknights_mower.solvers.base_scheduler import (
     dorm_release,
+    infra_cycle,
+    infra_dispatch,
     rest_planning,
     staffing_confirmation,
 )
@@ -3152,7 +3154,7 @@ class TestDroneAccelerate(unittest.TestCase):
                 solver, "agent_arrange_room", side_effect=fake_arrange_room
             ) as arrange_room,
             patch.object(solver, "drone", side_effect=RecognizeError("boom")) as drone,
-            patch.object(base_schedule, "save_exception"),
+            patch.object(infra_dispatch, "save_exception"),
         ):
             solver.task = task
             solver.refresh_connecting = True  # 跳过 run_order_grandet_mode 提前返回
@@ -3287,7 +3289,7 @@ class TestSchedulerDispatchDeviceFailure(unittest.TestCase):
                 solver.task = task
                 solver.tasks = [task]
                 solver._run_clue_flow = MagicMock(side_effect=failure)
-                with patch.object(base_schedule, "save_exception") as archive:
+                with patch.object(infra_dispatch, "save_exception") as archive:
                     with self.assertRaises(type(failure)) as raised:
                         solver.infra_main()
                 self.assertIs(raised.exception, failure)
@@ -3307,7 +3309,7 @@ class TestSchedulerDispatchDeviceFailure(unittest.TestCase):
                 solver.agent_get_mood = MagicMock(side_effect=failure)
                 solver.run_order_solver = MagicMock()
                 solver.plan_solver = MagicMock()
-                with patch.object(base_schedule, "save_exception") as archive:
+                with patch.object(infra_cycle, "save_exception") as archive:
                     with self.assertRaises(type(failure)) as raised:
                         solver.infra_main()
                 self.assertIs(raised.exception, failure)

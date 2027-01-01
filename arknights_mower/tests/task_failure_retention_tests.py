@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import jsonpickle
 import pytest
 
+from arknights_mower.solvers.base_scheduler import infra_dispatch
 from arknights_mower.tests import mass_mood_recovery_tests as native
 from arknights_mower.tests import scheduler_recovery_preservation_tests as recovery
 from arknights_mower.utils.operators import Operator, Operators
@@ -339,7 +340,7 @@ def test_interrupted_insertion_dispatches_restoration_once(
         )
     }
     solver.back_to_infrastructure = Mock()
-    monkeypatch.setattr(scheduler.module, "save_exception", Mock())
+    monkeypatch.setattr(infra_dispatch, "save_exception", Mock())
     task = SchedulerTask(now, {ROOM: ["但书"]}, TaskTypes.RUN_ORDER, meta_data=ROOM)
     solver.tasks = [task]
     solver._complete_group_shift = Mock(return_value=True)
@@ -1408,7 +1409,7 @@ def test_unverified_manufacture_max_retains_task_until_new_observation(
     scheduler, monkeypatch, product, quantity
 ):
     monkeypatch.setattr(recovery.config.conf.product_switching, "enable", True)
-    monkeypatch.setattr(scheduler.module, "save_exception", Mock())
+    monkeypatch.setattr(infra_dispatch, "save_exception", Mock())
     solver = scheduler.solver
     solver.op_data.products = {}
     solver.op_data.facility_states = {}

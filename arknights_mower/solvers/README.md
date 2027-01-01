@@ -5,6 +5,7 @@
 | 修改对象 | 源码入口 | 规则说明或验证入口 |
 | :--- | :--- | :--- |
 | 排班计划、执行顺序、状态提交与恢复 | [BaseSchedulerSolver](base_schedule.py)、[调度模块](base_scheduler/) | [按操作查找源码和测试](../../docs/subsystems/base-scheduler.md#start-with-the-affected-operation)、[调度回归](../tests/base_scheduler_tests.py) |
+| 基建队列、任务派发与异常处理 | [基建调度流程](base_scheduler/infra_cycle.py)、[单项任务派发](base_scheduler/infra_dispatch.py) | [失败任务让行](../tests/task_failure_retention_tests.py)、[跑单中断与恢复](../tests/run_order_window_recovery_tests.py) |
 | 启动与换班时读取心情、检查驻员 | [心情读取](base_scheduler/mood_reading.py)、[驻员纠错](base_scheduler/staffing_correction.py) | [启动驻员核对](../tests/initial_staffing_reconciliation_tests.py) |
 | 轮休、替班与整组交接 | [休息规划](base_scheduler/rest_planning.py)、[换班协调](base_scheduler/shift_coordination.py) | [交接前复核](../tests/coordination_commit_tests.py) |
 | 跨房间换人和跑单原班恢复 | [批量换人](base_scheduler/staffing_batch.py)、[房间顺序](base_scheduler/room_route.py) | [跑单原班恢复](../tests/run_order_restoration_tests.py) |

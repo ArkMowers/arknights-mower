@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
+from arknights_mower.solvers.base_scheduler import infra_dispatch
 from arknights_mower.utils import config, workshop_automation
 from arknights_mower.utils.operators import Operators
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
@@ -40,6 +41,7 @@ def batch(monkeypatch):
     monkeypatch.setattr(base, "get_inventory_counts", lambda: {})
     errors = MagicMock()
     monkeypatch.setattr(base, "save_exception", errors)
+    monkeypatch.setattr(infra_dispatch, "save_exception", errors)
     solver = object.__new__(base.BaseSchedulerSolver)
     solver._plan_dorm_recovery = MagicMock(return_value=True)
     rooms = {

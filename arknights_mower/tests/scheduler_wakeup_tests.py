@@ -10,7 +10,7 @@ from flask import Flask
 
 from arknights_mower import __main__ as main
 from arknights_mower.solvers import base_schedule, furniture
-from arknights_mower.solvers.base_scheduler import rest_planning
+from arknights_mower.solvers.base_scheduler import infra_dispatch, rest_planning
 from arknights_mower.utils import config, scheduler_task
 from arknights_mower.utils.furniture_task import (
     FurnitureNavigationError,
@@ -551,7 +551,7 @@ def test_furniture_dispatch_ignores_legacy_staff_plan(scheduler):
 def test_failed_furniture_task_is_removed_before_next_dispatch(
     scheduler, monkeypatch, error
 ):
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
+    monkeypatch.setattr(infra_dispatch, "save_exception", MagicMock())
     scheduler.dismantle.side_effect = error
     scheduler.on_sleep = lambda: scheduler.add_workshop(task_type="分解所有重复家具")
     scheduler.solver.run()
@@ -564,7 +564,7 @@ def test_failed_furniture_task_is_removed_before_next_dispatch(
 
 
 def test_pre_submission_navigation_failure_remains_retryable(scheduler, monkeypatch):
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
+    monkeypatch.setattr(infra_dispatch, "save_exception", MagicMock())
     scheduler.dismantle.side_effect = [FurnitureNavigationError("未进入家具页面"), None]
     scheduler.on_sleep = lambda: scheduler.add_workshop(task_type="分解所有重复家具")
     scheduler.solver.run()
@@ -580,7 +580,7 @@ def test_pre_submission_navigation_failure_remains_retryable(scheduler, monkeypa
 def test_furniture_preserves_stop_and_pre_submission_connection_signals(
     scheduler, monkeypatch, error
 ):
-    monkeypatch.setattr(base_schedule, "save_exception", MagicMock())
+    monkeypatch.setattr(infra_dispatch, "save_exception", MagicMock())
     task = SchedulerTask(scheduler.clock.now(), task_type=TaskTypes.FURNITURE)
     scheduler.solver.tasks.insert(0, task)
     scheduler.solver.task = task
