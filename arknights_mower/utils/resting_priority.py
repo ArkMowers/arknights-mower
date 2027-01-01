@@ -218,6 +218,16 @@ def resting_mood(op, now=None):
     return op.current_mood(now) if has_resting_mood(op, now) else 24
 
 
+def shift_off_key(op_data, name, fia_targets):
+    """组内下班优先安排菲亚梅塔充能目标。同级时加工站和训练室靠后，再比较距心情下限的余量。"""
+    op = op_data.operators[name]
+    return (
+        name not in (fia_targets or ()),
+        op.current_room in ("factory", "train"),
+        op.current_mood() - op.lower_limit,
+    )
+
+
 def resting_key(op_data, name, now=None, *, replacement_names=None):
     from arknights_mower.utils.dorm_candidates import dorm_candidate_mood
 

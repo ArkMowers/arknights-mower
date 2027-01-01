@@ -5,6 +5,7 @@ from copy import deepcopy
 from datetime import datetime
 
 from arknights_mower.utils.operators import TRADE_ORDER_AGENTS
+from arknights_mower.utils.resting_priority import shift_off_key
 from arknights_mower.utils.scheduler_task import rebalance_closing_dorm_slots
 
 
@@ -448,9 +449,7 @@ def _plan_exhaust_support_attempt(
         candidates,
         key=lambda name: (
             data.operators[name].room.startswith("dorm"),
-            name not in fia if fia else True,
-            data.operators[name].current_room in ("factory", "train"),
-            data.operators[name].current_mood() - data.operators[name].lower_limit,
+            *shift_off_key(data, name, fia),
         ),
     )
 

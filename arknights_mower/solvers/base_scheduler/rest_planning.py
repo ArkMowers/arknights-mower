@@ -23,7 +23,11 @@ from arknights_mower.utils.dorm_candidates import (
 )
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.operators import TRADE_ORDER_AGENTS, Operator
-from arknights_mower.utils.resting_priority import RestingTier, resting_tier
+from arknights_mower.utils.resting_priority import (
+    RestingTier,
+    resting_tier,
+    shift_off_key,
+)
 from arknights_mower.utils.scheduler_task import (
     SchedulerTask,
     TaskScope,
@@ -458,20 +462,8 @@ class RestPlanningMixin:
         ]
         if len(operators) == len(self.op_data.groups[group]):
             operators = self.op_data.groups[group]
-        # 肥鸭充能新模式：https://github.com/ArkMowers/arknights-mower/issues/551
-        fia_plan, fia_room = self.check_fia()
-        # 排序
-        # 1. 肥鸭充能列表中的干员靠前
-        # 2. 不在加工站的干员靠前
-        # 3. 心情低的干员靠前
-        operators.sort(
-            key=lambda y: (
-                y not in fia_plan if fia_plan else True,
-                self.op_data.operators[y].current_room in ["factory", "train"],
-                self.op_data.operators[y].current_mood()
-                - self.op_data.operators[y].lower_limit,
-            )
-        )
+        fia_targets, _ = self.check_fia()
+        operators.sort(key=lambda name: shift_off_key(self.op_data, name, fia_targets))
 
         high_count = 0
         for operator in operators:
@@ -696,15 +688,8 @@ class RestPlanningMixin:
         logger.debug(f"当前计划{plan}")
         success = True
 
-        fia_plan, fia_room = self.check_fia()
-        agents.sort(
-            key=lambda y: (
-                y not in fia_plan if fia_plan else True,
-                self.op_data.operators[y].current_room in ["factory", "train"],
-                self.op_data.operators[y].current_mood()
-                - self.op_data.operators[y].lower_limit,
-            )
-        )
+        fia_targets, _ = self.check_fia()
+        agents.sort(key=lambda name: shift_off_key(self.op_data, name, fia_targets))
         agents.extend(dorm_agents)
         logger.debug(f"计算排班:{agents}")
         superseded_covers = {
