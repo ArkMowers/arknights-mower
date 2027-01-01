@@ -1671,7 +1671,8 @@ def _schedule_priority_tasks(
         has_dorm = any(r.startswith("dormitory_") for r in task.plan)
         deadline = staffing_deadline(task, priority, has_dorm, ready, following)
         batch_fits = None
-        if task.type == TaskTypes.WORKSHOP and not task.adjusted:
+        restoring = getattr(task, "workshop_restore", None)
+        if task.type == TaskTypes.WORKSHOP and not task.adjusted and not restoring:
             # Admit the complete workshop batch before this critical task, including
             # intervening operations and scheduled waiting, or defer its suffix.
             batch_end = max(
@@ -1730,7 +1731,10 @@ def _schedule_priority_tasks(
                 before_plan.update(plan)
             else:
                 after_plan.update(plan)
-        pending = ordered[index:next_priority_index]
+        # 原班复核会重新读取驻员，后来生效的排班优先。只让复核副本避让，
+        # 后续换班仍从当前游标逐项核算，避免连续跑单反复推迟整段队列。
+        remaining = ordered[index + 1 : next_priority_index] if restoring else []
+        pending = [task] if restoring else ordered[index:next_priority_index]
         if before_plan:
             remainder = copy.deepcopy(task)
             remainder.plan = copy.deepcopy(after_plan)
@@ -1748,11 +1752,7 @@ def _schedule_priority_tasks(
             deferred = _merge_deferred_dorm_schedules(deferred)
         for offset, pending_task in enumerate(deferred, 1):
             pending_task.time = max(now, priority.time) + timedelta(seconds=offset)
-        log = (
-            logger.debug
-            if original_time > now or getattr(task, "workshop_restore", None)
-            else logger.info
-        )
+        log = logger.debug if original_time > now or restoring else logger.info
         log(
             "%s任务（%s，计划 %s）预计耗时 %.1f 秒，可用时间 %.1f 秒，"
             "将未完成部分移至%s（%s）之后",
@@ -1765,7 +1765,7 @@ def _schedule_priority_tasks(
             priority.time,
         )
         ordered[index : next_priority_index + 1] = (
-            ([task] if before_plan else []) + retained + [priority] + deferred
+            ([task] if before_plan else remaining) + retained + [priority] + deferred
         )
         if before_plan:
             index += 1
