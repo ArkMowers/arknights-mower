@@ -141,6 +141,7 @@ def test_crafting_borrows_from_actual_dorm_and_keeps_future_destination(
     workshop, monkeypatch
 ):
     from arknights_mower.solvers import base_schedule as base
+    from arknights_mower.solvers.base_scheduler import workshop_batch
 
     shift = dorm_shift()
     before = deepcopy(shift.__dict__)
@@ -158,7 +159,7 @@ def test_crafting_borrows_from_actual_dorm_and_keeps_future_destination(
         "workshop_task_snapshot",
         lambda task: SimpleNamespace(settings=[workshop.setting]),
     )
-    monkeypatch.setattr(base, "get_inventory_counts", lambda: workshop.stock)
+    monkeypatch.setattr(workshop_batch, "get_inventory_counts", lambda: workshop.stock)
     restore = {}
     assert solver._craft_material(restore) == "九色鹿"
     solver.agent_arrange.assert_called_once_with({"factory": ["九色鹿"]})

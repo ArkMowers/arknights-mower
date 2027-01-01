@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
-from arknights_mower.solvers.base_scheduler import infra_dispatch
+from arknights_mower.solvers.base_scheduler import infra_dispatch, workshop_batch
 from arknights_mower.utils import config, workshop_automation
 from arknights_mower.utils.operators import Operators
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
@@ -38,9 +38,9 @@ def batch(monkeypatch):
         "arknights_mower.utils.workshop_limits.workshop_material_block_reason",
         lambda *args, **kwargs: None,
     )
-    monkeypatch.setattr(base, "get_inventory_counts", lambda: {})
+    monkeypatch.setattr(workshop_batch, "get_inventory_counts", lambda: {})
     errors = MagicMock()
-    monkeypatch.setattr(base, "save_exception", errors)
+    monkeypatch.setattr(workshop_batch, "save_exception", errors)
     monkeypatch.setattr(infra_dispatch, "save_exception", errors)
     solver = object.__new__(base.BaseSchedulerSolver)
     solver._plan_dorm_recovery = MagicMock(return_value=True)
@@ -374,7 +374,7 @@ def test_growth_recipe_advance_queues_followup_after_confirmed_inventory(
     monkeypatch.setattr(config.conf, "workshop_auto_active", True)
     batch.snapshots.return_value.is_current = lambda: False
     enqueue = MagicMock()
-    monkeypatch.setattr(base, "try_workshop_tasks", enqueue)
+    monkeypatch.setattr(workshop_batch, "try_workshop_tasks", enqueue)
     batch.solver._craft_material({})
     enqueue.assert_called_once_with(
         batch.solver.op_data, batch.solver.tasks, minimum_mood=0

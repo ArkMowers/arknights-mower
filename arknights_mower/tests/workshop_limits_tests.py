@@ -9,6 +9,7 @@ import pytest
 
 from arknights_mower.data import workshop_formula
 from arknights_mower.solvers import record
+from arknights_mower.solvers.cultivate_depot import cultivate
 from arknights_mower.utils import config, workshop_limits
 from arknights_mower.utils.config.conf import RIICPart, WorkShopItem
 
@@ -212,17 +213,20 @@ def test_unconfirmed_stock_stays_unknown_until_new_in_game_scan(inventory):
 
 @pytest.fixture
 def game(monkeypatch, inventory):
-    from arknights_mower.solvers import base_schedule as base
+    from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
+    from arknights_mower.solvers.base_scheduler import workshop_batch
+    from arknights_mower.solvers.base_scheduler import workshop_execution as base
 
     monkeypatch.setattr(config, "conf", config.Conf())
     monkeypatch.setattr(
-        base,
-        "cultivateDepotSolver",
+        cultivate,
+        "start",
         MagicMock(side_effect=AssertionError("Unexpected Skland refresh")),
     )
     monkeypatch.setattr(base, "save_exception", MagicMock())
+    monkeypatch.setattr(workshop_batch, "save_exception", base.save_exception)
     monkeypatch.setattr(base, "send_message", MagicMock())
-    solver = object.__new__(base.BaseSchedulerSolver)
+    solver = object.__new__(BaseSchedulerSolver)
     solver._plan_dorm_recovery = MagicMock(return_value=True)
     # 此套件验证加工数量与进站实读；本轮集中选人页扫描已完成。
     solver._workshop_card_moods_scanned_this_run = True
@@ -659,9 +663,7 @@ def test_exhausted_operator_skips_before_entry_or_immediately_after_existing_moo
     solver.factory_scene = MagicMock(wraps=solver.factory_scene)
     solver.get_agent_from_room = MagicMock(return_value=[{"agent": "特克诺"}])
     sync = MagicMock()
-    monkeypatch.setattr(
-        base, "cultivateDepotSolver", lambda: SimpleNamespace(start=sync)
-    )
+    monkeypatch.setattr(cultivate, "start", sync)
     solver.craft_material()
     base.save_exception.assert_not_called()
     sync.assert_not_called()

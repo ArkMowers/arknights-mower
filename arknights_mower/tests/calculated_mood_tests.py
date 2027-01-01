@@ -1571,7 +1571,7 @@ def test_unrecognized_occupied_facility_keeps_rate_and_scheduling_mood_unknown(
 def test_real_workshop_batch_persists_conservative_budget_until_normal_observation(
     solver, monkeypatch, readback, save_ok
 ):
-    from arknights_mower.solvers import base_schedule as base
+    from arknights_mower.solvers.base_scheduler import workshop_execution
     from arknights_mower.utils import workshop_automation, workshop_mood
     from arknights_mower.utils.config.conf import RIICPart, WorkShopItem
     from arknights_mower.utils.operators import Operator
@@ -1617,25 +1617,27 @@ def test_real_workshop_batch_persists_conservative_budget_until_normal_observati
     solver.item_valid = lambda: True
     solver.sleep = MagicMock()
     stock = {"固源岩": 0, "源岩": 109}
-    monkeypatch.setattr(base, "get_inventory_counts", lambda: dict(stock))
+    monkeypatch.setattr(workshop_execution, "get_inventory_counts", lambda: dict(stock))
     monkeypatch.setattr(
-        base,
+        workshop_execution,
         "apply_workshop_inventory",
         lambda delta: stock.update(
             {name: stock.get(name, 0) + count for name, count in delta.items()}
         ),
     )
-    monkeypatch.setattr(base, "invalidate_workshop_inventory", MagicMock())
-    monkeypatch.setattr(base, "send_message", MagicMock())
+    monkeypatch.setattr(
+        workshop_execution, "invalidate_workshop_inventory", MagicMock()
+    )
+    monkeypatch.setattr(workshop_execution, "send_message", MagicMock())
     errors = MagicMock()
-    monkeypatch.setattr(base, "save_exception", errors)
+    monkeypatch.setattr(workshop_execution, "save_exception", errors)
     saved = []
 
     def persist():
         saved.append(copy.deepcopy(data.mood_model))
         return save_ok
 
-    monkeypatch.setattr(base, "save_current_state", persist)
+    monkeypatch.setattr(workshop_execution, "save_current_state", persist)
     original_event = data.mood_model.event
     data.mood_model.event = MagicMock(wraps=original_event)
     costs = MagicMock(wraps=workshop_mood.operator_mood_rules)
@@ -1653,7 +1655,7 @@ def test_real_workshop_batch_persists_conservative_budget_until_normal_observati
     assert saved[0].moods["泥岩"] == 24
     if not save_ok:
         assert not data.mood_model.pending_events
-        base.invalidate_workshop_inventory.assert_not_called()
+        workshop_execution.invalidate_workshop_inventory.assert_not_called()
         solver.get_agent_from_room.assert_not_called()
         data.mood_model.event.assert_not_called()
         return

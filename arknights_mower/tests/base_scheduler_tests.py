@@ -19,6 +19,7 @@ from arknights_mower.solvers.base_scheduler import (
     infra_dispatch,
     rest_planning,
     staffing_confirmation,
+    workshop_execution,
 )
 from arknights_mower.solvers.base_scheduler.staffing_correction import (
     _add_group_to_fix_plan,
@@ -3211,11 +3212,11 @@ class TestWorkshopMaterialScope(unittest.TestCase):
                         base_schedule.config.Conf(workshop_settings=settings),
                     ),
                     patch.object(base_schedule.config, "save_conf"),
-                    patch.object(base_schedule, "cultivateDepotSolver"),
+                    patch.object(base_schedule.cultivateDepotSolver, "start"),
                     patch.object(
-                        base_schedule, "get_inventory_counts", return_value={}
+                        workshop_execution, "get_inventory_counts", return_value={}
                     ),
-                    patch.object(base_schedule, "save_exception") as errors,
+                    patch.object(workshop_execution, "save_exception") as errors,
                     patch.object(solver, "factory_scene") as scene,
                 ):
                     solver.generate_product(name)

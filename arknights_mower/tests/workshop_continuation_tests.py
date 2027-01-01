@@ -2,6 +2,7 @@
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import workshop_batch
 from arknights_mower.tests.workshop_batch_tests import batch as batch
 from arknights_mower.tests.workshop_queue_tests import queue as queue
 from arknights_mower.utils import (
@@ -72,8 +73,6 @@ def test_unaffordable_recipe_does_not_hide_an_affordable_recipe(monkeypatch):
 def test_queued_operator_with_insufficient_remaining_mood_never_enters_factory(
     batch, monkeypatch
 ):
-    from arknights_mower.solvers import base_schedule as base
-
     solver = batch.solver
     monkeypatch.setattr(
         workshop_limits,
@@ -82,7 +81,7 @@ def test_queued_operator_with_insufficient_remaining_mood_never_enters_factory(
     )
     monkeypatch.setattr(workshop_mood, "operator_mood_rules", lambda name: ([], True))
     monkeypatch.setattr(
-        base,
+        workshop_batch,
         "get_inventory_counts",
         lambda: {"技巧概要·卷3": 0, "技巧概要·卷2": 6},
     )
@@ -103,8 +102,6 @@ def test_queued_operator_with_insufficient_remaining_mood_never_enters_factory(
 def test_project_advances_continue_until_both_operators_use_all_mood(
     batch, monkeypatch
 ):
-    from arknights_mower.solvers import base_schedule as base
-
     solver = batch.solver
     monkeypatch.setattr(config, "conf", config.Conf())
     monkeypatch.setattr(workshop_automation, "restore_if_no_plans", lambda: None)
@@ -113,10 +110,12 @@ def test_project_advances_continue_until_both_operators_use_all_mood(
         "arknights_mower.utils.workshop_recommendation.prioritize_workshop_settings",
         lambda settings: settings,
     )
-    monkeypatch.setattr(base, "try_workshop_tasks", scheduler_task.try_workshop_tasks)
+    monkeypatch.setattr(
+        workshop_batch, "try_workshop_tasks", scheduler_task.try_workshop_tasks
+    )
     stock = {"技巧概要·卷3": 0, "技巧概要·卷2": 24}
     monkeypatch.setattr(scheduler_task, "get_inventory_counts", lambda: dict(stock))
-    monkeypatch.setattr(base, "get_inventory_counts", lambda: dict(stock))
+    monkeypatch.setattr(workshop_batch, "get_inventory_counts", lambda: dict(stock))
     names = ["年", "空爆"]
     for name in names:
         solver.op_data.operators[name].mood = 8
