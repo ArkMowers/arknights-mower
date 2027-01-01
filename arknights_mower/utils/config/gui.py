@@ -26,6 +26,7 @@ _SNAPSHOT_NUMBER_PATTERN = re.compile(
 _MAX_GROUPS = 20
 _MAX_KNOWN_KEYS = 100
 _MAX_PLACEMENTS = 2200
+_MAX_WINDOW_COORDINATE = 1_000_000
 _WATERMARK_CONFIRMATION = "反馈问题时务必说明具体版本"
 _WATERMARK_SIGNATURE_MESSAGE = b"arknights-mower:watermark-hidden:v1"
 
@@ -739,6 +740,34 @@ def load_window_ratio() -> WindowRatio | None:
 def save_window_ratio(ratio: WindowRatio) -> None:
     """写入窗口尺寸比例（调用方已消毒，非法值不进盘），走原子写。"""
     _update_gui_data(ratio={"width": ratio.width, "height": ratio.height})
+
+
+def load_window_position() -> tuple[int, int] | None:
+    """读取窗口还原状态下的左上角桌面坐标（物理像素）。
+
+    位置是设备相关的绝对坐标：多显示器布局下可以为负值。文件缺失、内容非法或
+    明显越界时返回 None，由调用方回退到默认摆放，避免窗口恢复到屏幕之外。
+    """
+    try:
+        position = read_gui_data()["window_position"]
+        x = position["x"]
+        y = position["y"]
+    except (OSError, TypeError, KeyError, ValueError):
+        return None
+    if type(x) is not int or type(y) is not int:
+        return None
+    if abs(x) > _MAX_WINDOW_COORDINATE or abs(y) > _MAX_WINDOW_COORDINATE:
+        return None
+    return x, y
+
+
+def save_window_position(x: int, y: int) -> None:
+    """写入窗口还原状态下的左上角坐标（调用方已消毒，非法值不进盘），走原子写。"""
+    if type(x) is not int or type(y) is not int:
+        raise ValueError("Invalid window position")
+    if abs(x) > _MAX_WINDOW_COORDINATE or abs(y) > _MAX_WINDOW_COORDINATE:
+        raise ValueError("Window position out of range")
+    _update_gui_data(window_position={"x": x, "y": y})
 
 
 def load_close_preference() -> dict:

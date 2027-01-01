@@ -45,6 +45,12 @@ _SWP_NOACTIVATE = 0x0010
 _SWP_FRAMECHANGED = 0x0020
 
 _MONITOR_DEFAULTTONEAREST = 2
+_MONITOR_DEFAULTTONULL = 0
+
+# Minimum visible part of a restored window, in logical pixels, before a saved
+# top-left is accepted. Below this the window could not be grabbed reliably.
+_MIN_RESTORED_VISIBLE_WIDTH = 96
+_MIN_RESTORED_VISIBLE_HEIGHT = 48
 
 _WINDOWS_FRAMELESS_ERROR = "pywebview WinForms window is not available"
 
@@ -349,6 +355,8 @@ def _install_hook(
     user32.IsIconic.restype = wintypes.BOOL
     user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
     user32.MonitorFromWindow.restype = wintypes.HMONITOR
+    user32.MonitorFromRect.argtypes = [ctypes.POINTER(_RECT), wintypes.DWORD]
+    user32.MonitorFromRect.restype = wintypes.HMONITOR
     user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
     user32.GetMonitorInfoW.restype = wintypes.BOOL
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
@@ -415,6 +423,48 @@ def _install_hook(
             system_metric(sm_cxsizeframe) + system_metric(sm_cxpaddedborder),
             system_metric(sm_cysizeframe) + system_metric(sm_cxpaddedborder),
         )
+
+    def restored_position(
+        width: int, height: int, scale: float
+    ) -> tuple[int, int] | None:
+        """Top-left remembered from the last session, or None when unusable.
+
+        The stored point is in physical desktop pixels and may be negative on
+        multi-monitor layouts. It is accepted only when the resulting outer
+        rect still overlaps a connected monitor enough to be grabbed, so a
+        removed display or a changed desktop falls back to the centred default
+        instead of opening the window off-screen.
+        """
+        try:
+            from arknights_mower.utils.config.gui import load_window_position
+
+            saved = load_window_position()
+        except Exception:
+            logger.exception("Failed to load the saved window position")
+            return None
+        if saved is None:
+            return None
+        left, top = saved
+        candidate = _RECT(left, top, left + width, top + height)
+        monitor = user32.MonitorFromRect(
+            ctypes.byref(candidate), _MONITOR_DEFAULTTONULL
+        )
+        if not monitor:
+            return None
+        info = _MONITORINFO(cbSize=ctypes.sizeof(_MONITORINFO))
+        if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return None
+        visible_width = min(candidate.right, info.rcMonitor.right) - max(
+            candidate.left, info.rcMonitor.left
+        )
+        visible_height = min(candidate.bottom, info.rcMonitor.bottom) - max(
+            candidate.top, info.rcMonitor.top
+        )
+        required_width = min(width, round(_MIN_RESTORED_VISIBLE_WIDTH * scale))
+        required_height = min(height, round(_MIN_RESTORED_VISIBLE_HEIGHT * scale))
+        if visible_width < required_width or visible_height < required_height:
+            return None
+        return left, top
 
     def hit_test(l_param: int) -> int:
         rect = _RECT()
@@ -497,9 +547,37 @@ def _install_hook(
 
     original_proc = get_window_long(hwnd, gwlp_wndproc)
     normal_rect: _RECT | None = None
-    was_maximized = False
+    # A window created already maximized (saved launch state) never sent
+    # WM_SIZE for that zoom, so seed the flag from the live window state;
+    # otherwise its first restore would skip the remembered normal rect.
+    was_maximized = bool(user32.IsZoomed(hwnd))
     restore_pending = False
     shell_owns_modal_loop = False
+    last_saved_position: tuple[int, int] | None = None
+
+    def remember_window_position() -> None:
+        """Persist the restored top-left after a move and when closing.
+
+        ``normal_rect`` is only updated while the window is neither maximized
+        nor minimized, so saving it keeps the last restored position even when
+        the app is closed maximized. Writes happen on the WinForms UI thread;
+        unchanged positions are skipped to avoid rewriting gui.yml on every
+        resize.
+        """
+        nonlocal last_saved_position
+        if normal_rect is None:
+            return
+        position = (int(normal_rect.left), int(normal_rect.top))
+        if position == last_saved_position:
+            return
+        try:
+            from arknights_mower.utils.config.gui import save_window_position
+
+            save_window_position(*position)
+        except Exception:
+            logger.exception("Failed to save the window position")
+            return
+        last_saved_position = position
 
     @wnd_proc_type
     def window_proc(
@@ -565,6 +643,10 @@ def _install_hook(
                 # WM_CANCELMODE is the loop's own way out when it is cancelled
                 # instead of finished, so the latch cannot outlive its loop.
                 shell_owns_modal_loop = False
+                if message == wm_exitsizemove:
+                    # normal_rect already holds the rect chosen by this loop
+                    # (including a maximized window restored by dragging).
+                    remember_window_position()
             if message == wm_windowposchanged:
                 if user32.IsIconic(hwnd):
                     # WinForms updates client bounds after the nested WM_SIZE.
@@ -596,6 +678,7 @@ def _install_hook(
                         normal_rect = rect
                 return result
             if message == wm_ncdestroy:
+                remember_window_position()
                 result = call_window_proc(
                     original_proc, message_hwnd, message, w_param, l_param
                 )
@@ -643,6 +726,10 @@ def _install_hook(
         original_rect.top
         + (original_rect.bottom - original_rect.top - target_height) // 2
     )
+    saved_position = restored_position(target_width, target_height, scale)
+    if saved_position is not None:
+        target_left, target_top = saved_position
+        last_saved_position = saved_position
     swp_flags = _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_FRAMECHANGED
     if not user32.SetWindowPos(
         hwnd,
@@ -654,6 +741,21 @@ def _install_hook(
         swp_flags,
     ):
         raise ctypes.WinError(ctypes.get_last_error())
+
+    # Seed the restored rect used by the maximize/restore handling above.
+    # A window created maximized reports its zoomed rect, which must not
+    # become the remembered normal position.
+    if not user32.IsZoomed(hwnd) and not user32.IsIconic(hwnd):
+        applied = _RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(applied)):
+            normal_rect = applied
+    if normal_rect is None:
+        normal_rect = _RECT(
+            target_left,
+            target_top,
+            target_left + target_width,
+            target_top + target_height,
+        )
 
     # SWP_FRAMECHANGED rebuilds the non-client frame. Apply the final DWM
     # policy afterwards so DWM owns the outer corner and thin window border.
