@@ -91,19 +91,44 @@ def _emit(
         callback(phase, current, total, message)
 
 
+def _android_navigation(target: Path, tasks: dict) -> dict:
+    """Keep MaaCore's recognition retries while the chapter screen is opening."""
+    from arknights_mower.utils.update_runtime import read_json
+
+    if "ToChapterNew" in tasks:
+        return tasks
+    resource = target / "resource"
+    if (resource / "tasks").is_dir():
+        resource /= "tasks"
+    installed = read_json(resource / "tasks.json", {})
+    if not isinstance(installed, dict) or installed.get("ToChapterNew") != {
+        "algorithm": "JustReturn",
+        "next": ["ClickChapterNew", "Stop"],
+    }:
+        return tasks
+    # Stop accepts a stale frame and starts swiping outside the chapter list.
+    return {**tasks, "ToChapterNew": {"next": ["ClickChapterNew"]}}
+
+
 @update_transaction
-def load_android_maa_navigation(target: Path, tasks: dict) -> bool:
+def load_android_maa_navigation(target: Path, tasks: dict | None) -> bool:
     """Load navigation through the host or prepare its existing component flow."""
+    navigation = _android_navigation(target, tasks or {})
+    if not navigation:
+        return True
+
     from mower_android.bridge import Bridge
 
     from arknights_mower.utils.maa_backup import MaaCallError
 
     bridge = Bridge()
     try:
-        return bool(bridge.call("maa_navigation", tasks=tasks))
+        return bool(bridge.call("maa_navigation", tasks=navigation))
     except RuntimeError as error:
         if "Unknown MAA operation" not in str(error):
             raise
+        if not tasks:
+            return True
 
     from mower_android.managed import COMPONENT, pack_component
 

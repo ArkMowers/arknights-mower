@@ -141,6 +141,76 @@ def test_navigation_loads_with_existing_hotfix_directory_and_dispatches(runtime)
     runtime.guard.assert_called_once_with("verified-adb", timeout=10)
 
 
+@pytest.fixture
+def android(runtime, monkeypatch):
+    monkeypatch.setenv("MOWER_ANDROID", "1")
+    bridge = MagicMock()
+    maa = SimpleNamespace(Asst=runtime.asst)
+    monkeypatch.setitem(sys.modules, "mower_android", SimpleNamespace(maa=maa))
+    monkeypatch.setitem(sys.modules, "mower_android.maa", maa)
+    monkeypatch.setitem(
+        sys.modules, "mower_android.bridge", SimpleNamespace(Bridge=lambda: bridge)
+    )
+    runtime.asst.return_value.append_task.side_effect = None
+    runtime.asst.return_value.append_task.return_value = 34
+    base_schedule.config.conf.maa_weekly_plan[0].stage = ["1-7"]
+    runtime.installed.write_text(
+        json.dumps(
+            {
+                "ToChapterNew": {
+                    "algorithm": "JustReturn",
+                    "next": ["ClickChapterNew", "Stop"],
+                },
+                "ClickChapterNew": {"algorithm": "OcrDetect", "text": ["乐章收录"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    yield bridge
+    runtime.solver.release_maa()
+
+
+@pytest.mark.parametrize("source", ["download", "cache", "offline"])
+def test_android_fight_requires_chapter_entry_before_swiping(runtime, android, source):
+    original = runtime.installed.read_bytes()
+    cache = runtime.target / "cache/resource/tasks.json"
+    if source == "cache":
+        cache.parent.mkdir(parents=True)
+        cache.write_text(json.dumps(runtime.payload), encoding="utf-8")
+    if source != "download":
+        runtime.get.side_effect = RuntimeError("offline")
+
+    runtime.solver.initialize_maa()
+    runtime.solver.append_maa_task("Fight")
+
+    # A stale terminal frame must not match Stop and advance to SwipeUpToEpisode.
+    expected = {} if source == "offline" else runtime.payload
+    android.call.assert_called_once_with(
+        "maa_navigation",
+        tasks={**expected, "ToChapterNew": {"next": ["ClickChapterNew"]}},
+    )
+    assert runtime.asst.return_value.append_task.call_args.args[1]["stage"] == "1-7"
+    assert runtime.installed.read_bytes() == original
+    if source == "offline":
+        assert not cache.exists()
+    else:
+        assert json.loads(cache.read_text(encoding="utf-8")) == runtime.payload
+
+
+@pytest.mark.parametrize("source", ["installed", "download"])
+def test_android_respects_updated_chapter_navigation(runtime, android, source):
+    changed = {"ToChapterNew": {"next": ["NewChapterEntry"]}}
+    if source == "installed":
+        runtime.installed.write_text(json.dumps(changed), encoding="utf-8")
+    else:
+        runtime.payload.update(changed)
+        runtime.response.__enter__.return_value.content = json.dumps(
+            runtime.payload
+        ).encode()
+    runtime.solver.initialize_maa()
+    android.call.assert_called_once_with("maa_navigation", tasks=runtime.payload)
+
+
 def test_duplicate_cached_tasks_are_reported_as_resource_load_failure(runtime):
     duplicate = runtime.hotfix.parent / "duplicate.json"
     duplicate.write_bytes(runtime.hotfix.read_bytes())
