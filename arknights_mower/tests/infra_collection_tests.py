@@ -1,4 +1,4 @@
-"""Recycling prompts use the base footer and shared reward navigation."""
+"""Base collection prompts use the to-do footer and shared reward navigation."""
 
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -14,6 +14,7 @@ from arknights_mower.utils.scene import Scene
 
 FIXTURES = Path(__file__).parent / "fixtures/infra"
 NOW = datetime(2026, 10, 10, 13, 0)
+FACTORY = ((245, 990), (300, 1059))
 RECYCLE = ((245, 986), (323, 1064))
 
 
@@ -95,18 +96,12 @@ def test_other_collection_types_keep_one_tap_each(solver):
 
 
 @pytest.mark.parametrize("last", [None, NOW - timedelta(minutes=15)])
-def test_order_delivery_prompt_collects_once(solver, last):
+def test_order_and_factory_prompts_collect_once_each(solver, last):
     solver.recog = recognizer("order_todo.png")
     solver.last_execution["todo"] = last
     solver.todo_list()
     position = solver.tap.call_args_list[0].args[0]
-    assert (
-        sum(
-            490 <= tap.args[0][0][0] <= 500 and 980 <= tap.args[0][0][1] <= 1000
-            for tap in solver.tap.call_args_list
-        )
-        == 1
-    )
+    assert solver.tap.call_args_list[1:] == [call(FACTORY)]
     assert 490 <= position[0][0] <= 500
     assert 980 <= position[0][1] <= 1000
     assert 540 <= position[1][0] <= 550
@@ -118,8 +113,55 @@ def test_order_delivery_prompt_collects_once(solver, last):
 @pytest.mark.parametrize(
     "name", ["base_main.png", "recycle_todo.png", "recycle_reward.png"]
 )
-def test_missing_order_delivery_prompt_does_not_match(name):
-    assert recognizer(name).find("infra_collect_bill") is None
+def test_missing_order_and_factory_prompts_do_not_match(name):
+    result = recognizer(name)
+    assert result.find("infra_collect_bill") is None
+    assert result.find("infra_collect_factory") is None
+
+
+def test_factory_quantity_change_keeps_prompt_recognition():
+    result = recognizer("order_todo.png")
+    result.img[986:1011, 300:328] = (39, 166, 210)
+    cv2.putText(
+        result.img,
+        "23",
+        (300, 1008),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        (255, 255, 255),
+        2,
+    )
+    result._gray = cv2.cvtColor(result.img, cv2.COLOR_RGB2GRAY)
+    assert result.find("infra_collect_factory") == FACTORY
+
+
+@pytest.mark.parametrize(
+    "top,expected", [(980, ((805, 990), (860, 1059))), (500, (1840, 140))]
+)
+def test_factory_prompt_moves_only_within_footer(solver, top, expected):
+    solver.recog = recognizer("order_todo.png")
+    img = solver.recog.img
+    prompt = img[980:, 240:480].copy()
+    img[980:, 240:] = 44
+    img[top : top + 100, 800:1040] = prompt
+    solver.recog._gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    solver.todo_list()
+    solver.tap.assert_called_once_with(expected)
+
+
+@pytest.mark.parametrize("badge", ["absent", "gray"])
+def test_factory_icon_without_blue_badge_does_not_collect(solver, badge):
+    solver.recog = recognizer("order_todo.png")
+    img = solver.recog.img
+    if badge == "gray":
+        # 仅去掉蓝色，保留角标的明暗形状。
+        img[980:1016, 291:460] = solver.recog.gray[980:1016, 291:460, None]
+    else:
+        img[980:1016, 291:460] = 44
+    img[980:, 480:] = 44
+    solver.recog._gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    solver.todo_list()
+    solver.tap.assert_called_once_with((1840, 140))
 
 
 def test_order_delivery_quantity_change_keeps_prompt_recognition():

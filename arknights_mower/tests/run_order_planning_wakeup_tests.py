@@ -12,6 +12,7 @@ import requests
 
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import record
+from arknights_mower.solvers.base_scheduler import infra_cycle
 from arknights_mower.utils import config, detector, operators, scheduler_task
 from arknights_mower.utils.logic_expression import LogicExpression
 from arknights_mower.utils.plan import Plan, PlanConfig, Room
@@ -296,6 +297,45 @@ def test_backup_correction_reuses_existing_planning_task(replay):
     assert len(planning_tasks(solver, clock)) == 1
     dispatch(solver, clock)
     assert len([t for t in solver.tasks if t.type == TaskTypes.RUN_ORDER]) == 1
+
+
+@pytest.mark.parametrize(
+    "seconds,planning_error", [(30, False), (1800, False), (1800, True)]
+)
+def test_order_refresh_allows_collection_before_idle(
+    replay, monkeypatch, seconds, planning_error
+):
+    solver, clock = replay
+    refresh = SchedulerTask(
+        clock.now(), task_type=TaskTypes.REFRESH_TIME, meta_data="room_1_1"
+    )
+    solver.task, solver.tasks = refresh, [refresh]
+    due = clock.now() + timedelta(seconds=seconds)
+    solver.get_run_order_time.return_value = due
+    monkeypatch.setattr(infra_cycle, "save_exception", MagicMock())
+    solver.plan_solver.side_effect = (
+        ValueError("排班规划失败") if planning_error else None
+    )
+    solver._recycle_unavailable = True
+    monkeypatch.setattr(detector, "infra_notification", lambda image: (1909, 212))
+    solver.tap = MagicMock()
+
+    assert solver.infra_main() is None
+    solver.get_run_order_time.assert_called_once_with("room_1_1")
+    order = solver.find_next_task()
+    assert order.type == TaskTypes.RUN_ORDER and order.time == due
+    assert refresh not in solver.tasks
+    assert solver.infra_main() is None
+    solver.tap.assert_not_called()
+    assert solver.error is planning_error
+    if seconds == 30 or planning_error:
+        assert solver.infra_main() is True
+        solver.tap.assert_not_called()
+        assert order in solver.tasks and order.time == due
+    else:
+        solver.plan_solver.assert_called_once()
+        solver.infra_main()
+        solver.tap.assert_called_once_with((1909, 212))
 
 
 def test_planning_preserves_existing_order_and_original_roster_task(replay):
