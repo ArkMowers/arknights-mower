@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -12,6 +13,15 @@ from arknights_mower.utils.config.plan import PlanModel
 @pytest.fixture(autouse=True)
 def empty_schedule(monkeypatch):
     monkeypatch.setattr(config, "plan", PlanModel(), raising=False)
+
+
+def isolate_workshop_inventory(monkeypatch):
+    """模拟库存对应一次已完成的刷新，不继承其他用例的变动信号和刷新错误。"""
+    from arknights_mower.solvers import record
+    from arknights_mower.utils import workshop_automation
+
+    monkeypatch.setattr(record, "workshop_inventory_changed", Event())
+    monkeypatch.setattr(workshop_automation, "_refresh_error", None)
 
 
 def buff(text):

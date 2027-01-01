@@ -11,6 +11,7 @@ from arknights_mower.tests.workshop_fixtures import (
     game as game,
 )
 from arknights_mower.tests.workshop_fixtures import (
+    isolate_workshop_inventory,
     item,
     owned,
     recipe,
@@ -46,13 +47,16 @@ def test_unlocked_80_percent_is_required_for_honeyberry_preference(game):
 
 
 @pytest.mark.parametrize("nian_mood", [24, 20])
-def test_scheduler_uses_saved_order_and_respects_existing_mood_gate(game, nian_mood):
+def test_scheduler_uses_saved_order_and_respects_existing_mood_gate(
+    game, nian_mood, monkeypatch
+):
     from types import SimpleNamespace
 
     from arknights_mower.data import workshop_formula
     from arknights_mower.utils import scheduler_task
     from arknights_mower.utils.config.conf import RIICPart, WorkShopItem
 
+    isolate_workshop_inventory(monkeypatch)
     meta, ids = game
     names = ["空爆", "缇缇", "蜜莓", "年"]
     settings = [
