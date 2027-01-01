@@ -870,6 +870,7 @@ class Recognizer:
             "sss/device_button": ((1450, 850), (1920, 1080)),
             "sss/next_step_button": ((1450, 850), (1920, 1080)),
             "recycle/dashboard": ((465, 148), (682, 264)),
+            "infra_collect_factory": ((240, 980), (1920, 1080)),
             "infra_collect_recycle": ((240, 980), (1920, 1080)),
             # "arrange_check_in": ((30, 300), (175, 700)),
             "terminal_main": ((0, 0), (1920, 1080)),
@@ -983,6 +984,13 @@ class Recognizer:
             min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
             top_left = va(max_loc, scope[0])
             if max_val >= threshold:
+                if res_name == "infra_collect_factory":
+                    # 灰度图标相似时还需确认蓝色收取角标，取数量左侧的纯色区域。
+                    x, y = top_left
+                    badge = self.img[y + 4 : y + 14, x + 49 : x + 55]
+                    red, green, blue, _ = cv2.mean(badge)
+                    if not red < 100 < green < blue:
+                        return None
                 logger.debug(f"find: {res_name} {top_left=} {max_val=}")
                 return top_left, va(top_left, (w, h))
             if res_name == "connecting":
