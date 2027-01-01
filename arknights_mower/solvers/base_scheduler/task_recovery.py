@@ -695,13 +695,13 @@ class TaskRecoveryMixin:
                     workshop_observation,
                 )
 
-                if (
-                    workshop_observation(
-                        self.op_data, getattr(task, "workshop_restore", None)
-                    )
-                    != failure["snapshot"]
-                ):
-                    task.execution_retained = True
+                restore = getattr(task, "workshop_restore", None)
+                if workshop_observation(self.op_data, restore) != failure["snapshot"]:
+                    # 借人前取消的请求仍可重排。只有待归位的原班沿用原执行时间。
+                    if restore:
+                        task.execution_retained = True
+                    else:
+                        task.__dict__.pop("execution_retained", None)
                     del task.execution_failure
                     logger.debug("加工原班相关观测已更新，可重新核对")
                 continue

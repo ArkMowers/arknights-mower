@@ -510,6 +510,11 @@ def test_unconfirmed_restoration_yields_until_related_room_is_observed(
     solver.op_data.room_observations["dormitory_1"] = batch.clock.now()
     solver.task = next_task()
     assert solver.task is first and first.time == original_time
+    assert first.retains_execution
+    assert all(
+        t is not first
+        for t in scheduler_task.task_view(solver.tasks, scheduler_task.TaskScope.REPLAN)
+    )
     solver.agent_arrange = arrange
     solver.infra_main()
     assert solver.tasks == []
@@ -559,6 +564,11 @@ def test_borrowing_requires_observed_and_saved_original_roster(batch, failure, c
     solver._resume_failed_tasks()
     solver.task = solver.find_next_task()
     assert solver.task is task and task.time == when
+    assert not task.retains_execution
+    assert any(
+        t is task
+        for t in scheduler_task.task_view(solver.tasks, scheduler_task.TaskScope.REPLAN)
+    )
     solver.infra_main()
     assert batch.crafts == ["蜜莓", "年", "空爆"]
 
@@ -700,3 +710,30 @@ def test_repeated_unreadable_workshop_does_not_replay_or_repeat_warning(batch, c
         == 1
     )
     assert not any(r.levelname == "ERROR" for r in caplog.records)
+
+
+def test_unstarted_workshop_yields_its_time_to_nearby_order_after_readback(
+    batch, monkeypatch
+):
+    solver = batch.solver
+    monkeypatch.setattr(scheduler_task, "datetime", batch.clock)
+    task = solver.task
+    solver.tasks[:] = [task]
+    batch.save.return_value = False
+    solver.infra_main()
+    assert solver.find_next_task() is None
+    order = SchedulerTask(
+        batch.clock.now() + timedelta(seconds=30),
+        {"room_1_1": ["但书"]},
+        TaskTypes.RUN_ORDER,
+        "room_1_1",
+    )
+    solver.tasks.append(order)
+    solver.op_data.room_observations = {"factory": 1}
+    solver._resume_failed_tasks()
+    for _ in range(3):
+        solver._protect_priority_tasks()
+        assert solver.find_next_task() is order
+        assert task.time > order.time
+    solver.agent_arrange.assert_not_called()
+    solver.generate_product.assert_not_called()
