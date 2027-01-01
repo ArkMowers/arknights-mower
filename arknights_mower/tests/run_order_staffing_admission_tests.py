@@ -1,6 +1,7 @@
 """整批换班后读取订单，已有关键任务保护原纠错的未完安排。"""
 
 import copy
+import logging
 import socket
 import subprocess
 import sys
@@ -227,6 +228,69 @@ def test_completed_staffing_reads_each_station_once_and_keeps_distant_run(
     ui.solver.run_order_solver()
     assert len(reads(ui)) == 1
     assert len(reads(ui, "room_2_2")) == 1
+
+
+def nearby_orders(ui):
+    solver = ui.solver
+    room, other = "room_1_1", "room_2_2"
+    solver.drone_room = room
+    ui.states.update({room: "active", other: "active"})
+    start = ui.clock.now() + timedelta(minutes=30)
+    first = solver._new_run_order_task(room, start)
+    second = solver._new_run_order_task(other, start + timedelta(minutes=1))
+    solver.tasks.extend([first, second])
+    solver.recog.gray = MagicMock()
+    solver._read_trade_product_card = MagicMock(return_value=("lmd", True))
+    solver.digit_reader = MagicMock()
+    solver.check_fia = MagicMock(wraps=solver.check_fia)
+    solver._plan_exhausted_shifts = MagicMock(wraps=solver._plan_exhausted_shifts)
+    return first, second
+
+
+@pytest.mark.parametrize("stock", [8, 20, 21])
+def test_drone_reserve_ends_only_order_adjustment(staffed_order, caplog, stock):
+    from arknights_mower.utils.log import should_archive_record
+
+    ui = staffed_order
+    solver = ui.solver
+    first, second = nearby_orders(ui)
+    start = first.time
+    solver.digit_reader.get_drone.side_effect = [stock, 20]
+    solver.double_read_time.return_value = start + timedelta(minutes=2)
+    caplog.set_level(logging.DEBUG)
+
+    solver.run_order_solver()
+
+    solver.enter_room.assert_called_once_with("room_1_1")
+    accelerated = stock > 20
+    # 进订单页点一次，每次确认加速再点三次。
+    assert solver.tap.call_count == (4 if accelerated else 1)
+    assert solver.double_read_time.call_count == int(accelerated)
+    assert solver.tasks[0] is first and solver.tasks[1] is second
+    assert first.time == (start - timedelta(minutes=1) if accelerated else start)
+    assert second.time == start + timedelta(minutes=1)
+    assert solver.scene() == ui.base.Scene.INFRA_MAIN
+    solver.check_fia.assert_called_once_with()
+    solver._plan_exhausted_shifts.assert_called_once_with()
+    assert not any(should_archive_record(record) for record in caplog.records)
+    assert not any(record.levelno >= logging.WARNING for record in caplog.records)
+
+
+def test_drone_reserve_does_not_hide_order_return_failure(staffed_order):
+    ui = staffed_order
+    solver = ui.solver
+    first, second = nearby_orders(ui)
+    before = first.time, second.time
+    solver.digit_reader.get_drone.return_value = 8
+    solver.back.side_effect = ui.base.RecognizeError("返回基建失败")
+
+    with pytest.raises(ui.base.RecognizeError, match="返回基建失败"):
+        solver.run_order_solver()
+
+    assert solver.tasks[0] is first and solver.tasks[1] is second
+    assert (first.time, second.time) == before
+    solver.check_fia.assert_not_called()
+    solver._plan_exhausted_shifts.assert_not_called()
 
 
 def test_known_order_yields_and_preserves_unfinished_correction(staffed_order):

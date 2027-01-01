@@ -10,6 +10,7 @@ from arknights_mower.solvers.base_mixin import (
     RoomEntryUnconfirmed,
 )
 from arknights_mower.solvers.base_scheduler.order_planning import (
+    DRONE_RESERVE_REACHED,
     ORDER_BACK_FAILURE,
     ORDER_MAP_RETURN_FAILURE,
     ORDER_PAGE_ENTRY_FAILURE,
@@ -423,16 +424,16 @@ class OrderExecutionMixin:
                 and self.get_run_order_adjust_room(action_required_task) == room
             ):
                 drone_count = self.digit_reader.get_drone(self.recog.gray)
-                logger.debug("%s 当前无人机数量为 %s", room, drone_count)
                 if drone_count <= reserve:
-                    logger.error(
-                        "%s：当前有 %s 架无人机，需保留 %s 架，停止加速",
+                    logger.debug(
+                        "%s：当前有 %s 架无人机，未超过保留量 %s 架，停止调整跑单时间",
                         label,
                         drone_count,
                         reserve,
                         extra=extra,
                     )
-                    return False
+                    return DRONE_RESERVE_REACHED
+                logger.debug("%s 当前无人机数量为 %s", room, drone_count)
                 if readbacks == 0:
                     logger.info(
                         "%s：跑单时间过于接近，开始使用无人机加速", label, extra=extra
