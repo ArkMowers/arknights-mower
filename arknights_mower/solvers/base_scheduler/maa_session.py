@@ -261,6 +261,9 @@ class MaaSessionMixin:
         if os.environ.get("MOWER_ANDROID") == "1":
             from mower_android.maa import Asst
 
+            from arknights_mower.utils.maa_resource_update import (
+                load_android_maa_navigation,
+            )
             from arknights_mower.utils.maa_runtime import navigation_cache_path
 
             self.maa_callback = MaaCallbackLog()
@@ -276,13 +279,9 @@ class MaaSessionMixin:
                 from arknights_mower.utils.update_runtime import write_json
 
                 write_json(ota_tasks_path, navigation)
+            if not load_android_maa_navigation(path, navigation):
+                raise MaaCallError("load", detail="Android 关卡导航加载失败")
             if navigation is not None:
-                from arknights_mower.utils.maa_resource_update import (
-                    load_android_maa_navigation,
-                )
-
-                if not load_android_maa_navigation(path, navigation):
-                    raise MaaCallError("load", detail="Android 活动导航加载失败")
                 logger.info(
                     "MAA Android 活动关卡导航加载成功",
                     extra={"log_group": "maa-runtime"},

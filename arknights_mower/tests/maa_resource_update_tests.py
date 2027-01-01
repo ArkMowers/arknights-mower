@@ -599,6 +599,23 @@ class TestAndroidNavigationCompatibility(unittest.TestCase):
         self.pack.assert_not_called()
         self.bridge.call.assert_called_once_with("maa_navigation", tasks=self.tasks)
 
+    def test_old_host_skips_chapter_override_without_cached_navigation(self):
+        resource = self.root / "resource"
+        resource.mkdir()
+        (resource / "tasks.json").write_text(
+            '{"ToChapterNew":{"algorithm":"JustReturn","next":["ClickChapterNew","Stop"]}}',
+            encoding="utf-8",
+        )
+        self.old_host(None)
+
+        self.assertTrue(mru.load_android_maa_navigation(self.root, None))
+
+        self.bridge.call.assert_called_once_with(
+            "maa_navigation", tasks={"ToChapterNew": {"next": ["ClickChapterNew"]}}
+        )
+        self.pack.assert_not_called()
+        self.assertFalse(self.component.exists())
+
     def test_old_host_can_use_already_loaded_packaged_navigation(self):
         self.package(self.tasks)
         self.old_host("a" * 64)
