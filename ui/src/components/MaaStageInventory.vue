@@ -27,7 +27,7 @@ import { renderItemLabel } from '@/utils/item_select'
 import { itemIconUrl } from '@/utils/itemIconUrl'
 
 const message = useMessage()
-// stage-options 把读到的关卡及其主要掉落交给每天的关卡，用来画材料图标；
+// 每天的关卡与库存选关共用同一次读取的掉落和库存。
 // stageIcons 由每天的关卡传回，今日执行预览的关卡标签用同样的图标。
 const props = defineProps({ stageIcons: { type: Function, default: () => [] }, gameDate: String })
 const emit = defineEmits(['chip-limits-applied', 'stage-options'])
@@ -230,7 +230,7 @@ async function loadInventoryRuleData() {
     if (!activityRatioSuggestion.value) {
       selectedActivity.value = activitySuggestions.value[0]?.name ?? null
     }
-    emit('stage-options', stageOptions.value)
+    emit('stage-options', { stages: stageOptions.value, inventory: inventory.value })
   } catch (error) {
     if (request !== inventoryRequest) return
     loadError.value = error?.response?.data?.message || error.message || '读取库存选关数据失败'

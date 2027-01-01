@@ -44,6 +44,17 @@ describe('周计划表格开放日显示', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  it('常驻关的库存紧随名称显示，保留已有的勾选', async () => {
+    const html = await renderToString(
+      createSSRApp(MaaWeeklyTable, {
+        stageStock: (stage) => (stage === 'AP-5' ? '库存：0' : '')
+      })
+    )
+    expect(html).toMatch(/>红票<\/span>[^]*?class="stage-inventory"[^>]*>库存：0<\/span>/)
+    expect(html.match(/>库存：0<\/span>/g)).toHaveLength(1)
+    expect(rowCells(html, '红票')[1]).toContain('selected')
+  })
+
   it('活动关在同一行独立显示库存和搓玉效率', async () => {
     const option = {
       value: 'UR-5',
@@ -54,7 +65,8 @@ describe('周计划表格开放日显示', () => {
       createSSRApp(MaaWeeklyTable, { latestActivityOptions: [option] })
     )
     expect(html).toContain('>UR-5:固源岩</span>')
-    expect(html).toContain('>(库存:28)</span>')
+    expect(html).toContain('>库存：28</span>')
+    expect(html).not.toContain('(库存:')
     expect(html).toContain('>搓玉 0.7 玉/理智</span>')
   })
 

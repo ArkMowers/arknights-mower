@@ -71,6 +71,18 @@ describe('scrolling the configuration pages to an entry', () => {
     expect(element.scrollTop).toBe(1036)
   })
 
+  it('keeps a tapped field visible on rotation when the initial resize notification precedes focus', () => {
+    const { element, section, resized } = editingLayout()
+    const input = element.ownerDocument.activeElement
+    element.ownerDocument.activeElement = null
+    resized()
+    element.ownerDocument.activeElement = input
+    element.clientWidth = 580
+    section.offsetTop = 800
+    resized()
+    expect(element.scrollTop).toBe(840)
+  })
+
   it('realigns the field on repeated column resizes but ignores late content at the same size', () => {
     const { element, section, scroll, resized } = editingLayout()
     element.clientWidth = 580

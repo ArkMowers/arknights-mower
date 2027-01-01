@@ -23,10 +23,12 @@ import {
   buildStageOptions,
   createStageOption,
   formatStageLabel,
+  formatStageStock,
   isStageAvailableOnWeekday,
   promoteChipStageOrder,
   reorderWeeklyPlanStages,
-  setStageForWeekday
+  setStageForWeekday,
+  splitStageInventoryLabel
 } from '@/utils/maa_weekly_plan'
 import EventRerun from './EventRerun.vue'
 import MaaWeeklyTable from './MaaWeeklyTable.vue'
@@ -200,18 +202,29 @@ function createTag(label) {
 
 // 关卡的主要掉落：活动关来自资源包，其余关卡来自库存选关读到的关卡数据，当期剿灭是合成玉。
 // 芯片关的两种芯片同样重要，都画出来；其他关卡只画最主要的一种。
-const inventoryStages = ref([])
-const stageMaterials = computed(() => {
-  const materials = new Map([[ANNIHILATION_STAGE, ['合成玉']]])
-  for (const option of [...inventoryStages.value, ...latestActivityOptions.value]) {
-    const names = (option?.materials ?? []).map((item) => item?.name).filter(Boolean)
-    if (typeof option?.value === 'string' && names.length) materials.set(option.value, names)
+const inventoryData = ref({ stages: [], inventory: {} })
+const annihilation = { value: ANNIHILATION_STAGE, materials: [{ id: '4003', name: '合成玉' }] }
+const stageDrops = computed(() => {
+  const { stages, inventory } = inventoryData.value
+  const drops = new Map()
+  for (const option of [annihilation, ...stages, ...latestActivityOptions.value]) {
+    const materials = (option?.materials ?? []).filter((item) => item?.name)
+    if (typeof option?.value !== 'string' || !materials.length) continue
+    const stock = formatStageStock(
+      materials.map(({ id, name }) => ({ name, count: inventory[id] }))
+    )
+    const icons = materials.slice(0, /^PR-/.test(option.value) ? 2 : 1).map((item) => item.name)
+    drops.set(option.value, { icons, stock })
   }
-  return materials
+  return drops
 })
 
 function stageIcons(stage) {
-  return (stageMaterials.value.get(stage) ?? []).slice(0, /^PR-/.test(stage) ? 2 : 1)
+  return stageDrops.value.get(stage)?.icons ?? []
+}
+
+function stageStock(stage) {
+  return stageDrops.value.get(stage)?.stock ?? ''
 }
 
 function stageIconNodes(stage) {
@@ -230,20 +243,31 @@ function stageIconNodes(stage) {
   )
 }
 
+function stageLabels(option) {
+  return splitStageInventoryLabel(option.label, stageStock(option.value))
+}
+
 function renderStageOption(option) {
+  const { stageLabel, inventoryLabel } = stageLabels(option)
   return h('span', { class: 'weekly-stage-option' }, [
-    ...stageIconNodes(option.value),
-    option.label,
-    option.efficiencyHint && h('span', { class: 'weekly-stage-efficiency' }, option.efficiencyHint)
+    h('span', { class: 'weekly-stage-icons' }, stageIconNodes(option.value)),
+    h('span', { class: 'weekly-stage-text' }, [
+      h('span', { class: 'weekly-stage-name' }, stageLabel),
+      inventoryLabel && h('span', { class: 'weekly-stage-stock' }, inventoryLabel),
+      option.efficiencyHint &&
+        h('span', { class: 'weekly-stage-efficiency' }, option.efficiencyHint)
+    ])
   ])
 }
 
 function renderStageTag(plan) {
-  return ({ option, handleClose }) =>
-    h(
+  return ({ option, handleClose }) => {
+    const { inventoryLabel } = stageLabels(option)
+    const hint = [inventoryLabel, option.efficiencyHint].filter(Boolean).join(' · ')
+    return h(
       NTag,
       {
-        ...tipProps(option.efficiencyHint),
+        ...tipProps(hint || undefined),
         class: stageIcons(option.value).length ? 'weekly-stage-tag' : undefined,
         type: isToday(plan.weekday) ? 'success' : 'default',
         closable: true,
@@ -306,6 +330,7 @@ function renderStageTag(plan) {
         default: () => [...stageIconNodes(option.value), formatStageLabel(option.value)]
       }
     )
+  }
 }
 
 function isToday(weekday) {
@@ -515,20 +540,23 @@ function cancelCopyDialogLongPress() {
                 </span>
               </td>
               <td class="stage-column">
-                <n-select
-                  v-model:value="plan.stage"
-                  size="small"
-                  multiple
-                  filterable
-                  tag
-                  :options="filteredStageOptions(plan.weekday)"
-                  :render-tag="renderStageTag(plan)"
-                  :render-label="renderStageOption"
-                  :on-create="createTag"
-                  :consistent-menu-width="false"
-                  placeholder="选择关卡"
-                  :aria-label="`${plan.weekday}的关卡`"
-                />
+                <div class="task-field-control">
+                  <n-select
+                    v-model:value="plan.stage"
+                    size="small"
+                    multiple
+                    filterable
+                    tag
+                    :options="filteredStageOptions(plan.weekday)"
+                    :render-tag="renderStageTag(plan)"
+                    :render-label="renderStageOption"
+                    :on-create="createTag"
+                    :menu-props="{ class: 'weekly-stage-menu' }"
+                    :virtual-scroll="false"
+                    placeholder="选择关卡"
+                    :aria-label="`${plan.weekday}的关卡`"
+                  />
+                </div>
               </td>
               <td v-if="stage_plan_runner === 'maa'" class="number-column">
                 <span class="weekly-mobile-label">每次吃药</span>
@@ -565,6 +593,8 @@ function cancelCopyDialogLongPress() {
           :latest-activity-options="latestActivityOptions"
           :filter-stage-by-availability="filterStageByAvailability"
           :stage-icons="stageIcons"
+          :stage-stock="stageStock"
+          :render-stage-option="renderStageOption"
         />
 
         <div class="weekly-week-foot">
@@ -667,7 +697,7 @@ function cancelCopyDialogLongPress() {
         :game-date="gameDate"
         :stage-icons="stageIcons"
         @chip-limits-applied="applyChipStageSelection"
-        @stage-options="inventoryStages = $event"
+        @stage-options="inventoryData = $event"
       />
     </section>
 
@@ -1053,14 +1083,60 @@ function cancelCopyDialogLongPress() {
   margin-left: -8px;
 }
 
-.weekly-stage-efficiency {
-  margin-left: 0.6em;
-  font-variant-numeric: tabular-nums;
+/* 横屏时菜单在选择框上方或下方都要能完整展开。 */
+.weekly-stage-menu.n-base-select-menu .n-scrollbar {
+  max-height: min(var(--n-height), calc(50dvh / var(--mower-zoom, 1) - 32px));
 }
 
+.weekly-stage-menu .n-base-select-option .n-base-select-option__content {
+  flex: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 单图标、双芯片和无图标的选项共用一列，库存从关卡名下方开始。 */
 .weekly-stage-option {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
   align-items: center;
+  column-gap: 6px;
+  padding-block: 5px;
+  line-height: 20px;
+}
+
+.weekly-stage-icons {
+  display: flex;
+  justify-content: center;
+}
+
+.weekly-stage-icons .weekly-stage-icon {
+  margin-right: 0;
+}
+
+.weekly-stage-icons .weekly-stage-icon + .weekly-stage-icon {
+  margin-left: -6px;
+}
+
+.weekly-stage-text {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+
+.weekly-stage-name {
+  flex-basis: 100%;
+}
+
+.weekly-stage-stock,
+.weekly-stage-efficiency {
+  color: var(--mower-supporting-ink);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+}
+
+.weekly-stage-efficiency {
+  margin-left: auto;
 }
 
 /* 带图标的关卡标签：左侧内边距收窄，图标贴近标签左端。 */

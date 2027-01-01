@@ -103,16 +103,35 @@ export function createStageOption(label, runner) {
   }
 }
 
-export function splitStageInventoryLabel(label) {
+// 活动关卡把每种材料的库存写在名称后面，多种材料用逗号分隔。
+export function splitStageInventoryLabel(label, stock = '') {
   const text = typeof label === 'string' ? label : ''
-  const match = text.match(/^(.*?)([（(]库存[:：][^）)]*[）)])$/)
-  if (!match) {
-    return { stageLabel: text, inventoryLabel: '' }
+  const plain = { stageLabel: text, inventoryLabel: stock }
+  if (!text.includes('库存')) return plain
+  const parts = text.split(/[,，]/).map((part) => part.match(/^(.+?)[（(]库存[:：](\d+)[）)]$/))
+  if (parts.some((part) => !part)) return plain
+
+  const drops = parts.map(([, name, count]) => ({ name: name.trim(), count: Number(count) }))
+  let stageLabel = drops[0].name
+  if (drops.length > 1) {
+    const separator = stageLabel.search(/[:：]/)
+    if (separator < 0) return plain
+    drops[0].name = stageLabel.slice(separator + 1).trim()
+    stageLabel = stageLabel.slice(0, separator)
   }
-  return {
-    stageLabel: match[1].trimEnd(),
-    inventoryLabel: match[2]
-  }
+  return { stageLabel, inventoryLabel: formatStageStock(drops) }
+}
+
+// 多种掉落分别标明材料，芯片的掉落顺序可能与关卡名中的职业顺序不同。
+export function formatStageStock(materials) {
+  if (!materials.some(({ count }) => Number.isFinite(count))) return ''
+  const parts = materials.map(({ name, count }) => {
+    const quantity = Number.isFinite(count) ? count.toLocaleString('zh-CN') : '—'
+    if (materials.length === 1) return quantity
+    const label = name.replace(/芯片组?$|作战记录$|^技巧概要·/, '')
+    return `${label}\u00a0${quantity}`
+  })
+  return `库存：${parts.join('\u3000')}`
 }
 
 function normalizeOption(option) {
@@ -153,7 +172,7 @@ export function buildStageOptions(latestActivityOptions = [], runner) {
       const [prefix] = value.split('-')
       const code = runner === 'maa' && supplyPresets[prefix] === value ? prefix : value
       const label = STAGE_DISPLAY_NAMES[value]
-      return { label: code ? `${label} (${code})` : label, value }
+      return { label: code && code !== label ? `${label} (${code})` : label, value }
     })
   ])
 }
