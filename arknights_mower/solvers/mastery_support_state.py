@@ -5,12 +5,14 @@ from datetime import datetime, timedelta
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.mastery_order import halving_successor
 from arknights_mower.utils.mastery_support import (
+    REDUCERS,
     SupportPlanError,
     decode_json,
     encode_supports,
     rate,
     stage_for,
 )
+from arknights_mower.utils.mastery_support_types import has_planned_supports
 
 
 def save_runtime(plan, runtime):
@@ -63,6 +65,99 @@ def record_work(plan, level, name, until=None):
     save_runtime(plan, route)
 
 
+def _route_work(plan):
+    """读取通用路线的出勤，保留专属协助方案和心情替换方案。"""
+    try:
+        work = decode_json(plan.get("support_runtime"))
+    except SupportPlanError:
+        work = None
+    if not isinstance(work, dict):
+        work = {}
+    if plan.get("support_plan") and not (
+        "carry_from_skill" in work and "operator" not in work
+    ):
+        return None
+    return None if work.get("mood_fallback") else work
+
+
+def discard_route_work(plan):
+    """确认协助中断后，即使写库失败也不在本次调度中沿用旧出勤。"""
+    from arknights_mower.utils.mastery_db import discard_route_attendance
+
+    if plan.get("support_runtime") and _route_work(plan) is not None:
+        try:
+            discard_route_attendance(plan)
+        except Exception as exc:
+            logger.warning("专精协助出勤已中断，清除旧记录失败：%s", exc)
+        plan["support_runtime"] = None
+
+
+def discard_interrupted_route_work(occupants, *plans):
+    """两槽实读与出勤不符时，清除同一计划的所有在用副本。"""
+    discarded = set()
+    for plan in plans:
+        if not plan or not plan.get("support_runtime"):
+            continue
+        work = _route_work(plan)
+        if not work or not work.get("working_operator"):
+            continue
+        if plan["id"] in discarded:
+            plan["support_runtime"] = None
+        elif occupants != (work["working_operator"], plan.get("char_name")):
+            discard_route_work(plan)
+            discarded.add(plan["id"])
+
+
+def record_route_work(plan, level, occupants, until=None, *, arranged=False):
+    """通用路线只保存实读出勤，下一阶段仍从职业路线选人。"""
+    from arknights_mower.utils.mastery_support_data import has_halving_skill
+    from arknights_mower.utils.mastery_support_types import RosterUnavailableError
+
+    if not isinstance(occupants, tuple) or len(occupants) != 2:
+        return
+    if (
+        type(level) is not int
+        or level not in (1, 2, 3)
+        or (until is None and not arranged)
+    ):
+        discard_interrupted_route_work(occupants, plan)
+        return
+    previous = _route_work(plan)
+    if previous is None or plan.get("support_plan"):
+        return
+    support, trainee = occupants
+    same_trainee = bool(trainee) and trainee == plan.get("char_name")
+    if (
+        not arranged
+        and same_trainee
+        and previous.get("level") == level
+        and "carry_from_skill" not in previous
+        and previous.get("working_operator") == support
+        and previous.get("working_since")
+    ):
+        refresh_end(plan, level, until)
+        return
+    try:
+        eligible = same_trainee and support in REDUCERS and has_halving_skill(support)
+    except RosterUnavailableError:
+        eligible = False
+    except Exception as exc:
+        logger.warning("无法确认专精协助干员的减半技能：%s", exc)
+        eligible = False
+    if not eligible:
+        discard_route_work(plan)
+        return
+    work = {
+        "level": level,
+        "working_operator": support,
+        "working_since": datetime.now().isoformat(),
+        "working_until": until.isoformat() if until else None,
+        "working_halves": True,
+    }
+    if not _save_work(plan, work):
+        discard_route_work(plan)
+
+
 def refresh_end(plan, level, end) -> bool:
     """Record when the current assistant's contribution runs until.
 
@@ -71,7 +166,18 @@ def refresh_end(plan, level, end) -> bool:
     halving estimate, so a failed write is reported back instead of raised: it must
     never be turned into a plan failure for a training that is running fine.
     """
-    route = stage_for(plan, level)
+    if end is None:
+        return True
+    if has_planned_supports(plan):
+        route = stage_for(plan, level)
+    else:
+        route = decode_json(plan.get("support_runtime")) or {}
+        if (
+            route.get("level") != level
+            or "carry_from_skill" in route
+            or end <= datetime.now()
+        ):
+            return True
     if not (
         route
         and route.get("working_operator")
@@ -79,6 +185,10 @@ def refresh_end(plan, level, end) -> bool:
     ):
         return True
     route["working_until"] = end.isoformat()
+    return _save_work(plan, route)
+
+
+def _save_work(plan, route):
     from arknights_mower.utils.mastery_db import save_support_plan
 
     try:

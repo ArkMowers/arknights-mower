@@ -25,6 +25,7 @@ from arknights_mower.utils.mastery_support import (
 from arknights_mower.utils.mastery_support_types import DEFAULT_SWAP_BUFFER_MINUTES
 
 from .mastery_support_state import (
+    discard_interrupted_route_work,
     enqueue_support_swap,
     refresh_end,
     save_runtime,
@@ -72,6 +73,9 @@ def _carried_halving(plan, level, occupants):
         and previous.get("working_halves")
         and previous.get("working_since")
     ):
+        return None
+    # 通用路线先确认两槽，再读换人后的倒计时。旧记录可能没有结束时间字段。
+    if "working_until" in previous and previous["working_until"] is None:
         return None
     started = datetime.fromisoformat(previous["working_since"])
     ended = datetime.now()
@@ -163,6 +167,7 @@ def prepare_plan_supports(solver, plan, level):
         and basic_mastery_successor(plan, level)
     )
     occupants = _observed_support(solver)
+    discard_interrupted_route_work(occupants, plan)
     first, swap = (
         (_non_reducer(options, level), None)
         if exclude_reducer
@@ -199,6 +204,7 @@ def prepare_legacy_support_mood(solver, plan, level):
     from arknights_mower.utils import config
 
     occupants = _observed_support(solver)
+    discard_interrupted_route_work(occupants, plan)
     carry = _carried_halving(plan, level, occupants)
     options = None
     if config.conf.assistant_follows_schedule:
@@ -338,16 +344,19 @@ def _admit_or_replace(solver, plan, route, spec, carry, inputs):
                         support_mood_requirements(route, inherited=bool(carry))
                     ]
                     raise
-            if not support_mood_shortages(
-                solver.op_data, support_mood_requirements(route, inherited=bool(carry))
-            ):
+            shortages = support_mood_shortages(solver.op_data, waiting.required)
+            if not shortages:
                 return route
+            waiting = SupportMoodWait(waiting.required, shortages)
             selected = available()
     if selected is None:
         waiting.alternatives = [required for _, required in alternatives]
         raise waiting
+    reason = "心情未知" if None in waiting.shortages.values() else "心情不足"
     logger.info(
-        "专精协助干员心情不足或未知，当前阶段改用 %s，预计 %.2f 小时",
+        "专精协助干员%s，%s，当前阶段改用 %s，预计 %.2f 小时",
+        reason,
+        waiting.details,
         " → ".join(filter(None, (selected["operator"], selected.get("swap_target")))),
         selected["hours"],
     )

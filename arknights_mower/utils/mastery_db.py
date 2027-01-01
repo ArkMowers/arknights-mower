@@ -82,6 +82,8 @@ def _db(path: Optional[str] = None) -> sqlite3.Connection:
 # 已建表库路径集合：`_ensure_tables` 进程内每个库只跑一次（表结构只在代码升级时变）。
 # 连接仍每次新开（避开 sqlite 跨线程复用）。
 _tables_created: set = set()
+# 写锁阻止清除时，只屏蔽同一数据库、同一计划中已中断的那段出勤。
+_interrupted_work: set[tuple[str, int, str]] = set()
 
 
 @contextmanager
@@ -133,6 +135,48 @@ def _ensure_tables(conn: sqlite3.Connection, path: str):
 
 
 # --- Plan CRUD ---
+
+
+def _work_key(conn, plan):
+    previous = plan["support_runtime"]
+    if not isinstance(previous, str):
+        previous = encode_supports(previous)
+    return conn.execute("PRAGMA database_list").fetchone()[2], plan["id"], previous
+
+
+def _clear_route_attendance(conn, key):
+    conn.execute("PRAGMA busy_timeout=0")
+    conn.execute(
+        "UPDATE mastery_plan SET support_runtime=NULL WHERE id=? AND support_runtime=?",
+        key[1:],
+    )
+    conn.commit()
+    _interrupted_work.discard(key)
+
+
+def discard_route_attendance(plan):
+    """按观测前的出勤记录清除，保留后来写入的阶段和协助方案。"""
+    with _conn() as conn:
+        key = _work_key(conn, plan)
+        try:
+            _clear_route_attendance(conn, key)
+        except sqlite3.Error:
+            _interrupted_work.add(key)
+            raise
+
+
+def _read_plan(row, conn):
+    """读到已中断的旧出勤时补写清除，仍有写锁时仅屏蔽该记录。"""
+    plan = lazy_fill_plan_names(dict(row), conn)
+    if _interrupted_work and plan.get("support_runtime"):
+        key = _work_key(conn, plan)
+        if key in _interrupted_work:
+            try:
+                _clear_route_attendance(conn, key)
+            except sqlite3.Error:
+                conn.rollback()
+            plan["support_runtime"] = None
+    return plan
 
 
 def lazy_fill_plan_names(plan: dict, conn: sqlite3.Connection = None) -> dict:
@@ -244,7 +288,7 @@ def get_plan_by_skill(
                 "AND status != 'completed' ORDER BY priority, id LIMIT 1",
                 (char_id, skill_index),
             ).fetchone()
-            return lazy_fill_plan_names(dict(row), conn) if row else None
+            return _read_plan(row, conn) if row else None
     except Exception as e:
         logger.error(f"get_plan_by_skill failed: {e}")
         return None
@@ -396,7 +440,7 @@ def get_all_plans(path: Optional[str] = None) -> list[dict]:
                 "SELECT * FROM mastery_plan WHERE status NOT IN ('completed', 'failed') "
                 "ORDER BY priority, id"
             ).fetchall()
-            return [lazy_fill_plan_names(dict(r), conn) for r in rows]
+            return [_read_plan(r, conn) for r in rows]
     except Exception as e:
         logger.error(f"get_all_plans failed: {e}")
         return []
@@ -408,7 +452,7 @@ def get_plan_by_id(plan_id: int, path: Optional[str] = None) -> Optional[dict]:
             row = conn.execute(
                 "SELECT * FROM mastery_plan WHERE id=?", (plan_id,)
             ).fetchone()
-            return lazy_fill_plan_names(dict(row), conn) if row else None
+            return _read_plan(row, conn) if row else None
     except Exception as e:
         logger.error(f"get_plan_by_id failed: {e}")
         return None
@@ -515,7 +559,7 @@ def get_active_plan(path: Optional[str] = None) -> Optional[dict]:
                 "SELECT * FROM mastery_plan WHERE status IN ('arranging', 'training', 'waiting_collect') "
                 "LIMIT 1"
             ).fetchone()
-            return lazy_fill_plan_names(dict(row), conn) if row else None
+            return _read_plan(row, conn) if row else None
     except Exception as e:
         logger.error(f"get_active_plan failed: {e}")
         return None
@@ -527,7 +571,7 @@ def get_next_idle_plan(path: Optional[str] = None) -> Optional[dict]:
             row = conn.execute(
                 "SELECT * FROM mastery_plan WHERE status='idle' ORDER BY priority, id LIMIT 1"
             ).fetchone()
-            return lazy_fill_plan_names(dict(row), conn) if row else None
+            return _read_plan(row, conn) if row else None
     except Exception as e:
         logger.error(f"get_next_idle_plan failed: {e}")
         return None
@@ -575,7 +619,7 @@ def get_failed_plans(path: Optional[str] = None) -> list[dict]:
             rows = conn.execute(
                 "SELECT * FROM mastery_plan WHERE status='failed' ORDER BY priority, id"
             ).fetchall()
-            return [lazy_fill_plan_names(dict(r), conn) for r in rows]
+            return [_read_plan(r, conn) for r in rows]
     except Exception as e:
         logger.error(f"get_failed_plans failed: {e}")
         return []

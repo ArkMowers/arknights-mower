@@ -156,6 +156,16 @@ def unlocked(meta, owned):
     return effects
 
 
+def has_halving_skill(name):
+    """通用路线只按本地已同步的练度确认减半技能。"""
+    metadata = training_data()
+    for char in owned_roster():
+        meta = metadata.get(char["id"])
+        if meta and meta["name"] == name:
+            return any(effect["kind"] == "halve" for effect in unlocked(meta, char))
+    return False
+
+
 def trainer_stats(meta, owned, target, stage):
     speed, halves = 0, False
     for rule in unlocked(meta, owned):

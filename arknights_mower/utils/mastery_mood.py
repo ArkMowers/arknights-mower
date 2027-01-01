@@ -18,7 +18,7 @@ class SupportMoodWait(SupportPlanError):
         self.required = required
         self.shortages = shortages
         self.observation_pending = observation_pending
-        details = "、".join(
+        self.details = "、".join(
             f"{name}（需要 {required[name]:.2f}，"
             + ("心情未知）" if mood is None else f"当前约 {mood:.2f}）")
             for name, mood in shortages.items()
@@ -28,7 +28,7 @@ class SupportMoodWait(SupportPlanError):
             if any(value is None for value in shortages.values())
             else "恢复心情"
         )
-        message = f"等待专精协助干员{action}：{details}"
+        message = f"等待专精协助干员{action}：{self.details}"
         if observation_pending:
             message += "；心情补读暂缓，等待临近任务完成"
         super().__init__(message)

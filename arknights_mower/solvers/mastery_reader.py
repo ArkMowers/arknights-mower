@@ -1452,9 +1452,11 @@ def _reset_to_idle(solver, plan):
 
 def _reset_fake(solver, plan, room):
     """假记录：DB active 与截图不一致 → 重置该计划 idle + 通知②。"""
+    from arknights_mower.solvers.mastery_support_state import discard_route_work
     from arknights_mower.utils.email import send_message
     from arknights_mower.utils.mastery_db import should_notify, update_plan_status
 
+    discard_route_work(plan)
     update_plan_status(plan["id"], "idle")
     if should_notify("fake_reset", str(plan["id"])):
         msg = (
@@ -1529,17 +1531,25 @@ def _refresh_training_plan(solver, plan, room):
 
     _update_expiry(solver, plan, room)
     try:
-        if (
-            has_planned_supports(plan)
-            and plan.get("swap_frozen")
-            and room.slots_reliable
-        ):
-            from arknights_mower.solvers.mastery_support_state import refresh_end
+        if room.slots_reliable:
+            from arknights_mower.solvers.mastery_support_state import (
+                record_route_work,
+                refresh_end,
+            )
             from arknights_mower.utils.mastery_support import stage_for
 
-            route = stage_for(plan, room.panel.mastery_tier)
-            if route and route.get("working_operator") == room.support_slot:
-                refresh_end(plan, room.panel.mastery_tier, room.panel.countdown)
+            level = room.panel.mastery_tier
+            if has_planned_supports(plan) and plan.get("swap_frozen"):
+                route = stage_for(plan, level)
+                if route and route.get("working_operator") == room.support_slot:
+                    refresh_end(plan, level, room.panel.countdown)
+            elif not config.conf.assistant_follows_schedule:
+                record_route_work(
+                    plan,
+                    level,
+                    (room.support_slot, room.train_slot),
+                    room.panel.countdown,
+                )
         if not _maybe_recover_swap(solver, plan, room):
             countdown = room.panel.countdown
             if countdown is not None:
@@ -1685,7 +1695,11 @@ def _maybe_recover_swap(solver, plan, room) -> bool:
     if route and route.get("operator"):
         operator = route["operator"]
         swap_target = route.get("swap_target")
-        support_slot, _, _, reliable = _read_slots_checked(solver)
+        support_slot, trainee, _, reliable = _read_slots_checked(solver)
+        if reliable:
+            from arknights_mower.solvers.mastery_support_state import record_route_work
+
+            record_route_work(plan, step_level, (support_slot, trainee), countdown)
         if reliable and not support_slot:
             # 协助位**可靠地**空着（读失败不算空）→ 确保一条 plan_key=id SWAP
             # 任务现在执行（已有则改到 now）。空位当前效率已知=0，dispatch 时按
@@ -2242,6 +2256,15 @@ def _reconcile(
         get_material_waiting_plan,
         update_plan_status,
     )
+
+    if room.slots_reliable:
+        from arknights_mower.solvers.mastery_support_state import (
+            discard_interrupted_route_work,
+        )
+
+        discard_interrupted_route_work(
+            (room.support_slot, room.train_slot), active, scan_plan, *plans
+        )
 
     if room.amiya_form_waiting:
         logger.info("阿米娅升变技能尚未确认，本轮跳过训练室操作，下次进房继续检查")
