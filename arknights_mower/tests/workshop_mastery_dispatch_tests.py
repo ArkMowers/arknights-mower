@@ -3,13 +3,13 @@
 import json
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers import record
-from arknights_mower.solvers.base_scheduler import workshop_execution
+from arknights_mower.solvers.base_scheduler import workshop_batch, workshop_execution
 from arknights_mower.utils import (
     config,
     mastery_db,
@@ -20,7 +20,7 @@ from arknights_mower.utils import (
 )
 from arknights_mower.utils.config.conf import RIICPart, WorkShopItem
 from arknights_mower.utils.csleep import MowerExit
-from arknights_mower.utils.scheduler_task import TaskTypes
+from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 @pytest.fixture
@@ -129,7 +129,7 @@ def crafting(tmp_path, monkeypatch):
     update = MagicMock()
     monkeypatch.setattr(workshop_automation, "update_workshop_config", update)
 
-    def run(target=2, confirmed=True):
+    def prepare(target=2, confirmed=True):
         item = WorkShopItem(
             item_names=["技巧概要·卷3"], self_upper_limit=target, children_lower_limit=0
         )
@@ -150,10 +150,14 @@ def crafting(tmp_path, monkeypatch):
                 ),
             ]
         )
-        return solver.generate_product("赫拉格", snapshot=snapshot)
+        return snapshot
+
+    def run(target=2, confirmed=True):
+        return solver.generate_product("赫拉格", snapshot=prepare(target, confirmed))
 
     return SimpleNamespace(
         solver=solver,
+        prepare=prepare,
         run=run,
         plan_id=plan_id,
         recommendations=recommendations,
@@ -209,6 +213,64 @@ def test_partial_preparation_waits_for_all_target_costs(crafting):
     assert upgrades(crafting) == []
     crafting.run(target=2)
     assert len(upgrades(crafting)) == 1
+
+
+@pytest.mark.parametrize("failure", ["before", "event", "after"])
+def test_mood_failure_ends_handoff_and_keeps_only_confirmed_training(
+    crafting, monkeypatch, caplog, failure
+):
+    from arknights_mower.utils.calculated_mood import CalculatedMood
+
+    solver = crafting.solver
+    config.conf.workshop_auto_active = True
+    snapshot = crafting.prepare()
+    snapshot.settings.append(RIICPart.WorkShopSetting(operator="九色鹿", items=[]))
+    monkeypatch.setattr(
+        workshop_automation, "workshop_task_snapshot", lambda _: snapshot
+    )
+    monkeypatch.setattr(
+        workshop_limits, "workshop_material_block_reason", lambda *a: None
+    )
+    monkeypatch.setattr(workshop_batch, "save_exception", crafting.errors)
+    continuation = MagicMock()
+    monkeypatch.setattr(workshop_batch, "try_workshop_tasks", continuation)
+    model = CalculatedMood()
+    solver.op_data.mood_model = model
+    solver.op_data.mood_calculation_enabled = True
+    solver.op_data.calculated_mood = lambda _: 24
+    if failure == "event":
+        model.event = MagicMock(side_effect=RuntimeError("心情更新失败"))
+    persist = MagicMock(side_effect=[failure != "before", False])
+    monkeypatch.setattr(workshop_execution, "save_current_state", persist)
+    solver.task = SchedulerTask(task_type=TaskTypes.WORKSHOP, meta_data="赫拉格")
+    solver.tasks = [solver.task]
+    solver.op_data.plan = {}
+    monkeypatch.setattr(record, "current_state", lambda: {"tasks": solver.tasks})
+    solver.op_data.operators["赫拉格"] = SimpleNamespace(
+        mood=24, current_room="", current_index=-1
+    )
+    solver.get_agent_from_room = MagicMock(return_value=[{"agent": "特克诺"}])
+    solver.agent_arrange = MagicMock()
+    solver._read_missing_workshop_moods = MagicMock(return_value=False)
+    solver._next_workshop_task = MagicMock(return_value=None)
+    solver.op_data.refresh_idle_dorm_search = MagicMock()
+    solver._plan_dorm_recovery = MagicMock(return_value=True)
+
+    solver.craft_material()
+
+    confirmed = failure != "before"
+    assert record.get_inventory_counts()["技巧概要·卷3"] == (2 if confirmed else 0)
+    assert len(upgrades(crafting)) == int(confirmed)
+    solver.back_to_infrastructure.assert_called_once_with()
+    assert solver.agent_arrange.call_args_list == [
+        call({"factory": ["赫拉格"]}),
+        call({"factory": ["特克诺"]}, get_time=True),
+    ]
+    continuation.assert_not_called()
+    solver._next_workshop_task.assert_not_called()
+    crafting.errors.assert_not_called()
+    crafting.notify.assert_not_called()
+    assert not any(r.levelname == "ERROR" for r in caplog.records)
 
 
 def test_disabled_mastery_keeps_confirmed_output_without_dispatch(crafting):

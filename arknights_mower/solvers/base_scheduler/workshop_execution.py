@@ -31,12 +31,13 @@ _DEER_PAGE_CHANGED = object()
 
 
 class _BatchResult(Enum):
-    """FINISH 结束加工并退回基建，ABORT 在因果读数异常时直接返回。"""
+    """FINISH 结束当前干员的加工，STOP 同时停止连续换人，ABORT 直接返回。"""
 
     CONFIRMED = auto()
     RESELECT = auto()
     RECHECK_SCENE = auto()
     FINISH = auto()
+    STOP = auto()
     ABORT = auto()
 
 
@@ -250,7 +251,7 @@ class WorkshopExecutionMixin:
                 return
             plan = self._prepare_workshop_plan(agent, snapshot)
             if plan is not None:
-                self._run_workshop(plan, snapshot)
+                return self._run_workshop(plan, snapshot)
         except MowerExit:
             raise
         except Exception as e:
@@ -332,6 +333,7 @@ class WorkshopExecutionMixin:
         current_material = None
         current_name = None
         phase = "enter"
+        stop_handoff = False
         deadline = self._scheduler_now() + timedelta(minutes=5)
 
         def can_scan():
@@ -391,7 +393,8 @@ class WorkshopExecutionMixin:
                         continue
                     if result is _BatchResult.ABORT:
                         return
-                    if result is _BatchResult.FINISH:
+                    if result in (_BatchResult.FINISH, _BatchResult.STOP):
+                        stop_handoff = result is _BatchResult.STOP
                         break
                     tab_queue = plan.available_queue()
                     reset_scan = True
@@ -459,6 +462,8 @@ class WorkshopExecutionMixin:
             self.recog.update()
         self.back()
         self.back_to_infrastructure()
+        if stop_handoff:
+            return False
 
     def _process_workshop_batch(self, plan, snapshot, current_name, current_material):
         from arknights_mower.utils.workshop_limits import (
@@ -558,12 +563,10 @@ class WorkshopExecutionMixin:
             output,
             costs,
         )
-        confirmed = self._submit_workshop_batch(snapshot, batch, produce_btn)
-        if confirmed is None:
-            return _BatchResult.FINISH
-        delta, mood_saved = confirmed
-        self._finish_workshop_batch(plan, batch, delta, is_crit)
-        return _BatchResult.CONFIRMED if mood_saved else _BatchResult.FINISH
+        delta, result = self._submit_workshop_batch(snapshot, batch, produce_btn)
+        if delta is not None:
+            self._finish_workshop_batch(plan, batch, delta, is_crit)
+        return result
 
     def _warn_workshop_mood(self, agent, message):
         # 连续存档故障只提示一次，整批心情保存成功后再允许同一提示。
@@ -607,7 +610,7 @@ class WorkshopExecutionMixin:
         return True
 
     def _submit_workshop_batch(self, snapshot, batch, produce_btn):
-        """锁内复核配置并提交，锁外确认产物。提交前配置失效时返回 None。"""
+        """锁内复核配置并提交，锁外确认产物。分别返回已确认的库存变化和后续动作。"""
         from arknights_mower.utils.workshop_config import workshop_lock
         from arknights_mower.utils.workshop_limits import batch_delta
 
@@ -620,7 +623,7 @@ class WorkshopExecutionMixin:
             # 只在提交时持有配置锁，松锁后再读取加工结果。
             with workshop_lock:
                 if not snapshot.is_current():
-                    return None
+                    return None, _BatchResult.FINISH
                 if getattr(self.op_data, "mood_calculation_enabled", False):
                     model = self.op_data.mood_model
                     model.begin_event(mood_event_id, mood_delta)
@@ -628,7 +631,7 @@ class WorkshopExecutionMixin:
                         self._warn_workshop_mood(
                             batch.agent, "加工前无法保存心情，本次未提交"
                         )
-                        return None
+                        return None, _BatchResult.STOP
                 submission_attempted = True
                 self.tap(produce_btn, interval=2)
             for _ in range(11):
@@ -670,7 +673,7 @@ class WorkshopExecutionMixin:
         mood_saved = model is None or self._confirm_workshop_mood(
             batch, mood_event_id, mood_delta
         )
-        return delta, mood_saved
+        return delta, _BatchResult.CONFIRMED if mood_saved else _BatchResult.STOP
 
     def _finish_workshop_batch(self, plan, batch, delta, is_crit):
         """确认库存后再派发专精，九色鹿的垫刀阶段沿用原配方计划。"""
