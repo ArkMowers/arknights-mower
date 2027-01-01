@@ -682,6 +682,41 @@ def test_workshop_restart_keeps_new_assignment_and_changed_plan(batch):
     solver.generate_product.assert_not_called()
 
 
+def test_workshop_restart_keeps_new_factory_resident_out_of_old_bed(batch):
+    solver = interrupt_second_operator(batch, DeviceRecoveryError("加工时断线"))
+    # 断线后新排班让第二名借调干员常驻加工站，旧宿舍仍有空位。
+    solver.op_data.plan["factory"] = [Room("年", "", [])]
+    solver.infra_main()
+
+    assert batch.arrangements[2:] == [
+        {"dormitory_1": ["蜜莓", "Current", "Current", "Current", "Current"]}
+    ]
+    assert solver.op_data.get_current_room("factory", True) == ["年"]
+    assert solver.tasks == []
+    solver.generate_product.assert_not_called()
+
+
+def test_workshop_restoration_uses_later_room_observations_before_moving_staff(batch):
+    solver = interrupt_second_operator(batch, DeviceRecoveryError("加工时断线"))
+    read = solver.get_agent_from_room.side_effect
+    resident = solver.op_data.operators["特克诺"]
+
+    def observe(room):
+        if room == "dormitory_1":
+            resident.current_room, resident.current_index = room, 0
+        return read(room)
+
+    solver.get_agent_from_room.side_effect = observe
+    solver.infra_main()
+
+    assert batch.arrangements[2:] == [
+        {"dormitory_1": ["Current", "年", "Current", "Current", "Current"]}
+    ]
+    assert (resident.current_room, resident.current_index) == ("dormitory_1", 0)
+    assert solver.tasks == []
+    solver.generate_product.assert_not_called()
+
+
 def test_repeated_unreadable_workshop_does_not_replay_or_repeat_warning(batch, caplog):
     solver = interrupt_second_operator(batch, DeviceRecoveryError("加工时断线"))
     first = solver.task

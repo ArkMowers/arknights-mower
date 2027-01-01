@@ -57,9 +57,9 @@ def workshop_observation(data, state):
 class WorkshopRestorationMixin:
     def _read_workshop_restoration(self, state):
         """仅归还仍由本批占用或腾空的槽位，不能覆盖后来换班的干员。"""
-        remaining = {}
         data = self.op_data
-        for room, targets in state["plan"].items():
+        observations = {}
+        for room in state["plan"]:
             if room != "factory" and room not in data.plan:
                 continue
             self.back_to_infrastructure()
@@ -67,14 +67,21 @@ class WorkshopRestorationMixin:
             if self.tasks[0] is not self.task:
                 return None
             self.enter_room(room)
-            rows = self.get_agent_from_room(room)
-            for i, name in enumerate(targets):
+            observations[room] = self.get_agent_from_room(room)
+        self.back_to_infrastructure()
+
+        # 后读的宿舍可能已经接收原加工站干员，读完所有相关房间再确定调动。
+        remaining = {}
+        factory_unchanged = state["layout"]["factory", 0] == _slot_plan(
+            data, "factory", 0
+        )
+        for room, rows in observations.items():
+            for i, name in enumerate(state["plan"][room]):
                 if name == "Current" or state["layout"][room, i] != _slot_plan(
                     data, room, i
                 ):
                     continue
                 if i >= len(rows) or not rows[i].get("observed", True):
-                    self.back_to_infrastructure()
                     return None
                 occupant = rows[i]["agent"]
                 if occupant == name:
@@ -82,15 +89,15 @@ class WorkshopRestorationMixin:
                 if occupant and (room != "factory" or occupant not in state["agents"]):
                     continue
                 operator = data.operators.get(name)
+                # 只有原排班下的加工站借调可以归还，不能从空床调走新驻员。
                 if (
                     operator
                     and operator.current_room
-                    and operator.current_room != "factory"
                     and (operator.current_room, operator.current_index) != (room, i)
+                    and not (operator.current_room == "factory" and factory_unchanged)
                 ):
                     continue
                 remaining.setdefault(room, ["Current"] * len(rows))[i] = name
-        self.back_to_infrastructure()
         return remaining
 
     def _wait_for_workshop_observation(self, task, reason=None):
