@@ -2170,6 +2170,40 @@ def test_resident_mood_does_not_compete_for_worker_replacements(
     resident.current_mood.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "room,targets,first",
+    [
+        ("meeting", None, "银灰"),
+        ("factory", [], "伊内丝"),
+        ("train", None, "伊内丝"),
+        ("train", ["银灰"], "银灰"),
+    ],
+)
+def test_group_priority_and_shift_off_use_the_same_order(
+    solver, monkeypatch, room, targets, first
+):
+    data = solver.op_data
+    # 银灰心情最高，距个人下限最近。伊内丝与讯使同分，沿用组内顺序。
+    for name, mood, lower in [("伊内丝", 6, 0), ("银灰", 10, 9), ("讯使", 6, 0)]:
+        op = data.operators[name]
+        op.mood, op.lower_limit, op.depletion_rate = mood, lower, 0
+        op.resting_priority = "high" if name == "讯使" else "low"
+    data.operators["银灰"].current_room = room
+    monkeypatch.setattr(
+        solver, "check_fia", lambda: (targets, "dormitory_1" if targets else None)
+    )
+
+    solver.rearrange_resting_priority("联动")
+    assert data.operators[first].resting_priority == "high"
+    covers = []
+    assert solver.get_resting_plan(data.groups["联动"], covers, {}, 0)
+    assert covers == (
+        ["初雪", "陈", "红", "黑角"]
+        if first == "银灰"
+        else ["陈", "红", "初雪", "黑角"]
+    )
+
+
 def test_resting_priority_ignores_resident_mood_and_priority(solver, monkeypatch):
     resident = solver.op_data.operators["塑心"]
     original_group = solver.op_data.groups["联动"].copy()
