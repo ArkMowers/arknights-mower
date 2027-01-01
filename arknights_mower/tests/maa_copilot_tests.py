@@ -820,7 +820,7 @@ def test_progress_survives_real_startup_with_or_without_runtime_cache(
     monkeypatch.delattr(scheduler, "_maa_copilot_progress_loaded", raising=False)
     scheduler.initialize_operators = MagicMock(return_value=None)
     scheduler.run = MagicMock(side_effect=base_schedule.MowerExit)
-    scheduler._request_run_order_restoration_observations = MagicMock()
+    scheduler._request_roster_restoration_observations = MagicMock()
     monkeypatch.setattr(mower, "initialize", lambda *a, **kw: scheduler)
     monkeypatch.setattr(mower.NewsChecker, "get_maintenance", lambda: None)
     monkeypatch.setattr(mower.NewsChecker, "get_effective_maintenance", lambda: None)

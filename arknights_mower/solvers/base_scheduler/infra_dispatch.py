@@ -190,6 +190,8 @@ class InfraDispatchMixin:
             if remove_current_task:
                 completed_task = self.task
                 self._remove_completed_infra_task(completed_task)
+                if completed_task.type == TaskTypes.WORKSHOP:
+                    self._save_workshop_state()
             if (
                 not arrangement_deferred
                 and self.tasks
@@ -452,7 +454,7 @@ class InfraDispatchMixin:
         if self.task.type == TaskTypes.FIAMMETTA:
             self.plan_fia()
         elif self.task.type == TaskTypes.WORKSHOP:
-            self.craft_material()
+            return self.craft_material() is not False
         elif (
             self.task.meta_data.split(",")[0] in agent_list
             and self.task.type == TaskTypes.EXHAUST_OFF

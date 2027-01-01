@@ -225,6 +225,7 @@ def game(monkeypatch, inventory):
     )
     monkeypatch.setattr(base, "save_exception", MagicMock())
     monkeypatch.setattr(workshop_batch, "save_exception", base.save_exception)
+    monkeypatch.setattr(workshop_batch, "save_current_state", lambda: True)
     monkeypatch.setattr(base, "send_message", MagicMock())
     solver = object.__new__(BaseSchedulerSolver)
     solver._plan_dorm_recovery = MagicMock(return_value=True)
@@ -233,6 +234,7 @@ def game(monkeypatch, inventory):
     solver.tasks = []
     solver.recog = MagicMock(w=1920, h=1080)
     solver.op_data = SimpleNamespace(
+        plan={},
         operators={},
         dorm_mood_estimates={},
         refresh_idle_dorm_search=MagicMock(),

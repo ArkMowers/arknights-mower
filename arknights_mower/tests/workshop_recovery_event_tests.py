@@ -34,7 +34,7 @@ def test_batch_replans_once_after_actual_restoration(batch):
     )
 
 
-def test_failed_restoration_does_not_plan_from_unconfirmed_positions(batch):
+def test_failed_restoration_does_not_plan_from_unconfirmed_positions(batch, caplog):
     solver = batch.solver
     arrange = solver.agent_arrange.side_effect
 
@@ -48,7 +48,18 @@ def test_failed_restoration_does_not_plan_from_unconfirmed_positions(batch):
 
     assert batch.crafts
     solver._plan_dorm_recovery.assert_not_called()
-    batch.errors.assert_called_once()
+    batch.errors.assert_not_called()
+    assert (
+        len(
+            [
+                r
+                for r in caplog.records
+                if r.levelname == "WARNING" and "加工原班" in r.getMessage()
+            ]
+        )
+        == 1
+    )
+    assert not any(r.levelname == "ERROR" for r in caplog.records)
 
 
 def test_idle_crafter_replaces_full_resident_despite_nearby_task(op_data):

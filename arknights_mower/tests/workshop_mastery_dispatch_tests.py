@@ -299,12 +299,17 @@ def test_unconfirmed_batch_never_dispatches_or_retains_predicted_output(crafting
     crafting.notify.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "failure", [MowerExit, base.DeviceRecoveryError, base.SharedADBError]
+)
 @pytest.mark.parametrize("during_tap", [False, True])
-def test_stop_at_submission_only_invalidates_stock_after_tap(crafting, during_tap):
+def test_stop_at_submission_only_invalidates_stock_after_tap(
+    crafting, during_tap, failure
+):
     stock = {"技巧概要·卷3": 0, "技巧概要·卷2": 30, "固源岩": 8}
     record.save_inventory_counts(stock)
     produce = (1920 * 0.88, 1080 * 0.88)
-    stop = MowerExit()
+    stop = failure()
 
     def tap(pos, **kwargs):
         if pos == produce:
@@ -313,7 +318,7 @@ def test_stop_at_submission_only_invalidates_stock_after_tap(crafting, during_ta
     crafting.solver.tap.side_effect = tap
     if not during_tap:
         crafting.solver.item_valid.side_effect = stop
-    with pytest.raises(MowerExit) as raised:
+    with pytest.raises(failure) as raised:
         crafting.run()
 
     assert raised.value is stop
@@ -333,6 +338,20 @@ def test_dispatch_failure_does_not_invalidate_confirmed_batch(crafting):
     crafting.run()
     crafting.solver._dispatch_scan_start_tasks.assert_called_once()
     assert record.get_inventory_counts()["技巧概要·卷3"] == 2
+    crafting.notify.assert_not_called()
+    crafting.errors.assert_not_called()
+
+
+@pytest.mark.parametrize("error_type", [base.DeviceRecoveryError, base.SharedADBError])
+def test_disconnect_after_inventory_commit_keeps_stock_and_reaches_recovery(
+    crafting, error_type
+):
+    error = error_type("专精派发时断线")
+    crafting.solver._dispatch_scan_start_tasks = MagicMock(side_effect=error)
+    with pytest.raises(error_type) as raised:
+        crafting.run()
+    assert raised.value is error
+    assert record.get_inventory_counts() == {"技巧概要·卷3": 2, "技巧概要·卷2": 24}
     crafting.notify.assert_not_called()
     crafting.errors.assert_not_called()
 

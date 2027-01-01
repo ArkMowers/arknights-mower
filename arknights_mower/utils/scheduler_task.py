@@ -254,6 +254,13 @@ def task_view(tasks, scope, op_data=None):
         return list(tasks)
     if scope == TaskScope.DISPATCH:
         blocked = blocked_run_order_ids(tasks, op_data)
+        # 加工站只有一个槽位。原班未确认时只阻止新的借人，不占用其他任务的派发窗口。
+        restoring = any(
+            getattr(task, "workshop_restore", None)
+            or (getattr(task, "execution_failure", None) or {}).get("workshop")
+            for task in tasks
+            if task.type == TaskTypes.WORKSHOP
+        )
         return [
             task
             for task in tasks
@@ -262,6 +269,12 @@ def task_view(tasks, scope, op_data=None):
             and not getattr(task, "maintenance_preparation_pending", False)
             and not getattr(task, "mastery_backup_predecessors", ())
             and id(task) not in blocked
+            and (
+                not restoring
+                or task.type != TaskTypes.WORKSHOP
+                or task.plan
+                or getattr(task, "workshop_restore", None)
+            )
         ]
     if scope == TaskScope.REPLAN:
         return [task for task in tasks if not task.retains_execution]
@@ -502,7 +515,8 @@ def protect_priority_tasks(
     for index, task in enumerate(tasks):
         if task.retains_execution or has_pending_roommate_readback(task):
             projected = copy.copy(task)
-            projected.plan = copy.deepcopy(task.plan)
+            restore = getattr(task, "workshop_restore", None)
+            projected.plan = copy.deepcopy(restore["plan"] if restore else task.plan)
             originals[id(projected)] = task
             tasks[index] = projected
     for task in tasks:
@@ -1240,6 +1254,20 @@ def estimate_task_duration(task, execution_time=None, op_data=None):
             return product_duration + _charge_duration(
                 task, room, target, op_data, execution_time
             )
+    if task.type == TaskTypes.WORKSHOP and (
+        restore := getattr(task, "workshop_restore", None)
+    ):
+        # 断线后缓存驻员不能用于缩减预算。按实际房间分别覆盖实读、归位和复核。
+        rooms = task.plan or restore["plan"]
+        minutes = sum(
+            estimate_dorm_minutes(room, execution_time or 0)
+            if room.startswith("dormitory_")
+            else execution_time
+            if execution_time is not None
+            else estimate_work_minutes(room)
+            for room in rooms
+        )
+        return timedelta(minutes=3 * minutes)
     if not task.plan:
         return product_duration + timedelta(minutes=1)
     if execution_time is not None:
@@ -1643,7 +1671,8 @@ def _schedule_priority_tasks(
         has_dorm = any(r.startswith("dormitory_") for r in task.plan)
         deadline = staffing_deadline(task, priority, has_dorm, ready, following)
         batch_fits = None
-        if task.type == TaskTypes.WORKSHOP and not task.adjusted:
+        restoring = getattr(task, "workshop_restore", None)
+        if task.type == TaskTypes.WORKSHOP and not task.adjusted and not restoring:
             # Admit the complete workshop batch before this critical task, including
             # intervening operations and scheduled waiting, or defer its suffix.
             batch_end = max(
@@ -1702,7 +1731,10 @@ def _schedule_priority_tasks(
                 before_plan.update(plan)
             else:
                 after_plan.update(plan)
-        pending = ordered[index:next_priority_index]
+        # 原班复核会重新读取驻员，后来生效的排班优先。只让复核副本避让，
+        # 后续换班仍从当前游标逐项核算，避免连续跑单反复推迟整段队列。
+        remaining = ordered[index + 1 : next_priority_index] if restoring else []
+        pending = [task] if restoring else ordered[index:next_priority_index]
         if before_plan:
             remainder = copy.deepcopy(task)
             remainder.plan = copy.deepcopy(after_plan)
@@ -1720,7 +1752,7 @@ def _schedule_priority_tasks(
             deferred = _merge_deferred_dorm_schedules(deferred)
         for offset, pending_task in enumerate(deferred, 1):
             pending_task.time = max(now, priority.time) + timedelta(seconds=offset)
-        log = logger.debug if original_time > now else logger.info
+        log = logger.debug if original_time > now or restoring else logger.info
         log(
             "%s任务（%s，计划 %s）预计耗时 %.1f 秒，可用时间 %.1f 秒，"
             "将未完成部分移至%s（%s）之后",
@@ -1733,7 +1765,7 @@ def _schedule_priority_tasks(
             priority.time,
         )
         ordered[index : next_priority_index + 1] = (
-            ([task] if before_plan else []) + retained + [priority] + deferred
+            ([task] if before_plan else remaining) + retained + [priority] + deferred
         )
         if before_plan:
             index += 1
@@ -4348,6 +4380,8 @@ class SchedulerTask:
 
     @property
     def display_name(self):
+        if self.type == TaskTypes.WORKSHOP and getattr(self, "workshop_restore", None):
+            return "恢复加工原班"
         if (
             self.type == TaskTypes.RUN_ORDER
             and getattr(self, "run_order_restore_pending", False)

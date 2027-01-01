@@ -1385,3 +1385,59 @@ def test_startup_keeps_original_order_margin_until_complete(
     solver._protect_priority_tasks()
     assert solver.tasks[0] is work
     assert not solver._defer_arrangement_for_priority_task(room, work.plan)
+
+
+@pytest.mark.parametrize("kind", CRITICAL_TYPES)
+@pytest.mark.parametrize("seconds,admitted", [(120, False), (720, True)])
+def test_workshop_restoration_covers_both_reads_and_all_rooms(kind, seconds, admitted):
+    restore = task(TaskTypes.WORKSHOP, meta_data="蜜莓")
+    restore.workshop_restore = {"plan": {"factory": ["年"], "dormitory_1": ["蜜莓"]}}
+    restore.execution_retained = True
+    critical = task(kind, seconds)
+    tasks = [restore, critical]
+    for _ in range(3):
+        scheduling(tasks, time_now=NOW)
+        assert (tasks[0] is restore) == admitted
+        assert restore.plan == {} and restore.time == NOW
+        assert critical.time == NOW + timedelta(seconds=seconds)
+
+
+@pytest.mark.parametrize("dispatch", [scheduling, protect_priority_tasks])
+@pytest.mark.parametrize("kind", [TaskTypes.SHIFT_ON, TaskTypes.SHIFT_OFF])
+@pytest.mark.parametrize("critical", CRITICAL_TYPES)
+def test_workshop_restoration_yields_only_its_own_budget(dispatch, kind, critical):
+    restore = task(TaskTypes.WORKSHOP, -120, meta_data="蜜莓")
+    restore.workshop_restore = {"plan": {"factory": ["年"], "dormitory_1": ["蜜莓"]}}
+    restore.execution_retained = True
+    tasks = [restore]
+    for minute in range(0, 20, 5):
+        now = NOW + timedelta(minutes=minute)
+        shift = task(kind, minute * 60, {"room_1_1": ["银灰"]})
+        priority = task(critical, minute * 60 + 240)
+        tasks.extend([shift, priority])
+        for _ in range(2):
+            dispatch(tasks, time_now=now)
+            assert tasks == [shift, priority, restore]
+            assert shift.time == now
+            assert priority.time == now + timedelta(minutes=4)
+            assert restore.time == NOW - timedelta(minutes=2)
+            assert restore.plan == {}
+        tasks.remove(shift)
+        dispatch(tasks, time_now=priority.time)
+        assert tasks == [priority, restore]
+        tasks.remove(priority)
+    dispatch(tasks, time_now=NOW + timedelta(minutes=20))
+    assert tasks == [restore]
+
+
+def test_short_window_still_defers_shift_after_workshop_restoration_yields():
+    restore = task(TaskTypes.WORKSHOP, -120, meta_data="蜜莓")
+    restore.workshop_restore = {"plan": {"factory": ["年"], "dormitory_1": ["蜜莓"]}}
+    restore.execution_retained = True
+    shift = task(TaskTypes.SHIFT_ON, plan={"room_1_1": ["银灰"]})
+    order = task(TaskTypes.RUN_ORDER, 30)
+    tasks = [restore, shift, order]
+    protect_priority_tasks(tasks, time_now=NOW)
+    assert tasks[0] is order
+    assert shift.time > order.time
+    assert restore.time == NOW - timedelta(minutes=2)

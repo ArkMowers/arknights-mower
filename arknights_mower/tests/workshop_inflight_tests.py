@@ -48,6 +48,7 @@ def test_restore_during_real_crafting_never_submits_manual_recipe(
     solver._refresh_deferred_product_reservations = MagicMock()
     solver.recog = MagicMock(w=1920, h=1080)
     solver.op_data = SimpleNamespace(
+        plan={},
         refresh_idle_dorm_search=MagicMock(),
         skip_idle_dorm_release=lambda name: False,
         operators={
@@ -145,6 +146,7 @@ def test_restore_during_real_crafting_never_submits_manual_recipe(
     if entry == "direct":
         solver.generate_product("赫拉格")
     else:
+        monkeypatch.setattr(workshop_batch, "save_current_state", lambda: True)
         solver.craft_material()
     errors.assert_not_called()
     if entry == "furniture-page" and cancel_at is None:

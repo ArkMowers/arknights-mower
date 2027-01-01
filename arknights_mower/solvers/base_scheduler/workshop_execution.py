@@ -15,6 +15,8 @@ from arknights_mower.solvers.record import (
 from arknights_mower.utils import config
 from arknights_mower.utils.config.conf import WorkShopItem
 from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.device.adb_client.server import SharedADBError
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.email import send_message
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.operators import Operator
@@ -253,6 +255,8 @@ class WorkshopExecutionMixin:
             if plan is not None:
                 return self._run_workshop(plan, snapshot)
         except MowerExit:
+            raise
+        except (DeviceRecoveryError, SharedADBError):
             raise
         except Exception as e:
             save_exception(e)
@@ -687,7 +691,7 @@ class WorkshopExecutionMixin:
             try:
                 ready = auto_schedule_mastery_tasks(inventory=get_inventory_counts())
                 self._dispatch_scan_start_tasks(ready["scheduled"])
-            except MowerExit:
+            except (MowerExit, DeviceRecoveryError, SharedADBError):
                 raise
             except Exception:
                 logger.exception("加工库存已确认，但专精任务派发失败")

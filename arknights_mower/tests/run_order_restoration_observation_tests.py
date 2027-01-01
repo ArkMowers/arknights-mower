@@ -456,3 +456,39 @@ def test_zero_level_restoration_room_does_not_create_false_observation(
     case.solver.enter_room.assert_not_called()
     assert case.solver.op_data.room_observations[ROOM] == before
     assert_retained(case)
+
+
+def test_workshop_rechecks_unconfigured_slot_only_after_normal_wakeup(
+    paused_restoration, monkeypatch
+):
+    from arknights_mower.solvers.base_scheduler import workshop_batch
+    from arknights_mower.solvers.base_scheduler.workshop_restoration import (
+        workshop_checkpoint,
+    )
+
+    case = paused_restoration
+    solver = case.solver
+    data = solver.op_data
+    assert "factory" not in data.plan
+    data.operators["但书"]._current_room, data.operators["但书"].current_index = "", -1
+    data.operators["图耶"]._current_room, data.operators["图耶"].current_index = ROOM, 0
+    data.operators["图耶"].time_stamp = START
+    task = SchedulerTask(ORIGINAL_TIME, task_type=TaskTypes.WORKSHOP, meta_data="伺夜")
+    task.workshop_restore = workshop_checkpoint(data, task, task, {"factory": ["但书"]})
+    task.execution_retained = True
+    solver.tasks = [task, case.order]
+    monkeypatch.setattr(workshop_batch, "save_current_state", Mock(return_value=True))
+    solver._wait_for_workshop_observation(task)
+    patrol(case)
+    assert solver.find_next_task() is case.order
+    solver.enter_room.assert_not_called()
+    solver._idle_sleep(60)
+    solver._resume_failed_tasks()
+    assert solver.find_next_task() is case.order
+    solver.read_screen.return_value = "伺夜"
+    patrol(case)
+    solver.enter_room.assert_called_once_with("factory")
+    assert solver.find_next_task() is task
+    assert task.time == ORIGINAL_TIME
+    assert "factory" not in data.plan
+    case.scheduler.io.assert_not_called()

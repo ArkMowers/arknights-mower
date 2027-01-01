@@ -599,13 +599,13 @@ def test_maintenance_timer_defers_device_start_until_real_entry_time(
     cached_frame = ref(solver.recog._img)
     fired = False
     failures, checkpoint = [object()], object()
-    monkeypatch.setattr(solver, "_run_order_restoration_failures", lambda: failures)
+    monkeypatch.setattr(solver, "_roster_restoration_failures", lambda: failures)
     monkeypatch.setattr(
         solver, "_emergency_continuation_checkpoint", lambda: checkpoint
     )
     restore = MagicMock()
     emergency = MagicMock()
-    monkeypatch.setattr(solver, "_request_run_order_restoration_observations", restore)
+    monkeypatch.setattr(solver, "_request_roster_restoration_observations", restore)
     monkeypatch.setattr(
         solver, "_request_emergency_continuation_observation", emergency
     )
