@@ -391,29 +391,36 @@ class TaskRecoveryMixin:
                 pending.append((task, failure, None, stage))
         return pending
 
-    def _run_order_restoration_failures(self):
+    def _roster_restoration_failures(self):
         """读取仍在原队列中的原班恢复失败，保留本次失败的引用。"""
         return [
             (task, failure)
             for task in getattr(self, "tasks", ())
-            if task.type == TaskTypes.RUN_ORDER
-            and getattr(task, "run_order_restore_pending", False)
-            and (failure := getattr(task, "execution_failure", None))
+            if (failure := getattr(task, "execution_failure", None))
+            and (
+                task.type == TaskTypes.RUN_ORDER
+                and getattr(task, "run_order_restore_pending", False)
+                or task.type == TaskTypes.WORKSHOP
+                and failure.get("workshop")
+            )
         ]
 
-    def _request_run_order_restoration_observations(self, failures=None):
+    def _request_roster_restoration_observations(self, failures=None):
         """正常唤醒或载入后，由既有巡检为原有失败补一次实际驻员观察。"""
         current = {
-            id(task): failure
-            for task, failure in self._run_order_restoration_failures()
+            id(task): failure for task, failure in self._roster_restoration_failures()
         }
         if failures is None:
-            failures = self._run_order_restoration_failures()
-        self._run_order_restoration_observations = {
+            failures = self._roster_restoration_failures()
+        self._roster_restoration_observations = {
             room: (task, failure)
             for task, failure in failures
             if current.get(id(task)) is failure
-            for room in task.run_order_original_roster
+            for room in (
+                failure["rooms"]
+                if task.type == TaskTypes.WORKSHOP
+                else task.run_order_original_roster
+            )
         }
 
     def _submitted_training_occupant_changed(self, failure, index, occupant):
@@ -683,6 +690,21 @@ class TaskRecoveryMixin:
                 # 实读完成或任务本身是读取前置时，不保留旧门控的观察挂起。
                 task.__dict__.pop("startup_observation_pending", None)
             failure = getattr(task, "execution_failure", None)
+            if failure and failure.get("workshop"):
+                from arknights_mower.solvers.base_scheduler.workshop_restoration import (
+                    workshop_observation,
+                )
+
+                if (
+                    workshop_observation(
+                        self.op_data, getattr(task, "workshop_restore", None)
+                    )
+                    != failure["snapshot"]
+                ):
+                    task.execution_retained = True
+                    del task.execution_failure
+                    logger.debug("加工原班相关观测已更新，可重新核对")
+                continue
             if (
                 task.type == TaskTypes.NOT_SPECIFIC
                 and isinstance(task.plan, dict)

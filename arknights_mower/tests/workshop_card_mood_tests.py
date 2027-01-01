@@ -564,6 +564,7 @@ def test_first_workshop_scans_later_unknown_worker_before_any_move_and_batches(
     stock = {"技巧概要·卷3": 0, "技巧概要·卷2": 21}
     for module in (workshop_batch, operator_selection):
         monkeypatch.setattr(module, "get_inventory_counts", lambda: stock)
+    monkeypatch.setattr(workshop_batch, "save_current_state", lambda: True)
     monkeypatch.setattr(scheduler_task, "get_inventory_counts", lambda: stock)
     monkeypatch.setattr(
         workshop_automation, "refresh_workshop_after_inventory_change", lambda: True

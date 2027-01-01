@@ -187,19 +187,21 @@ class MoodReadingMixin:
         self._initial_mood_refresh_rooms = force_rooms
         need_read.update(force_rooms)
         current_failures = {
-            id(task): failure
-            for task, failure in self._run_order_restoration_failures()
+            id(task): failure for task, failure in self._roster_restoration_failures()
         }
         restoration_observations = {
             room: (task, failure)
             for room, (task, failure) in getattr(
-                self, "_run_order_restoration_observations", {}
+                self, "_roster_restoration_observations", {}
             ).items()
             if current_failures.get(id(task)) is failure
-            and room in self.op_data.plan
+            and (
+                room in self.op_data.plan
+                or (room == "factory" and task.type == TaskTypes.WORKSHOP)
+            )
             and room in base_room_list
         }
-        self._run_order_restoration_observations = restoration_observations
+        self._roster_restoration_observations = restoration_observations
         need_read.update(restoration_observations)
         for room in startup_observations.keys() - restoration_observations.keys():
             force_rooms.discard(room)
@@ -659,6 +661,11 @@ class MoodReadingMixin:
 
     def _read_missing_workshop_moods(self, *, refresh=False):
         """加工前统一读取候选卡片；日常补读仅处理变化后的未知候选。"""
+        if any(
+            getattr(task, "workshop_restore", None)
+            for task in getattr(self, "tasks", ())
+        ):
+            return
         from arknights_mower.utils.workshop_limits import workshop_candidate_mood
 
         if (

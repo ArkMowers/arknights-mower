@@ -4484,7 +4484,7 @@ class BaseSchedulerSolver(
         主循环成功恢复设备后完成复位；取消与错误始终复位 `sleeping`。
         """
         restoration_failures = (
-            self._run_order_restoration_failures()
+            self._roster_restoration_failures()
             if allow_wakeup and remaining_time > 0
             else None
         )
@@ -4531,7 +4531,7 @@ class BaseSchedulerSolver(
                 self._stop_after_round()
             self._idle_observation_pending = True
             if restoration_failures is not None:
-                self._idle_run_order_restoration_failures = restoration_failures
+                self._idle_roster_restoration_failures = restoration_failures
             if emergency_checkpoint is not None:
                 self._idle_emergency_checkpoint = emergency_checkpoint
             refresh_resource_at_boundary()
@@ -4552,7 +4552,7 @@ class BaseSchedulerSolver(
                 self.device.reconnect()
             BaseSchedulerSolver._complete_idle_observation(self)
         except MowerExit:
-            self.__dict__.pop("_idle_run_order_restoration_failures", None)
+            self.__dict__.pop("_idle_roster_restoration_failures", None)
             self.__dict__.pop("_idle_emergency_checkpoint", None)
             raise
         finally:
@@ -4561,9 +4561,9 @@ class BaseSchedulerSolver(
     def _complete_idle_observation(self):
         """画面成功复位后，完成原有正常等待的补充观察责任。"""
         self.recog.reset_after_external_control()
-        failures = self.__dict__.pop("_idle_run_order_restoration_failures", None)
+        failures = self.__dict__.pop("_idle_roster_restoration_failures", None)
         if failures is not None:
-            self._request_run_order_restoration_observations(failures)
+            self._request_roster_restoration_observations(failures)
         checkpoint = self.__dict__.pop("_idle_emergency_checkpoint", None)
         if checkpoint is not None:
             self._request_emergency_continuation_observation(checkpoint)

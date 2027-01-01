@@ -222,7 +222,7 @@ def test_completion_persists_through_real_snapshot_and_startup_restore(
     scheduler.scene = MagicMock(return_value=base_schedule.Scene.INFRA_MAIN)
     scheduler.initialize_operators = MagicMock(return_value=None)
     scheduler.run = MagicMock(side_effect=base_schedule.MowerExit)
-    scheduler._request_run_order_restoration_observations = MagicMock()
+    scheduler._request_roster_restoration_observations = MagicMock()
     monkeypatch.setattr(mower, "initialize", lambda *a, **kw: scheduler)
     monkeypatch.setattr(mower.NewsChecker, "get_effective_maintenance", lambda: None)
     monkeypatch.setattr(mower, "refresh_resource_at_boundary", MagicMock())

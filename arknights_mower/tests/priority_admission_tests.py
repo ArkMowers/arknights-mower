@@ -1385,3 +1385,18 @@ def test_startup_keeps_original_order_margin_until_complete(
     solver._protect_priority_tasks()
     assert solver.tasks[0] is work
     assert not solver._defer_arrangement_for_priority_task(room, work.plan)
+
+
+@pytest.mark.parametrize("kind", CRITICAL_TYPES)
+@pytest.mark.parametrize("seconds,admitted", [(120, False), (720, True)])
+def test_workshop_restoration_covers_both_reads_and_all_rooms(kind, seconds, admitted):
+    restore = task(TaskTypes.WORKSHOP, meta_data="蜜莓")
+    restore.workshop_restore = {"plan": {"factory": ["年"], "dormitory_1": ["蜜莓"]}}
+    restore.execution_retained = True
+    critical = task(kind, seconds)
+    tasks = [restore, critical]
+    for _ in range(3):
+        scheduling(tasks, time_now=NOW)
+        assert (tasks[0] is restore) == admitted
+        assert restore.plan == {} and restore.time == NOW
+        assert critical.time == NOW + timedelta(seconds=seconds)

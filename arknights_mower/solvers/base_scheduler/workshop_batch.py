@@ -1,8 +1,18 @@
 import copy
 
-from arknights_mower.solvers.record import get_inventory_counts, save_exception
+from arknights_mower.solvers.base_scheduler.workshop_restoration import (
+    WorkshopRestorationMixin,
+    workshop_checkpoint,
+)
+from arknights_mower.solvers.record import (
+    get_inventory_counts,
+    save_current_state,
+    save_exception,
+)
 from arknights_mower.utils import config
 from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.device.adb_client.server import SharedADBError
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.scheduler_task import (
     TaskScope,
@@ -15,11 +25,32 @@ from arknights_mower.utils.scheduler_task import (
 from arknights_mower.utils.workshop_limits import WorkshopSelectionBlocked
 
 
-class WorkshopBatchMixin:
+class _BorrowingCancelled(Exception):
+    """原班无法确认或保存，结束本轮借人。"""
+
+
+class WorkshopBatchMixin(WorkshopRestorationMixin):
     """按调度队列连续安排加工干员，结束后统一恢复原班和宿舍。"""
+
+    def _save_workshop_state(self):
+        try:
+            saved = save_current_state()
+        except (MowerExit, DeviceRecoveryError, SharedADBError):
+            raise
+        except Exception:
+            logger.debug("加工原班存档异常", exc_info=True)
+            saved = False
+        if not saved and not getattr(self, "_workshop_save_failed", False):
+            logger.warning(
+                "加工原班存档失败，暂不进行新的借调", extra={"log_room": "factory"}
+            )
+        self._workshop_save_failed = not saved
+        return saved
 
     def craft_material(self):
         first_task = self.task
+        if getattr(first_task, "workshop_restore", None):
+            return self._resume_workshop_restoration(first_task)
         if (
             first_task.type == TaskTypes.WORKSHOP
             and not first_task.plan
@@ -29,6 +60,7 @@ class WorkshopBatchMixin:
         restore_plan = {}
         last_agent = None
         processed_agents = set()
+        self._workshop_batch_owner = first_task
         try:
             while True:
                 try:
@@ -36,7 +68,12 @@ class WorkshopBatchMixin:
                     if agent is not None:
                         last_agent = agent
                         processed_agents.add(agent)
-                except MowerExit:
+                except _BorrowingCancelled as reason:
+                    self._wait_for_workshop_observation(self.task, str(reason))
+                    if self.task is first_task:
+                        return False
+                    break
+                except (MowerExit, DeviceRecoveryError, SharedADBError):
                     raise
                 except Exception as e:
                     last_agent = None
@@ -54,6 +91,7 @@ class WorkshopBatchMixin:
                 logger.info(f"连续加工，直接切换至{next_task.meta_data}")
                 self.task = next_task
         finally:
+            del self._workshop_batch_owner
             self.task = first_task
 
         if restore_plan and (
@@ -62,13 +100,27 @@ class WorkshopBatchMixin:
             try:
                 logger.info("本轮加工结束，统一恢复干员位置")
                 if self.agent_arrange(restore_plan, get_time=True) is False:
+                    if getattr(first_task, "workshop_restore", None):
+                        if self.tasks[0] is not first_task:
+                            return False
+                        return self._wait_for_workshop_observation(first_task)
                     return
-            except MowerExit:
+            except (MowerExit, DeviceRecoveryError, SharedADBError):
                 raise
             except Exception as e:
+                if getattr(first_task, "workshop_restore", None):
+                    logger.debug("加工后恢复干员异常", exc_info=True)
+                    return self._wait_for_workshop_observation(first_task)
                 save_exception(e)
                 logger.exception("加工后恢复干员失败: %s", e)
                 return
+        self._finish_workshop_staffing(first_task, processed_agents)
+
+    def _finish_workshop_staffing(self, first_task, processed_agents):
+        if first_task.__dict__.pop("workshop_restore", None):
+            first_task.__dict__.pop("execution_retained", None)
+            for pending in self.tasks:
+                pending.__dict__.pop("workshop_handoff", None)
         if processed_agents:
             if (
                 first_task.type == TaskTypes.WORKSHOP
@@ -84,21 +136,17 @@ class WorkshopBatchMixin:
                 self.plan_metadata()
 
     def _next_workshop_task(self, first_task):
-        # 每次交接重新检查队列，兼容新增/删除任务和专精换人保护。
-        tasks = getattr(self, "tasks", [])
+        # 本次连续换人尚未结束，只有后续任务需要重新核算可用窗口。
+        queue = getattr(self, "tasks", [])
+        tasks = [t for t in queue if t is not first_task]
         op_data = getattr(self, "op_data", None)
         protect_priority_tasks(tasks, op_data=op_data, recog=staffing_recognizer(self))
-        pending = sorted(
-            (
-                task
-                for task in task_view(tasks, TaskScope.DISPATCH, op_data)
-                if task is not first_task
-            ),
-            key=lambda task: task.time,
-        )
-        if not pending:
+        # 让行可能拆分其他换班，必须将剩余安排一并写回队列。
+        if any(t is first_task for t in queue):
+            queue[:] = [first_task, *tasks]
+        task = next(iter(task_view(tasks, TaskScope.DISPATCH, op_data)), None)
+        if task is None:
             return None
-        task = pending[0]
         if (
             task.type == TaskTypes.WORKSHOP
             and not task.plan
@@ -149,11 +197,17 @@ class WorkshopBatchMixin:
         self.enter_room("factory")
         previous_restore_plan = copy.deepcopy(restore_plan)
         if "factory" not in restore_plan:
-            restore_plan["factory"] = [
-                row["agent"]
-                for row in self.get_agent_from_room("factory")
-                if row["agent"]
-            ] or [task.meta_data]
+            rows = self.get_agent_from_room("factory")
+            if not rows or not rows[0].get("observed", True):
+                if not getattr(self, "_workshop_roster_unknown", False):
+                    logger.warning(
+                        "未能确认加工站原班，本轮不借调干员",
+                        extra={"log_room": "factory"},
+                    )
+                    self._workshop_roster_unknown = True
+                raise _BorrowingCancelled("未能确认加工站原班")
+            self._workshop_roster_unknown = False
+            restore_plan["factory"] = [rows[0]["agent"] or task.meta_data]
             # 原本无人时沿用单次加工行为，首位加工干员作为最终留驻干员。
         agent_room = operator.current_room if operator is not None else ""
         agent_index = operator.current_index if operator is not None else -1
@@ -169,6 +223,36 @@ class WorkshopBatchMixin:
             restore_plan.setdefault(
                 agent_room, ["Current"] * len(self.op_data.plan[agent_room])
             )[agent_index] = task.meta_data
+        owner = getattr(self, "_workshop_batch_owner", None)
+        previous = getattr(owner, "workshop_restore", None)
+
+        def rollback():
+            restore_plan.clear()
+            restore_plan.update(previous_restore_plan)
+            if owner is not None:
+                if previous:
+                    owner.workshop_restore = previous
+                else:
+                    owner.__dict__.pop("workshop_restore", None)
+                    owner.__dict__.pop("execution_retained", None)
+                task.__dict__.pop("workshop_handoff", None)
+
+        if owner is not None:
+            owner.workshop_restore = workshop_checkpoint(
+                self.op_data, owner, task, restore_plan
+            )
+            owner.execution_retained = True
+            if task is not owner:
+                task.workshop_handoff = True
+            try:
+                saved = self._save_workshop_state()
+            except (MowerExit, DeviceRecoveryError, SharedADBError):
+                rollback()
+                raise
+            if not saved:
+                rollback()
+                raise _BorrowingCancelled("加工原班存档失败")
+
         previous_selection_target = getattr(self, "_workshop_selection_target", None)
         self._workshop_selection_target = task.meta_data
         previous_handoff = getattr(self, "_workshop_room_handoff", False) is True
@@ -180,8 +264,7 @@ class WorkshopBatchMixin:
                 if self.agent_arrange({"factory": [task.meta_data]}) is False:
                     return
         except WorkshopSelectionBlocked as reason:
-            restore_plan.clear()
-            restore_plan.update(previous_restore_plan)
+            rollback()
             self.back_to_infrastructure()
             logger.info(f"{task.meta_data}加工跳过：{reason}")
             return

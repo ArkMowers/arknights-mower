@@ -1019,7 +1019,7 @@ def simulate(saved):
         logger.warning("未能恢复排队中的公招操作：%s", exc)
     if saved:
         base_scheduler._resume_waiting_run_orders()
-        base_scheduler._request_run_order_restoration_observations()
+        base_scheduler._request_roster_restoration_observations()
     task_failures = 0
     while True:
         try:

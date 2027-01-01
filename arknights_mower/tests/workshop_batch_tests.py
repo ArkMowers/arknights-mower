@@ -1,5 +1,6 @@
 """Consecutive workshop tasks share one staff restoration."""
 
+import pickle
 from copy import deepcopy
 from datetime import datetime, timedelta
 from types import MethodType, SimpleNamespace
@@ -9,13 +10,16 @@ import pytest
 
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers.base_scheduler import infra_dispatch, workshop_batch
-from arknights_mower.utils import config, workshop_automation
+from arknights_mower.utils import config, scheduler_task, workshop_automation
+from arknights_mower.utils.device.adb_client.server import SharedADBError
+from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.operators import Operators
+from arknights_mower.utils.plan import Room
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 
 @pytest.fixture
-def batch(monkeypatch):
+def batch(monkeypatch, offline_maintenance):
     class Clock(datetime):
         current = datetime(2026, 9, 10, 10)
 
@@ -39,6 +43,8 @@ def batch(monkeypatch):
         lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(workshop_batch, "get_inventory_counts", lambda: {})
+    save = MagicMock(return_value=True)
+    monkeypatch.setattr(workshop_batch, "save_current_state", save)
     errors = MagicMock()
     monkeypatch.setattr(workshop_batch, "save_exception", errors)
     monkeypatch.setattr(infra_dispatch, "save_exception", errors)
@@ -66,17 +72,17 @@ def batch(monkeypatch):
         for i, name in enumerate(["蜜莓", "年", "空爆"])
     ]
     solver.task = solver.tasks[0]
+    solver.back_to_infrastructure = MagicMock()
     solver.enter_room = MagicMock()
-    solver.get_agent_from_room = MagicMock(
-        side_effect=lambda room: (
-            [
-                {"agent": name}
-                for name, operator in solver.op_data.operators.items()
-                if operator.current_room == room
-            ]
-            or [{"agent": ""}]
-        )
-    )
+
+    def read_room(room, *args, **kwargs):
+        slots = [{"agent": "", "observed": True} for _ in rooms[room]]
+        for name, operator in solver.op_data.operators.items():
+            if operator.current_room == room:
+                slots[operator.current_index]["agent"] = name
+        return slots
+
+    solver.get_agent_from_room = MagicMock(side_effect=read_room)
     solver.find = MagicMock(return_value=True)
     solver.backup_plan_solver = MagicMock()
     arrangements = []
@@ -113,6 +119,7 @@ def batch(monkeypatch):
         crafts=crafts,
         arrangements=arrangements,
         errors=errors,
+        save=save,
         snapshots=snapshots,
     )
 
@@ -307,6 +314,278 @@ def test_failure_restores_all_borrowed_operators_and_keeps_unfinished_tasks(batc
     batch.errors.assert_called_once()
 
 
+def interrupt_second_operator(batch, failure):
+    solver = batch.solver
+    first = solver.task
+    original_time = first.time
+    del solver.op_data.plan["factory"]
+    solver.op_data.plan["dormitory_1"] = [
+        Room(name, "", []) for name in solver.op_data.plan["dormitory_1"]
+    ]
+    for name, operator in solver.op_data.operators.items():
+        operator.name = name
+        operator.time_stamp = batch.clock.now()
+    solver.op_data.get_current_room = MethodType(
+        Operators.get_current_room, solver.op_data
+    )
+    saved = []
+    before_borrow = []
+    arrange = solver.agent_arrange.side_effect
+    craft = solver.generate_product.side_effect
+
+    def save():
+        saved.append(pickle.dumps(solver.tasks))
+        return True
+
+    def borrow(plan, get_time=False):
+        before_borrow.append(saved[-1] if saved else None)
+        return arrange(plan, get_time)
+
+    def disconnect(name, snapshot):
+        if name == "年":
+            raise failure
+        craft(name, snapshot)
+
+    batch.save.side_effect = save
+    solver.agent_arrange.side_effect = borrow
+    solver.generate_product.side_effect = disconnect
+    with pytest.raises(type(failure)) as raised:
+        solver.infra_main()
+
+    assert raised.value is failure
+    assert solver.task is first and solver.tasks[0] is first
+    assert first.time == original_time
+    assert batch.arrangements == [{"factory": ["蜜莓"]}, {"factory": ["年"]}]
+    assert [c.args[0] for c in solver.generate_product.call_args_list] == ["蜜莓", "年"]
+    assert all(before_borrow)
+    initial, handed_off = map(pickle.loads, before_borrow)
+    assert initial[0].time == handed_off[0].time == original_time
+    assert initial[0].workshop_restore["plan"] == {
+        "factory": ["特克诺"],
+        "dormitory_1": ["蜜莓", "Current", "Current", "Current", "Current"],
+    }
+    batch.errors.assert_not_called()
+    solver.agent_arrange.side_effect = arrange
+    # 只保留已参与交接的两项，验证第二次借人前已持久化两名干员的原槽。
+    solver.tasks = handed_off[:2]
+    solver.task = solver.tasks[0]
+    solver.generate_product.reset_mock()
+    solver.get_agent_from_room.reset_mock()
+    return solver
+
+
+@pytest.mark.parametrize("error_type", [DeviceRecoveryError, SharedADBError])
+def test_restart_after_second_crafter_disconnect_only_restores_borrowed_slots(
+    batch, error_type
+):
+    solver = interrupt_second_operator(batch, error_type("加工时断线"))
+    first = solver.task
+    interrupted = error_type("恢复时再次断线")
+    arrange = solver.agent_arrange.side_effect
+    solver.agent_arrange.side_effect = interrupted
+    with pytest.raises(error_type) as raised:
+        solver.infra_main()
+
+    assert raised.value is interrupted
+    assert solver.task is first and solver.tasks[0] is first
+    solver.generate_product.assert_not_called()
+    solver._plan_dorm_recovery.assert_not_called()
+    batch.errors.assert_not_called()
+    solver.tasks = pickle.loads(pickle.dumps(solver.tasks))
+    solver.task = solver.tasks[0]
+
+    def restore(plan, get_time=False):
+        arrange(plan, get_time)
+        solver.get_agent_from_room.reset_mock()
+
+    solver.agent_arrange.side_effect = restore
+    solver.infra_main()
+
+    assert batch.arrangements[2:] == [
+        {
+            "factory": ["特克诺"],
+            "dormitory_1": ["蜜莓", "年", "Current", "Current", "Current"],
+        }
+    ]
+    assert {c.args[0] for c in solver.get_agent_from_room.call_args_list} == {
+        "factory",
+        "dormitory_1",
+    }
+    assert solver.tasks == []
+    assert "factory" not in solver.op_data.plan
+    assert solver.op_data.get_current_room("factory", True) == ["特克诺"]
+    assert solver.op_data.get_current_room("dormitory_1", True) == [
+        "蜜莓",
+        "年",
+        "空爆",
+        "同寝干员",
+        "宿管",
+    ]
+    solver.generate_product.assert_not_called()
+    batch.errors.assert_not_called()
+
+
+def test_restart_never_overwrites_new_dorm_occupant(batch):
+    solver = interrupt_second_operator(batch, SharedADBError("共享服务中断"))
+    solver.op_data.operators["新入住干员"] = newcomer = SimpleNamespace(
+        name="新入住干员",
+        current_room="dormitory_1",
+        current_index=0,
+        mood=10,
+        time_stamp=batch.clock.now(),
+    )
+    solver.infra_main()
+
+    assert any(
+        c.args[0] == "dormitory_1" for c in solver.get_agent_from_room.call_args_list
+    )
+    assert (newcomer.current_room, newcomer.current_index) == ("dormitory_1", 0)
+    assert batch.arrangements[2:] == [
+        {
+            "factory": ["特克诺"],
+            "dormitory_1": ["Current", "年", "Current", "Current", "Current"],
+        }
+    ]
+    assert solver.tasks == []
+    solver.generate_product.assert_not_called()
+    batch.errors.assert_not_called()
+
+
+def test_unconfirmed_restoration_yields_until_related_room_is_observed(
+    batch, monkeypatch
+):
+    solver = interrupt_second_operator(batch, DeviceRecoveryError("加工时断线"))
+    first = solver.task
+    original_time = first.time
+    monkeypatch.setattr(scheduler_task, "datetime", batch.clock)
+    solver.op_data.room_observations = {}
+    arrange = solver.agent_arrange
+    # 提交成功返回，但现场仍是借调后的名单。
+    solver.agent_arrange = MagicMock(return_value=None)
+    solver.infra_main()
+
+    solver.agent_arrange.assert_called_once()
+    assert solver.tasks and solver.tasks[0] is first
+    assert first.time == original_time
+    solver.generate_product.assert_not_called()
+    solver._plan_dorm_recovery.assert_not_called()
+
+    def next_task():
+        solver._resume_failed_tasks()
+        solver._protect_priority_tasks()
+        return solver.find_next_task()
+
+    # 加工恢复等待新观测时，其他房间的跑单与换班正常派发。
+    solver._prepare_shift_cycle = MagicMock()
+    solver._prepare_group_shift = MagicMock()
+    solver.get_agent_from_room.reset_mock()
+    for kind, name in (
+        (TaskTypes.RUN_ORDER, "但书"),
+        (TaskTypes.SHIFT_OFF, "银灰"),
+        (TaskTypes.SHIFT_ON, "陈"),
+    ):
+        batch.clock.current += timedelta(minutes=5)
+        solver.op_data.room_observations["room_1_1"] = batch.clock.now()
+        assert next_task() is None
+        work = SchedulerTask(
+            batch.clock.now(),
+            {"room_1_1": [name]},
+            kind,
+            meta_data="room_1_1" if kind == TaskTypes.RUN_ORDER else "",
+        )
+        solver.tasks.append(work)
+        solver.task = next_task()
+        assert solver.task is work
+        solver.agent_arrange.reset_mock()
+        solver.infra_main()
+        solver.agent_arrange.assert_called_once_with(
+            work.plan, kind == TaskTypes.SHIFT_OFF
+        )
+        assert all(task is not work for task in solver.tasks)
+        assert next_task() is None
+        assert any(task is first for task in solver.tasks)
+        assert first.time == original_time
+        solver.get_agent_from_room.assert_not_called()
+
+    solver.op_data.room_observations["dormitory_1"] = batch.clock.now()
+    solver.task = next_task()
+    assert solver.task is first and first.time == original_time
+    solver.agent_arrange = arrange
+    solver.infra_main()
+    assert solver.tasks == []
+    solver.generate_product.assert_not_called()
+    batch.errors.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["save", "unknown"])
+def test_borrowing_requires_observed_and_saved_original_roster(batch, failure, caplog):
+    solver = batch.solver
+    task = solver.task
+    when = task.time
+    read = solver.get_agent_from_room.side_effect
+    solver.op_data.room_observations = {}
+    if failure == "save":
+        batch.save.return_value = False
+    else:
+        solver.get_agent_from_room.side_effect = lambda room: [
+            {"agent": "", "observed": False}
+        ]
+    solver.infra_main()
+
+    assert any(t is task for t in solver.tasks)
+    assert not getattr(task, "workshop_restore", None)
+    assert batch.save.called == (failure == "save")
+    solver.agent_arrange.assert_not_called()
+    solver.generate_product.assert_not_called()
+    for _ in range(3):
+        solver._resume_failed_tasks()
+        assert solver.find_next_task() is None
+    assert task.time == when
+    assert (
+        len(
+            [
+                r
+                for r in caplog.records
+                if r.levelname == "WARNING" and "原班" in r.getMessage()
+            ]
+        )
+        == 1
+    )
+    assert not any(r.levelname == "ERROR" for r in caplog.records)
+
+    solver.get_agent_from_room.side_effect = read
+    batch.save.return_value = True
+    solver.op_data.room_observations["factory"] = 1
+    solver._resume_failed_tasks()
+    solver.task = solver.find_next_task()
+    assert solver.task is task and task.time == when
+    solver.infra_main()
+    assert batch.crafts == ["蜜莓", "年", "空爆"]
+
+
+def test_order_becomes_due_while_reading_workshop_roster(batch, monkeypatch):
+    solver = interrupt_second_operator(batch, DeviceRecoveryError("加工时断线"))
+    first = solver.task
+    monkeypatch.setattr(scheduler_task, "datetime", batch.clock)
+    read = solver.get_agent_from_room.side_effect
+    order = SchedulerTask(
+        batch.clock.now(), {"room_1_1": ["但书"]}, TaskTypes.RUN_ORDER, "room_1_1"
+    )
+
+    def read_and_enqueue(room, *args, **kwargs):
+        solver.tasks.append(order)
+        return read(room, *args, **kwargs)
+
+    solver.get_agent_from_room.side_effect = read_and_enqueue
+    solver.agent_arrange.reset_mock()
+    solver.infra_main()
+    solver.agent_arrange.assert_not_called()
+    assert solver.find_next_task() is order
+    assert not getattr(first, "execution_failure", None)
+    assert first.workshop_restore
+    solver.generate_product.assert_not_called()
+
+
 def test_equal_task_objects_are_consumed_by_identity(batch):
     for task in batch.solver.tasks:
         task.time = batch.clock.now()
@@ -379,3 +658,45 @@ def test_growth_recipe_advance_queues_followup_after_confirmed_inventory(
     enqueue.assert_called_once_with(
         batch.solver.op_data, batch.solver.tasks, minimum_mood=0
     )
+
+
+def test_workshop_restart_keeps_new_assignment_and_changed_plan(batch):
+    solver = interrupt_second_operator(batch, DeviceRecoveryError("加工时断线"))
+    solver.op_data.plan["dormitory_1"][0] = "新排班"
+    assigned = solver.op_data.operators["年"]
+    assigned.current_room, assigned.current_index = "room_1_1", 0
+    solver.infra_main()
+    assert batch.arrangements[2:] == [{"factory": ["特克诺"]}]
+    assert (assigned.current_room, assigned.current_index) == ("room_1_1", 0)
+    assert solver.tasks == []
+    solver.generate_product.assert_not_called()
+
+
+def test_repeated_unreadable_workshop_does_not_replay_or_repeat_warning(batch, caplog):
+    solver = interrupt_second_operator(batch, DeviceRecoveryError("加工时断线"))
+    first = solver.task
+    solver.agent_arrange.reset_mock()
+    solver.get_agent_from_room.side_effect = lambda room: [
+        {"agent": "", "observed": False}
+    ]
+    for revision in range(2):
+        solver.op_data.room_observations = {"factory": revision}
+        solver._resume_failed_tasks()
+        solver.task = solver.find_next_task()
+        assert solver.task is first
+        solver.infra_main()
+        assert solver.find_next_task() is None
+        assert first.workshop_restore
+    solver.agent_arrange.assert_not_called()
+    solver.generate_product.assert_not_called()
+    assert (
+        len(
+            [
+                r
+                for r in caplog.records
+                if r.levelname == "WARNING" and "加工原班" in r.getMessage()
+            ]
+        )
+        == 1
+    )
+    assert not any(r.levelname == "ERROR" for r in caplog.records)

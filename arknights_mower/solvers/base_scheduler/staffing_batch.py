@@ -138,6 +138,11 @@ class StaffingBatchMixin:
         if getattr(self, "_product_batch_active", False):
             return False
         task = self.task
+        if getattr(task, "workshop_restore", None) and not getattr(
+            self, "_workshop_room_handoff", False
+        ):
+            self._protect_priority_tasks()
+            return self.tasks[0] is not task
         if self._unstarted_fia_charge(task, plan):
             # 复读心情或改为直接进房后，重算充能和原班恢复的完整预算。
             # 尚未提交的充能让行后仍需复核目标，不能标成已开始执行。
