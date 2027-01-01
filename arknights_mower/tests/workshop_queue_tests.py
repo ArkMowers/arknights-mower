@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from arknights_mower.tests.workshop_fixtures import isolate_workshop_inventory
 from arknights_mower.utils import (
     config,
     operation_timing,
@@ -17,6 +18,7 @@ from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 
 @pytest.fixture
 def queue(monkeypatch):
+    isolate_workshop_inventory(monkeypatch)
     monkeypatch.setattr(config, "conf", config.Conf())
     monkeypatch.setattr(operation_timing, "_work_durations", {})
     monkeypatch.setattr(operation_timing, "_dorm_durations", {})

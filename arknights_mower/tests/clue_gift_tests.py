@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from arknights_mower.solvers.base_scheduler import clue_room
 from arknights_mower.solvers.clue_gift import ClueGiftMixin, clue_card_number
 from arknights_mower.utils import rapidocr
 from arknights_mower.utils.csleep import MowerExit
@@ -279,7 +280,7 @@ def clue_workflow(gift_ui, monkeypatch):
     from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 
     monkeypatch.setattr(
-        "arknights_mower.solvers.base_schedule.save_exception", MagicMock()
+        "arknights_mower.solvers.base_scheduler.clue_room.save_exception", MagicMock()
     )
     ui, state = gift_ui
     solver = object.__new__(BaseSchedulerSolver)
@@ -527,16 +528,15 @@ def test_gift_failure_preserves_dispatched_clue_task(
 def test_clue_workflow_started_on_board_returns_to_room_before_board_credit(
     clue_workflow, leifeng, on_demand, monkeypatch
 ):
-    from arknights_mower.solvers import base_schedule
 
     solver, state = clue_workflow
     solver.leifeng_mode = leifeng
     solver._clue_credit_enabled.return_value = on_demand
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 2)
+    monkeypatch.setattr(clue_room, "get_server_weekday", lambda: 2)
     state.scene = Scene.INFRA_CONFIDENTIAL
     state.count = state.after_fast = 9
     failure = MagicMock()
-    monkeypatch.setattr(base_schedule, "save_exception", failure)
+    monkeypatch.setattr(clue_room, "save_exception", failure)
 
     solver.clue_new()
 

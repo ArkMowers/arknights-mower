@@ -10,6 +10,7 @@ import pytest
 
 from arknights_mower.solvers import base_schedule as base
 from arknights_mower.solvers.base_mixin import BaseMixin
+from arknights_mower.solvers.base_scheduler import clue_room
 from arknights_mower.tests import clue_credit_tests as credit
 from arknights_mower.tests import clue_gift_tests as gifts
 from arknights_mower.utils import log
@@ -33,9 +34,7 @@ def live(record):
     return log._build_log_record(record, record.getMessage())
 
 
-def test_real_clue_workflow_keeps_its_base_module_messages_in_clue_group(
-    clue_workflow, captured
-):
+def test_clue_room_keeps_workflow_messages_in_clue_group(clue_workflow, captured):
     instance, state = clue_workflow
     instance.leifeng_mode = True
     state.after_fast = 9
@@ -45,7 +44,7 @@ def test_real_clue_workflow_keeps_its_base_module_messages_in_clue_group(
     records = [
         record
         for record in captured.records
-        if record.pathname == base.__file__ and record.levelno >= logging.INFO
+        if record.pathname == clue_room.__file__ and record.levelno >= logging.INFO
     ]
     assert any(record.getMessage() == "基建：线索" for record in records)
     assert all(live(record)["group"] == "clue" for record in records)

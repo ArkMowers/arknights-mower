@@ -8,7 +8,8 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from arknights_mower.solvers import base_schedule, clue_credit
+from arknights_mower.solvers import clue_credit
+from arknights_mower.solvers.base_scheduler import clue_flow
 from arknights_mower.solvers.shop import CreditShop, CreditShopIncomplete
 from arknights_mower.tests.clue_credit_tests import (
     prepare_clue_dispatch,
@@ -53,7 +54,7 @@ def incomplete():
 def dispatch(shopping, monkeypatch):
     scheduler, shop, state = shopping
     clock = prepare_clue_dispatch(scheduler, state, monkeypatch)
-    monkeypatch.setattr(base_schedule, "CreditShop", CreditShop)
+    monkeypatch.setattr(clue_flow, "CreditShop", CreditShop)
     config.conf.clue_credit_on_demand = False
     scheduler.task = None
     scheduler.tasks = []

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import cv2
 import pytest
 
+from arknights_mower.solvers.base_scheduler import clue_room
 from arknights_mower.tests.clue_gift_tests import clue_workflow as clue_workflow
 from arknights_mower.tests.clue_gift_tests import frame
 from arknights_mower.tests.clue_gift_tests import gift_ui as gift_ui
@@ -242,7 +243,7 @@ def test_receipt_failure_keeps_work_until_room_observation(receive_workflow, kin
 def test_unreadable_card_template_keeps_original_failure(
     receive_workflow, tmp_path, monkeypatch, missing
 ):
-    from arknights_mower.solvers import base_schedule, clue_gift
+    from arknights_mower.solvers import clue_gift
 
     solver, state = receive_workflow
     previous_check = solver.last_clue = datetime.now() - timedelta(hours=2)
@@ -255,7 +256,7 @@ def test_unreadable_card_template_keeps_original_failure(
     with monkeypatch.context() as broken:
         broken.setattr(clue_gift, "loadres", lambda _: loadimg(str(template)))
         solver.infra_main()
-        (original_error,) = base_schedule.save_exception.call_args.args
+        (original_error,) = clue_room.save_exception.call_args.args
         assert isinstance(original_error, FileNotFoundError if missing else cv2.error)
         assert str(original_error) in task.execution_failure["reason"]
         assert task.execution_failure["snapshot"]["card"] is None

@@ -7,7 +7,7 @@ import pytest
 
 import arknights_mower.solvers.base_schedule as base_schedule
 from arknights_mower.solvers import local_operation_execution
-from arknights_mower.solvers.base_scheduler import maa_execution, maa_session
+from arknights_mower.solvers.base_scheduler import clue_flow, maa_execution, maa_session
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.recognize import Recognizer, Scene
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
@@ -364,7 +364,7 @@ def test_mall_credit_fight_keeps_existing_execution_guards(
 
 def test_run_clue_shop_conditional_execution(scheduler, monkeypatch):
     mock_shop = MagicMock()
-    monkeypatch.setattr(base_schedule, "CreditShop", mock_shop)
+    monkeypatch.setattr(clue_flow, "CreditShop", mock_shop)
     scheduler.scene_graph_navigation = MagicMock()
 
     # 1. enabled + mower -> runs CreditShop

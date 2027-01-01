@@ -4,6 +4,7 @@ import pytest
 
 from arknights_mower.solvers.base_scheduler import workshop_batch
 from arknights_mower.tests.workshop_batch_tests import batch as batch
+from arknights_mower.tests.workshop_fixtures import isolate_workshop_inventory
 from arknights_mower.tests.workshop_queue_tests import queue as queue
 from arknights_mower.utils import (
     config,
@@ -103,6 +104,7 @@ def test_project_advances_continue_until_both_operators_use_all_mood(
     batch, monkeypatch
 ):
     solver = batch.solver
+    isolate_workshop_inventory(monkeypatch)
     monkeypatch.setattr(config, "conf", config.Conf())
     monkeypatch.setattr(workshop_automation, "restore_if_no_plans", lambda: None)
     monkeypatch.setattr(scheduler_task, "datetime", batch.clock)
