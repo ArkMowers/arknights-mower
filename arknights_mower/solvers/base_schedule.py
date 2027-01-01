@@ -3551,7 +3551,7 @@ class BaseSchedulerSolver(
                     None,
                 )
                 if missing is None:
-                    return
+                    return occupants[0], occupants[1]
                 if missing != target:
                     clicks = 0
                 target, submitted = missing, None

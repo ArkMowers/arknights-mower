@@ -184,6 +184,17 @@ def test_no_affordable_replacement_retains_alternative_requirements(case):
     assert db.get_plan_by_id(plan["id"])["support_runtime"] is None
 
 
+def test_unknown_assistant_log_identifies_the_missing_observation(case, caplog):
+    case.options.update(
+        {"原协助": trainer("原协助", 30), "替代协助": trainer("替代协助", 30)}
+    )
+    case.mood("替代协助", 24)
+    plan = case.plan(dict(level=2, operator="原协助", efficiency=30), target=2)
+    runtime.prepare_plan_supports(case.solver, plan, 2)
+    assert "原协助（需要 11.85，心情未知）" in caplog.text
+    assert "当前阶段改用 替代协助" in caplog.text
+
+
 def test_unknown_replacements_use_one_scan_before_selecting(case):
     case.options.update(
         {"原协助": trainer("原协助", 100), "替代协助": trainer("替代协助", 30)}

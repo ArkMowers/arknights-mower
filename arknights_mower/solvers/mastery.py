@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from arknights_mower.data import agent_list
+from arknights_mower.solvers import mastery_support_state as support_state
 from arknights_mower.solvers.mastery_reader import (
     ARRANGING_RETRY_BUFFER,
     PROTECT_OPERATORS,
@@ -1393,15 +1394,16 @@ def _confirm_training_started(
                         recovery.mastery_swap_verify_only = True
                         support_pending = True
                         notes.append("已保留换人任务，后续实读后继续安排")
-                if has_planned_supports(plan) and not support_pending:
-                    from arknights_mower.solvers.mastery_support_state import (
-                        refresh_end,
-                    )
-
+                if not support_pending and (
+                    has_planned_supports(plan)
+                    or (arrange_support and not config.conf.assistant_follows_schedule)
+                ):
                     # 这条时间戳是「这位协助者这一次帮忙算到几点」，下一级用它算帮忙
                     # 满没满 5 小时（减半攒在上一级）；写不进去只影响下一级的减半估算。
                     try:
-                        recorded = refresh_end(plan, step_level, fresh_execute_time)
+                        recorded = support_state.refresh_end(
+                            plan, step_level, fresh_execute_time
+                        )
                     except Exception as e:
                         recorded = False
                         logger.warning(
@@ -1555,7 +1557,8 @@ def _arrange_support(solver, plan, step_level=None) -> Optional[str]:
 
             place_support(solver, plan, step_level, support_name)
         else:
-            solver.choose_train([support_name, "Current"])
+            slots = solver.choose_train([support_name, "Current"])
+            support_state.record_route_work(plan, step_level, slots)
         logger.debug(f"[mastery] 协助位判定 id={plan['id']} 结果=ok")
         return None
     except (MowerExit, DeviceRecoveryError):
@@ -1829,13 +1832,16 @@ def run_swap_support(solver):
         solver.back()
         return
     try:
-        support_slot, _, _, reliable = _read_slots_checked(solver)
+        support_slot, trainee, _, reliable = _read_slots_checked(solver)
     except (MowerExit, DeviceRecoveryError):
         raise
     except Exception as exc:
         raise TrainingObservationError("训练室驻员读取失败，保留换人任务") from exc
     if not reliable:
         raise TrainingObservationError("训练室驻员未确认，保留换人任务等待新实测")
+    support_state.record_route_work(
+        plan, step_level, (support_slot, trainee), panel.countdown
+    )
     if operator and reliable and support_slot not in (operator, swap_target):
         # 保护门（2026-08-17）：逻各斯/艾丽妮在协助位（非路线干员/减半对象）且
         # 剩余不足 5h+缓冲 → 不纠不换——她们本身是最优加成，路线干员+减半收益在这里
@@ -1898,7 +1904,7 @@ def run_swap_support(solver):
                     f"[mastery] 协助位补位 id={plan['id']} 期望={operator} 动作=补位"
                 )
                 try:
-                    solver.choose_train([operator, "Current"])
+                    slots = solver.choose_train([operator, "Current"])
                 except (MowerExit, DeviceRecoveryError):
                     raise
                 except Exception as e:
@@ -1920,6 +1926,7 @@ def run_swap_support(solver):
                     _schedule_collect_after_swap(solver, plan, tier=step_level)
                     solver.back()
                     return
+                support_state.record_route_work(plan, step_level, slots)
                 logger.debug(f"[mastery] 协助位补位 id={plan['id']} 结果=ok")
                 # 补位消耗时间 → 重读倒计时（铁律 1 动作前先读房），排阈值时刻换人任务
                 scene, panel = _read_swap_panel(solver, plan)
@@ -1928,6 +1935,7 @@ def run_swap_support(solver):
                     solver.back()
                     return
                 if panel is not None and panel.countdown is not None:
+                    support_state.refresh_end(plan, panel.mastery_tier, panel.countdown)
                     # 有换人目标 → 排阈值时刻任务（排了换人就不排收取，§5.2 等 SWAP
                     # 完成后重读再排）；专三/无减半目标 → 直接排收取
                     step_level = panel.mastery_tier if panel is not None else None
@@ -1947,7 +1955,7 @@ def run_swap_support(solver):
                 f"[mastery] 协助位纠错 id={plan['id']} 期望={operator} 动作=纠错"
             )
             try:
-                solver.choose_train([operator, "Current"])
+                slots = solver.choose_train([operator, "Current"])
             except (MowerExit, DeviceRecoveryError):
                 raise
             except Exception as e:
@@ -1962,6 +1970,7 @@ def run_swap_support(solver):
                     "训练室协助位纠错未完成，保留换人任务"
                 ) from e
             else:
+                support_state.record_route_work(plan, step_level, slots)
                 logger.debug(f"[mastery] 协助位补位/纠错 id={plan['id']} 结果=ok")
                 support_slot = operator
                 # 纠错消耗时间 → 重读倒计时（铁律 1 动作前先读房）
@@ -1974,6 +1983,7 @@ def run_swap_support(solver):
                     panel is not None and panel.countdown_state == "active"
                 )
                 step_level = panel.mastery_tier if panel is not None else None
+                support_state.refresh_end(plan, step_level, panel.countdown)
                 route = _get_plan_route(plan, step_level)
                 if route is None:
                     raise TrainingObservationError(
@@ -2052,7 +2062,7 @@ def _try_swap(solver, plan, swap_target, step_level=None) -> bool:
     from arknights_mower.utils.mastery_db import update_plan_status
 
     try:
-        solver.choose_train([swap_target, "Current"])
+        slots = solver.choose_train([swap_target, "Current"])
     except (MowerExit, DeviceRecoveryError):
         raise
     except Exception as e:
@@ -2063,6 +2073,7 @@ def _try_swap(solver, plan, swap_target, step_level=None) -> bool:
     if task is not None:
         task.mastery_collect_pending = True
         task.mastery_collect_level = step_level
+    support_state.record_route_work(plan, step_level, slots)
     try:
         saved = update_plan_status(plan["id"], "training", swap_frozen=1)
     except (MowerExit, DeviceRecoveryError):
@@ -2200,6 +2211,8 @@ def _schedule_collect_after_swap(solver, plan, tier=None):
     countdown = _read_countdown_with_retry(solver)
     if countdown is None:
         raise TrainingObservationError("换人后的训练倒计时未确认，保留收取规划")
+    if not has_planned_supports(plan):
+        support_state.refresh_end(plan, tier, countdown)
     _schedule_collect(solver, plan, countdown, tier=tier)
 
 

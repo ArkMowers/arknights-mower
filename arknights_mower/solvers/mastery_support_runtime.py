@@ -73,6 +73,9 @@ def _carried_halving(plan, level, occupants):
         and previous.get("working_since")
     ):
         return None
+    # 通用路线先确认两槽，再读换人后的倒计时。旧记录可能没有结束时间字段。
+    if "working_until" in previous and previous["working_until"] is None:
+        return None
     started = datetime.fromisoformat(previous["working_since"])
     ended = datetime.now()
     if previous.get("working_until"):
@@ -338,16 +341,19 @@ def _admit_or_replace(solver, plan, route, spec, carry, inputs):
                         support_mood_requirements(route, inherited=bool(carry))
                     ]
                     raise
-            if not support_mood_shortages(
-                solver.op_data, support_mood_requirements(route, inherited=bool(carry))
-            ):
+            shortages = support_mood_shortages(solver.op_data, waiting.required)
+            if not shortages:
                 return route
+            waiting = SupportMoodWait(waiting.required, shortages)
             selected = available()
     if selected is None:
         waiting.alternatives = [required for _, required in alternatives]
         raise waiting
+    reason = "心情未知" if None in waiting.shortages.values() else "心情不足"
     logger.info(
-        "专精协助干员心情不足或未知，当前阶段改用 %s，预计 %.2f 小时",
+        "专精协助干员%s，%s，当前阶段改用 %s，预计 %.2f 小时",
+        reason,
+        waiting.details,
         " → ".join(filter(None, (selected["operator"], selected.get("swap_target")))),
         selected["hours"],
     )

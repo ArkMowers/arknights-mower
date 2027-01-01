@@ -5,12 +5,14 @@ from datetime import datetime, timedelta
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.mastery_order import halving_successor
 from arknights_mower.utils.mastery_support import (
+    REDUCERS,
     SupportPlanError,
     decode_json,
     encode_supports,
     rate,
     stage_for,
 )
+from arknights_mower.utils.mastery_support_types import has_planned_supports
 
 
 def save_runtime(plan, runtime):
@@ -63,6 +65,58 @@ def record_work(plan, level, name, until=None):
     save_runtime(plan, route)
 
 
+def discard_route_work(plan):
+    """确认协助中断后，即使写库失败也不在本次调度中沿用旧出勤。"""
+    if plan.get("support_runtime") and not has_planned_supports(plan):
+        _save_work(plan, None)
+        plan["support_runtime"] = None
+
+
+def record_route_work(plan, level, occupants, until=None):
+    """通用路线只保存实读出勤，下一阶段仍从职业路线选人。"""
+    from arknights_mower.utils.mastery_support_data import has_halving_skill
+    from arknights_mower.utils.mastery_support_types import RosterUnavailableError
+
+    if (
+        type(level) is not int
+        or level not in (1, 2, 3)
+        or not isinstance(occupants, tuple)
+    ):
+        return
+    support, trainee = occupants
+    previous = decode_json(plan.get("support_runtime")) or {}
+    same_trainee = bool(trainee) and trainee == plan.get("char_name")
+    if (
+        until is not None
+        and same_trainee
+        and previous.get("level") == level
+        and "carry_from_skill" not in previous
+        and previous.get("working_operator") == support
+        and previous.get("working_since")
+    ):
+        refresh_end(plan, level, until)
+        return
+    try:
+        eligible = same_trainee and support in REDUCERS and has_halving_skill(support)
+    except RosterUnavailableError:
+        eligible = False
+    except Exception as exc:
+        logger.warning("无法确认专精协助干员的减半技能：%s", exc)
+        eligible = False
+    if not eligible:
+        discard_route_work(plan)
+        return
+    work = {
+        "level": level,
+        "working_operator": support,
+        "working_since": datetime.now().isoformat(),
+        "working_until": until.isoformat() if until else None,
+        "working_halves": True,
+    }
+    if not _save_work(plan, work):
+        discard_route_work(plan)
+
+
 def refresh_end(plan, level, end) -> bool:
     """Record when the current assistant's contribution runs until.
 
@@ -71,7 +125,16 @@ def refresh_end(plan, level, end) -> bool:
     halving estimate, so a failed write is reported back instead of raised: it must
     never be turned into a plan failure for a training that is running fine.
     """
-    route = stage_for(plan, level)
+    if has_planned_supports(plan):
+        route = stage_for(plan, level)
+    else:
+        route = decode_json(plan.get("support_runtime")) or {}
+        if (
+            route.get("level") != level
+            or "carry_from_skill" in route
+            or end <= datetime.now()
+        ):
+            return True
     if not (
         route
         and route.get("working_operator")
@@ -79,6 +142,10 @@ def refresh_end(plan, level, end) -> bool:
     ):
         return True
     route["working_until"] = end.isoformat()
+    return _save_work(plan, route)
+
+
+def _save_work(plan, route):
     from arknights_mower.utils.mastery_db import save_support_plan
 
     try:
