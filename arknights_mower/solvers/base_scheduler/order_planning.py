@@ -21,6 +21,8 @@ from arknights_mower.utils.scheduler_task import (
 )
 from arknights_mower.utils.task_presentation import facility_label
 
+DRONE_RESERVE_REACHED = object()
+
 # 失败原因随任务持久化，导航入口和旧存档的恢复判定使用相同文案。
 ORDER_PAGE_ENTRY_FAILURE = "未成功进入订单或制造详情界面"
 ORDER_ROOM_EXIT_FAILURE = "读单后未确认退出原贸易站，保留订单刷新任务"
@@ -522,15 +524,20 @@ class OrderPlanningMixin:
                 return False
             if startup and not self._startup_order_check_fits():
                 return False
-            is_run = self.drone(
+            result = self.drone(
                 adjust_0_room,
                 adjust_time=True,
                 **({"order_tasks": order_tasks} if startup else {}),
             )
+            if result is DRONE_RESERVE_REACHED:
+                # 启动检查统一返回地图，常规规划还要进房检查充能和用尽下班。
+                if not startup:
+                    self._return_after_order_countdown(adjust_0_room)
+                break
             adj_tasks = self._schedule_tasks(order_tasks)
             adj_count += 1
             logger.debug(f"第{adj_count}次循环结束")
-            if is_run is not None and not is_run:
+            if result is False:
                 return False
         return True
 

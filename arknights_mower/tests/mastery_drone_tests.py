@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from arknights_mower.solvers import base_schedule
+from arknights_mower.solvers.base_scheduler.order_planning import DRONE_RESERVE_REACHED
 from arknights_mower.tests.mastery_scheduling_fixtures import (
     clock as clock,  # noqa: E402
 )
@@ -114,7 +115,7 @@ def test_order_collision_summarizes_confirmed_acceleration(clock, caplog, deplet
 
     confirmed = 1 if depleted else 2
     latest = interim if depleted else actual
-    assert outcome is (False if depleted else None)
+    assert outcome is (DRONE_RESERVE_REACHED if depleted else None)
     assert solver.tap.call_count == 3 * confirmed
     assert order.time == latest and swap.time == at
     visible = [
@@ -125,7 +126,12 @@ def test_order_collision_summarizes_confirmed_acceleration(clock, caplog, deplet
         f"贸易站 B101：无人机加速后已重读订单 {confirmed} 次，最新跑单开始时间为 {latest:%H:%M:%S}",
     ]
     if depleted:
-        assert "贸易站 B101：当前有 20 架无人机，需保留 20 架，停止加速" in caplog.text
+        assert any(
+            record.levelname == "DEBUG"
+            and record.getMessage()
+            == "贸易站 B101：当前有 20 架无人机，未超过保留量 20 架，停止调整跑单时间"
+            for record in caplog.records
+        )
 
 
 def test_drone_exception_preserves_order_collision_tasks(clock):
