@@ -238,6 +238,7 @@ def test_restart_retries_omitted_logs_only_when_they_fit(tmp_path, monkeypatch, 
     assert "日志快照" in message
     assert logger.warning.call_args.kwargs["extra"]["log_group"] == ""
     assert not (archive / "logs.json").exists()
+    assert json.loads(manifest.read_bytes())["omitted_log_bytes"] > 0
     rows.assert_called_once()
     rows.reset_mock()
     restart().warning.assert_not_called()
@@ -251,6 +252,9 @@ def test_restart_retries_omitted_logs_only_when_they_fit(tmp_path, monkeypatch, 
     restart().warning.assert_not_called()
     rows.assert_called_once()
     assert len(json.loads((archive / "logs.json").read_bytes())) == 20
+    recovered = json.loads(manifest.read_bytes())
+    assert "omitted_log_bytes" not in recovered
+    assert recovered["truncated"]  # The earlier image omission still applies.
 
 
 def test_merged_archive_rechecks_log_size_for_the_new_window(tmp_path):

@@ -1034,7 +1034,10 @@ class ScreenshotStore:
                 return
             archive_event_times(event)
             event["truncated"] = True
-            if omitted_log_bytes is not None:
+            if omitted_log_bytes == 0:
+                # 日志补写成功后仍需保留可能由漏存截图产生的截断标记。
+                event.pop("omitted_log_bytes", None)
+            elif omitted_log_bytes is not None:
                 event["omitted_log_bytes"] = omitted_log_bytes
             contents = _encode_archive_event(event)
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
@@ -1368,8 +1371,13 @@ class ScreenshotStore:
                     os.replace(temporary, saved)
                     if self._archive_bytes is not None:
                         self._archive_bytes += len(contents) - previous_size
-                    if truncated:
+                    if omitted is not None:
+                        self._mark_archive_truncated_locked(
+                            archive_id, omitted_log_bytes=0
+                        )
+                    elif truncated:
                         self._mark_archive_truncated_locked(archive_id)
+                    if truncated:
                         self._archive_limit_warning(
                             f"报错归档的日志快照超过 {MAX_ARCHIVE_LOG_BYTES / 1024**2:g} MiB，已截断"
                         )
