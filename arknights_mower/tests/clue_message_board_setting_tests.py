@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from arknights_mower.solvers.base_scheduler import clue_room
 from arknights_mower.solvers.clue_credit import ClueCreditMixin
 from arknights_mower.tests.clue_credit_tests import shopping as shopping
 from arknights_mower.tests.clue_gift_tests import clue_workflow as clue_workflow
@@ -35,11 +36,10 @@ def test_information_board_defaults_on_and_preserves_saved_false():
 def test_clue_workflow_skips_disabled_board_and_keeps_later_steps(
     clue_workflow, monkeypatch, enabled, weekday
 ):
-    from arknights_mower.solvers import base_schedule
 
     solver, state = clue_workflow
     monkeypatch.setattr(config, "conf", Conf(clue_message_board_enable=enabled))
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: weekday)
+    monkeypatch.setattr(clue_room, "get_server_weekday", lambda: weekday)
     solver._clue_credit_enabled.return_value = enabled
     state.count = state.after_fast = 9
 

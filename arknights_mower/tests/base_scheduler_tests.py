@@ -14,6 +14,7 @@ from arknights_mower.solvers.base_mixin import (
 )
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 from arknights_mower.solvers.base_scheduler import (
+    clue_room,
     dorm_release,
     infra_cycle,
     infra_dispatch,
@@ -4235,7 +4236,7 @@ class TestClueProductCompleteWait(unittest.TestCase):
         solver._read_clue_gift_capacity = read_inventory
         solver.wait_product_complete = MagicMock(side_effect=mock_wait_product)
 
-        with patch.object(base_schedule, "save_exception") as save_exception:
+        with patch.object(clue_room, "save_exception") as save_exception:
             solver.clue_new()
 
         save_exception.assert_not_called()
@@ -4303,7 +4304,7 @@ class TestClueProductCompleteWait(unittest.TestCase):
         )
 
         with (
-            patch.object(base_schedule, "save_exception") as save_exception,
+            patch.object(clue_room, "save_exception") as save_exception,
             self.assertLogs(base_schedule.logger, "DEBUG") as captured,
         ):
             solver.clue_new()

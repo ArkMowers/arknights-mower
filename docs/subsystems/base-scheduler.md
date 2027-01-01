@@ -560,6 +560,9 @@ The [paused order admission decision](../../.agents/notes/implemented/bug-fix/20
 <a id="clue-collection-exchange"></a>
 
 ### 2.6 Clue Collection & Exchange
+
+[ClueRoomMixin](../../arknights_mower/solvers/base_scheduler/clue_room.py) handles Reception Room actions and tracks the Clue Party end time. [ClueFlowMixin](../../arknights_mower/solvers/base_scheduler/clue_flow.py) coordinates friend clue receipt, Access Records and Credit Shop continuations.
+
 - Directs operators stationed in the Reception Room to gather clues 1 through 7, receive clues from friends, and gift surplus clues.
 - Initiates 24-hour Clue Parties upon completing full clue sets and tracks active party state (`party_time`) to activate corresponding backup plans.
 

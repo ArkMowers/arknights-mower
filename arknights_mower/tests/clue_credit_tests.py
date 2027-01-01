@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule, clue_credit
+from arknights_mower.solvers.base_scheduler import clue_flow, clue_room
 from arknights_mower.solvers.shop import CreditShop
 from arknights_mower.utils import config, rapidocr, solver
 from arknights_mower.utils import datetime as server_datetime
@@ -56,7 +57,7 @@ def test_shop_admission_preserves_other_configurations(shopping, monkeypatch, op
     state.balance = 120
     state.products = [product()]
     shop = MagicMock()
-    monkeypatch.setattr(base_schedule, "CreditShop", shop)
+    monkeypatch.setattr(clue_flow, "CreditShop", shop)
     monkeypatch.setattr(clue_credit, "CreditShop", shop)
 
     scheduler._run_clue_shop()
@@ -301,7 +302,7 @@ def prepare_stuck_access_record_dispatch(scheduler, state, monkeypatch):
     scheduler.todo_task = True
     scheduler.collect_notification = True
     scheduler.handle_error = MagicMock()
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 0)
+    monkeypatch.setattr(clue_room, "get_server_weekday", lambda: 0)
     return clock, popup
 
 
@@ -900,7 +901,7 @@ def shopping(monkeypatch):
     shop.product_info = product_info
     shop.tap = tap
     shop.tap_element = confirm
-    monkeypatch.setattr(base_schedule, "CreditShop", lambda *_: shop)
+    monkeypatch.setattr(clue_flow, "CreditShop", lambda *_: shop)
     monkeypatch.setattr(clue_credit, "CreditShop", lambda *_: shop)
     scheduler = object.__new__(base_schedule.BaseSchedulerSolver)
     scheduler.daily_visit_friend = date.min
@@ -946,7 +947,7 @@ def party_shopping(shopping, monkeypatch):
         base_schedule, "get_server_time", server_datetime.get_server_time
     )
     monkeypatch.setattr(
-        base_schedule, "get_server_weekday", server_datetime.get_server_weekday
+        clue_room, "get_server_weekday", server_datetime.get_server_weekday
     )
     return shopping
 
@@ -1373,7 +1374,7 @@ def test_clue_workflow_resumes_from_access_record(
     for name, method in board_io.items():
         setattr(scheduler, name, method)
     scheduler._clue_credit_enabled = MagicMock(return_value=defer_credit)
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 0)
+    monkeypatch.setattr(clue_room, "get_server_weekday", lambda: 0)
     ui.record_stuck = stuck
     state.current = 60
 
@@ -1495,7 +1496,7 @@ def test_opened_settlement_failure_retains_dispatched_clue_task(
             state.scene = Scene.CLUE_ACCESS_RECORD
 
         scheduler.wait_product_complete.side_effect = show_record
-    monkeypatch.setattr(base_schedule, "get_server_weekday", lambda: 6)
+    monkeypatch.setattr(clue_room, "get_server_weekday", lambda: 6)
     task = SchedulerTask(time=clock.now() - timedelta(minutes=20), task_type=kind)
     original_time = task.time
     scheduler.task = task

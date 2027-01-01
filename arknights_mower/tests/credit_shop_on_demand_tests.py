@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from arknights_mower.solvers import base_schedule, clue_credit
+from arknights_mower.solvers.base_scheduler import clue_flow
 from arknights_mower.tests.credit_shop_priority_tests import product
 from arknights_mower.tests.credit_shop_priority_tests import shopping as shopping
 from arknights_mower.tests.credit_shop_value_tests import save_values
@@ -29,7 +30,7 @@ def on_demand_shopping(shopping, monkeypatch):
         lambda: state.now.astimezone(timezone(timedelta(hours=4))),
     )
     monkeypatch.setattr(clue_credit, "CreditShop", lambda *_: shop)
-    monkeypatch.setattr(base_schedule, "CreditShop", lambda *_: shop)
+    monkeypatch.setattr(clue_flow, "CreditShop", lambda *_: shop)
     scheduler = object.__new__(base_schedule.BaseSchedulerSolver)
     scheduler.daily_visit_friend = date.min
     scheduler.daily_visit_friend_attempt = clue_credit.get_server_time().date()
