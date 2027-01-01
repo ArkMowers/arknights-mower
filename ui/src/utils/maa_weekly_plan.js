@@ -108,7 +108,9 @@ export function splitStageInventoryLabel(label, stock = []) {
   const text = typeof label === 'string' ? label : ''
   const plain = () => ({ stageLabel: text, inventoryLabel: formatStageStock(stock) })
   if (!text.includes('库存')) return plain()
-  const parts = text.split(/[,，]/).map((part) => part.match(/^(.+?)[（(]库存[:：](\d+)[）)]$/))
+  const parts = text
+    .split(/[,，]/)
+    .map((part) => part.trim().match(/^(.+?)[（(]库存[:：](\d+)[）)]$/))
   if (parts.some((part) => !part)) return plain()
 
   const first = parts[0][1].trim()

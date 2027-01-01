@@ -179,8 +179,8 @@ describe('刷理智周计划双视图同步', () => {
     })
   })
 
-  it('多种活动材料的库存分别对应材料名，只显示一个库存前缀', () => {
-    const result = splitStageInventoryLabel('AT-9:固源岩(库存:10),装置(库存:0)')
+  it('多种活动材料忽略分隔符两侧空格，只显示一个库存前缀', () => {
+    const result = splitStageInventoryLabel(' AT-9:固源岩(库存:10) , 装置(库存:0) ')
     expect(result.stageLabel).toBe('AT-9')
     expect(result.inventoryLabel.replace(/\s+/g, ' ')).toBe('库存：固源岩 10 装置 0')
   })
