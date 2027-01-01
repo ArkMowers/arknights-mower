@@ -411,14 +411,22 @@ describe('周计划芯片按钮排序联动', () => {
     expect(axios.get.mock.calls[1][0]).toMatch(/\/stage\/orundum-efficiency$/)
     const [stage, ...rest] = editor.latestActivityOptions
     expect(rest).toEqual(options.slice(1))
-    editor.inventoryData = { stages: [stage], inventory: { 30012: 45 } }
-    const label = await renderToString(editor.renderStageOption(stage))
-    expect(label).toContain('UR-5:固源岩</span>')
-    expect(label).toContain('class="weekly-stage-stock">库存：12</span>')
-    expect(label.match(/库存/g)).toHaveLength(1)
-    expect(label).toContain(stage.efficiencyHint)
-    const tag = editor.renderStageTag(state.config.maa_weekly_plan.value[0])({ option: stage })
-    expect(tag.props['data-tip']).toBe('库存：12 · 搓玉 0.7 玉/理智')
+    const regular = editor.stageOptions.find((option) => option.value === '1-7')
+    const stages = [{ ...regular, materials: stage.materials }]
+    for (const count of [undefined, 45, 0]) {
+      editor.inventoryData = { stages, inventory: { 30012: count } }
+      const stock = `库存：${count ?? 12}`
+      const label = await renderToString(editor.renderStageOption(stage))
+      expect(label).toContain('UR-5:固源岩</span>')
+      expect(label).toContain(`class="weekly-stage-stock">${stock}</span>`)
+      expect(label.match(/库存/g)).toHaveLength(1)
+      expect(label).toContain(stage.efficiencyHint)
+      const tag = editor.renderStageTag(state.config.maa_weekly_plan.value[0])({ option: stage })
+      expect(tag.props['data-tip']).toBe(`${stock} · 搓玉 0.7 玉/理智`)
+      const other = await renderToString(editor.renderStageOption(regular))
+      if (count === undefined) expect(other).not.toContain('库存')
+      else expect(other).toContain(stock)
+    }
     expect(JSON.stringify(state.config.maa_weekly_plan.value)).toBe(selected)
     app.unmount()
   })

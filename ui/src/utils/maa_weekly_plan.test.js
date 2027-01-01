@@ -184,4 +184,12 @@ describe('刷理智周计划双视图同步', () => {
     expect(result.stageLabel).toBe('AT-9')
     expect(result.inventoryLabel.replace(/\s+/g, ' ')).toBe('库存：固源岩 10 装置 0')
   })
+
+  it('按材料匹配共享库存，只有缺少数量的材料才沿用活动标签', () => {
+    const result = splitStageInventoryLabel('AT-9:固源岩(库存:10),装置(库存:2)', [
+      { name: '装置', count: 0 },
+      { name: '固源岩' }
+    ])
+    expect(result.inventoryLabel.replace(/\s+/g, ' ')).toBe('库存：固源岩 10 装置 0')
+  })
 })

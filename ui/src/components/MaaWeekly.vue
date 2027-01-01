@@ -23,7 +23,6 @@ import {
   buildStageOptions,
   createStageOption,
   formatStageLabel,
-  formatStageStock,
   isStageAvailableOnWeekday,
   promoteChipStageOrder,
   reorderWeeklyPlanStages,
@@ -210,9 +209,7 @@ const stageDrops = computed(() => {
   for (const option of [annihilation, ...stages, ...latestActivityOptions.value]) {
     const materials = (option?.materials ?? []).filter((item) => item?.name)
     if (typeof option?.value !== 'string' || !materials.length) continue
-    const stock = formatStageStock(
-      materials.map(({ id, name }) => ({ name, count: inventory[id] }))
-    )
+    const stock = materials.map(({ id, name }) => ({ name, count: inventory[id] }))
     const icons = materials.slice(0, /^PR-/.test(option.value) ? 2 : 1).map((item) => item.name)
     drops.set(option.value, { icons, stock })
   }
@@ -224,7 +221,7 @@ function stageIcons(stage) {
 }
 
 function stageStock(stage) {
-  return stageDrops.value.get(stage)?.stock ?? ''
+  return stageDrops.value.get(stage)?.stock ?? []
 }
 
 function stageIconNodes(stage) {

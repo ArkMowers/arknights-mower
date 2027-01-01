@@ -39,7 +39,7 @@ const props = defineProps({
   },
   stageStock: {
     type: Function,
-    default: () => ''
+    default: () => []
   },
   renderStageOption: Function,
   filterStageByAvailability: {
@@ -200,7 +200,7 @@ async function applyStageOrder() {
     <div class="table-editor-toolbar">
       <n-select
         v-model:value="stageToAdd"
-        class="stage-row-input"
+        class="stage-row-input task-field-control"
         filterable
         tag
         clearable

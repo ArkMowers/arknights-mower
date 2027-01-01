@@ -47,7 +47,7 @@ describe('周计划表格开放日显示', () => {
   it('常驻关的库存紧随名称显示，保留已有的勾选', async () => {
     const html = await renderToString(
       createSSRApp(MaaWeeklyTable, {
-        stageStock: (stage) => (stage === 'AP-5' ? '库存：0' : '')
+        stageStock: (stage) => (stage === 'AP-5' ? [{ name: '采购凭证', count: 0 }] : [])
       })
     )
     expect(html).toMatch(/>红票<\/span>[^]*?class="stage-inventory"[^>]*>库存：0<\/span>/)
@@ -68,6 +68,20 @@ describe('周计划表格开放日显示', () => {
     expect(html).toContain('>库存：28</span>')
     expect(html).not.toContain('(库存:')
     expect(html).toContain('>搓玉 0.7 玉/理智</span>')
+  })
+
+  it('同种材料刷新后，活动关和常驻关的库存及提示保持一致', async () => {
+    const html = await renderToString(
+      createSSRApp(MaaWeeklyTable, {
+        latestActivityOptions: [{ value: 'UR-5', label: 'UR-5:固源岩(库存:12)' }],
+        stageStock: (stage) =>
+          ['UR-5', '1-7'].includes(stage) ? [{ name: '固源岩', count: 45 }] : []
+      })
+    )
+    expect(html.match(/>库存：45<\/span>/g)).toHaveLength(2)
+    expect(html).toContain('data-tip="UR-5:固源岩 · 库存：45"')
+    expect(html).toContain('data-tip="1-7 · 库存：45"')
+    expect(html).not.toContain('库存：12')
   })
 
   it.each([true, false])('过滤为 %s 时占位、样式和编辑状态一致', async (enabled) => {

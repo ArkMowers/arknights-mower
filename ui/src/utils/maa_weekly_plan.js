@@ -104,21 +104,23 @@ export function createStageOption(label, runner) {
 }
 
 // 活动关卡把每种材料的库存写在名称后面，多种材料用逗号分隔。
-export function splitStageInventoryLabel(label, stock = '') {
+export function splitStageInventoryLabel(label, stock = []) {
   const text = typeof label === 'string' ? label : ''
-  const plain = { stageLabel: text, inventoryLabel: stock }
-  if (!text.includes('库存')) return plain
+  const plain = () => ({ stageLabel: text, inventoryLabel: formatStageStock(stock) })
+  if (!text.includes('库存')) return plain()
   const parts = text.split(/[,，]/).map((part) => part.match(/^(.+?)[（(]库存[:：](\d+)[）)]$/))
-  if (parts.some((part) => !part)) return plain
+  if (parts.some((part) => !part)) return plain()
 
-  const drops = parts.map(([, name, count]) => ({ name: name.trim(), count: Number(count) }))
-  let stageLabel = drops[0].name
-  if (drops.length > 1) {
-    const separator = stageLabel.search(/[:：]/)
-    if (separator < 0) return plain
-    drops[0].name = stageLabel.slice(separator + 1).trim()
-    stageLabel = stageLabel.slice(0, separator)
-  }
+  const first = parts[0][1].trim()
+  const separator = first.search(/[:：]/)
+  if (parts.length > 1 && separator < 0) return plain()
+  const stageLabel = parts.length > 1 ? first.slice(0, separator) : first
+  // 刷新库存不会重读活动关卡。共享库存缺少某种材料时，才沿用标签中的数量。
+  const drops = parts.map(([, label, previous], index) => {
+    const name = (index === 0 ? first.slice(separator + 1) : label).trim()
+    const count = stock.find((item) => item.name === name)?.count
+    return { name, count: Number.isFinite(count) ? count : Number(previous) }
+  })
   return { stageLabel, inventoryLabel: formatStageStock(drops) }
 }
 
