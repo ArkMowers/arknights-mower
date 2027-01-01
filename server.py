@@ -2819,39 +2819,46 @@ def _start_mower(
     from arknights_mower.utils import crash_recovery
     from arknights_mower.utils.instance_supervisor import task_intent
 
+    def declined(reason):
+        log = logger.debug if recovery_state is not None else logger.info
+        log("本次未启动任务，%s", reason)
+        return False
+
     automatic = automatic or recovery_state is not None
     if automatic and crash_recovery.cancelled():
-        return False
+        return declined("已取消自动启动")
 
     if recovery_state is not None and not crash_recovery.status().get("automatic"):
-        return False
+        return declined("自动恢复已停止")
 
-    if shutdown.closing or _update_blocks_task_start():
-        return False
+    if shutdown.closing:
+        return declined("Mower 正在退出")
+    if _update_blocks_task_start():
+        return declined("Mower 正在更新")
 
     with maa_maintenance_lock:
-        if (
-            shutdown.closing
-            or _update_blocks_task_start()
-            or _mumu_maintenance_active()
-        ):
-            return False
+        if shutdown.closing:
+            return declined("Mower 正在退出")
+        if _update_blocks_task_start():
+            return declined("Mower 正在更新")
+        if _mumu_maintenance_active():
+            return declined("MuMu 模拟器正在维护")
         if automatic and crash_recovery.cancelled():
-            return False
+            return declined("已取消自动启动")
         if recovery_state is not None and not crash_recovery.status().get("automatic"):
-            return False
+            return declined("自动恢复已停止")
         if preparation_serial is not None and not _valid_preparation_serial(
             preparation_serial
         ):
-            return False
-        if (
-            mower_thread
-            and mower_thread.is_alive()
-            or _job_running(maa_update_job)
-            or _job_running(maa_resource_update_job)
-            or resource_update.running()
-        ):
-            return False
+            return declined("临时整备授权与当前设备不符")
+        if mower_thread and mower_thread.is_alive():
+            return declined("已有工作线程在运行")
+        if _job_running(maa_update_job):
+            return declined("MAA 正在更新")
+        if _job_running(maa_resource_update_job):
+            return declined("MAA 资源正在更新")
+        if resource_update.running():
+            return declined("Mower 资源正在更新")
         if start_type != "2":
             start_type = crash_recovery.pending_start_type() or start_type
         current_recovery = crash_recovery.status()
@@ -2862,7 +2869,7 @@ def _start_mower(
         ):
             if automatic:
                 if not crash_recovery.status().get("automatic"):
-                    return False
+                    return declined("自动恢复已停止")
             else:
                 crash_recovery.request_resume(start_type)
                 task_intent(True)

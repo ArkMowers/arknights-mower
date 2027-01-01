@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
-from typing import Callable, NamedTuple
+from typing import Callable, Literal, NamedTuple
 
 import numpy as np
 
@@ -964,21 +964,41 @@ class ScreenshotStore:
         return None
 
     def _ensure_archive_capacity_locked(
-        self, additional: int, protected_id: str, *, image=False, temporary_bytes=None
+        self,
+        additional: int,
+        protected_id: str,
+        *,
+        kind: Literal["manifest", "image", "logs"] = "manifest",
+        temporary_bytes=None,
     ):
         destination = self.folder / "errors" / protected_id
+        image = kind == "image"
         reserve = ARCHIVE_METADATA_RESERVE if image else 0
         peak_additional = additional if temporary_bytes is None else temporary_bytes
         current = self._archive_size(destination)
         limit = self.archive_limit_mb() * 1024**2
-        # 单条计入临时文件峰值。即使清空其他归档也容不下净增量时，保留旧档。
-        if current + peak_additional + reserve > MAX_ARCHIVE_BYTES or (
-            limit and current + additional > limit
-        ):
-            self._mark_archive_truncated_locked(protected_id)
+
+        def reject(*, single=False):
+            self._mark_archive_truncated_locked(
+                protected_id,
+                omitted_log_bytes=peak_additional if kind == "logs" else None,
+            )
+            reason = (
+                f"单条归档上限为 {MAX_ARCHIVE_BYTES / 1024**2:g} MiB"
+                if single
+                else f"报错归档总容量上限为 {limit / 1024**2:g} MiB"
+            )
+            item = {"manifest": "归档清单", "image": "截图", "logs": "日志快照"}[kind]
+            self._archive_limit_warning(f"{reason}，本次未保存{item}")
             return False
+
+        # 单条计入临时文件峰值。即使清空其他归档也容不下净增量时，保留旧档。
+        if current + peak_additional + reserve > MAX_ARCHIVE_BYTES:
+            return reject(single=True)
         if not limit:
             return True
+        if current + additional > limit:
+            return reject()
         candidates = ()
         if self._archive_bytes is None or self._archive_bytes + additional > limit:
             # 外部可能已释放空间，删除前按现存文件重新核算。
@@ -990,8 +1010,7 @@ class ScreenshotStore:
             if pending and (self._archive_bytes or self._threads):
                 initial = _encode_archive_event(pending)
                 if current + additional + len(initial) > limit:
-                    pending["truncated"] = True
-                    return False
+                    return reject()
         if self._archive_bytes + additional <= limit:
             return True
         for _, _, archive_id in candidates:
@@ -1000,10 +1019,9 @@ class ScreenshotStore:
             self._delete_error_archive_locked(archive_id, require_manifest=False)
             if self._archive_bytes + additional <= limit:
                 return True
-        self._mark_archive_truncated_locked(protected_id)
-        return False
+        return reject()
 
-    def _mark_archive_truncated_locked(self, archive_id):
+    def _mark_archive_truncated_locked(self, archive_id, *, omitted_log_bytes=None):
         manifest = self.folder / "errors" / archive_id / "event.json"
         if not manifest.exists():
             pending = self._pending_event_locked(archive_id)
@@ -1012,10 +1030,15 @@ class ScreenshotStore:
             return
         try:
             event = read_archive_event(manifest)
-            if event.get("truncated"):
+            if event.get("truncated") and omitted_log_bytes is None:
                 return
             archive_event_times(event)
             event["truncated"] = True
+            if omitted_log_bytes == 0:
+                # 日志补写成功后仍需保留可能由漏存截图产生的截断标记。
+                event.pop("omitted_log_bytes", None)
+            elif omitted_log_bytes is not None:
+                event["omitted_log_bytes"] = omitted_log_bytes
             contents = _encode_archive_event(event)
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
             # 无效清单保持原样，继续处理同一帧的其他归档。
@@ -1039,12 +1062,13 @@ class ScreenshotStore:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def _archive_limit_warning(self):
+    def _archive_limit_warning(self, message):
         now = time.monotonic()
         if now - self._last_archive_limit_log >= ARCHIVE_LIMIT_WARNING_INTERVAL:
             self._last_archive_limit_log = now
             self.logger.warning(
-                "报错归档达到单条容量或总容量上限，部分新截图或日志未保存"
+                f"{message}。任务可继续执行",
+                extra={"log_group": "", "log_parent": None},
             )
 
     def _archive_frame(self, frame: Screenshot) -> bool:
@@ -1085,9 +1109,8 @@ class ScreenshotStore:
                             archived = True
                             continue
                         if not self._ensure_archive_capacity_locked(
-                            frame.size, archive_id, image=True
+                            frame.size, archive_id, kind="image"
                         ):
-                            self._archive_limit_warning()
                             continue
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         temporary = destination.with_suffix(destination.suffix + ".tmp")
@@ -1121,9 +1144,8 @@ class ScreenshotStore:
                 return
             size = source.stat().st_size
             if not self._ensure_archive_capacity_locked(
-                size, destination.parent.name, image=True
+                size, destination.parent.name, kind="image"
             ):
-                self._archive_limit_warning()
                 return
             temporary = destination.with_suffix(destination.suffix + ".tmp")
             try:
@@ -1195,6 +1217,7 @@ class ScreenshotStore:
                         continue
                     if increment and exists:
                         event["error_count"] = int(event.get("error_count", 1)) + 1
+                        event.pop("omitted_log_bytes", None)
                         _, last_error = archive_event_times(event)
                         event["last_error_ns"] = max(last_error, end)
                         old_logs = destination / "logs.json"
@@ -1210,7 +1233,6 @@ class ScreenshotStore:
                         archive_id,
                         temporary_bytes=len(contents),
                     ):
-                        self._archive_limit_warning()
                         if not exists:
                             self._delete_error_archive_locked(
                                 archive_id, require_manifest=False
@@ -1294,6 +1316,14 @@ class ScreenshotStore:
         try:
             event = read_archive_event(destination / "event.json")
             timestamp, last_error = archive_event_times(event)
+            # 在归档线程复核空间，避免启动时反复读取仍然放不下的日志。
+            omitted = event.get("omitted_log_bytes")
+            if type(omitted) is int and 0 < omitted <= MAX_ARCHIVE_LOG_BYTES:
+                limit = self.archive_limit_mb() * 1024**2 or MAX_ARCHIVE_BYTES
+                if self._archive_size(destination) + omitted > min(
+                    limit, MAX_ARCHIVE_BYTES
+                ):
+                    return
             start = datetime.fromtimestamp((timestamp - _ERROR_WINDOW_NS) / 10**9)
             end = datetime.fromtimestamp((last_error + _ERROR_WINDOW_NS) / 10**9)
             rows = _log_rows(
@@ -1327,9 +1357,9 @@ class ScreenshotStore:
                 if not self._ensure_archive_capacity_locked(
                     max(0, len(contents) - previous_size),
                     archive_id,
+                    kind="logs",
                     temporary_bytes=len(contents),
                 ):
-                    self._archive_limit_warning()
                     return
                 temporary = destination / "logs.json.tmp"
                 try:
@@ -1341,9 +1371,16 @@ class ScreenshotStore:
                     os.replace(temporary, saved)
                     if self._archive_bytes is not None:
                         self._archive_bytes += len(contents) - previous_size
-                    if truncated:
+                    if omitted is not None:
+                        self._mark_archive_truncated_locked(
+                            archive_id, omitted_log_bytes=0
+                        )
+                    elif truncated:
                         self._mark_archive_truncated_locked(archive_id)
-                        self._archive_limit_warning()
+                    if truncated:
+                        self._archive_limit_warning(
+                            f"报错归档的日志快照超过 {MAX_ARCHIVE_LOG_BYTES / 1024**2:g} MiB，已截断"
+                        )
                 finally:
                     temporary.unlink(missing_ok=True)
         except (
