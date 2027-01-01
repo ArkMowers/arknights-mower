@@ -37,6 +37,11 @@ const props = defineProps({
     type: Function,
     default: () => []
   },
+  stageStock: {
+    type: Function,
+    default: () => []
+  },
+  renderStageOption: Function,
   filterStageByAvailability: {
     type: Boolean,
     default: true
@@ -71,11 +76,18 @@ const availableStageOptions = computed(() =>
     props.latestActivityOptions,
     maa_weekly_plan.value,
     manuallyAddedOptions.value
-  ).map((option) => ({
-    ...option,
-    ...splitStageInventoryLabel(option.label),
-    label: option.efficiencyHint ? `${option.label} · ${option.efficiencyHint}` : option.label
-  }))
+  ).map((option) => {
+    const { stageLabel, inventoryLabel } = splitStageInventoryLabel(
+      option.label,
+      props.stageStock(option.value)
+    )
+    return {
+      ...option,
+      stageLabel,
+      inventoryLabel,
+      summary: [stageLabel, inventoryLabel, option.efficiencyHint].filter(Boolean).join(' · ')
+    }
+  })
 )
 
 const sortableStageOptions = computed({
@@ -188,12 +200,15 @@ async function applyStageOrder() {
     <div class="table-editor-toolbar">
       <n-select
         v-model:value="stageToAdd"
-        class="stage-row-input"
+        class="stage-row-input task-field-control"
         filterable
         tag
         clearable
         placeholder="输入关卡并回车，添加表格行"
         :options="sortableStageOptions"
+        :render-label="renderStageOption"
+        :menu-props="{ class: 'weekly-stage-menu' }"
+        :virtual-scroll="false"
         :on-create="createTableStage"
         @update:value="addStageRow"
       />
@@ -249,16 +264,16 @@ async function applyStageOrder() {
                     selectedDayCount(option.value) > 0 &&
                     selectedDayCount(option.value) < selectableDays(option.value).length
                   "
-                  :aria-label="`全选 ${option.label}`"
+                  :aria-label="`全选 ${option.summary}`"
                   @update:checked="toggleStageForAllDays(option.value)"
                 />
               </td>
               <td class="stage-column">
-                <div class="stage-label" :data-tip="option.label">
+                <div class="stage-label" :data-tip="option.summary">
                   <button
                     type="button"
                     class="stage-drag-handle"
-                    :aria-label="`拖动调整 ${option.label} 的优先级`"
+                    :aria-label="`拖动调整 ${option.summary} 的优先级`"
                     data-tip="拖动调整上下顺序"
                   >
                     ⋮⋮
@@ -295,7 +310,7 @@ async function applyStageOrder() {
                 :selected="isSelected(option.value, weekday)"
                 :unavailable="isUnavailable(option.value, weekday)"
                 :disabled="!canToggle(option.value, weekday)"
-                :label="`${weekday}${isSelected(option.value, weekday) ? '取消' : '选择'}${option.label}`"
+                :label="`${weekday}${isSelected(option.value, weekday) ? '取消' : '选择'}${option.summary}`"
                 @toggle="toggleStage(option.value, weekday)"
               >
                 打
@@ -332,8 +347,7 @@ async function applyStageOrder() {
 
 .task-table-wrap {
   max-height: 520px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: auto;
   border-radius: calc(10px * var(--mower-corner-scale));
   corner-shape: var(--mower-corner-shape);
   box-shadow:
@@ -343,7 +357,7 @@ async function applyStageOrder() {
 
 .task-table {
   width: 100%;
-  min-width: 0;
+  min-width: 344px;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
@@ -462,9 +476,12 @@ th.stage-column {
   display: block;
 }
 
-.stage-inventory {
-  white-space: nowrap;
+.stage-inventory,
+.stage-efficiency {
+  color: var(--mower-supporting-ink);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
+  word-break: keep-all;
 }
 
 .stage-drag-handle {
@@ -512,13 +529,50 @@ th.stage-column {
   .task-table-wrap {
     max-height: 420px;
   }
+}
 
+@container weekly-plan (max-width: 560px) {
   .select-all-column {
-    width: 40px;
+    width: 36px;
   }
 
   .stage-column {
-    width: 36%;
+    width: 144px;
+  }
+
+  .day-column {
+    white-space: nowrap;
+  }
+
+  .today-dot {
+    display: block;
+    margin: 0 auto;
+  }
+
+  .stage-label {
+    display: grid;
+    grid-template-columns: 26px 32px minmax(0, 1fr);
+    gap: 0 3px;
+    padding-right: 4px;
+  }
+
+  .stage-drag-handle {
+    grid-row: 1 / 3;
+    width: 26px;
+    min-width: 26px;
+  }
+
+  .stage-name {
+    display: contents;
+  }
+
+  .stage-name-main {
+    word-break: keep-all;
+  }
+
+  .stage-inventory,
+  .stage-efficiency {
+    grid-column: 2 / -1;
   }
 }
 </style>

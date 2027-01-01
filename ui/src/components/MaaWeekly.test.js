@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   editor: null,
   planSelectors: null,
   tableProps: null,
+  showInventory: null,
   applyChips: null,
   showTable: null
 }))
@@ -64,11 +65,12 @@ vi.mock('@/configuration/TaskPanel.vue', () => ({
 vi.mock('./MowerInputNumber.vue', () => ({ default: defineComponent(() => () => h('div')) }))
 vi.mock('./MaaStageInventory.vue', () => ({
   default: defineComponent({
-    emits: ['chip-limits-applied'],
+    emits: ['chip-limits-applied', 'stage-options'],
     setup(_, { emit }) {
       let parent = getCurrentInstance().parent
       while (parent && !parent.type.__file?.endsWith('/MaaWeekly.vue')) parent = parent.parent
       state.editor = parent
+      state.showInventory = (data) => emit('stage-options', data)
       state.applyChips = () => emit('chip-limits-applied')
       return () => h('button', { onClick: state.applyChips }, '一键芯片上限')
     }
@@ -342,10 +344,59 @@ describe('周计划芯片按钮排序联动', () => {
     ])
   })
 
+  it('下拉选项和标签提示随库存刷新，已选标签、关卡代号和计划保持不变', async () => {
+    state.config.stage_plan_runner.value = 'maa'
+    const selected = JSON.stringify(state.config.maa_weekly_plan.value)
+    const app = createSSRApp(MaaWeekly)
+    app.provide('mobile', false)
+    await renderToString(app)
+    const editor = state.editor.setupState
+    const stages = [
+      { value: 'CE-6', materials: [{ id: '4001', name: '龙门币' }] },
+      { value: 'AP-5', materials: [{ id: '4006', name: '采购凭证' }] },
+      {
+        value: 'PR-A-1',
+        materials: [
+          { id: 3231, name: '重装芯片' },
+          { id: '3261', name: '医疗芯片' }
+        ]
+      }
+    ]
+    const option = (value) => editor.stageOptions.find((item) => item.value === value)
+    async function menu(value) {
+      const html = await renderToString(editor.renderStageOption(option(value)))
+      return html.replace(/\s+/g, ' ')
+    }
+    expect(await menu('CE-6')).not.toContain('库存')
+    state.showInventory({ stages, inventory: { 4001: 12345678, 4003: 320, 4006: 0, 3231: 6 } })
+    expect(await menu('CE-6')).toContain('龙门币 (CE)')
+    expect(await menu('CE-6')).toContain('库存：12,345,678')
+    expect(await menu('Annihilation')).toContain('库存：320')
+    expect(await menu('AP-5')).toContain('库存：0')
+    expect(await menu('PR-A-1')).toContain('库存：重装 6 医疗 —')
+    expect(await menu('')).not.toContain('库存')
+    state.showInventory({ stages, inventory: { 3231: 3, 3261: 12 } })
+    expect(await menu('CE-6')).not.toContain('库存')
+    expect(await menu('PR-A-1')).toContain('库存：重装 3 医疗 12')
+    const tag = editor.renderStageTag(state.config.maa_weekly_plan.value[0])({
+      option: option('PR-A-1')
+    })
+    expect(tag.props['data-tip'].replace(/\s+/g, ' ')).toBe('库存：重装 3 医疗 12')
+    const tagHtml = await renderToString(tag)
+    expect(tagHtml.match(/weekly-stage-icon/g)).toHaveLength(2)
+    expect(tagHtml).toContain('医疗重装1')
+    expect(tagHtml.replace(/<[^>]+>/g, '')).not.toContain('库存')
+    expect(JSON.stringify(state.config.maa_weekly_plan.value)).toBe(selected)
+  })
+
   it('搓玉提示只标注开放且效率为正的活动关，保留库存和计划', async () => {
     const selected = JSON.stringify(state.config.maa_weekly_plan.value)
     const options = [
-      { value: 'UR-5', label: 'UR-5:固源岩(库存:12)', materials: [{ id: '30012' }] },
+      {
+        value: 'UR-5',
+        label: 'UR-5:固源岩(库存:12)',
+        materials: [{ id: '30012', name: '固源岩' }]
+      },
       { value: 'UR-6', label: 'UR-6' },
       { value: 'XS-5', label: 'XS-5（预载）', preloaded: true }
     ]
@@ -360,9 +411,22 @@ describe('周计划芯片按钮排序联动', () => {
     expect(axios.get.mock.calls[1][0]).toMatch(/\/stage\/orundum-efficiency$/)
     const [stage, ...rest] = editor.latestActivityOptions
     expect(rest).toEqual(options.slice(1))
-    const label = editor.renderStageOption(stage).children
-    expect(label).toContain(options[0].label)
-    expect(label.at(-1).children).toBe(stage.efficiencyHint)
+    const regular = editor.stageOptions.find((option) => option.value === '1-7')
+    const stages = [{ ...regular, materials: stage.materials }]
+    for (const count of [undefined, 45, 0]) {
+      editor.inventoryData = { stages, inventory: { 30012: count } }
+      const stock = `库存：${count ?? 12}`
+      const label = await renderToString(editor.renderStageOption(stage))
+      expect(label).toContain('UR-5:固源岩</span>')
+      expect(label).toContain(`class="weekly-stage-stock">${stock}</span>`)
+      expect(label.match(/库存/g)).toHaveLength(1)
+      expect(label).toContain(stage.efficiencyHint)
+      const tag = editor.renderStageTag(state.config.maa_weekly_plan.value[0])({ option: stage })
+      expect(tag.props['data-tip']).toBe(`${stock} · 搓玉 0.7 玉/理智`)
+      const other = await renderToString(editor.renderStageOption(regular))
+      if (count === undefined) expect(other).not.toContain('库存')
+      else expect(other).toContain(stock)
+    }
     expect(JSON.stringify(state.config.maa_weekly_plan.value)).toBe(selected)
     app.unmount()
   })

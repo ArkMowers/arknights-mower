@@ -93,6 +93,7 @@ async function renderInventory(onChipLimitsApplied, props = {}) {
     html,
     preview: html.split('今日执行预览')[1],
     execution: html.split('实际执行')[1],
+    refreshInventory: setup.refreshInventory,
     applyChipLimits: setup.applyChipLimits
   }
 }
@@ -144,6 +145,25 @@ beforeEach(() => {
 })
 
 describe('库存选关生效状态', () => {
+  it('未启用规则时也向周计划提供当前掉落和刷新后的库存', async () => {
+    const onStageOptions = vi.fn()
+    const { refreshInventory } = await renderInventory(undefined, { onStageOptions })
+    expect(onStageOptions).toHaveBeenCalledWith({
+      stages: stages.map((value) => ({ value, label: value })),
+      inventory
+    })
+    const updated = {
+      stages: [{ value: 'AP-5', materials: [{ id: '4006', name: '采购凭证' }] }],
+      inventory: { 4006: 0 }
+    }
+    axios.get
+      .mockResolvedValueOnce({ data: { success: true } })
+      .mockResolvedValueOnce({ data: updated })
+    await refreshInventory()
+    expect(onStageOptions).toHaveBeenLastCalledWith(updated)
+    expect(axios.get).toHaveBeenCalledTimes(3)
+  })
+
   it('无需悬停即可读取比例分数的计算方式和不参与原因', async () => {
     state.config.maa_stage_ratio_rules[0].members[1].ratio = 0
     const { html } = await renderInventory()

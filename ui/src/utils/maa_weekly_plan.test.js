@@ -5,6 +5,7 @@ import {
   buildTableStageOptions,
   createStageOption,
   CHIP_STAGES,
+  formatStageStock,
   getGameWeekdayIndex,
   isStageAvailableOnWeekday,
   mergeTableStageOrder,
@@ -16,6 +17,16 @@ import {
 } from './maa_weekly_plan.js'
 
 describe('刷理智周计划双视图同步', () => {
+  it('技能书分卷显示库存，缺失数量与零库存分开显示', () => {
+    expect(formatStageStock([{ name: '技巧概要·卷2' }])).toBe('')
+    const stock = formatStageStock([
+      { name: '技巧概要·卷3', count: 1032 },
+      { name: '技巧概要·卷2' },
+      { name: '技巧概要·卷1', count: 0 }
+    ])
+    expect(stock.replace(/\s+/g, ' ')).toBe('库存：卷3 1,032 卷2 — 卷1 0')
+  })
+
   it.each([
     ['CE', 'CE-6', '龙门币'],
     ['LS', 'LS-6', '经验书'],
@@ -153,18 +164,32 @@ describe('刷理智周计划双视图同步', () => {
     expect(plan[1].stage).toEqual(['ACT-9', 'CUSTOM-1'])
   })
 
-  it('将活动关卡名称和库存拆分为固定的两行', () => {
+  it('活动关卡拆出库存，保留材料和预载标记，与常驻关共用冒号和数字格式', () => {
     expect(splitStageInventoryLabel('SR-6:褐素纤维(库存:100)')).toEqual({
       stageLabel: 'SR-6:褐素纤维',
-      inventoryLabel: '(库存:100)'
+      inventoryLabel: '库存：100'
     })
-    expect(splitStageInventoryLabel('SR-6:褐素纤维（库存：100）')).toEqual({
-      stageLabel: 'SR-6:褐素纤维',
-      inventoryLabel: '（库存：100）'
+    expect(splitStageInventoryLabel('SR-6（预载）:褐素纤维（库存：1200）')).toEqual({
+      stageLabel: 'SR-6（预载）:褐素纤维',
+      inventoryLabel: '库存：1,200'
     })
     expect(splitStageInventoryLabel('当期剿灭')).toEqual({
       stageLabel: '当期剿灭',
       inventoryLabel: ''
     })
+  })
+
+  it('多种活动材料忽略分隔符两侧空格，只显示一个库存前缀', () => {
+    const result = splitStageInventoryLabel(' AT-9:固源岩(库存:10) , 装置(库存:0) ')
+    expect(result.stageLabel).toBe('AT-9')
+    expect(result.inventoryLabel.replace(/\s+/g, ' ')).toBe('库存：固源岩 10 装置 0')
+  })
+
+  it('按材料匹配共享库存，只有缺少数量的材料才沿用活动标签', () => {
+    const result = splitStageInventoryLabel('AT-9:固源岩(库存:10),装置(库存:2)', [
+      { name: '装置', count: 0 },
+      { name: '固源岩' }
+    ])
+    expect(result.inventoryLabel.replace(/\s+/g, ' ')).toBe('库存：固源岩 10 装置 0')
   })
 })

@@ -142,13 +142,14 @@ export function useTaskPageScroll({ scroller }) {
     }
     editing = field
     realign = () => {
+      // 触屏点按时，ResizeObserver 的首次通知可能早于输入框获焦。尺寸变化时才检查焦点。
+      if (element.clientWidth === width && element.clientHeight === height) {
+        if (Math.abs(element.scrollTop - position) > 1) release()
+        return
+      }
       const focus = element.ownerDocument.activeElement
       if (!field.contains(focus)) {
         release()
-        return
-      }
-      if (element.clientWidth === width && element.clientHeight === height) {
-        if (Math.abs(element.scrollTop - position) > 1) release()
         return
       }
       width = element.clientWidth

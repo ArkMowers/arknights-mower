@@ -103,16 +103,39 @@ export function createStageOption(label, runner) {
   }
 }
 
-export function splitStageInventoryLabel(label) {
+// 活动关卡把每种材料的库存写在名称后面，多种材料用逗号分隔。
+export function splitStageInventoryLabel(label, stock = []) {
   const text = typeof label === 'string' ? label : ''
-  const match = text.match(/^(.*?)([（(]库存[:：][^）)]*[）)])$/)
-  if (!match) {
-    return { stageLabel: text, inventoryLabel: '' }
-  }
-  return {
-    stageLabel: match[1].trimEnd(),
-    inventoryLabel: match[2]
-  }
+  const plain = () => ({ stageLabel: text, inventoryLabel: formatStageStock(stock) })
+  if (!text.includes('库存')) return plain()
+  const parts = text
+    .split(/[,，]/)
+    .map((part) => part.trim().match(/^(.+?)[（(]库存[:：](\d+)[）)]$/))
+  if (parts.some((part) => !part)) return plain()
+
+  const first = parts[0][1].trim()
+  const separator = first.search(/[:：]/)
+  if (parts.length > 1 && separator < 0) return plain()
+  const stageLabel = parts.length > 1 ? first.slice(0, separator) : first
+  // 刷新库存不会重读活动关卡。共享库存缺少某种材料时，才沿用标签中的数量。
+  const drops = parts.map(([, label, previous], index) => {
+    const name = (index === 0 ? first.slice(separator + 1) : label).trim()
+    const count = stock.find((item) => item.name === name)?.count
+    return { name, count: Number.isFinite(count) ? count : Number(previous) }
+  })
+  return { stageLabel, inventoryLabel: formatStageStock(drops) }
+}
+
+// 多种掉落分别标明材料，芯片的掉落顺序可能与关卡名中的职业顺序不同。
+export function formatStageStock(materials) {
+  if (!materials.some(({ count }) => Number.isFinite(count))) return ''
+  const parts = materials.map(({ name, count }) => {
+    const quantity = Number.isFinite(count) ? count.toLocaleString('zh-CN') : '—'
+    if (materials.length === 1) return quantity
+    const label = name.replace(/芯片组?$|作战记录$|^技巧概要·/, '')
+    return `${label}\u00a0${quantity}`
+  })
+  return `库存：${parts.join('\u3000')}`
 }
 
 function normalizeOption(option) {
@@ -153,7 +176,7 @@ export function buildStageOptions(latestActivityOptions = [], runner) {
       const [prefix] = value.split('-')
       const code = runner === 'maa' && supplyPresets[prefix] === value ? prefix : value
       const label = STAGE_DISPLAY_NAMES[value]
-      return { label: code ? `${label} (${code})` : label, value }
+      return { label: code && code !== label ? `${label} (${code})` : label, value }
     })
   ])
 }
