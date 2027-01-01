@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -1123,6 +1124,7 @@ class MaaInitializeCallbackTests(unittest.TestCase):
             )
             with (
                 patch.object(base_schedule.config, "conf", conf),
+                patch.object(maa_session, "battle_inventory_active", Event()),
                 patch.dict(maa_session.os.environ, {"MOWER_ANDROID": "0"}),
                 patch.object(sys, "path", list(sys.path)),
                 patch.object(maa_session.requests, "get", return_value=response),
