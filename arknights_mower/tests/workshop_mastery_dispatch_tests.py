@@ -334,3 +334,27 @@ def test_confirmed_materials_retain_training_admission_checks(
     crafting.run()
     assert upgrades(crafting) == []
     assert record.get_inventory_counts()["技巧概要·卷3"] == 2
+
+
+def test_confirmed_product_with_failed_stock_update_reports_sync_failure(
+    crafting, monkeypatch
+):
+    stock = {"技巧概要·卷3": 0, "技巧概要·卷2": 30, "固源岩": 8}
+    record.save_inventory_counts(stock)
+    update = MagicMock(side_effect=RuntimeError("模拟库存写入失败"))
+    monkeypatch.setattr(workshop_execution, "apply_workshop_inventory", update)
+    assert crafting.run() is False
+    update.assert_called_once()
+    assert record.get_inventory_counts() == {"固源岩": 8}
+    assert record.get_inventory_counts(list(stock), for_display=True) == stock
+    crafting.notify.assert_called_once()
+    assert crafting.notify.call_args.kwargs["subject"] == "加工库存同步失败"
+    assert "未能确认" not in crafting.notify.call_args.args[0]
+    assert upgrades(crafting) == []
+    assert (
+        sum(
+            c.args[0] == (1920 * 0.88, 1080 * 0.88)
+            for c in crafting.solver.tap.call_args_list
+        )
+        == 1
+    )

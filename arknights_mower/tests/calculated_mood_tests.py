@@ -1566,13 +1566,10 @@ def test_unrecognized_occupied_facility_keeps_rate_and_scheduling_mood_unknown(
     assert data.mood_model.moods["伊内丝"] == 12
 
 
-@pytest.mark.parametrize("readback", [22, None])
-@pytest.mark.parametrize("save_ok", [True, False])
-def test_real_workshop_batch_persists_conservative_budget_until_normal_observation(
-    solver, monkeypatch, readback, save_ok
-):
+@pytest.fixture
+def workshop_batch(solver, monkeypatch):
     from arknights_mower.solvers.base_scheduler import workshop_execution
-    from arknights_mower.utils import workshop_automation, workshop_mood
+    from arknights_mower.utils import workshop_automation
     from arknights_mower.utils.config.conf import RIICPart, WorkShopItem
     from arknights_mower.utils.operators import Operator
     from arknights_mower.utils.scene import Scene
@@ -1616,7 +1613,7 @@ def test_real_workshop_batch_persists_conservative_budget_until_normal_observati
     solver.item_list = lambda: [("固源岩", ((10, 10), (20, 20)), True)]
     solver.item_valid = lambda: True
     solver.sleep = MagicMock()
-    stock = {"固源岩": 0, "源岩": 109}
+    stock = {"固源岩": 0, "源岩": 109, "龙门币": 500}
     monkeypatch.setattr(workshop_execution, "get_inventory_counts", lambda: dict(stock))
     monkeypatch.setattr(
         workshop_execution,
@@ -1629,8 +1626,20 @@ def test_real_workshop_batch_persists_conservative_budget_until_normal_observati
         workshop_execution, "invalidate_workshop_inventory", MagicMock()
     )
     monkeypatch.setattr(workshop_execution, "send_message", MagicMock())
-    errors = MagicMock()
-    monkeypatch.setattr(workshop_execution, "save_exception", errors)
+    monkeypatch.setattr(workshop_execution, "save_exception", MagicMock())
+    solver.get_agent_from_room = MagicMock()
+    return data, snapshot, stock
+
+
+@pytest.mark.parametrize("readback", [22, None])
+@pytest.mark.parametrize("save_ok", [True, False])
+def test_real_workshop_batch_persists_conservative_budget_until_normal_observation(
+    solver, monkeypatch, workshop_batch, readback, save_ok
+):
+    from arknights_mower.solvers.base_scheduler import workshop_execution
+    from arknights_mower.utils import workshop_mood
+
+    data, snapshot, stock = workshop_batch
     saved = []
 
     def persist():
@@ -1643,7 +1652,6 @@ def test_real_workshop_batch_persists_conservative_budget_until_normal_observati
     costs = MagicMock(wraps=workshop_mood.operator_mood_rules)
     monkeypatch.setattr(workshop_mood, "operator_mood_rules", costs)
 
-    solver.get_agent_from_room = MagicMock()
     solver.generate_product("泥岩", snapshot=snapshot)
     produce = (1920 * 0.88, 1080 * 0.88)
     submissions = [
@@ -1659,7 +1667,7 @@ def test_real_workshop_batch_persists_conservative_budget_until_normal_observati
         solver.get_agent_from_room.assert_not_called()
         data.mood_model.event.assert_not_called()
         return
-    errors.assert_not_called()
+    workshop_execution.save_exception.assert_not_called()
     data.mood_model.event.assert_called_once()
     assert data.mood_model.event.call_args.args[1] == {"泥岩": -6}
     assert len(data.mood_model.events) == 1
@@ -1679,6 +1687,81 @@ def test_real_workshop_batch_persists_conservative_budget_until_normal_observati
     else:
         assert data.calculated_mood("泥岩", NOW) == 22
         assert data.operators["泥岩"].mood == 22
+
+
+@pytest.mark.parametrize("failure", ["before", "after", "save_false", "event"])
+def test_real_workshop_batch_mood_failure_preserves_confirmed_inventory(
+    solver, monkeypatch, workshop_batch, caplog, failure
+):
+    from arknights_mower.solvers.base_scheduler import workshop_execution
+
+    data, snapshot, stock = workshop_batch
+    saved = []
+    error = RuntimeError("模拟心情写入失败")
+
+    def persist():
+        if failure == "before" or (saved and failure == "after"):
+            raise error
+        if saved and failure == "save_false":
+            return False
+        saved.append(pickle.dumps(data.mood_model))
+        return True
+
+    def fail_during_event(model, event_id, changes):
+        model.pending_events.pop(event_id)
+        model.moods["泥岩"] += changes["泥岩"]
+        raise error
+
+    caplog.set_level(logging.DEBUG, logger="arknights_mower.utils.log")
+    monkeypatch.setattr(workshop_execution, "save_current_state", persist)
+    with monkeypatch.context() as patch:
+        if failure == "event":
+            patch.setattr(CalculatedMood, "event", fail_during_event)
+        solver.generate_product("泥岩", snapshot=snapshot)
+
+    produce = (1920 * 0.88, 1080 * 0.88)
+    submissions = [c for c in solver.tap.call_args_list if c.args[0] == produce]
+    workshop_execution.invalidate_workshop_inventory.assert_not_called()
+    workshop_execution.send_message.assert_not_called()
+    workshop_execution.save_exception.assert_not_called()
+    warnings = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "心情" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "泥岩" in warnings[0].getMessage()
+    assert not warnings[0].exc_info
+    if failure != "save_false":
+        assert any(
+            r.levelno == logging.DEBUG and r.exc_info and r.exc_info[1] is error
+            for r in caplog.records
+        )
+    if failure == "before":
+        assert not submissions
+        assert not data.mood_model.pending_events
+        assert data.calculated_mood("泥岩", NOW) == 24
+        assert stock == {"固源岩": 0, "源岩": 109, "龙门币": 500}
+        return
+
+    assert len(submissions) == 1
+    assert stock == {"固源岩": 3, "源岩": 100, "龙门币": 200}
+    if failure == "event":
+        assert data.calculated_mood("泥岩", NOW) is None
+        assert data.calculated_mood("伊内丝", NOW) == 12
+        data.update_detail("泥岩", 22, "factory", 0, True)
+        assert data.calculated_mood("泥岩", NOW) == 22
+    else:
+        assert data.calculated_mood("泥岩", NOW) == 18
+    assert len(saved) == 1
+    restored = pickle.loads(saved[0]).restore()
+    assert "泥岩" not in restored.moods
+    (event_id,) = restored.pending_events
+    read_at = NOW + timedelta(seconds=1)
+    assert restored.observe("泥岩", 22, read_at)
+    assert not restored.pending_events
+    assert not restored.event(event_id, {"泥岩": -6}, read_at + timedelta(seconds=1))
+    assert restored.moods["泥岩"] == 22
 
 
 def test_training_entry_stops_old_work_rate_and_departure_uses_new_room_rate(
