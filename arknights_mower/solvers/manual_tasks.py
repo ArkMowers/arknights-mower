@@ -201,6 +201,8 @@ def _daily_steps(conf):
 
 def run_manual_task(scheduler, task):
     """每个单项只运行一次；组合任务在设备恢复或依赖等待后保留未执行项。"""
+    # 设备中断后重新派发时沿用剩余步骤，单次派发的时限从本轮起算。
+    task.__dict__.pop("manual_deadline", None)
     if not hasattr(task, "manual_steps"):
         task.manual_steps = (
             _daily_steps(config.conf)

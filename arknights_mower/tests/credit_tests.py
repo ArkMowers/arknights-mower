@@ -96,6 +96,44 @@ def test_visit_does_not_restart_game_again_after_return_to_loading(
     visit.device.tap.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("deadline", "exit_seconds", "exits", "focus_checks", "elapsed"),
+    [
+        (1.25, 0, 0, 1, 1),
+        (4, 0, 0, 1, 1),
+        (4.5, 1, 1, 1, 4.5),
+        (5, 0.5, 1, 2, 4.5),
+    ],
+)
+def test_visit_loading_restart_respects_observation_deadline(
+    visit, monkeypatch, deadline, exit_seconds, exits, focus_checks, elapsed
+):
+    seconds = 0
+
+    def advance(delay):
+        nonlocal seconds
+        seconds += delay
+
+    conf = Conf()
+    conf.waiting_scene.LOADING = (1, 1)
+    monkeypatch.setattr(config, "conf", conf)
+    monkeypatch.setattr(solver, "time", Mock(monotonic=lambda: seconds))
+    monkeypatch.setattr(solver, "csleep", advance)
+    visit.device.exit.side_effect = lambda: advance(exit_seconds)
+    visit.recog.get_scene.side_effect = lambda: (
+        Scene.FRIEND_VISITING
+        if visit.recog.check_current_focus.call_count == 2
+        else Scene.LOADING
+    )
+    visit.recog.find.side_effect = lambda res, *_: res == "clue_next_black"
+    with visit.observation_deadline(deadline):
+        assert visit.run() is (focus_checks == 2)
+    assert seconds == elapsed
+    assert visit.device.exit.call_count == exits
+    assert visit.recog.check_current_focus.call_count == focus_checks
+    visit.device.tap.assert_not_called()
+
+
 def test_stalled_navigation_respects_outer_deadline_and_next_visit_can_finish(
     visit, monkeypatch, caplog
 ):

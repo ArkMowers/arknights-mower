@@ -258,7 +258,7 @@ def test_exact_fifteen_minute_boundary_does_not_rebuild_ordinary_queue(scheduler
     assert len(tasks) == 2
 
 
-@pytest.mark.parametrize("elapsed", [900, 901])
+@pytest.mark.parametrize("elapsed", [900, 901, 86401])
 def test_device_recovery_resumes_only_unfinished_daily_steps(
     scheduler, monkeypatch, elapsed
 ):
@@ -282,7 +282,9 @@ def test_device_recovery_resumes_only_unfinished_daily_steps(
     )
     start = clock.now() - timedelta(seconds=1)
     daily = SchedulerTask(start, task_type=TaskTypes.DAILY)
-    later = SchedulerTask(start + timedelta(hours=1), task_type=TaskTypes.SHIFT_ON)
+    later = SchedulerTask(
+        start + timedelta(seconds=elapsed, hours=1), task_type=TaskTypes.SHIFT_ON
+    )
     solver.tasks = [daily, later]
     reader, reward = Mock(), Mock()
     monkeypatch.setattr(report, "ReportSolver", reader)

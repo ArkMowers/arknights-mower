@@ -243,8 +243,10 @@ class BaseSolver:
         self.recog.check_current_focus()
 
     def restart_game(self):
+        self._observation_remaining()
         self.recog.__dict__.pop("_network_wait_episode", None)
         self.device.exit()
+        self._observation_remaining()
         self.device.launch()
         self.recog.update()
 
@@ -1088,14 +1090,21 @@ class BaseSolver:
                 self.sleep(interval)
                 if self.scene() != scene:
                     return True
-        self._observation_remaining()
+        remaining = self._observation_remaining()
         logger.warning("相同场景等待超时")
         if not restart_on_timeout:
             return False
+        # 退出后需等三秒再确认游戏前台。剩余时间不足时不启动这次重进。
+        restart_delay = 3
+        if remaining is not None and remaining <= restart_delay:
+            raise ObservationTimeout("剩余观察时间不足以重新进入游戏")
         claim_scene_restart()
         self.recog.__dict__.pop("_network_wait_episode", None)
         self.device.exit()
-        csleep(3)
+        if remaining is None:
+            csleep(restart_delay)
+        else:
+            self.sleep(restart_delay)
         self.check_current_focus()
         return False
 
