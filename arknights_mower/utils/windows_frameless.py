@@ -47,10 +47,10 @@ _SWP_FRAMECHANGED = 0x0020
 _MONITOR_DEFAULTTONEAREST = 2
 _MONITOR_DEFAULTTONULL = 0
 
-# Minimum visible part of a restored window, in logical pixels, before a saved
-# top-left is accepted. Below this the window could not be grabbed reliably.
+# Minimum visible width of the draggable title bar, in logical pixels, before
+# a saved top-left is accepted. Below this the title bar could not be grabbed
+# reliably; its full height must also stay inside the monitor work area.
 _MIN_RESTORED_VISIBLE_WIDTH = 96
-_MIN_RESTORED_VISIBLE_HEIGHT = 48
 
 _WINDOWS_FRAMELESS_ERROR = "pywebview WinForms window is not available"
 
@@ -424,16 +424,15 @@ def _install_hook(
             system_metric(sm_cysizeframe) + system_metric(sm_cxpaddedborder),
         )
 
-    def restored_position(
-        width: int, height: int, scale: float
-    ) -> tuple[int, int] | None:
+    def restored_position(width: int, scale: float) -> tuple[int, int] | None:
         """Top-left remembered from the last session, or None when unusable.
 
         The stored point is in physical desktop pixels and may be negative on
         multi-monitor layouts. It is accepted only when the draggable part of
-        the custom title bar still overlaps a connected monitor's work area,
-        so a removed display, a taskbar or a changed desktop falls back to the
-        centred default instead of opening the window out of reach.
+        the custom title bar stays fully inside a connected monitor's work
+        area vertically and keeps enough width visible, so a removed display,
+        a taskbar or a changed desktop falls back to the centred default
+        instead of opening the window out of reach.
         """
         try:
             from arknights_mower.utils.config.gui import load_window_position
@@ -449,11 +448,12 @@ def _install_hook(
         # lets the user grab the window again. The work area excludes the
         # taskbar, and the full title bar height must stay visible so the
         # strip cannot sit above the screen while the frame below still shows.
+        titlebar_height = round(DESKTOP_WINDOW_TITLEBAR_HEIGHT * scale)
         titlebar = _RECT(
             left + round(DESKTOP_WINDOW_SIDEBAR_CONTROL_WIDTH * scale),
             top,
             left + width - round(DESKTOP_WINDOW_CONTROLS_WIDTH * scale),
-            top + round(DESKTOP_WINDOW_TITLEBAR_HEIGHT * scale),
+            top + titlebar_height,
         )
         monitor = user32.MonitorFromRect(ctypes.byref(titlebar), _MONITOR_DEFAULTTONULL)
         if not monitor:
@@ -464,18 +464,14 @@ def _install_hook(
         visible_width = min(titlebar.right, info.rcWork.right) - max(
             titlebar.left, info.rcWork.left
         )
-        visible_height = min(titlebar.bottom, info.rcWork.bottom) - max(
-            titlebar.top, info.rcWork.top
-        )
         required_width = min(
             titlebar.right - titlebar.left,
             round(_MIN_RESTORED_VISIBLE_WIDTH * scale),
         )
-        required_height = min(
-            titlebar.bottom - titlebar.top,
-            round(_MIN_RESTORED_VISIBLE_HEIGHT * scale),
+        titlebar_inside = (
+            titlebar.top >= info.rcWork.top and titlebar.bottom <= info.rcWork.bottom
         )
-        if visible_width < required_width or visible_height < required_height:
+        if not titlebar_inside or visible_width < required_width:
             return None
         return left, top
 
@@ -739,7 +735,7 @@ def _install_hook(
         original_rect.top
         + (original_rect.bottom - original_rect.top - target_height) // 2
     )
-    saved_position = restored_position(target_width, target_height, scale)
+    saved_position = restored_position(target_width, scale)
     if saved_position is not None:
         target_left, target_top = saved_position
         last_saved_position = saved_position
