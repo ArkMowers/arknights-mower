@@ -3,6 +3,7 @@ import { tipProps } from '@/utils/hoverTips'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import WarningOutline from '@vicons/ionicons5/es/WarningOutline'
+import { useGameDay } from '@/composables/gameWeekday'
 import { useConfigStore } from '@/stores/config'
 import { useGuiStore } from '@/stores/gui'
 import { configurationTasks, taskGroups } from './catalog'
@@ -22,6 +23,7 @@ const props = defineProps({
 const emit = defineEmits(['select'])
 const config = useConfigStore()
 const gui = useGuiStore()
+const { time: gameTime } = useGameDay()
 
 // 分组和任务按 gui.yml 中保存的顺序排列，没有保存时按默认顺序。
 const groups = computed(() =>
@@ -35,7 +37,10 @@ const groups = computed(() =>
         state,
         issue,
         off: state.switchable && !state.enabled,
-        description: issue || taskSummary(config, task.id) || taskTiming(config, task.id).cadence
+        description:
+          issue ||
+          taskSummary(config, task.id, gameTime.value) ||
+          taskTiming(config, task.id).cadence
       }
     })
   }))

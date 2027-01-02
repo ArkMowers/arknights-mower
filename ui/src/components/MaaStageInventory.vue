@@ -62,7 +62,9 @@ const activityRatioSuggestion = computed(() =>
 const limitStageToAdd = ref(null)
 const activePlanLabel = computed(() => maa_weekly_plan_active.value || '当前方案')
 
-const currentWeekdayIndex = computed(() => getGameWeekdayIndex())
+const currentWeekdayIndex = computed(() =>
+  getGameWeekdayIndex(props.gameDate ? new Date(props.gameDate) : undefined)
+)
 
 const currentWeekday = computed(() => WEEKDAYS[currentWeekdayIndex.value])
 const currentPlanStages = computed(() => {
