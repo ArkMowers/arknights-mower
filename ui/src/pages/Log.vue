@@ -523,21 +523,22 @@ function stacked_screenshot_fit(container) {
   return width > 0 ? Math.round(width / screenshot_aspect) : 0
 }
 
-function fit_mobile_screenshot(fit, availableHeight) {
-  const taskHeight = task_table_visible.value ? PANE_MIN_HEIGHT + resizer_height.value : 0
-  return Math.min(fit, Math.max(PANE_MIN_HEIGHT, Math.floor(availableHeight - taskHeight)))
-}
-
 function clamp_stacked_screenshot(value, paneHeight, bottomReserve, fit) {
+  const minimum = Math.min(PANE_MIN_HEIGHT, fit || Infinity)
+  if (mobile.value && fit) {
+    const taskHeight = task_table_visible.value ? PANE_MIN_HEIGHT + resizer_height.value : 0
+    const available = Math.floor(paneHeight - bottomReserve - taskHeight)
+    const preferred = value === null ? fit : Math.min(SCREENSHOT_MAX_HEIGHT, Math.round(value))
+    return Math.max(minimum, Math.min(preferred, fit, available))
+  }
   const bounded = clampScreenshotHeight(
-    value,
+    value ?? 270,
     paneHeight,
     bottomReserve,
     fit || Infinity,
     resizer_height.value
   )
-  const minimum = Math.min(PANE_MIN_HEIGHT, fit || Infinity)
-  return uses_saved_order.value ? Math.max(minimum, bounded) : bounded
+  return Math.max(minimum, bounded)
 }
 
 function clamp_stacked_task(value, availableHeight, bottomReserve) {
@@ -562,14 +563,12 @@ function apply_log_layout() {
   container.style.setProperty('--log-min-h', `${logHeight}px`)
   let screenshotTrack = 0
   if (has_screenshot.value) {
-    const fit = stacked_screenshot_fit(container)
-    const fitMobile = mobile.value && mobile_screenshot_height === null && fit > 0
-    const preferred = mobile.value
-      ? (mobile_screenshot_height ?? 270)
-      : (layout_preference.screenshot_height ?? 270)
-    const height = fitMobile
-      ? fit_mobile_screenshot(fit, paneHeight - bottomReserve - fixedHeight)
-      : clamp_stacked_screenshot(preferred, paneHeight, bottomReserve + fixedHeight, fit)
+    const height = clamp_stacked_screenshot(
+      mobile.value ? mobile_screenshot_height : layout_preference.screenshot_height,
+      paneHeight,
+      bottomReserve + fixedHeight,
+      stacked_screenshot_fit(container)
+    )
     screenshotTrack = height + resizer_height.value
     container.style.setProperty('--log-sc-h', `${height}px`)
   } else {
@@ -885,7 +884,10 @@ watch(
       if (!height) return
       const handle = log_layout.value?.querySelector('.log-resizer-task')
       queueRevealAnimations = [
-        table.animate([{ height: '0px' }, { height: `${height}px` }], STARTUP_REVEAL),
+        table.animate(
+          [{ height: '0px', minHeight: '0px' }, { height: `${height}px` }],
+          STARTUP_REVEAL
+        ),
         handle?.animate?.([{ height: '0px' }, { height: `${RESIZER_HEIGHT}px` }], STARTUP_REVEAL)
       ]
     })
@@ -2400,7 +2402,6 @@ async function db_delete(keys) {
 
 @keyframes reveal-log-queue {
   from {
-    min-height: 0;
     opacity: 0.72;
   }
 }

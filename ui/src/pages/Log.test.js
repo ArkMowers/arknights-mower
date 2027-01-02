@@ -1214,6 +1214,33 @@ describe('log page', () => {
     })
   })
 
+  it.each([
+    [220, 90],
+    [538, 335]
+  ])(
+    'keeps the mobile preview visible when dragging without tasks in a %spx pane',
+    async (height, expected) => {
+      state.mobile.value = true
+      const { find } = mountWorkspace()
+      const page = app._instance.setupState
+      const pane = find((target) => target.props['aria-label'] === '运行日志')
+      pane.clientWidth = 740
+      pane.getBoundingClientRect = () => ({ top: 0, bottom: height, height })
+      pane.querySelector = (selector) =>
+        selector === '.log-screenshot' ? { getBoundingClientRect: () => ({ top: 0 }) } : null
+      await publishScreenshot('blob:http://latest', 16 / 9)
+      const listeners = new Map()
+      document.addEventListener.mockImplementation((name, handler) => listeners.set(name, handler))
+      state.client.post.mockResolvedValue({})
+      page.resize_log_pane(resizePointer({ y: expected }), 'screenshot')
+      listeners.get('pointermove')({ clientY: expected + 2 })
+      listeners.get('pointerup')()
+      expect(state.client.post).toHaveBeenCalledExactlyOnceWith('/ui-state/log-layout', {
+        screenshot_height: expected
+      })
+    }
+  )
+
   it('keeps each task in one row with an independent time cell and ordered facilities', async () => {
     state.mower.refs.task_list.value = [
       {
@@ -1913,9 +1940,14 @@ describe('log page', () => {
     expect(all().some((target) => target.text === label)).toBe(true)
   })
 
-  it.each([false, true])(
-    'opens the first task queue at its saved height with mobile=%s',
-    async (mobile) => {
+  it.each([
+    { mobile: false, reduced: false },
+    { mobile: true, reduced: false },
+    { mobile: false, reduced: true }
+  ])(
+    'opens the first task queue at its saved height with mobile=$mobile and reduced=$reduced',
+    async ({ mobile, reduced }) => {
+      vi.stubGlobal('matchMedia', () => ({ matches: reduced }))
       state.mobile.value = mobile
       state.mower.refs.task_list.value = [
         { time: '2026-10-20T11:30:00.000', plan: {}, type: '跑单' }
@@ -1950,12 +1982,12 @@ describe('log page', () => {
       await nextTick()
 
       expect(styles.get('--log-task-h')).toBe('132px')
-      if (mobile) {
+      if (mobile || reduced) {
         expect(queue.animate).not.toHaveBeenCalled()
         expect(handle.animate).not.toHaveBeenCalled()
       } else {
         expect(queue.animate).toHaveBeenCalledExactlyOnceWith(
-          [{ height: '0px' }, { height: '132px' }],
+          [{ height: '0px', minHeight: '0px' }, { height: '132px' }],
           expect.objectContaining({ duration: expect.any(Number) })
         )
         expect(handle.animate).toHaveBeenCalledOnce()
