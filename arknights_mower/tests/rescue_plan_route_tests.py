@@ -87,7 +87,34 @@ def test_saved_plan_rejects_another_pages_old_revision(client, url, imported):
 
 
 @pytest.mark.parametrize("url", ["/plan", "/rescue-plan"])
-@pytest.mark.parametrize("method", ["GET", "HEAD", "POST"])
+def test_plan_revision_head_is_read_only(client, monkeypatch, url):
+    def forbidden(*args, **kwargs):
+        pytest.fail("读取排班元数据时解析了写入内容")
+
+    headers = {"token": "rescue-route"}
+    path = f"{url}?include_revision=1"
+    document = client.get(path, headers=headers)
+    monkeypatch.setattr(server.app.request_class, "get_json", forbidden)
+    response = client.head(path, headers=headers)
+    assert response.status_code == 200
+    assert response.content_length == len(document.data)
+    assert response.data == b""
+    config.save_plan.assert_not_called()
+    config.save_rescue_plan.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("GET", "/plan"),
+        ("HEAD", "/plan"),
+        ("POST", "/plan"),
+        ("GET", "/rescue-plan"),
+        ("HEAD", "/rescue-plan"),
+        ("POST", "/rescue-plan"),
+        ("PATCH", "/conf"),
+    ],
+)
 @pytest.mark.parametrize("token", [None, "wrong"])
 def test_plan_revision_requires_token_before_read_or_save(
     client, monkeypatch, url, method, token
@@ -104,6 +131,64 @@ def test_plan_revision_requires_token_before_read_or_save(
         headers={"token": token} if token else {},
     )
     assert response.status_code == 403
+    config.save_conf.assert_not_called()
+    config.save_plan.assert_not_called()
+    config.save_rescue_plan.assert_not_called()
+
+
+def test_imported_advanced_settings_reject_stale_patch_before_parsing(
+    client, monkeypatch
+):
+    def forbidden(*args, **kwargs):
+        pytest.fail("旧版排班的设置不应进入配置解析")
+
+    headers = {"token": "rescue-route"}
+    revision = client.get("/plan?include_revision=1", headers=headers).json[
+        "plan_revision"
+    ]
+    payload = {"plan1": {}, "advanced_settings": {"drone_count_limit": 150}}
+    imported = client.post(
+        "/import",
+        data={"img": (io.BytesIO(json.dumps(payload).encode()), "plan.json")},
+        headers=headers,
+    )
+    assert imported.get_data(as_text=True) == "排班已加载"
+    config.save_conf.assert_called_once()
+    with monkeypatch.context() as patch:
+        patch.setattr(server.app.request_class, "get_json", forbidden)
+        rejected = client.patch(
+            "/conf",
+            query_string={"plan_revision": revision},
+            headers=headers,
+            json={"drone_count_limit": 70},
+        )
+    assert rejected.status_code == 409
+    assert rejected.json["error"] == "plan_changed"
+    exported = client.get("/export-json", headers=headers).json
+    assert exported["advanced_settings"]["drone_count_limit"] == 150
+    config.save_conf.assert_called_once()
+    config.save_plan.assert_called_once()
+
+
+@pytest.mark.parametrize("versioned", [True, False])
+def test_current_and_legacy_config_patch_preserve_plan(client, monkeypatch, versioned):
+    from arknights_mower.utils.config import weekly_plan_loader
+
+    monkeypatch.setattr(weekly_plan_loader, "get_weekly_plan_manager", MagicMock())
+    headers = {"token": "rescue-route"}
+    revision = client.get("/plan?include_revision=1", headers=headers).json[
+        "plan_revision"
+    ]
+    response = client.patch(
+        "/conf",
+        query_string={"plan_revision": revision} if versioned else {},
+        headers=headers,
+        json={"drone_count_limit": 70},
+    )
+    assert response.status_code == 200
+    assert response.json["drone_count_limit"] == 70
+    assert config.conf.drone_count_limit == 70
+    config.save_conf.assert_called_once()
     config.save_plan.assert_not_called()
     config.save_rescue_plan.assert_not_called()
 

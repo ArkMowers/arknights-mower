@@ -79,7 +79,7 @@ async function uploadPlan(file) {
     keepPaused = true
     plan.sub_plan = 'main'
     if (!props.rescue) await config.load_config()
-    await plan.load_plan()
+    await plan.load_plan({ afterImport: true })
     keepPaused = false
     message.success('成功导入排班表！')
   } catch (error) {

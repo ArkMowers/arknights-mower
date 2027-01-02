@@ -140,6 +140,47 @@ describe('schedule save coalescing', () => {
     expect(rescue.plan.central.plans[0].agent).toBe('令')
   })
 
+  it('重新打开救急编辑器时等导入后的新排班，不复用导入前的读取', async () => {
+    const { rescue } = setup()
+    const before = deferred()
+    const after = deferred()
+    axios.get
+      .mockReturnValueOnce(before.promise)
+      .mockReturnValueOnce(after.promise)
+      .mockRejectedValueOnce(new Error('重新进入时无法读取'))
+    const earlier = rescue.load_plan()
+    const imported = rescue.load_plan({ afterImport: true })
+    const reopened = rescue.load_plan()
+    before.resolve({ data: { conf: { ling_xi: 1 }, plan1: {}, backup_plans: [] } })
+    after.resolve({
+      data: { plan_revision: 'imported', conf: { ling_xi: 2 }, plan1: {}, backup_plans: [] }
+    })
+    await Promise.all([earlier, imported, reopened])
+    expect(axios.get).toHaveBeenCalledTimes(2)
+    expect(rescue.ling_xi).toBe(2)
+    expect(axios.post).not.toHaveBeenCalled()
+    await rescue.save_plan()
+    expect(axios.post.mock.lastCall[2].params.plan_revision).toBe('imported')
+  })
+
+  it('导入后的读取失败时，重新打开的救急编辑器也会收到错误，下次可以重新读取', async () => {
+    const { rescue } = setup()
+    const after = deferred()
+    axios.get
+      .mockReturnValueOnce(after.promise)
+      .mockResolvedValue({ data: { conf: { ling_xi: 2 }, plan1: {}, backup_plans: [] } })
+    const imported = rescue.load_plan({ afterImport: true })
+    const reopened = rescue.load_plan()
+    after.reject(new Error('读取失败'))
+    await Promise.all([
+      expect(imported).rejects.toThrow('读取失败'),
+      expect(reopened).rejects.toThrow('读取失败')
+    ])
+    await rescue.load_plan()
+    expect(rescue.ling_xi).toBe(2)
+    expect(axios.post).not.toHaveBeenCalled()
+  })
+
   it('迟到的读取不会覆盖新版救急排班或替换下一次保存的版本', async () => {
     const { rescue } = setup()
     const old = deferred()

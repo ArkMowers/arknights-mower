@@ -639,7 +639,10 @@ const export_options = [
 async function export_json() {
   let data
   if (plan_store.save_conflict) {
-    data = new Blob([JSON.stringify(plan_store.build_plan(), null, 2)], {
+    const draft = plan_store.build_plan()
+    // 正常排班主表的宿舍黑名单保存在本地配置中，冲突草稿也保留这一份名单供核对。
+    if (!rescue) draft.conf.free_blacklist = normal_free_blacklist.value.join(',')
+    data = new Blob([JSON.stringify(draft, null, 2)], {
       type: 'application/json'
     })
   } else {

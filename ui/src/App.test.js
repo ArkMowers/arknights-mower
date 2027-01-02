@@ -308,11 +308,10 @@ describe('desktop page startup', () => {
       load_config: vi.fn(async () => {}),
       load_shop: vi.fn(async () => {}),
       load_item: vi.fn(async () => {}),
-      build_advanced_settings: vi.fn()
+      bind_plan_store: vi.fn()
     })
     state.plan = reactive({
       operators: [],
-      set_advanced_settings_source: vi.fn(),
       load_plan: vi.fn(async () => {}),
       load_operators: vi.fn(async () => {})
     })
@@ -1749,6 +1748,7 @@ describe('desktop page startup', () => {
       resource_update: { enable: false, auto_update: false }
     }
     const planData = {
+      plan_revision: 'initial',
       conf: {},
       plan1: { central: { plans: [{ agent: '阿米娅', group: '主班', replacement: ['红'] }] } },
       backup_plans: []
@@ -1784,6 +1784,10 @@ describe('desktop page startup', () => {
       await state.config.flush_config_saves()
       await state.plan.wait_for_plan_save()
       expect(state.client.patch).not.toHaveBeenCalled()
+      expect(state.client.post).not.toHaveBeenCalled()
+      state.plan.ling_xi = 2
+      await nextTick()
+      await state.plan.wait_for_plan_save()
       expect(state.client.post).toHaveBeenCalledExactlyOnceWith(
         expect.stringContaining('/plan'),
         expect.objectContaining({
@@ -1795,7 +1799,8 @@ describe('desktop page startup', () => {
             })
           }),
           advanced_settings: expect.objectContaining({ dorm_isolation: [['红', '砾']] })
-        })
+        }),
+        { params: { plan_revision: 'initial' } }
       )
       expect(state.config.maa_mall_buy).toEqual(['招聘许可'])
       expect(state.config.maa_mall_blacklist).toEqual(['家具零件'])

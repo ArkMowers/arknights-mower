@@ -67,6 +67,7 @@ describe('排班文件导入', () => {
       expect(saves.pauseAndDrain).toHaveBeenCalledBefore(adapter)
       expect(config.load_config).toHaveBeenCalledTimes(rescue ? 0 : 1)
       expect(plan.sub_plan).toBe('main')
+      expect(plan.load_plan).toHaveBeenCalledWith({ afterImport: true })
       expect(plan.load_plan).toHaveBeenCalledBefore(saves.resume)
       expect(message.success).toHaveBeenCalledOnce()
     }

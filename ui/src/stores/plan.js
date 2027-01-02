@@ -2,7 +2,7 @@ import { normalizeBackupGroups } from '@/riic/vendor/scheduler/backupGroups'
 import { planBindings, planReplacements } from '@/utils/plan_bindings'
 import { OPERATOR_CONF_FIELDS, swapPlanFacilities } from '@/utils/plan_edit'
 import { defineStore } from 'pinia'
-import { ref, watch, computed, inject, toRaw } from 'vue'
+import { ref, watch, computed, inject, nextTick, toRaw } from 'vue'
 import axios from 'axios'
 import { deepcopy } from '@/utils/deepcopy'
 import { factory_product_ids } from '@/utils/base_products'
@@ -11,6 +11,7 @@ const createPlanStore = (id, endpoint, rescue = false) =>
   defineStore(id, () => {
     const initialized = ref(false)
     const save_conflict = ref('')
+    const save_failed = ref(false)
     let revision
     const applyingPlan = ref(false)
     let readSequence = 0
@@ -209,7 +210,18 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       return plan1
     }
 
-    async function load_plan() {
+    let importRead = null
+    function load_plan({ afterImport = false } = {}) {
+      // 导入后必须重新读取。此时重返救急编辑器应等待同一次读取，避免提前恢复自动保存。
+      if (afterImport && !importRead) {
+        importRead = readPlan().finally(() => {
+          importRead = null
+        })
+      }
+      return importRead ?? readPlan()
+    }
+
+    async function readPlan() {
       const sequence = ++readSequence
       // 救急编辑器重新挂载时，上一次保存可能还在等待响应。
       if (planSaveActive) {
@@ -420,11 +432,37 @@ const createPlanStore = (id, endpoint, rescue = false) =>
     let planSaveActive = false
     let pendingPlanSave = null
     let autosaveRequest = null
+    let settingsRequest = null
+
+    function recordConflict(error) {
+      if (error.response?.data?.error === 'plan_changed') {
+        save_conflict.value = error.response.data.message
+        error.message = save_conflict.value
+      }
+    }
+
+    async function with_plan_revision(saveSettings) {
+      // 等本次编辑触发的排班保存结束。设置提交期间，后续排班保存也要等待，避免误判自身冲突。
+      await nextTick()
+      do {
+        await wait_for_plan_save()
+      } while (planSaveActive)
+      settingsRequest = saveSettings(revision)
+      try {
+        return await settingsRequest
+      } catch (error) {
+        recordConflict(error)
+        throw error
+      } finally {
+        settingsRequest = null
+      }
+    }
 
     async function send_pending_plan() {
       const request = pendingPlanSave
       pendingPlanSave = null
       try {
+        if (settingsRequest) await settingsRequest.catch(() => {})
         if (save_conflict.value) throw new Error(save_conflict.value)
         const payload = deepcopy(assemblePlan())
         editedWhilePaused = false
@@ -432,12 +470,11 @@ const createPlanStore = (id, endpoint, rescue = false) =>
           params: { plan_revision: revision }
         })
         revision = response.data?.plan_revision ?? revision
+        save_failed.value = false
         request.resolve(response)
       } catch (error) {
-        if (error.response?.data?.error === 'plan_changed') {
-          save_conflict.value = error.response.data.message
-          error.message = save_conflict.value
-        }
+        recordConflict(error)
+        save_failed.value = !save_conflict.value
         request.reject(error)
       } finally {
         if (pendingPlanSave) void send_pending_plan()
@@ -466,6 +503,7 @@ const createPlanStore = (id, endpoint, rescue = false) =>
         request = planSaveRequest
         response = await request
       } while (request !== planSaveRequest)
+      if (save_conflict.value) throw new Error(save_conflict.value)
       return response
     }
 
@@ -626,7 +664,9 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       swap_facilities,
       autosave_paused,
       save_conflict,
+      save_failed,
       wait_for_plan_save,
+      with_plan_revision,
       save_plan,
       set_advanced_settings_source,
       load_plan,

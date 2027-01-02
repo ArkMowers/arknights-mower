@@ -3,7 +3,8 @@ import { createRenderer, ref, ssrContextKey } from 'vue'
 import { createPinia, disposePinia } from 'pinia'
 import { routerKey } from 'vue-router'
 import { useMowerStore } from '@/stores/mower'
-import { useRescuePlanStore } from '@/stores/plan'
+import { usePlanStore, useRescuePlanStore } from '@/stores/plan'
+import { useConfigStore } from '@/stores/config'
 import Plan from './Plan.vue'
 
 const error = vi.hoisted(() => vi.fn())
@@ -46,7 +47,7 @@ function mountPlan(rescue = true, conflict = '') {
   app.provide('token', '')
   app.provide('axios', {})
   const loading = Promise.withResolvers()
-  const plan = app.runWithContext(() => useRescuePlanStore())
+  const plan = app.runWithContext(() => (rescue ? useRescuePlanStore() : usePlanStore()))
   plan.save_conflict = conflict
   vi.spyOn(plan, 'load_plan').mockReturnValue(loading.promise)
   vi.spyOn(plan, 'load_operators').mockResolvedValue()
@@ -55,8 +56,10 @@ function mountPlan(rescue = true, conflict = '') {
   return { app, loading, status, add, remove, page, plan }
 }
 
-it('救急排班冲突后重新打开保留草稿，下载草稿无需写入服务器', async () => {
-  const { app, plan, page } = mountPlan(true, '排班已在其他页面修改')
+it.each([false, true])('冲突后重新打开保留草稿和对应的宿舍黑名单，救急 %s', async (rescue) => {
+  const { app, plan, page } = mountPlan(rescue, '排班已在别处更新，本页修改未保存')
+  useConfigStore().free_blacklist = ['夕']
+  if (rescue) plan.rescue_free_blacklist = ['年']
   expect(plan.load_plan).not.toHaveBeenCalled()
   expect(page.edit_locked).toBe(true)
   expect(page.rescue_ready).toBe(true)
@@ -72,7 +75,9 @@ it('救急排班冲突后重新打开保留草稿，下载草稿无需写入服�
   expect(link.setAttribute).toHaveBeenCalledWith('download', 'plan-draft.json')
   expect(link.click).toHaveBeenCalledOnce()
   const blob = url.createObjectURL.mock.calls[0][0]
-  expect(JSON.parse(await blob.text()).plan1.central.plans[0].agent).toBe('令')
+  const draft = JSON.parse(await blob.text())
+  expect(draft.plan1.central.plans[0].agent).toBe('令')
+  expect(draft.conf.free_blacklist).toBe(rescue ? '年' : '夕')
   expect(url.revokeObjectURL).toHaveBeenCalledWith('blob:plan')
   app.unmount()
 })

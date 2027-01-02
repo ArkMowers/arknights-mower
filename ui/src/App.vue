@@ -648,7 +648,7 @@ const adbPort = computed(() => {
 })
 
 const plan_store = usePlanStore()
-plan_store.set_advanced_settings_source(() => config_store.build_advanced_settings())
+config_store.bind_plan_store(plan_store)
 const { operators } = storeToRefs(plan_store)
 const { load_plan, load_operators } = plan_store
 

@@ -1802,6 +1802,9 @@ def _weekly_plan_conflict():
 @app.route("/conf", methods=["GET", "POST", "PATCH"])
 @require_token
 def load_config():
+    # 主表的高级设置经由配置接口另存，也要在导入或还原后拦住旧页面。
+    if request.method == "PATCH" and (conflict := _plan_conflict(config.plan)):
+        return conflict
     if request.method == "GET":
         try:
             from arknights_mower.utils.config.weekly_plan_loader import (
@@ -2065,7 +2068,7 @@ def _plan_saved(plan, message):
 @app.route("/plan", methods=["GET", "POST"])
 @require_token
 def load_plan_from_json():
-    if request.method == "GET":
+    if request.method in {"GET", "HEAD"}:
         return _plan_document(config.plan)
     else:
         from arknights_mower.utils.workshop_config import workshop_lock
@@ -2092,7 +2095,7 @@ def load_plan_from_json():
 @app.route("/rescue-plan", methods=["GET", "POST"])
 @require_token
 def rescue_plan_route():
-    if request.method == "GET":
+    if request.method in {"GET", "HEAD"}:
         return _plan_document(config.rescue_plan)
     if conflict := _plan_conflict(config.rescue_plan):
         return conflict
