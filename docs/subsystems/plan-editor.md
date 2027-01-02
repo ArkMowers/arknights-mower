@@ -8,6 +8,10 @@ The normal and rescue editors share the existing 验证排班 result banners. Su
 
 ## 2. Plan Transfer
 
+The [normal and rescue editors](../../ui/src/stores/plan.js) track separate revisions. Loading a plan does not save it. After a successful import or restoration of the running plan, automatic saving resumes only after the required settings and plan have loaded. If that read fails, the page asks the user to reload and keeps automatic saving paused.
+
+The authenticated `GET /plan` and `GET /rescue-plan` endpoints include `plan_revision` when requested with `include_revision=1`. The editor passes the revision as a query parameter on the corresponding POST. The server checks it against the current plan under the configuration lock and returns the updated revision on success. A stale save returns HTTP 409 with `plan_changed` and leaves the saved plan intact. The editor keeps the draft available for JSON download before reloading. Clients that omit the revision retain the existing request and response formats. [Route tests](../../arknights_mower/tests/rescue_plan_route_tests.py) and [editor tests](../../ui/src/stores/planPersistence.test.js) cover these writes.
+
 The order lives in local configuration and controls backend map navigation. It is absent from Scheduling Plan exports and advanced settings. Importing or switching a Scheduling Plan preserves the local order. Dragging these cards changes neither staffing, backup conditions nor explicit tasks; users match the order to their game layout.
 
 The minimum `drone_count_limit` is 20. Configuration loading, Scheduling Plan import, saving and running-plan restoration normalize smaller integer values to 20; invalid non-integer values still fail validation. The main and backup controls in the advanced settings display the minimum. Loading applies the normalized value in memory; the next ordinary save persists it.

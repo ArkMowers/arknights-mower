@@ -2,7 +2,7 @@ import { normalizeBackupGroups } from '@/riic/vendor/scheduler/backupGroups'
 import { planBindings, planReplacements } from '@/utils/plan_bindings'
 import { OPERATOR_CONF_FIELDS, swapPlanFacilities } from '@/utils/plan_edit'
 import { defineStore } from 'pinia'
-import { ref, watch, computed, inject, onScopeDispose, toRaw } from 'vue'
+import { ref, watch, computed, inject, toRaw } from 'vue'
 import axios from 'axios'
 import { deepcopy } from '@/utils/deepcopy'
 import { factory_product_ids } from '@/utils/base_products'
@@ -10,6 +10,11 @@ import { factory_product_ids } from '@/utils/base_products'
 const createPlanStore = (id, endpoint, rescue = false) =>
   defineStore(id, () => {
     const initialized = ref(false)
+    const save_conflict = ref('')
+    let revision
+    const applyingPlan = ref(false)
+    let readSequence = 0
+    let editedWhilePaused = false
     let advancedSettingsSource = null
     function set_advanced_settings_source(source) {
       advancedSettingsSource = source
@@ -205,7 +210,31 @@ const createPlanStore = (id, endpoint, rescue = false) =>
     }
 
     async function load_plan() {
-      const response = await axios.get(`${import.meta.env.VITE_HTTP_URL}/${endpoint}`)
+      const sequence = ++readSequence
+      // 救急编辑器重新挂载时，上一次保存可能还在等待响应。
+      if (planSaveActive) {
+        try {
+          await wait_for_plan_save()
+        } catch (error) {
+          if (!save_conflict.value) throw error
+        }
+      }
+      if (save_conflict.value || sequence !== readSequence) return
+      const response = await axios.get(`${import.meta.env.VITE_HTTP_URL}/${endpoint}`, {
+        params: { include_revision: 1 }
+      })
+      if (sequence !== readSequence) return
+      applyingPlan.value = true
+      try {
+        applyPlan(response)
+        revision = response.data.plan_revision
+        editedWhilePaused = false
+      } finally {
+        applyingPlan.value = false
+      }
+    }
+
+    function applyPlan(response) {
       ling_xi.value = response.data.conf.ling_xi
       mood_limits.value = response.data.conf.mood_limits ?? null
       operator_mood_limits.value = response.data.conf.operator_mood_limits ?? {}
@@ -242,6 +271,7 @@ const createPlanStore = (id, endpoint, rescue = false) =>
 
       backup_groups.value = normalizeBackupGroups(deepcopy(response.data.backup_groups ?? []))
       backup_plans.value = response.data.backup_plans ?? []
+      if (sub_plan.value !== 'main' && !backup_plans.value[sub_plan.value]) sub_plan.value = 'main'
       for (let b of backup_plans.value) {
         b.group_ids ??= ['default']
         b.type ??= 'global'
@@ -395,9 +425,19 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       const request = pendingPlanSave
       pendingPlanSave = null
       try {
+        if (save_conflict.value) throw new Error(save_conflict.value)
         const payload = deepcopy(assemblePlan())
-        request.resolve(await axios.post(`${import.meta.env.VITE_HTTP_URL}/${endpoint}`, payload))
+        editedWhilePaused = false
+        const response = await axios.post(`${import.meta.env.VITE_HTTP_URL}/${endpoint}`, payload, {
+          params: { plan_revision: revision }
+        })
+        revision = response.data?.plan_revision ?? revision
+        request.resolve(response)
       } catch (error) {
+        if (error.response?.data?.error === 'plan_changed') {
+          save_conflict.value = error.response.data.message
+          error.message = save_conflict.value
+        }
         request.reject(error)
       } finally {
         if (pendingPlanSave) void send_pending_plan()
@@ -406,6 +446,7 @@ const createPlanStore = (id, endpoint, rescue = false) =>
     }
 
     function save_plan() {
+      ++readSequence
       if (!pendingPlanSave) {
         planSaveRequest = new Promise((resolve, reject) => {
           pendingPlanSave = { resolve, reject }
@@ -428,17 +469,23 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       return response
     }
 
-    function autosaveEnabled() {
-      return (rescue ? initialized.value : loaded.value) && !autosave_paused.value
-    }
-
     function autosave() {
-      if (!autosaveEnabled()) return
+      if (save_conflict.value) return
+      if (autosave_paused.value) {
+        editedWhilePaused = true
+        return
+      }
       const request = save_plan()
       if (request === autosaveRequest) return
       autosaveRequest = request
-      request.catch((error) => console.error('排班保存失败', error))
+      request.catch((error) => {
+        if (!save_conflict.value) console.error('排班保存失败', error)
+      })
     }
+
+    watch(autosave_paused, (paused) => {
+      if (!paused && editedWhilePaused) autosave()
+    })
 
     // 每份副表独立监听嵌套编辑，调整顺序时复用原有监听。
     const backupWatches = new Map()
@@ -455,43 +502,51 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       }
     }
 
-    onScopeDispose(() => watchBackups([]))
+    // 读取时先撤下编辑监听，应用后立即按新排班重新监听。加载和恢复本身不保存。
     watch(
-      () => (autosaveEnabled() ? backup_plans.value.slice() : []),
-      (backups) => {
-        watchBackups(backups)
-        autosave()
+      () => !applyingPlan.value && (rescue ? initialized.value : loaded.value),
+      (enabled, _, onCleanup) => {
+        if (!enabled) return
+        watchBackups(backup_plans.value)
+        const stopBackups = watch(
+          () => backup_plans.value.slice(),
+          (backups) => {
+            watchBackups(backups)
+            autosave()
+          }
+        )
+        const stopMain = watch(
+          () => [
+            plan.value,
+            facility_levels.value,
+            backup_groups.value,
+            ling_xi.value,
+            mood_limits.value,
+            operator_mood_limits.value,
+            exhaust_require.value,
+            rest_in_full.value,
+            ope_resting_priority.value,
+            dorm_order.value,
+            resting_priority.value,
+            resting_priority_replacement.value,
+            free_room_exclusions.value,
+            resting_standby.value,
+            workaholic.value,
+            ...(rescue ? [rescue_free_blacklist.value] : []),
+            refresh_trading.value,
+            refresh_drained.value,
+            ...(!rescue && advancedSettingsSource ? [advancedSettingsSource()] : [])
+          ],
+          autosave,
+          { deep: true }
+        )
+        onCleanup(() => {
+          stopMain()
+          stopBackups()
+          watchBackups([])
+        })
       },
-      { immediate: true }
-    )
-
-    watch(
-      () => {
-        if (!autosaveEnabled()) return
-        return [
-          plan.value,
-          facility_levels.value,
-          backup_groups.value,
-          ling_xi.value,
-          mood_limits.value,
-          operator_mood_limits.value,
-          exhaust_require.value,
-          rest_in_full.value,
-          ope_resting_priority.value,
-          dorm_order.value,
-          resting_priority.value,
-          resting_priority_replacement.value,
-          free_room_exclusions.value,
-          resting_standby.value,
-          workaholic.value,
-          ...(rescue ? [rescue_free_blacklist.value] : []),
-          refresh_trading.value,
-          refresh_drained.value,
-          ...(!rescue && advancedSettingsSource ? [advancedSettingsSource()] : [])
-        ]
-      },
-      autosave,
-      { deep: true, immediate: true }
+      { immediate: true, flush: 'sync' }
     )
 
     const groups = computed(() => {
@@ -570,6 +625,7 @@ const createPlanStore = (id, endpoint, rescue = false) =>
       import_main_facility,
       swap_facilities,
       autosave_paused,
+      save_conflict,
       wait_for_plan_save,
       save_plan,
       set_advanced_settings_source,

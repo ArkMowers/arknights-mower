@@ -76,7 +76,9 @@ const axios = inject('axios')
 const facility = ref('')
 provide('facility', facility)
 const preparing_income = ref(false)
-const edit_locked = computed(() => import_saves.paused.value || preparing_income.value)
+const edit_locked = computed(
+  () => import_saves.paused.value || preparing_income.value || !!plan_store.save_conflict
+)
 provide('planEditLocked', edit_locked)
 
 import { useDialog, useMessage, NAlert } from 'naive-ui'
@@ -92,7 +94,7 @@ const dialog = useDialog()
 
 function requireEditing() {
   if (edit_locked.value) {
-    message.warning('排班操作正在进行，请稍后再编辑')
+    message.warning(plan_store.save_conflict || '排班操作正在进行，请稍后再编辑')
     return false
   }
   return true
@@ -114,10 +116,11 @@ async function restoreRunningPlan() {
     keepPaused = false
     message.success('已还原为当前运行排班表及高级设置')
   } catch (error) {
-    const detail = error.response?.data?.error || error.message || '还原运行排班失败'
+    const data = error.response?.data
+    const detail = data?.message || data?.error || error.message || '还原运行排班失败'
     message.error(
       keepPaused
-        ? `排班及高级设置已还原，但读取失败，请刷新页面；自动保存已暂停：${detail}`
+        ? `排班和高级设置已还原，但页面未能加载新内容。自动保存已暂停，请刷新页面后再编辑。（${detail}）`
         : detail
     )
   } finally {
@@ -134,7 +137,8 @@ async function importMainPlan() {
     await plan_store.save_plan()
     message.success('已复制正常主表')
   } catch (error) {
-    message.error(error.response?.data?.error || error.message || '导入主表失败')
+    const data = error.response?.data
+    message.error(data?.message || data?.error || error.message || '导入主表失败')
   } finally {
     import_saves.resume()
   }
@@ -148,7 +152,8 @@ async function clearRescueBindings() {
     await plan_store.save_plan()
     message.success('已清空绑组与普通替班，保留跑单人选及菲亚梅塔充能对象')
   } catch (error) {
-    message.error(error.response?.data?.error || error.message || '清空失败')
+    const data = error.response?.data
+    message.error(data?.message || data?.error || error.message || '清空失败')
   } finally {
     import_saves.resume()
   }
@@ -204,7 +209,7 @@ function onSubPlanKeydown(event) {
 onMounted(async () => {
   if (rescue) {
     try {
-      await Promise.all([load_plan(), plan_store.load_operators()])
+      if (!plan_store.save_conflict) await Promise.all([load_plan(), plan_store.load_operators()])
       if (disposed) return
       rescue_ready.value = true
     } catch (error) {
@@ -632,18 +637,24 @@ const export_options = [
 ]
 
 async function export_json() {
-  await drainConfigurationSaves(config_store, plan_store)
-  await plan_store.save_plan()
-  const { data } = await axios.get(
-    `${import.meta.env.VITE_HTTP_URL}/${rescue ? 'rescue-plan' : 'export-json'}`,
-    {
-      responseType: 'blob'
-    }
-  )
+  let data
+  if (plan_store.save_conflict) {
+    data = new Blob([JSON.stringify(plan_store.build_plan(), null, 2)], {
+      type: 'application/json'
+    })
+  } else {
+    await drainConfigurationSaves(config_store, plan_store)
+    await plan_store.save_plan()
+    const response = await axios.get(
+      `${import.meta.env.VITE_HTTP_URL}/${rescue ? 'rescue-plan' : 'export-json'}`,
+      { responseType: 'blob' }
+    )
+    data = response.data
+  }
   const url = window.URL.createObjectURL(data)
   const link = document.createElement('a')
   link.href = url
-  link.setAttribute('download', 'plan.json')
+  link.setAttribute('download', plan_store.save_conflict ? 'plan-draft.json' : 'plan.json')
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
@@ -758,7 +769,7 @@ function movePlanForward() {
             v-if="sub_plan == 'main'"
             data-tip="验证排班"
             :loading="validating_plan"
-            :disabled="validating_plan"
+            :disabled="validating_plan || edit_locked"
             @click="validate_plan"
           >
             <template #icon>
@@ -818,12 +829,12 @@ function movePlanForward() {
         >
           <PlanImportButton :rescue="rescue" :disabled="edit_locked" :saves="import_saves" />
         </component>
-        <drop-down :select="export_json" :options="export_options">
+        <drop-down :select="export_json" :options="export_options" :disabled="edit_locked">
           <n-button
             data-tip="导出图片"
             @click="save"
             :loading="generating_image"
-            :disabled="generating_image"
+            :disabled="generating_image || edit_locked"
           >
             <template #icon>
               <n-icon><document-export /></n-icon>
@@ -835,6 +846,17 @@ function movePlanForward() {
     </div>
   </template>
   <template v-if="rescue_ready">
+    <div v-if="plan_store.save_conflict" class="plan-conflict w-980 mx-auto px-12 mt-12">
+      <n-alert type="warning">
+        <div class="plan-conflict-content">
+          <div class="plan-conflict-text">
+            <strong>{{ plan_store.save_conflict }}</strong>
+            请先下载草稿，再刷新页面。<span>直接刷新会丢失未保存的修改。</span>
+          </div>
+          <n-button size="small" @click="export_json">下载草稿</n-button>
+        </div>
+      </n-alert>
+    </div>
     <PlanIncomeDialog
       v-if="income_open"
       :snapshot="income_snapshot"
@@ -1226,12 +1248,49 @@ function movePlanForward() {
 </template>
 
 <style scoped lang="scss">
+$plan-toolbar-height: 52px;
+
 .plan-advanced-actions.mx-auto {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+.plan-conflict {
+  // 平面图可横向滚动，保存提示和下载按钮始终留在可见区域。
+  position: sticky;
+  top: $plan-toolbar-height;
+  left: 0;
+  z-index: 9;
+  box-sizing: border-box;
+  flex: none;
+  min-width: 0;
+  background: var(--mower-page);
+}
+
+.plan-conflict-content {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.plan-conflict-text {
+  flex: 1 1 16em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+
+  strong {
+    display: block;
+  }
+
+  span {
+    display: inline-block;
+    max-width: 100%;
+  }
 }
 
 .inline-power {
@@ -1278,11 +1337,12 @@ function movePlanForward() {
   box-sizing: border-box;
   position: sticky;
   top: 0;
+  left: 8px;
   z-index: 10;
   flex: none;
   width: calc(100% - 16px);
   max-width: 1180px;
-  height: 52px;
+  height: $plan-toolbar-height;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 8px 0 12px;

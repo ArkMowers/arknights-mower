@@ -44,6 +44,119 @@ function setup() {
 }
 
 describe('schedule save coalescing', () => {
+  it.each(['normal', 'rescue'])(
+    '读取与导入后不回写，仅在编辑后带上最新版本保存 %s',
+    async (kind) => {
+      const context = setup()
+      const store = context[kind]
+      const load = (revision, backup_plans = [{ conf: {}, plan: {} }]) => {
+        axios.get.mockResolvedValueOnce({
+          data: { plan_revision: revision, conf: {}, plan1: {}, backup_plans }
+        })
+        return store.load_plan()
+      }
+      await load('initial')
+      if (kind === 'normal') context.loaded.value = true
+      await nextTick()
+      await store.wait_for_plan_save()
+      expect(axios.post).not.toHaveBeenCalled()
+      expect(axios.get.mock.lastCall[1].params.include_revision).toBe(1)
+      store.sub_plan = 0
+      const coordinator = createSaveCoordinator(
+        reactive({ autosave_paused: false, flush_config_saves: vi.fn() }),
+        store
+      )
+      await coordinator.pauseAndDrain()
+      await load('imported', [])
+      expect(store.sub_plan).toBe('main')
+      coordinator.resume()
+      await nextTick()
+      await store.wait_for_plan_save()
+      expect(axios.post).not.toHaveBeenCalled()
+
+      const first = deferred()
+      axios.post.mockReturnValueOnce(first.promise)
+      store.ling_xi = 2
+      await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
+      expect(axios.post.mock.lastCall[2].params.plan_revision).toBe('imported')
+      store.plan.central.plans[0].agent = '陈'
+      await nextTick()
+      first.resolve({ data: { plan_revision: 'saved' } })
+      await store.wait_for_plan_save()
+      expect(axios.post).toHaveBeenCalledTimes(2)
+      expect(axios.post.mock.lastCall[2].params.plan_revision).toBe('saved')
+      expect(axios.post.mock.lastCall[1]).not.toHaveProperty('plan_revision')
+    }
+  )
+
+  it.each(['normal', 'rescue'])('版本冲突保留草稿并停止发送已合并的旧排班 %s', async (kind) => {
+    const context = setup()
+    const store = context[kind]
+    axios.get.mockResolvedValueOnce({
+      data: { plan_revision: 'old', conf: {}, plan1: {}, backup_plans: [] }
+    })
+    await store.load_plan()
+    if (kind === 'normal') context.loaded.value = true
+    await nextTick()
+    const first = deferred()
+    axios.post.mockReturnValueOnce(first.promise)
+    const failure = expect(store.save_plan()).rejects.toThrow('排班已在其他页面修改')
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
+    store.plan.central.plans[0].agent = '令'
+    await nextTick()
+    const draining = expect(store.wait_for_plan_save()).rejects.toThrow('排班已在其他页面修改')
+    first.reject(
+      Object.assign(new Error('409'), {
+        response: { status: 409, data: { error: 'plan_changed', message: '排班已在其他页面修改' } }
+      })
+    )
+    await Promise.all([failure, draining])
+    expect(store.save_conflict).toBe('排班已在其他页面修改')
+    expect(store.build_plan().plan1.central.plans[0].agent).toBe('令')
+    await expect(store.save_plan()).rejects.toThrow('排班已在其他页面修改')
+    expect(axios.post).toHaveBeenCalledOnce()
+  })
+
+  it('返回救急编辑器时等待上次保存，冲突后不重读或丢弃草稿', async () => {
+    const { rescue } = setup()
+    axios.get.mockResolvedValueOnce({
+      data: { plan_revision: 'old', conf: {}, plan1: {}, backup_plans: [] }
+    })
+    await rescue.load_plan()
+    const saving = deferred()
+    axios.post.mockReturnValueOnce(saving.promise)
+    rescue.plan.central.plans[0].agent = '令'
+    await nextTick()
+    const opened = rescue.load_plan()
+    await nextTick()
+    saving.reject(
+      Object.assign(new Error('409'), {
+        response: { status: 409, data: { error: 'plan_changed', message: '版本冲突' } }
+      })
+    )
+    await opened
+    expect(axios.get).toHaveBeenCalledOnce()
+    expect(rescue.save_conflict).toBe('版本冲突')
+    expect(rescue.plan.central.plans[0].agent).toBe('令')
+  })
+
+  it('迟到的读取不会覆盖新版救急排班或替换下一次保存的版本', async () => {
+    const { rescue } = setup()
+    const old = deferred()
+    axios.get.mockReturnValueOnce(old.promise).mockResolvedValueOnce({
+      data: { plan_revision: 'new', conf: { ling_xi: 2 }, plan1: {}, backup_plans: [] }
+    })
+    const earlier = rescue.load_plan()
+    await rescue.load_plan()
+    old.resolve({
+      data: { plan_revision: 'old', conf: { ling_xi: 1 }, plan1: {}, backup_plans: [] }
+    })
+    await earlier
+    expect(rescue.ling_xi).toBe(2)
+    await rescue.save_plan()
+    expect(axios.post.mock.lastCall[2].params.plan_revision).toBe('new')
+  })
+
   it('一键替换同步保存普通排班、高级设置和分组条件，救急排班只改自身', async () => {
     const { normal, rescue, loaded, app } = setup()
     const config = app.runWithContext(() => useConfigStore())
@@ -128,13 +241,14 @@ describe('schedule save coalescing', () => {
     })
     await normal.load_plan()
     loaded.value = true
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
+    await nextTick()
+    expect(axios.post).not.toHaveBeenCalled()
     apply_operator_replace(
       { main_plan: normal.plan, backup_plans: normal.backup_plans },
       '凯尔希·思衡托',
       '阿米娅'
     )
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
     const payload = axios.post.mock.lastCall[1]
     expect(payload.backup_plans.map((backup) => backup.task)).toEqual([
       { central: ['阿米娅', '凯尔希', 'Current'], meeting: ['Free'] },
@@ -162,10 +276,11 @@ describe('schedule save coalescing', () => {
     })
     await normal.load_plan()
     loaded.value = true
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
+    await nextTick()
+    expect(axios.post).not.toHaveBeenCalled()
     Object.assign(normal.backup_plans[0].conf, { drone_room: '', drone_count_limit: 150 })
     Object.assign(normal.backup_plans[1].conf, { drone_room: null, drone_count_limit: null })
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
     const payload = axios.post.mock.lastCall[1]
     expect(payload.backup_plans[0].conf).toMatchObject({ drone_room: '', drone_count_limit: 150 })
     expect(payload.backup_plans[1].conf).toMatchObject({
@@ -184,8 +299,8 @@ describe('schedule save coalescing', () => {
     const { normal, loaded } = setup()
     const first = deferred()
     axios.post.mockReturnValueOnce(first.promise)
-    normal.plan.central.plans[0].agent = '阿米娅'
     loaded.value = true
+    normal.plan.central.plans[0].agent = '阿米娅'
     await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
     const stringify = vi.spyOn(JSON, 'stringify')
 
@@ -258,6 +373,7 @@ describe('schedule save coalescing', () => {
     const latest = deferred()
     axios.post.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise)
     loaded.value = true
+    normal.plan.central.plans[0].agent = '阿米娅'
     await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
     normal.ling_xi = 2
     await nextTick()

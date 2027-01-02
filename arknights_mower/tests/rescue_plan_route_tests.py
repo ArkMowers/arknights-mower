@@ -27,6 +27,87 @@ def client(monkeypatch, tmp_path):
     return server.app.test_client()
 
 
+@pytest.mark.parametrize("url", ["/plan", "/rescue-plan"])
+@pytest.mark.parametrize("imported", [False, True])
+def test_saved_plan_rejects_another_pages_old_revision(client, url, imported):
+    headers = {"token": "rescue-route"}
+    other = "/plan" if url == "/rescue-plan" else "/rescue-plan"
+    save = config.save_rescue_plan if url == "/rescue-plan" else config.save_plan
+
+    def load(path):
+        return client.get(
+            path, query_string={"include_revision": 1}, headers=headers
+        ).json
+
+    first = load(url)
+    second = load(url)
+    other_revision = load(other)["plan_revision"]
+    revision = first.pop("plan_revision")
+    assert second.pop("plan_revision") == revision
+    assert client.get(url, headers=headers).json == first
+    first["plan1"]["central"] = {"plans": [{"agent": "阿米娅"}]}
+    if imported:
+        updated = client.post(
+            "/import?rescue=1" if url == "/rescue-plan" else "/import",
+            data={"img": (io.BytesIO(json.dumps(first).encode()), "plan.json")},
+            headers=headers,
+        )
+        assert updated.get_data(as_text=True) == "排班已加载"
+        new_revision = load(url)["plan_revision"]
+    else:
+        updated = client.post(
+            url, query_string={"plan_revision": revision}, json=first, headers=headers
+        )
+        assert updated.status_code == 200
+        new_revision = updated.json["plan_revision"]
+        assert new_revision == load(url)["plan_revision"]
+    assert new_revision != revision
+    second["conf"]["ling_xi"] = 2
+    rejected = client.post(
+        url, query_string={"plan_revision": revision}, json=second, headers=headers
+    )
+    assert rejected.status_code == 409
+    assert rejected.json["error"] == "plan_changed"
+    save.assert_called_once()
+    saved = client.get(url, headers=headers).json
+    assert saved["plan1"]["central"]["plans"][0]["agent"] == "阿米娅"
+    assert saved["conf"]["ling_xi"] == first["conf"]["ling_xi"]
+    assert "plan_revision" not in saved
+    assert load(other)["plan_revision"] == other_revision
+    saved["conf"]["ling_xi"] = 2
+    assert (
+        client.post(
+            url,
+            query_string={"plan_revision": new_revision},
+            json=saved,
+            headers=headers,
+        ).status_code
+        == 200
+    )
+
+
+@pytest.mark.parametrize("url", ["/plan", "/rescue-plan"])
+@pytest.mark.parametrize("method", ["GET", "HEAD", "POST"])
+@pytest.mark.parametrize("token", [None, "wrong"])
+def test_plan_revision_requires_token_before_read_or_save(
+    client, monkeypatch, url, method, token
+):
+    def forbidden(*args, **kwargs):
+        pytest.fail("未授权请求读取或写入排班")
+
+    monkeypatch.setattr(server, "_plan_revision", forbidden)
+    monkeypatch.setattr(server.app.request_class, "get_json", forbidden)
+    response = client.open(
+        url,
+        method=method,
+        query_string={"include_revision": 1, "plan_revision": "old"},
+        headers={"token": token} if token else {},
+    )
+    assert response.status_code == 403
+    config.save_plan.assert_not_called()
+    config.save_rescue_plan.assert_not_called()
+
+
 @pytest.mark.parametrize("imported", [False, True])
 def test_rescue_write_and_import_do_not_replace_normal_schedule(client, imported):
     payload = {

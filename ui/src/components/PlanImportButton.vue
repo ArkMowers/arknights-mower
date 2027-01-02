@@ -66,7 +66,7 @@ async function uploadPlan(file) {
     message.error(error.message || '排班导入前保存失败')
     return
   }
-  let imported = false
+  let keepPaused = false
   try {
     const form = new FormData()
     form.append('img', file)
@@ -76,19 +76,20 @@ async function uploadPlan(file) {
       message.error(data)
       return
     }
-    imported = true
+    keepPaused = true
     plan.sub_plan = 'main'
     if (!props.rescue) await config.load_config()
     await plan.load_plan()
+    keepPaused = false
     message.success('成功导入排班表！')
   } catch (error) {
     message.error(
-      imported
-        ? '排班已导入，但读取失败，请刷新页面'
+      keepPaused
+        ? '排班已导入，但页面未能加载新内容。自动保存已暂停，请刷新页面后再编辑。'
         : error.response?.data?.message || '排班表上传失败'
     )
   } finally {
-    props.saves.resume()
+    if (!keepPaused) props.saves.resume()
   }
 }
 </script>

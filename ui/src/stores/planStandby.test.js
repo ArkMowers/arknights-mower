@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApp, ref } from 'vue'
+import { createApp, nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import axios from 'axios'
 import { usePlanStore } from './plan'
@@ -37,11 +37,12 @@ describe('宿舍休息候补配置', () => {
     expect(store.resting_priority_replacement).toEqual(['红'])
     expect(store.backup_plans[0].conf.resting_priority_replacement).toEqual(['陈'])
     loaded.value = true
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
+    await nextTick()
+    expect(axios.post).not.toHaveBeenCalled()
     store.resting_priority_replacement.push('初雪')
     store.backup_plans[0].conf.resting_priority_replacement.push('黑角')
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
-    const sent = axios.post.mock.calls[1][1]
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
+    const sent = axios.post.mock.lastCall[1]
     expect(sent.conf.resting_priority_replacement).toBe('红,初雪')
     expect(sent.backup_plans[0].conf.resting_priority_replacement).toBe('陈,黑角')
     loaded.value = false
@@ -60,11 +61,12 @@ describe('宿舍休息候补配置', () => {
     expect(store.free_room_exclusions).toEqual(['红'])
     expect(store.backup_plans[0].conf.free_room_exclusions).toEqual(['陈'])
     loaded.value = true
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
+    await nextTick()
+    expect(axios.post).not.toHaveBeenCalled()
     store.free_room_exclusions.push('初雪')
     store.backup_plans[0].conf.free_room_exclusions.push('黑角')
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
-    const sent = axios.post.mock.calls[1][1]
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
+    const sent = axios.post.mock.lastCall[1]
     expect(sent.conf.free_room_exclusions).toBe('红,初雪')
     expect(sent.backup_plans[0].conf.free_room_exclusions).toBe('陈,黑角')
     loaded.value = false
@@ -129,7 +131,8 @@ describe('宿舍休息候补配置', () => {
     expect(store.backup_plans[0].conf.dorm_order_override).toBe(true)
     axios.post.mockResolvedValue({ data: {} })
     loaded.value = true
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
+    await nextTick()
+    expect(axios.post).not.toHaveBeenCalled()
     store.resting_standby.push('乌尔比安')
     store.dorm_order = ['dormitory_4', 'dormitory_1', 'dormitory_2', 'dormitory_3']
     store.backup_plans[0].conf.resting_standby.push('安哲拉')
@@ -142,8 +145,8 @@ describe('宿舍休息候补配置', () => {
     store.backup_plans[0].conf.dorm_order_override = true
     store.backup_plans[0].trigger_timing = 'BEFORE_DORM'
     store.backup_plans[0].exit_trigger_timing = 'BEFORE_WORK'
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
-    const sent = axios.post.mock.calls[1][1]
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
+    const sent = axios.post.mock.lastCall[1]
     expect(sent.conf.resting_standby).toBe('斯卡蒂,乌尔比安')
     expect(sent.conf.dorm_order).toBe('dormitory_4,dormitory_1,dormitory_2,dormitory_3')
     expect(sent.backup_plans[0].conf.resting_standby).toBe('幽灵鲨,安哲拉')

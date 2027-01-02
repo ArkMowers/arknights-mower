@@ -29,7 +29,7 @@ afterEach(() => {
   error.mockClear()
 })
 
-function mountPlan(rescue = true) {
+function mountPlan(rescue = true, conflict = '') {
   vi.useFakeTimers()
   const listeners = new EventTarget()
   const add = vi.spyOn(listeners, 'addEventListener')
@@ -47,12 +47,35 @@ function mountPlan(rescue = true) {
   app.provide('axios', {})
   const loading = Promise.withResolvers()
   const plan = app.runWithContext(() => useRescuePlanStore())
+  plan.save_conflict = conflict
   vi.spyOn(plan, 'load_plan').mockReturnValue(loading.promise)
   vi.spyOn(plan, 'load_operators').mockResolvedValue()
   const status = vi.spyOn(useMowerStore(), 'get_running').mockResolvedValue()
-  app.mount({})
-  return { app, loading, status, add, remove }
+  const page = app.mount({}).$.setupState
+  return { app, loading, status, add, remove, page, plan }
 }
+
+it('救急排班冲突后重新打开保留草稿，下载草稿无需写入服务器', async () => {
+  const { app, plan, page } = mountPlan(true, '排班已在其他页面修改')
+  expect(plan.load_plan).not.toHaveBeenCalled()
+  expect(page.edit_locked).toBe(true)
+  expect(page.rescue_ready).toBe(true)
+  plan.plan = plan.fill_empty({ central: { plans: [{ agent: '令' }] } })
+  const save = vi.spyOn(plan, 'save_plan')
+  const link = { click: vi.fn(), setAttribute: vi.fn() }
+  const url = { createObjectURL: vi.fn(() => 'blob:plan'), revokeObjectURL: vi.fn() }
+  vi.stubGlobal('window', { URL: url })
+  document.createElement = () => link
+  document.body = { appendChild: vi.fn(), removeChild: vi.fn() }
+  await page.export_json()
+  expect(save).not.toHaveBeenCalled()
+  expect(link.setAttribute).toHaveBeenCalledWith('download', 'plan-draft.json')
+  expect(link.click).toHaveBeenCalledOnce()
+  const blob = url.createObjectURL.mock.calls[0][0]
+  expect(JSON.parse(await blob.text()).plan1.central.plans[0].agent).toBe('令')
+  expect(url.revokeObjectURL).toHaveBeenCalledWith('blob:plan')
+  app.unmount()
+})
 
 it.each(['success', 'failure'])('离开救急排班后忽略迟到的加载结果 %s', async (result) => {
   const { app, loading, status, add } = mountPlan()

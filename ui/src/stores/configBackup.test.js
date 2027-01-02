@@ -60,6 +60,7 @@ describe('configuration restore autosave coordination', () => {
       maa_weekly_plan_active: '默认'
     }
     const restoredPlan = plan.build_plan()
+    restoredPlan.plan_revision = 'restored'
     restoredPlan.advanced_settings.drone_count_limit = 150
     restoredPlan.advanced_settings.drone_interval = 2
     const saves = createSaveCoordinator(config, plan)
@@ -101,12 +102,14 @@ describe('configuration restore autosave coordination', () => {
       axios.post.mock.calls.filter(([url]) => url.endsWith('/plan/restore-running'))
     ).toHaveLength(1)
     const savedPlans = axios.post.mock.calls.filter(([url]) => url.endsWith('/plan'))
-    expect(savedPlans).toHaveLength(1)
-    expect(savedPlans[0][1].advanced_settings.drone_count_limit).toBe(150)
+    expect(savedPlans).toHaveLength(0)
+    expect(plan.build_plan().advanced_settings.drone_count_limit).toBe(150)
+    await plan.save_plan()
+    expect(axios.post.mock.lastCall[2].params.plan_revision).toBe('restored')
     loaded.value = false
   })
 
-  it.each(['write', 'config read', 'plan read'])(
+  it.each(['conflict', 'write', 'config read', 'plan read'])(
     'handles %s failure without saving stale restored settings',
     async (stage) => {
       const paused = ref(false)
@@ -123,6 +126,11 @@ describe('configuration restore autosave coordination', () => {
       }
       const message = { success: vi.fn(), error: vi.fn() }
       axios.post.mockResolvedValue({ data: {} })
+      if (stage === 'conflict') {
+        saves.pauseAndDrain.mockRejectedValue({
+          response: { status: 409, data: { error: 'plan_changed', message: '本页修改未保存' } }
+        })
+      }
       if (stage === 'write') axios.post.mockRejectedValue(new Error('write failed'))
       if (stage === 'config read') configRead.mockRejectedValue(new Error('read failed'))
       if (stage === 'plan read') planRead.mockRejectedValue(new Error('read failed'))
@@ -143,7 +151,11 @@ describe('configuration restore autosave coordination', () => {
 
       expect(busy.value).toBe(false)
       expect(message.success).not.toHaveBeenCalled()
-      if (stage === 'write') {
+      if (stage === 'conflict' || stage === 'write') {
+        if (stage === 'conflict') {
+          expect(axios.post).not.toHaveBeenCalled()
+          expect(message.error).toHaveBeenCalledWith('本页修改未保存')
+        }
         expect(configRead).not.toHaveBeenCalled()
         expect(planRead).not.toHaveBeenCalled()
         expect(saves.resume).toHaveBeenCalledOnce()
@@ -151,7 +163,7 @@ describe('configuration restore autosave coordination', () => {
       } else {
         expect(saves.resume).not.toHaveBeenCalled()
         expect(paused.value).toBe(true)
-        expect(message.error.mock.lastCall[0]).toContain('请刷新页面；自动保存已暂停')
+        expect(message.error.mock.lastCall[0]).toContain('自动保存已暂停，请刷新页面后再编辑')
         if (stage === 'config read') expect(planRead).not.toHaveBeenCalled()
       }
     }
@@ -205,7 +217,8 @@ describe('configuration restore autosave coordination', () => {
   it('drains scheduled edits then prevents old stores from overwriting restored values', async () => {
     const { config, plan, loaded } = setup()
     loaded.value = true
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
+    await nextTick()
+    expect(axios.post).not.toHaveBeenCalled()
     config.account = 'latest draft'
     await nextTick()
     const saves = createSaveCoordinator(config, plan)
