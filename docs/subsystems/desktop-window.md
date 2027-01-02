@@ -90,10 +90,13 @@ Native state is authoritative for button state and size persistence. Startup, cl
 
 Windows converts the primary work area to 96-DPI logical pixels using the DPI queried on the same thread before caching it. Window proportions therefore use the same units whether DPI awareness is enabled before or after the first probe. An unavailable work-area or DPI query does not replace the saved proportion.
 
+On Windows, the remembered normal position is the top-left corner of the outer window rectangle in physical desktop pixels. It is written when a move or resize loop ends and when the window closes; maximized and minimized states retain the last normal position. Startup restores it only when the draggable part of the custom title bar still overlaps a connected monitor's work area: the visible width must reach at least 96 logical pixels scaled for the window DPI and capped at the draggable width, and the full title bar height must be visible. Otherwise the window keeps its centred placement. Other backends do not restore a saved position.
+
 ## Instance GUI preference storage
 
 The current instance's `config/gui.yml` stores native window mode, screen proportions,
-launch mode and close preference together with `mood_board` and `log_layout`.
+the saved Windows window position, launch mode and close preference together with
+`mood_board` and `log_layout`.
 `mood_board.hiddenLines` and `hiddenGroups` store excluded curves and groups;
 `groupOrder`, `defaultOperators` and `views` store ordering and custom views.
 Legend clicks, group visibility changes, ordering and saved views submit an
@@ -121,7 +124,7 @@ A refused or timed-out hit-region update invalidates the frontend's acknowledgem
 From the repository root, run:
 
 ```bash
-python -m pytest arknights_mower/tests/window_state_tests.py arknights_mower/tests/window_frameless_tests.py arknights_mower/tests/window_regions_tests.py arknights_mower/tests/window_backend_tests.py arknights_mower/tests/window_shell_platform_tests.py arknights_mower/tests/cocoa_window_tests.py arknights_mower/tests/linux_window_tests.py arknights_mower/tests/webview_ui_tests.py arknights_mower/tests/desktop_process_tests.py arknights_mower/tests/webview_response_tests.py
+python -m pytest arknights_mower/tests/window_state_tests.py arknights_mower/tests/window_position_tests.py arknights_mower/tests/window_frameless_tests.py arknights_mower/tests/window_regions_tests.py arknights_mower/tests/window_backend_tests.py arknights_mower/tests/window_shell_platform_tests.py arknights_mower/tests/cocoa_window_tests.py arknights_mower/tests/linux_window_tests.py arknights_mower/tests/webview_ui_tests.py arknights_mower/tests/desktop_process_tests.py arknights_mower/tests/webview_response_tests.py
 ```
 
 From `ui/`, run:
@@ -130,4 +133,4 @@ From `ui/`, run:
 npm test -- src/window-shell/adapter.test.js src/window-shell/hit-regions.test.js src/components/WindowTitlebar.test.js src/App.test.js
 ```
 
-Offline tests exercise bridge calls, native substitutes, state, saved proportions and cleanup. They do not establish real Cocoa, GTK or Qt event delivery. Native acceptance requires dragging, edge and corner resizing, double-click maximization, restoration, mixed display scaling, closing and tray reopening on macOS and Linux X11/Wayland. GTK window-manager cooperation and Qt platform-plugin support remain platform-dependent.
+Offline tests exercise bridge calls, native substitutes, state, saved proportions, saved position and cleanup. They do not establish real Cocoa, GTK or Qt event delivery. Native acceptance requires dragging, edge and corner resizing, double-click maximization, restoration, mixed display scaling, closing and tray reopening on macOS and Linux X11/Wayland. GTK window-manager cooperation and Qt platform-plugin support remain platform-dependent.
