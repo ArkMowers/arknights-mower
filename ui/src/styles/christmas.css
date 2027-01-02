@@ -1,0 +1,143 @@
+.provider--christmas,
+.christmas-shell {
+  --christmas-hat: url('../assets/christmas/santa-hat.svg') center / contain no-repeat;
+  --christmas-paper: #fdfbf6;
+  --christmas-mist: #eef5f2;
+  --christmas-pine: #145646;
+  --christmas-brass: #b28540;
+}
+
+html[data-mower-theme='dark'] :is(.provider--christmas, .christmas-shell) {
+  --christmas-paper: #0c1013;
+  --christmas-mist: #0d1b1d;
+  --christmas-pine: #bde9d7;
+  --christmas-brass: #dbb877;
+}
+
+.provider.provider--christmas .window-titlebar,
+.provider.provider--christmas .app-menu-header {
+  background: linear-gradient(110deg, var(--christmas-paper) 28%, var(--christmas-mist));
+}
+.provider--christmas .window-titlebar__drag-region {
+  container: christmas-title / inline-size;
+}
+.provider--christmas .window-titlebar__drag-region::after,
+.provider--christmas .app-menu-header::after {
+  content: '';
+  flex: 0 1 min(31%, 174px);
+  height: 32px;
+  align-self: flex-start;
+  margin: -7px 0 0 auto;
+  background: url('../assets/christmas/garland.svg') center top / contain no-repeat;
+  pointer-events: none;
+}
+.provider--christmas .app-menu-header::after {
+  flex-basis: min(50%, 170px);
+  margin: 0 12px 0 auto;
+}
+@container christmas-title (width < 485px) {
+  .provider--christmas .window-titlebar__drag-region::after {
+    display: none;
+  }
+}
+.provider--christmas #header-app-menu {
+  flex: none;
+}
+.provider--christmas .app-menu-bar__wordmark {
+  white-space: nowrap;
+  color: var(--christmas-pine);
+}
+.provider--christmas .window-titlebar__brand::before,
+.provider--christmas .app-menu-bar__wordmark::before,
+.christmas-shell .sidebar-brand:not(.sidebar-brand--text-only) .sidebar-brand-row::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: -9px;
+  left: 1px;
+  width: 26px;
+  aspect-ratio: 4 / 3;
+  background: var(--christmas-hat);
+  transform: rotate(-18deg);
+  pointer-events: none;
+}
+.provider--christmas .window-titlebar__brand::before {
+  top: -5px;
+  left: 12px;
+  width: 20px;
+}
+.provider--christmas .app-menu-bar__wordmark::before {
+  top: -0.57em;
+  left: -0.4em;
+  width: 1.27em;
+}
+.provider--christmas .app-menu-header .app-menu-bar__wordmark::before {
+  top: -0.32em;
+  left: -0.28em;
+  width: 1.02em;
+}
+/* 图标栏悬停或聚焦时，展开按钮会替代 Mower 图标。 */
+.christmas-shell .sidebar-brand--collapsed .sidebar-brand-row:is(:hover, :focus-within)::before {
+  display: none;
+}
+.provider.provider--christmas .outer-layout {
+  background-color: var(--christmas-paper);
+}
+
+.provider .n-layout-sider.christmas-shell,
+.sidebar-drawer.christmas-shell {
+  background: linear-gradient(168deg, var(--christmas-paper) 6%, var(--christmas-mist) 98%);
+}
+
+.christmas-shell .sidebar-brand {
+  color: var(--christmas-pine);
+  background: transparent;
+}
+.christmas-shell .sidebar-brand:not(.sidebar-brand--collapsed)::after {
+  content: '';
+  position: absolute;
+  inset: auto 12px 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--christmas-brass), transparent);
+  opacity: 0.62;
+}
+.christmas-shell .sidebar-brand-name::after {
+  content: '';
+  display: inline-block;
+  vertical-align: top;
+  width: 24px;
+  height: 17px;
+  margin: -1px 0 0 3px;
+  background: url('../assets/christmas/holly.svg') center / contain no-repeat;
+}
+@media (hover: hover) and (pointer: fine) {
+  .christmas-shell
+    .app-sidebar:not(.app-sidebar--collapsed, .app-sidebar--mobile)
+    .app-sidebar__row:not(:hover, :focus-within, .is-menu-open)
+    .app-sidebar__link.is-active::after {
+    content: '';
+    position: absolute;
+    right: 9px;
+    width: 17px;
+    height: 17px;
+    background: currentColor;
+    mask: url('../assets/christmas/snowflake.svg') center / contain no-repeat;
+    pointer-events: none;
+  }
+}
+.provider--christmas .navigation-footer .mobile-tab-bar {
+  background: linear-gradient(105deg, var(--christmas-paper), var(--christmas-mist));
+  border-color: color-mix(in srgb, var(--christmas-brass) 36%, transparent);
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .christmas-shell .app-sidebar .app-sidebar__link.is-active::after,
+  .christmas-shell .sidebar-brand-name::after,
+  .christmas-shell .sidebar-brand-row::before,
+  .provider--christmas .app-menu-bar__wordmark::before,
+  .provider--christmas .window-titlebar__brand::before,
+  .provider--christmas .window-titlebar__drag-region::after,
+  .provider--christmas .app-menu-header::after {
+    display: none;
+  }
+}

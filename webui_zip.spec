@@ -1,45 +1,34 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
+import os
+import subprocess
 import sys
 
-import rapidocr_onnxruntime
+import rapidocr
 
 SPEC_DIR = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
 if str(SPEC_DIR) not in sys.path:
     sys.path.insert(0, str(SPEC_DIR))
 
-from build_assets import get_pyinstaller_common_datas
+from build_assets import (
+    MODEL_HIDDEN_IMPORTS,
+    build_maa_bridge,
+    desktop_archives,
+    get_pyinstaller_common_datas,
+    get_rapidocr_datas,
+    verify_windows_maa_bridge,
+    windows_runtime_files,
+)
 
 block_cipher = None
 
-# 参考 https://github.com/RapidAI/RapidOCR/blob/main/ocrweb/rapidocr_web/ocrweb.spec
-package_name = "rapidocr_onnxruntime"
-install_dir = Path(rapidocr_onnxruntime.__file__).resolve().parent
-
-onnx_paths = list(install_dir.rglob("*.onnx"))
-yaml_paths = list(install_dir.rglob("*.yaml"))
-
-onnx_add_data = [(str(v.parent), f"{package_name}/{v.parent.name}") for v in onnx_paths]
-
-yaml_add_data = []
-for v in yaml_paths:
-    if package_name == v.parent.name:
-        yaml_add_data.append((str(v.parent / "*.yaml"), package_name))
-    else:
-        yaml_add_data.append(
-            (str(v.parent / "*.yaml"), f"{package_name}/{v.parent.name}")
-        )
-
-add_data = list(set(yaml_add_data + onnx_add_data))
-
-
-site_packages = install_dir.parent
+site_packages = Path(rapidocr.__file__).resolve().parent.parent
 
 
 mower_a = Analysis(
     ["webview_ui.py"],
     pathex=[],
-    binaries=[],
+    binaries=[(build_maa_bridge(), ".")],
     datas=get_pyinstaller_common_datas()
     + [
         (
@@ -49,8 +38,17 @@ mower_a = Analysis(
         (f"{site_packages}/pyzbar/libzbar-64.dll", "."),
         (f"{site_packages}/pyzbar/libiconv.dll", "."),
     ]
-    + add_data,
-    hiddenimports=[],
+    + get_rapidocr_datas(),
+    hiddenimports=[
+        *MODEL_HIDDEN_IMPORTS,
+        "rapidocr.main",
+        "quickjs",
+        "_quickjs",
+        "arknights_mower.utils.instance_supervisor",
+        "arknights_mower.utils.crash_recovery",
+        "arknights_mower.utils.jpeg_worker",
+        "arknights_mower.utils.jpeg_codec",
+    ],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
@@ -60,9 +58,14 @@ mower_a = Analysis(
         "safetensors",
         "huggingface_hub",
         "accelerate",
+        "scipy",
+        "skimage",
+        "sklearn",
         "opencv_videoio_ffmpeg",
         "sympy",
         "mpmath",
+        "PIL.AvifImagePlugin",
+        "PIL._avif",
         "setuptools",
         "pkg_resources",
         "pygments",
@@ -79,21 +82,46 @@ mower_a = Analysis(
     noarchive=False,
 )
 
-mower_pure = [i for i in mower_a.pure if not i[0].startswith("arknights_mower")]
 
-mower_pyz = PYZ(
-    mower_pure,
-    mower_a.zipped_data,
+manager_a = Analysis(
+    ["manager.py"],
+    pathex=[],
+    binaries=[],
+    datas=[],
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[
+        "PIL.AvifImagePlugin",
+        "PIL._avif",
+        "setuptools",
+        "pkg_resources",
+        "sympy",
+        "mpmath",
+        "pygments",
+        "rich",
+        "fsspec",
+        "xlsxwriter",
+        "openpyxl",
+        "_pytest",
+        "pytest",
+    ],
+    win_no_prefer_redirects=False,
+    win_private_assemblies=False,
     cipher=block_cipher,
+    noarchive=False,
 )
 
+launch_archives, shared_modules = desktop_archives(mower_a, manager_a)
 
 mower_exe = EXE(
-    mower_pyz,
+    *launch_archives,
     mower_a.scripts,
     [],
     exclude_binaries=True,
     name="mower",
+    uac_admin=False,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -108,46 +136,13 @@ mower_exe = EXE(
 )
 
 
-manager_a = Analysis(
-    ["manager.py"],
-    pathex=[],
-    binaries=[],
-    datas=[],
-    hiddenimports=[],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=[
-        "setuptools",
-        "pkg_resources",
-        "sympy",
-        "mpmath",
-        "pygments",
-        "rich",
-        "fsspec",
-        "xlsxwriter",
-        "openpyxl",
-        "_pytest",
-        "pytest",
-    ],
-    win_no_prefer_redirects=False,
-    win_private_assemblies=False,
-    cipher=block_cipher,
-    noarchive=False,
-)
-
-manager_pyz = PYZ(
-    manager_a.pure,
-    manager_a.zipped_data,
-    cipher=block_cipher,
-)
-
 manager_exe = EXE(
-    manager_pyz,
+    *launch_archives,
     manager_a.scripts,
     [],
     exclude_binaries=True,
     name="多开管理器",
+    uac_admin=False,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -164,15 +159,27 @@ manager_exe = EXE(
 
 coll = COLLECT(
     mower_exe,
-    mower_a.binaries,
-    mower_a.zipfiles,
-    mower_a.datas,
+    shared_modules,
+    windows_runtime_files(mower_a, manager_a),
     manager_exe,
-    manager_a.binaries,
-    manager_a.zipfiles,
-    manager_a.datas,
     strip=False,
     upx=True,
-    upx_exclude=[],
+    upx_exclude=["mower-bridge.exe"],
     name="mower",
+)
+
+verify_windows_maa_bridge(Path(coll.name) / "_internal" / "mower-bridge.exe")
+
+# Apply after COLLECT so UPX cannot rewrite CPython's signed DLLs.
+openssl_source = os.environ.get("MOWER_OPENSSL_SOURCE")
+subprocess.run(
+    [
+        sys.executable,
+        str(SPEC_DIR / "scripts" / "install_windows_openssl.py"),
+        *(["--source", openssl_source] if openssl_source else ["--download"]),
+        "--bundle",
+        coll.name,
+    ],
+    check=True,
+    timeout=300,
 )

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 206 36" fill="none">
+  <defs>
+    <radialGradient id="halo"><stop stop-color="#ffcb52" stop-opacity=".8"/><stop offset="1" stop-color="#ffcb52" stop-opacity="0"/></radialGradient>
+    <radialGradient id="bauble" cx=".28" cy=".24" r=".78"><stop stop-color="#ffb297"/><stop offset=".42" stop-color="#dc4450"/><stop offset="1" stop-color="#992236"/></radialGradient>
+    <g id="lamp">
+      <circle r="7" fill="url(#halo)"/><path d="M-1-3h2v2h-2z" fill="#816133"/>
+      <ellipse cy=".6" rx="1.8" ry="2.6" fill="#ffefac" stroke="#e7ae4f" stroke-width=".7"/>
+    </g>
+    <g id="star">
+      <circle r="11" fill="url(#halo)" opacity=".65"/>
+      <path d="M0-7 1.1-1.7 5 0 1.1 1.7 0 7-1.1 1.7-5 0-1.1-1.7Z" fill="#ffdf80" stroke="#c39343" stroke-width=".65"/>
+    </g>
+    <g id="pine" stroke-linecap="round">
+      <path d="m0 0 29 7" stroke="#865d38" stroke-width="1.5"/>
+      <path d="m31 8-17-1m10 0-9-5m5 4-11 6m5-7L4 0m8 4L2 9m4-7L0 5" stroke="#215546" stroke-width="2"/>
+      <path d="m21 6 6 4m-12-6 5 6m-7-6 2 5M8 3 5 7m7-3 3-5m3 6 5-3" stroke="#48826a" stroke-width="1.5"/>
+    </g>
+  </defs>
+  <path d="M-4-4Q42 29 102 1q50 29 109-5" stroke="#95713e" stroke-width="1.2"/>
+  <path d="M-8-2Q43 35 102 1q45 34 109-2" stroke="#d69f50" stroke-width=".8"/>
+  <path d="M50 12v8m91-4v10m35-14v8" stroke="#b7843f" stroke-width=".8"/>
+  <use href="#lamp" x="19" y="11"/><use href="#lamp" x="35" y="15"/>
+  <use href="#lamp" x="67" y="15"/><use href="#lamp" x="82" y="12"/>
+  <use href="#lamp" x="123" y="13"/><use href="#lamp" x="157" y="17"/>
+  <use href="#lamp" x="190" y="10"/>
+  <use href="#star" x="50" y="24"/><use href="#star" x="176" y="24"/>
+  <g transform="translate(141 26)">
+    <rect x="-2" y="-8" width="4" height="5" rx="1" fill="#b98741"/>
+    <circle r="5.9" fill="url(#bauble)"/>
+    <path d="M-5.5-1.5Q0 2 5.5-1.5M-5 1.5Q0 5 5 1.5" stroke="#f6cc7b" stroke-width="1"/>
+  </g>
+  <use href="#pine" transform="translate(101 0) rotate(19)"/>
+  <use href="#pine" transform="translate(103 1) scale(-1 1) rotate(14)"/>
+  <path d="m100 5-4 17-2-4-4 .5 7-14m8 0 7 15-4-2-2 4-4-16" fill="#ab2538"/>
+  <path d="M101 6C82 22 82-10 101 6c19-16 19 16 0 0Z" fill="#d34442" stroke="#9b2331"/>
+  <path d="M98 6c-3-3-5-3-7-3m13 3 7-3" stroke="#f5a369" stroke-linecap="round"/>
+  <circle cx="101" cy="6" r="3" fill="#ffd77c" stroke="#b28444"/>
+</svg>

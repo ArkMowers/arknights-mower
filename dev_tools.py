@@ -7,7 +7,7 @@ from urllib.parse import urljoin, urlparse
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 UI_DIR = os.path.join(PROJECT_ROOT, "ui")
-NPX_COMMAND = "npx.cmd" if os.name == "nt" else "npx"
+NPM_COMMAND = "npm.cmd" if os.name == "nt" else "npm"
 BASE_URL = "https://arkmowers.github.io/arknights-mower/"
 OUTPUT_DIR = os.path.join(PROJECT_ROOT, "ui", "dist", "docs")
 VISITED = set()
@@ -168,21 +168,14 @@ def run_latest_ruff(args):
     run_command([PYTHON_COMMAND, "-m", "ruff", *args], cwd=PROJECT_ROOT)
 
 
-def run_latest_prettier(args):
-    run_command(
-        [NPX_COMMAND, "--yes", "prettier@latest", *args],
-        cwd=PROJECT_ROOT,
-    )
-
-
 def format_ui_files():
-    print("Formatting UI files with latest Prettier...")
-    run_latest_prettier(["--write", "ui/**/*.js", "ui/**/*.vue"])
+    print("Formatting UI files with Oxfmt...")
+    run_command([NPM_COMMAND, "run", "format"], cwd=UI_DIR)
 
 
-def verify_ui_prettier():
-    print("Running UI Prettier verification with latest Prettier...")
-    run_latest_prettier(["--check", "ui/**/*.js", "ui/**/*.vue"])
+def verify_ui_format():
+    print("Checking UI formatting with Oxfmt...")
+    run_command([NPM_COMMAND, "run", "format:check"], cwd=UI_DIR)
 
 
 def verify_python_ruff_check():
@@ -244,5 +237,5 @@ if __name__ == "__main__":
     verify_python_ruff_check()
     verify_python_ruff_format()
     format_ui_files()
-    verify_ui_prettier()
+    verify_ui_format()
     # download(BASE_URL)

@@ -19,6 +19,8 @@ from cryptography.hazmat.primitives.ciphers.modes import CBC, ECB
 
 # 查询dId请求头
 devices_info_url = "https://fp-it.portal101.cn/deviceprofile/v4"
+# 与使用该设备指纹的森空岛认证请求相同，单次请求最多等待 30 秒。
+DEVICE_INFO_TIMEOUT = 30
 
 # 数美配置
 SM_CONFIG = {
@@ -196,7 +198,9 @@ def _DES(o: dict):
             rule = DES_RULE[i]
             res = o[i]
             if rule["is_encrypt"] == 1:
-                c = Cipher(TripleDES(rule["key"].encode("utf-8")), ECB())
+                # 设备指纹协议使用单 DES，显式重复 8 字节密钥以保持原有密文。
+                key = rule["key"].encode("utf-8")
+                c = Cipher(TripleDES(key * 3), ECB())
                 data = str(res).encode("utf-8")
                 # 补足字节
                 data += b"\x00" * 8
@@ -309,6 +313,7 @@ def get_d_id():
             "organization": SM_CONFIG["organization"],
             "os": "web",  # 固定值
         },
+        timeout=DEVICE_INFO_TIMEOUT,
     )
 
     resp = response.json()

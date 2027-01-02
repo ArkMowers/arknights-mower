@@ -16,20 +16,43 @@ def find_git_root(directory: Path) -> Path:
         return find_git_root(directory.parent)
 
 
+def _default_frozen_data_dir(
+    internal_dir: Path,
+    platform_name: str | None = None,
+    home_dir: Path | None = None,
+) -> Path:
+    """Return the writable data root used by a frozen application.
+
+    A macOS ``.app`` bundle is signed and can also be launched from a read-only
+    DMG, so runtime state must not be written below ``Contents``. Windows and
+    Linux keep their existing portable layout next to PyInstaller's internal
+    directory.
+    """
+    platform_name = sys.platform if platform_name is None else platform_name
+    if platform_name == "darwin":
+        home_dir = Path.home() if home_dir is None else Path(home_dir)
+        return home_dir / "Library" / "Application Support" / appname
+    return internal_dir.parent
+
+
 # define _app_dir
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
     _internal_dir = Path(sys._MEIPASS).resolve()
     _install_dir = _internal_dir.parent.resolve()
-    _app_dir = _internal_dir.parent
+    _app_dir = _default_frozen_data_dir(_internal_dir)
 else:
-    _app_dir = find_git_root(Path(os.getcwd()).resolve())
+    _app_dir = (
+        Path(__file__).resolve().parents[2]
+        if os.getenv("MOWER_ROLLING_JOB")
+        else find_git_root(Path(os.getcwd()).resolve())
+    )
     if not _app_dir:
         _app_dir = Path(os.getcwd()).resolve()
     _internal_dir = _app_dir
     _install_dir = _internal_dir
 
 # Allow overriding the app data root so all @app paths can live in one bind-mounted folder.
-_data_dir_env = os.getenv("MOWER_DATA_DIR")
+_data_dir_env = os.getenv("MOWER_DATA_DIR") or os.getenv("MOWER_ROLLING_DATA")
 _data_dir = Path(_data_dir_env).expanduser().resolve() if _data_dir_env else _app_dir
 
 
@@ -91,6 +114,18 @@ def get_path(path: str, space=None) -> Path:
         # raise ValueError("{} 路径必须以 '@xxx' 开头".format(path))
 
 
+def resolve_config_path(value: str) -> str:
+    """Resolve portable config aliases against this installation/data root.
+
+    Do not persist the resolved path or apply the instance space. Existing
+    absolute paths, relative paths and bare commands such as ``adb`` keep their
+    original meaning.
+    """
+    if value.split("/", 1)[0] in ("@app", "@internal", "@install"):
+        return str(get_path(value, space=""))
+    return value
+
+
 class SpecialDir:
     def __init__(self, method):
         self.method = method
@@ -104,3 +139,10 @@ class SpecialDir:
 
 app_dir = SpecialDir(get_app_path)
 internal_dir = SpecialDir(get_internal_path)
+
+
+def temporary_root():
+    """Shared scratch files follow MOWER_DATA_DIR without changing system TEMP."""
+    directory = get_path("@app/tmp/work", space="")
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory

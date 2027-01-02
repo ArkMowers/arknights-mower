@@ -1,0 +1,304 @@
+{
+  "source": "回收站收益计算器",
+  "source_file": "回收站清空积分_mower默认旅骨效率计算器.xlsx",
+  "sha256": "779e85e8c056724f3324dd7f42e0adf92f4ea9fe9c72889f44ae4861048aa2a2",
+  "sheet": "计算表 (2)",
+  "ranges": [
+    "B3:F46",
+    "K3:M29"
+  ],
+  "point_threshold": 10000,
+  "points_by_rarity": {
+    "2": 650,
+    "3": 500,
+    "4": 0
+  },
+  "ordinary": [
+    {
+      "name": "装置",
+      "weight": 717
+    },
+    {
+      "name": "酮凝集",
+      "weight": 717
+    },
+    {
+      "name": "异铁",
+      "weight": 717
+    },
+    {
+      "name": "聚酸酯",
+      "weight": 717
+    },
+    {
+      "name": "糖",
+      "weight": 717
+    },
+    {
+      "name": "固源岩",
+      "weight": 717
+    },
+    {
+      "name": "聚酸酯块",
+      "weight": 4
+    },
+    {
+      "name": "糖聚块",
+      "weight": 4
+    },
+    {
+      "name": "环烃聚质",
+      "weight": 290
+    },
+    {
+      "name": "类凝结核",
+      "weight": 290
+    },
+    {
+      "name": "液化高能气体",
+      "weight": 290
+    },
+    {
+      "name": "电极单元",
+      "weight": 290
+    },
+    {
+      "name": "全新装置",
+      "weight": 290
+    },
+    {
+      "name": "褐素纤维",
+      "weight": 290
+    },
+    {
+      "name": "转质盐组",
+      "weight": 290
+    },
+    {
+      "name": "化合切削液",
+      "weight": 290
+    },
+    {
+      "name": "凝胶",
+      "weight": 290
+    },
+    {
+      "name": "半自然溶剂",
+      "weight": 290
+    },
+    {
+      "name": "酮凝集组",
+      "weight": 290
+    },
+    {
+      "name": "异铁组",
+      "weight": 290
+    },
+    {
+      "name": "炽合金",
+      "weight": 290
+    },
+    {
+      "name": "聚酸酯组",
+      "weight": 290
+    },
+    {
+      "name": "糖组",
+      "weight": 290
+    },
+    {
+      "name": "晶体元件",
+      "weight": 290
+    },
+    {
+      "name": "固源岩组",
+      "weight": 290
+    },
+    {
+      "name": "提纯源岩",
+      "weight": 40
+    },
+    {
+      "name": "手性屈光体",
+      "weight": 40
+    },
+    {
+      "name": "液化醚吸聚体",
+      "weight": 40
+    },
+    {
+      "name": "聚能动力单元",
+      "weight": 40
+    },
+    {
+      "name": "异铁块",
+      "weight": 40
+    },
+    {
+      "name": "环烃预制体",
+      "weight": 40
+    },
+    {
+      "name": "酮阵列",
+      "weight": 40
+    },
+    {
+      "name": "改量装置",
+      "weight": 40
+    },
+    {
+      "name": "RMA70-24",
+      "weight": 40
+    },
+    {
+      "name": "五水研磨石",
+      "weight": 40
+    },
+    {
+      "name": "固化纤维板",
+      "weight": 40
+    },
+    {
+      "name": "晶体电路",
+      "weight": 40
+    },
+    {
+      "name": "炽合金块",
+      "weight": 40
+    },
+    {
+      "name": "精炼溶剂",
+      "weight": 40
+    },
+    {
+      "name": "切削原液",
+      "weight": 40
+    },
+    {
+      "name": "转质盐聚块",
+      "weight": 40
+    },
+    {
+      "name": "聚合凝胶",
+      "weight": 40
+    },
+    {
+      "name": "三水锰矿",
+      "weight": 40
+    },
+    {
+      "name": "白马醇",
+      "weight": 40
+    }
+  ],
+  "extra": [
+    {
+      "name": "聚酸酯块",
+      "weight": 40
+    },
+    {
+      "name": "糖聚块",
+      "weight": 40
+    },
+    {
+      "name": "提纯源岩",
+      "weight": 488
+    },
+    {
+      "name": "手性屈光体",
+      "weight": 468
+    },
+    {
+      "name": "液化醚吸聚体",
+      "weight": 468
+    },
+    {
+      "name": "聚能动力单元",
+      "weight": 468
+    },
+    {
+      "name": "异铁块",
+      "weight": 468
+    },
+    {
+      "name": "环烃预制体",
+      "weight": 468
+    },
+    {
+      "name": "酮阵列",
+      "weight": 468
+    },
+    {
+      "name": "改量装置",
+      "weight": 468
+    },
+    {
+      "name": "RMA70-24",
+      "weight": 468
+    },
+    {
+      "name": "五水研磨石",
+      "weight": 468
+    },
+    {
+      "name": "固化纤维板",
+      "weight": 468
+    },
+    {
+      "name": "晶体电路",
+      "weight": 468
+    },
+    {
+      "name": "炽合金块",
+      "weight": 468
+    },
+    {
+      "name": "精炼溶剂",
+      "weight": 468
+    },
+    {
+      "name": "切削原液",
+      "weight": 468
+    },
+    {
+      "name": "转质盐聚块",
+      "weight": 468
+    },
+    {
+      "name": "聚合凝胶",
+      "weight": 468
+    },
+    {
+      "name": "三水锰矿",
+      "weight": 468
+    },
+    {
+      "name": "白马醇",
+      "weight": 468
+    },
+    {
+      "name": "晶体电子单元",
+      "weight": 168
+    },
+    {
+      "name": "烧结核凝晶",
+      "weight": 168
+    },
+    {
+      "name": "聚合剂",
+      "weight": 168
+    },
+    {
+      "name": "D32钢",
+      "weight": 168
+    },
+    {
+      "name": "双极纳米片",
+      "weight": 168
+    },
+    {
+      "name": "重相位对映体",
+      "weight": 168
+    }
+  ]
+}

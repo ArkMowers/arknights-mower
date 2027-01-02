@@ -32,7 +32,6 @@ class Map:
         return (round(y[0][0] / y[2][0]), round(y[1][0] / y[2][0]))
 
     def find(self, res: tp.Res) -> Optional[tp.Scope]:
-        logger.debug(f"find: {res}")
         if self.matcher is None:
             self.matcher = Matcher(self.map)
         res_img = loadres(f"ra/map/{res}", True)
@@ -78,7 +77,10 @@ class ReclamationAlgorithm(BaseSolver):
 
         self.left_kitchen = False
 
-        super().run()
+        try:
+            super().run()
+        finally:
+            self.stop_fast_tap()
 
     def tap_loop(self, pos):
         while not self.event.is_set():
@@ -87,8 +89,9 @@ class ReclamationAlgorithm(BaseSolver):
     def fast_tap(self, pos):
         self.event.clear()
         if not self.thread:
-            self.thread = Thread(target=self.tap_loop, args=(pos,))
-            self.thread.start()
+            thread = Thread(target=self.tap_loop, args=(pos,))
+            thread.start()
+            self.thread = thread
             logger.debug(f"开始快速点击{pos}")
         self.sleep()
 
@@ -97,7 +100,7 @@ class ReclamationAlgorithm(BaseSolver):
         if self.thread:
             self.thread.join()
             self.thread = None
-        logger.debug("快速点击已停止")
+            logger.debug("快速点击已停止")
 
     def detect_adventure(self, map, pos):
         adventures = [i for i in self.places if i.startswith("奇遇")]
@@ -605,7 +608,9 @@ class ReclamationAlgorithm(BaseSolver):
             if not self.unknown_time:
                 self.unknown_time = now
             elif now - self.unknown_time > self.timeout:
-                logger.warning("连续识别到未知场景")
+                logger.warning(
+                    "连续识别到未知场景", extra={"archive_screenshots": True}
+                )
                 try:
                     self.task_queue = None
                     self.in_adventure = False

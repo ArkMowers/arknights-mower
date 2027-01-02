@@ -1,130 +1,477 @@
 import copy
-import json
 import math
-import os
-import pathlib
-import sys
-import urllib
-from collections import defaultdict, deque
-from ctypes import CFUNCTYPE, c_char_p, c_int, c_void_p
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from time import monotonic
 from typing import Literal
+from uuid import uuid4
 
 import cv2
+import numpy as np
 
 from arknights_mower.data import (
-    agent_list,
+    agent_branch,
     agent_profession,
     base_room_list,
-    stage_data_full,
-    workshop_formula,
 )
-from arknights_mower.solvers.base_mixin import BaseMixin
+from arknights_mower.solvers.base_mixin import (
+    AgentCardObservationNotReady,
+    AgentPageNotAdvanced,
+    AgentSelectionNotReady,
+    AgentSelectionPageChanged,
+    BaseMixin,
+    fixed_selection_profile,
+)
+from arknights_mower.solvers.base_scheduler.arrangement import (
+    GroupShiftBlocked,
+)
+from arknights_mower.solvers.base_scheduler.arrangement import (
+    MoodArrangementChanged as MoodArrangementChanged,
+)
+from arknights_mower.solvers.base_scheduler.arrangement import (
+    ProductSwitchDeferred as ProductSwitchDeferred,
+)
+from arknights_mower.solvers.base_scheduler.arrangement import (
+    ProductSwitchFailed as ProductSwitchFailed,
+)
+from arknights_mower.solvers.base_scheduler.arrangement import (
+    ProductSwitchPriorityDeferred as ProductSwitchPriorityDeferred,
+)
+from arknights_mower.solvers.base_scheduler.arrangement import (
+    RescueReleasePaddingUnavailable as RescueReleasePaddingUnavailable,
+)
+from arknights_mower.solvers.base_scheduler.arrangement import (
+    RoomArrangementDeferred as RoomArrangementDeferred,
+)
+from arknights_mower.solvers.base_scheduler.arrangement import (
+    RunOrderMissed as RunOrderMissed,
+)
+from arknights_mower.solvers.base_scheduler.backup_transition import (
+    BackupTransitionMixin,
+)
+from arknights_mower.solvers.base_scheduler.clue_flow import (
+    CLUE_RECEIPT_SCENES,
+    ClueFlowMixin,
+)
+from arknights_mower.solvers.base_scheduler.clue_room import ClueRoomMixin
+from arknights_mower.solvers.base_scheduler.dorm_release import DormReleaseMixin
+from arknights_mower.solvers.base_scheduler.dorm_selection import DormSelectionMixin
+from arknights_mower.solvers.base_scheduler.facility_observation import (
+    FacilityObservationMixin,
+)
+from arknights_mower.solvers.base_scheduler.group_shift import GroupShiftMixin
+from arknights_mower.solvers.base_scheduler.infra_cycle import InfraCycleMixin
+from arknights_mower.solvers.base_scheduler.infra_dispatch import InfraDispatchMixin
+from arknights_mower.solvers.base_scheduler.local_operation import LocalOperationMixin
+from arknights_mower.solvers.base_scheduler.maa_execution import MaaExecutionMixin
+from arknights_mower.solvers.base_scheduler.maa_parameters import MaaParametersMixin
+from arknights_mower.solvers.base_scheduler.maa_session import MaaSessionMixin
+from arknights_mower.solvers.base_scheduler.maa_session import (
+    reset_stage_drop as reset_stage_drop,
+)
+from arknights_mower.solvers.base_scheduler.maa_session import stage_drop as stage_drop
+from arknights_mower.solvers.base_scheduler.maa_tasks import MaaTasksMixin
+from arknights_mower.solvers.base_scheduler.mood_reading import MoodReadingMixin
+from arknights_mower.solvers.base_scheduler.operator_selection import (
+    OperatorSelectionMixin,
+    TraineeCardUnavailable,
+)
+from arknights_mower.solvers.base_scheduler.order_execution import (
+    OrderExecutionMixin,
+)
+from arknights_mower.solvers.base_scheduler.order_planning import (
+    ORDER_PAGE_ENTRY_FAILURE as ORDER_PAGE_ENTRY_FAILURE,
+)
+from arknights_mower.solvers.base_scheduler.order_planning import (
+    OrderPlanningMixin,
+)
+from arknights_mower.solvers.base_scheduler.order_planning import (
+    OrderReturnUnresolved as OrderReturnUnresolved,
+)
+from arknights_mower.solvers.base_scheduler.product_execution import (
+    ProductExecutionMixin,
+)
+from arknights_mower.solvers.base_scheduler.product_planning import ProductPlanningMixin
+from arknights_mower.solvers.base_scheduler.rest_planning import RestPlanningMixin
+from arknights_mower.solvers.base_scheduler.room_arrangement import RoomArrangementMixin
+from arknights_mower.solvers.base_scheduler.room_observation import (
+    RoomObservationMixin,
+)
+from arknights_mower.solvers.base_scheduler.shift_coordination import (
+    ShiftCoordinationMixin,
+)
+from arknights_mower.solvers.base_scheduler.shift_cycle import ShiftCycleMixin
+from arknights_mower.solvers.base_scheduler.staffing_batch import StaffingBatchMixin
+from arknights_mower.solvers.base_scheduler.staffing_confirmation import (
+    RunOrderConfirmationUnresolved as RunOrderConfirmationUnresolved,
+)
+from arknights_mower.solvers.base_scheduler.staffing_confirmation import (
+    StaffingConfirmationMixin,
+)
+from arknights_mower.solvers.base_scheduler.staffing_correction import (
+    StaffingCorrectionMixin,
+)
+from arknights_mower.solvers.base_scheduler.stage_planning import StagePlan as StagePlan
+from arknights_mower.solvers.base_scheduler.stage_planning import StagePlanningMixin
+from arknights_mower.solvers.base_scheduler.task_recovery import (
+    TaskRecoveryMixin,
+)
+from arknights_mower.solvers.base_scheduler.task_recovery import (
+    TrainingSubmissionUnconfirmed as TrainingSubmissionUnconfirmed,
+)
+from arknights_mower.solvers.base_scheduler.workshop_batch import WorkshopBatchMixin
+from arknights_mower.solvers.base_scheduler.workshop_execution import (
+    WorkshopExecutionMixin,
+)
+from arknights_mower.solvers.clue_credit import (
+    ClueCreditMixin,
+)
+from arknights_mower.solvers.clue_gift import ClueGiftMixin
 from arknights_mower.solvers.credit import CreditSolver
 from arknights_mower.solvers.cultivate_depot import cultivate as cultivateDepotSolver
 from arknights_mower.solvers.depotREC import depotREC as DepotSolver
-from arknights_mower.solvers.local_operation import (
-    FOLLOWUP_TASK_META,
-    build_sanity_projection,
-    compute_next_threshold_time,
-    get_required_runs_total,
-    get_stage_drain_runs_total,
-)
+from arknights_mower.solvers.emergency import RESUME_META as RESUME_META
+from arknights_mower.solvers.emergency import EmergencyRecoveryMixin
 from arknights_mower.solvers.mail import MailSolver
-from arknights_mower.solvers.mission import MissionSolver
-from arknights_mower.solvers.navigation import NavigationSolver
-from arknights_mower.solvers.operation import OperationSolver
-from arknights_mower.solvers.player_info import PlayerInfoClient
-from arknights_mower.solvers.reclamation_algorithm import ReclamationAlgorithm
+from arknights_mower.solvers.monthly_card import MonthlyCardReminder
 from arknights_mower.solvers.record import (
-    get_inventory_counts,
+    battle_inventory_active,
+    save_current_state,
     save_exception,
     save_log,
+    save_recycling_collection,
+    update_recycling_operators,
+    workshop_inventory_changed,
 )
 from arknights_mower.solvers.recruit import RecruitSolver
 from arknights_mower.solvers.report import ReportSolver
-from arknights_mower.solvers.secret_front import SecretFront
-from arknights_mower.solvers.shop import CreditShop
 from arknights_mower.solvers.skland import SKLand
-from arknights_mower.utils import config, detector, rapidocr
-from arknights_mower.utils import typealias as tp
+from arknights_mower.solvers.staffing_overview import (
+    active_overview,
+    staffing_session,
+)
+from arknights_mower.utils import (
+    config,
+    rapidocr,
+    round_stop,
+    segment,
+)
+from arknights_mower.utils.activity_observations import (
+    observe_activity,
+    observed_activity,
+)
 from arknights_mower.utils.csleep import MowerExit, csleep
 from arknights_mower.utils.datetime import (
     format_time,
+    get_server_time,
     get_server_weekday,
 )
-from arknights_mower.utils.device.device import Device
-from arknights_mower.utils.digit_reader import DigitReader
-from arknights_mower.utils.email import maa_template, send_message, task_template
-from arknights_mower.utils.graph import SceneGraphSolver
-from arknights_mower.utils.image import cropimg, loadres, thres2
-from arknights_mower.utils.log import logger
-from arknights_mower.utils.maa_check import (
-    is_maa_connectivity_check_enabled,
-    run_maa_connectivity_check,
+from arknights_mower.utils.device.adb_client.server import (
+    SharedADBError,
 )
-from arknights_mower.utils.operators import Operator, Operators
-from arknights_mower.utils.path import get_path
-from arknights_mower.utils.plan import PlanTriggerTiming
-from arknights_mower.utils.recognize import Recognizer, Scene
+from arknights_mower.utils.device.device import Device
+from arknights_mower.utils.device.recovery import (
+    DeviceRecoveryError,
+)
+from arknights_mower.utils.digit_reader import DigitReader
+from arknights_mower.utils.dorm_candidates import (
+    dorm_candidate_mood,
+    scheduling_mood_reaches,
+    vacant_dorm_slots,
+)
+from arknights_mower.utils.dorm_recovery import (
+    has_pending_roommate_readback,
+)
+from arknights_mower.utils.email import send_message, task_template
+from arknights_mower.utils.graph import SceneGraphSolver
+from arknights_mower.utils.image import cropimg, loadres
+from arknights_mower.utils.log import log_parent_context, logger
+from arknights_mower.utils.long_task_windows import (
+    automatic_long_tasks_enabled,
+    long_task_window,
+)
+from arknights_mower.utils.maa_backup import MaaCallError as MaaCallError
+from arknights_mower.utils.maa_callback import (
+    MaaCallbackLog,
+)
+from arknights_mower.utils.manufacture_product import (
+    MANUFACTURE_PRODUCTS,
+    TRADE_PRODUCTS,
+    parse_product_task_meta,
+)
+from arknights_mower.utils.mastery_support_types import TrainingObservationError
+from arknights_mower.utils.network_adaptation import get_network_adaptation
+from arknights_mower.utils.operators import (
+    TRADE_ORDER_AGENTS,
+    Dormitory,
+    Operator,
+    Operators,
+)
+from arknights_mower.utils.plan import RIGHT_SIDE_ROOM_CAPACITY
+from arknights_mower.utils.product_recognition import manufacture_detail_pause_state
+from arknights_mower.utils.recognize import RecognizeError, Recognizer, Scene
+from arknights_mower.utils.replacement_check import (
+    invalidate_replacement_checks,
+    sync_replacement_checks,
+)
+from arknights_mower.utils.resource_pkg import refresh_resource_at_boundary
+from arknights_mower.utils.resting_priority import (
+    has_resting_mood,
+)
+from arknights_mower.utils.run_order_network import (
+    bind_run_order_network,
+    finish_run_order_network,
+    reconcile_run_order_network,
+    run_order_network_scope,
+)
+from arknights_mower.utils.scene_recovery import (
+    recover_base_scene,
+)
 from arknights_mower.utils.scheduler_task import (
+    MAINTENANCE_TASK_TYPES,
+    MANUAL_TASK_TYPES,
+    ORDINARY_ARRANGEMENT_TYPES,
     SchedulerTask,
+    TaskScope,
     TaskTypes,
-    check_dorm_ordering,
+    adjust_run_order_for_maintenance,
+    blocked_run_order_ids,
+    estimate_task_duration,
     find_next_task,
-    plan_metadata,
+    protect_priority_tasks,
+    rebalance_plan_swap_dorms,
+    remove_queued_task,
+    retain_mastery_backup_tasks,
     scheduling,
+    staffing_recognizer,
+    task_view,
     try_add_release_dorm,
-    try_reorder,
     try_workshop_tasks,
 )
+from arknights_mower.utils.selection_branch import (
+    select_visible_branch,
+)
 from arknights_mower.utils.simulator import restart_simulator
+from arknights_mower.utils.skland_log import redact_signing_text
+from arknights_mower.utils.staffing_overview import (
+    overview_tab,
+)
+from arknights_mower.utils.task_presentation import (
+    build_task_presentation,
+    facility_label,
+    format_task_log_message,
+    format_wait_duration,
+)
 from arknights_mower.utils.trading_order import TradingOrder
+from arknights_mower.utils.workshop_limits import (
+    WorkshopSelectionBlocked as WorkshopSelectionBlocked,
+)
 
-# 赤金交易订单干员常量
-TRADE_ORDER_AGENTS = ["但书", "龙舌兰", "佩佩", "可露希尔"]
+_LONG_IDLE_SECONDS = 300
 
 
-class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
+def _is_mastery_busy(operator_name: str) -> bool:
+    try:
+        from arknights_mower.utils.mastery_db import is_operator_busy
+
+        return is_operator_busy(operator_name)
+    except Exception:
+        return False
+
+
+@dataclass(slots=True)
+class _RoutineDronePause:
+    checked_roster: frozenset[tuple[int, str]] | None = None
+    observed_roster: frozenset[tuple[int, str]] | None = None
+
+    def can_recheck(self) -> bool:
+        return (
+            bool(self.observed_roster) and self.observed_roster != self.checked_roster
+        )
+
+
+class BaseSchedulerSolver(
+    WorkshopBatchMixin,
+    WorkshopExecutionMixin,
+    InfraCycleMixin,
+    InfraDispatchMixin,
+    TaskRecoveryMixin,
+    StaffingBatchMixin,
+    MoodReadingMixin,
+    StaffingCorrectionMixin,
+    RestPlanningMixin,
+    ShiftCoordinationMixin,
+    OrderPlanningMixin,
+    OrderExecutionMixin,
+    StaffingConfirmationMixin,
+    OperatorSelectionMixin,
+    DormSelectionMixin,
+    RoomArrangementMixin,
+    ProductPlanningMixin,
+    ProductExecutionMixin,
+    MaaTasksMixin,
+    MaaSessionMixin,
+    MaaParametersMixin,
+    MaaExecutionMixin,
+    StagePlanningMixin,
+    LocalOperationMixin,
+    FacilityObservationMixin,
+    RoomObservationMixin,
+    GroupShiftMixin,
+    ShiftCycleMixin,
+    DormReleaseMixin,
+    BackupTransitionMixin,
+    ClueFlowMixin,
+    ClueRoomMixin,
+    ClueCreditMixin,
+    ClueGiftMixin,
+    EmergencyRecoveryMixin,
+    SceneGraphSolver,
+    BaseMixin,
+):
     """
     收集基建的产物：物资、赤金、信赖
     """
 
-    def __init__(self, device: Device = None, recog: Recognizer = None) -> None:
-        super().__init__(device, recog)
+    # MAA 回调日志：每次 initialize_maa 建立新实例，本轮 MAA 的可读进度行来自它。
+    maa_callback: MaaCallbackLog | None = None
+
+    def __init__(
+        self,
+        device: Device = None,
+        recog: Recognizer = None,
+        *,
+        connection_retries: int = 3,
+    ) -> None:
+        self._monthly_card_reminder = MonthlyCardReminder()
+        super().__init__(device, recog, connection_retries=connection_retries)
         self.op_data = None
         self.party_time = None
         self.drone_time = None
+        self._routine_drone_pauses: dict[str, _RoutineDronePause] = {}
+        self._confirmed_empty_work_rooms: set[str] = set()
         self.reload_time = None
-        self.reload_room = None
         self.clue_count_limit = 9
         self.enable_party = True
         self.leifeng_mode = False
         self.digit_reader = DigitReader()
         self.error = False
         self.clue_count = 0
+        self.task = None
         self.tasks = []
+        self.waiting_group_shifts = []
+        self.backup_group_task_issued = set()
         self.free_clue = None
         self.credit_fight = None
+        self.maa_daily_completed = {}
+        self.maa_daily_tasks = {}
+        self.display_observations = {}
         self.task_count = 0
         self.refresh_connecting = False
         self.recruit_time = None
         self.last_clue = None
         self.sleeping = False
+        self._simulator_closed_for_idle = False
+        self._idle_observation_pending = False
         self.operators = {}
         self.last_execution = {"maa": None, "recruit": None, "todo": None}
+        self.annihilation_lock_mail_day = None
         self.order_reader = TradingOrder()
         self.sign_in = (datetime.now() - timedelta(days=1, hours=4)).date()
-        self.daily_report = (datetime.now() - timedelta(days=1, hours=4)).date()
-        self.daily_skland = (datetime.now() - timedelta(days=1, hours=4)).date()
-        self.daily_mail = (datetime.now() - timedelta(days=1, hours=8)).date()
-        self.daily_visit_friend = (datetime.now() - timedelta(days=1, hours=4)).date()
+        # 尚无记录时取上一游戏日；本机时钟在 UTC+8 以东时，按本地日期推算可能落在当前游戏日。
+        previous_game_day = get_server_time().date() - timedelta(days=1)
+        self.daily_report = previous_game_day
+        self.daily_skland = previous_game_day
+        self.daily_skland_attempt = None
+        self.daily_mail = previous_game_day
+        self.daily_event_sign_in = previous_game_day
+        self.daily_event_sign_in_attempt = None
+        self.daily_visit_friend = previous_game_day
+        self.daily_visit_friend_attempt = None
+        self.maa_copilot_progress = {}
+        self.maa_copilot_task = None
+        self.maa_paradox_task = None
+        self.maa_sss_task = None
+        self.maa_blackflow_task = None
+        self.maa_event_shop_task = None
         self.ideal_resting_count = 4
         self.choose_error = set()
         self.drop_send = False
         self.global_plan = {}
         self.local_operation_followup_time = None
-        self.restart_after_mood_read = False
+        self.train_room_state = None
+        self.emergency_state = None
+        self._emergency_startup_pending = False
+        self._startup_run_order_check_pending = True
+        self._startup_mood_observations = {}
+        workshop_inventory_changed.set()
+        self._register_network_wait_observer()
+
+    @property
+    def drone_room(self):
+        effective = getattr(getattr(self, "op_data", None), "config", None)
+        room = getattr(effective, "drone_room", None)
+        if room is not None:
+            return room or None
+        return getattr(self, "_drone_room", None)
+
+    @drone_room.setter
+    def drone_room(self, room):
+        self._drone_room = room
+
+    @property
+    def drone_count_limit(self):
+        effective = getattr(getattr(self, "op_data", None), "config", None)
+        limit = getattr(effective, "drone_count_limit", None)
+        return config.conf.drone_count_limit if limit is None else limit
+
+    def _register_network_wait_observer(self):
+        owner = getattr(self, "recog", None)
+        if owner is None:
+            return
+        get_network_adaptation(owner).set_observation_callback(
+            self._on_network_wait_observed
+        )
+
+    def _on_network_wait_observed(self, event):
+        # 只更新待执行任务的参数，队列仍由下一次正常调度排序。
+        bind_run_order_network(
+            self.tasks,
+            self.recog,
+            config.conf,
+            event.observed_at,
+            op_data=getattr(self, "op_data", None),
+        )
+
+    @staticmethod
+    def _scheduler_now():
+        """任务派发、换班预演、任务恢复和跑单规划使用同一调度时钟。"""
+        return datetime.now()
+
+    @staticmethod
+    def _scheduler_monotonic():
+        """跨房间读取、读单和换人确认共用同一单调时钟。"""
+        return monotonic()
+
+    @staticmethod
+    def _mastery_busy(name):
+        return _is_mastery_busy(name)
+
+    def _protect_priority_tasks(self):
+        protect_priority_tasks(
+            self.tasks,
+            op_data=getattr(self, "op_data", None),
+            recog=staffing_recognizer(self),
+        )
+
+    def _schedule_tasks(self, tasks=None):
+        # 初始化碰撞检查使用临时队列，只有实际派发队列能复用当前画面。
+        live = tasks is None or tasks is getattr(self, "tasks", None)
+        return scheduling(
+            self.tasks if tasks is None else tasks,
+            op_data=getattr(self, "op_data", None),
+            recog=staffing_recognizer(self) if live else None,
+        )
 
     def find_next_task(
         self,
@@ -132,6 +479,9 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
         task_type="",
         compare_type: Literal["<", "=", ">"] = "<",
         meta_data="",
+        *,
+        scope=TaskScope.DISPATCH,
+        operator_name: str | None = None,
     ):
         """找符合条件的下一个任务
 
@@ -140,50 +490,498 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
             compare_time: 截止时间
         """
         return find_next_task(
-            self.tasks, compare_time, task_type, compare_type, meta_data
+            self.tasks,
+            compare_time,
+            task_type,
+            compare_type,
+            meta_data,
+            scope=scope,
+            op_data=getattr(self, "op_data", None),
+            operator_name=operator_name,
         )
 
-    @property
-    def party_time(self):
-        return self._party_time
+    @staticmethod
+    def _room_slot_has_status(gray, top, resource, threshold=0.95):
+        # 只匹配心情下方的状态文字，排除头像上的同名提示和右侧倒计时。
+        status = gray[top + 132 : top + 174, 1470:1620]
+        template = loadres(resource, gray=True)
+        if status.shape[0] < template.shape[0] or status.shape[1] < template.shape[1]:
+            return False
+        return (
+            cv2.matchTemplate(status, template, cv2.TM_CCOEFF_NORMED).max() >= threshold
+        )
 
-    @party_time.setter
-    def party_time(self, value):
-        self._party_time = value
-        if self.op_data is not None:
-            current_party_time = getattr(self.op_data, "party_time", None)
-            if current_party_time is None or (
-                isinstance(current_party_time, datetime)
-                and current_party_time <= datetime.now()
+    def read_operator_time(self, room, index, cord):
+        """从采集时刻计算倒计时终点。宿舍读时失败时保留待核实的恢复期限。"""
+        remaining = self.read_time(cord, None)
+        if remaining is None:
+            if room.startswith("dorm"):
+                raise RecognizeError(f"房间 {room} 第 {index + 1} 槽位恢复倒计时未核实")
+            logger.info(
+                f"{facility_label(room, getattr(self, 'op_data', None))} "
+                f"{index + 1}号位未显示干员倒计时，按非工作状态或心情耗尽处理",
+                extra={"log_room": room},
+            )
+            return datetime.now()
+        if (
+            not isinstance(remaining, (int, float))
+            or not math.isfinite(remaining)
+            or remaining < 0
+        ):
+            raise RecognizeError(f"房间 {room} 第 {index + 1} 槽位倒计时未核实")
+        sampled_at = getattr(getattr(self, "recog", None), "capture_started_at", None)
+        if not isinstance(sampled_at, datetime):
+            sampled_at = datetime.now()
+        return sampled_at + timedelta(seconds=remaining)
+
+    def _run_mastery_with_recovery(self, action):
+        """本次执行内有限复核，耗尽后交给原任务的失败保留边界。"""
+        for attempt in range(3):
+            try:
+                return action(self)
+            except TrainingObservationError:
+                if attempt == 2:
+                    raise
+                logger.warning(
+                    "训练状态未确认，本次执行重新进房复核（%s/3）", attempt + 2
+                )
+                self.back_to_infrastructure()
+
+    def _observe_failed_arrangement_confirmation(self):
+        """确认或跑单导航失败后只补一次完整实读，任务阶段仍由原执行流程处理。"""
+
+        pending = self._pending_arrangement_recovery()
+        if (
+            not pending
+            or "_order_return_unresolved" in self.__dict__
+            or self.scene() != Scene.INFRA_MAIN
+        ):
+            return False
+        for task, failure, training_slot, stage in pending:
+            recovery = getattr(task, "confirmation_recovery_rooms", {})
+            navigation = getattr(task, "order_navigation_observations", {})
+            for room in failure.get("rooms", ()):
+                if stage:
+                    if navigation.get(room) == stage or room not in self.op_data.plan:
+                        continue
+                elif room not in task.plan or recovery.get(room) == "consumed":
+                    continue
+                observation = SchedulerTask(
+                    task_type=task.type, task_plan={room: task.plan.get(room, [])}
+                )
+                observation.arrangement_retry_room = room
+                budget = estimate_task_duration(observation, op_data=self.op_data)
+                budget += timedelta(seconds=60 if room.startswith("dorm") else 15)
+                if any(
+                    pending is not task
+                    and pending.time <= datetime.now() + budget
+                    and (
+                        pending.type
+                        in MAINTENANCE_TASK_TYPES
+                        | {
+                            TaskTypes.RUN_ORDER,
+                            TaskTypes.FIAMMETTA,
+                            TaskTypes.SKILL_UPGRADE,
+                            TaskTypes.SWAP_SUPPORT,
+                        }
+                        or getattr(pending, "strict_mood_limit", False)
+                    )
+                    for pending in task_view(
+                        self.tasks, TaskScope.DISPATCH, self.op_data
+                    )
+                ):
+                    continue
+                # 旧存档按失败原因补齐；同一任务的同一房间不因重登重新获权。
+                if stage:
+                    navigation[room] = stage
+                    task.order_navigation_observations = navigation
+                else:
+                    recovery[room] = "consumed"
+                    task.confirmation_recovery_rooms = recovery
+                try:
+                    saved = save_current_state()
+                except Exception as exc:
+                    logger.error("保存确认恢复状态失败，保留原任务：%s", exc)
+                    return True
+                if saved is not True:
+                    logger.error("保存确认恢复状态失败，保留原任务")
+                    return True
+                current_task = self.task
+                self.task = task
+                complete = False
+                revision = getattr(self.op_data, "room_observations", {}).get(room, 0)
+                try:
+                    self.enter_room(room)
+                    rows = self.get_agent_from_room(room, strict_observation=True)
+                    length = RIGHT_SIDE_ROOM_CAPACITY.get(
+                        room, len(self.op_data.plan.get(room, ()))
+                    )
+                    if room == "recycle":
+                        length = getattr(self.op_data, "recycle_capacity", length)
+                    names = [row["agent"] for row in rows if row["agent"]]
+                    complete = (
+                        bool(rows)
+                        and len(rows) == length
+                        and all(row.get("observed", True) for row in rows)
+                        and len(names) == len(set(names))
+                        and getattr(self.op_data, "room_observations", {}).get(room, 0)
+                        > revision
+                    )
+                    if complete and room == "train" and training_slot is not None:
+                        index, target = training_slot
+                        occupant = rows[index]["agent"]
+                        complete = self._training_slot_matches(
+                            index, target, occupant
+                        ) or self._submitted_training_occupant_changed(
+                            failure, index, occupant
+                        )
+                except (MowerExit, DeviceRecoveryError, SharedADBError):
+                    raise
+                except Exception as exc:
+                    logger.warning("确认结果补充实读未完成，保留原任务：%s", exc)
+                finally:
+                    if not complete:
+                        # 补读不完整或仍为原驻员时，本次读数不解除失败。
+                        failure["snapshot"] = self._task_failure_snapshot(
+                            task,
+                            failure["rooms"],
+                            arrangement_room=failure.get("arrangement_room"),
+                        )
+                    self.task = current_task
+                self.back_to_infrastructure()
+                if complete:
+                    self._resume_failed_tasks()
+                return True
+        return False
+
+    def _refresh_backup_dorm_migration(self, task):
+        """按实际住客重算仍试图迁走合法固定宿舍替班的旧副表安排。"""
+        if (
+            task.type != TaskTypes.RE_ORDER
+            or task.meta_data != "副表内存收敛"
+            or not task.plan
+            or not all(room.startswith("dormitory_") for room in task.plan)
+            or task.retains_execution
+            or task.adjusted
+            or task.strict_mood_limit
+            or task.mood_limit is not None
+            or any(
+                getattr(task, flag, False)
+                for flag in (
+                    "mood_physical_started",
+                    "derived_correction_started",
+                    "group_shift_expected",
+                    "backup_shift_active",
+                    "backup_explicit_slots",
+                    "product_shift_locked",
+                    "product_switched_before_arrangement",
+                    "backup_retention_started",
+                    "backup_retention_admissions",
+                    "backup_retention_releases",
+                    "backup_retention_empty_slots",
+                    "dorm_recovery_restore",
+                    "ordinary_coordination",
+                    "exhaust_support",
+                    "emergency_staffing",
+                    "arrangement_retry_room",
+                    "initial_fia",
+                    "departure_recovery_names",
+                )
+            )
+            or hasattr(task, "backup_shift_intent")
+            or hasattr(task, "backup_shift_conditions")
+        ):
+            return False
+        stale = any(
+            (current := self.op_data.get_current_operator(*bed.position)) is not None
+            and self.op_data.is_recovery_dorm(bed, current.name)
+            and task.plan.get(bed.position[0], [])[
+                bed.position[1] : bed.position[1] + 1
+            ]
+            == [self.op_data.plan[bed.position[0]][bed.position[1]].agent]
+            for bed in self.op_data.group_dorm
+        )
+        if not stale:
+            return False
+        simulation = copy.copy(self)
+        simulation.op_data = self.op_data.project_arrangements([{}])
+        simulation.tasks, simulation.waiting_group_shifts = copy.deepcopy(
+            (
+                [pending for pending in self.tasks if pending is not task],
+                [
+                    pending
+                    for pending in getattr(self, "waiting_group_shifts", ())
+                    if pending is not task
+                ],
+            )
+        )
+        data = simulation.op_data
+        names, slots, _, _ = simulation._dorm_recovery_reservations(simulation.tasks)
+        sources = [
+            copy.deepcopy(bed)
+            for bed in [*data.all_dorms(), *getattr(data, "displaced_dorms", ())]
+            if bed.name in data.operators
+            and (op := data.operators[bed.name]).is_resting()
+            and (op.current_room, op.current_index) == bed.position
+        ]
+        tracked = {bed.name for bed in sources}
+        proposed_names = {
+            name
+            for row in task.plan.values()
+            for name in row
+            if name not in ("", "Current", "Free")
+        }
+        for name in proposed_names - tracked:
+            op = data.operators.get(name)
+            if (
+                op is not None
+                and op.is_resting()
+                and not op.room.startswith("dorm")
+                and not data.is_dorm_replacement(name)
             ):
-                self.op_data.party_time = value
+                sources.append(Dormitory((op.current_room, op.current_index), name))
+        task.plan = rebalance_plan_swap_dorms(
+            data, sources, reserved_names=names, reserved_slots=slots
+        )
+        for field in ("group_shift_transitions", "dorm_fill_plan"):
+            task.__dict__.pop(field, None)
+        logger.debug("固定宿舍替班仍有效，重算原副表宿舍迁移：%s", task.plan)
+        return True
+
+    def _refresh_derived_correction(self, task):
+        """重算未开始的普通派生纠错及来源明确、岗位职责已失效的宿舍迁移。"""
+        if task.type == TaskTypes.RE_ORDER:
+            return self._refresh_backup_dorm_migration(task)
+        if (
+            task.type != TaskTypes.SELF_CORRECTION
+            or not getattr(task, "derived_correction", False)
+            or task.meta_data
+            or any(
+                getattr(task, name, False)
+                for name in (
+                    "derived_correction_started",
+                    "group_shift_expected",
+                    "backup_shift_active",
+                    "backup_explicit_slots",
+                    "backup_refresh_rules",
+                    "product_shift_locked",
+                    "product_switched_before_arrangement",
+                    "exhaust_support",
+                    "ordinary_coordination",
+                    "preferred_replacement_restore",
+                    "dorm_recovery_restore",
+                    "emergency_staffing",
+                    "arrangement_retry_room",
+                    "strict_mood_limit",
+                )
+            )
+            or hasattr(task, "backup_shift_intent")
+            or hasattr(task, "backup_shift_conditions")
+        ):
+            return False
+        simulation = copy.copy(self)
+        simulation.op_data = self.op_data.project_arrangements([])
+        simulation.tasks = [pending for pending in self.tasks if pending is not task]
+        simulation.task = task
+        options = dict(
+            skip_dorm=getattr(task, "correction_skip_dorm", False),
+            read_rooms=False,
+            return_plan=True,
+        )
+        releasable = []
+        if getattr(task, "initial_staffing", False) and getattr(
+            self, "waiting_group_shifts", ()
+        ):
+            transitions = self.op_data.arrangement_group_transitions(task.plan)
+            simulation.waiting_group_shifts, releasable = (
+                self._initial_staffing_backup_waits(transitions)
+            )
+        plan = simulation.agent_get_mood(**options)
+        if releasable:
+            # 重算后仍需包含回班目标，完整换班预演会核对最终回班结果。
+            proposed = self.op_data.arrangement_group_transitions(plan or {})
+            if any(
+                proposed.get(group) is not False
+                for pending in releasable
+                for group in pending.group_shift_waiting
+            ):
+                simulation.op_data = self.op_data.project_arrangements([])
+                simulation.waiting_group_shifts = self.waiting_group_shifts
+                plan = simulation.agent_get_mood(**options)
+        task.plan = plan or {}
+        for name in ("group_shift_transitions", "dorm_fill_plan"):
+            task.__dict__.pop(name, None)
+        logger.debug("相关观测已更新，重新计算原纠错任务：%s", task.plan)
+        return True
+
+    def _prepare_manual_maintenance(self, info):
+        """先执行完提前跑单、原班恢复及换人，再暂停或停服。"""
+        windows = [
+            task
+            for task in self.tasks
+            if task.type in MAINTENANCE_TASK_TYPES
+            and task.maintenance_info.announcement_id == info.announcement_id
+        ]
+        if not windows:
+            return True
+        if not any(
+            getattr(task, "maintenance_preparation_pending", False) for task in windows
+        ):
+            self._schedule_tasks()
+        pending = any(
+            getattr(task, "maintenance_start", None) == info.start
+            or task.type == TaskTypes.SWAP_SUPPORT
+            and getattr(task, "advance_support_swap", False)
+            and task.time <= info.start
+            for task in self.tasks
+        )
+        has_backup = info.update_type == "major" and any(
+            backup.uses_major_maintenance_condition
+            for backup in getattr(self.op_data, "backup_plans", ())
+        )
+        if has_backup:
+            for task in windows:
+                task.maintenance_preparation_pending = True
+            self.backup_plan_solver()
+            selection = self._evaluate_backup_selection()
+            pending = pending or (
+                selection.conditions != self.op_data.plan_condition
+                or selection.group_id != self.op_data.backup_group
+                or getattr(self, "maintenance_entry_pending", False)
+                or any(
+                    getattr(task, "backup_shift_active", False)
+                    or task.meta_data == "副表内存收敛"
+                    or getattr(task, "group_shift_expected", {})
+                    or getattr(task, "maintenance_replacement_run", False)
+                    or getattr(task, "maintenance_advance_before_backup", False)
+                    for task in self.tasks
+                )
+            )
+        for task in windows:
+            task.maintenance_preparation_pending = bool(pending)
+        return not pending
+
+    def _defer_mastery_start_for_backup(self):
+        """待开始的专精保留原任务，等待副表实际换人完成。"""
+        task = self.task
+        if (
+            not config.conf.mastery_enabled
+            or task is None
+            or task.type != TaskTypes.SKILL_UPGRADE
+            or getattr(task, "plan_key", None) is None
+        ):
+            return
+        predecessors = tuple(
+            pending
+            for pending in [*self.tasks, *getattr(self, "waiting_group_shifts", ())]
+            if pending.meta_data == "副表内存收敛" and pending.plan
+        )
+        if not predecessors:
+            return
+        from arknights_mower.utils.mastery_db import get_plan_by_id
+
+        try:
+            plan = get_plan_by_id(int(task.plan_key))
+        except (TypeError, ValueError):
+            return
+        if plan is None or plan["status"] != "idle":
+            return
+        task.mastery_backup_predecessors = tuple(
+            {
+                id(previous): previous
+                for previous in (
+                    *getattr(task, "mastery_backup_predecessors", ()),
+                    *predecessors,
+                )
+            }.values()
+        )
+        self._schedule_tasks()
+        self.task = self.find_next_task()
+        if self.task is not None and self.task.time > datetime.now():
+            self.task = None
+
+    def _check_run_order_dispatch(self):
+        if getattr(self.task, "type", None) == TaskTypes.RUN_ORDER:
+            # 当前任务已对更新线程可见。若更新先取得退出权，保留队列并停止派发。
+            with config.run_order_dispatch_lock:
+                if config.stop_mower.is_set():
+                    raise MowerExit
+
+    def _sync_task_queue(self) -> None:
+        from arknights_mower.utils.backup_group_tasks import (
+            filter_held_returns,
+            sync_group_tasks,
+        )
+
+        sync_group_tasks(self)
+        filter_held_returns(self.op_data, self.tasks)
+        self._refresh_observed_recovery_tasks()
+        sync_replacement_checks(self)
+        self._resume_failed_tasks()
 
     def run(self) -> None:
         """
         :param clue_collect: bool, 是否收取线索
         """
 
-        self.error = False
-        self.handle_error(True)
+        if config.stop_mower.is_set():
+            raise MowerExit
+        from arknights_mower.solvers.mastery_reader import (
+            discard_completed_mastery_tasks,
+        )
 
-        scheduling(self.tasks)
-        check_dorm_ordering(self.tasks, self.op_data)
-        if len(self.tasks) > 0:
-            # 找到时间最近的一次单个任务
-            self.task = self.tasks[0]
-        else:
-            self.task = None
-        if self.task is not None:
-            if (self.task.time - datetime.now()).total_seconds() > 300:
-                self.task = None
-        if self.task is not None and datetime.now() < self.task.time:
+        discard_completed_mastery_tasks(self)
+        self._register_network_wait_observer()
+        if config.maintenance_recheck.is_set():
+            return
+        self._discard_legacy_mood_control_tasks()
+        if any(
+            task.type in MAINTENANCE_TASK_TYPES
+            and task.maintenance_info.active_at(datetime.now())
+            and not getattr(task, "maintenance_preparation_pending", False)
+            for task in self.tasks
+        ):
+            config.maintenance_recheck.set()
+            return
+        self.error = False
+        self._sync_task_queue()
+        self._card_moods_scanned_this_run = False
+        self._workshop_card_moods_scanned_this_run = False
+        self.handle_error(True)
+        self._emergency_filter_tasks()
+        self._schedule_maintenance_backup_check()
+
+        while True:
+            if config.stop_mower.is_set():
+                raise MowerExit
+            discard_completed_mastery_tasks(self)
+            if config.maintenance_recheck.is_set():
+                return
+            self._sync_run_order_tasks()
+            if any(getattr(task, "execution_failure", None) for task in self.tasks):
+                self._queue_missing_run_order_reads()
+            self._resume_waiting_group_shifts()
+            self._fill_empty_dorms()
+            reconcile_run_order_network(self.tasks, config.conf)
+            self._schedule_tasks()
+            self.task = self.find_next_task()
+            if self.task is None:
+                break
             reschedule_time = (self.task.time - datetime.now()).total_seconds()
-            if reschedule_time > 0:
-                logger.info(
-                    f"出现任务调度情况休息{reschedule_time}秒等待下一个任务开始"
-                )
-                # 等待下一个任务开始也是任务间空闲，走唯一的休眠收口点维护 sleeping
-                self._idle_sleep(reschedule_time)
+            if reschedule_time > 300:
+                self.task = None
+                break
+            if reschedule_time <= 0:
+                self._check_run_order_dispatch()
+                break
+            logger.info(f"出现任务调度情况休息{reschedule_time}秒等待下一个任务开始")
+            # 休眠可能被新增任务唤醒；返回后重新排序、选择并检查到期时间。
+            self._idle_sleep(reschedule_time)
+        if self.task is not None and self.task.type in MAINTENANCE_TASK_TYPES:
+            config.maintenance_recheck.set()
+            return
+        if config.maintenance_recheck.is_set():
+            return
         if self.party_time is not None and self.party_time < datetime.now():
             self.party_time = None
         if self.free_clue is not None and self.free_clue != get_server_weekday():
@@ -195,15 +993,188 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
         self.planned = False
         if self.op_data is None or self.op_data.operators is None:
             self.initialize_operators()
-        self.op_data.correct_dorm()
-        self.backup_plan_solver(PlanTriggerTiming.BEGINNING)
+        if not self._product_switching_enabled():
+            self._discard_product_switches()
+        self.op_data.correct_dorm(group_transitions=self._pending_group_transitions())
+        if not getattr(self, "defer_backup_plan_until_mood_read", False):
+            self.backup_plan_solver()
+            # 首次启动先随心情读取刷新实际产物；恢复缓存后也以实际状态为准。
+            if not self._emergency_frozen():
+                self.queue_product_switches()
+        self._defer_mastery_start_for_backup()
         logMsg = "||".join([str(t) for t in self.tasks])
         logger.debug("当前任务: " + logMsg)
         save_log(logMsg, "{}" if not self.task else str(self.task), level="INFO")
-        return super().run()
+        if config.maintenance_recheck.is_set():
+            return
+        dispatched_task = self.task
+        self.refresh_connecting = False
+        try:
+            with run_order_network_scope(self):
+                return super().run()
+        finally:
+            if (
+                dispatched_task is not None
+                and not getattr(dispatched_task, "run_order_restore_pending", False)
+                and not any(task is dispatched_task for task in self.tasks)
+            ):
+                finish_run_order_network(dispatched_task, getattr(self, "recog", None))
+
+    def _fill_empty_dorms(self, *, primary_planned=False):
+        """统一空床入口：日常规划和调度前均检查，不等待五分钟空档或跑单延期事件。"""
+        op_data = getattr(self, "op_data", None)
+        if (
+            self._emergency_frozen()
+            or op_data is None
+            or self._initial_mood_read_pending()
+            or getattr(self, "_initial_staffing_pending", False)
+        ):
+            return False
+        due_fills = [
+            task
+            for task in task_view(self.tasks, TaskScope.REPLAN)
+            if task.type == TaskTypes.FILL_DORM
+            and task.time <= datetime.now()
+            and not getattr(task, "arrangement_retry_room", None)
+            and not getattr(task, "dorm_recovery_restore", [])
+            and not getattr(task, "product_shift_locked", False)
+            and not getattr(task, "backup_shift_active", False)
+            and not getattr(task, "strict_mood_limit", False)
+            and set(task.plan) == set(getattr(task, "dorm_fill_plan", task.plan))
+        ]
+        due_fill_ids = {id(task) for task in due_fills}
+        if not due_fills and not vacant_dorm_slots(op_data):
+            return False
+        if not primary_planned:
+            if any(
+                task.type
+                in (
+                    TaskTypes.SHIFT_OFF,
+                    TaskTypes.EXHAUST_OFF,
+                )
+                or task.type == TaskTypes.FILL_DORM
+                and id(task) not in due_fill_ids
+                or task.time <= datetime.now()
+                and task.type
+                in (
+                    TaskTypes.SHIFT_ON,
+                    TaskTypes.FIAMMETTA,
+                    TaskTypes.SELF_CORRECTION,
+                    TaskTypes.RE_ORDER,
+                )
+                or task.type == TaskTypes.NOT_SPECIFIC
+                and any(room.startswith("dorm") for room in task.plan)
+                for task in task_view(self.tasks, TaskScope.DISPATCH, self.op_data)
+            ):
+                return False
+            # 延期补位到期后先释放其预约，给新出现的主班轮休需求让床。
+            self.tasks[:] = [
+                task for task in self.tasks if id(task) not in due_fill_ids
+            ]
+            _, reserved_slots, _, _ = self._dorm_recovery_reservations(self.tasks)
+            if not due_fills and not vacant_dorm_slots(op_data, reserved_slots):
+                return False
+            superseded = False
+            try:
+                if not self._plan_primary_recovery():
+                    return False
+                if any(
+                    task.time <= datetime.now()
+                    and (
+                        task.type in (TaskTypes.SHIFT_ON, TaskTypes.SHIFT_OFF)
+                        or any(room.startswith("dorm") for room in task.plan)
+                    )
+                    for task in task_view(self.tasks, TaskScope.DISPATCH, self.op_data)
+                ):
+                    superseded = True
+                    return False
+            finally:
+                if not superseded:
+                    self.tasks.extend(
+                        task
+                        for task in due_fills
+                        if not any(queued is task for queued in self.tasks)
+                    )
+            if due_fills:
+                return False
+        had_tasks = len(self.tasks)
+        _, _, reserved_names, reserved_slots = self._dorm_recovery_reservations(
+            self.tasks
+        )
+        try_add_release_dorm(
+            {},
+            None,
+            op_data,
+            self.tasks,
+            empty_only=True,
+            reserved_names=reserved_names,
+            reserved_slots=reserved_slots,
+        )
+        return len(self.tasks) > had_tasks
+
+    def scene(self) -> int:
+        scene = super().scene()
+        if (
+            scene == Scene.INDEX
+            and getattr(getattr(self, "task", None), "type", None)
+            == TaskTypes.RUN_ORDER
+        ):
+            # 本次跑单从登录页进入基建时已经过首页。
+            self.refresh_connecting = True
+        if reminder := getattr(self, "_monthly_card_reminder", None):
+            reminder.observe(scene, self.recog)
+        return scene
+
+    def _can_continue_staffing(self):
+        """总览仅接续已初始化的换班及无需操作地图的调度收尾。"""
+        if (
+            self._initial_mood_read_pending()
+            or getattr(self, "_startup_run_order_check_pending", False)
+            or getattr(self, "_initial_staffing_pending", False)
+            or getattr(self, "_emergency_startup_pending", False)
+            or "train" in getattr(self, "_initial_mood_refresh_rooms", ())
+            or any(
+                getattr(t, "execution_failure", None)
+                or getattr(t, "arrangement_failures", None)
+                for t in self.tasks
+            )
+        ):
+            return False
+        if self.task is None:
+            return not self.planned or (self.todo_task and self.collect_notification)
+        if self.task.type == TaskTypes.NOT_SPECIFIC and not (
+            self.task.meta_data or self.task.plan
+        ):
+            # 宿舍排序后的规划唤醒没有换班名单，也不操作地图。
+            return True
+        return bool(
+            self.task.plan
+            and self.task.type in ORDINARY_ARRANGEMENT_TYPES | {TaskTypes.FIAMMETTA}
+            and not getattr(self.task, "run_order_restore_pending", False)
+        )
 
     def transition(self) -> None:
-        if (scene := self.scene()) == Scene.INFRA_MAIN:
+        if "_order_return_unresolved" in self.__dict__:
+            self._return_after_order_countdown()
+            return
+        if getattr(self, "_recycling_pending", None):
+            if (
+                self._recycling_pending.get("recorded")
+                or self.scene() == Scene.MATERIEL
+            ):
+                self._finish_recycling_collection()
+                return
+            self._recycling_pending = None
+        scene = self.scene()
+        if (
+            scene == Scene.INFRA_MAIN
+            or scene == Scene.INFRA_ARRANGE
+            and overview_tab(self.recog.img)
+        ) and self._can_continue_staffing():
+            resume = scene == Scene.INFRA_ARRANGE
+            with staffing_session(self, dispatch=True, resume=resume):
+                return self.infra_main(from_overview=resume)
+        if scene == Scene.INFRA_MAIN:
             return self.infra_main()
         elif scene == Scene.INFRA_TODOLIST:
             return self.todo_list()
@@ -212,502 +1183,455 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
         elif scene in self.waiting_scene:
             self.waiting_solver()
         else:
+            if scene in CLUE_RECEIPT_SCENES:
+                pending = [
+                    task
+                    for task in self.tasks
+                    if getattr(task, "clue_receipt_pending", False)
+                    and getattr(task, "execution_failure", None)
+                ]
+                if pending:
+                    observation = self._clue_receipt_observation()
+                    for task in pending:
+                        self._resume_clue_receipt(task, observation)
             self.scene_graph_navigation(Scene.INFRA_MAIN)
             self.last_room = ""
             logger.debug("重设上次房间为空")
 
-    def overtake_room(self):
-        candidates = self.task.meta_data.split(",")
-        if len(candidates) == 0:
-            return
-        if self.op_data.operators[candidates[0]].group != "":
-            candidates = self.op_data.groups[
-                self.op_data.operators[candidates[0]].group
-            ]
-        logger.debug(f"更新下班小组信息为{candidates}")
-        # 在candidate 中，计算出需要的high free 和 Low free 数量
-        current_resting = (
-            len(self.op_data.dorm)
-            - self.op_data.available_free()
-            - self.op_data.available_free("low")
-        )
-        plan = {}
-        self.get_resting_plan(candidates, [], plan, current_resting)
-        if len(plan.items()) > 0:
-            self.tasks.append(
-                SchedulerTask(
-                    datetime.now(), task_plan=plan, task_type=TaskTypes.SHIFT_OFF
-                )
-            )
-            re_order_dorm_plan = try_reorder(self.op_data, plan)
-            if re_order_dorm_plan:
-                logger.debug(f"新增宿舍任务{re_order_dorm_plan}")
-                task = SchedulerTask(
-                    task_plan=re_order_dorm_plan, task_type=TaskTypes.SHIFT_OFF
-                )
-                self.tasks.append(task)
-        else:
-            msg = f"无法完成 {self.task.meta_data} 的排班，如果重复接收此邮件请检查替换组是否被占用"
-            send_message(msg, level="ERROR")
-            logger.error(msg)
-            # 简单暴力一点，移除所有非回满的
-            # 智能情况的话，得在人数和替换冲突中做出选择
-            required = 0
-            for x in candidates:
-                op = self.op_data.operators[x]
-                if op.workaholic:
-                    continue
-                required += 1
-            remove_name = set()
-            # 按心情降序排序
-            sorted_dorms = sorted(
-                self.op_data.dorm,
-                key=lambda dorm: (
-                    self.op_data.operators[dorm.name].mood
-                    if dorm.name in self.op_data.operators
-                    else 25
-                ),
-                reverse=True,
-            )
-            for idx, dorm in enumerate(sorted_dorms):
-                if not dorm.name or dorm.name not in self.op_data.operators:
-                    continue
-                if dorm.time is not None and dorm.time < datetime.now():
-                    logger.debug(f"跳过{str(dorm)}，休息完毕")
-                    continue
-                operator = self.op_data.operators[dorm.name]
-                if (operator.rest_in_full and operator.exhaust_require) or (
-                    operator.group in self.op_data.rest_in_full_group
-                    and operator.group in self.op_data.exhaust_group
-                ):
-                    # 如果回满，则跳过
-                    logger.debug(f"跳过{str(dorm)}，用尽回满")
-                    continue
-                if not operator.is_high():
-                    # 跳过非高优
-                    continue
-                if operator.group and operator.name not in remove_name:
-                    # 增加当前宿舍组的所有在休息中的干员
-                    for name in self.op_data.groups[operator.group]:
-                        if self.op_data.operators[name].is_resting():
-                            _, dorm = self.op_data.get_dorm_by_name(name)
-                            # 跳过已经计算的休息完毕的人
-                            if dorm.time is not None and dorm.time < datetime.now():
-                                continue
-                            remove_name.add(name)
-                else:
-                    remove_name.add(dorm.name)
-
-                # 检查条件是否满足
-                if current_resting - len(remove_name) + required <= len(
-                    self.op_data.dorm
-                ):
-                    break
-            if current_resting - len(remove_name) + required > len(self.op_data.dorm):
-                msg = f"无法完成 {self.task.meta_data} 的排班，宿舍可用空位不足，请减少使用回满词条"
-                send_message(msg, level="ERROR")
-                return
-            logger.debug(f"需要提前移出宿舍的干员: {remove_name}")
-            planned = set()
-            for name in remove_name:
-                if name in planned:
-                    continue
-                op = self.op_data.operators[name]
-                group = [op.name] if not op.group else self.op_data.groups[op.group]
-                for agent in group:
-                    o = self.op_data.operators[agent]
-                    if o.room not in plan:
-                        plan[o.room] = ["Current"] * len(self.op_data.plan[o.room])
-                    plan[o.room][o.index] = agent
-                    planned.add(o.name)
-            logger.debug(f"生成顶替上班任务{plan}")
-            if plan:
-                self.tasks.append(SchedulerTask(task_plan=plan))
-                # 执行完提前换班任务再次执行本任务
-                self.tasks.append(
-                    SchedulerTask(
-                        task_plan=copy.deepcopy(self.task.plan),
-                        meta_data=self.task.meta_data,
-                        task_type=self.task.type,
-                    )
-                )
-            else:
-                msg = f"无法完成 {self.task.meta_data} 的排班，请检查是否有替换组冲突"
-                logger.warning(msg)
-                send_message(msg, level="ERROR")
-            self.skip()
-
-    def handle_error(self, force=False):
-        if self.scene() == Scene.UNKNOWN:
-            for retry in range(5):
-                logger.warning(f"当前场景无法识别，尝试返回纠正，第{retry + 1}次")
-                self.back()
-                if self.scene() != Scene.UNKNOWN:
-                    break
-            else:
-                logger.warning("连续返回 5 次后仍无法识别场景，退出游戏重进")
-                self.device.exit()
-                self.check_current_focus()
+    def handle_error(self, force=False, *, idle_deadline: datetime | None = None):
+        if config.stop_mower.is_set():
+            raise MowerExit
+        recover_base_scene(self)
         if self.error or force:
+            now = datetime.now()
+            preserved_ids = retain_mastery_backup_tasks(
+                self.tasks, self.__dict__.setdefault("waiting_group_shifts", [])
+            )
+            for task in self.tasks:
+                if has_pending_roommate_readback(task):
+                    preserved_ids.add(id(task))
+                if getattr(task, "run_order_restore_pending", False):
+                    task.prepare_run_order_restoration()
+            if self._emergency_active():
+                for task in self.tasks:
+                    if (
+                        task.type == TaskTypes.RUN_ORDER
+                        and task.meta_data
+                        and hasattr(task, "emergency_original_roster")
+                        and task.time < now - timedelta(minutes=15)
+                    ):
+                        task.plan = copy.deepcopy(task.emergency_original_roster)
+                        task.meta_data = ""
+                        task.time = now
+                        logger.warning("过期跑单停止插拔，保留原临时驻员恢复")
             # 如果没有任何时间小于当前时间的任务才生成空任务
             if (
-                self.find_next_task(datetime.now()) is None
+                self.find_next_task(now) is None
                 and self.find_next_task(task_type=TaskTypes.SKILL_UPGRADE) is None
             ):
                 logger.debug("由于出现错误情况，生成一次空任务来执行纠错")
                 self.tasks.append(SchedulerTask())
-            # 如果没有任何时间小于当前时间的任务-10分钟 则清空任务
-            if self.find_next_task(datetime.now() - timedelta(seconds=900)):
-                logger.info("检测到执行超过15分钟的任务，清空非专精任务")
+            # 普通任务超过 15 分钟时重建排班；关键预约不因别的房间失败丢失。
+            preserved = {
+                TaskTypes.SKILL_UPGRADE,
+                TaskTypes.SWAP_SUPPORT,
+                TaskTypes.REFRESH_TIME,
+                TaskTypes.SWITCH_PRODUCT,
+                TaskTypes.FIAMMETTA,
+            }
+            future_preserved = (
+                {
+                    TaskTypes.RUN_ORDER,
+                    TaskTypes.FURNITURE,
+                    TaskTypes.DEPOT,
+                    TaskTypes.CLUE,
+                    TaskTypes.WORKSHOP,
+                }
+                | MANUAL_TASK_TYPES
+                | MAINTENANCE_TASK_TYPES
+            )
+            if any(
+                t.time < now - timedelta(minutes=15)
+                and t.type not in preserved
+                and id(t) not in preserved_ids
+                and not getattr(t, "strict_mood_limit", False)
+                and not hasattr(t, "emergency_original_roster")
+                and not getattr(t, "run_order_restore_pending", False)
+                and not getattr(t, "group_shift_expected", {})
+                and not getattr(t, "backup_shift_active", False)
+                and not t.retains_execution
+                and not getattr(t, "replacement_check", None)
+                and not getattr(t, "maintenance_preparation_pending", False)
+                and getattr(t, "maintenance_start", None) is None
+                for t in self.tasks
+            ):
+                logger.info(
+                    "检测到执行超过15分钟的任务，重建普通排班并保留关键预约与未来显式任务"
+                )
                 self.tasks = [
                     t
                     for t in self.tasks
-                    if t.type in (TaskTypes.SKILL_UPGRADE, TaskTypes.REFRESH_TIME)
+                    if t.type in preserved
+                    or id(t) in preserved_ids
+                    or getattr(t, "strict_mood_limit", False)
+                    or (t.type in future_preserved and t.time > now)
+                    or hasattr(t, "emergency_original_roster")
+                    or getattr(t, "run_order_restore_pending", False)
+                    or getattr(t, "group_shift_expected", {})
+                    or getattr(t, "backup_shift_active", False)
+                    or t.retains_execution
+                    or getattr(t, "replacement_check", None)
+                    or getattr(t, "maintenance_preparation_pending", False)
+                    or getattr(t, "maintenance_start", None) is not None
                 ]
-        elif self.find_next_task(datetime.now() + timedelta(hours=2.5)) is None:
-            logger.debug("2.5小时内没有其他任务，生成一个空任务")
-            self.tasks.append(SchedulerTask(time=datetime.now() + timedelta(hours=2.5)))
+                # 清队后补立即空任务——队列只剩远期专精重检时，让下一次
+                # run() 走正常 planned 分支重读心情/换班/跑单，而不是睡到远期任务开始
+                logger.debug("清队后补立即空任务，下一轮走正常流程重读心情/换班/跑单")
+                self.tasks.append(SchedulerTask())
+        else:
+            now = datetime.now()
+            wake_at = now + timedelta(hours=2.5)
+            if idle_deadline is not None and now < idle_deadline:
+                wake_at = min(wake_at, idle_deadline)
+            if self.find_next_task(wake_at) is None:
+                logger.debug("%s 前没有其他可派发任务，生成空任务", wake_at)
+                self.tasks.append(SchedulerTask(time=wake_at))
         return True
 
+    def _initial_fia_uses_backup(self, task):
+        return (
+            getattr(task, "initial_fia", False)
+            and not self._emergency_frozen()
+            and any(
+                room.startswith("dorm")
+                for backup in self.op_data.backup_plans
+                for room in backup.plan
+            )
+        )
+
+    def _initial_fia_plan(self):
+        """在副表副本上选充能名单，充能地点沿用实读宿舍。"""
+        data = self.op_data
+        if self._emergency_frozen():
+            return self.check_fia()
+        fia = data.operators.get("菲亚梅塔")
+        if not fia or not fia.current_room.startswith("dorm") or fia.current_index < 0:
+            return None, None
+        if not self._initial_fia_uses_backup(self.task):
+            targets, _ = self.check_fia()
+            return targets, fia.current_room
+
+        projected = copy.deepcopy(data, {id(data.eval_model): data.eval_model})
+        projected._projection_now = datetime.now()
+        seen = {tuple(projected.plan_condition)}
+        while True:
+            selection = self._evaluate_backup_selection(projected)
+            conditions = selection.conditions
+            if conditions == projected.plan_condition:
+                break
+            if tuple(conditions) in seen:
+                logger.warning("副表条件循环，跳过初始充能")
+                return None, None
+            seen.add(tuple(conditions))
+            if error := projected.swap_plan(
+                conditions, refresh=True, backup_group=selection.group_id
+            ):
+                logger.warning("副表预演失败，跳过初始充能：%s", error)
+                return None, None
+        planned = projected.operators.get(fia.name)
+        if not planned or not planned.room.startswith("dorm"):
+            return None, None
+        if any(name not in data.operators for name in planned.replacement):
+            logger.warning("副表充能名单含未观测干员，跳过初始充能")
+            return None, None
+        return planned.replacement, fia.current_room
+
     def plan_fia(self):
-        fia_plan, fia_room = self.check_fia()
+        if getattr(self.task, "fia_return_queued", False):
+            self.skip()
+            return
+        if getattr(self.task, "initial_fia", False):
+            fia_plan, fia_room = self._initial_fia_plan()
+        else:
+            fia_plan, fia_room = self.check_fia()
         if fia_room is None or fia_plan is None:
             return
-        # 肥鸭充能新模式：https://github.com/ArkMowers/arknights-mower/issues/551
-        target = None
-        if not config.conf.fia_fool:
-            fia_threshold = config.conf.fia_threshold
-            logger.info(f"菲亚防呆设计未开启，菲亚阈值为{fia_threshold}")
-        else:
-            fia_threshold = 0.9
-            logger.info(f"菲亚防呆设计已开启，菲亚阈值为{fia_threshold}")
-        for operator in fia_plan:
-            data = self.op_data.operators[operator]
-            operator_morale = data.current_mood()
-            operator_limit = data.lower_limit
-            logger.debug(f"{operator}的心情为{operator_morale}")
-            if operator_morale > fia_threshold * 24:
-                logger.debug(f"{operator}的心情高于阈值，跳过充能")
-                continue
-            if data.rest_in_full and data.exhaust_require and not data.is_resting():
-                logger.debug(f"{operator}为暖机干员但不在宿舍，跳过充能")
-                continue
-            if data.group:
-                lowest = True
-                for member in self.op_data.groups[data.group]:
-                    if member == operator:
-                        continue
-                    # Lancet-2
-                    if (
-                        self.op_data.operators[member].workaholic
-                        and member not in fia_plan
-                    ):
-                        continue
-                    member_morale = self.op_data.operators[member].current_mood()
-                    member_limit = self.op_data.operators[member].lower_limit
-                    logger.debug(f"{data.group}组内{member}的心情为{member_morale}")
-                    if member_morale - member_limit < operator_morale - operator_limit:
-                        lowest = False
-                        logger.debug(f"{operator}的心情高于{member}，跳过充能")
-                        break
-                if not lowest:
-                    continue
-            target = operator
-            break
-        # 若全部跳过且关闭防呆则令目标干员为心情最低干员
-        if target is None and not config.conf.fia_fool:
-            target = fia_plan[0]
-            op_mood = 24
-            for op in fia_plan:
-                data = self.op_data.operators[op]
-                op_mood_t = data.current_mood()
-                if data.rest_in_full and data.exhaust_require and not data.is_resting():
-                    logger.debug(f"{operator}为暖机干员但不在宿舍，跳过充能")
-                    continue
-                if op_mood_t < op_mood:
-                    target = op
-                    op_mood = op_mood_t
+        refreshed = self._refresh_fia_candidate_moods(fia_plan)
+        if refreshed and self._initial_fia_uses_backup(self.task):
+            updated, room = self._initial_fia_plan()
+            if not updated or room != fia_room or not set(updated).issubset(fia_plan):
+                logger.info("补读心情后充能名单或宿舍变更，跳过本次充能")
+                return
+            fia_plan = updated
+        configured_full = self._fia_targets_all_full(fia_plan)
+        fallback = self._emergency_fia_fallback(fia_plan)
+        if fallback is not None:
+            self._refresh_fia_candidate_moods(fallback)
+            fia_plan = self._emergency_fia_fallback(fia_plan) or []
+            logger.info(
+                "自动救急：配置的充能干员已满心情，按心情选择正常主班：%s",
+                "、".join(f"[[operator:{name}]]" for name in fia_plan) or "暂无候选",
+                extra={"log_agents": list(fia_plan)},
+            )
+        if self._fia_targets_all_full(fia_plan) or (not fia_plan and configured_full):
+            logger.info("菲亚充能目标均已满心情，跳过本次充能")
+            return
+        target = self.op_data.select_fiammetta_target(
+            fia_plan, rescue_fallback=fallback is not None
+        )
         if target:
             self.tasks.append(
                 SchedulerTask(
                     time=self.task.time,
                     task_type=TaskTypes.FIAMMETTA,
                     task_plan={fia_room: [target, "菲亚梅塔"]},
+                    meta_data=target,
+                    initial_fia=getattr(self.task, "initial_fia", False),
                 )
             )
-            # 充能结束后整组立即上班
-            for task in self.tasks:
-                if task.type == TaskTypes.SHIFT_ON:
-                    for room, operators in task.plan.items():
-                        if target in operators:
-                            task.time = self.task.time + timedelta(seconds=1)
-                            self.tasks.sort(key=lambda task: task.time)
-                            return
+            self.tasks[-1].emergency_fia_fallback = fallback is not None
+            charge = self.tasks[-1]
+            operator = self.op_data.operators[target]
+            if self._emergency_frozen():
+                charge.fia_restore_actual_room = True
+            # 只记录回班意图，确认充能并恢复原班后再安排提前回班。
+            if (
+                not self._emergency_frozen()
+                and operator.is_high()
+                and not operator.room.startswith("dorm")
+                and (operator.is_resting() or not operator.current_room)
+            ) or any(
+                task.type == TaskTypes.SHIFT_ON
+                and any(target in row for row in task.plan.values())
+                for task in task_view(self.tasks, TaskScope.REPLAN)
+            ):
+                charge.fia_return_target = target
+                charge.fia_return_time = self.task.time + timedelta(seconds=1)
         else:
             logger.info("肥鸭充能干员不足，请添加更多干员！")
-            self.tasks.append(
-                SchedulerTask(
-                    time=self.task.time + timedelta(hours=24 * (1 - fia_threshold) / 2),
-                    task_type=TaskTypes.FIAMMETTA,
+            fia_threshold = 0.9 if config.conf.fia_fool else config.conf.fia_threshold
+            retry = SchedulerTask(
+                time=self.task.time + timedelta(hours=24 * (1 - fia_threshold) / 2),
+                task_type=TaskTypes.FIAMMETTA,
+            )
+            retry.fia_retry_after = retry.time
+            self.tasks.append(retry)
+            self.tasks.sort(
+                key=lambda task: (
+                    bool(getattr(task, "execution_failure", None)),
+                    task.time,
                 )
             )
-            self.tasks.sort(key=lambda task: task.time)
 
-    def craft_material(self):
-        task = self.task
-        try:
-            self.enter_room("factory")
-            current_agent = [
-                key
-                for key, value in self.op_data.operators.items()
-                if value.current_room == "factory"
-            ]
-            agent_room = (
-                self.op_data.operators[task.meta_data].current_room
-                if task.meta_data in self.op_data.operators
-                else ""
-            )
-            agent_index = (
-                self.op_data.operators[task.meta_data].current_index
-                if task.meta_data in self.op_data.operators
-                else -1
-            )
-            logger.debug(f"当前工厂干员: {current_agent}")
-            logger.debug(f"当前加工干员位置: {agent_room}")
-            self.agent_arrange({"factory": [task.meta_data]})
-            self.generate_product(task.meta_data)
-            if len(current_agent) > 0 and current_agent[0] != task.meta_data:
-                new_plan = {"factory": current_agent}
-                if agent_room and agent_index >= 0:
-                    new_plan[agent_room] = ["Current"] * len(
-                        self.op_data.plan[agent_room]
-                    )
-                    new_plan[agent_room][agent_index] = task.meta_data
-                self.agent_arrange(new_plan)
-        except Exception as e:
-            save_exception(e)
-            logger.error(f"工厂任务失败: {e}")
-            logger.exception(e)
-
-    def plan_metadata(self):
-        self.tasks = plan_metadata(self.op_data, self.tasks)
-
-    def infra_main(self):
-        """位于基建首页"""
-        if self.find("control_central") is None:
-            self.back()
+    def _queue_fia_return(self):
+        """原班恢复后独立保留已确认充能所要求的回班。"""
+        target = getattr(self.task, "fia_return_target", None)
+        if (
+            not target
+            or not getattr(self.task, "fia_charge_confirmed", False)
+            or getattr(self.task, "fia_return_queued", False)
+        ):
             return
-        if self.task is not None:
-            try:
-                if self.task.type == TaskTypes.SKILL_UPGRADE:
-                    self.skill_upgrade(self.task.meta_data)
-                elif len(self.task.plan.keys()) > 0:
-                    get_time = False
-                    if TaskTypes.SHIFT_OFF == self.task.type:
-                        get_time = True
-                    if TaskTypes.RELEASE_DORM == self.task.type:
-                        # 如果该房间提前已经被移出，则跳过安排避免影响正常排班
-                        free_room = list(self.task.plan.keys())[0]
-                        if "Free" in self.task.plan[free_room]:
-                            free_index = self.task.plan[free_room].index("Free")
-                            if self.task.meta_data in self.op_data.operators.keys():
-                                free_agent = self.op_data.operators[self.task.meta_data]
-                                if (
-                                    free_agent.current_room == free_room
-                                    and free_agent.current_index == free_index
-                                ):
-                                    get_time = True
-                                    if self.task.meta_data in [
-                                        item.operator
-                                        for item in config.conf.workshop_settings
-                                    ]:
-                                        logger.info(
-                                            "检测到释放干员为工作站加工干员，切换为工作站任务"
-                                        )
-                                        self.craft_material()
-                                        if free_agent.mood < 24:
-                                            # 如果心情低于4，则不需要再次执行Free任务
-                                            self.task.plan = {}
+        from arknights_mower.utils.scheduler_task import (
+            _native_return,
+            rebalance_closing_dorm_slots,
+        )
 
-                                    # 如果在上一步完成了加工，心情会强制归零
-                                    # 如果是高优先，还需要把宿舍reference移除
-                                    if free_agent.is_high() and free_agent.mood > 0:
-                                        idx, dorm = self.op_data.get_dorm_by_name(
-                                            free_agent.name
-                                        )
-                                        if idx is not None:
-                                            update_task = find_next_task(
-                                                self.tasks,
-                                                task_type=TaskTypes.SHIFT_ON,
-                                                meta_data="dorm" + str(idx),
-                                            )
-                                            if update_task:
-                                                logger.debug("开始更新宿舍信息")
-                                                dorm_list = update_task.meta_data.split(
-                                                    ","
-                                                )
-                                                dorm_list.remove("dorm" + str(idx))
-                                                update_task.meta_data = ",".join(
-                                                    dorm_list
-                                                )
-                                                free_agent.mood = free_agent.upper_limit
-                                                free_agent.time_stamp = dorm.time
-                                else:
-                                    self.task.plan = {}
-                            else:
-                                self.task.plan = {}
-                        else:
-                            self.task.plan = {}
-                    if (
-                        config.conf.run_order_grandet_mode.back_to_index
-                        and TaskTypes.RUN_ORDER == self.task.type
-                        and not self.refresh_connecting
-                        and config.conf.run_order_buffer_time > 0
-                        and datetime.now() + timedelta(seconds=45)
-                        < self.task.time
-                        + timedelta(minutes=config.conf.run_order_delay)
-                    ):
-                        # 有45秒冗余时间才返回基地主界面
-                        logger.info("跑单前返回主界面以保持登录状态")
-                        self.back_to_index()
-                        self.refresh_connecting = True
-                        return
-                    self.refresh_connecting = False
-                    self.agent_arrange(self.task.plan, get_time)
-                    if get_time:
-                        if not self.backup_plan_solver(
-                            PlanTriggerTiming.BEFORE_PLANNING
-                        ):
-                            self.plan_metadata()
-                        else:
-                            logger.info("检测到排班表切换，跳过plan")
-                    if TaskTypes.RE_ORDER == self.task.type:
-                        self.skip()
-                # 如果任务名称包含干员名,则为动态生成的
-                elif self.task.type == TaskTypes.FIAMMETTA:
-                    self.plan_fia()
-                elif self.task.type == TaskTypes.WORKSHOP:
-                    self.craft_material()
-                elif (
-                    self.task.meta_data.split(",")[0] in agent_list
-                    and self.task.type == TaskTypes.EXHAUST_OFF
-                ):
-                    self.overtake_room()
-                elif self.task.type == TaskTypes.CLUE_PARTY:
-                    self.party_time = None
-                    self.last_clue = None
-                    self.clue_new()
-                    self.last_clue = datetime.now()
-                    self.skip(["collect_notification"])
-                elif self.task.type == TaskTypes.REFRESH_TIME:
-                    if self.task.meta_data == "train":
-                        self.refresh_skill_time()
-                    else:
-                        self.plan_run_order(self.task.meta_data)
-                    self.skip(["todo_task", "collect_notification"])
-                elif self.task.type == TaskTypes.NOT_SPECIFIC:
-                    pass
-                del self.tasks[0]
-                if self.tasks and self.tasks[0].type in [TaskTypes.SHIFT_ON]:
-                    self.backup_plan_solver(PlanTriggerTiming.AFTER_PLANNING)
-            except MowerExit:
-                raise
-            except Exception as e:
-                save_exception(e)
-                logger.exception(e)
-                if (
-                    type(e) is ConnectionAbortedError
-                    or type(e) is AttributeError
-                    or type(e) is ConnectionError
-                ):
-                    raise e
-                else:
-                    self.skip()
-                    self.error = True
-            self.task = None
-        elif not self.planned:
-            try:
-                # 如果有任何type 则会最后修正
-                if not self.no_pending_task(1):
-                    self.skip(["planned", "todo_task", "collect_notification"])
-                else:
-                    mood_result = self.agent_get_mood(skip_dorm=True)
-                    if self.restart_after_mood_read:
-                        self.restart_after_mood_read = False
-                        logger.info("缓存清零重启后心情读取完成，准备载入心情数据重启")
-                        return "restart_after_mood_read"
-                    if mood_result is not None:
-                        self.skip(["planned", "todo_task", "collect_notification"])
-                        return True
-                    self.run_order_solver()
-                    self.plan_solver()
-            except MowerExit:
-                raise
-            except Exception as e:
-                save_exception(e)
-                logger.exception(e)
-                if (
-                    type(e) is ConnectionAbortedError
-                    or type(e) is AttributeError
-                    or type(e) is ConnectionError
-                ):
-                    raise e
-                else:
-                    self.error = True
-            self.planned = True
-        elif not self.todo_task:
-            if (
-                self.enable_party
-                and (
-                    self.last_clue is None
-                    or datetime.now() - self.last_clue > timedelta(hours=1)
-                )
-                and self.no_pending_task(3)
-            ):
-                self.clue_new()
-                self.last_clue = datetime.now()
-            if (
-                self.drone_room not in self.op_data.run_order_rooms
-                and (
-                    self.drone_time is None
-                    or self.drone_time
-                    < datetime.now() - timedelta(hours=config.conf.drone_interval)
-                )
-                and self.drone_room is not None
-                and self.no_pending_task(2)
-            ):
-                self.drone(self.drone_room)
-                logger.info(f"记录本次无人机使用时间为:{datetime.now()}")
-                self.drone_time = datetime.now()
-            if (
-                self.reload_room is not None
-                and self.no_pending_task(2)
-                and (
-                    self.reload_time is None
-                    or self.reload_time
-                    < datetime.now() - timedelta(hours=config.conf.maa_gap)
-                )
-            ):
-                self.reload()
-                logger.info(f"记录本次补货时间为:{datetime.now()}")
-            try:
-                from arknights_mower.utils.mastery_sync import MasterySync
+        operator = self.op_data.operators.get(target)
+        if operator is None:
+            return
+        members = (
+            self.op_data.shift_group_members(operator.group)
+            if operator.group
+            else [target]
+        )
+        plan = {}
+        projected = self.op_data.project_arrangements([])
+        _native_return(projected, plan, members)
+        projected.commit_group_shifts(projected.arrangement_group_transitions(plan))
+        rebalance_closing_dorm_slots(projected, plan, members)
+        if not plan:
+            return
+        task = SchedulerTask(
+            time=self.task.fia_return_time,
+            task_plan=plan,
+            task_type=TaskTypes.SHIFT_ON,
+        )
+        task.fia_return_target = target
+        task.fia_return_time = task.time
+        task.execution_retained = True
+        self.tasks.append(task)
+        self.task.fia_return_queued = True
+        logger.info("肥鸭充能及原班恢复完成，保留回班安排：%s", plan)
 
-                MasterySync(self).sync_and_schedule()
-            except Exception as e:
-                logger.exception(f"MasterySync error: {e}")
-            self.todo_task = True
-        elif not self.collect_notification:
-            if self.no_pending_task(1):
-                notification = detector.infra_notification(self.recog.img)
-                if notification is None:
-                    self.sleep(1)
-                    notification = detector.infra_notification(self.recog.img)
-                if notification is not None:
-                    self.tap(notification)
-            self.collect_notification = True
-        else:
-            return self.handle_error()
+    def _prepare_fia_return(self, task):
+        """充能回班不再等待普通恢复计时，明确回满要求仍须满足。"""
+        target = getattr(task, "fia_return_target", None)
+        if (
+            not target
+            or getattr(task, "mood_physical_started", False)
+            or getattr(task, "group_shift_expected", {})
+        ):
+            return
+        from arknights_mower.utils.group_recovery import (
+            group_recovery_deadline,
+            observed_recovery_deadline,
+            recovery_mood_complete,
+        )
+
+        operator = self.op_data.operators.get(target)
+        if operator is None:
+            return
+        now = datetime.now()
+        required, deadline = (
+            group_recovery_deadline(self.op_data, operator.group, now=now)
+            if operator.group
+            else ([target] if operator.rest_in_full else [], None)
+        )
+        conf = self.op_data.runtime_conf or config.conf
+        capped = (
+            operator.group in self.op_data.group_recovery_return_time
+            and conf.group_mood_gap_max_extra_wait_hours > 0
+        )
+        unknown = [
+            name
+            for name in required
+            if not recovery_mood_complete(
+                self.op_data, self.op_data.operators[name], now
+            )
+            and observed_recovery_deadline(self.op_data, name, now) is None
+            and (self.op_data.operators[name].rest_in_full or not capped)
+        ]
+        if unknown:
+            raise GroupShiftBlocked(
+                recovery_names=unknown, recovery_reason="充能回班成员的有效恢复观测"
+            )
+        task.time = max(
+            task.fia_return_time,
+            deadline
+            if deadline is not None and deadline > now
+            else task.fia_return_time,
+        )
+
+    def _fia_targets_all_full(self, names):
+        return bool(names) and all(
+            scheduling_mood_reaches(self.op_data, name, 24) for name in names
+        )
+
+    def _refresh_fia_candidate_moods(self, names):
+        """补读候选心情，同房只读一次。返回是否进房取得了新观测。"""
+        if getattr(self.op_data, "mood_calculation_enabled", False):
+            for name in names:
+                self.op_data.calculated_mood(name)
+            return False
+        rooms = {}
+        for name in names:
+            op = self.op_data.operators[name]
+            room = op.current_room
+            if (
+                room
+                and op.current_index >= 0
+                and (
+                    op.need_to_refresh(r=room)
+                    or (op.is_working() and op.depletion_rate == 0)
+                )
+            ):
+                rooms.setdefault(room, set()).add(op.current_index)
+        for room, indexes in rooms.items():
+            self.enter_room(room)
+            self.get_agent_from_room(room, sorted(indexes))
+            self.back()
+        return bool(rooms)
+
+    @staticmethod
+    def _unstarted_fia_charge(task, plan):
+        return (
+            task.type == TaskTypes.FIAMMETTA
+            and bool(task.meta_data)
+            and len(plan) == 1
+            and next(iter(plan.values())) == [task.meta_data, "菲亚梅塔"]
+            and not task.retains_execution
+            and not getattr(task, "mood_physical_started", False)
+            and not getattr(task, "fia_charge_confirmed", False)
+            and not getattr(task, "emergency_original_roster", None)
+        )
+
+    def _queue_initial_fia(self):
+        """初始化实测满心情后优先充能，沿用目标筛选与原班恢复。"""
+        if getattr(self, "_initial_fia_checked", False):
+            return False
+        self._initial_fia_checked = True
+        for task in self.tasks:
+            if getattr(task, "initial_fia", False):
+                task.initial_fia = False
+        targets, room = self.check_fia()
+        fia = self.op_data.operators.get("菲亚梅塔")
+        if (
+            fia is None
+            or (dorm_candidate_mood(self.op_data, fia.name) or 0) < 24
+            or not fia.current_room.startswith("dorm")
+            or fia.current_index < 0
+        ):
+            return False
+        # 已启用的副表可能撤下了菲亚梅塔，启动实读后还可能切回原表。
+        if (not targets or not room) and (
+            self._emergency_frozen() or not self.op_data.backup_plans
+        ):
+            return False
+        existing = [task for task in self.tasks if task.type == TaskTypes.FIAMMETTA]
+        if any(task.retains_execution for task in existing):
+            return False
+        # 防呆延期不在初始化时强行重试。
+        if any(
+            getattr(task, "fia_retry_after", datetime.min) > datetime.now()
+            for task in existing
+        ):
+            return False
+        if any(task.plan for task in existing):
+            now = datetime.now()
+            for index, task in enumerate(self.tasks):
+                if task.type != TaskTypes.FIAMMETTA or not task.plan or task.time > now:
+                    continue
+                task.initial_fia = True
+                if self._unstarted_fia_charge(
+                    task, task.plan
+                ) and self._initial_fia_uses_backup(task):
+                    # 重新选人时不能沿用旧目标的回班安排。已开始的充能与归位保留原任务。
+                    self.tasks[index] = SchedulerTask(
+                        time=task.time, task_type=TaskTypes.FIAMMETTA, initial_fia=True
+                    )
+            return any(getattr(task, "initial_fia", False) for task in self.tasks)
+        task = existing[0] if existing else SchedulerTask(task_type=TaskTypes.FIAMMETTA)
+        task.time = datetime.now()
+        task.initial_fia = True
+        self.tasks[:] = [
+            queued for queued in self.tasks if queued.type != TaskTypes.FIAMMETTA
+        ]
+        self.tasks.append(task)
+        logger.info("初始化确认菲亚梅塔心情已满，优先执行充能任务")
+        return True
+
+    def _refresh_fiammetta_task(self, ready_at):
+        """读到新的回满时间后更新充能预约，保留正在执行的充能／回岗任务。"""
+        if self._initial_mood_read_pending():
+            return
+        if ready_at is None:
+            self.tasks[:] = [
+                task
+                for task in self.tasks
+                if task.retains_execution
+                or task.type != TaskTypes.FIAMMETTA
+                or task.plan
+                or task is self.task
+            ]
+            return
+        for task in task_view(self.tasks, TaskScope.REPLAN):
+            if (
+                task.type == TaskTypes.FIAMMETTA
+                and not task.plan
+                and task is not self.task
+            ):
+                task.time = max(ready_at, getattr(task, "fia_retry_after", ready_at))
 
     def translate_room(self, room):
         translations = {
@@ -718,6 +1642,7 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
             "factory": lambda parts: "加工站",
             "meeting": lambda parts: "会客室",
             "train": lambda parts: "训练室",
+            "recycle": lambda parts: "回收站",
         }
 
         for keyword, translation_func in translations.items():
@@ -727,1522 +1652,659 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
 
         return room
 
-    def agent_get_mood(self, skip_dorm=False, force=False):
-        # 暂时规定纠错只适用于主班表
-        need_read = set(
-            v.room
-            for k, v in self.op_data.operators.items()
-            if v.need_to_refresh() and v.room in base_room_list
-        )
-
-        for room in need_read:
-            error_count = 0
-            # 由于训练室不纠错，如果训练室有干员且时间读取过就跳过
-            current_working = [
-                value
-                for key, value in self.op_data.operators.items()
-                if value.current_room == room
-            ]
-
+    def _log_arrangement(self, description, *, task=None, plan=None, log_group=None):
+        """只读记录已有任务或尚未入队的安排，不参与规划或派发。"""
+        agents = []
+        if task is not None:
+            snapshot = build_task_presentation(task, self.op_data)
+            if not snapshot["title"]:
+                snapshot["title"] = (
+                    task.meta_data
+                    if isinstance(task.meta_data, str) and task.meta_data
+                    else task.display_name
+                )
+            header = f"{description}「{snapshot['title']}」，执行时间 {task.time}"
             if (
-                room != "train"
-                and current_working
-                and all(
-                    operator.time_stamp
-                    and operator.time_stamp
-                    > datetime.now()
-                    - timedelta(
-                        hours=0.5 if operator.name in ["歌蕾蒂娅", "见行者"] else 2.5
-                    )
-                    for operator in current_working
-                )
+                not snapshot["rooms"]
+                and isinstance(task.meta_data, str)
+                and task.meta_data
+                and not snapshot["targets"]
             ):
-                for e in current_working:
-                    logger.debug(e.time_stamp)
-                logger.debug(f"{room} 所有干员不满足扫描条件，跳过")
-                continue
-            while True:
-                try:
-                    self.enter_room(room)
-                    if room == "train":
-                        _mood_data = self.get_agent_from_room(room, None)
-                        mood_info = [
-                            f"干员: '{item['agent']}', 心情: {round(item['mood'], 3)}"
-                            for item in _mood_data
-                            if item.get("agent")
-                        ]
-                        if mood_info:
-                            logger.info(
-                                f"房间 {self.translate_room(room)}  {mood_info}"
-                            )
-                    else:
-                        num = len(self.op_data.plan[room])
-                        _mood_data = self.get_agent_from_room(
-                            room,
-                            list(range(num))
-                            if room in self.op_data.true_exhaust_room
-                            else None,
-                        )
-                        mood_info = [
-                            f"干员: '{item['agent']}', 心情: {round(item['mood'], 3)}"
-                            for item in _mood_data
-                        ]
-                        logger.info(f"房间 {self.translate_room(room)}  {mood_info}")
-                    break
-                except MowerExit:
-                    raise
-                except Exception as e:
-                    save_exception(e)
-                    logger.exception(e)
-                    if error_count > 3:
-                        raise e
-                    error_count += 1
-                    self.back()
-                    continue
-            self.back()
-        plan = self.op_data.plan
-        fix_plan = {}
-        for key in plan:
-            if key == "train":
-                continue
-            need_fix = False
-            _current_room = self.op_data.get_current_room(key, True)
-            for idx, name in enumerate(_current_room):
-                # 如果是空房间
-                if name == "":
-                    if not need_fix:
-                        fix_plan[key] = ["Current"] * len(plan[key])
-                        need_fix = True
-                    fix_plan[key][idx] = plan[key][idx].agent
-                    continue
-                # 随意人员则跳过
-                if plan[key][idx].agent == "Free":
-                    continue
-                if not (
-                    name == plan[key][idx].agent
-                    or (
-                        (
-                            name in plan[key][idx].replacement
-                            and name not in TRADE_ORDER_AGENTS
-                        )
-                        and len(plan[key][idx].replacement) > 0
+                if task.type == TaskTypes.SWITCH_PRODUCT:
+                    room, target = parse_product_task_meta(task.meta_data)
+                    product = (
+                        MANUFACTURE_PRODUCTS[target].name
+                        if target in MANUFACTURE_PRODUCTS
+                        else TRADE_PRODUCTS[target].strategy_name
                     )
-                ):
-                    if not need_fix:
-                        fix_plan[key] = ["Current"] * len(plan[key])
-                        need_fix = True
-                    fix_plan[key][idx] = plan[key][idx].agent
-        # 最后如果有任何高效组心情没有记录 或者高效组在宿舍
-        miss_list = {k: v for (k, v) in self.op_data.operators.items() if v.not_valid()}
-        if len(miss_list.keys()) > 0:
-            # 替换到他应该的位置
-            logger.debug(f"高效组心情没有记录{str(miss_list)}")
-            for key in miss_list:
-                _agent = miss_list[key]
-                if (
-                    _agent.group != ""
-                    and next(
-                        (
-                            k
-                            for k, v in self.op_data.operators.items()
-                            if v.group == _agent.group
-                            and not v.not_valid()
-                            and v.is_resting()
-                        ),
-                        None,
+                    snapshot["targets"].append(
+                        {
+                            "id": room,
+                            "label": f"{facility_label(room, self.op_data)} → {product}",
+                        }
                     )
-                    is not None
-                    and (
-                        _agent.current_mood() == _agent.upper_limit
-                        or _agent.workaholic
-                        or _agent.mood == _agent.upper_limit
-                    )
-                ):
-                    logger.debug(f"跳过检查{_agent}")
-                    continue
-                elif _agent.group != "":
-                    # 把所有小组成员都移到工作站
-                    agents = self.op_data.groups[_agent.group]
-                    for a in agents:
-                        __agent = self.op_data.operators[a]
-                        if __agent.room not in fix_plan.keys():
-                            fix_plan[__agent.room] = ["Current"] * len(
-                                self.op_data.plan[__agent.room]
-                            )
-                        fix_plan[__agent.room][__agent.index] = a
-                if _agent.room not in fix_plan.keys():
-                    fix_plan[_agent.room] = ["Current"] * len(
-                        self.op_data.plan[_agent.room]
-                    )
-                fix_plan[_agent.room][_agent.index] = key
-                # 如果是错位：
-                if (
-                    _agent.current_index != -1 and _agent.current_index != _agent.index
-                ) or (_agent.current_room != "" and _agent.room != _agent.current_room):
-                    moved_room = _agent.current_room
-                    moved_index = _agent.current_index
-                    if moved_room not in fix_plan.keys():
-                        fix_plan[moved_room] = ["Current"] * len(
-                            self.op_data.plan[moved_room]
-                        )
-                    fix_plan[moved_room][moved_index] = self.op_data.plan[moved_room][
-                        moved_index
-                    ].agent
-        if len(fix_plan.keys()) > 0:
-            # 不能在房间里安排同一个人 如果有重复则换成Free
-            remove_keys = []
-            logger.debug(f"Fix_plan {str(fix_plan)}")
-            for key in fix_plan:
-                if "dormitory" in key:
-                    # 如果宿舍差Free干员  则跳过
-                    if (
-                        next(
-                            (e for e in fix_plan[key] if e not in ["Free", "Current"]),
-                            None,
-                        )
-                        is None
-                        and skip_dorm
-                    ):
-                        remove_keys.append(key)
-                        continue
-            if len(remove_keys) > 0:
-                for item in remove_keys:
-                    del fix_plan[item]
-            # 还要确保同一组在同时上班
-            for g in self.op_data.groups:
-                g_agents = self.op_data.groups[g]
-                is_any_working = next(
-                    (
-                        x
-                        for x in g_agents
-                        if self.op_data.operators[x].current_room != ""
-                        and not self.op_data.operators[x].is_resting()
-                    ),
-                    None,
-                )
-                if is_any_working is not None:
-                    # 确保所有人同时在上班
-                    is_any_resting = next(
-                        (
-                            x
-                            for x in g_agents
-                            if self.op_data.operators[x].current_room == ""
-                            or self.op_data.operators[x].is_resting()
-                        ),
-                        None,
-                    )
-                    if is_any_resting is not None:
-                        # 生成纠错任务
-                        for x in g_agents:
-                            if (
-                                self.op_data.operators[x].current_room == ""
-                                or self.op_data.operators[x].is_resting()
-                            ):
-                                room = self.op_data.operators[x].room
-                                if room == "train":
-                                    continue
-                                if room not in fix_plan:
-                                    fix_plan[room] = ["Current"] * len(plan[room])
-                                fix_plan[room][self.op_data.operators[x].index] = x
-            if len(fix_plan.keys()) > 0:
-                # 如果5分钟之内有任务则跳过心情读取
-                next_task = self.find_next_task()
-                next_shift_off = self.find_next_task(task_type=TaskTypes.SHIFT_OFF)
-                second = (
-                    0
-                    if next_task is None
-                    else (next_task.time - datetime.now()).total_seconds()
-                )
-                # 如果下个任务的操作时间超过下个任务，则跳过
-                if (
-                    not force
-                    and next_task is not None
-                    and len(fix_plan.keys()) * 45 > second
-                ) or next_shift_off is not None:
-                    logger.info("有未完成的任务，跳过纠错")
-                    self.skip()
-                    return
-                else:
-                    fix_plan.pop("train", None)
-                    self.tasks.append(
-                        SchedulerTask(
-                            task_plan=fix_plan, task_type=TaskTypes.SELF_CORRECTION
-                        )
-                    )
-                    logger.info(f"纠错任务为-->{fix_plan}")
-                    return "self_correction"
-
-    def refresh_skill_time(self, task=None):
-        try:
-            unknown_cnt = 0
-            completion_time = None
-            is_completed = False
-            tasks = ["refresh"]
-            while tasks:
-                scene = self.train_scene()
-                if scene == Scene.UNKNOWN:
-                    unknown_cnt += 1
-                    if unknown_cnt > 5:
-                        unknown_cnt = 0
-                        self.back_to_infrastructure()
-                        self.enter_room("train")
+                elif task.meta_data not in snapshot["title"]:
+                    if task.type == TaskTypes.WORKSHOP:
+                        agents.append(task.meta_data)
+                        header += f"，目标干员：[[operator:{task.meta_data}]]"
                     else:
-                        self.sleep()
-                    continue
-                if scene == Scene.CONNECTING:
-                    self.sleep(1)
-                if scene == Scene.INFRA_MAIN:
-                    self.enter_room("train")
-                if scene == Scene.TRAIN_MAIN:
-                    seconds = self.read_time(((236, 978), (380, 1020)), upperlimit=None)
-                    if seconds is not None:
-                        completion_time = datetime.now() + timedelta(seconds=seconds)
-                        if task is not None:
-                            task.time = completion_time
-                        if seconds <= 0:
-                            is_completed = True
-                    del tasks[0]
-                if scene == Scene.TRAIN_SKILL_SELECT:
-                    self.back()
-                if scene == Scene.TRAIN_SKILL_UPGRADE:
-                    self.back()
-                if scene == Scene.TRAIN_FINISH:
-                    self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=0.5)
-                    completion_time = datetime.now()
-                    if task is not None:
-                        task.time = completion_time
-                    is_completed = True
-                    del tasks[0]
-            self.back()
-
-            if is_completed:
-                self._handle_training_complete()
-            elif completion_time and completion_time > datetime.now():
-                self._update_expires_at(completion_time)
-                self._calculate_swap_from_api(completion_time)
-        except Exception as e:
-            save_exception(e)
-            logger.exception(e)
-
-    def _handle_training_complete(self):
-        try:
-            from arknights_mower.solvers.player_info import player_info_cache
-            from arknights_mower.utils.mastery_db import (
-                get_in_progress_plan,
-                insert_plan,
-            )
-            from arknights_mower.utils.mastery_recommendation import get_skill_data
-            from arknights_mower.utils.scheduler_task import TaskTypes
-
-            latest = player_info_cache.get("latest", {})
-            training = (
-                latest.get("building_training") if isinstance(latest, dict) else None
-            )
-            if not training or not isinstance(training.get("trainee"), dict):
-                logger.info(
-                    "refresh_skill_time: no building_training data, skipping completion"
-                )
-                return
-
-            char_id = training["trainee"]["charId"]
-            plan = get_in_progress_plan()
-            if not plan:
-                logger.info(
-                    "refresh_skill_time: no in_progress plan, skipping completion"
-                )
-                return
-
-            # 以 plan 中的 skill_index 为准，避免使用 API 的 targetSkill=-1 占位值
-            skill_index = plan["skill_index"]
-            logger.info(f"训练完成: char={char_id} skill_index={skill_index}")
-
-            plan_level = plan.get("level", 1)
-
-            if plan_level >= 3:
-                insert_plan(char_id, skill_index, "completed", level=plan_level)
-                logger.info(f"专精{plan_level}完成: {char_id} 技能{skill_index + 1}")
-            else:
-                insert_plan(char_id, skill_index, "completed", level=plan_level)
-                insert_plan(char_id, skill_index, "pending", level=plan_level + 1)
-                logger.info(
-                    f"专精{plan_level}完成，添加 pending(level={plan_level + 1})"
-                )
-
-                char_table = get_skill_data().get("characters", {})
-                name = char_table.get(char_id, {}).get("name", char_id)
-                sk = str(skill_index + 1)
-                t = SchedulerTask(
-                    time=datetime.now(),
-                    task_type=TaskTypes.SKILL_UPGRADE,
-                    meta_data=f"{name} 技能{sk}",
-                    adjusted=True,
-                )
-                t.plan_key = f"{char_id}_{skill_index}"
-                self.tasks.append(t)
-                logger.info(f"触发下一级专精: {name} 技能{sk}")
-        except Exception as e:
-            logger.debug(f"refresh_skill_time: _handle_training_complete failed: {e}")
-
-    def _update_expires_at(self, completion_time):
-        try:
-            from datetime import timezone
-
-            from arknights_mower.utils.mastery_db import (
-                get_in_progress_plan,
-                set_plan_status,
-            )
-
-            plan = get_in_progress_plan()
-            if plan:
-                duration = completion_time - datetime.now()
-                expires_at = (datetime.now(timezone.utc) + duration).strftime(
-                    "%Y-%m-%d %H:%M:%S"
-                )
-                set_plan_status(
-                    plan["char_id"],
-                    plan["skill_index"],
-                    "in_progress",
-                    level=plan.get("level", 1),
-                    expires_at=expires_at,
-                )
-                logger.debug(
-                    f"refresh_skill_time: updated plan expires_at={expires_at} "
-                    f"char={plan['char_id']} skill={plan['skill_index']}"
-                )
-        except Exception as e:
-            logger.debug(f"refresh_skill_time: update expires_at failed: {e}")
-
-    def _calculate_swap_from_api(self, completion_time):
-        try:
-            from arknights_mower.solvers.player_info import player_info_cache
-            from arknights_mower.utils.mastery_db import get_in_progress_plan
-
-            plan = get_in_progress_plan()
-            if plan and plan.get("level", 1) >= 3:
-                logger.debug("refresh_skill_time: level 3 训练无需减半换人，跳过")
-                return
-
-            remaining_h = (completion_time - datetime.now()).total_seconds() / 3600
-            if remaining_h <= 0:
-                return
-
-            latest = player_info_cache.get("latest", {})
-            training = (
-                latest.get("building_training") if isinstance(latest, dict) else None
-            )
-            if not training or not isinstance(training.get("trainer"), dict):
-                return
-
-            trainer_char_id = training["trainer"]["charId"]
-            from arknights_mower.utils.mastery_recommendation import get_skill_data
-
-            trainer_name = (
-                get_skill_data()
-                .get("characters", {})
-                .get(trainer_char_id, {})
-                .get("name")
-            )
-            if not trainer_name:
-                return
-
-            if trainer_name in {"逻各斯", "艾丽妮"}:
-                logger.debug("refresh_skill_time: assistant already optimal, skip swap")
-                return
-
-            if len(self.op_data.skill_upgrade_supports) == 0:
-                return
-
-            support = next(
-                (
-                    s
-                    for s in self.op_data.skill_upgrade_supports
-                    if s.name == trainer_name
-                ),
-                None,
-            )
-            if not support or support.name == support.swap_name:
-                return
-
-            h = self.op_data.calculate_switch_time(support, hour=remaining_h)
-            if h <= 0:
-                logger.info("减半换人: 剩余时间不足减半阈值，跳过")
-                return
-
-            swap_time = datetime.now() + timedelta(hours=h) - timedelta(minutes=10)
-            if swap_time <= datetime.now():
-                return
-
-            self.tasks.append(
-                SchedulerTask(
-                    time=swap_time,
-                    task_plan={"train": [support.swap_name, "Current"]},
-                    meta_data="_mastery",
-                    adjusted=True,
-                )
-            )
-            self.tasks.append(
-                SchedulerTask(
-                    time=swap_time + timedelta(seconds=1),
-                    task_plan={},
-                    task_type=TaskTypes.REFRESH_TIME,
-                    meta_data="train",
-                )
-            )
-            logger.info(
-                f"减半换人: {swap_time.strftime('%H:%M')} 换上 {support.swap_name}"
-            )
-        except Exception as e:
-            logger.debug(f"refresh_skill_time: _calculate_swap_from_api failed: {e}")
-
-    def generate_product(self, agent: str):
-        """
-        Process materials in a factory with specified operators
-        Args:
-            agent: List of operators that need two production cycles
-        """
-
-        try:
-            cultivateDepotSolver().start()
-            unknown_cnt = 0
-            inventory_data = get_inventory_counts()
-            is_9colored = agent == "九色鹿"
-            if agent not in [s.operator for s in config.conf.workshop_settings]:
-                logger.info(f"当前干员{agent}不在加工站配置中")
-                return
-            item_list = next(
-                (s.items for s in config.conf.workshop_settings if s.operator == agent)
-            )
-            seen = set()
-            group = defaultdict(dict)
-            for item in item_list:
-                for name in item.item_names:
-                    if name in seen:
-                        logger.warning(
-                            f"当前干员{agent}的加工站配置中存在重复材料{item.item_names}，以第一个设置为准"
-                        )
-                        continue
-                    seen.add(name)
-                    metadata = workshop_formula[name]
-                    if (
-                        name in inventory_data
-                        and inventory_data[name] < item.self_upper_limit
-                        and all(
-                            child_name in inventory_data
-                            and inventory_data[child_name] > item.children_lower_limit
-                            for child_name in metadata["items"]
-                        )
-                    ):
-                        if is_9colored and workshop_formula[name]["apCost"] > 4:
-                            logger.warning("跳过心情大于4消耗的材料")
-                        else:
-                            group[workshop_formula[name]["tab"]][name] = item
-                    else:
-                        logger.debug(f"{agent}的加工站配置中材料{name}不满足条件，跳过")
-            tab_queue = deque(group.items())
-            tab_pos = {
-                "基建材料": (self.recog.w * 0.1, self.recog.h * 0.18),
-                "精英材料": (self.recog.w * 0.1, self.recog.h * 0.31),
-                "技巧概要": (self.recog.w * 0.1, self.recog.h * 0.45),
-                "芯片": (self.recog.w * 0.1, self.recog.h * 0.57),
-            }
-            current_material = None
-            tasks = ["enter", "select", "process"]
-            inf_material = "基建材料"
-            gap = 0
-            start_time = datetime.now()
-            while tasks:
-                if datetime.now() - start_time > timedelta(
-                    minutes=5
-                ):  # 检测是否超过 5 分钟
-                    raise Exception("循环运行时间超过 5 分钟，可能卡死")
-                scene = self.factory_scene()
-                if scene == Scene.UNKNOWN:
-                    unknown_cnt += 1
-                    if unknown_cnt > 5:
-                        unknown_cnt = 0
-                        self.back_to_infrastructure()
-                        self.enter_room("factory")
-                    else:
-                        self.sleep()
-                elif scene == Scene.CONNECTING:
-                    self.sleep()
-                elif self.find("arrange_check_in") or self.find(
-                    "arrange_check_in_small"
-                ):
-                    self.tap((self.recog.w * 0.25, self.recog.h * 0.95), interval=0.5)
-                elif scene == Scene.FACTORY_DASHBOARD:
-                    if tasks[0] == "enter":
-                        if is_9colored:
-                            gap = 40 - self.get_number((290, 335, 95, 200))
-                            logger.debug(f"初次记录九色鹿技能差值{gap}")
-                        del tasks[0]
-                    elif tasks[0] == "select":
-                        self.tap(
-                            (self.recog.w * 0.45, self.recog.h * 0.65), interval=0.5
-                        )
-                    else:
-                        add_btn = (self.recog.w * 0.84, self.recog.h * 0.4)
-                        tap_count = 99
-                        ap_cost = current_material["apCost"]
-                        material_tab = current_material["tab"]
-                        is_crit = ap_cost == 4 and material_tab == "精英材料"
-                        if is_9colored:
-                            mood = self.op_data.operators[agent].mood
-                            gap = 40 - self.get_number((290, 335, 95, 200))
-                            logger.debug(f"九色鹿技能差值{gap}")
-                            if gap > 40:
-                                logger.error("识别九色鹿阈值出错拉!任务停止")
-                                return
-                            if 0 < gap < 5:
-                                if mood >= 4:
-                                    if not is_crit:
-                                        tasks.insert(0, "select")
-                                        tab_queue = deque(group.items())
-                                        logger.info(
-                                            "检测到九色鹿即将暴击，即将切换成暴击用材料"
-                                        )
-                                        continue
-                                else:
-                                    logger.info("暴击心情不足，任务结束")
-                                    tasks = []
-                                    continue
-                            if gap >= 5:
-                                if is_crit:
-                                    tasks.insert(0, "select")
-                                    tab_queue = deque(group.items())
-                                    logger.info("切换成垫刀材料")
-                                    continue
-                            if gap <= mood:
-                                # 系统自带一次，少一次，一共减少2
-                                tap_count = math.ceil(gap / ap_cost) - 2
-                        max_btn = (self.recog.w * 0.95, self.recog.h * 0.4)
-                        produce_btn = (self.recog.w * 0.88, self.recog.h * 0.88)
-                        if tap_count != 99:
-                            logger.info(
-                                f"开始加工九色鹿{tap_count + 1 if tap_count > 0 else 1}次 x {ap_cost} 心情消耗"
-                            )
-                            for _ in range(int(tap_count)):
-                                self.tap(add_btn, interval=0.1)
-                        else:
-                            self.tap(max_btn, interval=0.5)
-                        if self.find("factory_warning") or not self.item_valid():
-                            if (
-                                not self.item_valid()
-                                and self.find("factory_warning") is None
-                            ):
-                                # 材料不够重新选择
-                                tasks.insert(0, "select")
-                                tab_queue = deque(group.items())
-                                logger.info("检测到当前材料用完，切换其他材料")
-                                continue
-                            tasks = []
-                            logger.info("检测到干员心情见底或材料不足，任务结束")
-                            self.op_data.operators[agent].mood = 0
-                            self.op_data.operators[agent].time_stamp = datetime.now()
-                            logger.debug("设置加工站干员心情为0，别问我，我懒得算了")
-                            continue
-                        self.tap(produce_btn, interval=2)
-                        max_wait = 10
-                        sleep_time = 0
-                        while self.factory_scene() != Scene.FACTORY_PRODUCT_COLLECT:
-                            self.sleep()
-                            sleep_time += 1
-                            if sleep_time > max_wait:
-                                break
-                        self.recog.save_screencap("workshop")
-                        if is_9colored:
-                            # 更新心情
-                            tap = (
-                                tap_count + 1
-                                if tap_count > 0 and tap_count != 99
-                                else 1
-                            )
-                            cost = tap * ap_cost if tap_count != 99 else 24
-                            logger.debug(f"九色鹿心情消耗{cost}")
-                            self.op_data.operators[agent].mood -= cost
-                elif scene == Scene.FACTORY_FORMULA:
-                    if tasks[0] in ["enter", "process"]:
-                        self.back()
-                    else:
-                        if list(tab_queue) == list(group.items()):
-                            # 重新切换材料则重头开始
-                            self.tap(tab_pos["芯片"], interval=0.2)
-                            self.tap(tab_pos[inf_material], interval=0.2)
-                            logger.debug("切换到基建材料页")
-                        if not tab_queue:
-                            logger.info("没有任何材料满足条件，任务结束")
-                            send_message(
-                                f"找不到任何满足{agent}的加工站材料，请及时更新设置",
-                                level="WARNING",
-                            )
-                            tasks = []
-                            continue
-                        tab, item_list = tab_queue.popleft()
-                        item_list = set(item_list)
-                        self.tap(tab_pos[tab], interval=0.2)
-                        logger.info(f"开始检索{tab}的材料")
-                        logger.debug(
-                            f"[workshop-scan] tab={tab} initial_candidates={sorted(item_list)}"
-                        )
-                        last_scaned = []
-                        scan_round = 0
-                        while True and item_list:
-                            scanned_items = self.item_list()
-                            current_scan = [item for item, pos, valid in scanned_items]
-                            logger.debug(
-                                f"[workshop-scan] tab={tab} round={scan_round} "
-                                f"current_scan={current_scan} remaining_candidates={sorted(item_list)}"
-                            )
-                            if current_scan == last_scaned:
-                                logger.debug(
-                                    f"[workshop-scan] tab={tab} reached_bottom "
-                                    f"round={scan_round} last_scan={last_scaned}"
-                                )
-                                logger.info("已经到底了")
-                                break
-                            last_scaned = current_scan
-                            for item, pos, valid in scanned_items:
-                                if item in item_list:
-                                    good_to_go = True
-                                    if is_9colored:
-                                        if 0 < gap < 5:
-                                            good_to_go = (
-                                                workshop_formula[item]["apCost"] == 4
-                                                and workshop_formula[item]["tab"]
-                                                != inf_material
-                                            )
-                                        else:
-                                            good_to_go = (
-                                                0 < workshop_formula[item]["apCost"] < 4
-                                                or workshop_formula[item]["tab"]
-                                                == inf_material
-                                            )
-                                    if valid and good_to_go:
-                                        logger.info(f"检测到{item}满足条件，开始加工")
-                                        self.tap(
-                                            (
-                                                (pos[0][0] + pos[1][0]) / 2,
-                                                (pos[0][1] + pos[1][1]) / 2,
-                                            ),
-                                            interval=0.5,
-                                        )
-                                        current_material = workshop_formula[item]
-                                        item_list = []
-                                        del tasks[0]
-                                        break
-                                    else:
-                                        logger.info(f"检测到{item}不满足条件，跳过")
-                                        item_list.remove(item)
-                            scan_round += 1
-                            self.swipe_noinertia(
-                                (0.5 * self.recog.w, 0.9 * self.recog.h),
-                                (0, -700),
-                                interval=1,
-                            )
-
-                elif scene == Scene.FACTORY_PRODUCT_COLLECT:
-                    self.recog.save_screencap("workshop")
-                    self.back()
-                elif scene == Scene.FACTORY_ROOM:
-                    self.tap((self.recog.w * 0.1, self.recog.h * 0.95), 0.5)
-                elif scene == Scene.INFRA_MAIN:
-                    self.enter_room("factory")
-                self.recog.update()
-            self.back()
-            self.back_to_infrastructure()
-        except Exception as e:
-            save_exception(e)
-            logger.exception(e)
-
-    def skill_upgrade(self, skill):
-        try:
-            if "|" in skill:
-                skill = skill.split("|")[0]
-            elif not skill.isdigit():
-                import re
-
-                m = re.search(r"技能(\d+)", skill)
-                if m:
-                    skill = m.group(1)
-            unknown_cnt = 0
-            tasks = ["collect", "upgrade", "confirm"]
-            execute_time = None
-            level = 1
-            while tasks:
-                scene = self.train_scene()
-                if scene == Scene.UNKNOWN:
-                    unknown_cnt += 1
-                    if unknown_cnt > 5:
-                        unknown_cnt = 0
-                        self.back_to_infrastructure()
-                        self.enter_room("train")
-                    else:
-                        self.sleep()
-                elif scene == Scene.CONNECTING:
-                    self.sleep()
-                elif scene == Scene.INFRA_MAIN:
-                    self.enter_room("train")
-                elif scene == Scene.TRAIN_FINISH:
-                    self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=0.5)
-                elif scene == Scene.TRAIN_MAIN:
-                    if tasks[0] == "collect":
-                        completed = self.find("training_completed")
-                        if completed:
-                            logger.debug("训练完成")
-                            self.tap(completed, interval=3)
-                            del tasks[0]
-                        else:
-                            if self.find("training_idle"):
-                                logger.debug("训练室空闲，准备开始升级")
-                                del tasks[0]
-                                continue
-                            execute_time = self.double_read_time(
-                                ((236, 978), (380, 1020))
-                            )
-                            if (
-                                execute_time is not None
-                                and execute_time <= datetime.now()
-                            ):
-                                logger.debug("训练完成（倒计时归零）")
-                                del tasks[0]
-                            elif (
-                                execute_time is not None
-                                and execute_time > datetime.now()
-                                and execute_time < datetime.now() + timedelta(hours=25)
-                            ):
-                                t = SchedulerTask(
-                                    time=execute_time,
-                                    task_type=TaskTypes.SKILL_UPGRADE,
-                                    meta_data=self.task.meta_data,
-                                    task_plan=self.task.plan,
-                                    adjusted=True,
-                                )
-                                pk = getattr(self.task, "plan_key", "")
-                                if pk:
-                                    t.plan_key = pk
-                                self.tasks.append(t)
-                                return
-                            else:
-                                del tasks[0]
-                    if tasks[0] == "upgrade":
-                        # 进入技能选择界面
-                        self.tap(
-                            (self.recog.w * 0.05, self.recog.h * 0.95),
-                            interval=0.5,
-                        )
-                    if tasks[0] == "confirm":
-                        # 读取专精倒计时 如果没有，判定专精失败
-                        seconds = self.read_time(
-                            ((236, 978), (380, 1020)), upperlimit=None
-                        )
-                        if seconds is None or seconds < 2 * 3600:
-                            raise Exception(
-                                "未获取专精时间倒计时，请确认技能专精材料充足"
-                            )
-                        else:
-                            execute_time = datetime.now() + timedelta(seconds=seconds)
-                            plan_key = getattr(self.task, "plan_key", "")
-                            if plan_key:
-                                parts = plan_key.rsplit("_", 1)
-                                if len(parts) == 2:
-                                    from datetime import timezone
-
-                                    from arknights_mower.utils.mastery_db import (
-                                        set_plan_status,
-                                    )
-
-                                    duration = execute_time - datetime.now()
-                                    expires_at = (
-                                        datetime.now(timezone.utc) + duration
-                                    ).strftime("%Y-%m-%d %H:%M:%S")
-                                    set_plan_status(
-                                        parts[0],
-                                        int(parts[1]),
-                                        "in_progress",
-                                        level=level,
-                                        expires_at=expires_at,
-                                    )
-                                    logger.debug(
-                                        f"skill_upgrade: set plan in_progress "
-                                        f"char={parts[0]} skill={parts[1]} level={level} expires={expires_at}"
-                                    )
-                            del tasks[0]
-                elif scene == Scene.TRAIN_SKILL_SELECT:
-                    if tasks[0] == "upgrade":
-                        height = (int(skill) - 1) * 0.3 + 0.32
-                        self.ctap((self.recog.w * 0.33, self.recog.h * height))
-                    else:
-                        self.back()
-                elif scene == Scene.TRAIN_SKILL_UPGRADE:
-                    if tasks[0] == "upgrade":
-                        finish_time = self.double_read_time(
-                            ((94, 998), (223, 1048)),
-                            use_digit_reader=True,
-                        )
-                        hours = (finish_time - datetime.now()).total_seconds() / 3600
-                        if hours > 23:
-                            level = 3
-                        elif hours > 15:
-                            level = 2
-                        else:
-                            level = 1
-                        logger.info(f"本次专精将提升{skill}技能至{level}")
-                        self.tap((self.recog.w * 0.87, self.recog.h * 0.9))
-                        del tasks[0]
-                    elif tasks[0] == "confirm":
-                        self.sleep(1)
-                    else:
-                        self.back()
-                elif scene == Scene.TRAIN_SKILL_UPGRADE_ERROR:
-                    if tasks[0] == "confirm":
-                        level = 1
-                        finish_time = self.double_read_time(
-                            ((94, 998), (223, 1048)),
-                            use_digit_reader=True,
-                        )
-                        if finish_time:
-                            hours = (
-                                finish_time - datetime.now()
-                            ).total_seconds() / 3600
-                            if hours > 23:
-                                level = 3
-                            elif hours > 15:
-                                level = 2
-                        msg = f"专精{skill}技能 level {level} 材料不足，已标记失败"
-                        logger.warning(msg)
-                        send_message(msg, level="ERROR")
-                        plan_key = getattr(self.task, "plan_key", "")
-                        if plan_key:
-                            parts = plan_key.rsplit("_", 1)
-                            if len(parts) == 2:
-                                from arknights_mower.utils.mastery_db import (
-                                    set_plan_status,
-                                )
-
-                                set_plan_status(
-                                    parts[0],
-                                    int(parts[1]),
-                                    "failed",
-                                    f"材料不足 level{level}",
-                                )
-                        self.back()
-                        return
-                    else:
-                        self.back()
-            if len(self.op_data.skill_upgrade_supports) == 0:
-                try:
-                    pk = getattr(self.task, "plan_key", "")
-                    if pk:
-                        cpk = pk.rsplit("_", 1)
-                        if len(cpk) == 2:
-                            import json
-
-                            from arknights_mower.utils.mastery_db import (
-                                get_route,
-                            )
-
-                            cid = cpk[0]
-                            from arknights_mower.utils.mastery_recommendation import (
-                                _supports_from_dicts,
-                                get_skill_data,
-                            )
-
-                            prof_en = (
-                                get_skill_data()
-                                .get("characters", {})
-                                .get(cid, {})
-                                .get("profession", "")
-                            )
-                            if prof_en:
-                                from arknights_mower.utils.mastery_recommendation import (
-                                    PROF_MAP,
-                                )
-
-                                route_data = get_route(PROF_MAP.get(prof_en, prof_en))
-                                if route_data:
-                                    supports = json.loads(route_data["supports"])
-                                    self.op_data.skill_upgrade_supports = (
-                                        _supports_from_dicts(supports)
-                                    )
-                except Exception:
-                    pass
-            if len(self.op_data.skill_upgrade_supports) > 0:
-                support = next(
-                    (
-                        e
-                        for e in self.op_data.skill_upgrade_supports
-                        if e.level == level
-                    ),
-                    None,
-                )
-                if support is not None:
-                    if not config.conf.assistant_follows_schedule and level < 3:
-                        self.tasks.append(
-                            SchedulerTask(
-                                task_plan={"train": [support.name, "Current"]},
-                                meta_data="_mastery",
-                                adjusted=True,
-                            )
-                        )
-                        self.tasks.append(
-                            SchedulerTask(
-                                time=datetime.now() + timedelta(seconds=5),
-                                task_plan={},
-                                task_type=TaskTypes.REFRESH_TIME,
-                                meta_data="train",
-                            )
-                        )
-                else:
-                    raise Exception(
-                        f"专精路线中未找到等级 {level} 的协助位干员配置，"
-                        "请检查并完善专精路线"
-                    )
-            else:
-                raise Exception(
-                    "未加载协助位干员数据，请检查 training_route.json"
-                    "是否完整。如已配置自定义路线，请确认"
-                    " matery_route.json 未被清空或损坏。"
-                )
-            self.back()
-        except Exception as e:
-            logger.exception(e)
-            msg = f"专精任务失败: {e}"
-            send_message(msg, level="ERROR")
-            plan_key = getattr(self.task, "plan_key", "")
-            if plan_key:
-                parts = plan_key.rsplit("_", 1)
-                if len(parts) == 2:
-                    try:
-                        from arknights_mower.utils.mastery_db import set_plan_status
-
-                        set_plan_status(parts[0], int(parts[1]), "failed", str(e))
-                    except Exception:
-                        pass
-
-    def plan_run_order(self, room):
-        plan = self.op_data.plan
-        if self.find_next_task(meta_data=room, task_type=TaskTypes.RUN_ORDER):
-            return
-        in_out_plan = {room: ["Current"] * len(plan[room])}
-        for idx, x in enumerate(plan[room]):
-            if any(
-                any(char in replacement_str for replacement_str in x.replacement)
-                for char in TRADE_ORDER_AGENTS
-            ):
-                in_out_plan[room][idx] = x.replacement[0]
-        self.tasks.append(
-            SchedulerTask(
-                time=self.get_run_order_time(room),
-                task_plan=in_out_plan,
-                task_type=TaskTypes.RUN_ORDER,
-                meta_data=room,
-            )
-        )
-
-    def run_order_solver(self):
-        plan = self.op_data.plan
-        if len(self.op_data.run_order_rooms) > 0:
-            # 判定宿舍是否满员
-            valid = True
-            for key in plan.keys():
-                if "dormitory" in key:
-                    dorm = self.op_data.get_current_room(key)
-                    if dorm is not None and len(dorm) == 5:
-                        continue
-                    else:
-                        valid = False
-                        logger.info("宿舍未满员,跳过读取插拔时间")
-                        break
-            if valid:
-                # 处理龙舌兰/但书/佩佩的插拔
-                run_order_rooms = self.op_data.run_order_rooms
-                for k, v in run_order_rooms.items():
-                    self.plan_run_order(k)
-                adj_tasks = scheduling(
-                    self.tasks
-                )  # 修改scheduling 同时输出撞在一起的前后两个任务
-                max_execution = 3
-                adj_count = 0
-
-                if run_order_rooms is not None and len(run_order_rooms) >= 3:
-                    n = len(run_order_rooms)
-                    dp = [0] * (n + 1)
-                    dp[1] = 0
-                    if n > 1:
-                        dp[2] = 1
-                    for i in range(3, n + 1):
-                        dp[i] = 3 * dp[i - 1] + 2 * dp[i - 2]
-                    max_execution = min(
-                        dp[n] * 1.25, 15
-                    )  # 通过跑单房间计算得到循环次数 同时限制最大次数
-                    logger.debug(f"max_execution = {max_execution}")
-                    logger.info(run_order_rooms)
-                    logger.info(
-                        f"当前跑单房间数量为：{n}，计算最大循环次数为: {max_execution + 1}"
-                    )
-                while (
-                    adj_tasks is not None and adj_count <= max_execution
-                ):  # 由于改动会增加触发次数 改为<= 多触发一次
-                    # logger.error("<UNK>,<UNK>")
-                    adjust_0_room = self.get_run_order_adjust_room(
-                        adj_tasks
-                    )  # 抽离成单独的
-                    if adjust_0_room is None:
-                        logger.error(
-                            f"adjust_0_room的结果为：{adjust_0_room}，获取跑单房间失败，停止循环"
-                        )
-                        return
-                    is_run = self.drone(adjust_0_room, adjust_time=True)
-                    adj_tasks = scheduling(self.tasks)
-                    adj_count += 1
-                    logger.info(f"第{adj_count}次循环结束")
-                    if is_run is not None and not is_run:
-                        return
-        fia_plan, fia_room = self.check_fia()
-        if fia_room is not None and fia_plan is not None:
-            if self.find_next_task(task_type=TaskTypes.FIAMMETTA) is None:
-                fia_data = self.op_data.operators["菲亚梅塔"]
-                fia_idx = (
-                    fia_data.current_index
-                    if fia_data.current_index != -1
-                    else fia_data.index
-                )
-                result = [{}] * (fia_idx + 1)
-                result[fia_idx]["time"] = datetime.now()
-                if fia_data.mood != 24:
-                    if (
-                        fia_data.time_stamp is not None
-                        and fia_data.time_stamp > datetime.now()
-                    ):
-                        result[fia_idx]["time"] = fia_data.time_stamp
-                    else:
-                        self.enter_room(fia_room)
-                        result = self.get_agent_from_room(fia_room, [fia_idx])
-                        self.back()
-                logger.info(
-                    "下一次进行菲亚梅塔充能："
-                    + result[fia_idx]["time"].strftime("%H:%M:%S")
-                )
-                self.tasks.append(
-                    SchedulerTask(
-                        time=result[fia_idx]["time"], task_type=TaskTypes.FIAMMETTA
-                    )
-                )
-        for name in self.op_data.exhaust_agent:
-            op = self.op_data.operators[name]
-            # skip operator_protected check (TrainingStateMachine removed)
-            if (
-                op.is_resting()
-                or not op.is_high()
-                or op.current_room not in base_room_list
-            ):
-                continue
-            if op.current_mood() <= op.lower_limit + 2:
-                if (
-                    self.find_next_task(
-                        task_type=TaskTypes.EXHAUST_OFF, meta_data=op.name
-                    )
-                    is None
-                ):
-                    self.enter_room(op.current_room)
-                    result = self.get_agent_from_room(
-                        op.current_room, [op.current_index]
-                    )
-                    _time = datetime.now()
-                    margin = 20 if name not in self.op_data.rest_in_full_group else 0
-                    if (
-                        result[op.current_index]["time"] is not None
-                        and result[op.current_index]["time"] > _time
-                    ):
-                        _time = result[op.current_index]["time"] - timedelta(
-                            minutes=10 + margin
-                        )
-                    elif (
-                        op.current_mood() > 0.25 + op.lower_limit
-                        and op.depletion_rate != 0
-                    ):
-                        _time = (
-                            datetime.now()
-                            + timedelta(
-                                hours=(op.current_mood() - op.lower_limit - 0.25)
-                                / op.depletion_rate
-                            )
-                            - timedelta(minutes=10 + margin)
-                        )
-                    self.back()
-                    exhausted_time = _time < datetime.now()
-                    if exhausted_time:
-                        logger.info(
-                            f"{op.name}的下班任务时间{_time}已早于当前时间，改为立即执行"
-                        )
-                        _time = datetime.now()
-                    # plan 是空的是因为得动态生成
-                    update_time = False
-                    if op.group != "":
-                        # 检查是否有其他同组任务，刷新时间
-                        for item in self.op_data.groups[op.group]:
-                            if item not in self.op_data.exhaust_agent:
-                                continue
-                            elif self.find_next_task(
-                                task_type=TaskTypes.EXHAUST_OFF, meta_data=item
-                            ):
-                                update_time = True
-                                exh_task = self.find_next_task(
-                                    task_type=TaskTypes.EXHAUST_OFF,
-                                    meta_data=item,
-                                )
-                                if _time < exh_task.time:
-                                    logger.info(
-                                        f"检测到用尽同组{op.name}比{item}提前下班，更新任务时间为{_time}"
-                                    )
-                                    exh_task.time = _time
-                                exh_task.meta_data += f",{op.name}"
-                                logger.debug(f"更新用尽meta_data为{exh_task.meta_data}")
-                    if not update_time:
-                        logger.info(f"生成{op.name}的下班任务")
-
-                        self.tasks.append(
-                            SchedulerTask(
-                                time=_time,
-                                task_type=TaskTypes.EXHAUST_OFF,
-                                meta_data=op.name,
-                            )
-                        )
-                    # 如果是生成的过去时间，则停止 plan 其他
-                    if exhausted_time:
-                        break
-
-    # 根据优先级获取跑单冲突时应该要加速的房间
-    def get_run_order_adjust_room(self, adj_tasks):
-        # 此处出异常会一直运行，抛出None会终止循环，下面还没考虑过会出什么问题，可自行添加
-        try:
-            adj_0_task, adj_task = adj_tasks
-        except TypeError:
-            return None
-        adjust_0_room = adj_0_task.meta_data
-        adjust_room = adj_task.meta_data
-        # 如果加速房间为跑单房间，则优先使用
-        drone_room = self.drone_room
-        if any(task.meta_data == drone_room for task in adj_tasks):
-            logger.info("检测到加速房间在冲突的跑单任务中，直接采用")
-            adjust_0_room = drone_room
+                        header += f"，任务目标：{task.meta_data}"
         else:
-            logger.info("开始比较跑单任务")
-            run_order_rooms = self.op_data.run_order_rooms
-            logger.debug(f"run_order_rooms：{run_order_rooms}")
-            logger.debug(f"adjust_0_room：{adjust_0_room}")
-            logger.debug(f"adjust_room：{adjust_room}")
-
-            adjust_0_room_len = len(self.op_data.plan[adjust_0_room])  # 跑单任务首个
-            adjust_room_len = len(self.op_data.plan[adjust_room])  # 跑单任务第二个
-            # 正常情况按照82算法 1>3>2 进行加速
-            # 如果 adjust_0_room 为 2 adjust_room 为 3 则是 2>3, 两者收益比较接近，先加速前面的订单可能更优，故保留特性
-            if (
-                adjust_0_room_len == 3 and adjust_room_len != 1
-            ):  # 参考82算法 优先加速3级
-                logger.debug(f"adjust_0_room_len ===> {adjust_0_room_len}")
-                logger.debug(f"adjust_room_len ===> {adjust_room_len}")
-            elif (
-                adjust_0_room_len > adjust_room_len
-            ):  # 如果首个任务房间比第二个大 #参考82算法
-                adjust_0_room = adjust_room
-                adjust_0_room_len = adjust_room_len
-            logger.info(f"加速房间 :{adjust_0_room}")
-            logger.info(f"加速房间长度 :{adjust_0_room_len}")
-
-        # return adjust_0_room , adjust_0_room_len
-        return adjust_0_room
-
-    def plan_solver(self):
-        # 准备数据
-        logger.debug(self.op_data.print())
-        # 根据剩余心情排序
-        self.total_agent = list(
-            v
-            for k, v in self.op_data.operators.items()
-            if v.is_high() and not v.room.startswith("dorm")
+            snapshot = {
+                "title": description,
+                "rooms": [
+                    {
+                        "id": room,
+                        "label": facility_label(room, self.op_data),
+                        "agents": list(agents),
+                    }
+                    for room, agents in plan.items()
+                ],
+                "backups": [],
+                "targets": [],
+                "actions": [],
+            }
+            header = description
+        snapshot["header"] = header
+        logger.info(
+            format_task_log_message(snapshot, header),
+            extra={"log_task": snapshot, "log_agents": agents, "log_group": log_group},
         )
-        self.total_agent.sort(key=lambda x: x.current_mood(), reverse=False)
-        # 目前有换班的计划后面改
-        logger.debug(f"当前基地数据--> {self.total_agent}")
-        new_plan = {}
-        try:
-            # 重新排序
-            if self.find_next_task(task_type=TaskTypes.SHIFT_OFF):
-                logger.info("有未完成的下班任务")
-                return
-            self.plan_metadata()
-            new_plan = self.resting()
-        except MowerExit:
-            raise
-        except Exception as e:
-            save_exception(e)
-            logger.exception(e)
-        # 更新宿舍任务
-        re_order_dorm_plan = try_reorder(self.op_data, new_plan)
-        if re_order_dorm_plan:
-            logger.debug(f"新增宿舍任务{re_order_dorm_plan}")
-            task = SchedulerTask(
-                task_plan=re_order_dorm_plan,
-                task_type=TaskTypes.SHIFT_OFF if new_plan else TaskTypes.NOT_SPECIFIC,
-            )
-            self.tasks.append(task)
-        if not self.find_next_task(datetime.now() + timedelta(minutes=5)):
-            try_workshop_tasks(self.op_data, self.tasks)
-        if not self.find_next_task(datetime.now() + timedelta(minutes=5)):
-            try_add_release_dorm({}, None, self.op_data, self.tasks)
-        pending = []
-        try:
-            from arknights_mower.utils.mastery_db import (
-                get_pending_plans,
-                has_in_progress_plan,
-            )
 
-            if has_in_progress_plan():
-                pass
-            else:
-                pending = get_pending_plans()
+    def _train_mastery_active(self) -> bool:
+        """训练室是否受专精管理：自动专精生效，且 DB 有 active 计划或队列有专精任务。
+
+        队列重启后可能没补回来，DB 为准；队列补队覆盖「idle 计划即将排」的竞态窗口。
+        """
+        if not config.conf.mastery_enabled:
+            return False
+        try:
+            from arknights_mower.utils.mastery_db import get_active_plan
+
+            if get_active_plan() is not None:
+                return True
         except Exception:
             pass
-        if pending and not self.find_next_task(task_type=TaskTypes.SKILL_UPGRADE):
-            from arknights_mower.utils.mastery_sync import MasterySync
+        return any(
+            task.type in (TaskTypes.SKILL_UPGRADE, TaskTypes.SWAP_SUPPORT)
+            for task in self.tasks
+        )
 
-            MasterySync(self)._schedule_next(pending[0])
-        if self.find_next_task(datetime.now() + timedelta(seconds=15)):
-            logger.info("有其他任务,跳过宿舍纠错")
-            return
-        if self.agent_get_mood() is None:
-            self.backup_plan_solver()
+    def _train_protected(self) -> bool:
+        """复用可靠的空闲保护深读；缺少当前观察时按协助位保守保护。"""
+        if not config.conf.mastery_enabled:
+            return False
+        state = getattr(self, "train_room_state", None)
+        # 空闲房间的保护结论来自本次可靠的两槽读取和技能深读。此时不能再用
+        # op_data 中的旧协助位推断保护，否则专精已结束仍会把训练位锁作替班。
+        if (
+            getattr(state, "state", None) == "empty"
+            and getattr(state, "slots_read", False) is True
+            and getattr(state, "slots_reliable", False) is True
+            and getattr(state, "read_failed", False) is not True
+            and self._training_observation_matches(state)
+        ):
+            return getattr(state, "protected", False) is True
+        return self.op_data.get_train_support() in ("逻各斯", "艾丽妮")
 
-    def resting(self):
-        self.total_agent.sort(
-            key=lambda x: x.current_mood() - x.lower_limit, reverse=False
+    def _training_observation_matches(self, state) -> bool:
+        """两槽观察必须仍对应实际缓存，换人后的旧空闲观察不能继续放行。"""
+        observed = (
+            getattr(state, "support_slot", ""),
+            getattr(state, "train_slot", ""),
         )
-        self.plan_metadata()
-        current_resting = (
-            len(self.op_data.dorm)
-            - self.op_data.available_free()
-            - self.op_data.available_free("low")
+        occupants = [
+            op for op in self.op_data.operators.values() if op.current_room == "train"
+        ]
+        return len(occupants) == sum(bool(name) for name in observed) and all(
+            op.current_index in (0, 1) and observed[op.current_index] == op.name
+            for op in occupants
         )
-        # 阈值暂定为 0.5
-        self.ideal_resting_count = (
-            4
-            if self.op_data.average_mood()
-            > self.op_data.config.resting_threshold * config.conf.rescue_threshold
-            else len(self.op_data.dorm)
-        )
-        logger.debug(f"当前理想休息人数是{self.ideal_resting_count}")
-        _replacement = []
-        _plan = {}
-        for op in self.total_agent:
-            if (
-                current_resting + len(_replacement) >= self.ideal_resting_count
-                and self.op_data.available_free() == 0
-            ):
-                break
-            if op.name in self.op_data.workaholic_agent:
-                continue
-            has_upgrade_task = (
-                self.find_next_task(task_type=TaskTypes.SKILL_UPGRADE) is not None
+
+    def _training_replacement_allowed(self, operator) -> bool:
+        """可靠观察允许未被专精接管的训练室岗位参与普通替班。"""
+        if operator.current_room != "train":
+            return False
+        if any(
+            slot.agent == operator.name for slot in self.op_data.plan.get("train", [])
+        ):
+            return False
+        state = getattr(self, "train_room_state", None)
+        if not (
+            config.conf.mastery_enabled
+            and getattr(state, "state", None)
+            in ("empty", "training", "waiting_collect")
+            and getattr(state, "slots_read", False) is True
+            and getattr(state, "slots_reliable", False) is True
+            and getattr(state, "read_failed", False) is not True
+            and operator.current_index not in self._protected_training_slots()
+            and self._training_observation_matches(state)
+        ):
+            return False
+        return True
+
+    def _suppress_train_correction(self, fix_plan: dict) -> None:
+        """纠错使用统一训练室保护范围。"""
+        if "train" in fix_plan and not config.conf.mastery_enabled:
+            self.train_room_state = None
+        if self._suppress_facility_arrangement(fix_plan):
+            self._notify_train_correction_skipped()
+
+    def _evaluate_backup_selection(self, data=None):
+        """副表条件和驻员过滤共用当前训练室保护判断。"""
+        if data is None:
+            data = self.op_data
+        data.training_scheduling_protected = bool(self._protected_training_slots())
+        return data.evaluate_backup_selection()
+
+    def _protected_training_slots(self):
+        """专精接管的岗位不参与普通排班；开启跟随时保留协助位。"""
+        if not config.conf.mastery_enabled:
+            return set()
+        state = getattr(self, "train_room_state", None)
+        protected = (
+            self._train_mastery_active()
+            or self._train_protected()
+            or any(
+                getattr(state, field, False) is True
+                for field in (
+                    "locked",
+                    "protected",
+                    "read_failed",
+                    "amiya_form_waiting",
+                )
             )
+            or getattr(state, "slots_read", False) is True
+            and getattr(state, "slots_reliable", False) is not True
+        )
+        if not protected:
+            return set()
+        if getattr(state, "amiya_form_waiting", False) is True:
+            return {0, 1}
+        return {1} if config.conf.assistant_follows_schedule else {0, 1}
+
+    def _protected_training_names(self, *, include_configured=True):
+        """换班可排除配置岗位成员；替班禁用只取实际训练室驻员。"""
+        slots = self._protected_training_slots()
+        return {
+            op.name
+            for op in self.op_data.operators.values()
+            if op.current_room == "train"
+            and op.current_index in slots
+            or include_configured
+            and op.room == "train"
+            and op.index in slots
+        }
+
+    def _protected_facility_names(self, *, include_configured=True):
+        """返回训练室及本轮停用回收站在对应判断中的保护名单。"""
+        names = self._protected_training_names(include_configured=include_configured)
+        if getattr(self, "_recycle_unavailable", False) is True:
+            names.update(
+                op.name
+                for op in self.op_data.operators.values()
+                if op.room == "recycle" or op.current_room == "recycle"
+            )
+        return names
+
+    def _disable_recycling(self):
+        """一级回收站的两人安排只告警一次，本轮运行不再操作该设施。"""
+        if getattr(self, "_recycle_unavailable", False) is True:
+            return
+        self._recycle_unavailable = True
+        logger.warning(
+            "一级回收站仅有一个岗位，但排班配置了两名干员；"
+            "本轮运行跳过回收站的读取、收取和换人，其他设施继续调度。"
+            "请将回收站排班改为一人或升级设施，重新启动后再检查。"
+        )
+
+    def _suppress_facility_arrangement(self, plan: dict) -> bool:
+        """排除受保护设施及相关驻员，保留其他房间的安排。"""
+        notify_training = self._suppress_train_arrangement(plan)
+        if (
+            getattr(self.op_data, "recycle_capacity", 2) == 1
+            and len(plan.get("recycle", ())) > 1
+        ):
+            self._disable_recycling()
+        if getattr(self, "_recycle_unavailable", False) is not True:
+            return notify_training
+        plan.pop("recycle", None)
+        protected = self._protected_facility_names(include_configured=False)
+        for room, names in list(plan.items()):
+            for index, name in enumerate(names):
+                actual = self.op_data.get_current_operator(room, index)
+                if name in protected or actual is not None and actual.name in protected:
+                    names[index] = "Current"
+            if all(name == "Current" for name in names):
+                del plan[room]
+        return notify_training
+
+    def _suppress_train_arrangement(
+        self, fix_plan: dict, *, rescue_staffing=False
+    ) -> bool:
+        """排除被接管的训练岗位与实际驻员，其他岗位继续换班。"""
+        slots = self._protected_training_slots()
+        if not slots:
+            return False
+        protected = self._protected_training_names(include_configured=False)
+        removed = "train" in fix_plan and slots == {0, 1}
+        for room, names in list(fix_plan.items()):
+            changed = False
+            for index, name in enumerate(names):
+                actual = self.op_data.get_current_operator(room, index)
+                if (
+                    room == "train"
+                    and index in slots
+                    or name in protected
+                    or actual is not None
+                    and actual.name in protected
+                ):
+                    if (
+                        rescue_staffing
+                        and name != "Current"
+                        and (actual is None or actual.name != name)
+                    ):
+                        self._emergency_record_training_recheck(room, index, name)
+                    names[index] = "Current"
+                    changed = True
+            if changed and all(name == "Current" for name in names):
+                del fix_plan[room]
+        return (
+            removed
+            and not self._train_mastery_active()
+            and (
+                self._train_protected()
+                or getattr(getattr(self, "train_room_state", None), "protected", False)
+                is True
+            )
+        )
+
+    def _notify_train_correction_skipped(self) -> None:
+        """训练室受保护导致纠错跳过 → 发节流提醒邮件（⑤ protected，key=协助位:训练位）。
+
+        复用 ⑤ 类型与其 key 约定（铁律 8 通知共 8 类）；与 mastery_reader 的
+        _notify_protected（mower 无法开始训练）同 key 去重——同一受保护组合至多一封。
+        """
+        from arknights_mower.utils.email import send_message
+        from arknights_mower.utils.mastery_db import should_notify
+
+        current = self.op_data.get_current_room("train", True)
+        support = current[0] if current and current[0] else "未知"
+        train_slot = current[1] if current and len(current) > 1 and current[1] else "空"
+        key = f"{support}:{train_slot}"
+        if should_notify("protected", key):
+            msg = (
+                f"训练室受保护（协助位 {support}，训练位 {train_slot}），"
+                "为保留当前训练位干员的专精减半效果，排班纠错已跳过该训练室。"
+                "如需更换训练位干员，请先确认放弃减半效果，再手动清空训练室协助位的减半干员；"
+                "mower 下次进入训练室确认保护解除后恢复换人。"
+            )
+            send_message(msg, subject="训练室受保护，已跳过排班纠错", level="WARNING")
+
+    def _report_missed_order(self, room, remaining):
+        if remaining is None:
+            summary = "未确认出单"
+            subject = "贸易站跑单结果未确认"
+            logger.warning(
+                "%s：%s 等待后未出现可收取订单",
+                summary,
+                room,
+                extra={"archive_screenshots": True},
+            )
+        else:
+            summary = "检测到漏单"
+            subject = "贸易站漏单提醒"
+            logger.error(
+                "%s：%s 订单倒计时 %s 秒超出跑单窗口",
+                summary,
+                room,
+                remaining,
+                extra={"archive_screenshots": True},
+            )
+        save_exception(Exception(summary))
+        room_label = self.translate_room(room) if room in base_room_list else str(room)
+        send_message(
+            f"{summary}：{room_label}。",
+            subject=subject,
+            level="WARNING",
+            archive_screenshots=True,
+            screenshot_source=getattr(self, "device", None),
+        )
+        self.reset_room_time(room)
+
+    def _room_mood_signature(self, room):
+        return tuple(
+            sorted(
+                (operator.name, operator.current_index, operator.time_stamp)
+                for operator in self.op_data.operators.values()
+                if operator.current_room == room
+            )
+        )
+
+    def _initialize_startup_facilities(self):
+        """进入基建后统一检查启动设施，沿用完整初始化及救急恢复顺序。"""
+        if not getattr(self, "_state_restore_complete", True):
+            return
+        self._update_replan_pending = False
+        self._check_startup_run_orders()
+        if getattr(self, "_emergency_startup_pending", False):
             if (
-                op.is_resting()
-                or op.current_room in ["factory"]
-                or (op.current_room in ["train"] and has_upgrade_task)
-                or op.room in ["factory"]
-                or (op.room in ["train"] and has_upgrade_task)
+                self.task is not None
+                and self.task.type == TaskTypes.NOT_SPECIFIC
+                and not self.task.plan
+                and not self.task.meta_data
             ):
-                continue
-            # 忽略掉心情太高的
-            if op.upper_limit - op.current_mood() < 2:
-                continue
-            # 忽略 用尽，已经处理
-            if op.name in self.op_data.exhaust_agent:
-                continue
-            # 忽略掉心情值没低于上限的的
-            if op.current_mood() > int(
-                (op.upper_limit - op.lower_limit)
-                * self.op_data.config.resting_threshold
-                + op.lower_limit
-            ):
-                continue
-            if op.group != "":
-                if op.group in self.op_data.exhaust_group:
-                    # 忽略掉用尽心情的分组
+                self.tasks[:] = [task for task in self.tasks if task is not self.task]
+                self.task = None
+            self._emergency_startup()
+            self._refresh_observed_recovery_tasks()
+            if self._emergency_active() and not self._emergency_startup_pending:
+                self._emergency_tick()
+        elif "train" in getattr(self, "_initial_mood_refresh_rooms", ()):
+            self._read_agent_mood(rooms={"train"} | set(self.op_data.run_order_rooms))
+
+    @staticmethod
+    def _merge_refresh_rules(left, right):
+        drained = left[0] or right[0]
+        active = [rule[1] for rule in (left, right) if rule[1][0]]
+        rooms = (
+            list(dict.fromkeys(room for _, targets in active for room in targets))
+            if all(targets for _, targets in active)
+            else []
+        )
+        return drained, [bool(active), rooms]
+
+    def _capture_shift_refresh_rules(self, task, previous):
+        """仅任务保留旧刷新规则，实际换人前不触发回调。"""
+        rules = getattr(task, "backup_refresh_rules", {})
+        for name, old in previous.items():
+            current = (
+                self.op_data.config.is_refresh_drained(name),
+                self.op_data.config.is_refresh_trading(name),
+            )
+            if old != current or name in rules:
+                rules[name] = self._merge_refresh_rules(
+                    rules.get(name, (False, [False, []])), old
+                )
+        if rules:
+            task.backup_refresh_rules = rules
+
+    def _arrange_with_shift_refresh_rules(self, task, get_time):
+        """旧规则只在本任务的实际换人期间生效，延期和失败均恢复配置值。"""
+        rules = getattr(task, "backup_refresh_rules", {})
+        try:
+            for name, old in rules.items():
+                op = self.op_data.operators.get(name)
+                if op is None:
                     continue
-                group_resting = self.op_data.groups[op.group]
-                self.get_resting_plan(
-                    group_resting, _replacement, _plan, current_resting
+                current = (
+                    self.op_data.config.is_refresh_drained(name),
+                    self.op_data.config.is_refresh_trading(name),
+                )
+                op.refresh_drained, op.refresh_order_room = self._merge_refresh_rules(
+                    old, current
+                )
+            if getattr(task, "derived_correction", False):
+                task.derived_correction_started = True
+            if getattr(task, "backup_retention_admissions", ()) or getattr(
+                task, "backup_retention_releases", ()
+            ):
+                task.backup_retention_started = True
+            with log_parent_context(
+                self._rescue_staffing_log_parent(task)
+                if task is getattr(self, "task", None)
+                else None
+            ):
+                return self.agent_arrange(task.plan, get_time)
+        finally:
+            for name in rules:
+                op = self.op_data.operators.get(name)
+                if op is not None:
+                    op.refresh_drained = self.op_data.config.is_refresh_drained(name)
+                    op.refresh_order_room = self.op_data.config.is_refresh_trading(name)
+
+    def _exhaust_task_signatures(self, *, tasks=None):
+        """动态用尽预约依赖生效岗位和组配置，不依赖临时驻员或心情读数。"""
+        signatures = {}
+        for task in task_view(self.tasks if tasks is None else tasks, TaskScope.REPLAN):
+            if (
+                task.type != TaskTypes.EXHAUST_OFF
+                or task.plan
+                or getattr(task, "backup_group_request", None)
+            ):
+                continue
+            names = set(task.meta_data.split(","))
+            for name in tuple(names):
+                op = self.op_data.operators.get(name)
+                if op is not None and op.group:
+                    names.update(self.op_data.groups.get(op.group, []))
+            members = []
+            for name in sorted(names):
+                op = self.op_data.operators.get(name)
+                if op is None:
+                    members.append((name, None))
+                    continue
+                slots = self.op_data.plan.get(op.room, [])
+                facility = (
+                    slots[op.index].facility if 0 <= op.index < len(slots) else None
+                )
+                members.append(
+                    (
+                        name,
+                        op.room,
+                        op.index,
+                        op.group,
+                        tuple(op.replacement),
+                        op.is_high(),
+                        op.exhaust_require,
+                        op.workaholic,
+                        op.rest_in_full,
+                        op.lower_limit,
+                        op.upper_limit,
+                        facility,
+                        self.op_data.products.get(op.room),
+                    )
+                )
+            signatures[id(task)] = tuple(members)
+        return signatures
+
+    def _invalidate_changed_exhaust_tasks(self, previous, *, tasks=None):
+        tasks = self.tasks if tasks is None else tasks
+        current = self._exhaust_task_signatures(tasks=tasks)
+        invalid = {
+            task_id
+            for task_id, signature in previous.items()
+            if task_id in current and current[task_id] != signature
+        }
+        if invalid:
+            tasks[:] = [task for task in tasks if id(task) not in invalid]
+            if tasks is self.tasks:
+                logger.info(
+                    "副表生效后移除 %s 条配置已改变的动态用尽预约", len(invalid)
                 )
             else:
-                self.get_resting_plan([op.name], _replacement, _plan, current_resting)
-        if len(_plan.keys()) > 0:
-            self.tasks.append(
-                SchedulerTask(task_plan=_plan, task_type=TaskTypes.SHIFT_OFF)
-            )
-            logger.info(f"生成{_plan}的下班任务")
-        return _plan
+                logger.debug("换班预演忽略 %s 条配置已改变的动态用尽预约", len(invalid))
+        return bool(invalid)
 
-    def backup_plan_solver(self, timing=None, append_empty_task=True):
-        if timing is None:
-            timing = PlanTriggerTiming.END
-        try:
-            new_task = False
-            if self.op_data.backup_plans:
-                con = copy.deepcopy(self.op_data.plan_condition)
-                current_con = self.op_data.plan_condition
-                for idx, bp in enumerate(self.op_data.backup_plans):
-                    func = str(bp.trigger)
-                    logger.debug(func)
-                    con[idx] = self.op_data.evaluate_expression(func)
+    def _advance_orders_before_maintenance(self, conditions, backup_group=None):
+        """先完成维护主班的跑单替班任务，或原有停服前跑单批次。"""
+        entering = any(
+            active
+            and (
+                not previous
+                or backup_group is not None
+                and backup_group != self.op_data.backup_group
+                and not backup.uses_condition(
+                    "major_maintenance_remaining_hours", self.op_data.backup_group
+                )
+            )
+            and backup.uses_condition(
+                "major_maintenance_remaining_hours",
+                backup_group or self.op_data.backup_group,
+            )
+            for active, previous, backup in zip(
+                conditions, self.op_data.plan_condition, self.op_data.backup_plans
+            )
+        )
+        if not entering:
+            self.maintenance_entry_pending = False
+            return False
+        projected = copy.deepcopy(
+            self.op_data, {id(self.op_data.eval_model): self.op_data.eval_model}
+        )
+        if error := projected.swap_plan(conditions, backup_group=backup_group):
+            raise ValueError(f"维护副表预演失败：{error}")
+        if projected.run_order_paused:
+            pending = [
+                task
+                for task in self.tasks
+                if getattr(task, "maintenance_replacement_run", False)
+            ]
+            if not pending and not getattr(self, "maintenance_entry_pending", False):
+                plans = {}
+                for room, index in sorted(projected.maintenance_primary_slots):
                     if (
-                        current_con[idx] != con[idx]
-                        and bp.trigger_timing.value <= timing.value
+                        not room.startswith("room")
+                        or projected.products.get(room) == "orundum"
+                        or projected.facility_states.get(room, {}).get("product")
+                        == "orundum"
                     ):
-                        task = self.op_data.backup_plans[idx].task
-                        if task and con[idx]:
-                            new_task = True
-                            self.tasks.append(
-                                SchedulerTask(task_plan=copy.deepcopy(task))
-                            )
-                    else:
-                        # 不切换
-                        con[idx] = current_con[idx]
-                # 不满足条件且为其他排班表，则切换回来
-                if con != current_con:
-                    logger.info(
-                        f"检测到副班条件变更，启动超级变换形态, 当前条件:{current_con}"
+                        continue
+                    slot = projected.plan[room][index]
+                    replacement = next(
+                        (
+                            name
+                            for name in slot.all_replacements
+                            if name in TRADE_ORDER_AGENTS and name != slot.agent
+                        ),
+                        None,
                     )
-                    logger.info(f"新条件列表:{con}")
-                    self.op_data.swap_plan(con, refresh=True)
-                    if append_empty_task and not new_task:
-                        self.tasks.append(SchedulerTask(task_plan={}))
-            return new_task
-        except MowerExit:
-            raise
-        except Exception as e:
-            save_exception(e)
-            logger.exception(e)
-        return False
-
-    def rearrange_resting_priority(self, group):
-        operators = self.op_data.groups[group]
-        # 肥鸭充能新模式：https://github.com/ArkMowers/arknights-mower/issues/551
-        fia_plan, fia_room = self.check_fia()
-        # 排序
-        # 1. 肥鸭充能列表中的干员靠前
-        # 2. 不在加工站的干员靠前
-        # 3. 心情低的干员靠前
-        operators.sort(
-            key=lambda y: (
-                y not in fia_plan if fia_plan else True,
-                self.op_data.operators[y].current_room in ["factory", "train"],
-                self.op_data.operators[y].current_mood()
-                - self.op_data.operators[y].lower_limit,
-            )
-        )
-
-        high_count = 0
-        for operator in operators:
-            if self.op_data.operators[operator].workaholic:
-                continue
-            if self.op_data.operators[operator].resting_priority == "high":
-                high_count += 1
-        for operator in operators:
-            if self.op_data.operators[operator].workaholic:
-                continue
-            self.op_data.operators[operator].resting_priority = (
-                "high" if high_count > 0 else "low"
-            )
-            high_count -= 1
-
-    def get_resting_plan(self, agents, exist_replacement, plan, current_resting):
-        __replacement = []
-        __plan = {}
-        required = 0
-        for x in agents:
-            op = self.op_data.operators[x]
-            if op.workaholic:
-                continue
-            required += 1
-        logger.debug(f"需求:{current_resting} 当前休息")
-        logger.debug(f"需求:{required}宿舍空位")
-        logger.debug(f"需求:{exist_replacement} 当前安排")
-        logger.debug(f"当前计划{plan}")
-        if current_resting + required + len(exist_replacement) > len(self.op_data.dorm):
-            return
-        success = True
-
-        fia_plan, fia_room = self.check_fia()
-        agents.sort(
-            key=lambda y: (
-                y not in fia_plan if fia_plan else True,
-                self.op_data.operators[y].current_room in ["factory", "train"],
-                self.op_data.operators[y].current_mood()
-                - self.op_data.operators[y].lower_limit,
-            )
-        )
-        logger.debug(f"计算排班:{agents}")
-        for agent in agents:
-            if not success:
-                break
-            x = self.op_data.operators[agent]
-            if x.room not in base_room_list:
-                logger.debug(f"干员房间出错:{agent}")
-                success = False
-                break
-            if self.op_data.get_dorm_by_name(x.name)[0] is not None:
-                # 如果干员已经被安排了
-                success = False
-                break
-            _rep = next(
-                (
-                    obj
-                    for obj in x.replacement
-                    if (
-                        not (
-                            self.op_data.operators[obj].current_room != ""
-                            and not self.op_data.operators[obj].is_resting()
+                    if replacement is None:
+                        continue
+                    plans.setdefault(room, ["Current"] * len(projected.plan[room]))[
+                        index
+                    ] = replacement
+                    if replacement not in self.op_data.operators:
+                        self.op_data.add(Operator(replacement, ""))
+                self._invalidate_order_estimates(plans)
+                for room, names in plans.items():
+                    task = SchedulerTask(
+                        task_plan={room: names},
+                        task_type=TaskTypes.RUN_ORDER,
+                        meta_data=room,
+                        adjusted=True,
+                    )
+                    task.maintenance_advance_before_backup = True
+                    task.maintenance_replacement_run = True
+                    pending.append(task)
+                    self.tasks.append(task)
+                if pending:
+                    self.tasks.sort(
+                        key=lambda task: (
+                            bool(getattr(task, "execution_failure", None)),
+                            task.time,
                         )
                     )
-                    and obj not in TRADE_ORDER_AGENTS
-                    and obj not in exist_replacement
-                    and obj not in __replacement
-                    and self.op_data.operators[obj].current_room != x.room
-                ),
-                None,
+                    logger.info("先用维护主班的跑单替班加速订单，恢复原班后再切表")
+            self.maintenance_entry_pending = bool(pending)
+            return self.maintenance_entry_pending
+        blocked_orders = blocked_run_order_ids(self.tasks, self.op_data)
+        pending = [
+            task
+            for task in task_view(self.tasks, TaskScope.DISPATCH, self.op_data)
+            if getattr(task, "maintenance_advance_before_backup", False)
+            and id(task) not in blocked_orders
+        ]
+        if not pending and not getattr(self, "maintenance_entry_pending", False):
+            pending = adjust_run_order_for_maintenance(
+                self.tasks,
+                config.conf.run_order_delay,
+                advance_time=datetime.now(),
+                op_data=self.op_data,
             )
-            if _rep is not None:
-                __replacement.append(_rep)
-                if x.room not in __plan.keys():
-                    __plan[x.room] = ["Current"] * len(self.op_data.plan[x.room])
-                __plan[x.room][x.index] = _rep
-            else:
-                success = False
-        if success:
-            # 记录替换组
-            logger.debug(f"当前替换{__replacement}")
-            exist_replacement.extend(__replacement)
-            for idx, x in enumerate(agents):
-                # 0心情不需要宿舍位
-                if self.op_data.operators[x].workaholic:
-                    continue
-                _dorm = self.op_data.assign_dorm(x, True)
-            logger.debug(_dorm)
-            for k, v in __plan.items():
-                if k not in plan.keys():
-                    plan[k] = __plan[k]
-                for idx, name in enumerate(__plan[k]):
-                    if plan[k][idx] == "Current" and name != "Current":
-                        plan[k][idx] = name
-            logger.debug(f"当前plan{plan}")
+            for task in pending:
+                task.maintenance_advance_before_backup = True
+            if pending:
+                self.tasks.sort(
+                    key=lambda task: (
+                        bool(getattr(task, "execution_failure", None)),
+                        task.time,
+                    )
+                )
+                logger.info("提前执行停服前跑单任务，完成后再切换维护副表")
+        self.maintenance_entry_pending = bool(pending)
+        return self.maintenance_entry_pending
+
+    def _schedule_maintenance_backup_check(self):
+        if self._emergency_frozen():
+            return
+        op_data = getattr(self, "op_data", None)
+        if not isinstance(op_data, Operators):
+            return
+        deadline = op_data.next_major_maintenance_check()
+        checks = [
+            task
+            for task in self.tasks
+            if task.type == TaskTypes.NOT_SPECIFIC
+            and task.meta_data == "maintenance_backup_check"
+        ]
+        # 保留已到期检查，避免睡眠刚结束就删除尚未执行的唤醒。
+        if any(task.time <= datetime.now() for task in checks):
+            return
+        if deadline is not None and len(checks) == 1 and checks[0].time == deadline:
+            return
+        check_ids = {id(task) for task in checks}
+        self.tasks[:] = [task for task in self.tasks if id(task) not in check_ids]
+        if deadline is not None:
+            self.tasks.append(
+                SchedulerTask(time=deadline, meta_data="maintenance_backup_check")
+            )
+            self.tasks.sort(
+                key=lambda task: (
+                    bool(getattr(task, "execution_failure", None)),
+                    task.time,
+                )
+            )
+
+    def _ensure_ordinary_planning_wake(self, custom_task_time=None):
+        followup = SchedulerTask(time=custom_task_time)
+        if any(
+            task is not getattr(self, "task", None)
+            and type(task) is type(followup)
+            and task.time <= followup.time
+            and vars(task) == {**vars(followup), "time": task.time}
+            for task in task_view(self.tasks, TaskScope.DISPATCH, self.op_data)
+        ):
+            return None
+        self.tasks.append(followup)
+        return followup
 
     def initialize_operators(self):
-        self.op_data = Operators(self.global_plan)
+        self._confirmed_empty_work_rooms = set()
+        self.op_data = Operators(
+            self.global_plan,
+            facility_levels=getattr(self, "source_plan", {}).get("facility_levels"),
+        )
         Operators.current_room_changed_callback = self.current_room_changed
         return self.op_data.init_and_validate()
 
     def check_fia(self):
+        if self._emergency_frozen():
+            state = self.emergency_state
+            targets = state.get("fia_targets", [])
+            if not targets:
+                return None, None
+            fia = self.op_data.operators.get("菲亚梅塔")
+            for room, row in state.get("dorm_layout", {}).items():
+                if "菲亚梅塔" in row:
+                    index = row.index("菲亚梅塔")
+                    if (
+                        fia is not None
+                        and self.op_data.plan[room][index].agent == "菲亚梅塔"
+                        and (fia.current_room, fia.current_index) == (room, index)
+                    ):
+                        return targets, room
+            return None, None
         if "菲亚梅塔" in self.op_data.operators.keys() and self.op_data.operators[
             "菲亚梅塔"
         ].room.startswith("dormitory"):
@@ -2251,479 +2313,188 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
             ].replacement, self.op_data.operators["菲亚梅塔"].room
         return None, None
 
-    def get_run_order_time(self, room):
-        logger.info("基建：读取插拔时间")
-        # 点击进入该房间
-        self.enter_room(room)
-        # 进入房间详情
-        error_count = 0
-        while self.find("bill_accelerate") is None:
-            if error_count > 5:
-                raise Exception("未成功进入无人机界面")
-            self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=1)
-            error_count += 1
-        execute_time = self.double_read_time(
-            (
-                (int(self.recog.w * 650 / 2496), int(self.recog.h * 660 / 1404)),
-                (int(self.recog.w * 815 / 2496), int(self.recog.h * 710 / 1404)),
-            ),
-            use_digit_reader=True,
+    def scene_graph_navigation(
+        self, scene, *, restart_on_unknown=False, stop_when=None
+    ):
+        # 上层恢复仍须先取消读单后迟到的暂选，才能交回通用场景图。
+        if "_order_return_unresolved" in self.__dict__:
+            self._return_after_order_countdown()
+            if scene == Scene.INFRA_MAIN:
+                return
+        return super().scene_graph_navigation(
+            scene, restart_on_unknown=restart_on_unknown, stop_when=stop_when
         )
-        execute_time = execute_time - timedelta(
-            seconds=(60 * config.conf.run_order_delay)
-        )
-        logger.info("下一次进行插拔的时间为：" + execute_time.strftime("%H:%M:%S"))
+
+    def collect_recycling(self):
+        """Collect only a visible ready marker in the recycling facility."""
+        if getattr(self, "_recycle_unavailable", False) is True:
+            return False
+        central = self.find("control_central")
+        if central is None:
+            return False
+        room = segment.base(
+            self.recog.img,
+            central,
+            right_side_room_order=config.conf.right_side_room_order,
+        )["recycle"]
+        (left, top), _, (right, bottom), _ = room
+        if left < 0 or top < 0 or right > 1920 or bottom > 1080:
+            return False
+        # The ready hexagon is cyan and overlaps the facility's upper-right edge.
+        size = max(24, round((bottom - top) * 0.65))
+        region = self.recog.img[
+            max(0, round(top) - size // 4) : round(top) + size,
+            round(right) - size : min(1920, round(right) + size // 4),
+        ]
+        hsv = cv2.cvtColor(region, cv2.COLOR_RGB2HSV)
+        ready = cv2.inRange(hsv, (80, 80, 120), (100, 255, 255))
+        if cv2.countNonZero(ready) < size * size * 0.08:
+            return False
+        self._tap_recycling_collection((int(right - size / 3), int(top + size / 3)))
+        return True
+
+    def _handle_room_entry_reward(self, room):
+        if room != "recycle" or self.scene() != Scene.MATERIEL:
+            return False
+        if not getattr(self, "_recycling_pending", None):
+            self._recycling_pending = {"id": str(uuid4())}
+        self._finish_recycling_collection()
+        return True
+
+    def _tap_recycling_collection(self, pos):
+        if getattr(self, "_recycle_unavailable", False) is True:
+            return
+        self._recycling_pending = {"id": str(uuid4())}
+        self.tap(pos)
+        for attempt in range(3):
+            if self.scene() == Scene.MATERIEL:
+                self._finish_recycling_collection()
+                return True
+            if attempt < 2:
+                self.sleep(0.25)
+        self._recycling_pending = None
+        return False
+
+    def _read_recycling_operators(self):
+        if getattr(self, "_recycle_unavailable", False) is True:
+            return None
         self.scene_graph_navigation(Scene.INFRA_MAIN)
-        return execute_time
+        self.enter_room("recycle")
+        if self.detect_room() != "recycle":
+            return None
+        self.turn_on_room_detail("recycle")
+        names = []
+        tops = (
+            (135,) if getattr(self.op_data, "recycle_capacity", 2) == 1 else (135, 344)
+        )
+        for top in tops:
+            if self.find("infra_no_operator", scope=((1288, top), (1869, top + 191))):
+                continue
+            name = self.read_screen(
+                cropimg(self.recog.gray, ((1460, top + 25), (1785, top + 80))),
+                type="name",
+            )
+            if not name or name in names:
+                return None
+            names.append(name)
+        return names
+
+    def _finish_recycling_collection(self):
+        from arknights_mower.utils.recycling import (
+            read_recycling_materials,
+            recycling_notifications_overlap_reward_row,
+        )
+
+        event = self._recycling_pending
+        if not event.get("recorded"):
+            event.setdefault("at", datetime.now().timestamp())
+            materials = None
+            notification_deadline = None
+            notification_waits = 0
+            for attempt in range(5):
+                observed = read_recycling_materials(self.recog.img)
+                # 读不全且提示可能遮住奖励时，等待提示消失；整次确认共用五秒预算。
+                while (
+                    observed is None
+                    and notification_waits < 10
+                    and recycling_notifications_overlap_reward_row(self.recog.img)
+                ):
+                    if notification_deadline is None:
+                        notification_deadline = monotonic() + 5
+                    remaining = notification_deadline - monotonic()
+                    if remaining <= 0:
+                        break
+                    self.sleep(min(0.5, remaining))
+                    notification_waits += 1
+                    observed = read_recycling_materials(self.recog.img)
+                if observed:
+                    materials = observed
+                    break
+                if attempt < 4:
+                    self.sleep(0.3)
+            if materials is None:
+                self.recog.save_screencap("recycling")
+                logger.error("回收站材料未完整识别，记录保留为未知，请查看收取截图")
+            save_recycling_collection(event["id"], event["at"], None, materials)
+            event["recorded"] = True
+        if self.scene() == Scene.MATERIEL:
+            self.tap((960, 960))
+            if self.scene() == Scene.MATERIEL:
+                return
+        try:
+            names = self._read_recycling_operators()
+        except (MowerExit, DeviceRecoveryError, SharedADBError):
+            raise
+        except Exception as exc:
+            logger.warning(f"回收站进驻干员读取失败，保留未知：{exc}")
+            names = None
+        if names is not None:
+            update_recycling_operators(event["id"], names)
+        else:
+            logger.warning("回收站进驻干员未确认，本次收取记录保留未知")
+        from arknights_mower.utils.recycling_report import report_recycling_collection
+
+        report_recycling_collection(event["id"])
+        self._recycling_pending = None
+        self.scene_graph_navigation(Scene.INFRA_MAIN)
 
     def todo_list(self) -> None:
         """处理基建 Todo 列表"""
         tapped = False
-        collect = {"bill": "订单", "factory": "制造站产物", "trust": "信赖"}
+        collect = {
+            "bill": "订单",
+            "factory": "制造站产物",
+            "trust": "信赖",
+            "recycle": "回收站产物",
+        }
         if self.last_execution["todo"] is None or self.last_execution[
             "todo"
-        ] < datetime.now() - timedelta(minutes=15):
+        ] <= datetime.now() - timedelta(minutes=15):
             for res, name in collect.items():
-                tap_times = 0
-                while pos := self.find(f"infra_collect_{res}"):
+                if (
+                    res == "recycle"
+                    and getattr(self, "_recycle_unavailable", False) is True
+                ):
+                    continue
+                if pos := self.find(f"infra_collect_{res}"):
                     logger.info(f"收取{name}")
-                    self.tap(pos)
+                    if res == "recycle":
+                        if self._tap_recycling_collection(pos):
+                            self.last_execution["todo"] = datetime.now()
+                            return
+                    else:
+                        self.tap(pos)
                     tapped = True
-                    tap_times += 1
-                    if tap_times > 0:
-                        break
             self.last_execution["todo"] = datetime.now()
         if not tapped:
             # 点击右上角的通知图标
             # 可能被产物收取提示挡住，所以直接点位置
             self.tap((1840, 140))
-            self.todo_task = True
-
-    def clue_new(self):
-        try:
-            logger.info("基建：线索")
-            self.scene_graph_navigation(Scene.INFRA_MAIN)
-            self.enter_room("meeting")
-
-            clue_size = (162, 216)
-            clue_top_left = {
-                "daily": (1118, 334),
-                "receive": (1305, 122),
-                "give_away": (30, 208),
-                # 摆放线索界面，线索框的左上角
-                1: (72, 228),
-                2: (374, 334),
-                3: (679, 198),
-                4: (1003, 265),
-                5: (495, 660),
-                6: (805, 573),
-                7: (154, 608),
-            }
-            dot_offset = (168, -8)
-            main_offset = (425, 0)
-            main_time_offset = (443, 257)
-
-            def va(a, b):
-                return a[0] + b[0], a[1] + b[1]
-
-            def tl2p(top_left):
-                return top_left, va(top_left, clue_size)
-
-            def is_orange(dot):
-                orange_dot = (255, 104, 1)
-                return all([abs(dot[i] - orange_dot[i]) < 3 for i in range(3)])
-
-            clue_scope = {}
-            for index, top_left in clue_top_left.items():
-                clue_scope[index] = tl2p(top_left)
-            clue_dots = {}
-            main_dots = {}
-            main_time = {}
-            main_scope = {}
-            for i in range(1, 8):
-                clue_dots[i] = va(clue_top_left[i], dot_offset)
-                main_dots[i] = va(clue_dots[i], main_offset)
-                main_time[i] = va(clue_top_left[i], main_time_offset)
-                main_scope[i] = tl2p(va(clue_top_left[i], main_offset))
-
-            class ClueTaskManager:
-                def __init__(self):
-                    # 操作顺序：信息板信用、领取每日线索、接收好友线索、摆线索、送线索、更新线索交流结束时间
-                    self.task_list = [
-                        "message_board",
-                        "daily",
-                        "receive",
-                        "place",
-                        "give_away",
-                        "party_time",
-                    ]
-                    self.task = self.task_list[0]
-
-                def complete(self, task):
-                    task = task or self.task
-                    if task in self.task_list:
-                        self.task_list.remove(task)
-                    self.task = self.task_list[0] if self.task_list else None
-
-            tm_thres = 0.6
-
-            def clue_cls(scope):
-                scope_dict = clue_scope if isinstance(scope, str) else main_scope
-                img = cropimg(self.recog.img, scope_dict[scope])
-                for i in range(1, 8):
-                    res = loadres(f"clue/{i}")
-                    result = cv2.matchTemplate(img, res, cv2.TM_CCOEFF_NORMED)
-                    min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
-                    if max_val > tm_thres:
-                        return i
-                return None
-
-            exit_pos = (1239, 144)
-
-            ctm = ClueTaskManager()
-
-            clue_status = {}
-
-            def place_index():
-                for cl, st in clue_status.items():
-                    if st in ["available", "self", "available_self_only"]:
-                        return cl, st
-                return None, None
-
-            def detect_unlock():
-                unlock_pos = self.find("clue/button_unlock")
-                if unlock_pos is None:
-                    return None
-                color = self.get_color(self.get_pos(unlock_pos))
-                if all(color > [252] * 3):
-                    return unlock_pos
-                return None
-
-            while ctm.task:
-                scene = self.scene()
-
-                if scene == Scene.INFRA_DETAILS:
-                    logger.info("INFRA_DETAILS")
-                    if ctm.task == "message_board":
-                        if self.find("clue/title_party"):
-                            self.tap_element("clue/title_party")
-                        self.tap((680, 1000))
-
-                        board_pos = None
-                        for _ in range(3):
-                            self.recog.update()
-                            board_pos = self.find("clue/message_board")
-                            if board_pos:
-                                break
-                            self.sleep(0.5)
-
-                        if board_pos:
-                            logger.info("打开会客室信息板")
-                            self.tap(board_pos)
-                            self.sleep(0.5)
-
-                            for _ in range(3):
-                                self.recog.update()
-
-                                if collect := self.find("clue/message_board_collect"):
-                                    logger.info("领取信息板信用")
-                                    self.tap(collect)
-                                    for _ in range(6):
-                                        self.sleep(0.5)
-                                        self.recog.update()
-                                        if not self.find("clue/message_board_collect"):
-                                            self.tap((680, 1000))
-                                            break
-                                    break
-
-                                if self.find("room/meeting"):
-                                    self.back()
-                                    break
-
-                                self.tap((680, 1000))
-                                self.sleep(0.5)
-                        ctm.complete("message_board")
-                    elif ctm.task == "party_time":
-                        if pos := self.find("clue/check_party"):
-                            logger.info("tap")
-                            self.tap(pos)
-                        self.party_time = self.double_read_time(
-                            ((1768, 438), (1902, 480))
-                        )
-                        if self.party_time > datetime.now():
-                            logger.info(f"线索交流结束时间：{self.party_time}")
-                            if not find_next_task(
-                                self.tasks,
-                                task_type=TaskTypes.CLUE_PARTY,
-                            ):
-                                self.tasks.append(
-                                    SchedulerTask(
-                                        time=self.party_time
-                                        - timedelta(milliseconds=1),
-                                        task_type=TaskTypes.CLUE_PARTY,
-                                    )
-                                )
-                        else:
-                            self.party_time = None
-                            logger.info("线索交流未开启")
-                        ctm.complete("party_time")
-                    else:
-                        # 点击左下角，关闭进驻信息，进入线索界面
-                        self.tap((330, 1000))
-
-                elif scene == Scene.INFRA_CONFIDENTIAL:
-                    logger.info("INFRA_CONFIDENTIAL")
-                    if ctm.task == "daily":
-                        # 检查是否领过线索
-                        daily_scope = ((1815, 200), (1895, 250))
-                        if self.find("clue/badge_new", scope=daily_scope):
-                            self.tap((1800, 270))
-                        else:
-                            ctm.complete("daily")
-                    elif ctm.task == "receive":
-                        receive_scope = ((1815, 360), (1895, 410))
-                        if self.find("clue/badge_new", scope=receive_scope):
-                            self.ctap((1800, 430))
-                        else:
-                            ctm.complete("receive")
-                    elif ctm.task == "place":
-                        if fast_place := self.find("clue/fast_place"):
-                            logger.info("快速摆放线索")
-                            self.tap(fast_place, interval=2)
-                            if unlock_pos := detect_unlock():
-                                self.tap(unlock_pos)
-                        ctm.complete("place")
-                    elif ctm.task == "give_away":
-                        self.ctap((1799, 578))
-                    elif ctm.task == "party_time":
-                        self.back()
-
-                elif scene == Scene.CLUE_DAILY:
-                    logger.info("CLUE_DAILY")
-                    if not self.find(
-                        "clue/icon_notification", scope=((1400, 0), (1920, 400))
-                    ) and (clue := clue_cls("daily")):
-                        logger.info(f"领取今日线索（{clue}号）")
-                        self.tap_element("clue/button_get")
-                        ctm.complete("daily")
-                    else:
-                        # 今日线索已领取，点X退出
-                        self.tap((1484, 152))
-
-                elif scene == Scene.CLUE_RECEIVE:
-                    logger.info("CLUE_RECEIVE")
-                    if self.find(
-                        "infra_trust_complete",
-                        scope=((1230, 0), (1920, 1080)),
-                        score=0.1,
-                    ):
-                        self.sleep()
-                        continue
-                    if clue := clue_cls("receive"):
-                        name_scope = ((1580, 220), (1880, 255))
-                        name_img = cropimg(self.recog.gray, name_scope)
-                        name_img = cv2.copyMakeBorder(
-                            name_img, 48, 48, 48, 48, cv2.BORDER_REPLICATE
-                        )
-                        name = rapidocr.engine(
-                            name_img,
-                            use_det=True,
-                            use_cls=False,
-                            use_rec=True,
-                        )[0][0][1]
-                        name = name.strip() if name else "好友"
-                        logger.info(f"接收{name}的{clue}号线索")
-                        self.tap(name_scope)
-                    else:
-                        ctm.complete("receive")
-                        self.tap(exit_pos)
-
-                elif scene == Scene.CLUE_PLACE:
-                    logger.info("CLUE_PLACE")
-                    cl, st = place_index()
-                    if cl is None:
-                        if unlock_pos := detect_unlock():
-                            self.tap(unlock_pos)
-                        else:
-                            ctm.complete("place")
-                            self.tap(exit_pos)
-                        continue
-                    if self.get_color((1328 + 77 * cl, 114))[0] < 150:
-                        # 右上角 1-7
-                        self.tap(clue_scope[cl])
-                        continue
-                    receive = st in ["available", "self"]
-                    filter_receive = (1900, 45)
-                    filter_self = (1610, 70)
-                    filter_pos = filter_receive if receive else filter_self
-                    if not all(self.get_color(filter_pos) > [252] * 3):
-                        self.tap(filter_pos)
-                        continue
-                    clue_pos = ((1305, 208), (1305, 503), (1305, 797))
-                    clue_list = []
-                    for cp in clue_pos:
-                        clue_img = cropimg(self.recog.img, tl2p(cp))
-                        res = loadres(f"clue/{cl}")
-                        result = cv2.matchTemplate(clue_img, res, cv2.TM_CCOEFF_NORMED)
-                        min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
-                        if max_val > tm_thres:
-                            name_scope = (va(cp, (274, 99)), va(cp, (580, 134)))
-                            name_img = cropimg(self.recog.gray, name_scope)
-                            name_img = cv2.copyMakeBorder(
-                                name_img, 48, 48, 48, 48, cv2.BORDER_REPLICATE
-                            )
-                            name = rapidocr.engine(
-                                name_img,
-                                use_det=True,
-                                use_cls=False,
-                                use_rec=True,
-                            )[0][0][1]
-                            if name:
-                                name = name.strip()
-                            time_scope = (va(cp, (45, 222)), va(cp, (168, 255)))
-                            time_hsv = cropimg(self.recog.img, time_scope)
-                            time_hsv = cv2.cvtColor(time_hsv, cv2.COLOR_RGB2HSV)
-                            if 165 < time_hsv[0][0][0] < 175:
-                                time_img = thres2(
-                                    cropimg(self.recog.gray, time_scope), 180
-                                )
-                                time_img = cv2.copyMakeBorder(
-                                    time_img, 48, 48, 48, 48, cv2.BORDER_REPLICATE
-                                )
-                                time = rapidocr.engine(
-                                    time_img,
-                                    use_det=True,
-                                    use_cls=False,
-                                    use_rec=True,
-                                )[0][0][1]
-                                if time:
-                                    time = time.strip()
-                            else:
-                                time = None
-                            clue_list.append(
-                                {"name": name, "time": time, "scope": tl2p(cp)}
-                            )
-                        else:
-                            break
-                    if clue_list:
-                        list_name = "接收库" if receive else "自有库"
-                        logger.info(f"{cl}号线索{list_name}：{clue_list}")
-                        selected = None
-                        for c in clue_list:
-                            if c["time"]:
-                                selected = c
-                                break
-                        selected = selected or clue_list[0]
-                        self.tap(selected["scope"])
-                        if clue_status[cl] == "available":
-                            clue_status[cl] = "friend"
-                        elif clue_status[cl] == "available_self_only":
-                            clue_status[cl] = "self_only"
-                        elif clue_status[cl] == "self":
-                            clue_status[cl] = "friend"
-                        else:
-                            clue_status[cl] = None
-                    else:
-                        if clue_status[cl] == "available":
-                            clue_status[cl] = "available_self_only"
-                        elif clue_status[cl] == "available_self_only":
-                            clue_status[cl] = None
-                        elif clue_status[cl] == "self":
-                            clue_status[cl] = "self_only"
-                        else:
-                            clue_status[cl] = None
-
-                elif scene == Scene.CLUE_GIVE_AWAY:
-                    give_away_true = self.leifeng_mode or (
-                        not self.leifeng_mode
-                        and self.clue_count > self.clue_count_limit
-                    )
-                    if give_away_true and (
-                        fast_giveaway := self.find("clue/fast_giveaway")
-                    ):
-                        logger.info("快速送出线索")
-                        self.tap(fast_giveaway)
-                    ctm.complete("give_away")
-                    self.tap((1868, 54))
-
-                elif scene == Scene.CLUE_SUMMARY:
-                    logger.info("CLUE_SUMMARY")
-                    self.back()
-                elif scene == Scene.INFRA_ARRANGE_ORDER:
-                    self.back()
-                elif scene in self.waiting_scene:
-                    logger.info("waiting_scene")
-                    self.waiting_solver()
-
-                else:
-                    self.scene_graph_navigation(Scene.INFRA_MAIN)
-                    self.enter_room("meeting")
-            shop_solver = CreditShop(self.device, self.recog)
-            shop_solver.run()
-            self.scene_graph_navigation(Scene.INFRA_MAIN)
-        except Exception as e:
-            save_exception(e)
-            logger.exception(e)
-            return
-
-    def adjust_order_time(self, accelerate, room):
-        error_count = 0
-        action_required_task = scheduling(self.tasks)
-        # logger.error(f"action_required_task:{action_required_task}")
-        logger.debug(f"room:{room}")
-        logger.debug(any(task.meta_data == room for task in action_required_task))
-        # while  action_required_task is not None and any(task.meta_data == room for task in action_required_task):
-
-        # 设置为每次循环都验证一次当前房间 是否适合加速
-        while (
-            action_required_task is not None
-            and self.get_run_order_adjust_room(action_required_task) == room
-        ):
-            # 如果不加判断 在无人机为0时将会一直触发循环 暂时设置默认值为20 可以考虑动态值
-            drone_count = self.digit_reader.get_drone(self.recog.gray)
-            logger.info(f"当前无人机数量为：{drone_count}")
-            if drone_count <= 20:
-                logger.error("无人机数量不足无法加速")
-                # 看订单加速本体触发的频率，考虑到无人机回复较慢暂时先不加延迟触发了
-                return False
-            self.tap(accelerate)
-            if self.scene() in self.waiting_scene:
-                if not self.waiting_solver():
-                    return None
-            self.tap((self.recog.w * 1320 // 1920, self.recog.h * 502 // 1080))
-            if self.scene() in self.waiting_scene:
-                if not self.waiting_solver():
-                    return None
-            self.tap((self.recog.w * 3 // 4, self.recog.h * 4 // 5))
-            if self.scene() in self.waiting_scene:
-                if not self.waiting_solver():
-                    return None
-
-            while self.find("bill_accelerate") is None:
-                if error_count > 5:
-                    raise Exception("未成功进入订单界面")
-                self.tap((self.recog.w // 20, self.recog.h * 19 // 20), interval=1)
-                error_count += 1
-
-            _time = self.double_read_time(
-                (
-                    (self.recog.w * 650 // 2496, self.recog.h * 660 // 1404),
-                    (self.recog.w * 815 // 2496, self.recog.h * 710 // 1404),
-                ),
-                use_digit_reader=True,
-            )
-            task_time = _time - timedelta(minutes=config.conf.run_order_delay)
-            if task := find_next_task(
-                self.tasks, task_type=TaskTypes.RUN_ORDER, meta_data=room
+            # 启动时可能已停在收取面板。心情实读或更新重排前关面板仍须保留待办。
+            if not self._initial_mood_read_pending() and not getattr(
+                self, "_update_replan_pending", False
             ):
-                task.time = task_time
-                logger.info(
-                    f"房间 {room} 无人机加速后接单时间为 {task_time.strftime('%H:%M:%S')}"
-                )
-                action_required_task = scheduling(self.tasks)
-            else:
-                break
-        return None
+                self.todo_task = True
 
     def drone(
         self,
@@ -2732,11 +2503,16 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
         not_return=False,
         adjust_time=False,
         skip_enter=False,
+        order_tasks=None,
+        *,
+        routine=False,
     ):
-        logger.info("基建：无人机加速" if not adjust_time else "开始调整订单时间")
-        all_in = 0
-        if not not_customize:
-            all_in = len(self.op_data.run_order_rooms)
+        if self.op_data.is_orundum_trade_room(room):
+            logger.info("卖玉贸易站不使用无人机加速：%s", room)
+            return False
+        if not adjust_time:
+            logger.info("基建：无人机加速")
+        retain_reserve = not not_customize
         # 点击进入该房间
         if not skip_enter:
             self.enter_room(room)
@@ -2744,48 +2520,91 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
 
         self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=3)
         # 关闭掉房间总览
-        error_count = 0
-        while (
-            self.find("factory_accelerate") is None
-            and self.find("bill_accelerate") is None
-        ):
-            if error_count > 5:
-                raise Exception("未成功进入无人机界面")
-            self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=3)
-            error_count += 1
+        self._wait_drone_interface(interval=3)
 
-        accelerate = self.find("factory_accelerate")
+        accelerate = self.find("manufacture_accelerate")
+        pause = (
+            getattr(self, "_routine_drone_pauses", {}).get(room) if routine else None
+        )
+        paused = None
+        reason = None
+        if pause is not None:
+            for sample in range(3):
+                if sample:
+                    self.sleep(0.2)
+                    accelerate = self.find("manufacture_accelerate")
+                if self.find("connecting") or self.detect_room() != room:
+                    continue
+                if accelerate:
+                    paused = manufacture_detail_pause_state(self.recog.img)
+                    if paused is not None:
+                        break
+                elif (
+                    self.find("bill_accelerate") and self.detect_room_type() == "贸易站"
+                ):
+                    break
+            else:
+                reason = "未确认制造已恢复"
+        elif routine and accelerate:
+            paused = manufacture_detail_pause_state(self.recog.img)
+        if reason is None and accelerate:
+            self._cache_facility_state_from_current_page(room, "manufacture")
+        if paused is True:
+            if pause is None:
+                # 暂停前的缓存名单无法证明当前进驻情况。
+                self._routine_drone_pauses[room] = _RoutineDronePause()
+            reason = "制造暂停"
+        if reason is not None:
+            logger.info(
+                "%s%s，等待驻员或生产状态变化后再进行定期无人机加速",
+                self.translate_room(room),
+                reason,
+                extra={"log_room": room},
+            )
+            self.scene_graph_navigation(Scene.INFRA_MAIN)
+            return
         if accelerate:
+            if pause is not None:
+                del self._routine_drone_pauses[room]
             drone_count = self.digit_reader.get_drone(self.recog.gray)
             logger.info(f"当前无人机数量为：{drone_count}")
-            if drone_count < config.conf.drone_count_limit:
-                logger.info(f"无人机数量小于{config.conf.drone_count_limit}->停止")
+            if drone_count < self.drone_count_limit or (
+                retain_reserve and drone_count == self.drone_count_limit
+            ):
+                logger.info(
+                    f"无人机数量{drone_count}未满足加速条件，阈值为{self.drone_count_limit}->停止"
+                )
                 return
             logger.info("制造站加速")
-            self.tap(accelerate)
-            # self.tap_element('all_in')
-            # 如果不是全部all in
-            if all_in > 0:
-                tap_times = (
-                    drone_count - config.conf.drone_count_limit
-                )  # 修改为无人机阈值
-                for _count in range(tap_times):
-                    self.tap((self.recog.w * 0.7, self.recog.h * 0.5), interval=0.1)
+            all_in_scope = self._tap_drone_accelerate(
+                "manufacture_accelerate", "all_in"
+            )
+            if retain_reserve:
+                self._confirm_drone_count(drone_count - self.drone_count_limit)
             else:
-                self.tap_element("all_in")
-            self.tap(accelerate, y_rate=1)
+                self.tap(all_in_scope)
+                self.tap(accelerate, y_rate=1)
         else:
+            product = (
+                self._fixed_trade_product(room) or self._read_trade_product_card()[0]
+            )
+            self.op_data.update_facility_state(room, "trade", product)
+            if pause is not None:
+                del self._routine_drone_pauses[room]
+            if self.op_data.is_orundum_trade_room(room):
+                self.scene_graph_navigation(Scene.INFRA_MAIN)
+                return False
             accelerate = self.find("bill_accelerate")
             while accelerate and not adjust_time:
                 logger.info("贸易站加速")
-                self.tap(accelerate)
-                self.tap_element("all_in")
+                all_in_scope = self._tap_drone_accelerate("bill_accelerate", "all_in")
+                self.tap(all_in_scope)
                 self.tap((self.recog.w * 0.75, self.recog.h * 0.8))
                 if self.scene() in self.waiting_scene:
                     if not self.waiting_solver():
                         return
                 self.recog.update()
-                self.accept_order()
+                self.accept_order(room=room)
                 if not (
                     self.drone_room is None
                     or (
@@ -2796,18 +2615,16 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
                 if not_customize:
                     drone_count = self.digit_reader.get_drone(self.recog.gray)
                     logger.info(f"当前无人机数量为：{drone_count}")
-                    # 200 为识别错误
-                    if (
-                        drone_count < config.conf.drone_count_limit
-                        or drone_count == 201
-                    ):
-                        logger.info(
-                            f"无人机数量小于{config.conf.drone_count_limit}->停止"
-                        )
+                    if drone_count < self.drone_count_limit:
+                        logger.info(f"无人机数量小于{self.drone_count_limit}->停止")
                         break
                 accelerate = self.find("bill_accelerate")
             if adjust_time:
-                return self.adjust_order_time(accelerate, room)
+                return self.adjust_order_time(
+                    accelerate,
+                    room,
+                    **({"order_tasks": order_tasks} if order_tasks is not None else {}),
+                )
         if not_return:
             return
         self.scene_graph_navigation(Scene.INFRA_MAIN)
@@ -2823,15 +2640,15 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
     #     self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=3)
     #     # 关闭掉房间总览
     #     error_count = 0
-    #     while self.find('factory_accelerate') is None:
+    #     while self.find('manufacture_accelerate') is None:
     #         if error_count > 5:
     #             raise Exception('未成功进入制造详情界面')
     #         self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=3)
     #         error_count += 1
-    #     accelerate = self.find('factory_accelerate')
+    #     accelerate = self.find('manufacture_accelerate')
     #     无人机数量 = self.digit_reader.get_drone(self.recog.gray, self.recog.h, self.recog.w)
     #     if accelerate:
-    #         self.tap_element('factory_accelerate')
+    #         self.tap_element('manufacture_accelerate')
     #         self.recog.update()
     #         剩余制造加速总时间 = self.digit_reader.识别制造加速总剩余时间(self.recog.gray, self.recog.h, self.recog.w)
     #         # logger.info(f'制造站 B{room[5]}0{room[7]} 剩余制造总时间为 {剩余制造加速总时间}')
@@ -2917,176 +2734,280 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
     #             self.tap((self.recog.w * 3 // 4, self.recog.h * 5 // 6), interval=1)    # 确认数量
     #             self.tap((self.recog.w * 3 // 4, self.recog.h * 7 // 10), interval=1)   # 确认更改
 
-    def get_order(self, name):
-        if name in self.op_data.operators:
-            return True, self.op_data.operators[name].arrange_order
+    def _open_check_in_detail(self):
+        """训练室主页面点 arrange_check_in（屏幕左侧 ~(101,441)）开进驻信息浮窗。
+
+        旧代码 tap((0.25w, 0.95h))=(480,1026)——该坐标在训练室落在左下角技能/进度
+        面板，弹出技能详情浮窗而非进驻信息浮窗（Scene -1 空转 7s 后出房重进）。
+        与 turn_on_room_detail 同源：找不到模板就 sleep 等动画重扫。
+        """
+        if pos := self.find("arrange_check_in"):
+            self.tap(pos, interval=0.5)
+        elif pos := self.find("arrange_check_in_small"):
+            self.tap(pos, interval=0.5)
         else:
-            return False, ["技能", "false"]
+            self.sleep()
 
-    def tap_confirm(self, room, new_plan=None):
-        if new_plan is None:
-            new_plan = {}
-        self.recog.update()
-        if (
-            room in self.op_data.run_order_rooms
-            and len(new_plan) == 1
-            and config.conf.run_order_buffer_time > 0
-        ):
-            wait_confirm = round(
-                (
-                    (self.task.time - datetime.now()).total_seconds()
-                    + config.conf.run_order_delay * 60
-                    - config.conf.run_order_buffer_time
-                ),
-                1,
-            )
-            if wait_confirm > 0:
-                logger.info(f"等待跑单 {str(wait_confirm)} 秒")
-                self.sleep(wait_confirm)
-        retry_count = 0
-        while self.find("confirm_blue") and retry_count < 4:
-            self.tap_element("confirm_blue")
-            self.sleep(0.5)
-            self.recog.update()
-            retry_count += 1
-        retry_count = 0
-        while self.find("confirm_train") and retry_count < 4:
-            self.tap_element("confirm_train")
-            self.sleep(0.5)
-            self.recog.update()
-            retry_count += 1
-        retry_count = 0
-        while self.find("arrange_confirm") and retry_count < 4:
-            _x0 = self.recog.w // 3 * 2  # double confirm
-            _y0 = self.recog.h - 10
-            self.tap((_x0, _y0))
-            self.sleep(0.5)
-            self.recog.update()
-            retry_count += 1
+    def _stationary_selection_button(self):
+        buttons = self._profession_filter_buttons(stationary_only=True)
+        if len(buttons) != 1:
+            return None, None
+        resource, x, y = buttons[0]
+        h, w = loadres(resource).shape[:2]
+        return resource, ((x, y), (x + w, y + h))
 
-    def choose_train(self, agents: list[str], fast_mode=True):
-        tasks = ["scan"]
-        select_targets = []
+    def _require_training_selection(self, index):
+        expected = "confirm_train" if index == 1 else "confirm_blue"
+        interval, attempts = self.selection_transition_timing()
+        deadline = monotonic() + (attempts - 1) * interval
+        for attempt in range(attempts):
+            if attempt:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    break
+                self.sleep(min(interval, remaining))
+            if self.recog.img.shape != (1080, 1920, 3):
+                continue
+            self.require_agent_selection_page()
+            resource, pos = self._stationary_selection_button()
+            if resource is None:
+                continue
+            if resource != expected:
+                raise AgentSelectionPageChanged(
+                    "训练室选人页与所点岗位不符，返回房间重试"
+                )
+            return pos
+        raise AgentSelectionNotReady("训练室选人页的确认按钮未稳定，返回房间重试")
+
+    def choose_train(self, agents: list[str], fast_mode=True, choose_error=0):
+        target = None
+        submitted = None
+        clicks = 0
+        retry_at = 0.0
         unknown_cnt = 0
-        start_time = datetime.now()
-        while tasks:
-            if datetime.now() - start_time > timedelta(minutes=2):
-                raise Exception("选人流程超时，自动退出")
+        deadline = monotonic() + 120
+        while monotonic() < deadline:
             scene = self.scene()
             if scene == Scene.UNKNOWN:
                 unknown_cnt += 1
                 if unknown_cnt > 5:
                     unknown_cnt = 0
+                    target = None
                     self.back_to_infrastructure()
                     self.enter_room("train")
                 else:
                     self.sleep()
-                continue
             elif scene == Scene.CONNECTING:
                 self.sleep(1)
-                continue
-            elif scene == Scene.INFRA_DETAILS and not self.find("room_detail"):
-                self.tap((self.recog.w * 0.25, self.recog.h * 0.95), interval=0.5)
-                continue
             elif scene == Scene.INFRA_MAIN:
+                target = None
                 self.enter_room("train")
-                continue
-            elif scene == Scene.INFRA_DETAILS and self.find("room_detail"):
-                if tasks[0] == "scan":
-                    scan_result = self.get_agent_from_room("train")
-                    logger.debug(f"需要选择的干员：{scan_result}")
-                    if len(scan_result) < len(agents):
-                        scan_result.extend([""] * (len(agents) - len(scan_result)))
-                    desired = list(agents)
-                    logger.debug(f"需要选择的desired干员：{desired}")
-                    for idx, name in enumerate(desired):
-                        if name == "Current":
-                            desired[idx] = scan_result[idx]
-                    select_targets = [
-                        (idx, desired_name)
-                        for idx, desired_name in enumerate(desired)
-                        if scan_result[idx]["agent"] != desired_name
-                    ]
-                    if not select_targets:
-                        tasks = []
-                        return
-                    tasks[0] = "select"
-                    logger.debug(f"需要选择的干员：{select_targets}")
+            elif scene == Scene.INFRA_DETAILS or (
+                active_overview(self, "train") and overview_tab(self.recog.img)
+            ):
+                if not active_overview(self, "train") and not (
+                    self.find("room_detail") or self.find("arrange_check_in_on")
+                ):
+                    self._open_check_in_detail()
+                    continue
+                remaining = retry_at - monotonic()
+                if target is not None and remaining > 0:
+                    self.sleep(min(remaining, 1))
+                    continue
+                observed = self.get_agent_from_room(
+                    "train", departing_plan=agents, submitted_training_slot=submitted
+                )
+                occupants = BaseSchedulerSolver._observed_room_names(
+                    "train", observed, RIGHT_SIDE_ROOM_CAPACITY["train"]
+                )
+                logger.debug("训练室两槽实际驻员：%s", occupants)
+                missing = next(
+                    (
+                        (index, name)
+                        for index, name in enumerate(agents)
+                        if not BaseSchedulerSolver._training_slot_matches(
+                            index, name, occupants[index]
+                        )
+                    ),
+                    None,
+                )
+                if missing is None:
+                    return occupants[0], occupants[1]
+                if missing != target:
+                    clicks = 0
+                target, submitted = missing, None
+                if clicks >= 2:
+                    raise AgentSelectionNotReady("未能打开训练室选人页，返回房间重试")
+                idx, _ = target
+                retry_at = monotonic() + 10
+                clicks += 1
+                if active_overview(self, "train"):
+                    self._open_room_selection("train", training_slot=idx)
                 else:
-                    if not select_targets:
-                        tasks = []
-                        return
-                    idx = select_targets[0][0]
-                    self.ctap((self.recog.w * 0.82, self.recog.h * 0.18 * (idx + 1)))
-                continue
+                    self.tap((self.recog.w * 0.82, self.recog.h * 0.18 * (idx + 1)))
             elif scene == Scene.TRAIN_FINISH:
                 self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=0.5)
-                continue
             elif scene == Scene.TRAIN_MAIN:
-                self.tap((self.recog.w * 0.25, self.recog.h * 0.95), interval=0.5)
-                continue
-            elif scene == Scene.INFRA_ARRANGE_ORDER:
-                logger.info(tasks)
-                if tasks[0] == "scan":
+                self._open_check_in_detail()
+            elif scene in (Scene.INFRA_ARRANGE_ORDER, Scene.RIIC_OPERATOR_SELECT):
+                if target is None:
                     self.back()
+                    continue
+                idx, name = target
+                self._require_training_selection(idx)
+                label = name if name in ("", "Free") else f"[[operator:{name}]]"
+                logger.info(
+                    "正在安排 %s 进驻训练室%s",
+                    label,
+                    "协助位" if idx == 0 else "训练位",
+                    extra={
+                        "log_room": "train",
+                        "log_agents": [name] if name not in ("", "Free") else [],
+                        "log_event": {
+                            "type": "training-selection",
+                            "positions": [{"agent": name, "index": idx}]
+                            if name
+                            else [],
+                        },
+                    },
+                )
+                options = {"choose_error": choose_error} if choose_error else {}
+                if idx == 0:
+                    self.choose_agent([name], "train", fast_mode, **options)
                 else:
-                    if not select_targets:
-                        tasks = []
-                        return
-                    logger.info(f"需要选择的干员：{select_targets}")
-                    idx = select_targets[0][0]
-                    if idx == 0:
-                        if agents[idx] == "Free":
-                            select_targets.pop(0)
-                            if select_targets:
-                                continue
-                            tasks[0] = "scan"
-                            continue
-                        self.choose_agent([agents[idx]], "train", fast_mode)
-                    else:
-                        self.choose_train_ope(agents[idx])
-                    self.tap_confirm("train")
-                    select_targets.pop(0)
-                    if select_targets:
-                        continue
-                    tasks[0] = "scan"
+                    self.choose_train_ope(name, **options)
+                self.tap_confirm("train", training_slot=idx)
+                submitted, target = target, None
             else:
+                target = None
                 self.back_to_infrastructure()
+        raise AgentSelectionNotReady("训练室选人超时，返回房间重试")
 
-    def choose_train_ope(self, ope: str):
-        found = False
+    @fixed_selection_profile
+    def choose_train_ope(self, ope: str, choose_error=0):
+        from arknights_mower.utils.selection_branch import branch_filter_state
+
+        order = self.detect_arrange_order("train_trainee")
+        if (
+            not choose_error
+            and ope not in ("Free", "Current", "阿米娅")
+            and order is not None
+            and order[0] in ("等级", "稀有度")
+            and self._select_visible_trainee(ope)
+        ):
+            self.last_room = "train"
+            return
+        if order is None or order[0] == "信赖值":
+            self.switch_arrange_order("等级", "train_trainee", refresh=False)
         profession = "ALL"
+        branch = None
         if ope != "阿米娅" and ope not in ["Current", "Free"]:
             profession = agent_profession[ope]
             self.profession_filter(profession)
-        if ope == "Free":
+            if not choose_error and branch_filter_state(
+                getattr(self.recog, "img", None), profession
+            ) == (False, False):
+                if self._select_visible_trainee(ope, sidebar_open=True):
+                    self.last_room = "train"
+                    return
+                if self.op_data.profession_filter:
+                    branch = agent_branch.get(ope)
+        if ope in ("Free", "阿米娅"):
             self.profession_filter("ALL")
-        first_ret = None
+        # 训练卡片延伸到屏幕右侧，职业栏会遮住末列姓名。
+        self._close_profession_filter()
         right_swipe = 0
         max_swipe = 50
-        while not found:
-            sel, ret = self.scan_agent(
-                [ope] if ope != "Free" else self.get_free_list([]),
-                max_agent_count=1,
-                train=True,
-            )
-            if sel == [ope] or ope == "Free":
-                ope = sel[0]
-                found = True
-                break
-            if ret == first_ret and right_swipe >= 3:
-                max_swipe = right_swipe
-            else:
-                first_ret = ret
-            st = ret[-2][1][0]  # 起点
-            ed = ret[0][1][0]  # 终点
-            self.swipe_noinertia(st, (ed[0] - st[0], 0))
-            right_swipe += 1
-            if right_swipe >= 3:
-                self.sleep(0.3)
-            if right_swipe >= max_swipe:
-                break
-        right_swipe = self.swipe_left(right_swipe, special_filter=profession)
+        observation = None
+        previous_page = None
+        narrowed = False
+        named_target = ope != "Free"
+        profession_pages = []
+        while True:
+            try:
+                candidates = [ope] if named_target else self.get_free_list([])
+                sel, ret = self.scan_agent(
+                    candidates,
+                    max_agent_count=1,
+                    train=True,
+                    observation=observation,
+                    respect_train_selection=ope != "Free",
+                )
+                observation = None
+                if sel and (sel == [ope] or ope == "Free"):
+                    ope = sel[0]
+                    break
+                if (
+                    branch
+                    and any(name and scope for name, scope in ret)
+                    and not any(
+                        self.same_agent_page(ret, page, allow_unknown=True)
+                        for page in profession_pages
+                    )
+                ):
+                    # 首屏和之后的两个不同页面；同一手势重试、尾页回弹均不算新页。
+                    profession_pages.append(tuple(ret))
+                if branch and len(profession_pages) == 3:
+                    self._set_profession_filter_open(True)
+                    narrowed = select_visible_branch(self, profession, branch)
+                    branch = None
+                    if not narrowed:
+                        self.profession_filter("ALL")
+                        self.profession_filter(profession)
+                    self._close_profession_filter()
+                    right_swipe = 0
+                    previous_page = observation = None
+                    continue
+                if right_swipe >= max_swipe:
+                    raise AgentPageNotAdvanced("训练干员搜索达到上限，返回房间重试")
+                if (
+                    not self.low_frame_rate_mode
+                    and right_swipe >= 3
+                    and ret == previous_page
+                ):
+                    if not narrowed and getattr(self, "choose_error", None) is not None:
+                        self.choose_error.add(ope)
+                    raise AgentPageNotAdvanced("训练干员列表已到末尾，返回房间重试")
+                previous_page = ret
+                moved, observation = self.swipe_agent_page(
+                    ret, [ope], train=True, return_page=True
+                )
+                right_swipe += moved
+            except (AgentPageNotAdvanced, AgentCardObservationNotReady) as error:
+                if not narrowed:
+                    if isinstance(error, AgentPageNotAdvanced):
+                        raise TraineeCardUnavailable(
+                            ope,
+                            getattr(self, "op_data", None),
+                            error,
+                            candidates=None if named_target else tuple(candidates),
+                        ) from error
+                    raise
+                self.require_agent_selection_page()
+                self.profession_filter(profession)
+                self._close_profession_filter()
+                narrowed = False
+                right_swipe = 0
+                previous_page = observation = None
+        if named_target:
+            # 训练位一次只选一人；在当前列表的新帧核对姓名与蓝框即可结束。
+            try:
+                verified = self.verify_agent([ope], "train", train=True)
+            except AgentSelectionPageChanged:
+                raise
+            except AgentSelectionNotReady:
+                verified = False
+            if verified:
+                self.last_room = "train"
+                return
+            self.require_agent_selection_page()
+            if not self.find("confirm_train"):
+                raise AgentSelectionNotReady("训练选人页尚未确认，返回房间重试")
+        if narrowed:
+            self.profession_filter(profession)
+            self._close_profession_filter()
+        else:
+            self.swipe_left(right_swipe, special_filter=profession, train=True)
         self.ctap((1280, 60), 0.3)
         self.ctap((1280, 60), 0.3)
         logger.debug("验证训练位干员选择")
@@ -3095,466 +3016,187 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
             raise Exception("检测到干员选择错误，重新选择")
         self.last_room = "train"
 
-    def get_free_list(self, agents: list[str] = None) -> list[str]:
-        free_list = [
-            v.name
-            for k, v in self.op_data.operators.items()
-            if v.name not in agents
-            and v.operator_type != "high"
-            and v.current_room == ""
-        ]
-        free_list.extend(
-            [
-                _name
-                for _name in agent_list
-                if _name not in self.op_data.operators.keys() and _name not in agents
-            ]
-        )
-        train_support = self.op_data.get_train_support()
-        # 获取所有要移除的字符串集合（排除 'Crueent'）
-        remove_set = set()
-        for key, value_list in self.task.plan.items():
-            remove_set.update(value_list)  # 加入所有列表中的元素
-        remove_set.discard("Current")
-        remove_set.discard("Free")
-        logger.debug(f"去除被安排的人员{remove_set}")
-        free_list = list(
-            set(free_list) - set(self.op_data.config.free_blacklist) - remove_set
-        )
-        if train_support in free_list:
-            free_list.remove(train_support)
-        return free_list
-
-    def choose_agent(
-        self, agents: list[str], room: str, fast_mode=True, train_index=0
-    ) -> None:
-        """
-        :param order: ArrangeOrder, 选择干员时右上角的排序功能
-        """
-        first_name = ""
-        max_swipe = 50
-        position = [
-            (0.35, 0.35),
-            (0.35, 0.75),
-            (0.45, 0.35),
-            (0.45, 0.75),
-            (0.55, 0.35),
-        ]
-        # 空位置跳过安排
-        if "" in agents:
-            fast_mode = False
-            agents = [item for item in agents if item != ""]
-        current_list = set()
-        for idx, n in enumerate(agents):
-            if n not in current_list:
-                current_list.add(n)
-            elif n != "Free":
-                agents[idx] = "Free"
-            if room.startswith("dorm") and agents[idx] in self.op_data.operators.keys():
-                __agent = self.op_data.operators[agents[idx]]
-                if __agent.mood == __agent.upper_limit and not __agent.room.startswith(
-                    "dorm"
-                ):
-                    agents[idx] = "Free"
-                    __agent.depletion_rate = 0
-                    logger.info("检测满心情释放休息位")
-                elif agents[idx] == "Free" and self.task.type != TaskTypes.RE_ORDER:
-                    if self.op_data.config.free_room:
-                        current_free = self.op_data.get_current_operator(room, idx)
-                        if (
-                            current_free
-                            and current_free.mood < current_free.upper_limit
-                        ):
-                            agents[idx] = current_free.name
-        agent = copy.deepcopy(agents)
-        exists = []
-        if fast_mode:
-            current_room = self.op_data.get_current_room(room, True)
-            # 如果空位置进房间会被向前挤
-            current_room = sorted(current_room, key=lambda x: x == "")
-            differences = []
-            for i in range(len(current_room)):
-                if current_room[i] not in agents:
-                    differences.append(i)
-                else:
-                    exists.append(current_room[i])
-            if room == "train":
-                differences = [x for x in differences if x == train_index]
-            for pos in differences:
-                if current_room[pos] != "":
-                    self.tap(
-                        (
-                            self.recog.w * position[pos][0],
-                            self.recog.h * position[pos][1],
-                        ),
-                        interval=0,
-                    )
-            agent = [x for x in agents if x not in exists]
-        logger.info(f"安排干员 ：{agent}")
-        # 若不是空房间，则清空工作中的干员
-        is_dorm = room.startswith("dorm")
-        not_production = not room.startswith("room")
-        first_time = True
-        # 在 agent 中 'Free' 表示任意空闲干员
-        free_num = agent.count("Free")
-        for i in range(agent.count("Free")):
-            agent.remove("Free")
-        index_change = False
-        pre_order = ["技能", False]
-        right_swipe = 0
-        retry_count = 0
-        selected = []
-        logger.debug(f"上次进入房间为：{self.last_room},本次房间为：{room}")
-        self.profession_filter()
-        if self.detect_arrange_order(room)[0] == "信赖值":
-            self.switch_arrange_order("工作状态", room)
-        siege = False  # 推进之王
-        last_special_filter = "ALL"
-        start_time, finish_time = datetime.now(), datetime.now()
-        while len(agent) > 0:
-            if retry_count > 1:
-                raise Exception("到达最大尝试次数 1次")
-            if right_swipe > max_swipe:
-                # 到底了则返回再来一次
-                self.choose_error.add(agent[0])
-                raise Exception("重试一次")
-            if first_time:
-                # 清空
-                if is_dorm:
-                    self.switch_arrange_order("心情", room, "true")
-                    pre_order = [3, "true"]
-                if not fast_mode:
-                    self.tap((self.recog.w * 0.38, self.recog.h * 0.95), interval=0.5)
-                changed, ret = self.scan_agent(
-                    agent, full_scan=last_special_filter == "ALL"
-                )
-                if changed:
-                    selected.extend(changed)
-                    if len(agent) == 0:
-                        break
-                    index_change = True
-
-            # 如果选中了人，则可能需要重新排序
-            if index_change or first_time:
-                # 第一次则调整
-                is_custom, arrange_type = self.get_order(agent[0])
-                if is_dorm and not (
-                    agent[0] in self.op_data.operators.keys()
-                    and self.op_data.operators[agent[0]].room.startswith("dormitory")
-                ):
-                    arrange_type = ("心情", "true")
-                # 如果重新排序则滑到最左边
-                if pre_order[0] != arrange_type[0] or pre_order[1] != arrange_type[1]:
-                    self.switch_arrange_order(arrange_type[0], room, arrange_type[1])
-                    # 滑倒最左边
-                    self.sleep(interval=0.5)
-                    if not siege:
-                        right_swipe = self.swipe_left(right_swipe, last_special_filter)
-                    pre_order = arrange_type
-            first_time = False
-            if (
-                not siege
-                and not is_dorm
-                and agent
-                and all(element in self.op_data.profession_filter for element in agent)
+    def _select_visible_trainee(self, name, *, sidebar_open=False):
+        img = getattr(self.recog, "_img", None)
+        if not isinstance(img, np.ndarray):
+            return False
+        button_x = 1554 if sidebar_open else 1669
+        if self._profession_filter_buttons(stationary_only=True) != (
+            ("confirm_train", button_x, 997),
+        ):
+            return False
+        try:
+            page = self.agent_page_reader(train=True)(img)
+        except (cv2.error, ValueError):
+            self.require_agent_selection_page()
+            return False
+        target = [card for card in page if card[0] == name]
+        if len(target) != 1 or (
+            sidebar_open and not self._cards_before_profession_sidebar(target)
+        ):
+            return False
+        self.require_agent_selection_page()
+        if self.find("connecting"):
+            raise AgentSelectionNotReady("训练选人页仍在连接，返回房间重试")
+        try:
+            selected, _ = self.scan_agent(
+                [name],
+                max_agent_count=1,
+                train=True,
+                observation=self.observe_agent_page(page, train=True),
+                respect_train_selection=True,
+                exclude_sidebar=sidebar_open,
+            )
+            if selected and self.wait_for_arranged_agents(
+                [name], train=True, quick_check=True
             ):
-                siege = True
-                if agent[0] in self.op_data.profession_filter:
-                    profession = agent_profession[agent[0]]
-                    if last_special_filter != profession:
-                        self.profession_filter(profession)
-                        right_swipe = 0
-                    last_special_filter = profession
-            elif agent and agent[0] in agent_list:
-                if (is_dorm or not_production) and agent[0] != "阿米娅":
-                    # 在宿舍并且不是阿米娅则打开职介筛选
-                    profession = agent_profession[agent[0]]
-                    if last_special_filter != profession:
-                        self.profession_filter(profession)
-                        right_swipe = 0
-                        if index_change:
-                            self.switch_arrange_order("心情", room, "true")
-                    last_special_filter = profession
-                elif (
-                    (is_dorm or not_production)
-                    and agent[0] == "阿米娅"
-                    and last_special_filter != "ALL"
-                ):
-                    # 如果是阿米娅且filter 不是all
-                    self.profession_filter("ALL")
-                    right_swipe = 0
-                    last_special_filter = "ALL"
-                if (
-                    agent[0] in self.op_data.operators
-                    and self.op_data.operators[agent[0]].is_resting()
-                    and fast_mode
-                    and is_dorm
-                    and agent[0] != "阿米娅"
-                    and agent[0] not in self.choose_error
-                ):
-                    # 如果在休息，则直接翻最后:
-                    swipe_map = [20, 3, 5, 3, 3, 3, 3, 3, 3]
-                    skip_swipe_count = swipe_map[
-                        self.profession_labels.index(last_special_filter)
-                    ]
-                    for i in range(skip_swipe_count):
-                        self.swipe_noinertia(
-                            (0.8 * self.recog.w, 0.5 * self.recog.h),
-                            (-1900, 0),
-                            interval=0,
-                        )
-                    right_swipe = skip_swipe_count
-                    self.sleep(1)
-            changed, ret = self.scan_agent(
-                agent, full_scan=last_special_filter == "ALL"
-            )
-            if changed:
-                selected.extend(changed)
-                # 如果找到了
-                index_change = True
-                siege = False
-            else:
-                # 如果没找到 而且右移次数大于5
-                if ret[0][0] == first_name and right_swipe >= 3:
-                    max_swipe = right_swipe
-                else:
-                    first_name = ret[0][0]
-                index_change = False
-                st = ret[-2][1][0]  # 起点
-                ed = ret[0][1][0]  # 终点
-                self.swipe_noinertia(st, (ed[0] - st[0], 0))
-                right_swipe += 1
-                if right_swipe >= 3:
-                    self.sleep(0.3)
-            if len(agent) == 0:
-                if siege:
-                    if last_special_filter != "ALL":
-                        right_swipe = 0
-                break
+                self.require_agent_selection_page()
+                return True
+        except AgentSelectionPageChanged:
+            raise
+        except AgentSelectionNotReady:
+            pass
+        self.require_agent_selection_page()
+        if not self.find("confirm_train"):
+            raise AgentSelectionNotReady("训练选人页尚未确认，返回房间重试")
+        return False
 
-        # 安排空闲干员
-        if free_num:
-            if free_num == len(agents):
-                self.tap((self.recog.w * 0.38, self.recog.h * 0.95), interval=0.5)
-            if not first_time:
-                # 滑动到最左边
-                right_swipe = self.swipe_left(right_swipe, last_special_filter)
-            if last_special_filter != "ALL":
-                self.profession_filter("ALL")
-                last_special_filter = "ALL"
-                right_swipe = 0
-            self.switch_arrange_order("心情", room, "true")
-            # 只选择在列表里面的
-            # 替换组小于20才休息，防止进入就满心情进行网络连接
-            free_list = self.get_free_list(agents)
-            while free_num:
-                selected_name, ret = self.scan_agent(
-                    free_list,
-                    max_agent_count=free_num,
-                    full_scan=last_special_filter == "ALL",
+    def _reconcile_room_observation(
+        self, room, observed, *, group_transitions=None, expected_agents=None
+    ):
+        """提交已确认岗位的驻员归属、离宿结果及恢复责任。"""
+        slots = {
+            index: item["agent"]
+            for index, item in enumerate(observed)
+            if item.get("observed", True)
+        }
+        complete = len(slots) == len(observed)
+        if room.startswith("room_") and observed:
+            empty_rooms = getattr(self, "_confirmed_empty_work_rooms", None)
+            if any(slots.values()):
+                if empty_rooms is not None:
+                    empty_rooms.discard(room)
+            elif complete:
+                if empty_rooms is None:
+                    self._confirmed_empty_work_rooms = empty_rooms = set()
+                empty_rooms.add(room)
+        task = self.task
+        if expected_agents is not None and room.startswith("dorm"):
+            # 两人充能等短名单会清空其余床位，读房仍返回完整宿舍。
+            expected_agents = expected_agents + [""] * (
+                len(self.op_data.plan[room]) - len(expected_agents)
+            )
+        confirmed_release = (
+            room.startswith("dorm")
+            and complete
+            and task is not None
+            and (task.plan.get(room) if expected_agents is None else expected_agents)
+            == [item["agent"] for item in observed]
+        )
+        for name, operator in self.op_data.operators.items():
+            if (
+                operator.current_room != room
+                or not complete
+                and operator.current_index not in slots
+                or slots.get(operator.current_index) == name
+            ):
+                continue
+            confirmed_departure = confirmed_release or (
+                room.startswith("dorm")
+                and complete
+                and getattr(task, "strict_mood_limit", False)
+                and task.meta_data == name
+                and self.op_data.has_rest_mood_limit(name)
+                and getattr(task, "mood_limit", None) in (None, operator.upper_limit)
+            )
+            retain_dorm_sample = (
+                confirmed_departure
+                and name not in slots.values()
+                and operator.time_stamp is not None
+                and has_resting_mood(operator)
+                and not operator.mood_is_prediction
+            )
+            if room.startswith("dorm"):
+                _, bed = self.op_data.get_dorm_by_name(
+                    name, group_transitions=group_transitions
                 )
-                selected.extend(selected_name)
-                free_num -= len(selected_name)
-                while len(selected_name) > 0:
-                    agents[agents.index("Free")] = selected_name[0]
-                    selected_name.remove(selected_name[0])
-                if free_num == 0:
-                    break
-                else:
-                    st = ret[-2][1][0]  # 起点
-                    ed = ret[0][1][0]  # 终点
-                    self.swipe_noinertia(st, (ed[0] - st[0], 0))
-                    right_swipe += 1
-        # 排序
-        if len(agents) != 1:
-            # 左移
-            right_swipe = self.swipe_left(right_swipe, last_special_filter)
-            self.switch_arrange_order("技能", room)
-            exists.extend(selected)
-            logger.info(exists)
-            click_order = []
-            for a in agents:
-                if a in exists:
-                    click_order.append(exists.index(a))
-                else:
-                    raise Exception("检测到干员选择错误，重新选择")
-            if click_order:
-                # 清空
-                self.tap((self.recog.w * 0.38, self.recog.h * 0.95), interval=0.5)
-                for p_idx in click_order:
-                    x = self.recog.w * position[p_idx][0]
-                    y = self.recog.h * position[p_idx][1]
-                    self.tap((x, y), interval=0)
-        logger.debug("验证干员选择..")
-        self.swipe_left(right_swipe, last_special_filter)
-        self.switch_arrange_order("技能", room)
-        finish_time = datetime.now()
-        if finish_time - start_time > timedelta(seconds=15) * len(agents):
-            # 如果超过5分钟，则所有里面的干员自动用职介筛选
-            for agent in agents:
-                if agent != "阿米娅" and agent:
-                    logger.debug(f"检测到{agent}选择时间过长，自动使用职介筛选")
-                    self.op_data.profession_filter.add(agent)
-        if not self.verify_agent(agents, room):
-            logger.debug(agents)
-            logger.debug(room)
-            raise Exception("检测到干员选择错误，重新选择")
-        self.last_room = room
-
-    def reset_room_time(self, room):
-        for _operator in self.op_data.operators.keys():
-            if self.op_data.operators[_operator].room == room:
-                self.op_data.operators[_operator].time_stamp = None
-
-    def turn_on_room_detail(self, room):
-        for enter_times in range(3):
-            for retry_times in range(10):
-                if pos := self.find("room_detail"):
-                    if all(self.get_color((1233, 1)) > [252] * 3):
-                        return
-                    logger.info("等待动画")
-                    self.sleep(interval=0.5)
-                elif pos := self.find("arrange_check_in"):
-                    self.tap(pos, interval=0.7)
-                elif pos := self.find("arrange_check_in_small"):
-                    self.tap(pos, interval=0.7)
-                else:
-                    self.sleep()
-            for back_time in range(3):
-                if pos := self.find("control_central"):
-                    break
-                self.back()
-            if not pos:
-                self.back_to_infrastructure()
-            self.enter_room(room)
-        self.reset_room_time(room)
-        raise Exception("未成功进入房间")
-
-    def get_agent_from_room(self, room, read_time_index=None):
-        if read_time_index is None:
-            read_time_index = []
-        if room == "meeting" and not self.leifeng_mode:
-            self.sleep(0.5)
-            self.recog.update()
-            clue_res = self.read_screen(
-                self.recog.img, limit=10, cord=((439, 987), (577, 1033))
+                if bed is not None and bed.name == name:
+                    bed.reset()
+                if (
+                    getattr(self.task, "strict_mood_limit", False)
+                    and self.task.meta_data == name
+                ):
+                    operator.rest_mood_release_limit = operator.upper_limit
+            operator.current_room, operator.current_index = "", -1
+            if (
+                confirmed_release
+                and name not in slots.values()
+                and getattr(task, "strict_mood_limit", False)
+                and task.meta_data == name
+                and self.op_data.has_rest_mood_limit(name)
+                and getattr(task, "mood_limit", None) in (None, operator.upper_limit)
+            ):
+                self._cancel_released_group_shift_targets(name)
+            if retain_dorm_sample:
+                # 离宿保留原实读及采样时间，待命后停止沿用宿舍恢复速度。
+                operator.depletion_rate = 0
+            else:
+                operator.time_stamp = None
+            if name == "菲亚梅塔":
+                self._refresh_fiammetta_task(None)
+            if self.task is not None and self.task.type != TaskTypes.SHIFT_OFF:
+                release_task = self.find_next_task(
+                    task_type=TaskTypes.RELEASE_DORM, operator_name=name
+                )
+                if release_task and self.task is not release_task:
+                    release_task.remove_release_dorm_operator(name)
+                    if not release_task.plan:
+                        remove_queued_task(self.tasks, release_task)
+            logger.info(
+                f"重设 [[operator:{name}]] 至空闲",
+                extra={
+                    "log_room": room,
+                    "log_agents": [name],
+                    "log_event": {"type": "operator-reset-idle"},
+                },
             )
-            if clue_res != 11:
-                self.clue_count = clue_res
-                logger.info(f"当前拥有线索数量为{self.clue_count}")
-        self.turn_on_room_detail(room)
-        # 如果是宿舍则全读取
-        if room.startswith("dorm"):
-            read_time_index = [
-                i
-                for i, obj in enumerate(self.op_data.plan[room])
-                if obj.agent == "Free" or obj.agent == "菲亚梅塔"
+        if getattr(self.task, "emergency_staffing", False) and isinstance(
+            self.emergency_state, dict
+        ):
+            targets = self.emergency_state.get("staffing_plan", {}).get(room, [])
+            confirmed = [
+                name if slots.get(index) == name else "Current"
+                for index, name in enumerate(targets)
             ]
-        while self.detect_product_complete():
-            logger.info("检测到产物收取提示")
-            self.sleep(1)
-        if room == "train":
-            length = len(self.op_data.plan.get(room, [None, None]))
-        else:
-            length = len(self.op_data.plan[room])
-        if length > 3:
-            while self.get_color((1800, 138))[0] > 51:
-                self.swipe(
-                    (self.recog.w * 0.8, self.recog.h * 0.5),
-                    (0, self.recog.h * 0.45),
-                    duration=500,
-                    interval=1,
+            self._emergency_sync_compensation({room: confirmed})
+        if room.startswith("dorm") and slots:
+            self._recovery_plan_dirty = True
+        pause = getattr(self, "_routine_drone_pauses", {}).get(room)
+        if pause is not None and observed:
+            roster = frozenset((index, name) for index, name in slots.items() if name)
+            if complete:
+                pause.observed_roster = roster
+                if not roster:
+                    pause.checked_roster = roster
+            elif pause.observed_roster is not None and roster - pause.observed_roster:
+                pause.observed_roster = roster.union(
+                    (index, name)
+                    for index, name in pause.observed_roster
+                    if index not in slots
                 )
-        name_x = (1288, 1869)
-        name_y = [(135, 326), (344, 535), (553, 744), (532, 723), (741, 932)]
-        name_p = [tuple(zip(name_x, y)) for y in name_y]
-        time_x = (1650, 1780)
-        time_y = [(270, 305), (480, 515), (690, 725), (668, 703), (877, 912)]
-        time_p = [tuple(zip(time_x, y)) for y in time_y]
-        mood_x = (1470, 1780)
-        mood_y = (219, 428, 637, 615, 823)
-        mood_y = [(y, y + 1) for y in mood_y]
-        mood_p = [tuple(zip(mood_x, y)) for y in mood_y]
-        result = []
-        swiped = False
-        for i in range(0, length):
-            if i >= 3 and not swiped:
-                while self.get_color((1800, 930))[0] > 51:
-                    self.swipe(
-                        (self.recog.w * 0.8, self.recog.h * 0.5),
-                        (0, -self.recog.h * 0.45),
-                        duration=500,
-                        interval=1,
-                    )
-                swiped = True
-            data = {}
-            if self.find("infra_no_operator", scope=name_p[i]):
-                _name = ""
-            else:
-                _name = self.read_screen(
-                    cropimg(self.recog.gray, name_p[i]), type="name"
-                )
-            _mood = 24
-            # 如果房间不为空
-            update_time = False
-            if _name != "":
-                if _name not in self.op_data.operators.keys() and _name in agent_list:
-                    self.op_data.add(Operator(_name, ""))
-
-                agent = self.op_data.operators[_name]
-                if (
-                    self.op_data.operators[_name].need_to_refresh(r=room)
-                    or (self.tasks and self.tasks[0].type == TaskTypes.SHIFT_ON)
-                    or i in read_time_index
-                ):
-                    _mood = self.read_accurate_mood(cropimg(self.recog.gray, mood_p[i]))
-                    update_time = True
-                else:
-                    _mood = self.op_data.operators[_name].current_mood()
-                high_no_time = self.op_data.update_detail(
-                    _name, _mood, room, i, update_time
-                )
-                data["depletion_rate"] = agent.depletion_rate
-                if high_no_time is not None and high_no_time not in read_time_index:
-                    logger.debug(
-                        f"检测到高效组休息时间数据不存在:{room},{high_no_time}"
-                    )
-                    read_time_index.append(high_no_time)
-            else:
-                _mood = -1
-            data["agent"] = _name
-            data["mood"] = _mood
-            if i in read_time_index and _name != "":
-                if _mood == 24 or room in ["meeting", "factory"] and not update_time:
-                    data["time"] = datetime.now()
-                else:
-                    logger.debug(f"开始记录时间:{room},{i}")
-                    data["time"] = self.double_read_time(
-                        time_p[i], use_digit_reader=True
-                    )
-                self.op_data.refresh_dorm_time(room, i, data)
-                logger.debug(f"停止记录时间:{str(data)}")
-            result.append(data)
-        for _operator in self.op_data.operators.keys():
-            if self.op_data.operators[
-                _operator
-            ].current_room == room and _operator not in [
-                res["agent"] for res in result
-            ]:
-                self.op_data.operators[_operator].current_room = ""
-                self.op_data.operators[_operator].current_index = -1
-                if (
-                    self.op_data.config.free_room
-                    and self.task is not None
-                    and self.task.type != TaskTypes.SHIFT_OFF
-                ):
-                    release_task = self.find_next_task(
-                        task_type=TaskTypes.RELEASE_DORM, meta_data=_operator
-                    )
-                    if release_task and self.task != release_task:
-                        self.tasks.remove(release_task)
-                logger.info(f"重设 {_operator} 至空闲")
-        return result
+        if not complete:
+            logger.warning("%s 名单识别未决，保留未确认驻员与床位缓存", room)
+            return
+        # 完整空房间同样产生成功观测；部分名单只更新已确认岗位。
+        observations = getattr(self.op_data, "room_observations", {})
+        observations[room] = observations.get(room, 0) + 1
+        self.op_data.room_observations = observations
+        if getattr(self, "defer_backup_plan_until_mood_read", False):
+            self._initial_verified_rooms = getattr(
+                self, "_initial_verified_rooms", set()
+            )
+            self._initial_verified_rooms.add(room)
+        self._observe_rescue_staffing_log(room, observed)
 
     def refresh_current_room(self, room, current_index=None):
         _current_room = self.op_data.get_current_room(room, current_index=current_index)
@@ -3564,35 +3206,86 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
         return _current_room
 
     def get_order_remaining_time(self):
-        error_count = 0
-        while (
-            self.find("factory_accelerate") is None
-            and self.find("bill_accelerate") is None
-        ):
-            if error_count > 5:
-                raise Exception("未成功进入无人机界面")
-            self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=0.5)
-            error_count += 1
+        if self.task.type == TaskTypes.RUN_ORDER and self.task.meta_data:
+            self._reach_run_order_trade_page(self.task.meta_data, order_list=True)
+        else:
+            self._wait_drone_interface()
         # 订单剩余时间
         execute_time = self.double_read_time(
-            (
-                (int(self.recog.w * 650 / 2496), int(self.recog.h * 660 / 1404)),
-                (int(self.recog.w * 815 / 2496), int(self.recog.h * 710 / 1404)),
-            ),
+            self._run_order_time_region(),
             use_digit_reader=True,
         )
         return round((execute_time - datetime.now()).total_seconds(), 1)
 
-    def current_room_changed(self, instance):
+    def _cancel_pending_shift_on(self, name):
+        """实际上岗只撤销本人的旧工作目标，保留宿舍迁移和其他人的动作。"""
+        locks_changed = False
+        for task in task_view(self.tasks, TaskScope.REPLAN):
+            if (
+                task is getattr(self, "task", None)
+                or task.type != TaskTypes.SHIFT_ON
+                or getattr(task, "group_shift_expected", {})
+                or not any(
+                    name in names
+                    for plan in (task.plan, getattr(task, "backup_shift_intent", {}))
+                    for room, names in plan.items()
+                    if not room.startswith("dorm")
+                )
+            ):
+                continue
+            if hasattr(task, "backup_shift_intent") and not getattr(
+                task, "backup_shift_active", False
+            ):
+                task.plan = copy.deepcopy(task.backup_shift_intent)
+                del task.backup_shift_intent
+                del task.backup_shift_conditions
+            task.plan = {
+                room: names
+                if room.startswith("dorm")
+                else ["Current" if agent == name else agent for agent in names]
+                for room, names in task.plan.items()
+                if room.startswith("dorm")
+                or any(agent not in (name, "Current") for agent in names)
+            }
+            locked = getattr(task, "product_shift_locked", False)
+            locks_changed |= locked
+            # 只剩清床动作时也移除，不能留下无人回班的旧清床任务。
+            if not any(
+                agent not in ("Current", "Free", "")
+                for names in task.plan.values()
+                for agent in names
+            ):
+                self.tasks[:] = [queued for queued in self.tasks if queued is not task]
+            elif locked:
+                slots = {
+                    (room, index)
+                    for room, names in task.plan.items()
+                    for index, agent in enumerate(names)
+                    if agent != "Current"
+                }
+                self._reserve_deferred_product_shift(task, slots)
+            logger.info(f"{name}已重新上岗，撤销其旧上班安排")
+        if locks_changed:
+            self._refresh_deferred_product_reservations()
+
+    def current_room_changed(self, instance, *, started_working=False):
+        if self._initial_mood_read_pending():
+            return
+        # 构造干员及副表演算也可能设置位置；仅实际登记对象的上岗使预约失效。
+        if self.op_data.operators.get(instance.name) is not instance:
+            return
+        if started_working:
+            self._cancel_pending_shift_on(instance.name)
         if not self.op_data.first_init:
             logger.info(f"{instance.name} 房间变动")
-            ref_rooms = (
-                instance.refresh_order_room[1]
-                if instance.refresh_order_room[1]
-                else list(self.op_data.run_order_rooms.keys())
-            )
-            for ref_room in ref_rooms:
-                self.refresh_run_order_time(ref_room)
+            if instance.refresh_order_room[0]:
+                ref_rooms = (
+                    instance.refresh_order_room[1]
+                    if instance.refresh_order_room[1]
+                    else list(self.op_data.run_order_rooms.keys())
+                )
+                for ref_room in ref_rooms:
+                    self.refresh_run_order_time(ref_room)
             if (
                 instance.name in self.op_data.operators
                 and self.op_data.operators[instance.name].refresh_drained
@@ -3601,6 +3294,7 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
 
     def refresh_drained_time(self):
         logger.debug("刷新用尽倒计时")
+        invalidate_replacement_checks(self)
         solved = []
         for agent in self.op_data.exhaust_agent:
             if agent in solved:
@@ -3609,14 +3303,15 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
             shift_off = self.find_next_task(
                 datetime.now() + timedelta(minutes=1),
                 task_type=TaskTypes.EXHAUST_OFF,
-                meta_data=agent,
+                operator_name=agent,
                 compare_type=">",
+                scope=TaskScope.REPLAN,
             )
             if shift_off:
                 logger.info(f"移除 {shift_off.meta_data} 用尽下班任务以刷新时间")
                 exhausts = shift_off.meta_data.split(",")
                 solved.extend(exhausts)
-                self.tasks.remove(shift_off)
+                remove_queued_task(self.tasks, shift_off)
                 for o in exhausts:
                     self.op_data.operators[o].time_stamp = None
                 self.task
@@ -3635,329 +3330,24 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
 
     def refresh_run_order_time(self, room):
         logger.debug("检测到插拔房间人员变动！")
-        limit = 15
-        if run_order_task := self.find_next_task(
-            datetime.now() + timedelta(minutes=limit),
-            task_type=TaskTypes.RUN_ORDER,
-            meta_data=room,
-            compare_type=">",
-        ):
-            logger.info(f"移除超过{limit}分钟的跑单任务以刷新时间")
-            self.tasks.remove(run_order_task)
-        run_order_task = self.find_next_task(
-            datetime.now() + timedelta(minutes=limit),
-            task_type=TaskTypes.RUN_ORDER,
-            meta_data=room,
-            compare_type="<",
-        )
-        if run_order_task and run_order_task.time > datetime.now():
-            task_time = datetime.now()
-            if len(self.tasks) > 0 and self.tasks[0].type != TaskTypes.FIAMMETTA:
-                task_time = self.tasks[0].time - timedelta(seconds=1)
-            logger.info(f"移除{limit}分钟以内的跑单任务以强X刷新时间")
-            self.tasks.remove(run_order_task)
-            logger.info("新增强X刷新跑单时间任务")
-            self.tasks.append(
-                (
-                    SchedulerTask(
-                        time=task_time,
-                        task_plan={},
-                        task_type=TaskTypes.REFRESH_TIME,
-                        meta_data=room,
-                    )
-                )
-            )
-
-    def agent_arrange_room(
-        self, new_plan, room, plan, skip_enter=False, get_time=False
-    ):
-        finished = False
-        choose_error = 0
-        checked = False
-        while not finished:
-            try:
-                error_count = 0
-                if not skip_enter:
-                    if room == "train" and self.find_next_task(
-                        task_type=TaskTypes.SKILL_UPGRADE
-                    ):
-                        if config.conf.assistant_follows_schedule:
-                            pass
-                        else:
-                            del plan[room]
-                            return new_plan
-                    self.enter_room(room)
-                self.turn_on_room_detail(room)
-                error_count = 0
-                if not checked:
-                    if (
-                        any(
-                            any(char in item for item in plan[room])
-                            for char in TRADE_ORDER_AGENTS
-                        )
-                        and not room.startswith("dormitory")
-                        and room != "train"
-                    ):
-                        new_plan[room] = self.refresh_current_room(room)
-                    if "菲亚梅塔" in plan[room] and len(plan[room]) == 2:
-                        new_plan[room] = self.refresh_current_room(room)
-                        working_room = self.op_data.operators[plan[room][0]].room
-                        new_plan[working_room] = self.op_data.get_current_room(
-                            working_room, True
-                        )
-                    if "Current" in plan[room] or "" in plan[room]:
-                        self.refresh_current_room(
-                            room,
-                            [
-                                index
-                                for index, value in enumerate(plan[room])
-                                if value == "Current"
-                            ],
-                        )
-                        _current_room = self.op_data.get_current_room(room, True)
-                        for current_idx, _name in enumerate(plan[room]):
-                            if _name == "Current":
-                                plan[room][current_idx] = (
-                                    _current_room[current_idx]
-                                    if _current_room[current_idx] != ""
-                                    else "Free"
-                                )
-                            if _name == "":
-                                plan[room][current_idx] = "Free"
-                    if (
-                        room in self.op_data.run_order_rooms
-                        and len(new_plan) == 0
-                        and self.task.type != TaskTypes.RUN_ORDER
-                    ):
-                        if plan[room] != self.op_data.get_current_room(room):
-                            self.refresh_run_order_time(room)
-                checked = True
-                current_room = self.op_data.get_current_room(room, True)
-                same = len(plan[room]) == len(current_room)
-                if same:
-                    for item1, item2 in zip(plan[room], current_room):
-                        if item1 != item2:
-                            same = False
-                if not same:
-                    # choose_error <= 0 选人如果失败则马上重新选过
-                    if (
-                        len(new_plan) == 1
-                        and config.conf.run_order_buffer_time > 0
-                        and choose_error <= 0
-                    ):
-                        remaining_time = self.get_order_remaining_time()
-                        if 0 < remaining_time < (config.conf.run_order_delay + 10) * 60:
-                            if config.conf.run_order_buffer_time > 0:
-                                self.task.time = (
-                                    datetime.now()
-                                    + timedelta(seconds=remaining_time)
-                                    - timedelta(minutes=config.conf.run_order_delay)
-                                )
-                                logger.info(f"订单倒计时 {remaining_time}秒")
-                                self.back()
-                                self.turn_on_room_detail(room)
-                        elif self.task.adjusted:
-                            self.back()
-                            self.turn_on_room_detail(room)
-                        else:
-                            logger.info("检测到漏单")
-                            send_message("检测到漏单！", level="WARNING")
-                            self.reset_room_time(room)
-                            raise Exception("检测到漏单！")
-                    if room == "train":
-                        if (
-                            config.conf.assistant_follows_schedule
-                            and self.find_next_task(task_type=TaskTypes.SKILL_UPGRADE)
-                            and len(plan[room]) > 1
-                        ):
-                            train_plan = list(plan[room])
-                            train_plan[1] = "Current"
-                            self.choose_train(train_plan, choose_error <= 0)
-                        else:
-                            self.choose_train(plan[room], choose_error <= 0)
-                    else:
-                        while self.find("confirm_blue") is None:
-                            if error_count > 3:
-                                raise Exception("未成功进入干员选择界面")
-                            self.ctap((self.recog.w * 0.82, self.recog.h * 0.2))
-                            error_count += 1
-                        self.choose_agent(plan[room], room, choose_error <= 0)
-                        self.tap_confirm(room, new_plan)
-                    read_time_index = []
-                    if get_time:
-                        read_time_index = self.op_data.get_refresh_index(
-                            room, plan[room]
-                        )
-                    if len(new_plan) > 1:
-                        self.op_data.operators["菲亚梅塔"].time_stamp = None
-                        self.op_data.operators[plan[room][0]].time_stamp = None
-                    current = self.get_agent_from_room(room, read_time_index)
-                    for idx, name in enumerate(plan[room]):
-                        if current[idx]["agent"] != name and name != "Free":
-                            if not (room == "train" and idx == 1):
-                                logger.error(
-                                    f"检测到的干员{current[idx]['agent']},需要安排的干员{name}"
-                                )
-                                raise Exception("检测到安排干员未成功")
-                else:
-                    logger.info(f"任务与当前房间相同，跳过安排{room}人员")
-                finished = True
-                skip_enter = False
-                # 如果完成则移除该任务
-                del plan[room]
-                # back to 基地主界面
-                if self.scene() in self.waiting_scene:
-                    if not self.waiting_solver():
-                        return
-            except MowerExit:
-                raise
-            except Exception as e:
-                save_exception(e)
-                logger.exception(e)
-                choose_error += 1
-                self.recog.update()
-                if "检测到漏单！" in str(e):
-                    return {}
-                if choose_error > 3:
-                    raise e
-                if "检测到安排干员未成功" in str(e):
-                    skip_enter = True
-                    continue
-                back_count = 0
-                while self.scene() != Scene.INFRA_MAIN:
-                    self.back(interval=0.5)
-                    back_count += 1
-                    if back_count > 3:
-                        raise e
+        for pending in task_view(self.tasks, TaskScope.REPLAN):
+            if pending.type != TaskTypes.RUN_ORDER or pending.meta_data != room:
                 continue
-        if len(new_plan) != 1:
-            self.back(0.5)
-        else:
-            if config.conf.run_order_buffer_time <= 0:
-                self.back(0.5)
-        return new_plan
-
-    def accept_order(self):
-        wait = 0
-        # 等待订单完成
-        while self.find("order_ready", scope=((450, 675), (600, 750))) is None:
-            if wait > 6:
-                break
-            self.recog.update()
-            self.sleep(0.5)
-            wait += 1
-        not_take = True
-        while self.find("order_ready", scope=((450, 675), (600, 750))) is not None:
-            if not_take:
-                self.recog.save_screencap("run_order")
-                self.order_reader.save(self.recog.img)
-                not_take = False
-            self.tap((self.recog.w * 0.25, self.recog.h * 0.25), interval=0.5)
-
-    def agent_arrange(self, plan: tp.BasePlan, get_time=False):
-        logger.info("基建：排班")
-        rooms = list(plan.keys())
-        new_plan = {}
-        # 优先替换工作站再替换宿舍
-        rooms.sort(
-            key=lambda x: (
-                x.startswith("dormitory_"),
-                int(x.split("_")[1]) if x.startswith("dormitory_") else 0,
-            )
-        )
-        for room in rooms:
-            new_plan = self.agent_arrange_room(new_plan, room, plan, get_time=get_time)
-        if len(new_plan) == 1 and room != "train":
-            if config.conf.run_order_buffer_time <= 0 or self.task.adjusted:
-                if self.task.adjusted:
-                    logger.info("检测到跑单已调整，强制使用无人机跑单")
-                logger.info("开始插拔")
-                self.drone(room, not_customize=True)
-            else:
-                # 葛朗台跑单模式
-                error_count = 0
-                while (
-                    self.find("factory_accelerate") is None
-                    and self.find("bill_accelerate") is None
-                ):
-                    if error_count > 5:
-                        raise Exception("未成功进入无人机界面")
-                    self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=0.5)
-                    error_count += 1
-                # 订单剩余时间
-                execute_time = self.double_read_time(
-                    (
-                        (
-                            int(self.recog.w * 650 / 2496),
-                            int(self.recog.h * 660 / 1404),
-                        ),
-                        (
-                            int(self.recog.w * 815 / 2496),
-                            int(self.recog.h * 710 / 1404),
-                        ),
-                    ),
-                    use_digit_reader=True,
+            if pending is self.task or any(
+                getattr(pending, field, False)
+                for field in (
+                    "run_order_original_roster",
+                    "run_order_restore_pending",
+                    "emergency_original_roster",
+                    "maintenance_replacement_run",
+                    "maintenance_advance_before_backup",
                 )
-                wait_time = round((execute_time - datetime.now()).total_seconds(), 1)
-                logger.debug(f"停止{wait_time}秒等待订单完成")
-                if 0 < wait_time < config.conf.run_order_delay * 60:
-                    logger.info(f"停止{wait_time}秒等待订单完成")
-                    self.sleep(wait_time)
-                    # 等待服务器交互
-                    if self.scene() in self.waiting_scene:
-                        if not self.waiting_solver():
-                            return
-                else:
-                    logger.info("检测到漏单")
-                    save_exception(Exception("检测到漏单"))
-                    send_message("检测到漏单！", level="WARNING")
-                self.accept_order()
-                if self.drone_room is None or (
-                    self.drone_room == room and room in self.op_data.run_order_rooms
-                ):
-                    drone_count = self.digit_reader.get_drone(self.recog.gray)
-                    logger.info(f"当前无人机数量为：{drone_count}")
-                    if drone_count >= config.conf.drone_count_limit:
-                        self.drone(
-                            room, not_return=True, not_customize=True, skip_enter=True
-                        )
-                if config.conf.run_order_buffer_time > 0:
-                    while self.find("bill_accelerate") is not None:
-                        self.back(interval=0.5)
-                else:
-                    self.back(interval=0.5)
-                    self.back(interval=0.5)
-            # 防止由于意外导致的死循环
-            run_order_room = next(iter(new_plan))
-            if any(
-                any(char in item for item in new_plan[run_order_room])
-                for char in TRADE_ORDER_AGENTS
             ):
-                new_plan[run_order_room] = [
-                    data.agent for data in self.op_data.plan[room]
-                ]
-            if config.conf.run_order_buffer_time > 0:
-                self.agent_arrange_room({}, run_order_room, new_plan, skip_enter=True)
-            else:
-                self.tasks.append(
-                    SchedulerTask(
-                        time=self.tasks[0].time,
-                        task_plan=new_plan,
-                        task_type=TaskTypes.RUN_ORDER,
-                    )
-                )
-                self.skip()
-        elif len(new_plan) > 1:
-            self.tasks.append(
-                SchedulerTask(
-                    time=self.tasks[0].time,
-                    task_plan=new_plan,
-                    task_type=TaskTypes.FIAMMETTA,
-                )
-            )
-            # 急速换班
-            self.skip()
-        logger.info("返回基建主界面")
+                return
+            remove_queued_task(self.tasks, pending)
+            self._queue_order_refresh(room)
+            logger.info("实际驻员变化，重新读取 %s 的跑单时间", room)
+            return
 
     def skip(self, task_names="All"):
         if task_names == "All":
@@ -3973,20 +3363,35 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
         return self.find_next_task(datetime.now() + timedelta(minutes=minute)) is None
 
     def reload(self):
+        """按生效排班表配置的源石碎片房间补货，不读取当前产物。"""
         error = False
-        for room in self.reload_room:
+        pending_targets = {}
+        for task in self.tasks:
+            pending_targets.update(getattr(task, "pending_product_targets", {}))
+            if task.type == TaskTypes.SWITCH_PRODUCT:
+                room, target = parse_product_task_meta(task.meta_data)
+                pending_targets[room] = target
+        for room, product in self.op_data.products.items():
+            if not room.startswith("room_") or product not in (
+                "orirock",
+                "orirock_device",
+            ):
+                continue
+            if room in pending_targets and pending_targets[room] != product:
+                logger.info(
+                    "%s正在等待切换产物，本轮不补充旧配方队列",
+                    self.translate_room(room),
+                )
+                continue
             try:
-                logger.info(f"开始搓玉补货:{room}")
                 self.enter_room(room)
-                self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=0.25)
-                self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=0.25)
-                self.tap((self.recog.w * 0.05, self.recog.h * 0.95), interval=0.25)
-                # 补货
-                self.tap((self.recog.w * 0.75, self.recog.h * 0.3), interval=0.5)
-                self.tap((self.recog.w * 0.75, self.recog.h * 0.9), interval=0.5)
-                if self.scene() in self.waiting_scene:
-                    if not self.waiting_solver():
-                        return
+                self._wait_drone_interface(
+                    interval=0.25, accelerate_template="manufacture_accelerate"
+                )
+                logger.info(
+                    f"开始搓玉补货:{room}（{MANUFACTURE_PRODUCTS[product].name}）"
+                )
+                self._fill_manufacture_queue(material_limited=True)
                 self.scene_graph_navigation(Scene.INFRA_MAIN)
             except MowerExit:
                 raise
@@ -4004,399 +3409,34 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
         if not error:
             self.reload_time = datetime.now()
 
-    @CFUNCTYPE(None, c_int, c_char_p, c_void_p)
-    def log_maa(msg, details, arg):
-        m = Message(msg)
-        d = json.loads(details.decode("utf-8"))
-        logger.debug(d)
-        logger.debug(m)
-        logger.debug(arg)
-        if "what" in d and d["what"] == "StageDrops":
-            global stage_drop
-            stage_drop["details"].append(d["details"]["drops"])
-            stage_drop["summary"] = d["details"]["stats"]
-
-        elif "what" in d and d["what"] == "RecruitTagsSelected":
-            global recruit_tags_selected
-            recruit_tags_selected["tags"].append(d["details"]["tags"])
-
-        elif "what" in d and d["what"] == "RecruitResult":
-            global recruit_results
-            temp_dict = {
-                "tags": d["details"]["tags"],
-                "level": d["details"]["level"],
-                "result": d["details"]["result"],
-            }
-            recruit_results["results"].append(temp_dict)
-
-        elif "what" in d and d["what"] == "RecruitSpecialTag":
-            global recruit_special_tags
-            recruit_special_tags["tags"].append(d["details"]["tags"])
-        # elif d.get("what") == "DepotInfo" and d["details"].get("done") is True:
-        #     logger.info(f"开始扫描仓库（MAA）")
-        #     process_itemlist(d)
-
-    def check_maa_connectivity(self, context: str) -> None:
-        device_id = self.device.client.device_id
-        logger.info(f"{context}测试Maa连接：{device_id}")
-        result = run_maa_connectivity_check(adb=device_id)
-        if result["status"] != "success":
-            raise RuntimeError(f"{context}Maa连接测试失败：{result['message']}")
-        logger.info(f"{context}Maa连接测试通过：{result['message']}")
-
-    def initialize_maa(self):
-        config.stop_maa.clear()
-        if is_maa_connectivity_check_enabled():
-            # 上一个 Assistant 即使已停止任务仍保持设备连接，会让
-            # 调用前检测变成“第二条 Maa 连接”并造成误报。仅在启用
-            # 自动检测时提前释放，关闭开关时保持原有连接生命周期。
-            if getattr(self, "MAA", None) is not None:
-                self.MAA = None
-            self.check_maa_connectivity("调用前")
-        conf = config.conf
-        path = pathlib.Path(conf.maa_path)
-        asst_path = os.path.dirname(path / "Python" / "asst")
-        if asst_path not in sys.path:
-            sys.path.append(asst_path)
-        global Message
-
-        try:
-            from asst.asst import Asst
-            from asst.utils import InstanceOptionType, Message
-
-            logger.info("Maa Python模块导入成功")
-        except Exception as e:
-            save_exception(e)
-            logger.exception(f"Maa Python模块导入失败：{str(e)}")
-            raise Exception("Maa Python模块导入失败")
-
-        try:
-            logger.debug("开始更新Maa活动关卡导航……")
-            ota_tasks_url = (
-                "https://api.maa.plus/MaaAssistantArknights/api/resource/tasks.json"
-            )
-            ota_tasks_path = path / "cache" / "resource" / "tasks.json"
-            ota_tasks_path.parent.mkdir(parents=True, exist_ok=True)
-            headers = {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36 Edg/133.0.0.0"
-            }
-            request = urllib.request.Request(url=ota_tasks_url, headers=headers)
-            with urllib.request.urlopen(request, timeout=60) as u:
-                res = u.read().decode("utf-8")
-            with open(ota_tasks_path, "w", encoding="utf-8") as f:
-                f.write(res)
-            logger.info("Maa活动关卡导航更新成功")
-        except Exception as e:
-            logger.error(f"Maa活动关卡导航更新失败：{str(e)}")
-            save_exception(e)
-
-        Asst.load(path=path, incremental_path=path / "cache")
-
-        self.MAA = Asst(callback=self.log_maa)
-        self.stages = []
-        self.MAA.set_instance_option(
-            InstanceOptionType.touch_type, conf.maa_touch_option
-        )
-        if self.MAA.connect(
-            conf.maa_adb_path, self.device.client.device_id, conf.maa_conn_preset
-        ):
-            logger.info("MAA 连接成功")
-        else:
-            logger.info("MAA 连接失败")
-            raise Exception("MAA 连接失败")
-
-    def rest_after_maa(self):
-        # 自动检测开启时，休眠期间也允许手动发起独立连通性测试；
-        # 关闭时则保留原逻辑，在休眠结束后才释放 Assistant。
-        release_maa_before_rest = is_maa_connectivity_check_enabled()
-        if release_maa_before_rest:
-            self.MAA = None
-        self.rest_until_next_task()
-        if not release_maa_before_rest:
-            self.MAA = None
-
-    def append_maa_task(self, type):
-        if type in ["StartUp", "Visit"]:
-            self.MAA.append_task(type)
-        elif type == "Fight":
-            conf = config.conf
-            server_weekday = get_server_weekday()
-            _plan = conf.maa_weekly_plan[server_weekday]
-            logger.info(f"现在服务器是{_plan.weekday}")
-            use_medicine = False
-            if conf.maa_expiring_medicine:
-                if conf.exipring_medicine_on_weekend:
-                    use_medicine = server_weekday >= 5
-                else:
-                    use_medicine = True
-            for stage in _plan.stage:
-                logger.info(f"添加关卡:{stage}")
-                self.MAA.append_task(
-                    "Fight",
-                    {
-                        # 空值表示上一次
-                        # 'stage': '',
-                        "stage": stage,
-                        "medicine": _plan.medicine,
-                        "stone": 999 if conf.maa_eat_stone else 0,
-                        "times": 999,
-                        "series": 0,
-                        "report_to_penguin": True,
-                        "client_type": "",
-                        "penguin_id": "",
-                        "DrGrandet": False,
-                        "server": "CN",
-                        "expiring_medicine": 999 if use_medicine else 0,
-                    },
-                )
-                self.stages.append(stage)
-        elif type == "Mall":
-            conf = config.conf
-            self.MAA.append_task(
-                "Mall",
-                {
-                    "shopping": True,
-                    "buy_first": conf.maa_mall_buy.split(","),
-                    "blacklist": conf.maa_mall_blacklist.split(","),
-                    "credit_fight": conf.maa_credit_fight
-                    and "" not in self.stages
-                    and self.credit_fight is None,
-                    "select_formation": conf.credit_fight.squad,
-                    "force_shopping_if_credit_full": conf.maa_mall_ignore_blacklist_when_full,
-                },
-            )
-        elif type == "Award":
-            self.MAA.append_task(
-                "Award",
-                {
-                    "award": True,
-                    "mail": config.conf.maa_mail,
-                    "recruit": config.conf.maa_recruit,
-                    "orundum": config.conf.maa_orundum,
-                    "mining": config.conf.maa_mining,
-                    "specialaccess": config.conf.maa_specialaccess,
-                },
-            )
-
-    def maa_stop(self, stop=True):
-        if stop:
-            self.MAA.stop()
-        logger.debug(stage_drop)
-        # 有掉落东西再发
-        if stage_drop["details"] and not self.drop_send:
-            send_message(
-                maa_template.render(stage_drop=stage_drop),
-                "Maa停止",
-            )
-            self.drop_send = True
-
-    def maa_plan_solver(self, tasks="All", one_time=False):
-        """清日常"""
-        try:
-            self.drop_send = False
-            conf = config.conf
-            if (
-                not one_time
-                and self.last_execution["maa"] is not None
-                and (
-                    delta := (
-                        timedelta(hours=conf.maa_gap)
-                        + self.last_execution["maa"]
-                        - datetime.now()
-                    )
-                )
-                > timedelta()
-            ):
-                logger.info(f"{format_time(delta.total_seconds())}后开始做日常任务")
-            else:
-                send_message("启动MAA")
-                self.back_to_index()
-                # 任务及参数请参考 docs/集成文档.md
-                self.initialize_maa()
-                if tasks == "All":
-                    tasks = ["StartUp", "Fight", "Mall", "Award"]
-                for maa_task in tasks:
-                    self.append_maa_task(maa_task)
-                self.MAA.start()
-                stop_time = None
-                if one_time:
-                    stop_time = datetime.now() + timedelta(minutes=5)
-                else:
-                    global stage_drop
-                    stage_drop = {"details": [], "summary": {}}
-
-                logger.info("MAA 启动")
-                hard_stop = False
-                while self.MAA.running():
-                    logger.info("MAA 运行中...")
-                    self.recog.update()
-                    self.recog.save_screencap(None)
-                    # 单次任务默认5分钟
-                    if one_time and stop_time < datetime.now():
-                        self.maa_stop()
-                        hard_stop = True
-                    # 5分钟之前就停止
-                    elif (
-                        not one_time
-                        and (self.tasks[0].time - datetime.now()).total_seconds() < 300
-                    ):
-                        self.maa_stop()
-                        hard_stop = True
-                    elif config.stop_maa.is_set():
-                        self.maa_stop()
-                        hard_stop = True
-                    else:
-                        self.sleep(5)
-                if hard_stop:
-                    hard_stop_msg = "Maa任务未完成，等待3分钟"
-                    logger.info(hard_stop_msg)
-                    send_message(hard_stop_msg)
-                    self.sleep(180)
-                    self.device.exit()
-                    if self.device.check_current_focus():
-                        self.recog.update()
-                elif not one_time:
-                    logger.info("记录MAA 本次执行时间")
-                    self.last_execution["maa"] = datetime.now()
-                    logger.info(self.last_execution["maa"])
-                    if "Mall" in tasks and self.credit_fight is None:
-                        self.credit_fight = get_server_weekday()
-                        logger.info("记录首次信用作战")
-                        self.maa_stop(False)
-                else:
-                    send_message("Maa单次任务停止")
-                    if (
-                        self.find_next_task(datetime.now() + timedelta(minutes=15))
-                        is None
-                    ):
-                        logger.debug(
-                            "Maa单次任务结束15分钟内没有其他任务，新增单次任务防止漏单"
-                        )
-                        self.tasks.insert(0, SchedulerTask(time=datetime.now()))
-            conf = config.conf
-            now_time = datetime.now().time()
-            try:
-                min_time = datetime.strptime(conf.maa_rg_sleep_min, "%H:%M").time()
-                max_time = datetime.strptime(conf.maa_rg_sleep_max, "%H:%M").time()
-                if max_time < min_time:
-                    rg_sleep = now_time > min_time or now_time < max_time
-                else:
-                    rg_sleep = min_time < now_time < max_time
-            except ValueError:
-                rg_sleep = False
-            if (conf.RG or conf.SSS or conf.RCL) and not rg_sleep:
-                logger.info("准备开始：肉鸽/保全/盐酸")
-                send_message("启动 肉鸽/保全/盐酸")
-                while True:
-                    self.MAA = None
-                    self.initialize_maa()
-                    self.recog.update()
-                    self.back_to_index()
-                    if conf.RG:
-                        self.MAA.append_task(
-                            "Roguelike",
-                            {
-                                "theme": conf.maa_rg_theme,
-                                "squad": conf.rogue.squad,
-                                "roles": conf.rogue.roles,
-                                "core_char": conf.rogue.core_char,
-                                "use_support": conf.rogue.use_support,
-                                "use_nonfriend_support": conf.rogue.use_nonfriend_support,
-                                "mode": conf.rogue.mode,
-                                "refresh_trader_with_dice": conf.rogue.refresh_trader_with_dice,
-                                "starts_count": 9999999,
-                                "investments_count": 9999999,
-                                "expected_collapsal_paradigms": conf.rogue.expected_collapsal_paradigms,
-                            },
-                        )
-                    elif conf.SSS:
-                        copilot = get_path("@app/sss.json")
-                        if (
-                            not copilot.is_file()
-                            or conf.sss.type not in [1, 2]
-                            or conf.sss.ec not in [1, 2, 3]
-                        ):
-                            raise Exception("保全派驻配置错误")
-                        if self.to_sss():
-                            raise Exception("保全派驻导航失败")
-                        self.MAA.append_task(
-                            "SSSCopilot",
-                            {"filename": str(copilot), "loop_times": 9999999},
-                        )
-                    elif conf.RCL:
-                        self.to_reclamation(conf.maa_rcl_theme, conf.rcl.mode)
-                        self.MAA.append_task(
-                            "Reclamation",
-                            {
-                                "theme": conf.maa_rcl_theme,
-                                "mode": conf.rcl.mode,
-                                "tools_to_craft": conf.rcl.tools_to_craft,
-                                "increment_mode": conf.rcl.increment_mode,
-                                "num_craft_batches": conf.rcl.num_craft_batches,
-                            },
-                        )
-                    logger.info("启动")
-                    self.MAA.start()
-                    maa_crash = True
-                    while self.MAA.running():
-                        csleep(5)
-                        logger.info("MAA 运行中...")
-                        self.recog.update()
-                        self.recog.save_screencap(None)
-                        if (
-                            self.tasks[0].time - datetime.now() < timedelta(seconds=30)
-                            or config.stop_maa.is_set()
-                        ):
-                            maa_crash = False
-                            self.maa_stop()
-                            break
-                    if maa_crash:
-                        self.device.exit()
-                        self.check_current_focus()
-                    else:
-                        break
-
-            elif not rg_sleep:
-                if conf.RA:
-                    self.back_to_index()
-                    ra_solver = ReclamationAlgorithm(self.device, self.recog)
-                    ra_solver.run(self.tasks[0].time - datetime.now())
-                elif conf.SF:
-                    self.back_to_index()
-                    sf_solver = SecretFront(self.device, self.recog)
-                    sf_solver.run(self.tasks[0].time - datetime.now())
-
-            self.rest_after_maa()
-        except MowerExit:
-            if self.MAA is not None:
-                self.maa_stop()
-                logger.info("停止maa")
-            raise
-        except Exception as e:
-            save_exception(e)
-            logger.exception(e)
-            self.MAA = None
-            self.device.exit()
-            send_message(str(e), "Maa调用出错！", level="ERROR")
-            remaining_time = (self.tasks[0].time - datetime.now()).total_seconds()
-            if remaining_time > 0:
-                logger.info(
-                    f"休息 {format_time(remaining_time)}，到{self.tasks[0].time.strftime('%H:%M:%S')}开始工作"
-                )
-                self._idle_sleep(remaining_time)
-            self.check_current_focus()
-
     def skland_plan_solver(self):
+        today = get_server_time().date()
+        solver = None
         try:
-            return SKLand().start()
+            solver = SKLand()
+            completed = solver.start()
         except MowerExit:
             raise
         except Exception as e:
-            save_exception(e)
-            logger.exception(f"森空岛签到失败:{e}")
-            send_message(f"森空岛签到失败: {e}", level="ERROR")
-        # 仅尝试一次 不再尝试
-        return (datetime.now() - timedelta(hours=4)).date()
+            secrets = getattr(solver, "_log_secrets", ()) if solver else ()
+            message = (
+                f"森空岛签到失败（{type(e).__name__}）："
+                f"{redact_signing_text(e, *secrets)}"
+            )
+            save_log(message, level="ERROR")
+            logger.error(
+                message,
+                extra={"log_group": "local-operation", "archive_screenshots": False},
+            )
+            send_message(message, subject="森空岛签到失败", level="ERROR")
+            completed = False
+        if completed is None:
+            return False
+        self.daily_skland_attempt = today
+        if completed:
+            self.daily_skland = today
+        save_current_state()
+        return completed
 
     def recruit_plan_solver(self):
         if self.last_execution[
@@ -4404,491 +3444,67 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
         ] is None or datetime.now() > self.last_execution["recruit"] + timedelta(
             hours=config.conf.recruit_gap
         ):
+            logger.info("开始定时公开招募", extra={"log_group": "recruitment"})
             RecruitSolver(self.device, self.recog).run()
 
             self.last_execution["recruit"] = datetime.now()
-            logger.info(f"下一次公开招募执行时间在{config.conf.recruit_gap}小时之后")
-
-    def mower_stage_plan(self) -> list[str]:
-        plan = config.conf.maa_weekly_plan[get_server_weekday()]
-        stages = []
-        for stage in plan.stage:
-            if not isinstance(stage, str):
-                continue
-            stage = stage.strip()
-            if not stage:
-                continue
-            stages.append(stage)
-        return stages
-
-    def mower_stage_ap_cost(self, stage_id: str) -> int | None:
-        stage_meta = next(
-            (item for item in stage_data_full if item.get("id") == stage_id),
-            None,
-        )
-        if stage_meta is None:
-            return self._ap_fallback_or_none()
-        ap_cost = stage_meta.get("apCost")
-        if not isinstance(ap_cost, int) or ap_cost <= 0:
-            return self._ap_fallback_or_none()
-        return ap_cost
-
-    def _ap_fallback_or_none(self) -> int | None:
-        from arknights_mower.utils.config import conf
-
-        fallback = conf.ap_fallback
-        if isinstance(fallback, int) and fallback > 0:
-            return fallback
-        return None
-
-    def clear_local_operation_followups(self):
-        existing_count = sum(
-            1 for task in self.tasks if task.meta_data == FOLLOWUP_TASK_META
-        )
-        self.tasks = [
-            task for task in self.tasks if task.meta_data != FOLLOWUP_TASK_META
-        ]
-        self.local_operation_followup_time = None
-        if existing_count:
             logger.info(
-                "clear local operation follow-up tasks | count=%s",
-                existing_count,
+                f"下一次公开招募执行时间在{config.conf.recruit_gap}小时之后",
+                extra={"log_group": "recruitment"},
             )
-
-    def upsert_local_operation_followup(self, run_at: datetime | None):
-        self.clear_local_operation_followups()
-        if run_at is None:
-            logger.info("skip local operation follow-up insert because run_at is empty")
-            return
-        self.tasks.append(SchedulerTask(time=run_at, meta_data=FOLLOWUP_TASK_META))
-        self.tasks.sort(key=lambda task: task.time)
-        self.local_operation_followup_time = run_at
-        logger.info(
-            "schedule local operation follow-up task | run_at=%s",
-            run_at.strftime("%Y-%m-%d %H:%M:%S"),
-        )
-
-    def get_local_operation_stage_target(
-        self,
-        stage: str,
-        simulated_current_ap: int | None,
-        threshold_control_failed: bool,
-        threshold: int,
-        maa_gap: float,
-    ):
-        ap_cost = self.mower_stage_ap_cost(stage)
-        projection = None
-        if threshold_control_failed:
-            target_total_runs = get_stage_drain_runs_total(
-                simulated_current_ap,
-                ap_cost,
-            )
-        else:
-            target_total_runs, projection = get_required_runs_total(
-                simulated_current_ap,
-                threshold,
-                maa_gap,
-                ap_cost,
-            )
-        return ap_cost, target_total_runs, projection
-
-    def run_local_operation_stage(
-        self,
-        stage: str,
-        next_task_time: datetime,
-        simulated_current_ap: int | None,
-        ap_cost: int | None,
-        target_total_runs: int | None,
-        mode: str,
-        threshold: int | None = None,
-    ):
-        remaining_runs = target_total_runs
-        executed_any = False
-
-        while True:
-            if next_task_time - datetime.now() < timedelta(minutes=5):
-                logger.info("skip local operation because time is not enough")
-                return {
-                    "simulated_current_ap": simulated_current_ap,
-                    "executed_any": executed_any,
-                    "should_break": True,
-                }
-            if remaining_runs is not None and remaining_runs <= 0:
-                logger.info(
-                    "local operation stage completed | stage=%s | mode=%s",
-                    stage,
-                    mode,
-                )
-                return {
-                    "simulated_current_ap": simulated_current_ap,
-                    "executed_any": executed_any,
-                    "should_break": False,
-                }
-
-            logger.info(
-                "start navigation before operation | stage=%s | mode=%s | simulated_current_ap=%s | ap_cost=%s | remaining_runs=%s",
-                stage,
-                mode,
-                simulated_current_ap,
-                ap_cost,
-                remaining_runs,
-            )
-            if not NavigationSolver(self.device, self.recog).run(stage):
-                logger.warning(f"navigation failed, skip stage: {stage}")
-                return {
-                    "simulated_current_ap": simulated_current_ap,
-                    "executed_any": executed_any,
-                    "should_break": False,
-                }
-
-            logger.info(
-                "navigation succeeded, start operation | stage=%s | mode=%s | target_total_runs=%s",
-                stage,
-                mode,
-                remaining_runs,
-            )
-            result = OperationSolver(self.device, self.recog).run(
-                next_task_time=next_task_time,
-                stage_id=stage,
-                target_total_runs=remaining_runs,
-                simulated_current_ap=simulated_current_ap,
-                ap_cost=ap_cost,
-                sanity_threshold=threshold,
-            )
-            logger.info(
-                "local operation stage result | stage=%s | mode=%s | result=%s",
-                stage,
-                mode,
-                result,
-            )
-
-            simulated_current_ap = (
-                simulated_current_ap
-                if result["simulated_current_ap"] is None
-                else result["simulated_current_ap"]
-            )
-            if result["executed_runs"] > 0:
-                executed_any = True
-            if result["sanity_drain"] or result["stopped_by_deadline"]:
-                logger.info(
-                    "stop local operation stage loop | stage=%s | mode=%s | sanity_drain=%s | stopped_by_deadline=%s",
-                    stage,
-                    mode,
-                    result["sanity_drain"],
-                    result["stopped_by_deadline"],
-                )
-                return {
-                    "simulated_current_ap": simulated_current_ap,
-                    "executed_any": executed_any,
-                    "should_break": True,
-                }
-            if remaining_runs is None:
-                return {
-                    "simulated_current_ap": simulated_current_ap,
-                    "executed_any": executed_any,
-                    "should_break": False,
-                }
-
-            next_remaining_runs = result["remaining_runs"]
-            if next_remaining_runs is None or next_remaining_runs <= 0:
-                return {
-                    "simulated_current_ap": simulated_current_ap,
-                    "executed_any": executed_any,
-                    "should_break": False,
-                }
-            if result["executed_runs"] <= 0:
-                logger.warning(
-                    "local operation stage made no progress, stop rerun loop | stage=%s | mode=%s | remaining_runs=%s",
-                    stage,
-                    mode,
-                    next_remaining_runs,
-                )
-                return {
-                    "simulated_current_ap": simulated_current_ap,
-                    "executed_any": executed_any,
-                    "should_break": False,
-                }
-
-            remaining_runs = next_remaining_runs
-            logger.info(
-                "local operation stage has remaining runs, rerun after renavigation | stage=%s | mode=%s | remaining_runs=%s | simulated_current_ap=%s",
-                stage,
-                mode,
-                remaining_runs,
-                simulated_current_ap,
-            )
-
-    def mower_plan_solver(self, one_time=False):
-        try:
-            conf = config.conf
-            followup_due = (
-                self.local_operation_followup_time is not None
-                and datetime.now() >= self.local_operation_followup_time
-            )
-            if followup_due:
-                self.local_operation_followup_time = None
-            logger.info(
-                "start mower_plan_solver | one_time=%s | followup_due=%s | last_execution=%s | current_tasks=%s",
-                one_time,
-                followup_due,
-                self.last_execution["maa"],
-                len(self.tasks),
-            )
-            if (
-                not one_time
-                and not followup_due
-                and self.last_execution["maa"] is not None
-                and (
-                    delta := (
-                        timedelta(hours=conf.maa_gap)
-                        + self.last_execution["maa"]
-                        - datetime.now()
-                    )
-                )
-                > timedelta()
-            ):
-                logger.info(
-                    f"{format_time(delta.total_seconds())} later start local daily tasks"
-                )
-            else:
-                stages = self.mower_stage_plan()
-                logger.info(f"local operation plan: {stages}")
-                next_task_time = (
-                    datetime.now() + timedelta(days=1)
-                    if one_time
-                    else self.tasks[0].time
-                )
-                logger.info(
-                    "local operation scheduling window | next_task_time=%s | one_time=%s",
-                    next_task_time.strftime("%Y-%m-%d %H:%M:%S"),
-                    one_time,
-                )
-
-                executed_any = False
-                threshold_control_failed = False
-                threshold_control_reason = ""
-                next_threshold_time = None
-                simulated_current_ap = None
-                threshold = 0
-
-                if stages:
-                    player_info = PlayerInfoClient()
-                    snapshot = player_info.get_first_available_snapshot()
-                    if snapshot is None:
-                        logger.warning(
-                            "failed to fetch skland player info, fallback to drain sanity"
-                        )
-                        threshold_control_failed = True
-                        threshold_control_reason = "missing_player_info"
-                    else:
-                        player_info.log_snapshot(snapshot)
-                        # Fetch SKLand AP once before operation starts; after this point
-                        # all AP changes are simulated locally by OperationSolver.
-                        simulated_current_ap = snapshot.current_ap
-                        threshold = max(
-                            0,
-                            int(
-                                getattr(
-                                    config.conf.maa_weekly_plan[get_server_weekday()],
-                                    "sanity_threshold",
-                                    0,
-                                )
-                                or 0
-                            ),
-                        )
-                        logger.info(
-                            "loaded local operation sanity context | skland_seed_ap=%s | threshold=%s | maa_gap=%s",
-                            simulated_current_ap,
-                            threshold,
-                            conf.maa_gap,
-                        )
-                        if threshold <= 0:
-                            logger.info(
-                                "disable threshold control because threshold <= 0, fallback to drain sanity mode"
-                            )
-                            threshold_control_failed = True
-                            threshold_control_reason = "threshold_non_positive"
-                        if any(
-                            self.mower_stage_ap_cost(stage) is None for stage in stages
-                        ):
-                            missing = [
-                                stage
-                                for stage in stages
-                                if self.mower_stage_ap_cost(stage) is None
-                            ]
-                            logger.error(
-                                f"关卡信息未找到，无法获取体力消耗: {missing}，"
-                                "请在「刷理智周计划」中设置 AP fallback（关卡体力消耗默认值）"
-                            )
-                            logger.warning(
-                                "stage apCost missing in weekly plan, disable threshold control and fallback to drain sanity"
-                            )
-                            threshold_control_failed = True
-                            threshold_control_reason = "missing_ap_cost"
-
-                if not stages:
-                    logger.info(
-                        "skip local operation because weekly plan has no stages"
-                    )
-                    self.clear_local_operation_followups()
-                else:
-                    mode = "fallback" if threshold_control_failed else "threshold"
-                    logger.info(
-                        "enter local operation stage loop | mode=%s | reason=%s",
-                        mode,
-                        threshold_control_reason or "",
-                    )
-                    self.back_to_index()
-                    if threshold_control_failed:
-                        self.clear_local_operation_followups()
-
-                    for stage in stages:
-                        if next_task_time - datetime.now() < timedelta(minutes=5):
-                            logger.info(
-                                "skip local operation because time is not enough"
-                            )
-                            break
-
-                        ap_cost, target_total_runs, projection = (
-                            self.get_local_operation_stage_target(
-                                stage,
-                                simulated_current_ap,
-                                threshold_control_failed,
-                                threshold,
-                                conf.maa_gap,
-                            )
-                        )
-
-                        if threshold_control_failed:
-                            logger.info(
-                                "local operation fallback evaluation | stage=%s | ap_cost=%s | simulated_current_ap=%s | target_total_runs=%s",
-                                stage,
-                                ap_cost,
-                                simulated_current_ap,
-                                target_total_runs,
-                            )
-                        else:
-                            logger.info(
-                                "local operation threshold evaluation | stage=%s | ap_cost=%s | simulated_current_ap=%s | threshold=%s | projection_minutes=%s | projected_ap=%s | excess_ap=%s | target_total_runs=%s",
-                                stage,
-                                ap_cost,
-                                simulated_current_ap,
-                                threshold,
-                                projection.projection_minutes,
-                                projection.projected_ap,
-                                projection.excess_ap,
-                                target_total_runs,
-                            )
-
-                        if (
-                            simulated_current_ap is not None
-                            and ap_cost is not None
-                            and simulated_current_ap < ap_cost
-                        ):
-                            logger.info(
-                                "skip stage because simulated ap is below stage cost | stage=%s | simulated_current_ap=%s | ap_cost=%s",
-                                stage,
-                                simulated_current_ap,
-                                ap_cost,
-                            )
-                            continue
-                        if target_total_runs is not None and target_total_runs <= 0:
-                            logger.info(
-                                "skip stage because target_total_runs is zero | stage=%s",
-                                stage,
-                            )
-                            continue
-
-                        stage_run_result = self.run_local_operation_stage(
-                            stage=stage,
-                            next_task_time=next_task_time,
-                            simulated_current_ap=simulated_current_ap,
-                            ap_cost=ap_cost,
-                            target_total_runs=target_total_runs,
-                            mode=mode,
-                            threshold=None if threshold_control_failed else threshold,
-                        )
-                        simulated_current_ap = stage_run_result["simulated_current_ap"]
-                        executed_any = executed_any or stage_run_result["executed_any"]
-                        if stage_run_result["should_break"]:
-                            break
-
-                    if (
-                        not threshold_control_failed
-                        and not one_time
-                        and simulated_current_ap is not None
-                    ):
-                        projection = build_sanity_projection(
-                            simulated_current_ap,
-                            threshold,
-                            conf.maa_gap,
-                        )
-                        next_threshold_time = compute_next_threshold_time(
-                            simulated_current_ap,
-                            threshold,
-                        )
-                        if projection.excess_ap > 0:
-                            next_threshold_time = max(
-                                datetime.now() + timedelta(minutes=1),
-                                next_threshold_time,
-                            )
-                        logger.info(
-                            "computed local operation follow-up time | simulated_current_ap=%s | threshold=%s | projection_minutes=%s | projected_ap=%s | excess_ap=%s | next_threshold_time=%s",
-                            simulated_current_ap,
-                            threshold,
-                            projection.projection_minutes,
-                            projection.projected_ap,
-                            projection.excess_ap,
-                            next_threshold_time.strftime("%Y-%m-%d %H:%M:%S")
-                            if next_threshold_time is not None
-                            else None,
-                        )
-                        self.upsert_local_operation_followup(next_threshold_time)
-
-                logger.info("run mission solver after local operation")
-                MissionSolver(self.device, self.recog).run()
-                if executed_any:
-                    self.last_execution["maa"] = datetime.now()
-                    logger.info(
-                        f"record local task execution time: {self.last_execution['maa']}"
-                    )
-                else:
-                    logger.info("local operation finished without executing any stage")
-
-            scheduling(self.tasks)
-            self.rest_until_next_task()
-        except MowerExit:
-            raise
-        except Exception as e:
-            save_exception(e)
-            logger.exception(e)
-            self.device.exit()
-            send_message(str(e), "mower local operation error", level="ERROR")
-            remaining_time = (self.tasks[0].time - datetime.now()).total_seconds()
-            if remaining_time > 0:
-                logger.info(
-                    f"休息 {format_time(remaining_time)}，到{self.tasks[0].time.strftime('%H:%M:%S')}开始工作"
-                )
-                self._idle_sleep(remaining_time)
-            self.check_current_focus()
 
     def mail_plan_solver(self):
         if config.conf.check_mail_enable:
-            MailSolver(self.device, self.recog).run()
+            return MailSolver(self.device, self.recog).run()
         return True
+
+    def event_sign_in_plan_solver(self):
+        if not config.conf.event_sign_in_enable:
+            if self.daily_event_sign_in_attempt is not None:
+                self.daily_event_sign_in_attempt = None
+                save_current_state()
+            return False
+        today = get_server_time().date()
+        if self.daily_event_sign_in >= today:
+            return False
+
+        from arknights_mower.solvers.event_sign_in import EventSignInSolver
+
+        completed = EventSignInSolver(self.device, self.recog).run()
+        self.daily_event_sign_in_attempt = today
+        if completed:
+            self.daily_event_sign_in = today
+        save_current_state()
+        return completed
 
     def report_plan_solver(self):
         if config.conf.report_enable:
             return ReportSolver(self.device, self.recog).run()
 
     def visit_friend_plan_solver(self):
-        if config.conf.visit_friend:
+        if config.conf.visit_friend_enable and config.conf.visit_friend_mode == "mower":
+            if self._clue_credit_enabled():
+                if config.stop_mower.is_set():
+                    raise MowerExit
+                solver = CreditSolver(self.device, self.recog)
+                visit_day = get_server_time().date()
+                try:
+                    return solver.run()
+                finally:
+                    # 只记录实际执行过的游戏日；保留原返回值、异常及重试行为。
+                    self.daily_visit_friend_attempt = visit_day
+                    try:
+                        save_current_state()
+                    except Exception:
+                        logger.exception(
+                            "保存访友尝试日期失败",
+                            extra={"log_group": "local-operation"},
+                        )
             return CreditSolver(self.device, self.recog).run()
 
     def sign_in_plan_solver(self):
         if not config.conf.sign_in.enable:
             return
-        # hot_update.update()
         try:
             import sign_in
 
@@ -4898,112 +3514,526 @@ class BaseSchedulerSolver(SceneGraphSolver, BaseMixin):
             raise
         except Exception as e:
             save_exception(e)
-            logger.exception(e)
+            logger.exception(e, extra={"log_group": "local-operation"})
             return True
 
+    @observed_activity("depot", "mower", stopped_exceptions=(MowerExit,))
     def 仓库扫描(self):
-        try:
-            cultivateDepotSolver().start()
-            DepotSolver(self.device, self.recog).run()
-            self._auto_schedule_mastery_after_scan()
-        except Exception as e:
-            save_exception(e)
-            logger.exception(f"先不运行 出bug了 : {e}")
+        from arknights_mower.utils.depot import restore_cached_inventory
+
+        parent = {"type": "depot-scan", "id": uuid4().hex}
+
+        def log_status(status, *, phase="updated"):
+            summary = f"仓库扫描 · {status}"
+            logger.info(
+                summary,
+                extra={
+                    "log_group": "depot-recognition",
+                    "log_event": {
+                        **parent,
+                        "phase": phase,
+                        "anchor": phase == "started",
+                        "summary": summary,
+                    },
+                    "log_parent": None,
+                },
+            )
+
+        def keep_cached_inventory():
+            observe_activity(self, "depot", "mower", "incomplete", reason="cloud_sync")
+            logger.warning(
+                "森空岛同步未成功，跳过本次仓库扫描",
+                extra={"log_group": "depot-recognition"},
+            )
+            restore_cached_inventory()
+            log_status("森空岛库存同步失败", phase="failed")
             return False
+
+        log_status("正在同步森空岛库存", phase="started")
+        try:
+            with log_parent_context(parent):
+                try:
+                    synchronized = cultivateDepotSolver().start(force_inventory=True)
+                except (MowerExit, DeviceRecoveryError, SharedADBError):
+                    raise
+                except Exception as error:
+                    logger.debug("森空岛库存同步异常（%s）", type(error).__name__)
+                    synchronized = False
+                if not synchronized:
+                    return keep_cached_inventory()
+                log_status("正在进入游戏内仓库")
+                scanner = DepotSolver(self.device, self.recog)
+                if not scanner.run(report_progress=log_status):
+                    observe_activity(
+                        self, "depot", "mower", "incomplete", reason="scan_unconfirmed"
+                    )
+                    log_status("扫描结果未确认", phase="failed")
+                    return False
+                item_count = len(scanner.结果字典)
+        except MowerExit:
+            log_status("已停止扫描", phase="stopped")
+            raise
+        except (DeviceRecoveryError, SharedADBError):
+            log_status("设备异常，扫描中断", phase="failed")
+            raise
+        except Exception as e:
+            observe_activity(self, "depot", "mower", "error", reason="exception")
+            save_exception(e)
+            logger.exception(
+                "仓库扫描失败：%s",
+                e,
+                extra={"log_group": "depot-recognition", "log_parent": parent},
+            )
+            log_status("扫描未完成", phase="failed")
+            return False
+        log_status(
+            f"已更新库存，识别 {item_count} 种物品"
+            if item_count
+            else "已更新库存，无需额外数量扫描",
+            phase="completed",
+        )
+        self._auto_schedule_mastery_after_scan()
+        observe_activity(self, "depot", "mower", "completed")
         return True
 
     def _auto_schedule_mastery_after_scan(self):
         try:
+            from arknights_mower.utils.mastery_db import retry_failed_plans
+
+            retried = retry_failed_plans()
+            if retried > 0:
+                logger.info(
+                    f"仓库扫描: 已重置 {retried} 个失败的专精计划为待执行",
+                    extra={"log_group": "growth-planning"},
+                )
+
             from arknights_mower.utils.mastery_recommendation import (
                 auto_schedule_mastery_tasks,
-                compute_workshop_config,
             )
 
             res = auto_schedule_mastery_tasks()
             logger.debug(
                 "仓库扫描: 专精调度完毕, "
                 f"scheduled={len(res.get('scheduled', []))}, "
-                f"skipped={len(res.get('skipped', []))}"
+                f"skipped={len(res.get('skipped', []))}",
+                extra={"log_group": "growth-planning"},
             )
 
-            new_settings = compute_workshop_config(
-                fodder_operators=config.conf.fodder_operators,
-                t5_operators=config.conf.t5_operators,
-                book_operators=config.conf.book_operators,
-            )
-            if new_settings is not None:
-                from arknights_mower.utils.config.conf import (
-                    RIICPart,
-                    WorkShopItem,
-                )
+            # 扫描确认材料后，复用单个开始任务的派发入口。
+            if config.conf.mastery_enabled:
+                self._dispatch_scan_start_tasks(res.get("scheduled", []))
 
-                ws_list = []
-                for s in new_settings:
-                    items = [WorkShopItem(**item) for item in s.get("items", [])]
-                    ws_list.append(
-                        RIICPart.WorkShopSetting(
-                            operator=s["operator"],
-                            enabled=s.get("enabled", True),
-                            items=items,
-                        )
-                    )
-                config.conf.workshop_settings = ws_list
-                config.save_conf()
-                logger.info("自动更新合成配置完成")
+            from arknights_mower.utils.workshop_automation import update_workshop_config
+
+            update_workshop_config()
         except Exception as e:
-            logger.exception(f"自动安排专精/合成配置失败: {e}")
+            logger.exception(
+                f"自动安排专精/合成配置失败: {e}",
+                extra={"log_group": "growth-planning", "archive_screenshots": False},
+            )
 
-    def _idle_sleep(self, remaining_time):
-        """任务之间真正的休眠——全工程里唯一维护 `sleeping` 状态的地方。
+    def _dispatch_scan_start_tasks(self, scheduled):
+        """训练室没有训练或专精任务时，仅派发首个材料就绪的待执行计划。
 
-        所有「等到下一个任务」的等待都必须经过这里，这样 /status 读到的
-        `sleeping` 永远和实际行为一致；以后新增休息路径也不可能再漏设标志。
-        用 try/finally 保证即使被 MowerExit（点停止）打断也能复位。
+        候选由 auto_schedule_mastery_tasks 核算，计划按 priority、id 选择。
+        已有安排中、训练中、待收取的计划或已观测的占用均阻止新开始任务；
+        跳过已观测保护不允许的干员，重复触发保留已排任务及时间。
+        材料等待计划仍优先于其他待执行计划。
         """
+        if not scheduled or not config.conf.mastery_enabled:
+            return
+        from arknights_mower.solvers.mastery_reader import (
+            _notify_protected,
+            _protected_trainee_matches,
+            _schedule_scan_start,
+        )
+        from arknights_mower.utils.mastery_db import (
+            get_all_plans,
+            get_material_waiting_plan,
+        )
+
+        plans = get_all_plans()  # 非终态，按 priority, id 排序
+        if any(
+            plan["status"] in ("arranging", "training", "waiting_collect")
+            for plan in plans
+        ):
+            return
+        room = getattr(self, "train_room_state", None)
+        if getattr(room, "state", None) in (
+            "training",
+            "waiting_collect",
+        ) and not getattr(room, "collected", False):
+            return
+        current = getattr(self, "task", None)
+        waiting_starts = {
+            str(task.mastery_mood_wait["plan_id"])
+            for task in getattr(self, "tasks", [])
+            if task.type == TaskTypes.SKILL_UPGRADE
+            and getattr(task, "execution_failure", None)
+            and getattr(task, "mastery_mood_wait", None)
+        }
+        waiting_starts.update(
+            str(task.plan_key)
+            for task in getattr(self, "tasks", [])
+            if task.type == TaskTypes.SKILL_UPGRADE
+            and getattr(task, "execution_failure", None)
+            and getattr(task, "mastery_trainee_wait", None)
+        )
+        if any(
+            task is not current
+            and task.type in (TaskTypes.SKILL_UPGRADE, TaskTypes.SWAP_SUPPORT)
+            and not (
+                task.type == TaskTypes.SKILL_UPGRADE
+                and getattr(task, "execution_failure", None)
+                and (
+                    getattr(task, "mastery_mood_wait", None)
+                    or getattr(task, "mastery_trainee_wait", None)
+                )
+            )
+            for task in getattr(self, "tasks", [])
+        ):
+            return
+
+        confirmed = {
+            (entry.get("char_id"), entry.get("skill_index")): entry
+            for entry in scheduled
+        }
+        waiting = get_material_waiting_plan(plans)
+        if waiting is not None:
+            plans = [waiting]
+        protection_notified = False
+        for plan in plans:
+            if plan["status"] != "idle" or str(plan["id"]) in waiting_starts:
+                continue
+            key = (plan["char_id"], plan["skill_index"])
+            entry = confirmed.get(key)
+            if entry is None:
+                continue
+            if getattr(
+                room, "protected", False
+            ) is True and not _protected_trainee_matches(plan, room):
+                if not protection_notified:
+                    _notify_protected(self, room)
+                    protection_notified = True
+                continue
+            step_level = entry.get("current_level", 0) + 1
+            _schedule_scan_start(self, plan, step_level=step_level)
+            logger.info(
+                "已为 1 个材料足够的空闲专精计划安排开始训练",
+                extra={"log_group": "growth-planning"},
+            )
+            return
+
+    def _sync_idle_device(self):
+        """接收空闲生命周期操作后设备控制持有的设备对象。"""
+        if control := getattr(self.device, "session_control", None):
+            device = control.start().unwrap()
+            self.device = device
+            self.recog.device = device
+
+    def _stop_after_round(self, body=""):
+        if not round_stop.finish_if_requested():
+            return
+        message = "本轮任务结束，已按要求停止"
+        logger.info(message)
+        try:
+            if body:
+                stopped_body = (
+                    f"<p>以下是停止前尚未执行的任务，重新启动前不会自动执行。</p>{body}"
+                )
+                send_message(stopped_body, message, body_is_html=True)
+            else:
+                send_message(message, message)
+        except Exception:
+            logger.exception("发送本轮结束停止通知失败")
+        raise MowerExit
+
+    def _idle_sleep(
+        self,
+        remaining_time,
+        allow_wakeup=True,
+        *,
+        round_end=False,
+        cancelled=None,
+        next_task_time=None,
+    ):
+        """等待任务并统一维护 `sleeping` 与连续场景观测边界。
+
+        普通等待响应调度器唤醒；维护等待响应停止或当前暂停的明确取消。
+        长时间等待开始前释放缓存画面和本地 OCR 模型。
+        成功恢复时清理标准画面帧、场景和计时；设备恢复失败时保留待完成的识别复位。
+        主循环成功恢复设备后完成复位；取消与错误始终复位 `sleeping`。
+        """
+        restoration_failures = (
+            self._roster_restoration_failures()
+            if allow_wakeup and remaining_time > 0
+            else None
+        )
+        emergency_checkpoint = (
+            self._emergency_continuation_checkpoint()
+            if allow_wakeup and remaining_time > 0
+            else None
+        )
+        release_idle_memory = remaining_time > _LONG_IDLE_SECONDS
         self.sleeping = True
         try:
-            self.sleep(remaining_time)
+            end_time = datetime.now() + timedelta(seconds=remaining_time)
+            while True:
+                if datetime.now() >= end_time:
+                    if next_task_time is None or automatic_long_tasks_enabled(
+                        config.conf
+                    ):
+                        break
+                    # 原大型任务时段已停用，继续等到队列中的任务到期。
+                    end_time = next_task_time
+                    next_task_time = None
+                    continue
+                if config.software_update_shutdown_requested():
+                    config.stop_mower.set()
+                    raise MowerExit
+                if cancelled is not None and cancelled():
+                    break
+                if round_end:
+                    self._stop_after_round()
+                refresh_resource_at_boundary()
+                if allow_wakeup and config.wake_scheduler.is_set():
+                    config.wake_scheduler.clear()
+                    break
+                if release_idle_memory and not config.stop_mower.is_set():
+                    self.recog.release_frame()
+                    rapidocr.release_idle_local_model()
+                    release_idle_memory = False
+                csleep(min(1, (end_time - datetime.now()).total_seconds()))
+            if config.software_update_shutdown_requested():
+                config.stop_mower.set()
+            if config.stop_mower.is_set():
+                raise MowerExit
+            if round_end:
+                self._stop_after_round()
+            self._idle_observation_pending = True
+            if restoration_failures is not None:
+                self._idle_roster_restoration_failures = restoration_failures
+            if emergency_checkpoint is not None:
+                self._idle_emergency_checkpoint = emergency_checkpoint
+            refresh_resource_at_boundary()
+            if allow_wakeup and config.maintenance_recheck.is_set():
+                # 先交回主循环检查维护，保留关闭标记和待恢复的观察责任。
+                config.wake_scheduler.clear()
+                return
+            if (
+                config.conf.close_simulator_when_idle
+                and self._simulator_closed_for_idle
+            ):
+                logger.info("休眠结束，启动自动关闭的模拟器")
+                if not restart_simulator(stop=False, start=True):
+                    raise ConnectionError("休眠结束后模拟器启动失败")
+                # 启动成功即结束本轮的主动启动，后续连接故障交由正常重连恢复。
+                self._simulator_closed_for_idle = False
+                self._sync_idle_device()
+                self.device.reconnect()
+            BaseSchedulerSolver._complete_idle_observation(self)
+        except MowerExit:
+            self.__dict__.pop("_idle_roster_restoration_failures", None)
+            self.__dict__.pop("_idle_emergency_checkpoint", None)
+            raise
         finally:
             self.sleeping = False
 
-    def rest_until_next_task(self):
-        """完成本轮任务后休息到 `tasks[0].time`，是调度器唯一的「任务间空闲」收尾。
+    def _complete_idle_observation(self):
+        """画面成功复位后，完成原有正常等待的补充观察责任。"""
+        self.recog.reset_after_external_control()
+        failures = self.__dict__.pop("_idle_roster_restoration_failures", None)
+        if failures is not None:
+            self._request_roster_restoration_observations(failures)
+        checkpoint = self.__dict__.pop("_idle_emergency_checkpoint", None)
+        if checkpoint is not None:
+            self._request_emergency_continuation_observation(checkpoint)
+        self._idle_observation_pending = False
+
+    def _refresh_workshop_inventory(self):
+        """Reconcile committed drops after external control and before idle sleep."""
+        from arknights_mower.utils.workshop_automation import (
+            refresh_workshop_after_inventory_change,
+        )
+
+        if (
+            not workshop_inventory_changed.is_set()
+            or battle_inventory_active.is_set()
+            or config.stop_mower.is_set()
+            or getattr(self, "MAA", None) is not None
+            or getattr(self, "op_data", None) is None
+            or any(
+                getattr(task, "emergency_staffing", False)
+                for task in task_view(self.tasks, TaskScope.DISPATCH, self.op_data)
+            )
+            or any(task.type == TaskTypes.WORKSHOP and task.plan for task in self.tasks)
+        ):
+            return
+        if not refresh_workshop_after_inventory_change():
+            return
+        if not self.find_next_task(datetime.now() + timedelta(minutes=5)):
+            self._read_missing_calculated_moods()
+            self._read_missing_workshop_moods()
+            try_workshop_tasks(self.op_data, self.tasks)
+            self._schedule_tasks()
+
+    def rest_until_next_task(self, *, window_observed_at=None):
+        """完成本轮任务后，休息到下个可派发任务或大型任务时段开始。
 
         发休息通知、累计任务计数、并真正睡到下个任务。
         maa_plan_solver / mower_plan_solver / __main__ 主循环此前各自复制了
         一份几乎相同的实现，其中两份漏掉了 `sleeping`，正是 /status 卡在
         working 的根因。现在全部收口到这里，只有 `_idle_sleep` 一个状态写入点。
         """
-        first = self.tasks[0]
-        remaining_time = (first.time - datetime.now()).total_seconds()
+        if config.maintenance_recheck.is_set():
+            first = self.find_next_task()
+            if first is None or first.time > datetime.now():
+                self._stop_after_round()
+            return
+        opening_before_cleanup = None
+        if config.conf.maa_rg_enable:
+            _, opening_before_cleanup = long_task_window(
+                config.conf, window_observed_at or datetime.now()
+            )
+        from arknights_mower.solvers.mastery_reader import (
+            discard_completed_mastery_tasks,
+        )
+
+        discard_completed_mastery_tasks(self)
+        from arknights_mower.solvers.growth import run_growth
+
+        run_growth(self)
+        self._refresh_workshop_inventory()
+        self._refresh_observed_recovery_tasks()
+        if any(getattr(task, "execution_failure", None) for task in self.tasks):
+            # 本轮末尾可能已有新观测，或刚完成最后一单；休眠前恢复派发责任。
+            self._resume_failed_tasks()
+            self._queue_missing_run_order_reads()
+            self._schedule_tasks()
+        self._schedule_maintenance_backup_check()
+        # 保留任务的原时间不代表当前可执行；休眠预算沿用关键任务避让顺序。
+        self._protect_priority_tasks()
+        first = self.find_next_task()
+        now = datetime.now()
+        if first is None or (
+            opening_before_cleanup is not None
+            and automatic_long_tasks_enabled(config.conf)
+            and opening_before_cleanup <= now
+        ):
+            self._stop_after_round()
+            return
+        wake_at = first.time
+        if config.conf.maa_rg_enable:
+            _, opening = long_task_window(config.conf, now)
+            if opening is not None:
+                wake_at = min(wake_at, opening)
+        remaining_time = (wake_at - now).total_seconds()
+        if remaining_time <= 0:
+            return
+        for pending in self.tasks:
+            if failure := getattr(pending, "execution_failure", None):
+                if failure.get("dependency", False):
+                    continue
+                logger.warning(
+                    "未完成任务暂停派发：原时间=%s，任务=%s，原因=%s",
+                    pending.time,
+                    pending.display_name,
+                    failure["reason"],
+                )
         self.handle_idle_action(remaining_time)
         timezone_offset = config.conf.timezone_offset
-        subject = (
-            f"休息 {format_time(remaining_time)}，到"
-            f"{first.time.strftime('%H:%M:%S')}开始工作"
-        )
-        context = f"下一次任务:{first.plan if len(first.plan) != 0 else '空任务' if first.type == '' else first.type}"
-        logger.info(context)
-        logger.info(subject)
         self.task_count += 1
         logger.info(f"第{self.task_count}次任务结束")
         body = task_template.render(
             tasks=[obj.format(timezone_offset) for obj in self.tasks],
             base_scheduler=self,
         )
+        self._stop_after_round(body)
+        window_opens_first = wake_at < first.time
+        presentation = (
+            {}
+            if window_opens_first
+            else build_task_presentation(first, getattr(self, "op_data", None))
+        )
+        forecast_now = datetime.now()
+        display_remaining = max(0, (wake_at - forecast_now).total_seconds())
+        next_time = wake_at.strftime(
+            "%m-%d %H:%M:%S" if wake_at.date() != forecast_now.date() else "%H:%M:%S"
+        )
+        header = f"休息 {format_wait_duration(display_remaining)}，至 {next_time}"
+        agents = []
+        if window_opens_first:
+            header += "，随后进入大型任务执行时段"
+        elif presentation["title"]:
+            header += f"，随后执行「{presentation['title']}」"
+        if (
+            not window_opens_first
+            and first.type == TaskTypes.EXHAUST_OFF
+            and not presentation["rooms"]
+            and isinstance(first.meta_data, str)
+            and first.meta_data
+        ):
+            agents = first.meta_data.split(",")
+            header += "，目标干员：" + "、".join(
+                f"[[operator:{name}]]" for name in agents
+            )
+        logger.info(
+            header
+            if window_opens_first
+            else format_task_log_message(presentation, header),
+            extra={
+                "log_agents": agents,
+                "log_task": {
+                    **presentation,
+                    "header": header,
+                    "wait_seconds": display_remaining,
+                },
+            },
+        )
         send_message(
             body,
-            f"休息 {format_time(remaining_time)}，到{first.format(timezone_offset).time.strftime('%H:%M:%S')}开始工作",
+            f"休息 {format_time(display_remaining)}，到{(wake_at + timedelta(hours=timezone_offset)).strftime('%H:%M:%S')}开始工作",
+            body_is_html=True,
         )
-        if remaining_time > 0:
-            self.recog.last_scene = None
-            self._idle_sleep(remaining_time)
-            self.check_current_focus()
+        remaining_time = max(0, (wake_at - datetime.now()).total_seconds())
+        if window_opens_first:
+            self._idle_sleep(remaining_time, round_end=True, next_task_time=first.time)
+        else:
+            self._idle_sleep(remaining_time, round_end=True)
+        if config.maintenance_recheck.is_set():
+            return
+        self.check_current_focus()
+
+    def _get_idle_action(self, remaining_time=0):
+        shared = (
+            getattr(getattr(config.conf, "device", None), "mumu_app_index", None)
+            is not None
+        )
+        if (
+            not shared
+            and config.conf.close_simulator_when_idle
+            and remaining_time > _LONG_IDLE_SECONDS
+        ):
+            return "close"
+        if config.conf.exit_game_when_idle and remaining_time > _LONG_IDLE_SECONDS:
+            return "exit"
+        if not shared and config.conf.return_home_when_idle:
+            return "home"
+        return "idle"
 
     def handle_idle_action(self, remaining_time=0):
-        if config.conf.close_simulator_when_idle and remaining_time > 300:
-            restart_simulator(start=False)
-        elif config.conf.exit_game_when_idle and remaining_time > 300:
+        if getattr(self, "_simulator_closed_for_idle", False):
+            return
+        action = self._get_idle_action(remaining_time)
+        if action == "close":
+            if restart_simulator(start=False):
+                self._simulator_closed_for_idle = True
+            else:
+                self._sync_idle_device()
+                logger.warning(
+                    "空闲关闭模拟器失败，继续等待；请检查所选实例和管理程序。"
+                )
+        elif action == "exit":
             self.device.exit()
-        elif config.conf.return_home_when_idle:
+        elif action == "home":
             self.device.return_home()

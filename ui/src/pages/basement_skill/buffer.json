@@ -20,7 +20,7 @@
   "ba_buffres": {
     "termId": "ba.buffres",
     "termName": "抵抗",
-    "description": "<$ba.stun>晕眩</>、<$ba.cold>寒冷</>、<$ba.frozen>冻结</>等异常状态的持续时间减半，<$ba.palsy>麻痹</>等效果每5秒流失1层（同名效果不叠加）",
+    "description": "<$ba.stun>晕眩</>、<$ba.cold>寒冷</>、<$ba.frozen>冻结</>、<$ba.fear>恐惧</>、<$ba.attract>诱导</>等异常状态的持续时间减半；<$ba.palsy>麻痹</>等状态每5秒流失1层（同名效果不叠加）",
     "buffer": []
   },
   "ba_invisible": {
@@ -383,6 +383,24 @@
     "description": "受到来自空中的物理和法术伤害降低相应比例（同名效果取最高）",
     "buffer": []
   },
+  "ba_sees": {
+    "termId": "ba.sees",
+    "termName": "S.E.E.S.",
+    "description": "包括结城理、埃癸斯、岳羽由加莉、虎狼丸",
+    "buffer": []
+  },
+  "ba_dt_rampage2": {
+    "termId": "ba.dt.rampage2",
+    "termName": "狂躁损伤·我方",
+    "description": "累计满时爆发（普通、精英敌人1000点、领袖2000点累计值），敌人攻击速度+20，但每秒受到逐渐提升的元素伤害（最多2110）。15秒冷却",
+    "buffer": []
+  },
+  "ba_nightmare": {
+    "termId": "ba.nightmare",
+    "termName": "噩梦",
+    "description": "无法行动，但受到相当于最大生命值40%的伤害时会惊醒；效果期间无法再次进入噩梦",
+    "buffer": []
+  },
   "cc_bd_A_1": {
     "termId": "cc.bd_A_1",
     "termName": "念力",
@@ -484,9 +502,10 @@
   "cc_bd_a1_a2": {
     "termId": "cc.bd_a1_a2",
     "termName": "梦境",
-    "description": "可影响<$cc.bd_a1><@cc.rem>感知信息</></>相关变量\n由以下干员的基建技能提供\n爱丽丝",
+    "description": "可影响<$cc.bd_a1><@cc.rem>感知信息</></>相关变量\n可影响<$cc.bd_morpheus_1><@cc.rem>去吧！卡尔顿们</></>相关技能\n由以下干员的基建技能提供\n爱丽丝",
     "buffer": [
-      "cc_bd_a1"
+      "cc_bd_a1",
+      "cc_bd_morpheus_1"
     ]
   },
   "cc_bd_a1_a3": {
@@ -496,6 +515,12 @@
     "buffer": [
       "cc_bd_a1"
     ]
+  },
+  "cc_bd_morpheus_1": {
+    "termId": "cc.bd_morpheus_1",
+    "termName": "去吧！卡尔顿们",
+    "description": "拥有该基建技能的干员\n莫菲丝",
+    "buffer": []
   },
   "cc_bd_costdrop": {
     "termId": "cc.bd.costdrop",
@@ -909,6 +934,12 @@
     "termId": "cc.bd_wang_2",
     "termName": "实地",
     "description": "由以下干员的基建技能提供\n望\n每有一间制造站，实地+1",
+    "buffer": []
+  },
+  "cc_tag_sees": {
+    "termId": "cc.tag.sees",
+    "termName": "S.E.E.S.",
+    "description": "包含以下干员\n结城理、埃癸斯、岳羽由加莉、虎狼丸",
     "buffer": []
   }
 }
