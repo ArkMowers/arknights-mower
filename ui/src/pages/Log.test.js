@@ -1126,7 +1126,7 @@ describe('log page', () => {
     }
   }
 
-  it('fits the default mobile screenshot height to the loaded frame and current pane width', async () => {
+  it('fits the mobile screenshot to the pane width and the height left above the log', async () => {
     state.mobile.value = true
     const { find } = mountWorkspace()
     const page = app._instance.setupState
@@ -1145,13 +1145,41 @@ describe('log page', () => {
     expect(screenshotHeight()).toBe('360px')
 
     pane.clientWidth = 360
+    pane.getBoundingClientRect = () => ({ top: 0, bottom: 1000, height: 1000 })
     await publishScreenshot('blob:http://portrait', 9 / 16)
     expect(screenshotHeight()).toBe('640px')
-    pane.clientWidth = 360
+    pane.getBoundingClientRect = () => ({ top: 0, bottom: 900, height: 900 })
+    page.apply_log_layout()
+    expect(screenshotHeight()).toBe('576px')
     pane.getBoundingClientRect = () => ({ top: 0, bottom: 220, height: 220 })
     await publishScreenshot('blob:http://landscape', 16 / 9)
-    expect(screenshotHeight()).toBe('203px')
+    expect(screenshotHeight()).toBe('90px')
     expect(page.layout_preference.screenshot_height).toBeNull()
+    expect(state.client.post).not.toHaveBeenCalled()
+  })
+
+  it.each([null, 132])('leaves room for mobile tasks with a saved height of %s', async (height) => {
+    state.mobile.value = true
+    state.mower.refs.task_list.value = [{ time: '2026-11-01T14:20:00', plan: {}, type: '跑单' }]
+    const { find } = mountWorkspace()
+    const page = app._instance.setupState
+    const pane = find((target) => target.props['aria-label'] === '运行日志')
+    const sizes = new Map()
+    pane.style.setProperty = (key, value) => sizes.set(key, value)
+    pane.style.removeProperty = (key) => sizes.delete(key)
+    pane.clientWidth = 742
+    pane.getBoundingClientRect = () => ({ top: 0, bottom: 538, height: 538 })
+    pane.querySelector = (selector) =>
+      selector === '.task-table-scroll'
+        ? { getBoundingClientRect: () => ({ top: parseInt(sizes.get('--log-sc-h'), 10) + 24 }) }
+        : null
+    page.layout_preference.task_height = height
+    await publishScreenshot('blob:http://latest', 16 / 9)
+    expect(sizes.get('--log-min-h')).toBe('179px')
+    // 538px - 179px 日志 - 90px 任务列表 - 两条 24px 分隔条。
+    expect(sizes.get('--log-sc-h')).toBe('221px')
+    expect(sizes.get('--log-task-h')).toBe(height === null ? undefined : '90px')
+    expect(page.layout_preference.task_height).toBe(height)
     expect(state.client.post).not.toHaveBeenCalled()
   })
 
@@ -2857,10 +2885,10 @@ describe('log page', () => {
   })
 
   it.each([
-    { mobile: false, width: 1000, shot: 90 },
-    { mobile: true, width: 360, shot: 640 }
+    { mobile: false, width: 1000 },
+    { mobile: true, width: 360 }
   ])('retains the panels in a short explicit single layout (mobile=$mobile)', (fixture) => {
-    const { mobile, width, shot } = fixture
+    const { mobile, width } = fixture
     state.mobile.value = mobile
     useGuiStore().runningLogLayout = 'custom:single:log,daily,tasks,screenshot'
     const sizes = new Map()
@@ -2881,7 +2909,7 @@ describe('log page', () => {
     }
     component.screenshot_aspect = mobile ? 360 / 640 : 16 / 9
     component.apply_log_layout()
-    expect(sizes.get('--log-sc-h')).toBe(`${shot}px`)
+    expect(sizes.get('--log-sc-h')).toBe('90px')
     expect(sizes.get('--log-task-h')).toBe('90px')
     expect(sizes.get('--log-min-h')).toBe('120px')
   })

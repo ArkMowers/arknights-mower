@@ -523,6 +523,11 @@ function stacked_screenshot_fit(container) {
   return width > 0 ? Math.round(width / screenshot_aspect) : 0
 }
 
+function fit_mobile_screenshot(fit, availableHeight) {
+  const taskHeight = task_table_visible.value ? PANE_MIN_HEIGHT + resizer_height.value : 0
+  return Math.min(fit, Math.max(PANE_MIN_HEIGHT, Math.floor(availableHeight - taskHeight)))
+}
+
 function clamp_stacked_screenshot(value, paneHeight, bottomReserve, fit) {
   const bounded = clampScreenshotHeight(
     value,
@@ -563,7 +568,7 @@ function apply_log_layout() {
       ? (mobile_screenshot_height ?? 270)
       : (layout_preference.screenshot_height ?? 270)
     const height = fitMobile
-      ? fit
+      ? fit_mobile_screenshot(fit, paneHeight - bottomReserve - fixedHeight)
       : clamp_stacked_screenshot(preferred, paneHeight, bottomReserve + fixedHeight, fit)
     screenshotTrack = height + resizer_height.value
     container.style.setProperty('--log-sc-h', `${height}px`)
@@ -2395,6 +2400,7 @@ async function db_delete(keys) {
 
 @keyframes reveal-log-queue {
   from {
+    min-height: 0;
     opacity: 0.72;
   }
 }
@@ -2552,6 +2558,7 @@ async function db_delete(keys) {
 
   .task-table-scroll {
     flex: 1 1 0;
+    min-height: 0;
     max-height: none;
   }
 
@@ -2683,18 +2690,18 @@ async function db_delete(keys) {
 }
 
 .task-table-scroll {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  min-height: 0;
+  min-height: 48px;
   max-height: var(--log-task-h, min(240px, 28vh));
   overflow: auto;
   scrollbar-width: thin;
 }
 
 .log-pane--single .task-table-scroll {
-  max-height: max(90px, var(--log-task-h, min(240px, 28vh)));
+  min-height: 90px;
 }
 
 /* 任务列表不预留滚动条空间；能悬停的设备只在悬停或键盘聚焦时显示滚动条。 */
@@ -2991,14 +2998,13 @@ async function db_delete(keys) {
   flex-basis: auto;
 }
 
+.home-container--mobile .task-table-scroll:has(~ .log.log-output--alternate) {
+  flex-shrink: 0;
+}
+
 .home-container:not(.home-container--mobile) :deep(.log-output__alternate) {
   overflow-y: auto;
   overscroll-behavior-y: contain;
-}
-
-.home-container:not(.home-container--mobile) .task-table-scroll:has(~ .log.log-output--alternate) {
-  flex-shrink: 1;
-  min-height: 48px;
 }
 
 .log-daily-toggle {
