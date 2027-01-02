@@ -1208,10 +1208,7 @@ class BaseSchedulerSolver(
                 self.tasks, self.__dict__.setdefault("waiting_group_shifts", [])
             )
             for task in self.tasks:
-                # 设备恢复后，已开始的组合日常按剩余步骤续办，不随普通排班过期。
-                if has_pending_roommate_readback(task) or (
-                    task.type == TaskTypes.DAILY and getattr(task, "manual_steps", None)
-                ):
+                if has_pending_roommate_readback(task):
                     preserved_ids.add(id(task))
                 if getattr(task, "run_order_restore_pending", False):
                     task.prepare_run_order_restoration()
@@ -1262,8 +1259,7 @@ class BaseSchedulerSolver(
                 and not getattr(t, "run_order_restore_pending", False)
                 and not getattr(t, "group_shift_expected", {})
                 and not getattr(t, "backup_shift_active", False)
-                and not getattr(t, "execution_failure", None)
-                and not getattr(t, "execution_retained", False)
+                and not t.retains_execution
                 and not getattr(t, "replacement_check", None)
                 and not getattr(t, "maintenance_preparation_pending", False)
                 and getattr(t, "maintenance_start", None) is None
@@ -1283,8 +1279,7 @@ class BaseSchedulerSolver(
                     or getattr(t, "run_order_restore_pending", False)
                     or getattr(t, "group_shift_expected", {})
                     or getattr(t, "backup_shift_active", False)
-                    or getattr(t, "execution_failure", None)
-                    or getattr(t, "execution_retained", False)
+                    or t.retains_execution
                     or getattr(t, "replacement_check", None)
                     or getattr(t, "maintenance_preparation_pending", False)
                     or getattr(t, "maintenance_start", None) is not None

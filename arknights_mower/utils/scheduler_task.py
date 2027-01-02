@@ -4306,11 +4306,13 @@ class SchedulerTask:
 
     @property
     def retains_execution(self):
-        """失败任务与重新准入的剩余执行均保留原对象、安排和时间。"""
+        """失败任务和中断后尚未完成的任务保留原对象、安排和时间。"""
         pending = getattr(self, "run_order_confirmation_pending", None)
         return bool(
             getattr(self, "execution_failure", None)
             or getattr(self, "execution_retained", False)
+            or self.type == TaskTypes.DAILY
+            and getattr(self, "manual_steps", None)
             or pending
             and pending["submitted"]
         )

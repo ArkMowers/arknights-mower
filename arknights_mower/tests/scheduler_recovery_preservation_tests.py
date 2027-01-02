@@ -258,9 +258,12 @@ def test_exact_fifteen_minute_boundary_does_not_rebuild_ordinary_queue(scheduler
     assert len(tasks) == 2
 
 
-@pytest.mark.parametrize("elapsed", [900, 901, 86401])
+@pytest.mark.parametrize(
+    ("elapsed", "order_in"),
+    [(900, None), (901, None), (86401, None), (901, 60), (901, 240)],
+)
 def test_device_recovery_resumes_only_unfinished_daily_steps(
-    scheduler, monkeypatch, elapsed
+    scheduler, monkeypatch, elapsed, order_in
 ):
     from arknights_mower.solvers import manual_tasks, mission, report
 
@@ -303,6 +306,34 @@ def test_device_recovery_resumes_only_unfinished_daily_steps(
     monkeypatch.setattr(scheduler.main, "csleep", Mock())
     clock.current = start + timedelta(seconds=elapsed)
     device = scheduler.main._resume_device_dispatch(solver, interrupted.value)
+    if order_in is not None:
+        due = clock.now() + timedelta(seconds=order_in)
+        order = SchedulerTask(
+            due,
+            {"room_1_1": ["Current", "Current", "但书"]},
+            TaskTypes.RUN_ORDER,
+            "room_1_1",
+        )
+        solver.op_data.run_order_rooms = {}
+        solver.tasks.append(order)
+        solver._arrange_with_shift_refresh_rules = Mock(return_value=True)
+        if order_in == 240:
+            # 先派发日常，由五分钟准入检查让出跑单窗口。
+            solver.run()
+            waiting = daily.execution_failure
+            assert daily.manual_dependencies == [(order.type, due)]
+            solver._resume_failed_tasks()
+            assert daily.execution_failure is waiting
+        else:
+            # 跑单即将到期，优先级调度先于日常准入检查。
+            solver._schedule_tasks()
+        assert solver.find_next_task() is order
+        assert daily.time == start and daily.manual_steps == ["领取任务奖励"]
+        clock.current = due + timedelta(seconds=1)
+        solver.run()
+        solver._arrange_with_shift_refresh_rules.assert_called_once()
+        assert order.time == due and all(task is not order for task in solver.tasks)
+        assert reward.return_value.run.call_count == 1
     solver.run()
 
     reader.return_value.run.assert_called_once_with()
