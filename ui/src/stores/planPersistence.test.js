@@ -117,6 +117,22 @@ describe('schedule save coalescing', () => {
     expect(axios.post).toHaveBeenCalledOnce()
   })
 
+  it.each([undefined, '', '  '])(
+    '冲突响应缺少可显示的提示时仍保留草稿并阻止覆盖 %s',
+    async (message) => {
+      const { normal } = setup()
+      axios.post.mockRejectedValueOnce(
+        Object.assign(new Error('409'), {
+          response: { status: 409, data: { error: 'plan_changed', message } }
+        })
+      )
+      await expect(normal.save_plan()).rejects.toThrow('本页修改未保存')
+      expect(normal.save_conflict).toBe('排班已在别处更新，本页修改未保存')
+      await expect(normal.save_plan()).rejects.toThrow(normal.save_conflict)
+      expect(axios.post).toHaveBeenCalledOnce()
+    }
+  )
+
   it('返回救急编辑器时等待上次保存，冲突后不重读或丢弃草稿', async () => {
     const { rescue } = setup()
     axios.get.mockResolvedValueOnce({

@@ -398,6 +398,18 @@ def test_actual_maa_yields_when_new_task_arrives_without_three_minute_sleep(
     assert solver.tasks == [task, later]
 
 
+def test_manual_deadline_observes_earlier_task_appended_during_dispatch(manual):
+    task, later = queue(manual, TaskTypes.STAGE_PLAN)
+    earlier = SchedulerTask(
+        task.time + timedelta(minutes=4), task_type=TaskTypes.SHIFT_ON
+    )
+    manual.solver.tasks.append(earlier)
+    assert manual.manual.run_manual_task(manual.solver, task) is False
+    manual.solver.mower_plan_solver.assert_not_called()
+    assert task.manual_dependencies == [(earlier.type, earlier.time)]
+    assert manual.solver.tasks == [task, later, earlier]
+
+
 def test_manual_deadline_excludes_self_and_does_not_move_with_clock(manual):
     task, later = queue(manual, TaskTypes.ROGUELIKE)
     manual.solver.tasks.remove(later)

@@ -436,7 +436,11 @@ const createPlanStore = (id, endpoint, rescue = false) =>
 
     function recordConflict(error) {
       if (error.response?.data?.error === 'plan_changed') {
-        save_conflict.value = error.response.data.message
+        const message = error.response.data.message
+        save_conflict.value =
+          typeof message === 'string' && message.trim()
+            ? message
+            : '排班已在别处更新，本页修改未保存'
         error.message = save_conflict.value
       }
     }

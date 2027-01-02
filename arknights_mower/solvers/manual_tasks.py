@@ -53,16 +53,20 @@ def _deadline_tasks(scheduler, current):
         yield pending
 
 
-def long_task_deadline_task(scheduler, limit):
-    current = getattr(scheduler, "task", None)
-    if getattr(current, "type", None) not in LONG_TASKS:
-        current = None
+def _earliest_deadline_task(scheduler, current, limit):
     pending = min(
         _deadline_tasks(scheduler, current),
         key=lambda task: task.time,
         default=None,
     )
     return pending if pending is not None and pending.time < limit else None
+
+
+def long_task_deadline_task(scheduler, limit):
+    current = getattr(scheduler, "task", None)
+    if getattr(current, "type", None) not in LONG_TASKS:
+        current = None
+    return _earliest_deadline_task(scheduler, current, limit)
 
 
 def long_task_deadline(scheduler, limit):
@@ -116,14 +120,9 @@ def run_long_task_if_dorm_pending(scheduler):
 def manual_task_deadline(scheduler):
     if not hasattr(scheduler.task, "manual_deadline"):
         scheduler.task.manual_deadline = datetime.now() + timedelta(hours=24)
-    if scheduler.task.type in LONG_TASKS:
-        return long_task_deadline(scheduler, scheduler.task.manual_deadline)
-    pending = next(_deadline_tasks(scheduler, scheduler.task), None)
-    return (
-        min(pending.time, scheduler.task.manual_deadline)
-        if pending
-        else scheduler.task.manual_deadline
-    )
+    limit = scheduler.task.manual_deadline
+    pending = _earliest_deadline_task(scheduler, scheduler.task, limit)
+    return pending.time if pending is not None else limit
 
 
 def manual_task_snapshot(scheduler, task):
