@@ -44,6 +44,12 @@ class StrategyError(Exception):
     pass
 
 
+# 登录流程里的单按钮确认框（如“获取网络配置失败，请重新登录”）会把界面送回登录页，
+# 再次登录后可能原样弹出。每次确认前按此表等待（秒）；超出表长则放弃本轮导航，
+# 避免无限重试登录服务器。总等待约 165 秒。
+LOGIN_CONFIRM_BACKOFF = (0, 0, 15, 30, 60, 60)
+
+
 class ObservationTimeout(RecognizeError):
     """本轮操作结果观察已达到调用方给定的截止时间。"""
 
@@ -178,6 +184,29 @@ class BaseSolver:
         if remaining <= 0:
             raise ObservationTimeout("操作结果观察已超时")
         return remaining
+
+    def pace_login_confirm(self, visit: int) -> None:
+        """限制同一次导航或登录中确认框的重试：先退避等待，超限后放弃本轮。
+
+        :param visit: 本次调用内第几次遇到确认框，从 1 开始。
+        """
+        if visit > len(LOGIN_CONFIRM_BACKOFF):
+            message = (
+                f"登录流程已连续 {visit - 1} 次遇到确认框，疑似获取网络配置失败，"
+                "本轮放弃重试登录"
+            )
+            send_message(
+                message,
+                subject="登录反复弹出确认框",
+                level="ERROR",
+                archive_screenshots=True,
+                screenshot_source=getattr(self, "device", None),
+            )
+            raise StrategyError(message)
+        wait = LOGIN_CONFIRM_BACKOFF[visit - 1]
+        if wait:
+            logger.warning(f"登录流程第 {visit} 次遇到确认框，等待 {wait} 秒后再确认")
+            self.sleep(wait)
 
     def sleep(self, interval: float = 1) -> None:
         """sleeping for a interval"""
@@ -598,6 +627,7 @@ class BaseSolver:
         """
         retry_times = config.MAX_RETRYTIME
         cancelled_login_attempts = 0
+        confirm_visits = 0
         while retry_times and not self.is_login():
             try:
                 if (scene := self.scene()) == Scene.LOGIN_CANCELLED:
@@ -662,6 +692,8 @@ class BaseSolver:
                 elif scene in self.waiting_scene:
                     self.waiting_solver()
                 elif scene == Scene.CONFIRM:
+                    confirm_visits += 1
+                    self.pace_login_confirm(confirm_visits)
                     self.tap((960, 740))
                 elif scene == Scene.LOGIN_CADPA_DETAIL:
                     self.back(2)

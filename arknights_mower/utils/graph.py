@@ -548,6 +548,7 @@ class SceneGraphSolver(BaseSolver):
 
         unknown_count = 0
         cancelled_login_attempts = 0
+        confirm_visits = 0
         access_record_dismissed = False
         while (current := self.scene()) != scene:
             if (
@@ -602,6 +603,10 @@ class SceneGraphSolver(BaseSolver):
 
             if stop_when is not None and stop_when(current):
                 return
+
+            if current == Scene.CONFIRM:
+                confirm_visits += 1
+                self.pace_login_confirm(confirm_visits)
 
             try:
                 sp = DG.shortest_path(current, scene)
