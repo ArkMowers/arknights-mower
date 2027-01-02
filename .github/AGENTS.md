@@ -13,6 +13,7 @@ Local contract for GitHub Actions under `.github/`. [mower-pre-push-checks](../.
 | [Prepare Release](workflows/prepare-release.yml) | Manual runs | Updates the selected branch, creates the tag and calls the release build |
 | [Release & Prerelease](workflows/release-build.yml) | Version tags, workflow calls | Validates the release commit, packages Windows, Linux, macOS and Android, then publishes the release |
 | [Upload PyPI](workflows/python-publish.yml) | Version tags | Publishes the Python package |
+| [重跑未分配 runner 的 macOS 检查](workflows/rerun-unacquired-macos.yml) | CI completes, a schedule, or a manual run | Reruns an unacquired macOS compatibility job |
 
 ## 2. Changing Workflows
 
@@ -20,7 +21,7 @@ Local contract for GitHub Actions under `.github/`. [mower-pre-push-checks](../.
 - **Documentation-only changes**: The `code` filter of the `changes` job excludes Markdown and images, so such changes run only the documentation check. Manual runs and pull requests reaching the 3,000-file API limit run every check.
 - **Python scope**: [ci_test_scope.py](../scripts/ci_test_scope.py) decides whether backend suites run and splits test files into shards; changes limited to `ui/src/` run only the frontend contract tests it lists. Each full regression shard uses two pytest-xdist workers and keeps each file together. The frontend-only subset runs in one process. Change the selector lists together with [their tests](../scripts/tests/ci_test_scope_tests.py).
 - **Comparison history**: The documentation check checks out the pull request head with full history, so the governance comparison uses the real common ancestor; keep both when editing it, as described in [policy comparison history](../scripts/README.md#policy-comparison-history).
-- **Focused tests**: [release_workflow_tests.py](../scripts/tests/release_workflow_tests.py) reads the format, prepare-release and release workflows, and [the governance regressions](../arknights_mower/tests/verify_governance_tests.py) read the documentation workflow. Run the affected file after editing a workflow; `actionlint` lints syntax in CI.
+- **Focused tests**: [release_workflow_tests.py](../scripts/tests/release_workflow_tests.py) reads the format, prepare-release and release workflows, [rerun_unacquired_macos_tests.py](../scripts/tests/rerun_unacquired_macos_tests.py) reads the macOS retry workflow, and [the governance regressions](../arknights_mower/tests/verify_governance_tests.py) read the documentation workflow. Run the affected file after editing a workflow; `actionlint` lints syntax in CI. Keep the retry workflow on the default branch.
 
 ## 3. Controlled Language
 

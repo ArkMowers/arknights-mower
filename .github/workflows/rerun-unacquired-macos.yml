@@ -1,0 +1,81 @@
+# GitHub can cancel a hosted macOS job after it waits for a runner without
+# ever assigning one. The compatibility tests never start, and the CI run fails.
+# This workflow reruns only that job, and only when the annotations prove the
+# runner was never acquired. Real test failures stay failed.
+#
+# workflow_run and schedule read this file from the default branch. A rerun
+# requested with GITHUB_TOKEN may not start another workflow_run, so the
+# schedule checks recent failed runs again.
+
+name: 重跑未分配 runner 的 macOS 检查
+
+on:
+  workflow_run:
+    workflows: ["代码格式检查与测试"]
+    types: [completed]
+  schedule:
+    - cron: "7,27,47 * * * *"
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 要检查的工作流运行 ID
+        required: true
+        type: string
+      dry_run:
+        description: 只判断是否重跑，不实际重跑
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: >-
+    ${{
+      github.event_name == 'schedule' && 'rerun-unacquired-macos-sweep'
+      || format('rerun-unacquired-macos-{0}', github.event.workflow_run.id || inputs.run_id)
+    }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Rerun unacquired macOS job
+    if: >-
+      ${{
+        github.event_name == 'schedule' ||
+        github.event_name == 'workflow_dispatch' ||
+        (github.event.workflow_run.conclusion == 'failure' &&
+         github.event.workflow_run.run_attempt < 5)
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # workflow_run and schedule check out the default branch. Never check out
+      # the triggering run's head commit.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rerun the macOS job if GitHub never assigned a runner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          SWEEP: ${{ github.event_name == 'schedule' }}
+        run: |
+          if [[ "$SWEEP" == "true" ]]; then
+            python3 scripts/rerun_unacquired_macos.py --sweep
+            exit 0
+          fi
+          args=(--run-id "$RUN_ID")
+          if [[ -n "$RUN_ATTEMPT" ]]; then
+            args+=(--attempt "$RUN_ATTEMPT")
+          fi
+          if [[ "$DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/rerun_unacquired_macos.py "${args[@]}"
