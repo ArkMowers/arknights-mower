@@ -90,6 +90,7 @@ class TestWindowPositionMemory(unittest.TestCase):
         self.user32.GetWindowRect.side_effect = self._get_window_rect
         self.user32.MonitorFromRect.return_value = MONITOR
         self.monitor_rect = (-1920, 0, 0, 1080)
+        self.work_rect: tuple[int, int, int, int] | None = None
         self.user32.GetMonitorInfoW.side_effect = self._get_monitor_info
 
         self.stack = ExitStack()
@@ -118,8 +119,11 @@ class TestWindowPositionMemory(unittest.TestCase):
         left, top, right, bottom = self.monitor_rect
         info.rcMonitor.left, info.rcMonitor.top = left, top
         info.rcMonitor.right, info.rcMonitor.bottom = right, bottom
-        info.rcWork.left, info.rcWork.top = left, top
-        info.rcWork.right, info.rcWork.bottom = right, bottom
+        work_left, work_top, work_right, work_bottom = (
+            self.work_rect or self.monitor_rect
+        )
+        info.rcWork.left, info.rcWork.top = work_left, work_top
+        info.rcWork.right, info.rcWork.bottom = work_right, work_bottom
         return True
 
     def install(self):
@@ -156,6 +160,35 @@ class TestWindowPositionMemory(unittest.TestCase):
         self.install()
 
         self.assertEqual(self.applied_geometry(), (100, 100, 1200, 800))
+
+    def test_rejects_position_with_title_bar_above_the_work_area(self):
+        # The frame still overlaps the monitor by 48 pixels, but the title bar
+        # is entirely above the screen, as after removing a monitor on top.
+        self.monitor_rect = (0, 0, 1920, 1080)
+        self.load.return_value = (200, -752)
+
+        self.install()
+
+        self.assertEqual(self.applied_geometry(), (100, 100, 1200, 800))
+
+    def test_rejects_position_hidden_behind_the_taskbar(self):
+        # The frame touches the monitor, but its title bar sits in the
+        # taskbar area excluded from the work area.
+        self.monitor_rect = (0, 0, 1920, 1080)
+        self.work_rect = (0, 0, 1920, 1032)
+        self.load.return_value = (200, 1032)
+
+        self.install()
+
+        self.assertEqual(self.applied_geometry(), (100, 100, 1200, 800))
+
+    def test_restores_partially_offscreen_position_with_draggable_title_bar(self):
+        self.monitor_rect = (0, 0, 1920, 1080)
+        self.load.return_value = (-600, 100)
+
+        self.install()
+
+        self.assertEqual(self.applied_geometry(), (-600, 100, 1200, 800))
 
     def test_centres_when_monitor_bounds_are_unavailable(self):
         self.load.return_value = (-1920, 100)
@@ -198,6 +231,21 @@ class TestWindowPositionMemory(unittest.TestCase):
         callback(HWND, 0x0082, 0, 0)
 
         self.save.assert_not_called()
+
+    def test_maximized_startup_restores_the_normal_rect_on_restore(self):
+        self.user32.IsZoomed.return_value = True
+
+        callback = self.install()
+        self.user32.PostMessageW.assert_not_called()
+
+        self.user32.IsZoomed.return_value = False
+        self.applied_rect = (0, 0, 1920, 1080)
+        callback(HWND, 0x0005, 0, 0)  # WM_SIZE, SIZE_RESTORED
+        self.user32.PostMessageW.assert_called_once_with(HWND, 0x8001, 0, 0)
+
+        self.applied_rect = (100, 100, 1300, 900)
+        callback(HWND, 0x8001, 0, 0)  # WM_APP + 1 restoring the normal rect
+        self.assertEqual(self.applied_geometry(), (100, 100, 1200, 800))
 
 
 if __name__ == "__main__":

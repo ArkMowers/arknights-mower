@@ -430,10 +430,10 @@ def _install_hook(
         """Top-left remembered from the last session, or None when unusable.
 
         The stored point is in physical desktop pixels and may be negative on
-        multi-monitor layouts. It is accepted only when the resulting outer
-        rect still overlaps a connected monitor enough to be grabbed, so a
-        removed display or a changed desktop falls back to the centred default
-        instead of opening the window off-screen.
+        multi-monitor layouts. It is accepted only when the draggable part of
+        the custom title bar still overlaps a connected monitor's work area,
+        so a removed display, a taskbar or a changed desktop falls back to the
+        centred default instead of opening the window out of reach.
         """
         try:
             from arknights_mower.utils.config.gui import load_window_position
@@ -445,23 +445,36 @@ def _install_hook(
         if saved is None:
             return None
         left, top = saved
-        candidate = _RECT(left, top, left + width, top + height)
-        monitor = user32.MonitorFromRect(
-            ctypes.byref(candidate), _MONITOR_DEFAULTTONULL
+        # Check the draggable title bar, not the whole frame: only that strip
+        # lets the user grab the window again. The work area excludes the
+        # taskbar, and the full title bar height must stay visible so the
+        # strip cannot sit above the screen while the frame below still shows.
+        titlebar = _RECT(
+            left + round(DESKTOP_WINDOW_SIDEBAR_CONTROL_WIDTH * scale),
+            top,
+            left + width - round(DESKTOP_WINDOW_CONTROLS_WIDTH * scale),
+            top + round(DESKTOP_WINDOW_TITLEBAR_HEIGHT * scale),
         )
+        monitor = user32.MonitorFromRect(ctypes.byref(titlebar), _MONITOR_DEFAULTTONULL)
         if not monitor:
             return None
         info = _MONITORINFO(cbSize=ctypes.sizeof(_MONITORINFO))
         if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
             return None
-        visible_width = min(candidate.right, info.rcMonitor.right) - max(
-            candidate.left, info.rcMonitor.left
+        visible_width = min(titlebar.right, info.rcWork.right) - max(
+            titlebar.left, info.rcWork.left
         )
-        visible_height = min(candidate.bottom, info.rcMonitor.bottom) - max(
-            candidate.top, info.rcMonitor.top
+        visible_height = min(titlebar.bottom, info.rcWork.bottom) - max(
+            titlebar.top, info.rcWork.top
         )
-        required_width = min(width, round(_MIN_RESTORED_VISIBLE_WIDTH * scale))
-        required_height = min(height, round(_MIN_RESTORED_VISIBLE_HEIGHT * scale))
+        required_width = min(
+            titlebar.right - titlebar.left,
+            round(_MIN_RESTORED_VISIBLE_WIDTH * scale),
+        )
+        required_height = min(
+            titlebar.bottom - titlebar.top,
+            round(_MIN_RESTORED_VISIBLE_HEIGHT * scale),
+        )
         if visible_width < required_width or visible_height < required_height:
             return None
         return left, top

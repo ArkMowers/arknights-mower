@@ -90,7 +90,7 @@ Native state is authoritative for button state and size persistence. Startup, cl
 
 Windows converts the primary work area to 96-DPI logical pixels using the DPI queried on the same thread before caching it. Window proportions therefore use the same units whether DPI awareness is enabled before or after the first probe. An unavailable work-area or DPI query does not replace the saved proportion.
 
-On Windows, the remembered normal position is the top-left corner of the outer window rectangle in physical desktop pixels. It is written when a move or resize loop ends and when the window closes; maximized and minimized states retain the last normal position. Startup restores it only when the outer rectangle still overlaps a connected monitor by at least 96 by 48 logical pixels scaled for the window DPI, capped at the window size; otherwise the window keeps its centred placement. Other backends do not restore a saved position.
+On Windows, the remembered normal position is the top-left corner of the outer window rectangle in physical desktop pixels. It is written when a move or resize loop ends and when the window closes; maximized and minimized states retain the last normal position. Startup restores it only when the draggable part of the custom title bar still overlaps a connected monitor's work area: the visible width must reach at least 96 logical pixels scaled for the window DPI and capped at the draggable width, and the full title bar height must be visible. Otherwise the window keeps its centred placement. Other backends do not restore a saved position.
 
 ## Instance GUI preference storage
 
