@@ -1259,8 +1259,7 @@ class BaseSchedulerSolver(
                 and not getattr(t, "run_order_restore_pending", False)
                 and not getattr(t, "group_shift_expected", {})
                 and not getattr(t, "backup_shift_active", False)
-                and not getattr(t, "execution_failure", None)
-                and not getattr(t, "execution_retained", False)
+                and not t.retains_execution
                 and not getattr(t, "replacement_check", None)
                 and not getattr(t, "maintenance_preparation_pending", False)
                 and getattr(t, "maintenance_start", None) is None
@@ -1280,8 +1279,7 @@ class BaseSchedulerSolver(
                     or getattr(t, "run_order_restore_pending", False)
                     or getattr(t, "group_shift_expected", {})
                     or getattr(t, "backup_shift_active", False)
-                    or getattr(t, "execution_failure", None)
-                    or getattr(t, "execution_retained", False)
+                    or t.retains_execution
                     or getattr(t, "replacement_check", None)
                     or getattr(t, "maintenance_preparation_pending", False)
                     or getattr(t, "maintenance_start", None) is not None
@@ -3457,7 +3455,7 @@ class BaseSchedulerSolver(
 
     def mail_plan_solver(self):
         if config.conf.check_mail_enable:
-            MailSolver(self.device, self.recog).run()
+            return MailSolver(self.device, self.recog).run()
         return True
 
     def event_sign_in_plan_solver(self):

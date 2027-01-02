@@ -67,6 +67,7 @@ describe('排班文件导入', () => {
       expect(saves.pauseAndDrain).toHaveBeenCalledBefore(adapter)
       expect(config.load_config).toHaveBeenCalledTimes(rescue ? 0 : 1)
       expect(plan.sub_plan).toBe('main')
+      expect(plan.load_plan).toHaveBeenCalledWith({ afterImport: true })
       expect(plan.load_plan).toHaveBeenCalledBefore(saves.resume)
       expect(message.success).toHaveBeenCalledOnce()
     }
@@ -104,18 +105,35 @@ describe('排班文件导入', () => {
     }
   })
 
-  it('保留后端的无效排班提示，重新读取失败时区分已经写入的排班', async () => {
-    const { plan, button, saves, adapter } = await setup()
-    const file = new File(['{}'], 'plan.json')
-    adapter.mockResolvedValueOnce({ data: '排班表导入失败：高级设置无效', status: 200 })
-    await button.importPlan(file)
-    expect(message.error).toHaveBeenCalledWith('排班表导入失败：高级设置无效')
+  it.each([false, true])(
+    '导入失败后恢复保存，写入成功但重读失败时保持暂停，救急 %s',
+    async (rescue) => {
+      const { plan, button, saves, adapter } = await setup(rescue)
+      const file = new File(['{}'], 'plan.json')
+      adapter.mockResolvedValueOnce({ data: '排班表导入失败：高级设置无效', status: 200 })
+      await button.importPlan(file)
+      expect(message.error).toHaveBeenCalledWith('排班表导入失败：高级设置无效')
+      expect(plan.load_plan).not.toHaveBeenCalled()
+      expect(saves.resume).toHaveBeenCalledOnce()
+      plan.load_plan.mockRejectedValueOnce(new Error())
+      await button.importPlan(file)
+      expect(message.error).toHaveBeenCalledWith(
+        '排班已导入，但页面未能加载新内容。自动保存已暂停，请刷新页面后再编辑。'
+      )
+      expect(message.success).not.toHaveBeenCalled()
+      expect(saves.resume).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('普通排班导入后高级设置读取失败，保留暂停', async () => {
+    const { plan, button, saves } = await setup()
+    config.load_config.mockRejectedValueOnce(new Error('读取失败'))
+    await button.importPlan(new File(['{}'], 'plan.json'))
     expect(plan.load_plan).not.toHaveBeenCalled()
-    plan.load_plan.mockRejectedValueOnce(new Error())
-    await button.importPlan(file)
-    expect(message.error).toHaveBeenCalledWith('排班已导入，但读取失败，请刷新页面')
-    expect(message.success).not.toHaveBeenCalled()
-    expect(saves.resume).toHaveBeenCalledTimes(2)
+    expect(saves.resume).not.toHaveBeenCalled()
+    expect(message.error).toHaveBeenCalledWith(
+      '排班已导入，但页面未能加载新内容。自动保存已暂停，请刷新页面后再编辑。'
+    )
   })
 
   it('导入前保存失败不上传，上传失败恢复自动保存并保留当前副表', async () => {

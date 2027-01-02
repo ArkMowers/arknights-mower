@@ -21,7 +21,7 @@ from arknights_mower.utils.scene_recovery import (
     check_scene_restart_available,
     claim_scene_restart,
 )
-from arknights_mower.utils.solver import BaseSolver
+from arknights_mower.utils.solver import BaseSolver, ObservationTimeout
 
 
 class _SceneGraph:
@@ -642,6 +642,7 @@ class SceneGraphSolver(BaseSolver):
                 continue
             except (
                 MowerExit,
+                ObservationTimeout,
                 DeviceRecoveryError,
                 SharedADBError,
                 SceneRecoveryExhausted,

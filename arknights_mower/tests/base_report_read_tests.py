@@ -20,11 +20,14 @@ sys.path.insert(0, str(ROOT))
 from arknights_mower.models import noto_sans  # noqa: E402
 from arknights_mower.solvers import report as report_module  # noqa: E402
 from arknights_mower.solvers.report import ReportSolver  # noqa: E402
+from arknights_mower.utils import solver as solver_module  # noqa: E402
 from arknights_mower.utils.csleep import MowerExit  # noqa: E402
 from arknights_mower.utils.csv_utils import parse_cell_num, read_dicts  # noqa: E402
+from arknights_mower.utils.device.adb_client.server import SharedADBError  # noqa: E402
 from arknights_mower.utils.device.recovery import DeviceRecoveryError  # noqa: E402
 from arknights_mower.utils.device.touch_backend import TouchFailure  # noqa: E402
-from arknights_mower.utils.recognize import Recognizer  # noqa: E402
+from arknights_mower.utils.graph import SceneGraphSolver  # noqa: E402
+from arknights_mower.utils.recognize import Recognizer, Scene  # noqa: E402
 
 RES = ROOT / "arknights_mower" / "resources"
 
@@ -55,7 +58,7 @@ def recording_solver(tmp_path, monkeypatch):
     return solver
 
 
-@pytest.fixture(params=[MowerExit, DeviceRecoveryError, TouchFailure])
+@pytest.fixture(params=[MowerExit, DeviceRecoveryError, TouchFailure, SharedADBError])
 def control_failure(request):
     if request.param is TouchFailure:
         return TouchFailure(
@@ -478,9 +481,7 @@ def test_storage_failure_is_retryable_without_panel_input_or_email(
     append = Mock(side_effect=PermissionError("report.csv is occupied"))
     with monkeypatch.context() as patch:
         patch.setattr("arknights_mower.utils.csv_utils.append_dated_row", append)
-        patch.setattr(
-            report_module.SceneGraphSolver, "run", lambda self: self.record_report()
-        )
+        patch.setattr(SceneGraphSolver, "run", lambda self: self.record_report())
 
         assert solver.run() is False
         assert solver._stored is False
@@ -496,14 +497,47 @@ def test_post_storage_error_does_not_unset_success(recording_solver, monkeypatch
     solver = recording_solver
     solver.report_res["赤金"] = 17
     solver.tap.side_effect = RuntimeError("report panel unavailable")
-    monkeypatch.setattr(
-        report_module.SceneGraphSolver, "run", lambda self: self.record_report()
-    )
+    monkeypatch.setattr(SceneGraphSolver, "run", lambda self: self.record_report())
 
     assert solver.run() is True
     assert solver._stored is True
     assert solver.has_record() is True
     assert ReportSolver.attempts == 0
+
+
+def test_report_timeout_after_tap_keeps_record_and_discards_old_frame(
+    tmp_path, monkeypatch, caplog
+):
+    elapsed = 0
+
+    def advance(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    def tap(point):
+        assert solver.has_record()
+        solver.recog.update.reset_mock()
+        advance(0.5)
+
+    solver = ReportSolver(Mock(), Mock())
+    solver.record_path = tmp_path / "report.csv"
+    solver.device.tap.side_effect = tap
+    solver.recog.get_scene.return_value = Scene.RIIC_REPORT
+    solver.report_res["赤金"] = 17
+    solver.crop_report = Mock()
+    monkeypatch.setattr(report_module, "send_message", Mock())
+    monkeypatch.setattr(solver_module, "time", Mock(monotonic=lambda: elapsed))
+    monkeypatch.setattr(solver_module, "csleep", advance)
+
+    with solver.observation_deadline(2.25):
+        assert solver.run() is True
+
+    solver.recog.update.assert_called_once()
+    solver.device.tap.assert_called_once()
+    report_module.send_message.assert_not_called()
+    assert len(read_dicts(solver.record_path, encoding="gbk")) == 1
+    assert ReportSolver.attempts == 0
+    assert "基报读取失败" not in caplog.text
 
 
 def test_run_propagates_control_failure_without_spending_attempt(
@@ -513,7 +547,7 @@ def test_run_propagates_control_failure_without_spending_attempt(
     solver.date = "2026-10-02"
     solver.has_record = lambda: False
     error = control_failure
-    monkeypatch.setattr(report_module.SceneGraphSolver, "run", Mock(side_effect=error))
+    monkeypatch.setattr(SceneGraphSolver, "run", Mock(side_effect=error))
 
     with pytest.raises(type(error)) as raised:
         solver.run()

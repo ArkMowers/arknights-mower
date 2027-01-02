@@ -16,8 +16,9 @@ callback = daily_checks.callback
 
 
 @pytest.mark.parametrize("entry", ["automatic", "manual"])
+@pytest.mark.parametrize("completed", [True, False])
 def test_mission_observation_is_a_round_check_for_both_real_entries(
-    local, monkeypatch, entry
+    local, monkeypatch, entry, completed
 ):
     from arknights_mower.solvers import local_operation_execution, manual_tasks, mission
     from arknights_mower.utils.scheduler_task import TaskTypes
@@ -29,6 +30,7 @@ def test_mission_observation_is_a_round_check_for_both_real_entries(
         seen.append(solver.display_observations["mission"]["outcome"])
         if entry == "automatic":
             assert solver.display_observations["stage-plan"]["outcome"] != "running"
+        return completed
 
     def factory(*args):
         return SimpleNamespace(run=run)
@@ -41,7 +43,24 @@ def test_mission_observation_is_a_round_check_for_both_real_entries(
     else:
         manual_tasks._run_single(solver, TaskTypes.MISSION)
     assert seen == ["running"]
-    assert solver.display_observations["mission"]["outcome"] == "checked"
+    assert solver.display_observations["mission"]["outcome"] == (
+        "checked" if completed else "incomplete"
+    )
+
+
+def test_mission_after_battle_yields_to_imminent_dispatch(local):
+    from arknights_mower.solvers import local_operation_execution
+
+    local.plan("1-7", ap=120)
+    owner = local.solver
+    due = datetime.now() + timedelta(seconds=10)
+    owner.tasks[0].time = due
+    owner.mower_plan_solver()
+    local_operation_execution.MissionSolver.assert_not_called()
+    assert owner.tasks[0].time == due
+    assert "mission" not in owner.display_observations
+    assert owner.display_observations["stage-plan"]["outcome"] == "checked"
+    owner.device.exit.assert_not_called()
 
 
 @pytest.mark.parametrize(

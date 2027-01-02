@@ -260,8 +260,10 @@ export const useConfigStore = defineStore('config', () => {
   const weeklyPlanError = shallowRef(null)
   const weeklyPlanSaving = ref(false)
   const weeklyPlanConflict = computed(() => weeklyPlanError.value?.response?.status === 409)
+  let normalPlan
   const config_save_error = computed(() => {
     const error = weeklyPlanError.value
+    if (!error && normalPlan?.save_failed) return '排班保存失败，请检查排班后重试'
     if (!error) return configPatchError.value
     return error.response?.data?.message || error.message || '周计划保存失败'
   })
@@ -1103,6 +1105,18 @@ export const useConfigStore = defineStore('config', () => {
     }
   }
 
+  function bind_plan_store(plan) {
+    normalPlan = plan
+    plan.set_advanced_settings_source(build_advanced_settings)
+    // 排班请求失败时暂存关联的配置。用户重试或继续编辑并保存成功后再补交。
+    watch(
+      () => plan.save_failed,
+      (failed) => {
+        if (!failed && !plan.save_conflict) save_config().catch(() => {})
+      }
+    )
+  }
+
   function save_config(deviceConfirmation = null) {
     // JSON traversal collects nested watchEffect dependencies before the promise.
     // Serialize the latest draft and revision
@@ -1111,60 +1125,85 @@ export const useConfigStore = defineStore('config', () => {
     configSaveRequest = configSaveRequest
       .catch(() => {})
       .then(async () => {
-        const submitted = configSnapshot(build_config())
-        const payload = configPatch(savedConfig ?? {}, submitted)
-        if (
-          deviceConfirmation &&
-          submitted.device?.last_serial === deviceConfirmation.serial &&
-          submitted.device?.game_package === deviceConfirmation.game_package
-        ) {
-          // Explicit preflight confirmation must survive an earlier autosave
-          // consuming the serial delta or an unchanged default package value.
-          payload.device = {
-            ...payload.device,
-            game_package: deviceConfirmation.game_package,
-            game_package_confirmed: true
+        if (normalPlan) {
+          // 换位和一键替换会同时改动排班与配置。冲突草稿的字段不能混入下次普通设置保存。
+          const fields = [...Object.keys(build_advanced_settings()), 'free_blacklist']
+          const draft = build_config()
+          if (
+            fields.some((key) => JSON.stringify(savedConfig?.[key]) !== JSON.stringify(draft[key]))
+          ) {
+            try {
+              return await normalPlan.with_plan_revision((revision) =>
+                sendConfig(deviceConfirmation, revision)
+              )
+            } catch (error) {
+              if (!normalPlan.save_conflict && !normalPlan.save_failed) throw error
+              return sendConfig(deviceConfirmation, undefined, fields)
+            }
           }
         }
-        if (!Object.keys(payload).length) return
-        if ('workshop_manual_settings' in payload) {
-          payload.workshop_manual_settings_revision = workshop_manual_settings_revision.value
-        }
-        if (
-          ['maa_stage_inventory_enable', 'maa_stage_limit_rules', 'maa_stage_ratio_rules'].some(
-            (key) => key in payload
-          )
-        ) {
-          // Inventory edits belong to the plan shown when this draft is saved.
-          payload.maa_weekly_plan_active = submitted.maa_weekly_plan_active
-          if ('maa_stage_ratio_rules' in payload && weeklyBindingRevision) {
-            payload.maa_stage_binding_revision = weeklyBindingRevision
-          }
-        }
-        config_saving.value = true
-        try {
-          const response = await axios.patch(`${import.meta.env.VITE_HTTP_URL}/conf`, payload)
-          savedConfig = submitted
-          applyDeviceResponse(response.data, submitted)
-          apply_workshop_response(response.data, payload.workshop_manual_settings)
-          savedConfig.workshop_manual_settings_revision = workshop_manual_settings_revision.value
-          if (payload.workshop_manual_settings && response.data.workshop_manual_settings) {
-            savedConfig.workshop_manual_settings = configSnapshot(
-              response.data.workshop_manual_settings
-            )
-          }
-          configPatchError.value = ''
-          return response
-        } catch (error) {
-          const detail = error.response?.data?.message || error.response?.data?.error
-          configPatchError.value =
-            typeof detail === 'string' ? detail : error.message || '配置保存失败'
-          throw error
-        } finally {
-          config_saving.value = false
-        }
+        return sendConfig(deviceConfirmation)
       })
     return configSaveRequest
+  }
+
+  async function sendConfig(deviceConfirmation, revision, excluded = []) {
+    const submitted = configSnapshot(build_config())
+    for (const key of excluded) submitted[key] = savedConfig?.[key]
+    const payload = configPatch(savedConfig ?? {}, submitted)
+    if (
+      deviceConfirmation &&
+      submitted.device?.last_serial === deviceConfirmation.serial &&
+      submitted.device?.game_package === deviceConfirmation.game_package
+    ) {
+      // Explicit preflight confirmation must survive an earlier autosave
+      // consuming the serial delta or an unchanged default package value.
+      payload.device = {
+        ...payload.device,
+        game_package: deviceConfirmation.game_package,
+        game_package_confirmed: true
+      }
+    }
+    if (!Object.keys(payload).length) return
+    if ('workshop_manual_settings' in payload) {
+      payload.workshop_manual_settings_revision = workshop_manual_settings_revision.value
+    }
+    if (
+      ['maa_stage_inventory_enable', 'maa_stage_limit_rules', 'maa_stage_ratio_rules'].some(
+        (key) => key in payload
+      )
+    ) {
+      // Inventory edits belong to the plan shown when this draft is saved.
+      payload.maa_weekly_plan_active = submitted.maa_weekly_plan_active
+      if ('maa_stage_ratio_rules' in payload && weeklyBindingRevision) {
+        payload.maa_stage_binding_revision = weeklyBindingRevision
+      }
+    }
+    config_saving.value = true
+    try {
+      const url = `${import.meta.env.VITE_HTTP_URL}/conf`
+      const response = revision
+        ? await axios.patch(url, payload, { params: { plan_revision: revision } })
+        : await axios.patch(url, payload)
+      savedConfig = submitted
+      applyDeviceResponse(response.data, submitted)
+      apply_workshop_response(response.data, payload.workshop_manual_settings)
+      savedConfig.workshop_manual_settings_revision = workshop_manual_settings_revision.value
+      if (payload.workshop_manual_settings && response.data.workshop_manual_settings) {
+        savedConfig.workshop_manual_settings = configSnapshot(
+          response.data.workshop_manual_settings
+        )
+      }
+      configPatchError.value = ''
+      return response
+    } catch (error) {
+      if (error.response?.data?.error === 'plan_changed') throw error
+      const detail = error.response?.data?.message || error.response?.data?.error
+      configPatchError.value = typeof detail === 'string' ? detail : error.message || '配置保存失败'
+      throw error
+    } finally {
+      config_saving.value = false
+    }
   }
 
   function save_web_access({ port, token }) {
@@ -1194,6 +1233,9 @@ export const useConfigStore = defineStore('config', () => {
   }
 
   function retry_config_save() {
+    if (!weeklyPlanError.value && normalPlan?.save_failed) {
+      return normalPlan.save_plan().then(flush_config_saves)
+    }
     return weeklyPlanError.value ? flushWeeklyPlanSaves({ retryFailed: true }) : save_config()
   }
 
@@ -1246,6 +1288,7 @@ export const useConfigStore = defineStore('config', () => {
     retry_config_save,
     autosave_paused,
     flush_config_saves,
+    bind_plan_store,
     adb,
     load_config,
     save_config,

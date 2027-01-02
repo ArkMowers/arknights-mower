@@ -258,6 +258,132 @@ def test_exact_fifteen_minute_boundary_does_not_rebuild_ordinary_queue(scheduler
     assert len(tasks) == 2
 
 
+@pytest.mark.parametrize(
+    ("elapsed", "order_in"),
+    [(900, None), (901, None), (86401, None), (901, 60), (901, 240)],
+)
+def test_device_recovery_resumes_only_unfinished_daily_steps(
+    scheduler, monkeypatch, elapsed, order_in
+):
+    from arknights_mower.solvers import manual_tasks, mission, report
+
+    solver, clock = scheduler.solver, scheduler.clock
+    monkeypatch.setattr(manual_tasks, "datetime", clock)
+    monkeypatch.setattr(
+        config,
+        "conf",
+        config.Conf(
+            report_enable=True,
+            visit_friend_enable=False,
+            skland_enable=False,
+            check_mail_enable=False,
+            recruit_enable=False,
+            maa_mall_enable=False,
+            maa_credit_fight=False,
+            stage_plan_enable=False,
+        ),
+    )
+    start = clock.now() - timedelta(seconds=1)
+    daily = SchedulerTask(start, task_type=TaskTypes.DAILY)
+    later = SchedulerTask(
+        start + timedelta(seconds=elapsed, hours=1), task_type=TaskTypes.SHIFT_ON
+    )
+    solver.tasks = [daily, later]
+    reader, reward = Mock(), Mock()
+    monkeypatch.setattr(report, "ReportSolver", reader)
+    monkeypatch.setattr(mission, "MissionSolver", reward)
+    reward.return_value.run.side_effect = [
+        recovery.DeviceRecoveryError("offline"),
+        True,
+    ]
+
+    with pytest.raises(recovery.DeviceRecoveryError) as interrupted:
+        solver.run()
+    assert daily.manual_steps == ["领取任务奖励"]
+
+    control = Mock(shutdown_requested=False)
+    monkeypatch.setattr(scheduler.main, "device_control", control)
+    monkeypatch.setattr(scheduler.main, "csleep", Mock())
+    clock.current = start + timedelta(seconds=elapsed)
+    device = scheduler.main._resume_device_dispatch(solver, interrupted.value)
+    if order_in is not None:
+        due = clock.now() + timedelta(seconds=order_in)
+        order = SchedulerTask(
+            due,
+            {"room_1_1": ["Current", "Current", "但书"]},
+            TaskTypes.RUN_ORDER,
+            "room_1_1",
+        )
+        solver.op_data.run_order_rooms = {}
+        solver.tasks.append(order)
+        solver._arrange_with_shift_refresh_rules = Mock(return_value=True)
+        if order_in == 240:
+            # 先派发日常，由五分钟准入检查让出跑单窗口。
+            solver.run()
+            waiting = daily.execution_failure
+            assert daily.manual_dependencies == [(order.type, due)]
+            solver._resume_failed_tasks()
+            assert daily.execution_failure is waiting
+        else:
+            # 跑单即将到期，优先级调度先于日常准入检查。
+            solver._schedule_tasks()
+        assert solver.find_next_task() is order
+        assert daily.time == start and daily.manual_steps == ["领取任务奖励"]
+        clock.current = due + timedelta(seconds=1)
+        solver.run()
+        solver._arrange_with_shift_refresh_rules.assert_called_once()
+        assert order.time == due and all(task is not order for task in solver.tasks)
+        assert reward.return_value.run.call_count == 1
+    solver.run()
+
+    reader.return_value.run.assert_called_once_with()
+    reward.assert_called_with(device, solver.recog)
+    assert reward.return_value.run.call_count == 2
+    assert daily.time == start and daily.manual_steps == []
+    assert len(solver.tasks) == 1 and solver.tasks[0] is later
+    scheduler.io.assert_not_called()
+
+
+def test_ordinary_rebuild_keeps_daily_remainder_and_yields_to_depot_scan(
+    scheduler, monkeypatch
+):
+    from arknights_mower.solvers import manual_tasks, mission
+
+    solver, now = scheduler.solver, scheduler.clock.now()
+    monkeypatch.setattr(manual_tasks, "datetime", scheduler.clock)
+    reward = Mock()
+    monkeypatch.setattr(mission, "MissionSolver", reward)
+    solver.op_data.run_order_rooms = {}
+    start = now - timedelta(minutes=20)
+    daily = SchedulerTask(start, task_type=TaskTypes.DAILY)
+    daily.manual_steps = ["领取任务奖励"]
+    stale = SchedulerTask(start, task_type=TaskTypes.SHIFT_OFF)
+    scan = SchedulerTask(now + timedelta(minutes=1), task_type=TaskTypes.DEPOT)
+    solver.仓库扫描 = Mock()
+    solver.tasks = [daily, stale, scan]
+
+    solver.run()
+
+    assert any(task is daily for task in solver.tasks)
+    assert all(task is not stale for task in solver.tasks)
+    assert daily.time == start and daily.execution_failure
+    assert daily.manual_steps == ["领取任务奖励"]
+    correction = solver.find_next_task()
+    assert correction.type == TaskTypes.NOT_SPECIFIC and correction.time == now
+    scheduler.clock.current = scan.time + timedelta(seconds=1)
+    for _ in range(3):
+        solver.run()
+        if solver.仓库扫描.called:
+            break
+    solver.仓库扫描.assert_called_once_with()
+    reward.assert_not_called()
+    solver.run()
+    reward.return_value.run.assert_called_once_with()
+    assert daily.time == start and daily.manual_steps == []
+    assert all(task is not daily for task in solver.tasks)
+    scheduler.io.assert_not_called()
+
+
 @pytest.mark.parametrize("task_type", CRITICAL_TYPES)
 def test_critical_overdue_task_does_not_trigger_ordinary_rebuild(scheduler, task_type):
     now = scheduler.clock.now()

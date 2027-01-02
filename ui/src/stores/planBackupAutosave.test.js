@@ -44,7 +44,10 @@ async function setup(rescue = false) {
   })
   await store.load_plan()
   loaded.value = true
-  await flush()
+  await nextTick()
+  await store.wait_for_plan_save()
+  expect(axios.post).not.toHaveBeenCalled()
+  await store.save_plan()
   expect(axios.post).toHaveBeenCalledOnce()
 }
 

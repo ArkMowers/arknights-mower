@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from arknights_mower.utils import config, graph
+from arknights_mower.utils import solver as solver_module
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.device import recovery
@@ -116,6 +117,29 @@ def test_healthy_transport_still_restarts_a_stuck_game(navigation):
     solver.device.exit.assert_called_once_with()
     solver.device.launch.assert_called_once_with()
     solver.recog.update.assert_called()
+
+
+@pytest.mark.parametrize("slow_operation", ["reconnect", "exit"])
+def test_expired_navigation_does_not_start_another_restart_step(
+    navigation, monkeypatch, slow_operation
+):
+    solver, _, _ = navigation
+    elapsed = 0
+
+    def spend_budget():
+        nonlocal elapsed
+        elapsed = 1
+
+    monkeypatch.setattr(solver_module, "time", Mock(monotonic=lambda: elapsed))
+    getattr(solver.device, slow_operation).side_effect = spend_budget
+    with (
+        solver.observation_deadline(1),
+        pytest.raises(solver_module.ObservationTimeout),
+    ):
+        solver.scene_graph_navigation(Scene.INDEX)
+    solver.device.reconnect.assert_called_once()
+    assert solver.device.exit.call_count == int(slow_operation == "exit")
+    solver.device.launch.assert_not_called()
 
 
 def test_persistent_transition_failure_stops_after_one_game_restart(navigation):

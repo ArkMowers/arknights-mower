@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createApp, ref } from 'vue'
+import { createApp, nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import axios from 'axios'
 import { usePlanStore } from './plan'
@@ -56,12 +56,13 @@ describe('副表干员移除名单', () => {
     const first = store.build_plan()
     expect(first.backup_plans[0].conf.removed_operators).toEqual(removed)
     loaded.value = true
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
+    await nextTick()
+    expect(axios.post).not.toHaveBeenCalled()
     for (const field of OPERATOR_CONF_FIELDS) {
       store.backup_plans[0].conf.removed_operators[field].push('初雪')
     }
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
-    const payload = axios.post.mock.calls[1][1]
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
+    const payload = axios.post.mock.lastCall[1]
     expect(payload.conf.rest_in_full).toBe('陈')
     for (const field of OPERATOR_CONF_FIELDS) {
       expect(payload.backup_plans[0].conf[field]).toBe('红')

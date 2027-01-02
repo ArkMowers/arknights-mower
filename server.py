@@ -1802,6 +1802,9 @@ def _weekly_plan_conflict():
 @app.route("/conf", methods=["GET", "POST", "PATCH"])
 @require_token
 def load_config():
+    # 主表的高级设置经由配置接口另存，也要在导入或还原后拦住旧页面。
+    if request.method == "PATCH" and (conflict := _plan_conflict(config.plan)):
+        return conflict
     if request.method == "GET":
         try:
             from arknights_mower.utils.config.weekly_plan_loader import (
@@ -2033,14 +2036,45 @@ def load_config():
         return "New config saved!"
 
 
+def _plan_revision(plan):
+    # 按实际排班内容判断，导入和还原运行排班也会使旧页面的版本失效。
+    return hashlib.sha256(plan.model_dump_json().encode()).hexdigest()
+
+
+def _plan_document(plan):
+    document = plan.model_dump(exclude_none=True)
+    if request.args.get("include_revision") == "1":
+        document["plan_revision"] = _plan_revision(plan)
+    return document
+
+
+def _plan_conflict(plan):
+    # 同一档案内的读取、校验和写入均由请求级 backup_lock 串行处理。
+    revision = request.args.get("plan_revision")
+    if revision is not None and revision != _plan_revision(plan):
+        return {
+            "error": "plan_changed",
+            "message": "排班已在别处更新，本页修改未保存",
+        }, 409
+
+
+def _plan_saved(plan, message):
+    result = {"message": message}
+    if "plan_revision" in request.args:
+        result["plan_revision"] = _plan_revision(plan)
+    return result
+
+
 @app.route("/plan", methods=["GET", "POST"])
 @require_token
 def load_plan_from_json():
-    if request.method == "GET":
-        return config.plan.model_dump(exclude_none=True)
+    if request.method in {"GET", "HEAD"}:
+        return _plan_document(config.plan)
     else:
         from arknights_mower.utils.workshop_config import workshop_lock
 
+        if conflict := _plan_conflict(config.plan):
+            return conflict
         try:
             plan = config.PlanModel(**request.json)
             # 校验随排班保存的设置；网页配置保存仍负责更新运行配置。
@@ -2055,20 +2089,22 @@ def load_plan_from_json():
             except Exception:
                 config.plan = previous_plan
                 raise
-        return {"message": "New plan saved。"}
+        return _plan_saved(plan, "New plan saved。")
 
 
 @app.route("/rescue-plan", methods=["GET", "POST"])
 @require_token
 def rescue_plan_route():
-    if request.method == "GET":
-        return config.rescue_plan.model_dump(exclude_none=True)
+    if request.method in {"GET", "HEAD"}:
+        return _plan_document(config.rescue_plan)
+    if conflict := _plan_conflict(config.rescue_plan):
+        return conflict
     try:
         plan = config.PlanModel(**request.json)
     except (ValueError, TypeError):
         return {"error": "救急排班格式无效"}, 400
     _save_rescue_plan(plan)
-    return {"message": "救急排班已保存"}
+    return _plan_saved(plan, "救急排班已保存")
 
 
 def _save_rescue_plan(plan):

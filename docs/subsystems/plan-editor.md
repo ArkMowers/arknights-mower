@@ -8,6 +8,14 @@ The normal and rescue editors share the existing 验证排班 result banners. Su
 
 ## 2. Plan Transfer
 
+The [normal and rescue editors](../../ui/src/stores/plan.js) track separate revisions. Loading a plan does not save it. After a successful import or restoration of the running plan, automatic saving resumes only after the required settings and plan have loaded. Reopening the rescue editor during the post-import read shares that read. If it fails, the page asks the user to reload and keeps automatic saving paused.
+
+The authenticated `GET /plan` and `GET /rescue-plan` endpoints include `plan_revision` when requested with `include_revision=1`. HEAD returns only the response headers. The editor passes the revision as a query parameter on the corresponding POST. The server checks it against the current plan under the configuration lock and returns the updated revision on success. A stale save returns HTTP 409 with `plan_changed` and leaves the saved plan intact. The editor keeps the draft available for JSON download before reloading. Clients that omit the revision retain the existing request and response formats. [Route tests](../../arknights_mower/tests/rescue_plan_route_tests.py) and [editor tests](../../ui/src/stores/planPersistence.test.js) cover these writes.
+
+For the normal plan, [configuration saves](../../ui/src/stores/config.js) wait for the current plan edit before submitting advanced settings or the main dormitory blacklist through `PATCH /conf`. The request carries the latest normal plan revision. If a facility swap conflicts with another page's edit, the old page cannot move the drone target independently. Unrelated configuration changes can still be saved. A successful retry after a failed plan request also submits the pending settings. The [coordinated save tests](../../ui/src/stores/configBackup.test.js) cover both write orders and changes during a pending save.
+
+The downloaded conflict draft includes the main dormitory blacklist in `conf.free_blacklist` for reference. Importing a normal plan keeps the local main blacklist. To recover changes to that list, compare it with the draft and edit it separately. The rescue plan keeps its own blacklist.
+
 The order lives in local configuration and controls backend map navigation. It is absent from Scheduling Plan exports and advanced settings. Importing or switching a Scheduling Plan preserves the local order. Dragging these cards changes neither staffing, backup conditions nor explicit tasks; users match the order to their game layout.
 
 The minimum `drone_count_limit` is 20. Configuration loading, Scheduling Plan import, saving and running-plan restoration normalize smaller integer values to 20; invalid non-integer values still fail validation. The main and backup controls in the advanced settings display the minimum. Loading applies the normalized value in memory; the next ordinary save persists it.

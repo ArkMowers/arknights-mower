@@ -46,6 +46,130 @@ function setup() {
 }
 
 describe('configuration restore autosave coordination', () => {
+  async function openPlan() {
+    const context = setup()
+    const { config, plan, loaded } = context
+    config.drone_room = 'room_1_1'
+    config.bind_plan_store(plan)
+    axios.get.mockResolvedValueOnce({
+      data: {
+        plan_revision: 'old',
+        conf: {},
+        plan1: {
+          room_1_1: { name: '贸易站', plans: [{ agent: '阿米娅' }] },
+          room_1_2: { name: '制造站', plans: [] }
+        },
+        backup_plans: []
+      }
+    })
+    await plan.load_plan()
+    loaded.value = true
+    await drainConfigurationSaves(config, plan)
+    return context
+  }
+
+  const conflict = {
+    response: { status: 409, data: { error: 'plan_changed', message: '本页修改未保存' } }
+  }
+
+  it('旧排班换位失败后不改无人机目标和名单，其他设置仍能保存', async () => {
+    const { config, plan } = await openPlan()
+    axios.post.mockRejectedValueOnce(conflict)
+    plan.swap_facilities('room_1_1', 'room_1_2', config)
+    config.free_blacklist = ['令']
+    await expect(drainConfigurationSaves(config, plan)).rejects.toBeTruthy()
+    expect(plan.save_conflict).toBe('本页修改未保存')
+    expect(axios.patch).not.toHaveBeenCalled()
+    expect(plan.build_plan().advanced_settings.drone_room).toBe('room_1_2')
+    config.enable_party = !config.enable_party
+    await nextTick()
+    await config.flush_config_saves()
+    expect(axios.patch).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/conf$/), {
+      enable_party: Number(config.enable_party)
+    })
+    expect(axios.post).toHaveBeenCalledOnce()
+  })
+
+  it.each(['重试', '继续编辑'])(
+    '排班请求中断时允许单独改配置，%s 后补交关联设置',
+    async (retry) => {
+      const { config, plan } = await openPlan()
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        axios.post.mockRejectedValueOnce(new Error('网络中断'))
+        plan.swap_facilities('room_1_1', 'room_1_2', config)
+        await expect(drainConfigurationSaves(config, plan)).rejects.toThrow('网络中断')
+        expect(config.config_save_error).toContain('排班保存失败')
+        expect(axios.patch).not.toHaveBeenCalled()
+        config.enable_party = !config.enable_party
+        await nextTick()
+        await config.flush_config_saves()
+        expect(axios.patch.mock.lastCall.slice(1)).toEqual([
+          { enable_party: Number(config.enable_party) }
+        ])
+        axios.post.mockResolvedValueOnce({ data: { plan_revision: 'v2' } })
+        if (retry === '重试') await config.retry_config_save()
+        else plan.ling_xi = 2
+        await drainConfigurationSaves(config, plan)
+        expect(axios.patch.mock.lastCall.slice(1)).toEqual([
+          { drone_room: 'room_1_2' },
+          { params: { plan_revision: 'v2' } }
+        ])
+        expect(config.config_save_error).toBe('')
+        expect(axios.post).toHaveBeenCalledTimes(2)
+      } finally {
+        log.mockRestore()
+      }
+    }
+  )
+
+  it('房间换位与设置保存串行，连续编辑沿用上次成功写入的版本', async () => {
+    const { config, plan } = await openPlan()
+    const first = Promise.withResolvers()
+    const settings = Promise.withResolvers()
+    axios.post
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ data: { plan_revision: 'v3' } })
+    axios.patch.mockReturnValueOnce(settings.promise)
+    plan.swap_facilities('room_1_1', 'room_1_2', config)
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledOnce())
+    expect(axios.patch).not.toHaveBeenCalled()
+    first.resolve({ data: { plan_revision: 'v2' } })
+    await vi.waitFor(() => expect(axios.patch).toHaveBeenCalledOnce())
+    expect(axios.patch.mock.lastCall.slice(1)).toEqual([
+      { drone_room: 'room_1_2' },
+      { params: { plan_revision: 'v2' } }
+    ])
+    config.drone_count_limit = 151
+    await nextTick()
+    await Promise.resolve()
+    expect(axios.post).toHaveBeenCalledOnce()
+    settings.resolve({ data: {} })
+    await drainConfigurationSaves(config, plan)
+    expect(axios.post.mock.lastCall[2].params.plan_revision).toBe('v2')
+    expect(axios.patch.mock.lastCall.slice(1)).toEqual([
+      { drone_count_limit: 151 },
+      { params: { plan_revision: 'v3' } }
+    ])
+  })
+
+  it('排班保存后另一页导入新排班，配置写入冲突也保留草稿', async () => {
+    const { config, plan } = await openPlan()
+    axios.post.mockResolvedValueOnce({ data: { plan_revision: 'v2' } })
+    axios.patch.mockRejectedValueOnce(conflict)
+    config.drone_count_limit = 152
+    config.enable_party = !config.enable_party
+    await expect(drainConfigurationSaves(config, plan)).rejects.toBeTruthy()
+    expect(plan.save_conflict).toBe('本页修改未保存')
+    expect(plan.build_plan().advanced_settings.drone_count_limit).toBe(152)
+    expect(axios.patch.mock.calls[0][2].params.plan_revision).toBe('v2')
+    expect(axios.patch.mock.lastCall.slice(1)).toEqual([
+      { enable_party: Number(config.enable_party) }
+    ])
+    await expect(plan.save_plan()).rejects.toThrow('本页修改未保存')
+    expect(axios.post).toHaveBeenCalledOnce()
+  })
+
   it('restores startup advanced settings and reloads both stores before autosave resumes', async () => {
     const { config, plan, loaded } = setup()
     plan.set_advanced_settings_source(() => config.build_advanced_settings())
@@ -60,6 +184,7 @@ describe('configuration restore autosave coordination', () => {
       maa_weekly_plan_active: '默认'
     }
     const restoredPlan = plan.build_plan()
+    restoredPlan.plan_revision = 'restored'
     restoredPlan.advanced_settings.drone_count_limit = 150
     restoredPlan.advanced_settings.drone_interval = 2
     const saves = createSaveCoordinator(config, plan)
@@ -101,12 +226,14 @@ describe('configuration restore autosave coordination', () => {
       axios.post.mock.calls.filter(([url]) => url.endsWith('/plan/restore-running'))
     ).toHaveLength(1)
     const savedPlans = axios.post.mock.calls.filter(([url]) => url.endsWith('/plan'))
-    expect(savedPlans).toHaveLength(1)
-    expect(savedPlans[0][1].advanced_settings.drone_count_limit).toBe(150)
+    expect(savedPlans).toHaveLength(0)
+    expect(plan.build_plan().advanced_settings.drone_count_limit).toBe(150)
+    await plan.save_plan()
+    expect(axios.post.mock.lastCall[2].params.plan_revision).toBe('restored')
     loaded.value = false
   })
 
-  it.each(['write', 'config read', 'plan read'])(
+  it.each(['conflict', 'write', 'config read', 'plan read'])(
     'handles %s failure without saving stale restored settings',
     async (stage) => {
       const paused = ref(false)
@@ -123,6 +250,11 @@ describe('configuration restore autosave coordination', () => {
       }
       const message = { success: vi.fn(), error: vi.fn() }
       axios.post.mockResolvedValue({ data: {} })
+      if (stage === 'conflict') {
+        saves.pauseAndDrain.mockRejectedValue({
+          response: { status: 409, data: { error: 'plan_changed', message: '本页修改未保存' } }
+        })
+      }
       if (stage === 'write') axios.post.mockRejectedValue(new Error('write failed'))
       if (stage === 'config read') configRead.mockRejectedValue(new Error('read failed'))
       if (stage === 'plan read') planRead.mockRejectedValue(new Error('read failed'))
@@ -143,7 +275,11 @@ describe('configuration restore autosave coordination', () => {
 
       expect(busy.value).toBe(false)
       expect(message.success).not.toHaveBeenCalled()
-      if (stage === 'write') {
+      if (stage === 'conflict' || stage === 'write') {
+        if (stage === 'conflict') {
+          expect(axios.post).not.toHaveBeenCalled()
+          expect(message.error).toHaveBeenCalledWith('本页修改未保存')
+        }
         expect(configRead).not.toHaveBeenCalled()
         expect(planRead).not.toHaveBeenCalled()
         expect(saves.resume).toHaveBeenCalledOnce()
@@ -151,7 +287,7 @@ describe('configuration restore autosave coordination', () => {
       } else {
         expect(saves.resume).not.toHaveBeenCalled()
         expect(paused.value).toBe(true)
-        expect(message.error.mock.lastCall[0]).toContain('请刷新页面；自动保存已暂停')
+        expect(message.error.mock.lastCall[0]).toContain('自动保存已暂停，请刷新页面后再编辑')
         if (stage === 'config read') expect(planRead).not.toHaveBeenCalled()
       }
     }
@@ -205,7 +341,8 @@ describe('configuration restore autosave coordination', () => {
   it('drains scheduled edits then prevents old stores from overwriting restored values', async () => {
     const { config, plan, loaded } = setup()
     loaded.value = true
-    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1))
+    await nextTick()
+    expect(axios.post).not.toHaveBeenCalled()
     config.account = 'latest draft'
     await nextTick()
     const saves = createSaveCoordinator(config, plan)

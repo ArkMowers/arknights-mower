@@ -1,6 +1,7 @@
 """进驻信息遮住提交提示时，等待游戏更新驻员后再读取训练室。"""
 
 import pickle
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -9,7 +10,7 @@ import numpy as np
 import pytest
 
 from arknights_mower.solvers import base_schedule as base
-from arknights_mower.solvers import mastery_reader
+from arknights_mower.solvers import manual_tasks, mastery_reader
 from arknights_mower.solvers.base_schedule import BaseSchedulerSolver
 from arknights_mower.solvers.base_scheduler import staffing_batch
 from arknights_mower.tests import (
@@ -411,6 +412,53 @@ def test_failure_before_training_submit_yields_to_independent_task(
         for call in instance.get_agent_from_room.call_args_list
     )
     assert task.time == now and task.plan == {"train": ["Current", "余"]}
+    scheduler.io.assert_not_called()
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_training_failure_releases_waiting_manual_stage(
+    scheduler, training_dispatch, monkeypatch, restore
+):
+    solver, correction, _ = training_dispatch
+    monkeypatch.setattr(manual_tasks, "datetime", scheduler.clock)
+    start = scheduler.clock.now()
+    stage = SchedulerTask(start, task_type=TaskTypes.STAGE_PLAN)
+    correction.time = start + timedelta(minutes=4)
+    solver.tasks, solver.task = [stage, correction], stage
+    solver.maa_plan_solver = MagicMock(return_value=True)
+    solver.get_agent_from_room = MagicMock(
+        return_value=[{"agent": "望"}, {"agent": ""}]
+    )
+    solver.choose_train = MagicMock(
+        side_effect=base.AgentSelectionNotReady("未能打开训练室选人页，返回房间重试")
+    )
+
+    solver.infra_main()
+    assert stage.execution_failure and stage.manual_steps == ["作战计划"]
+    if restore:
+        solver.tasks = pickle.loads(pickle.dumps(solver.tasks))
+        stage, correction = solver.tasks
+    scheduler.clock.current = correction.time
+    for _ in range(3):
+        solver._sync_task_queue()
+        assert solver.find_next_task() is correction
+    solver.task = correction
+    solver.infra_main()
+    solver.maa_plan_solver.assert_not_called()
+    assert correction.execution_failure["rooms"] == ("train",)
+
+    solver._sync_task_queue()
+    assert solver.find_next_task() is stage
+    assert stage.time == start and stage.manual_steps == ["作战计划"]
+    solver.run()
+    solver.maa_plan_solver.assert_called_once_with(["Fight", "Award"], manual=True)
+    assert stage.manual_steps == []
+    assert any(task is correction for task in solver.tasks)
+    assert not any(task is stage for task in solver.tasks)
+    assert correction.time == start + timedelta(minutes=4)
+    assert correction.plan == {"train": ["Current", "余"]}
+    assert solver.find_next_task(task_type=TaskTypes.SELF_CORRECTION) is None
+    assert solver.choose_train.call_count == 2
     scheduler.io.assert_not_called()
 
 
