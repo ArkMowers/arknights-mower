@@ -524,15 +524,21 @@ function stacked_screenshot_fit(container) {
 }
 
 function clamp_stacked_screenshot(value, paneHeight, bottomReserve, fit) {
+  const minimum = Math.min(PANE_MIN_HEIGHT, fit || Infinity)
+  if (mobile.value && fit) {
+    const taskHeight = task_table_visible.value ? PANE_MIN_HEIGHT + resizer_height.value : 0
+    const available = Math.floor(paneHeight - bottomReserve - taskHeight)
+    const preferred = value === null ? fit : Math.min(SCREENSHOT_MAX_HEIGHT, Math.round(value))
+    return Math.max(minimum, Math.min(preferred, fit, available))
+  }
   const bounded = clampScreenshotHeight(
-    value,
+    value ?? 270,
     paneHeight,
     bottomReserve,
     fit || Infinity,
     resizer_height.value
   )
-  const minimum = Math.min(PANE_MIN_HEIGHT, fit || Infinity)
-  return uses_saved_order.value ? Math.max(minimum, bounded) : bounded
+  return Math.max(minimum, bounded)
 }
 
 function clamp_stacked_task(value, availableHeight, bottomReserve) {
@@ -557,14 +563,12 @@ function apply_log_layout() {
   container.style.setProperty('--log-min-h', `${logHeight}px`)
   let screenshotTrack = 0
   if (has_screenshot.value) {
-    const fit = stacked_screenshot_fit(container)
-    const fitMobile = mobile.value && mobile_screenshot_height === null && fit > 0
-    const preferred = mobile.value
-      ? (mobile_screenshot_height ?? 270)
-      : (layout_preference.screenshot_height ?? 270)
-    const height = fitMobile
-      ? fit
-      : clamp_stacked_screenshot(preferred, paneHeight, bottomReserve + fixedHeight, fit)
+    const height = clamp_stacked_screenshot(
+      mobile.value ? mobile_screenshot_height : layout_preference.screenshot_height,
+      paneHeight,
+      bottomReserve + fixedHeight,
+      stacked_screenshot_fit(container)
+    )
     screenshotTrack = height + resizer_height.value
     container.style.setProperty('--log-sc-h', `${height}px`)
   } else {
@@ -880,7 +884,10 @@ watch(
       if (!height) return
       const handle = log_layout.value?.querySelector('.log-resizer-task')
       queueRevealAnimations = [
-        table.animate([{ height: '0px' }, { height: `${height}px` }], STARTUP_REVEAL),
+        table.animate(
+          [{ height: '0px', minHeight: '0px' }, { height: `${height}px` }],
+          STARTUP_REVEAL
+        ),
         handle?.animate?.([{ height: '0px' }, { height: `${RESIZER_HEIGHT}px` }], STARTUP_REVEAL)
       ]
     })
@@ -2552,6 +2559,7 @@ async function db_delete(keys) {
 
   .task-table-scroll {
     flex: 1 1 0;
+    min-height: 0;
     max-height: none;
   }
 
@@ -2683,18 +2691,18 @@ async function db_delete(keys) {
 }
 
 .task-table-scroll {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  min-height: 0;
+  min-height: 48px;
   max-height: var(--log-task-h, min(240px, 28vh));
   overflow: auto;
   scrollbar-width: thin;
 }
 
 .log-pane--single .task-table-scroll {
-  max-height: max(90px, var(--log-task-h, min(240px, 28vh)));
+  min-height: 90px;
 }
 
 /* 任务列表不预留滚动条空间；能悬停的设备只在悬停或键盘聚焦时显示滚动条。 */
@@ -2991,14 +2999,13 @@ async function db_delete(keys) {
   flex-basis: auto;
 }
 
+.home-container--mobile .task-table-scroll:has(~ .log.log-output--alternate) {
+  flex-shrink: 0;
+}
+
 .home-container:not(.home-container--mobile) :deep(.log-output__alternate) {
   overflow-y: auto;
   overscroll-behavior-y: contain;
-}
-
-.home-container:not(.home-container--mobile) .task-table-scroll:has(~ .log.log-output--alternate) {
-  flex-shrink: 1;
-  min-height: 48px;
 }
 
 .log-daily-toggle {
