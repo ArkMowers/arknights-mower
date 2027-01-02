@@ -220,6 +220,32 @@ def test_unchanged_dependency_retains_task_time_then_releases_on_completion(
     assert manual.solver.tasks == []
 
 
+def test_long_task_wait_ignores_ordinary_dorm_release(manual):
+    solver = manual.solver
+    task, blocker = queue(manual, TaskTypes.ROGUELIKE, minutes=4)
+    blocker.type = TaskTypes.RELEASE_DORM
+    blocker.emergency_recovery_release = True
+    ordinary = SchedulerTask(
+        task.time + timedelta(minutes=2), task_type=TaskTypes.RELEASE_DORM
+    )
+    solver.tasks.append(ordinary)
+    solver.infra_main()
+    waiting = task.execution_failure
+    assert task.manual_dependencies == [(blocker.type, blocker.time)]
+    solver.tasks.remove(ordinary)
+    solver._resume_failed_tasks()
+    assert task.execution_failure is waiting
+    solver.maa_plan_solver.assert_not_called()
+
+    blocker.emergency_recovery_release = False
+    solver._resume_failed_tasks()
+    assert solver.find_next_task() is task
+    solver.task = task
+    solver.infra_main()
+    solver.maa_plan_solver.assert_called_once_with([], manual=True, long_task="rogue")
+    assert solver.tasks == [blocker]
+
+
 def test_daily_preserves_finished_steps_when_next_task_becomes_due(manual, monkeypatch):
     monkeypatch.setattr(
         manual.module.config,

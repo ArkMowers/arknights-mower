@@ -30,7 +30,10 @@ from arknights_mower.utils.recognize import (
     Scene,
     captcha_panel_scope,
 )
-from arknights_mower.utils.scene_recovery import claim_scene_restart
+from arknights_mower.utils.scene_recovery import (
+    SceneRecoveryExhausted,
+    claim_scene_restart,
+)
 from arknights_mower.utils.swipe import DEFAULT_SWIPE_MS_PER_100PX, noinertia_path
 from arknights_mower.utils.traceback import caller_info
 
@@ -94,7 +97,7 @@ class BaseSolver:
                 result = self.transition()
                 if result:
                     return result
-            except MowerExit:
+            except (MowerExit, ObservationTimeout, SceneRecoveryExhausted):
                 raise
             except RecognizeError as e:
                 logger.exception(

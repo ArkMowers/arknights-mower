@@ -24,6 +24,7 @@ from arknights_mower.utils.csleep import MowerExit  # noqa: E402
 from arknights_mower.utils.csv_utils import parse_cell_num, read_dicts  # noqa: E402
 from arknights_mower.utils.device.recovery import DeviceRecoveryError  # noqa: E402
 from arknights_mower.utils.device.touch_backend import TouchFailure  # noqa: E402
+from arknights_mower.utils.graph import SceneGraphSolver  # noqa: E402
 from arknights_mower.utils.recognize import Recognizer  # noqa: E402
 
 RES = ROOT / "arknights_mower" / "resources"
@@ -478,9 +479,7 @@ def test_storage_failure_is_retryable_without_panel_input_or_email(
     append = Mock(side_effect=PermissionError("report.csv is occupied"))
     with monkeypatch.context() as patch:
         patch.setattr("arknights_mower.utils.csv_utils.append_dated_row", append)
-        patch.setattr(
-            report_module.SceneGraphSolver, "run", lambda self: self.record_report()
-        )
+        patch.setattr(SceneGraphSolver, "run", lambda self: self.record_report())
 
         assert solver.run() is False
         assert solver._stored is False
@@ -496,9 +495,7 @@ def test_post_storage_error_does_not_unset_success(recording_solver, monkeypatch
     solver = recording_solver
     solver.report_res["赤金"] = 17
     solver.tap.side_effect = RuntimeError("report panel unavailable")
-    monkeypatch.setattr(
-        report_module.SceneGraphSolver, "run", lambda self: self.record_report()
-    )
+    monkeypatch.setattr(SceneGraphSolver, "run", lambda self: self.record_report())
 
     assert solver.run() is True
     assert solver._stored is True
@@ -513,7 +510,7 @@ def test_run_propagates_control_failure_without_spending_attempt(
     solver.date = "2026-10-02"
     solver.has_record = lambda: False
     error = control_failure
-    monkeypatch.setattr(report_module.SceneGraphSolver, "run", Mock(side_effect=error))
+    monkeypatch.setattr(SceneGraphSolver, "run", Mock(side_effect=error))
 
     with pytest.raises(type(error)) as raised:
         solver.run()

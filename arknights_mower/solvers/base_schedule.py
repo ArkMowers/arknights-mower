@@ -1208,7 +1208,10 @@ class BaseSchedulerSolver(
                 self.tasks, self.__dict__.setdefault("waiting_group_shifts", [])
             )
             for task in self.tasks:
-                if has_pending_roommate_readback(task):
+                # 设备恢复后，已开始的组合日常按剩余步骤续办，不随普通排班过期。
+                if has_pending_roommate_readback(task) or (
+                    task.type == TaskTypes.DAILY and getattr(task, "manual_steps", None)
+                ):
                     preserved_ids.add(id(task))
                 if getattr(task, "run_order_restore_pending", False):
                     task.prepare_run_order_restoration()
@@ -3457,7 +3460,7 @@ class BaseSchedulerSolver(
 
     def mail_plan_solver(self):
         if config.conf.check_mail_enable:
-            MailSolver(self.device, self.recog).run()
+            return MailSolver(self.device, self.recog).run()
         return True
 
     def event_sign_in_plan_solver(self):

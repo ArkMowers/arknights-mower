@@ -1,14 +1,14 @@
+from arknights_mower.solvers.daily_solver import DailySolver
 from arknights_mower.utils import config
-from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.recognize import Scene
 
 
-class MailSolver(SceneGraphSolver):
-    def run(self) -> None:
+class MailSolver(DailySolver):
+    def run(self) -> bool:
         self.touched = False
         logger.info("Start: 领取邮件")
-        super().run()
+        return self.run_daily("领取邮件")
 
     def transition(self) -> bool:
         if (scene := self.scene()) == Scene.MAIL:

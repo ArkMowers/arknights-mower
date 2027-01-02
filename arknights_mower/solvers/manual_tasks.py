@@ -5,14 +5,12 @@ import hashlib
 from datetime import datetime, timedelta
 
 from arknights_mower.utils import config
-from arknights_mower.utils.activity_observations import activity_observation
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.datetime import get_server_time
 from arknights_mower.utils.long_task_windows import long_task_schedule
 from arknights_mower.utils.scheduler_task import (
     TaskScope,
     TaskTypes,
-    find_next_task,
     task_view,
 )
 
@@ -42,22 +40,25 @@ def resume_dorm_releases(scheduler):
             task.time = ended_at
 
 
+def _deadline_tasks(scheduler, current):
+    """准入和等待只考虑仍占用执行窗口的任务。自动大型任务没有对应的队列项。"""
+    long_task = current is None or current.type in LONG_TASKS
+    for pending in task_view(
+        scheduler.tasks, TaskScope.DISPATCH, getattr(scheduler, "op_data", None)
+    ):
+        if pending is current or pending.meta_data == "maa_daily_refresh":
+            continue
+        if long_task and deferrable_dorm_release(pending):
+            continue
+        yield pending
+
+
 def long_task_deadline_task(scheduler, limit):
     current = getattr(scheduler, "task", None)
     if getattr(current, "type", None) not in LONG_TASKS:
         current = None
     pending = min(
-        (
-            task
-            for task in task_view(
-                scheduler.tasks,
-                TaskScope.DISPATCH,
-                getattr(scheduler, "op_data", None),
-            )
-            if task is not current
-            and not deferrable_dorm_release(task)
-            and task.meta_data != "maa_daily_refresh"
-        ),
+        _deadline_tasks(scheduler, current),
         key=lambda task: task.time,
         default=None,
     )
@@ -117,15 +118,7 @@ def manual_task_deadline(scheduler):
         scheduler.task.manual_deadline = datetime.now() + timedelta(hours=24)
     if scheduler.task.type in LONG_TASKS:
         return long_task_deadline(scheduler, scheduler.task.manual_deadline)
-    pending = find_next_task(
-        [
-            task
-            for task in scheduler.tasks
-            if task is not scheduler.task and task.meta_data != "maa_daily_refresh"
-        ],
-        compare_time=datetime.max,
-        op_data=getattr(scheduler, "op_data", None),
-    )
+    pending = next(_deadline_tasks(scheduler, scheduler.task), None)
     return (
         min(pending.time, scheduler.task.manual_deadline)
         if pending
@@ -149,9 +142,8 @@ def manual_task_snapshot(scheduler, task):
             "dependencies": sorted(
                 [
                     (pending.type, pending.time, pending.plan)
-                    for pending in scheduler.tasks
-                    if pending is not task
-                    and (pending.type, pending.time) in dependencies
+                    for pending in _deadline_tasks(scheduler, task)
+                    if (pending.type, pending.time) in dependencies
                 ],
                 key=lambda item: (item[1], item[0].value),
             ),
@@ -169,12 +161,11 @@ def _wait_for_tasks(scheduler, task):
         task.__dict__.pop("execution_failure", None)
         task.__dict__.pop("manual_deadline", None)
         return False
+    cutoff = datetime.now() + timedelta(minutes=5)
     task.manual_dependencies = [
         (pending.type, pending.time)
-        for pending in scheduler.tasks
-        if pending is not task
-        and pending.meta_data != "maa_daily_refresh"
-        and pending.time <= datetime.now() + timedelta(minutes=5)
+        for pending in _deadline_tasks(scheduler, task)
+        if pending.time <= cutoff
     ]
     task.__dict__.pop("manual_deadline", None)
     reason = (
@@ -218,8 +209,6 @@ def run_manual_task(scheduler, task):
         )
     while task.manual_steps:
         if config.stop_mower.is_set():
-            from arknights_mower.utils.csleep import MowerExit
-
             raise MowerExit
         if manual_task_deadline(scheduler) - datetime.now() < timedelta(minutes=5):
             return _wait_for_tasks(scheduler, task)
@@ -261,7 +250,7 @@ def run_manual_task(scheduler, task):
 def _run_single(scheduler, kind):
     from arknights_mower.solvers.credit import CreditSolver
     from arknights_mower.solvers.mail import MailSolver
-    from arknights_mower.solvers.mission import MissionSolver
+    from arknights_mower.solvers.mission import MissionSolver, observe_mission
     from arknights_mower.solvers.recruit import RecruitSolver
     from arknights_mower.solvers.report import ReportSolver
     from arknights_mower.solvers.shop import CreditShop, CreditShopIncomplete
@@ -274,8 +263,8 @@ def _run_single(scheduler, kind):
     elif kind == TaskTypes.SKLAND:
         scheduler.skland_plan_solver()
     elif kind == TaskTypes.MAIL:
-        MailSolver(scheduler.device, scheduler.recog).run()
-        scheduler.daily_mail = today
+        if MailSolver(scheduler.device, scheduler.recog).run():
+            scheduler.daily_mail = today
     elif kind == TaskTypes.REPORT:
         if ReportSolver(scheduler.device, scheduler.recog).run():
             scheduler.daily_report = today
@@ -313,10 +302,7 @@ def _run_single(scheduler, kind):
             task.__dict__.pop("credit_shop_pending", None)
             task.__dict__.pop("credit_shop_continuation", None)
     elif kind == TaskTypes.MISSION:
-        with activity_observation(
-            scheduler, "mission", "mower", stopped_exceptions=(MowerExit,)
-        ):
-            MissionSolver(scheduler.device, scheduler.recog).run()
+        observe_mission(scheduler, MissionSolver(scheduler.device, scheduler.recog).run)
     elif kind == TaskTypes.STAGE_PLAN:
         if conf.stage_plan_runner == "maa":
             return scheduler.maa_plan_solver(["Fight", "Award"], manual=True)

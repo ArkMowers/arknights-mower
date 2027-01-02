@@ -1,15 +1,31 @@
-from arknights_mower.utils.graph import SceneGraphSolver
+from arknights_mower.solvers.daily_solver import DailySolver
+from arknights_mower.utils.activity_observations import (
+    activity_observation,
+    finish_running_observations,
+)
+from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.recognize import Scene
 
 
-class MissionSolver(SceneGraphSolver):
+def observe_mission(scheduler, run):
+    """手动领奖和作战后的领奖共用同一检查结果。"""
+    with activity_observation(
+        scheduler, "mission", "mower", stopped_exceptions=(MowerExit,)
+    ):
+        if run() is False:
+            finish_running_observations(
+                scheduler, "mower", key="mission", outcome="incomplete"
+            )
+
+
+class MissionSolver(DailySolver):
     """每日与每周任务"""
 
-    def run(self) -> None:
+    def run(self) -> bool:
         self.daily = False
         logger.info("Start: 任务")
-        super().run()
+        return self.run_daily("领取任务奖励")
 
     def transition(self) -> bool:
         if (scene := self.scene()) == Scene.MISSION_DAILY:

@@ -4,13 +4,13 @@ import os
 import cv2
 
 from arknights_mower.models import noto_sans
+from arknights_mower.solvers.daily_solver import DailySolver
 from arknights_mower.utils.csleep import MowerExit
 from arknights_mower.utils.csv_utils import EmptyDataError, read_csv_rows
 from arknights_mower.utils.datetime import get_server_time
 from arknights_mower.utils.device.device import Device
 from arknights_mower.utils.device.recovery import DeviceRecoveryError
 from arknights_mower.utils.email import report_template, send_message
-from arknights_mower.utils.graph import SceneGraphSolver
 from arknights_mower.utils.image import cropimg, thres2
 from arknights_mower.utils.log import logger
 from arknights_mower.utils.path import get_path
@@ -28,7 +28,7 @@ def match_digit(digit, template) -> float | None:
     return cv2.minMaxLoc(result)[0]
 
 
-class ReportSolver(SceneGraphSolver):
+class ReportSolver(DailySolver):
     # Bound both per-run reads and scheduler retries for the current date.
     MAX_READ_ATTEMPTS = 3
     attempts = 0
@@ -68,7 +68,7 @@ class ReportSolver(SceneGraphSolver):
         logger.info("康康大基报捏~")
         type(self).attempts += 1
         try:
-            super().run()
+            self.run_daily("读取基报")
         except (MowerExit, DeviceRecoveryError):
             type(self).attempts -= 1
             raise

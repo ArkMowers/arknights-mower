@@ -5,6 +5,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 from flask import Flask
 
@@ -14,6 +15,7 @@ from arknights_mower.tests.event_sign_in_dispatch_tests import main_runtime
 from arknights_mower.utils import config, news_checker, scheduler_task
 from arknights_mower.utils.config.conf import Conf
 from arknights_mower.utils.csleep import MowerExit
+from arknights_mower.utils.recognize import Scene
 from arknights_mower.utils.scheduler_task import SchedulerTask, TaskTypes
 from arknights_mower.views import task as route
 
@@ -97,6 +99,90 @@ def test_quick_pause_during_mail_waits_before_recruitment(daily, monkeypatch):
     assert len(worker.tasks) == 1 and worker.tasks[0] is later
     worker.mail_plan_solver.assert_called_once()
     worker.run.assert_not_called()
+
+
+def test_missing_friend_entry_releases_mail_and_due_order(daily, monkeypatch):
+    from arknights_mower.utils import solver
+
+    worker, clock = daily
+    due = clock.now() + timedelta(minutes=10)
+    order = SchedulerTask(
+        due,
+        {"room_1_1": ["Current", "Current", "但书"]},
+        TaskTypes.RUN_ORDER,
+        "room_1_1",
+    )
+    worker.tasks = [order]
+    yesterday = clock.now().date() - timedelta(days=1)
+    worker.daily_visit_friend = yesterday
+    worker.visit_friend_plan_solver = (
+        base_schedule.BaseSchedulerSolver.visit_friend_plan_solver.__get__(worker)
+    )
+    worker._clue_credit_enabled.return_value = True
+    worker.recog.get_scene.return_value = Scene.FRIEND_LIST
+    worker.recog.gray = np.zeros((1080, 1920), dtype=np.uint8)
+    monkeypatch.setattr(base_schedule, "get_server_time", clock.now)
+    monkeypatch.setattr(base_schedule, "save_current_state", Mock())
+
+    def advance(seconds):
+        clock.current += timedelta(seconds=seconds)
+        if clock.now() >= due:
+            pytest.fail("访问入口始终不可见，访友未让出跑单窗口")
+
+    def rest(**kwargs):
+        assert clock.now() < due
+        clock.current = due
+
+    monkeypatch.setattr(solver, "csleep", advance)
+    worker.rest_until_next_task.side_effect = rest
+    main.simulate(None)
+
+    worker.mail_plan_solver.assert_called_once()
+    worker.run.assert_called_once()
+    assert worker.find_next_task() is order and order.time == clock.now() == due
+    assert worker.daily_visit_friend == yesterday
+    assert worker.daily_visit_friend_attempt == clock.now().date()
+    worker.device.tap.assert_not_called()
+    worker.device.exit.assert_not_called()
+
+
+@pytest.mark.parametrize("scene", [Scene.INDEX, Scene.MAIL])
+def test_mail_timeout_clears_frame_without_marking_mail_collected(
+    daily, monkeypatch, scene
+):
+    from arknights_mower.solvers import daily_solver
+    from arknights_mower.utils import solver
+
+    worker, clock = daily
+    start = clock.now()
+    previous = worker.daily_mail
+    worker.mail_plan_solver = (
+        base_schedule.BaseSchedulerSolver.mail_plan_solver.__get__(worker)
+    )
+    worker.recog.get_scene.side_effect = [scene] * 6
+
+    def monotonic():
+        return (clock.now() - start).total_seconds()
+
+    def advance(seconds):
+        clock.current += timedelta(seconds=seconds)
+
+    # 登录消耗了本轮大部分时间，导航只剩半秒。
+    worker.recog.check_current_focus.side_effect = lambda: advance(299.5)
+    if scene == Scene.MAIL:
+        worker.recog.find.return_value = ((50, 100), (150, 200))
+        worker.device.tap.side_effect = lambda pos: advance(0.5)
+    monkeypatch.setattr(daily_solver, "monotonic", monotonic)
+    monkeypatch.setattr(solver, "time", SimpleNamespace(monotonic=monotonic))
+    monkeypatch.setattr(solver, "csleep", advance)
+    main.simulate(None)
+
+    assert clock.now() == start + timedelta(minutes=5)
+    assert worker.daily_mail == previous
+    worker.device.tap.assert_called_once()
+    worker.device.exit.assert_not_called()
+    worker.recog.update.assert_called()
+    worker.recruit_plan_solver.assert_called_once()
 
 
 @pytest.mark.parametrize("remaining", [71, 540, 541])

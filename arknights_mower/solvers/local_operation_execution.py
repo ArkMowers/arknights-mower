@@ -5,12 +5,11 @@ from arknights_mower.solvers.local_operation import (
     build_sanity_projection,
     compute_next_threshold_time,
 )
-from arknights_mower.solvers.mission import MissionSolver
+from arknights_mower.solvers.mission import MissionSolver, observe_mission
 from arknights_mower.solvers.player_info import PlayerInfoClient
 from arknights_mower.solvers.record import save_exception
 from arknights_mower.utils import config
 from arknights_mower.utils.activity_observations import (
-    activity_observation,
     finish_running_observations,
     observe_activity,
 )
@@ -71,7 +70,9 @@ def run_local_operation(scheduler, one_time=False, *, manual=False):
             def deadline():
                 if manual:
                     return manual_task_deadline(scheduler)
-                return fixed_deadline if one_time else scheduler.tasks[0].time
+                if one_time or not scheduler.tasks:
+                    return fixed_deadline
+                return scheduler.tasks[0].time
 
             fixed_deadline = datetime.now() + timedelta(days=1)
             try:
@@ -394,14 +395,17 @@ def run_local_operation(scheduler, one_time=False, *, manual=False):
             if skipped_stages:
                 # 关卡检查已结束，领取任务奖励失败时仍保留本次剿灭检查时间。
                 scheduler.last_execution["maa"] = datetime.now()
-            logger.debug(
-                "run mission solver after local operation",
-                extra={"log_group": "local-operation"},
-            )
-            with activity_observation(
-                scheduler, "mission", "mower", stopped_exceptions=(MowerExit,)
+            if (
+                not config.maintenance_recheck.is_set()
+                and deadline() - datetime.now() >= timedelta(minutes=5)
             ):
-                MissionSolver(scheduler.device, scheduler.recog).run()
+                logger.debug(
+                    "run mission solver after local operation",
+                    extra={"log_group": "local-operation"},
+                )
+                observe_mission(
+                    scheduler, MissionSolver(scheduler.device, scheduler.recog).run
+                )
             # A skipped Annihilation stage counts as a local run, so the next
             # check waits for maa_gap instead of the next main-loop pass.
             if executed_any or inventory_unconfirmed or skipped_stages:
